@@ -129,12 +129,19 @@ async def _skill_license(owner: str, repo: str, skill_path: str, paths: list[str
     """(SPDX, where it came from) for ONE skill. The skill's own license file wins
     over the repo's (0.1.55): anthropics/skills has no repo license, but every skill
     folder has a LICENSE.txt — Apache-2.0 for most, Anthropic's own terms for the
-    document skills. Read at the source, never from frontmatter or package metadata."""
+    document skills. Read at the source, never from frontmatter or package metadata.
+
+    Without one, the repository's own license file at the same commit (#569 review F6: GitHub's detection,
+    `repo_spdx`, reads the default branch, not the pinned commit), named as it is (`LICENSE`). Only a tree with no
+    license file under a known name falls back to `repo_spdx`, labelled "repo"."""
     folder = skill_path.rsplit("/", 1)[0] if "/" in skill_path else ""
     for name in _LICENSE_NAMES:
         candidate = f"{folder}/{name}" if folder else name
         if candidate in paths and folder:
             return detect_license(await _fetch_raw(owner, repo, candidate, sha)), candidate
+    for name in _LICENSE_NAMES:
+        if name in paths:
+            return detect_license(await _fetch_raw(owner, repo, name, sha)), name
     return repo_spdx, "repo"
 
 
@@ -142,6 +149,8 @@ def _skill_license_block(spdx: str | None, source: str) -> str | None:
     if source == "repo":
         return _license_gate(spdx)
     if spdx is None:
+        if "/" not in source:                   # the repository's own file at the commit (#569 review F6)
+            return f"the repository's {source} at that commit is not a permissive license — cannot bundle it"
         return f"this skill's own {source.rsplit('/', 1)[-1]} is not a permissive license — cannot bundle it"
     return _license_gate(spdx)
 

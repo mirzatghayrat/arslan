@@ -281,6 +281,8 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
             locked = await capability_install.prepare(cand)
         except (capability_install.InstallFailure, capability_runtime.RuntimeFailure) as exc:
             return {"ok": False, "error": f"cannot be added: {exc.code}"}
+        except httpx.HTTPError:                 # #569 review F3b: a timeout or a DNS error, as the skill branch does
+            return {"ok": False, "error": "cannot be added: its source could not be reached"}
         # CAP4a-3: the license the gate read, at the version being installed (`<file>@<ref>`), not the search's.
         spdx, read_from = locked["license"]
         card.update(lock=capability_install.lock_summary(locked), license={"spdx": spdx, "read_from": read_from})

@@ -236,6 +236,37 @@ async def test_a_skill_with_its_own_permissive_license_imports_from_an_unlicense
     assert "(Apache-2.0, skills/theme-factory/LICENSE.txt)" in row.body
 
 
+MIT_TEXT = "MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy"
+
+
+async def test_a_skill_without_its_own_license_is_judged_by_the_repositorys_file_at_the_commit(maker, monkeypatch):
+    """#569 review F6: GitHub's detection (`license` here) reads the default branch; the pinned commit's own
+    LICENSE decides. A repository that went permissive after the commit is judged at the commit, and the reverse."""
+    _mock_github(monkeypatch, license="MIT", tree=["s/SKILL.md", "LICENSE"],
+                 raws={"s/SKILL.md": VALID_MD, "LICENSE": ANTHROPIC_TERMS})
+    out = await skill_import.scan_skills("x/y")
+    [entry] = out["skills"]
+    assert entry["importable"] is False and entry["license_source"] == "LICENSE"
+    assert "the repository's LICENSE at that commit" in entry["reason"]
+    with pytest.raises(ValueError, match="at that commit"):
+        await skill_import.import_skill("x/y", "s/SKILL.md")
+
+
+async def test_the_commits_license_lets_a_skill_in_when_head_has_none(maker, monkeypatch):
+    _mock_github(monkeypatch, license=None, tree=["SKILL.md", "LICENSE"],
+                 raws={"SKILL.md": VALID_MD, "LICENSE": MIT_TEXT})
+    out = await skill_import.scan_skills("x/y")
+    [entry] = out["skills"]
+    assert (entry["importable"], entry["license"], entry["license_source"]) == (True, "MIT", "LICENSE")
+
+
+async def test_a_tree_with_no_license_file_falls_back_to_githubs_detection(maker, monkeypatch):
+    _mock_github(monkeypatch, license="MIT", tree=["s/SKILL.md"], raws={"s/SKILL.md": VALID_MD})
+    out = await skill_import.scan_skills("x/y")
+    [entry] = out["skills"]
+    assert (entry["importable"], entry["license"], entry["license_source"]) == (True, "MIT", "repo")
+
+
 async def test_a_proprietary_skill_is_refused_on_import_too(maker, monkeypatch):
     _anthropic_like(monkeypatch)
     with pytest.raises(ValueError, match="not a permissive license"):

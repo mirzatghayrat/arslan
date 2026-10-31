@@ -105,6 +105,21 @@ async def test_an_mcp_servers_license_is_judged_at_its_version_and_a_skills_by_t
     assert out == {"ok": False, "error": "cannot be added: license_not_usable"} and cards == []
 
 
+async def test_a_network_error_while_preparing_is_a_refusal_not_an_error(execution_db, monkeypatch):
+    """#569 review F3b: a timeout or a DNS error reading the license or the lock answers the model with a refusal,
+    as the skill branch does, instead of ending the turn with an error."""
+    import httpx
+
+    async def prepare(c):
+        raise httpx.ConnectTimeout("slow")
+    monkeypatch.setattr(capability_flow.capability_install, "prepare", prepare)
+    cards = []
+    shown("c-net", CAND)
+    out = await capability_flow.propose({"candidate_id": CAND["id"], "why": "x"}, conversation_id="c-net",
+                                        ask=_ask(seen=cards), emit=lambda e: None)
+    assert out == {"ok": False, "error": "cannot be added: its source could not be reached"} and cards == []
+
+
 async def test_the_card_is_built_from_the_search_result_not_the_models_words(execution_db, tmp_path, monkeypatch):
     seen = []
     shown("c-card", CAND)
