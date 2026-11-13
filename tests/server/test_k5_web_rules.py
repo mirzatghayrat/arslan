@@ -32,8 +32,9 @@ async def test_the_system_text_no_longer_carries_the_research_rules(monkeypatch)
 
 async def test_the_web_tools_carry_the_rules(execution_db):
     desc = await _web_descriptions(execution_db)
-    assert "snippets" in desc["web_search"] and "at most 1–2 broad searches" in desc["web_search"]
-    assert "answer as soon as you can" in desc["web_search"]
+    # H1-b: the search cap is lifted by default (`lift_search_cap`); its old words are pinned in test_h1b_search_limits.
+    assert "snippets" in desc["web_search"] and "at most 1–2 broad searches" not in desc["web_search"]
+    assert "answer as soon as you can" not in desc["web_search"]
     assert "most authoritative page" in desc["web_extract"]
     assert "name the specific unknowns" in desc["web_extract"]
 

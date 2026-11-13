@@ -82,6 +82,9 @@ class TurnState:
     own_folder: Any = None
     offline_note: str = ""
     can_save: bool = False
+    # H1-b: True keeps the old "at most six comparison rows" words in the research-scope note (the user turned
+    # `lift_six_row_cap` off). Read once when the turn opens. DELETE-BY: v0.1.65, with the switch.
+    six_row_cap: bool = False
     # The table: read again after a provider refuses a schema (`_request`) and after a card adds a capability
     # (the batch), so a later call of the same batch is checked against the new one.
     wired: list[dict] = field(default_factory=list)

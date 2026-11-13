@@ -32,6 +32,7 @@ class Offer:
     nobody_to_ask: bool         # a task's turn with no card surface (a scheduled run). DELETE-BY: as at its read
     shell: bool
     bottom_layer: bool          # SUB5e: this conversation is a sub-session's sub-session (or its chain can't be read)
+    search_cap_lifted: bool     # H1-b: web_search's words leave out the 1-2 searches cap. DELETE-BY: v0.1.65, with the switch
 
 
 async def read_offer(skill_index: Callable[[], Awaitable[str]]) -> Offer:
@@ -73,12 +74,13 @@ async def read_offer(skill_index: Callable[[], Awaitable[str]]) -> Offer:
         # read-only commands back).
         nobody_to_ask = task_service.current() is not None and permissions.current_asker() is None
         shell = await settings_service.shell_enabled(db)
+        search_cap_lifted = await settings_service.lift_search_cap(db)
     bottom_layer = await _bottom_layer(context.conversation_id if context is not None else None)
     return Offer(in_task=in_task, in_job=in_job, can_ask=can_ask, browser=browser, mac=mac, hands=hands,
                  scheduled=scheduled, skills=skills, in_project=bool(context is not None and context.project_id),
                  default_read=default_read, workspace=workspace is not None, own_folder=own_folder, lan=lan, ssh=ssh,
                  enrolled=enrolled, folders_open=folders_open, nobody_to_ask=nobody_to_ask, shell=shell,
-                 bottom_layer=bottom_layer)
+                 bottom_layer=bottom_layer, search_cap_lifted=search_cap_lifted)
 
 
 async def _bottom_layer(conversation_id: str | None) -> bool:

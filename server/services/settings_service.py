@@ -46,6 +46,9 @@ _PLAIN_KEYS = (
                "heartbeat_interval_s", "lan_discovery_enabled", "ssh_enabled", "default_read_enabled",
                # K10-1: a folder's rules in each turn ("true" | "false"; default on). The UI comes with L11-0.
                "folder_rules_enabled",
+               # H1-b: two limits Arslan set on itself, each lifted by default ("true" | "false"; only "false" brings
+               # the old words back). No UI. DELETE-BY: v0.1.65, both, once the bench shows no regression.
+               "lift_search_cap", "lift_six_row_cap",
                # SBX-6a (the user's decision, 2026-11-02: off by default, as Anthropic's, with a switch): sandboxed commands may ask
                # macOS's certificate trust service ("true" | "false"; default off). Its switch is in Settings › What
                # Arslan can do › Terminal (SBX settings), written by PUT /settings only.
@@ -290,6 +293,20 @@ async def folder_rules_enabled(session: AsyncSession) -> bool:
     'false' turns it off, for example for a cloned repo whose rules the user doesn't want. A long-lived user switch,
     not an old path (§9)."""
     raw = await _get_raw(session, "folder_rules_enabled")
+    return raw is None or str(raw).strip().lower() != "false"
+
+
+async def lift_search_cap(session: AsyncSession) -> bool:
+    """H1-b: whether web_search's description leaves out "at most 1-2 broad searches ... answer as soon as you can".
+    Default ON (the limit is gone); only an explicit 'false' brings the old words back. DELETE-BY: v0.1.65."""
+    raw = await _get_raw(session, "lift_search_cap")
+    return raw is None or str(raw).strip().lower() != "false"
+
+
+async def lift_six_row_cap(session: AsyncSession) -> bool:
+    """H1-b: whether the status block after a page read leaves out "use at most six relevant comparison rows".
+    Default ON (the limit is gone); only an explicit 'false' brings the old words back. DELETE-BY: v0.1.65."""
+    raw = await _get_raw(session, "lift_six_row_cap")
     return raw is None or str(raw).strip().lower() != "false"
 
 

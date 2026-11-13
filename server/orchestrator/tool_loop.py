@@ -897,6 +897,18 @@ async def _budget_closing(trace: list, ws_root, started: float) -> str:
                                    files=", ".join(saved) + where)
 
 
+async def _six_row_cap_kept() -> bool:
+    """H1-b: whether the user turned `lift_six_row_cap` off, so the research-scope note keeps its old six-row words.
+    A setting that can't be read means the default: the limit stays gone. DELETE-BY: v0.1.65, with the switch."""
+    from server.db import session as db_session
+    from server.services import settings_service
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            return not await settings_service.lift_six_row_cap(db)
+    except Exception:  # noqa: BLE001 — a note's wording is never a reason to fail a turn
+        return False
+
+
 async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     """LOOP1 c3, the first phase: the turn's model, budget and task, the acceptance checks in the system text, the
     tool table, the trajectory, the lessons in view and what the turn shows as it is written. A turn that streams
@@ -935,6 +947,7 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     resolve_callable = _hiding(resolve_callable, drops) if resolve_callable is not None else resolve_tools
     wired = await resolve_tools()
     wired_keys = {t["key"] for t in wired}
+    state.six_row_cap = await _six_row_cap_kept()
     if stream_without_tools:
         if wired or allow_escalation:
             raise ValueError("plain streaming requires an explicitly empty tool set")
@@ -1169,8 +1182,11 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
         notes.append(
             "Research scope: deliver the smallest useful report answering the requested dimensions. "
             "For a question about one capability, do not expand into an inventory of unrelated README "
-            "differences. Unless comprehensive coverage is requested, use at most six relevant comparison "
-            "rows and short source quotations, with a concise conclusion and explicit unknowns. "
+            "differences. " +
+            # H1-b: the six-row cap, kept only for the `lift_six_row_cap` switch (OFF = these words). DELETE-BY: v0.1.65.
+            ("Unless comprehensive coverage is requested, use at most six relevant comparison "
+             "rows and short source quotations, with a concise conclusion and explicit unknowns. "
+             if state.six_row_cap else "") +
             "Do not add an exhaustive 'not mentioned' list that the user did not ask for. "
             "Omission from one quoted sentence is not absence from a document. Each shared claim must "
             "be supported by BOTH sources; otherwise attribute it only to the source that says it. "
