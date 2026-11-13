@@ -1186,7 +1186,8 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
             # H1-b: the six-row cap, kept only for the `lift_six_row_cap` switch (OFF = these words). DELETE-BY: v0.1.65.
             ("Unless comprehensive coverage is requested, use at most six relevant comparison "
              "rows and short source quotations, with a concise conclusion and explicit unknowns. "
-             if state.six_row_cap else "") +
+             if state.six_row_cap else
+             "Use short source quotations, with a concise conclusion and explicit unknowns. ") +
             "Do not add an exhaustive 'not mentioned' list that the user did not ask for. "
             "Omission from one quoted sentence is not absence from a document. Each shared claim must "
             "be supported by BOTH sources; otherwise attribute it only to the source that says it. "
