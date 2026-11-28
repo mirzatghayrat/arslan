@@ -85,3 +85,33 @@ async def test_fire_now_into_a_busy_conversation_is_due_on_the_next_tick(executi
     runs, row = await _state(execution_db, task.id)
     assert runs == [] and row.consecutive_failures == 0
     assert [t.id for t in await scheduler.due_tasks(datetime.utcnow())] == [task.id]
+
+
+async def test_a_conflict_after_the_fire_ran_is_not_read_as_busy(execution_db, monkeypatch):
+    """task_repository maps a locked database and a version race to `task_version_conflict` too, and the turn's own
+    writes after its body (a checkpoint, the finish) can raise it. That fire ran: it must not be made due again
+    (review of #1010, M1)."""
+    import pytest
+
+    from server.services import task_service
+    from server.services.task_repository import TaskError
+    fired = []
+
+    async def fake_answer(conversation_id, user_message, emit, **kw):
+        fired.append(user_message)
+        return "done"
+    monkeypatch.setattr(arslan_mod, "_handle_answer", fake_answer)
+    real = task_service.TaskRuntime.checkpoint
+
+    async def checkpoint(self, reason, **kw):
+        if reason == "attempt_output":
+            raise TaskError("task_version_conflict")
+        return await real(self, reason, **kw)
+    monkeypatch.setattr(task_service.TaskRuntime, "checkpoint", checkpoint)
+    task = await _task(execution_db)
+    with pytest.raises(TaskError):
+        await scheduler._fire(task)
+    runs, row = await _state(execution_db, task.id)
+    assert fired == ["summarise"] and runs == [("ok", "")]
+    assert row.next_due_at > datetime.utcnow()
+    assert await scheduler.due_tasks(datetime.utcnow()) == []
