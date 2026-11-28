@@ -204,7 +204,13 @@ def test_a_userinfo_split_by_white_space_comes_off_too(url, plain):
 
 @pytest.mark.parametrize("text", [f"push to {PLAIN} for {LOGIN}", f"push to {PLAIN}:8443 for {LOGIN}",
                                   "see https://[2001:db8::1]:22 for zz-ops@example.invalid",
-                                  "open https://例子.example now, mail zz-ops@example.invalid"])
+                                  "open https://例子.example now, mail zz-ops@example.invalid",
+                                  # #1012 review: the punctuation prose puts after a url, with and without a later `@`.
+                                  "open https://example.invalid, then run the tests",
+                                  "deploy to https://staging.example.invalid, then tell zz-ops@example.invalid",
+                                  "see [docs](https://example.invalid) and (https://example.invalid:8443)",
+                                  "open \"https://example.invalid\" or <https://example.invalid> now",
+                                  "the url is ‘https://example.invalid’; mail zz-ops@example.invalid!"])
 def test_a_host_cut_by_white_space_keeps_the_words_after_it(text):
     """What the split rule leaves: a url whose part after `://` is a host (a name, an IPv6 literal, a port) keeps the
     words after it, up to an `@` there (an ssh login, an e-mail address)."""

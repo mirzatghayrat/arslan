@@ -733,8 +733,8 @@ _WORD = re.compile(r"\S+")
 #: A `scheme://` url's part after `://` that white space (or the end) cuts before any `/`, `?`, `#` or `@`.
 _CUT_AUTHORITY = re.compile(r"(?<=://)[^/?#@\s]*(?=\s|\Z)")
 #: What such a part is when it is a whole host: a name (letters of any script, digits, `-`, `.`; no `_`) or an IPv6
-#: literal, with an optional port.
-_HOST = re.compile(r"(?:(?:[^\W_]|[-.])+|\[[0-9A-Fa-f:.]+\])(?::\d*)?")
+#: literal, with an optional port, and the punctuation prose puts after a url (`,` `)` `]` `"` `>` …; #1012 review).
+_HOST = re.compile(r"(?:(?:[^\W_]|[-.])+|\[[0-9A-Fa-f:.]+\])(?::\d*)?[,;:!)\]}>'\"’”»…]*")
 #: From there on to the first `@` before a `/`, `?` or `#`, white space included.
 _TO_AT = re.compile(r"[^/?#@]*@")
 
@@ -746,7 +746,7 @@ def _split_userinfo_off(text: str) -> str:
     login or e-mail address later in the text is not its userinfo)."""
     out, i = [], 0
     for m in _CUT_AUTHORITY.finditer(text):
-        if m.start() < i or _HOST.fullmatch(m.group()):
+        if _HOST.fullmatch(m.group()):
             continue
         at = _TO_AT.match(text, m.end())
         out += [text[i:m.start()], "" if at else "…"]
@@ -762,7 +762,7 @@ def shown_words(text: str) -> str:
     #901 follow-up: first, a userinfo that white space splits, whose first part is no host (`_split_userinfo_off`).
     Not covered: a credential that isn't a `scheme://` url's userinfo (a token as a word of its own, a password in a
     url's query); the words after a split userinfo that no `@` closes; and a split userinfo whose first part reads as
-    a host (a token of letters, digits, `-` and `.` only)."""
+    a host (a token of letters, digits, `-` and `.` only), whose whole userinfo then stays."""
     return _WORD.sub(lambda word: shown(word.group()), _split_userinfo_off(text))
 
 
