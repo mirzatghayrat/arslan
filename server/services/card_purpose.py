@@ -730,8 +730,12 @@ def _shown_purpose(purpose: dict) -> dict:
 
 
 _WORD = re.compile(r"\S+")
-#: A `scheme://` url's part after `://` that white space (or the end) cuts before any `/`, `?`, `#` or `@`.
-_CUT_AUTHORITY = re.compile(r"(?<=://)[^/?#@\s]*(?=\s|\Z)")
+#: A `scheme://` url's part after `://` that white space (or the end) cuts before any `/`, `?`, `#` or `@`. #1012
+#: review round 2 (b): a dash or a CJK or full-width mark ends a url in prose too (`https://example.invalid，…`), so
+#: it cuts the part as white space does. The cost: a userinfo with such a raw mark in it after a host-like start
+#: stays whole (no url holds one unencoded).
+_URL_END = "\u2010-\u2015\u3000-\u303f\uff00-\uffef"
+_CUT_AUTHORITY = re.compile(r"(?<=://)[^/?#@\s" + _URL_END + r"]*(?=[\s" + _URL_END + r"]|\Z)")
 #: What such a part is when it is a whole host: a name (letters of any script, digits, `-`, `.`; no `_`) or an IPv6
 #: literal, with an optional port, and the marks prose and Markdown put after a url (`.` `,` `;` `:` `!` `)` `]` `}`
 #: `>` quotes `…` and the backtick and `*`; #1012 review, both rounds). The name part is possessive (`++`): a plain `+`

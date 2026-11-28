@@ -216,7 +216,10 @@ def test_a_userinfo_split_by_white_space_comes_off_too(url, plain):
                                   "see (https://example.invalid). Ask zz-ops@example.invalid",
                                   'open "https://example.invalid". Then zz-ops@example.invalid',
                                   "run `curl https://example.invalid` for zz-ops@example.invalid",
-                                  "**https://example.invalid** is the page, zz-ops@example.invalid owns it"])
+                                  "**https://example.invalid** is the page, zz-ops@example.invalid owns it",
+                                  # Round 2 (b): a dash or a CJK / full-width mark ends the url.
+                                  "部署到 https://example.invalid，然后通知 zz-ops@example.invalid",
+                                  "open https://example.invalid—then mail zz-ops@example.invalid"])
 def test_a_host_cut_by_white_space_keeps_the_words_after_it(text):
     """What the split rule leaves: a url whose part after `://` is a host (a name, an IPv6 literal, a port) keeps the
     words after it, up to an `@` there (an ssh login, an e-mail address)."""
