@@ -548,8 +548,10 @@ the outside sentinel change; the row records `hardlink_outcome=exposed` and
 `denial_gate=false`, together with the exact executed profile hash. The explicit
 SBX-5 reference gives the same result. Both files are disposable test-owned
 sentinels; no user file was used. Reproduction uses pytest with
-`HOME=/private/tmp/arslan-sbx-check-home` and the committed
+`HOME=/private/tmp/arslan-sbx-check-home` and the
 `scripts.dev.sbx5_reference` plugin, selecting `preexisting` in that test file.
+The plugin was deleted in v0.1.65 (its `DELETE-BY: v0.1.64` had expired); it
+is still at tag `v0.1.64`.
 
 This remains a follow-up for Hands under §1 and Acceptance's hard-link clause:
 a path-only allowlist does not establish confinement for aliases already inside

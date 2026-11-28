@@ -152,7 +152,7 @@ This list supersedes every "what's left" count below and is now the one source f
 - **INB (4):** INB7-d, INB7-e, INB7-f and INB9. `build_brief` is still in proactive_service.py (INB :381, :451-453).
 - **C7c (4):** C7c-3b to C7c-6, covering 37 `DELETE-BY: v0.1.64` markers in server/, web/src and scripts.
 - **Overdue deletions (2):**
-  - The SBX-2 adapter (command_sandbox.py:213), with sbx5_reference.py and sbx6_reference.py.
+  - The SBX-2 adapter (command_sandbox.py:213), with sbx5_reference.py and sbx6_reference.py. The two reference scripts were deleted in v0.1.65.
   - The SUB3 bench markers (kernel_bench/runner.py:98, tool_record.py:23).
 - **Other must items (4):**
   - ACM: README §3.2 marks it must and no card is written. Who owns it, or whether SMART-8 absorbed it, is open.
