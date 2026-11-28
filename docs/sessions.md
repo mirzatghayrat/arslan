@@ -90,7 +90,7 @@
     - migrations that drop data.
 
     Deleting a guard, a hard rule or a test of the security surface counts as security surface, not deletion-only.
-  - **Security-surface PRs the author may auto-merge (user, 2026-11-01, in ⓪Plan's chat; in summary: from now on, a PR that touches the security surface may be merged by its author through auto-merge once another session has reviewed it at effort=max, OK'd it at the current head, and all five checks are green; since 2026-11-07 that OK is the `review-ok` status, the sixth required check, as in the merge flow above; Codex's PRs and PRs that change a Bridge frame are still merged by the user):**
+  - **Security-surface PRs the author may auto-merge (user, 2026-11-01, in ⓪Plan's chat; in summary: from now on, a PR that touches the security surface may be merged by its author through auto-merge once another session has reviewed it at effort=max, OK'd it at the current head, and all five checks are green; since 2026-11-07 that OK is the `review-ok` status, the sixth required check, as in the merge flow above; external agents' PRs and PRs that change a Bridge frame are still merged by the user):**
     - Conditions, all three:
       - another session reviewed it at effort=max;
       - ⓪Plan posted `review-ok` **at the current head**, after that review;
