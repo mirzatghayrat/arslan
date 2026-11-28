@@ -180,6 +180,37 @@ def test_the_machines_label_loses_a_urls_userinfo_and_nothing_else(label, plain)
     assert all(_no_userinfo(title) for title in titles)
 
 
+#: #901 follow-up: a url's userinfo that white space splits (no url holds one, but a reason or a label is free text),
+#: and the reason as the frame shows it (None: no `@` closes it, so only that the stand-in is gone is pinned).
+SPLIT = [("https://zz-user:FAKE part@example.invalid/zz", "push to https://example.invalid/zz now"),
+         ("https://FAKE_tok en@example.invalid", "push to https://example.invalid now"),
+         ("https://zz-user:FAKE", None)]
+
+
+@pytest.mark.parametrize("url, plain", SPLIT, ids=["user-pass", "token", "no-at"])
+def test_a_userinfo_split_by_white_space_comes_off_too(url, plain):
+    """#901 follow-up: word by word, a `scheme://` whose part after `://` ends at white space and isn't a host (with
+    an optional port) is the start of a userinfo, so it comes off up to the next `@` before a `/`, `?` or `#` (or is
+    hidden alone when there's none): in the frame's `why` and `remote_host`, and in every title."""
+    why = f"push to {url} now"
+    frame = protocol.propose_run_command("c", "git", ["push"], why=why, remote_host=why, fingerprints=["SHA256:zz"])
+    assert _no_userinfo(frame["why"]) and _no_userinfo(frame["remote_host"]), frame
+    assert plain is None or frame["why"] == frame["remote_host"] == plain
+    for lang in LANGS:
+        for where in FORMS:
+            assert _no_userinfo(card_purpose.phrase(LINE, why, lang=lang, **where)), (lang, where)
+        assert _no_userinfo(card_purpose.phrase("uptime", lang=lang, host=why)), lang
+
+
+@pytest.mark.parametrize("text", [f"push to {PLAIN} for {LOGIN}", f"push to {PLAIN}:8443 for {LOGIN}",
+                                  "see https://[2001:db8::1]:22 for zz-ops@example.invalid",
+                                  "open https://例子.example now, mail zz-ops@example.invalid"])
+def test_a_host_cut_by_white_space_keeps_the_words_after_it(text):
+    """What the split rule leaves: a url whose part after `://` is a host (a name, an IPv6 literal, a port) keeps the
+    words after it, up to an `@` there (an ssh login, an e-mail address)."""
+    assert card_purpose.shown_words(text) == text
+
+
 def test_a_long_label_loses_the_userinfo_before_the_titles_cut():
     """The title cuts the label to 80: a url's userinfo at each place that cut can fall is off before it."""
     for n in range(100):

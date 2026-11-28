@@ -730,6 +730,28 @@ def _shown_purpose(purpose: dict) -> dict:
 
 
 _WORD = re.compile(r"\S+")
+#: A `scheme://` url's part after `://` that white space (or the end) cuts before any `/`, `?`, `#` or `@`.
+_CUT_AUTHORITY = re.compile(r"(?<=://)[^/?#@\s]*(?=\s|\Z)")
+#: What such a part is when it is a whole host: a name (letters of any script, digits, `-`, `.`; no `_`) or an IPv6
+#: literal, with an optional port.
+_HOST = re.compile(r"(?:(?:[^\W_]|[-.])+|\[[0-9A-Fa-f:.]+\])(?::\d*)?")
+#: From there on to the first `@` before a `/`, `?` or `#`, white space included.
+_TO_AT = re.compile(r"[^/?#@]*@")
+
+
+def _split_userinfo_off(text: str) -> str:
+    """#901 follow-up: a url's userinfo that white space splits (`https://user:pa ss@host`). Its first part, cut at the
+    white space, is no host, so from `://` on it comes off up to the next `@` before a `/`, `?` or `#`, as one word's
+    would; with no such `@`, that part alone is hidden ("…"). A part that is a host keeps the words after it (an ssh
+    login or e-mail address later in the text is not its userinfo)."""
+    out, i = [], 0
+    for m in _CUT_AUTHORITY.finditer(text):
+        if m.start() < i or _HOST.fullmatch(m.group()):
+            continue
+        at = _TO_AT.match(text, m.end())
+        out += [text[i:m.start()], "" if at else "…"]
+        i = at.end() if at else m.end()
+    return "".join(out) + text[i:]
 
 
 def shown_words(text: str) -> str:
@@ -737,9 +759,11 @@ def shown_words(text: str) -> str:
     machine a command runs on), word by word: in such a text a url ends at white space, which a url can't hold, so its
     userinfo never runs on to an `@` in a word after it (the ssh login, `user@host`, a machine's label ends with, or an
     e-mail address), which `shown` on the whole text would take, and the words before it. White space as it is.
+    #901 follow-up: first, a userinfo that white space splits, whose first part is no host (`_split_userinfo_off`).
     Not covered: a credential that isn't a `scheme://` url's userinfo (a token as a word of its own, a password in a
-    url's query), nor a userinfo with white space in it (no url has one)."""
-    return _WORD.sub(lambda word: shown(word.group()), text)
+    url's query); the words after a split userinfo that no `@` closes; and a split userinfo whose first part reads as
+    a host (a token of letters, digits, `-` and `.` only)."""
+    return _WORD.sub(lambda word: shown(word.group()), _split_userinfo_off(text))
 
 
 def shown_name(text, limit: int) -> str:
