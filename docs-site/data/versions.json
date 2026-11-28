@@ -2472,5 +2472,30 @@
       }
     ],
     "commit_count_no_merges_since_previous_tag": 361
+  },
+  {
+    "version": "v0.1.64",
+    "title": "只在必要时询问、命令在沙箱里运行、旁聊、子会话",
+    "date": "2026-11-18",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-11-18T12:51:31Z",
+    "published_at_shanghai": "2026-11-18T20:51:31+08:00",
+    "summary": "“仅在有风险时询问”重新成为默认；每个对话有自己的模式；命令在默认拒绝的沙箱里运行，只经 Arslan 代理联网；定时任务在沙箱里运行无需确认的命令；旁聊；子会话；iPhone 快速提问；移除收件箱和晨报。",
+    "status": "published_stable",
+    "tagged_commit": "23950bf5658da59b7ff8f4d27f2504f6a776eaa5",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.64",
+        "published_at": "2026-11-18T12:51:31Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.63...v0.1.64"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 719
   }
 ]
