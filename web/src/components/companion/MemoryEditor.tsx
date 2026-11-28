@@ -54,9 +54,6 @@ export default function MemoryEditor({ entry, projects, onClose, onSaved }: {
         <label className="space-y-1 text-sm">{t("companion.scope")}
           <select className={inputClass} value={scope.kind} onChange={(event) => { setScope({ kind: event.target.value as MemoryScope["kind"], id: null }); setScopeConfirmed(false); }}>
             {(["global", "project", "domain"] as const).map(value => <option key={value} value={value} disabled={referenceEnabled && value !== "project"}>{t(`companion.${value}`)}</option>)}
-            {/* C7c-4: no new expert-scope memory (the server refuses it). An old entry still in that scope shows it,
-                not selectable, so editing it means moving it to another scope. DELETE-BY: v0.1.64, with C7c-5. */}
-            {entry?.scope.kind === "expert" && <option value="expert" disabled>{t("companion.expert")}</option>}
           </select>
         </label>
       </div>

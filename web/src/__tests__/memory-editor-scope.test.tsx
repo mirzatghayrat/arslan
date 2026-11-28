@@ -15,13 +15,3 @@ it("C7c-4: a new memory cannot be put in an expert's own scope", async () => {
   render(<MemoryEditor projects={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
   expect(scopeOptions().map(option => option.value)).toEqual(["global", "project", "domain"]);
 });
-
-it("C7c-4: an old expert-scope entry shows its scope, but it cannot be chosen again", async () => {
-  await i18n.changeLanguage("en");
-  const entry = { id: "e1", version: 1, content: "Old expert note", kind: "preference",
-    scope: { kind: "expert", id: "3" }, sensitivity: "normal", use_policy: "local_only", status: "quarantined" } as unknown as MemoryEntry;
-  render(<MemoryEditor entry={entry} projects={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
-  expect(screen.getByLabelText(i18n.t("companion.scope"))).toHaveValue("expert");
-  expect(scopeOptions()).toContainEqual({ value: "expert", disabled: true });
-  expect(screen.queryByLabelText(i18n.t("companion.scopeId"))).toBeNull();
-});
