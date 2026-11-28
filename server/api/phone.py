@@ -201,7 +201,7 @@ async def phone_update_conversation(conversation_id: str, body: ConversationUpda
 
     Not covered here (the other half of "its quick turns never teach"): remember and memory_note in later turns
     may still draw on the quick turns, which stay in the model's history. With INB2 (#475), a quick turn that
-    called any of its four tools is recorded as having read outside content, so an "about you" entry written in
+    called any of its tools is recorded as having read outside content, so an "about you" entry written in
     the turned conversation waits for the user. A quick turn with no tool is not recorded so: what the user said
     in it may still be saved as an "about you" entry directly.
 
