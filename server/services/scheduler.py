@@ -454,10 +454,15 @@ async def _fire(task: ScheduledTask) -> None:
     from arslan.companion.memory import MemoryError
     from server.orchestrator import command_gate, untrusted
     from server.services import heartbeat, presence, task_context
+    from server.services.task_repository import TaskError
     cid = task.conversation_id or f"scheduled-{task.id}"
     from server.services import desktop_status
 
+    started = False
+
     async def body(sink):
+        nonlocal started
+        started = True
         return await _fire_body(task)
     # ASK1-b: the fire starts from what the turn that wrote or last changed its prompt had read (`outside_seen`,
     # migration 0097; true for tasks from before it). True: its commands run offline, with NET-a's switch on or off
@@ -477,6 +482,23 @@ async def _fire(task: ScheduledTask) -> None:
             except MemoryError as exc:
                 if exc.code != CONVERSATION_DELETED:
                     raise
+            except TaskError as exc:
+                # v0.1.65: a turn is running in the conversation, so the one-active-turn index refused the fire's
+                # start (task_service.run_turn) before its body wrote a run row. Not a failure: the task is due now,
+                # so the next tick fires it once the conversation is free; that also covers a "fire now" from the
+                # API, whose task may not be due yet. Before, this escaped as a crash, logged every tick.
+                # The same code also comes from the turn's own writes after the body ran (a checkpoint, the finish:
+                # task_repository maps a locked database and a version race to it): that fire ran, so it raises.
+                if exc.code != "task_version_conflict" or started:
+                    raise
+                async with db_session.AsyncSessionLocal() as db:
+                    row = await db.get(ScheduledTask, task.id)
+                    if row is not None and row.enabled:
+                        now = datetime.utcnow()
+                        row.next_due_at = min(row.next_due_at or now, now)
+                        await db.commit()
+                logger.info("scheduled task %s: conversation %s is busy, firing on the next tick", task.id, cid)
+                return
     await _pause_deleted_conversation(task.id)
 
 
