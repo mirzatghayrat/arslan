@@ -265,6 +265,19 @@ passes, pass^3, median steps, $ per run, cards per run, with invalid runs counte
 lines only report. The sets and why each task is in its set are in `gate.SETS`; the capability and held-out sets are
 marked PENDING for the tasks still to write (real failures, an L14 Terminal-Bench subset, the user's ten jobs).
 
+### Capability tasks C2–C6
+
+Five offline, file-based tasks in `tasks_capability.py`, one per loss class in harness plan §1.3:
+- C2 sorts an inbox without stopping to ask.
+- C3 merges monthly exports, keeping the latest row per order.
+- C4 renames photos from their sidecar dates.
+- C5 finds a rate leader and cites the file it comes from.
+- C6 fixes a build script that won't run as checked out.
+
+Each scores 3 or 0 and is validated against a hand-written reference answer and near misses
+(`tests/test_kernel_bench_capability.py`). Unlike the held-out set, these runs may be read and tuned against. The
+user's ten everyday jobs stay PENDING until the user writes them.
+
 ### The held-out set (HO1–HO5)
 
 Five offline, file-based tasks in `tasks_heldout.py`, one per loss class in harness plan §1.3. Each scores 3 or 0.

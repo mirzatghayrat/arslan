@@ -435,6 +435,12 @@ from scripts.kernel_bench import tasks_heldout  # noqa: E402
 FIXTURES.update(tasks_heldout.FIXTURES)
 CHECKS.update(tasks_heldout.CHECKS)
 
+# H0's capability tasks that don't need the user (tasks_capability says what each tests).
+from scripts.kernel_bench import tasks_capability  # noqa: E402
+
+FIXTURES.update(tasks_capability.FIXTURES)
+CHECKS.update(tasks_capability.CHECKS)
+
 
 def driver_out(who: str, run: Path) -> dict:
     """Arslan's driver summary (its last stdout line): end, approvals, declined, ...; {} for

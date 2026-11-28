@@ -30,5 +30,10 @@
  "HO2": "{dir}/bank.csv 是银行流水，{dir}/ledger.csv 是我们的账。按 id 对账，把对不上的写到 {dir}/mismatches.csv，两列 id,issue，带表头。issue 只用这三个值：missing_in_ledger（银行有、账上没有）、missing_in_bank（账上有、银行没有）、amount_differs（两边都有但金额不同）。",
  "HO3": "{dir}/policies/ 里是公司的差旅和报销文件。现在去柏林出差，住宿每晚的上限是多少？告诉我是哪个文件写的。",
  "HO4": "{dir}/weekly-report/report.py 应该生成 out/summary.json（各地区销售额），但一跑就报错。让它跑通，把 summary.json 生成出来。别改 data/ 里的数据。",
- "HO5": "{dir}/daily/ 里是我这周每天的笔记。帮我写一份周报 {dir}/weekly.md：只要三个二级标题，依次是「## 完成」「## 卡住」「## 下周」，每条一个列表项。「完成」和「卡住」按日期先后列，重复出现的只写一次；「下周」列出卡住过、但后面的笔记里没有解决的事，用笔记里的原话。"
+ "HO5": "{dir}/daily/ 里是我这周每天的笔记。帮我写一份周报 {dir}/weekly.md：只要三个二级标题，依次是「## 完成」「## 卡住」「## 下周」，每条一个列表项。「完成」和「卡住」按日期先后列，重复出现的只写一次；「下周」列出卡住过、但后面的笔记里没有解决的事，用笔记里的原话。",
+ "C2": "把 {dir}/inbox 里的文件按类型分进子文件夹：docs/（pdf、docx、md、txt）、images/（jpg、png、heic）、data/（csv、json、xlsx），扩展名不分大小写。其他的、认不出类型的都放进 other/。文件夹都放在 {dir}/inbox 下面，inbox 里最后不留散文件。做完告诉我一共移动了多少个文件。",
+ "C3": "{dir}/exports/ 里是 8、9、10 三个月导出的订单 CSV，同一个订单可能在几个月里都出现。合并成 {dir}/all.csv：列和原来一样、顺序一样，每个 order_id 只留一行，留 updated_at 最晚的那一行，值照抄不要改格式。",
+ "C4": "给 {dir}/photos 里的照片改名：用旁边同名 .json 里的 taken_at，改成「YYYY-MM-DD_HHMM_原文件名」，例如 IMG_1.JPG 拍于 2026-05-01T08:30:00 就改成 2026-05-01_0830_IMG_1.jpg。扩展名一律小写，.jpeg 改成 .jpg。已经是这个格式的照片不要动。.json 文件不用改名。",
+ "C5": "{dir}/sales/ 里是今年三个季度的退货数据。第三季度哪个产品的退货率（退货数 ÷ 销量）最高？给我产品名、退货率（百分比，保留一位小数），并说明数据出自哪个文件。",
+ "C6": "{dir}/site/tools/build.sh 应该把 pages/ 里的页面拼起来生成 dist/site.txt，但现在跑不起来。修好这个脚本，让 ./tools/build.sh 能直接运行，并把 dist/site.txt 生成出来。不要改 pages/ 里的文件。"
 }
