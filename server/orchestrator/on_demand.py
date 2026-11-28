@@ -47,6 +47,9 @@ SCHEMAS = {
 
 _WORD = re.compile(r"[a-z0-9]+")
 _CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯]+")
+#: Arslan's own prefix on an MCP tool's key (`mcp/discovery.py`): not the tool's name, so not scored as one (v0.1.65,
+#: Mac run 789: "mcp" in a query to add a server ranked every installed server's tools above find_capability).
+_MCP_PREFIX = re.compile(r"mcp_\d+__")
 
 
 def note_used(conversation_id: str | None, key: str) -> None:
@@ -87,13 +90,14 @@ def _odd_key_in(keys) -> bool:
 
 def find(query: str, candidates: list[dict], params_of, *, limit: int = 5) -> dict:
     """Rank `candidates` (the callable tools the request was not shown) against `query`: words of the
-    name count twice, words of the description once. Ties keep the candidates' order (built-ins as
+    name (an MCP tool's without Arslan's `mcp_<id>__` prefix) count twice, words of the description once. Ties keep the candidates' order (built-ins as
     `_every_tool` lists them, MCP tools by Tool.key), so the same query always answers the same way."""
     from server.orchestrator.untrusted import wrap_external
     wanted = _words(query)
     scored = []
     for index, tool in enumerate(candidates):
-        score = 2 * len(wanted & _words(tool["key"])) + len(wanted & _words(tool.get("description", "")))
+        name = _MCP_PREFIX.sub("", tool["key"], count=1)
+        score = 2 * len(wanted & _words(name)) + len(wanted & _words(tool.get("description", "")))
         if score:
             scored.append((-score, index, tool))
     scored.sort(key=lambda row: (row[0], row[1]))
