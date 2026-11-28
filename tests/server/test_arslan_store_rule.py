@@ -10,7 +10,7 @@ import pytest
 from server.orchestrator import command_gate
 from server.orchestrator.turn_state import ToolTurn
 from server.registry import executors, file_tools
-from server.services import command_sandbox, hard_rules, run_temp, terminal_policy as tp, tool_outputs
+from server.services import command_sandbox, hands_client, hard_rules, run_temp, terminal_policy as tp, tool_outputs
 from tests.server.test_file_tools import ws  # noqa: F401 — fixture
 
 HOME_SPELLINGS = [
@@ -58,6 +58,44 @@ def test_a_near_miss_is_not_refused(command):
     assert tp.assess(command).rule != tp.ARSLAN_STORE
 
 
+@pytest.mark.parametrize("command", [
+    "ls ~user/Library/Application\\ Support/Arslan",             # ~<login> (the stand-in home is named `user`)
+    "cp x.db y$HOME/Library/Application\\ Support/Arslan/x",       # $HOME glued to what comes before it
+    "cat a${HOME}/.arslan/x",
+    "ls ~//Library/Application\\ Support//Arslan",                 # a doubled /
+    "ls ~/./Library/./Application\\ Support/Arslan",              # /./
+    "ls ~/Desktop/../Library/Application\\ Support/Arslan",        # <name>/..
+])
+def test_the_spellings_round_1_found_are_refused(command):
+    """#1019 review, M2."""
+    assert tp.assess(command).rule == tp.ARSLAN_STORE, command
+
+
+def test_a_home_folder_that_is_a_link_is_read_by_either_name(tmp_path, monkeypatch):
+    """The list holds real paths; `~` spells the link's. Both names of the same folder are refused."""
+    (tmp_path / "linked").symlink_to(tmp_path / "user")
+    monkeypatch.setenv("HOME", str(tmp_path / "linked"))
+    assert all(str(p).startswith(str((tmp_path / "user").resolve())) or "data" in str(p)
+               or "Arslan Hands" in str(p) for p in command_sandbox.arslan_protected())
+    for command in ("ls ~/.arslan", f"ls {(tmp_path / 'user').resolve()}/.arslan", f"ls {tmp_path / 'linked'}/.arslan"):
+        assert tp.assess(command).rule == tp.ARSLAN_STORE, command
+
+
+def test_hands_folder_is_refused_by_its_own_path(tmp_path, monkeypatch):
+    """#1019 review, M3: a Hands folder that no other entry of the list holds, so only its own entry refuses it."""
+    hands = tmp_path / "elsewhere" / "zz-hands"
+    hands.mkdir(parents=True)
+    monkeypatch.setattr(hands_client, "folder", lambda: hands)
+    assert tp.assess(f"ls {hands}/token").rule == tp.ARSLAN_STORE
+    assert tp.assess(f"ls {hands.parent}/zz-other").rule != tp.ARSLAN_STORE
+
+
+def test_a_backslash_inside_a_name_is_read_through(tmp_path):
+    """#1019 review, M3: `_forms`' normalized form takes the escape off, so the rule needs no pass of its own."""
+    for command in ("ls ~/.ars\\lan", "ls ~/.ars\\\nlan", "bash -c 'ls ~/.ars\\lan'"):
+        assert tp.assess(command).rule == tp.ARSLAN_STORE, command
+
+
 def test_a_saved_copy_this_conversation_was_given_stays_readable_by_a_command():
     """The kernel's one exception: the copies this conversation was given, file by file; another conversation's,
     or the outputs folder itself, stays refused."""
@@ -67,8 +105,24 @@ def test_a_saved_copy_this_conversation_was_given_stays_readable_by_a_command():
     assert tp.assess(f"wc -l '{path}'").level == "run"
     assert tp.assess(f"ls {path.parent}").rule == tp.ARSLAN_STORE
     assert tp.assess(f"cat {path}x").rule == tp.ARSLAN_STORE
+    # #1019 review, M1: the kernel lets a command read that file and nothing else, so only a reader of it, by name.
+    for command in (f": > {path}", f"echo x >> {path}", f"cat a.txt >{path}", f"mv {path} /tmp/x",
+                    f"chmod 600 {path}", f"truncate -s 0 {path}", f"sed -i '' 1d {path}", f"cat {path}/x",
+                    f"cat {path} && rm {path}"):
+        assert tp.assess(command).rule == tp.ARSLAN_STORE, command
     tool_outputs.conversation.set("c2")
     assert tp.assess(f"cat {path}").rule == tp.ARSLAN_STORE
+
+
+def test_a_saved_copy_under_a_folder_name_with_a_space_stays_readable(tmp_path, monkeypatch):
+    """Arslan's data folder is under Application Support, so a real copy's path has a space in it."""
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "Application Support" / "data"))
+    tool_outputs.conversation.set("c1")
+    path = tool_outputs.save("x\n", label="command")
+    assert " " in str(path)
+    assert tp.assess(f"cat '{path}'").level == "run"
+    assert tp.assess(f'head -n 5 "{path}"').level == "run"
+    assert tp.assess(f"rm '{path}'").rule == tp.ARSLAN_STORE
 
 
 async def test_read_file_still_reads_a_saved_tool_output(ws):  # noqa: F811

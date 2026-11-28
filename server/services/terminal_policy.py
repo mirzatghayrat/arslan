@@ -1566,8 +1566,13 @@ def _forbid(text: str, texts: tuple[str, ...]) -> Assessment | None:
 # or Hands' folder, inside the sandbox or out, is refused before any card. The kernel already closes these paths to
 # every command (`command_sandbox.default_protected`, `minimal_profile`); this refuses early, with a way forward, so no
 # card asks the user to let a command read the database (its memory, conversations and stored keys). One list: the
-# kernel's (`command_sandbox.arslan_protected`), with its one exception, the saved copies this conversation was given
-# (`tool_outputs.given`, read file by file).
+# kernel's (`command_sandbox.arslan_protected`), with its one exception, a saved copy this conversation was given
+# (`tool_outputs.given`): read by name, by a program that only reads (`_COPY_READERS`), with no redirection onto it.
+# Spelt out before matching: quotes (backslash escapes: `_forms`' normalized form), `~` and `~<login>`, `$HOME` and
+# `${HOME}` anywhere, a doubled `/`, `/./` and `<name>/..`, and a home folder that is a link (either spelling).
+# Not read here, so left to the kernel (#1019 review): a relative path (after `cd`, from a working folder inside, or an
+# option's bare value), a link named in the text, a glob, `$VAR` pieces, a percent-encoded `file:` or SQLite URI, and
+# a path built inside a script; a form that already asks keeps its card.
 ARSLAN_STORE = "arslan-store"
 _ARSLAN_STORE_WHY = ("reads or changes Arslan's own data folder, which holds the user's memory, conversations and "
                      "stored keys. To add an MCP server, skill or plugin, use find_capability, then "
@@ -1575,33 +1580,67 @@ _ARSLAN_STORE_WHY = ("reads or changes Arslan's own data folder, which holds the
                      "folder is the user's to do in Finder or Terminal")
 #: A path's end: what can't continue a file name in a command once its quotes and escapes are off.
 _PATH_END = r"(?=$|[/\s;&|()<>`])"
-#: `~`, `$HOME` and `${HOME}` where a path can start: at the start, after white space, `=`, `:` or an opening bracket.
-_HOME_WORD = re.compile(r"(?:(?<=^)|(?<=[\s=:(<]))(?:~(?=/|$|\s)|\$\{HOME\}|\$HOME\b)")
+#: The end of a saved copy's name, read as one file: no `/` may follow it.
+_FILE_END = r"(?=$|[\s;&|()<>`])"
+#: `$HOME` and `${HOME}` anywhere; `~` where a path can start (the start, white space, `=`, `:`, an opening bracket).
+_HOME_VAR = re.compile(r"\$\{HOME\}|\$HOME\b")
+#: Programs that only read the files they are given: the one use of a saved copy a command is let do by name.
+_COPY_READERS = frozenset({"cat", "head", "tail", "less", "more", "wc", "grep", "egrep", "fgrep", "rg", "cut", "file",
+                           "stat", "jq", "diff", "cmp", "strings", "od", "xxd", "shasum", "md5", "nl", "tac"})
 
 
-def _plain_paths(form: str, home: str) -> str:
-    """`form` with its quotes and backslash escapes off and the home folder spelt out, so a path reads as one string
-    however it is written (`~/Library/"Application Support"/Arslan`, `$HOME/Library/Application\\ Support/Arslan`).
-    Words this joins or splits only add matches."""
-    plain = re.sub(r"\\(.)", r"\1", form, flags=re.S).replace("'", "").replace('"', "")
-    return _HOME_WORD.sub(lambda _m: home, plain)
+def _plain_paths(form: str, homes: tuple[str, ...], logins: tuple[str, ...]) -> str:
+    """`form` with its quotes off, `~`, `~<login>`, `$HOME` and `${HOME}` spelt as `homes[0]`, and `//`, `/./` and
+    `<name>/..` folded, so a path reads as one string however it is written (`~/Library/"Application Support"/Arslan`).
+    Backslash escapes are already off in the normalized form `_forms` gives (#1019 review: a second pass here was dead
+    code). Words this joins or splits only add matches."""
+    plain = form.replace("'", "").replace('"', "")
+    home = homes[0]
+    plain = _HOME_VAR.sub(lambda _m: home, plain)
+    tilde = r"~(?:" + "|".join(map(re.escape, logins)) + r")?" if logins else r"~"
+    plain = re.sub(r"(?:(?<=^)|(?<=[\s=:(<]))" + tilde + r"(?=/|$|\s)", lambda _m: home, plain)
+    plain = re.sub(r"/(?:\.?/)+", "/", plain)
+    while True:
+        folded = re.sub(r"/[^/\s.][^/\s]*/\.\.(?=/|$|\s)", "", plain, count=1)
+        if folded == plain:
+            return plain
+        plain = folded
+
+
+def _copy_reads_only(form: str, plain: str, copy: str, homes: tuple[str, ...], logins: tuple[str, ...]) -> bool:
+    """Whether every command of `form` with `copy` as a word (spelt out as `_plain_paths` does) is a program that only
+    reads, and nothing in `plain` redirects onto it."""
+    named = [words for words in _command_words(form)
+             if any(_plain_paths(w, homes, logins).lower() == copy.lower() for w in words[1:])]
+    return bool(named) and all(words[0].rsplit("/", 1)[-1].lower() in _COPY_READERS for words in named) \
+        and not re.search(r">[>|&]?\s*" + re.escape(copy), plain, re.I)
 
 
 def _names_arslan_store(texts: tuple[str, ...]) -> bool:
     """Whether a form of the command names a path of `command_sandbox.arslan_protected()`, or one inside it, other than
-    a saved copy this conversation was given. Case-insensitive, as the Mac's disk is by default."""
+    a saved copy this conversation was given, read as `_copy_reads_only` says. Case-insensitive, as the Mac's disk is
+    by default."""
+    import os as os_module                  # the module itself: tests stand in for this module's `os`
+    import pwd
     from pathlib import Path
     from server.services import command_sandbox, tool_outputs
-    protected = [str(p) for p in command_sandbox.arslan_protected()]
-    given = [str(p) for p in tool_outputs.given(tool_outputs.conversation.get())]
     home = str(Path.home())
+    real_home = str(Path(home).resolve())
+    protected = []
+    for p in map(str, command_sandbox.arslan_protected()):
+        protected.append(p)
+        if real_home != home and (p == real_home or p.startswith(real_home + "/")):
+            protected.append(home + p[len(real_home):])         # the home folder by its link's name
+    logins = tuple(dict.fromkeys(n for n in (Path(home).name, pwd.getpwuid(os_module.getuid()).pw_name) if n))
+    given = [str(p) for p in tool_outputs.given(tool_outputs.conversation.get())]
     for form in texts:
-        plain = _plain_paths(form, home)
+        plain = _plain_paths(form, (home,), logins)
         low = plain.lower()
         for path in protected:
             for m in re.finditer(re.escape(path) + _PATH_END, plain, re.I):
-                if not any(low.startswith(copy.lower(), m.start()) and re.match(_PATH_END, plain[m.start() + len(copy):])
-                           for copy in given):
+                copy = next((c for c in given if low.startswith(c.lower(), m.start())
+                             and re.match(_FILE_END, plain[m.start() + len(c):])), None)
+                if copy is None or not _copy_reads_only(form, plain, copy, (home,), logins):
                     return True
     return False
 
