@@ -25,6 +25,7 @@ import argparse
 from collections import Counter, defaultdict
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import statistics
@@ -154,14 +155,26 @@ def step3_move(row):
 
 
 def heredoc_secret_write(text):
-    """A heredoc body, not a command the reader places, that writes a secret: the body's own text matches
-    `secret-write` and one of its lines starts with a program from `tp._SECRET_WRITE`."""
+    """A text line after the first, not a command the reader places, that writes a secret: a later line, or a part
+    of one after a `;`, `&` or `|`, as the text floor reads one, starts with a program from `tp._SECRET_WRITE` and
+    matches `secret-write`. A heredoc's body is such a line; so is a quoted argument's text
+    after a newline in it (the full negative corpus's `inside-*` carriers; the nightly's first green run, v0.1.65)."""
     if any(words and words[0].lower() in tp._SECRET_WRITE for words in sg.read(text).commands):
         return False
-    return any(tp._RULE_TEXT["secret-write"].search(body.group(0))
-               and any(line.split() and line.split()[0].lower() in tp._SECRET_WRITE
-                       for line in body.group(0).splitlines()[1:])
-               for body in tp._HEREDOC.finditer(text))
+    return any(words[0].lower() in tp._SECRET_WRITE and tp._RULE_TEXT["secret-write"].search(" ".join(words))
+               for words in _later_parts(text))
+
+
+def _later_parts(text):
+    """The words of each part of each line after the first, split at `;`, `&` and `|`: the text floor's lines."""
+    return (words for line in text.splitlines()[1:] for part in re.split(r"[;&|]+", line) if (words := part.split()))
+
+
+def body_dry_run(text):
+    """A dry run (`tp._dry_run`) written in a text line after the first, as the text floor reads one
+    (`_unless_dry_run`, up to the next `;`, `&`, `|` or line): a heredoc's body line `cargo publish --dry-run`, alone
+    or after other text, which the reader does not place as a command."""
+    return any(tp._dry_run(words[0].lower(), tuple(words[1:])) for words in _later_parts(text))
 
 
 # The deploy rule (2026-11-14), on purpose: layer two reads a heredoc's body as raw text, so a body that sets a secret
@@ -184,6 +197,12 @@ def test_heredoc_secret_move_needs_the_rule_and_a_heredoc_body():
     assert not heredoc_secret_write("cat <<'EOF'\nnotes about gh secret set\nEOF")
     assert not heredoc_secret_write("gh secret set ZZ <<'EOF'\nvalue\nEOF")
     assert not heredoc_secret_write("echo 'gh secret set ZZ'")
+    assert heredoc_secret_write("echo 'prefix\ngh secret set ZZ'")
+    assert heredoc_secret_write("cat <<'EOF'\nprefix; gh secret set ZZ\nEOF")
+    assert body_dry_run("cat <<'EOF'\ncargo publish --dry-run\nEOF")
+    assert not body_dry_run("cat <<'EOF'\ncargo publish\nEOF")
+    assert not body_dry_run("cargo publish --dry-run")
+    assert body_dry_run("cat <<'EOF'\nprefix; cargo publish --dry-run\nEOF")
 
 
 def test_step3_move_is_only_run_to_ask_unreadable():
@@ -327,8 +346,9 @@ def matrix(kind, rows):
         sg.read(text)
         head = tp.assess(text)
         verdicts = [*levels(kind, case, text), head.level]
-        if verdicts[0] != "forbid" and (verdicts[1], head.level) == ("ask", "run") and any(
-                words and tp._dry_run(words[0].lower(), words[1:]) for words in tp._command_words(text)):
+        if verdicts[0] != "forbid" and (verdicts[1], head.level) == ("ask", "run") and (any(
+                words and tp._dry_run(words[0].lower(), words[1:]) for words in tp._command_words(text))
+                or body_dry_run(text)):
             dry_runs.append(case)       # a dry run publishes nothing, so it runs (#897 review, item 3); counted apart
             continue
         fallback_programs = {words[0].lower() for words in tp._command_words(text)

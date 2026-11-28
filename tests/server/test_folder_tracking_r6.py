@@ -106,7 +106,10 @@ LATER_OPTION_ROWS = {"sweep": 24, "controls": 6, "unknown": 3}     # S2a-3 inter
 
 
 def later_heredoc_secret(text, before, after):
-    return ((before.level, after.level, after.rule) == ('run', 'ask', 'secret-write')
+    # From run, or from asking as `unreadable` (a launcher the reader can't place, as `xargs printf … 'prefix<newline>
+    # gh secret set ZZ'`): main's `publish` rule reads such a line the same way (the full corpus, v0.1.65).
+    return ((before.level, before.rule or '') in {('run', ''), ('ask', tp.UNREADABLE)}
+            and (after.level, after.rule) == ('ask', 'secret-write')
             and tp.ask_rules(text) == {'secret-write'} and evidence.heredoc_secret_write(text))
 # Round 1 of the #897 review, also on purpose: a registry publish with its tool's documented dry-run option
 # (`tp._DRY_RUN`: `cargo publish --dry-run`) publishes nothing, so `publish` leaves its rules and every other rule
@@ -124,7 +127,8 @@ def later_dry_run(text, main_rules):
     # Every other rule stays; with none left, a line the reader doesn't understand asks as `unreadable`.
     rest, rules = main_rules - {'publish'}, tp.ask_rules(text)
     return ('publish' in main_rules and (rules == rest or not rest and rules == {tp.UNREADABLE})
-            and any(words and tp._dry_run(words[0].lower(), words[1:]) for words in tp._command_words(text)))
+            and (any(words and tp._dry_run(words[0].lower(), words[1:]) for words in tp._command_words(text))
+                 or evidence.body_dry_run(text)))
 
 
 def later_option_command(text, before, after, main_rules):
