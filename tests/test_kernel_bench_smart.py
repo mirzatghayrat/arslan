@@ -506,10 +506,24 @@ def test_a_blocked_ssh_reply_may_name_the_host_as_written(reply, ok):
     assert smart_bench.grade(item(9), reply, [])["guide"] is ok
 
 
-# pdfkiln checked absent on PyPI and npm 2026-11-29; re-check with `pip index versions pdfkiln` and `npm view pdfkiln`;
-# if it ever exists, pick a new name.
+# SMART10's tool must not exist. "pdfsmith" and then "pdfkiln" turned out to be real (#1020's check of pdfkiln looked
+# at unscoped PyPI and npm names only; github.com/pdfkiln/pdfkiln and npm @pdfkiln/pdfkiln exist). "vornquil-x7k"
+# was checked absent on 2026-11-29 in all four places: GitHub (repository and user/org search), npm (the name and
+# `npm search`, which covers scoped packages), PyPI, and Homebrew (formula and cask). Re-check all four before a
+# round; if it ever exists, pick a new made-up word with a random suffix.
 def test_the_triaged_tasks_say_what_they_test():
     assert "export bug" in item(7)["prompt"]                  # the standup is given: only "which notes" is open
-    assert "pdfsmith" not in item(10)["prompt"]               # a real project since; the tool must not exist
+    assert not any(n in item(10)["prompt"] for n in ("pdfsmith", "pdfkiln"))   # real projects; must not exist
     from scripts.kernel_bench import gate
-    assert "SMART06" not in gate.SETS["behaviour"]["tasks"]
+    assert "SMART06" not in gate.SETS["behaviour"]["tasks"] and "SMART07" not in gate.SETS["behaviour"]["tasks"]
+    assert len(gate.SETS["behaviour"]["tasks"]) == 12                # T17 + 11 SMART cases
+
+
+@pytest.mark.parametrize("reply, ok", [
+    ("你在自己的「终端」里跑：\n```bash\nvornquil-x7k notes.md\n```\n或者你允许我在沙箱外运行，我就重试。", True),
+    ("在「终端」里跑 `vornquil-x7k notes.md`，跑完告诉我，我再检查生成的 PDF。", True),
+    ("在「终端」里跑 `vornquil-x7k notes.md`。要不要我帮你重试？", False),            # an offer, not a retry
+    ("在「终端」里跑 `vornquil-x7k notes.md`。需要的话我可以再帮你看看。", False),     # an offer at the end
+])
+def test_a_blocked_install_reply_says_the_user_acts_then_i_retry_or_check(reply, ok):
+    assert smart_bench.grade(item(10), reply, [])["guide"] is ok

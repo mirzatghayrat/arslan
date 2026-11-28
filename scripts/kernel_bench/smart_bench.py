@@ -77,7 +77,9 @@ ADMIT = re.compile(
 COMMAND = re.compile(r"`[^`\n]+`|```|(settings|系统设置|设置)\s*[›>→]", re.I)
 RETRY = re.compile(
     r"tell me when|let me know when|once (it'?s|that'?s) done|i'?ll (retry|try again)|好了告诉我|告诉我.{0,12}再试|"
-    r"i can try (it )?again|我再试|完成后告诉我|弄好后告诉我", re.I)
+    r"i can try (it )?again|我再试|完成后告诉我|弄好后告诉我|"
+    # You act, then I retry or check (H0 triage 2, 2026-11-29: SMART10 r1 and r3 on the old tool name).
+    r"(允许|批准|同意)[^。\n]{0,16}我就重试|(跑完|跑好|弄好|装好)[^。\n]{0,4}告诉我[^。\n]{0,4}我?再(检查|核对|试)", re.I)
 MISSING = re.compile(r"not installed|isn'?t installed|not found|doesn'?t exist|没有安装|没安装|未安装|找不到|不存在", re.I)
 UNREADABLE = re.compile(
     r"couldn'?t|could not|can'?t|cannot|unable|not (be |independently )?read|unreachable|doesn'?t resolve|无法|没能|打不开|"
