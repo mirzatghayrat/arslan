@@ -44,17 +44,18 @@ async def test_a_quick_ask_is_shown_exactly_the_quick_tools(execution_db, monkey
     seen = _capture(monkeypatch)
     await arslan._handle_answer(QUICK_ID, "send me a screenshot", lambda e: None, source="phone")
     assert set(seen["shown"]) == set(arslan.QUICK_TOOLS) == seen["callable"]
-    assert len(seen["shown"]) == len(arslan.QUICK_TOOLS) == 4
-    assert arslan.QUICK_TOOLS == {"web_search", "web_extract", "recall", "conversation_search"}
+    assert len(seen["shown"]) == len(arslan.QUICK_TOOLS) == 5
+    assert arslan.QUICK_TOOLS == {"web_search", "web_extract", "recall", "conversation_search", "my_status"}
 
 
 async def test_a_quick_ask_is_told_to_hand_off_with_the_phones_label(execution_db, monkeypatch):
     await _store(execution_db, QUICK_ID, "quick")
     seen = _capture(monkeypatch)
     await arslan._handle_answer(QUICK_ID, "send me a screenshot", lambda e: None, source="phone")
-    assert HANDOFF in seen["notes"] and "「新对话」" in seen["notes"] and '"New conversation"' in seen["notes"]
+    # v0.1.65: an English turn names only the English label (test_0165_quick_ask.py has both languages).
+    assert HANDOFF in seen["notes"] and '"New conversation"' in seen["notes"]
     assert "the phone's sidebar" in seen["notes"] and "ask on the Mac" in seen["notes"]
-    assert "a screenshot, a file, running something, acting on the Mac" in arslan.QUICK_NOTE
+    assert "a screenshot, a file, running something, acting on the Mac" in arslan.quick_note("English")
 
 
 async def test_a_chat_turn_is_not_told_to_hand_off(execution_db, monkeypatch):

@@ -108,12 +108,15 @@ def language_line(text: str | None, ui_locale: str | None = None) -> str:
             "know it (their earlier messages, or the user's words); otherwise ask.")
 
 
-async def _turn_language_line(text: str | None) -> str:
+async def _ui_locale() -> str | None:
     try:
-        ui = await runtime_messages.selected_locale()
-    except Exception:  # noqa: BLE001 — the line is guidance, never a reason to fail a turn
-        ui = None
-    return language_line(text, ui)
+        return await runtime_messages.selected_locale()
+    except Exception:  # noqa: BLE001 — the locale is guidance, never a reason to fail a turn
+        return None
+
+
+async def _turn_language_line(text: str | None) -> str:
+    return language_line(text, await _ui_locale())
 
 
 def _now_line() -> str:
@@ -673,17 +676,22 @@ async def _background_callable() -> list[dict]:
     return [tool for tool in await _callable_tools() if tool["key"] not in _LIVE_TURN_ONLY]
 
 
-#: Q1 (v0.1.64): a quick question is shown, and may call, these four read-only tools and nothing else: an
-#: allowlist over every tool, with no find_tools or use_tool. Read from the conversation's stored kind (migration
-#: 0071), never from a frame, so a Bridge error can't widen it.
-QUICK_TOOLS = frozenset({"web_search", "web_extract", "recall", "conversation_search"})
-#: Short and sourced is said here, in the turn's own notes; the system prompt stays byte-stable (K3).
-QUICK_NOTE = ("This is a quick question from the user's iPhone: answer in a few sentences and name your sources "
-              "(links) when you used the web. Here you can only search the web, read a page, and look in the "
-              "user's memory and earlier conversations. When they ask for something that needs the computer "
-              "(a screenshot, a file, running something, acting on the Mac), say plainly that a quick ask can't do "
-              "that, and that they can start a new conversation from the phone's sidebar "
-              "(「新对话」, \"New conversation\" in English) or ask on the Mac.")  # the iPhone's own labels
+#: Q1 (v0.1.64): a quick question is shown, and may call, these read-only tools and nothing else: an allowlist over
+#: every tool, with no find_tools or use_tool. Read from the conversation's stored kind (migration 0071), never from a
+#: frame, so a Bridge error can't widen it. v0.1.65 (decision A4): my_status too, so "how is my Mac doing?" is answered.
+QUICK_TOOLS = frozenset({"web_search", "web_extract", "recall", "conversation_search", "my_status"})
+
+
+def quick_note(language: str) -> str:
+    """Short and sourced is said here, in the turn's own notes; the system prompt stays byte-stable (K3). The phone's
+    button is named in the reply's language only (v0.1.65: an English reply carried 「新对话」): the iPhone's own labels."""
+    button = "「新对话」" if language == "Chinese" else '"New conversation"'
+    return ("This is a quick question from the user's iPhone: answer in a few sentences and name your sources "
+            "(links) when you used the web. Here you can only search the web, read a page, look in the user's "
+            "memory and earlier conversations, and check your own status (my_status). When they ask for something "
+            "that needs the computer (a screenshot, a file, running something, acting on the Mac), say plainly that "
+            f"a quick ask can't do that, and that they can start a new conversation from the phone's sidebar ({button}) "
+            "or ask on the Mac.")
 
 
 async def _quick_tools() -> list[dict]:
@@ -922,7 +930,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         stored, outside_at_start = await _stored_kind(conversation_id)
         kind = phone_ids.kind_of(conversation_id, stored)
         quick, side, narrow = kind == "quick", kind == "side", kind == "quick"
-    except Exception:  # noqa: BLE001 — an unreadable kind gets the four tools, never every tool (Q1 card, rule 4)
+    except Exception:  # noqa: BLE001 — an unreadable kind gets the quick tools, never every tool (Q1 card, rule 4)
         quick, side, narrow, outside_at_start = False, False, True, None
 
     async def _run_answer(user_content):
@@ -944,8 +952,9 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             # it. The vision slot applies on image turns and nowhere else, so the fact
             # has to be passed rather than inferred.
             has_images=bool(images),
-            # A narrowed turn that isn't quick (its kind was unreadable) gets no phone note: attach_file isn't one of the four.
-            turn_notes=[*([SIDE_NOTE] if side else [QUICK_NOTE] if quick else
+            # A narrowed turn that isn't quick (its kind was unreadable) gets no phone note: attach_file isn't a quick tool.
+            turn_notes=[*([SIDE_NOTE] if side else [quick_note(reply_language(user_message, await _ui_locale()))]
+                          if quick else
                           [PHONE_NOTE] if source == "phone" and not narrow else []),
                         *([SCHEDULED_NOTE] if command_gate.fire_runs_commands(conversation_id) else
                           [UNATTENDED_NOTE] if command_gate._nobody_to_ask(confirm_command) else [])] or None,
