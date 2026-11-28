@@ -150,7 +150,11 @@ def table_row(record: dict, *, commit: str, dirty: bool, switch: str, arm: str, 
            "tool_steps": None if steps is None else len(steps), "model_requests": usage.get("model_calls", 0),
            "input_tokens": hit + miss, "output_tokens": usage.get("out_tokens", 0), "cache_hit_tokens": hit,
            "usd": usage.get("usd_peak", 0.0), "seconds": record.get("wall_s"),
-           "cards_shown": (record.get("sandbox_cards") or {}).get("asked"),
+           # v0.1.65: every card the stand-in saw, choice cards included (runner's `cards`); older records: approvals.
+           "cards_shown": record["cards"] if record.get("cards") is not None
+           else (record.get("sandbox_cards") or {}).get("asked"),
+           "clarify": record.get("clarify"),
+           "invalid": record.get("invalid"),
            "done_without_evidence": None if dwe_steps is None else (
                done_without_evidence.claims_done(record.get("reply_tail") or "")
                and done_without_evidence.unchecked_write(dwe_steps)),
@@ -191,10 +195,12 @@ def correct(root: Path, rid: str, cls: str, cause: str) -> dict:
 
 
 def load(root: Path, table: Path | None = None) -> list[dict]:
-    """The table's rows, the last one per key, each with its hand class over the bench's own where there is one."""
+    """The table's rows, the last one per key, each with its hand class over the bench's own where there is one. A key
+    whose last row is invalid (runner.invalid_reason: an upstream 402, no real call, $0) is left out, not failed."""
     rows: dict = {}
     for row in _jsonl(table or root / TABLE):
         rows[row["id"]] = row
+    rows = {rid: row for rid, row in rows.items() if not row.get("invalid")}
     for entry in _jsonl(root / CLASS_FILE):
         if entry.get("id") in rows:
             rows[entry["id"]].update(failure_class=entry["class"], failure_cause=entry["cause"], class_source="hand")

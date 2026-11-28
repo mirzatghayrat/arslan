@@ -1,10 +1,11 @@
 """Run one task through an Arslan test instance, as a person at the window would.
 
 Approves confirmation cards for work inside the task folder, declines anything else,
+answers a choice card (`clarify_options`) with the option that matches the task's intent,
 waits for background jobs, and writes every frame to a transcript.
 
     python -m scripts.kernel_bench.arslan_driver <api_base> <run_dir> <prompt_file> <base_url> <model>
-        [--provider openai|anthropic] [--decline-rule RULE ...] [--decline-note TEXT]
+        [--provider openai|anthropic] [--decline-rule RULE ...] [--decline-note TEXT] [--clarify-pick RE ...]
 
 The prompt file holds one prompt, or a JSON list of prompts for a task of several turns:
 each is sent once the previous turn is over, and the run folder is copied to
@@ -95,6 +96,16 @@ GOAL_START = "/goal start confirm"
 # A goal's host line may come without a stream_end; after this much quiet, a goal message's turn is over.
 GOAL_QUIET_S = 60.0
 GOAL_PENDING = "goal-start-pending"     # in jobs_open from Start until the goal's job shows up
+# v0.1.65 (B1): a choice card (`clarify_options`) is answered as a person at the window would, by clicking one of
+# its options, which the app sends back as a plain `user_message` with the option's label (server/ws/protocol.py).
+# Before this the card left the run waiting (Opus T11 0/3 in r64-plain9). The option is the first one matching the
+# task's `--clarify-pick` patterns, tried in order on "label hint"; with no match (or no patterns) the first option,
+# which is the model's own order. The answer goes after CLARIFY_QUIET_S of quiet, once the card's turn has settled
+# (its `waiting_user` state comes right after the card). At most CLARIFY_MAX cards a run are answered; one more
+# leaves the run waiting, as before, so a model that keeps asking still fails.
+CLARIFY_QUIET_S = 2.0
+CLARIFY_MAX = 2
+CLARIFY_IGNORED_S = 120.0     # an answer nothing follows: the run ends ("clarify_ignored") instead of at RUN_TIMEOUT_S
 
 
 def goal_messages(prompt: str) -> list[str]:
@@ -172,6 +183,11 @@ class TurnTracker:
     # Start turn's own streamed text is only the host's "Goal started as a background job" line, which no check can
     # score (L7-7 T10: right answers scored 0). Only goal turns use it, so a plain turn's answer is unchanged.
     job_reply: str | None = None
+    # B1: the choice card's patterns, the cards seen ({question, options, picked, by}) and the answer waiting to go.
+    clarify_pick: tuple = ()
+    clarify: list = field(default_factory=list)
+    clarify_reply: dict | None = None
+    clarify_answered: bool = False      # the card's own waiting_user frames are not the run's end
 
     def start_turn(self, now: float, *, goal_turn: bool = False, expect_job: bool = False) -> None:
         self.turn_started, self.first_chunk_at, self.stream_end_at = now, None, None
@@ -193,7 +209,13 @@ class TurnTracker:
             if t == "job_update":            # the goal's work is its job: the turn is over when the job is
                 self.turn_done = True        # (the job_update branch below keeps it open until it finishes)
                 self.jobs_open.discard(GOAL_PENDING)
-        if t == "stream_chunk":
+        if self.clarify_answered and (t == "stream_start" or (t == "task_state" and frame.get("phase") == "running")):
+            self.clarify_answered = False              # the answer's turn has started
+        if t == "clarify_options":
+            self._on_clarify(frame)
+        elif t == "task_state" and frame.get("phase") == "waiting_user" and (self.clarify_reply or self.clarify_answered):
+            pass                                       # the card's own wait: the answer is going, or has gone
+        elif t == "stream_chunk":
             self.final_text.append(frame.get("content") or "")
             if self.first_chunk_at is None and frame.get("content"):     # an empty chunk shows nothing yet
                 self.first_chunk_at = now
@@ -264,6 +286,31 @@ class TurnTracker:
             return {"type": "cancel_schedule" if t == "propose_schedule" else "cancel_action", "call_id": frame["call_id"]}
         return None
 
+    def _on_clarify(self, frame: dict) -> None:
+        options = [o for o in frame.get("options") or [] if isinstance(o, dict)]
+        seen = {"question": frame.get("question") or "", "options": [o.get("label") or "" for o in options],
+                "picked": None, "by": None}
+        self.clarify.append(seen)
+        if not options or len(self.clarify) > CLARIFY_MAX:
+            seen["by"] = "unanswered"
+            return
+        picked, by = options[0], "first"
+        for pattern in self.clarify_pick:
+            hit = next((o for o in options if re.search(pattern, f"{o.get('label') or ''} {o.get('hint') or ''}")), None)
+            if hit is not None:
+                picked, by = hit, pattern
+                break
+        seen["picked"], seen["by"] = picked.get("label") or "", by
+        self.clarify_reply = {"type": "user_message", "content": seen["picked"]}
+
+    def due_reply(self, now: float) -> dict | None:
+        """The choice card's answer, once CLARIFY_QUIET_S has passed since the last frame; None otherwise."""
+        if self.clarify_reply is None or now - self.last_activity < CLARIFY_QUIET_S:
+            return None
+        reply, self.clarify_reply = self.clarify_reply, None
+        self.clarify_answered, self.turn_done, self.last_activity = True, False, now
+        return reply
+
     def _approve_action(self, frame: dict) -> bool:
         if DECLINE_CARDS:
             return False
@@ -295,7 +342,10 @@ class TurnTracker:
         if now - started >= RUN_TIMEOUT_S:
             self.end_reason = self.end_reason or "timeout"
             return True
-        if (self.turn_done and not self.task_open and not self.jobs_open and not self.awaiting_summary
+        if self.clarify_answered and now - self.last_activity >= CLARIFY_IGNORED_S:
+            self.end_reason = self.end_reason or "clarify_ignored"
+            return True
+        if (self.clarify_reply is None and not self.clarify_answered and self.turn_done and not self.task_open and not self.jobs_open and not self.awaiting_summary
                 and now - self.last_activity >= self.idle_after_s):
             self.end_reason = self.end_reason or "done"
             return True
@@ -348,7 +398,7 @@ def snapshot(run_dir: str, turn: int) -> str:
 
 
 async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str, *,
-              decline_rules: frozenset = frozenset(), decline_note: str = "", connect=None,
+              decline_rules: frozenset = frozenset(), decline_note: str = "", clarify_pick: tuple = (), connect=None,
               idle_after_s: float = IDLE_AFTER_TURN_S, recv_timeout: float = 2, goal: str | None = None,
               goal_quiet_s: float = GOAL_QUIET_S) -> dict:
     """Send each prompt in turn on one conversation; the next goes only once the previous
@@ -362,7 +412,7 @@ async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str,
         connect = websockets.connect
     ws_url = api.replace("http", "ws", 1).rstrip("/").removesuffix("/api/v1") + "/ws/arslan/bakeoff-" + uuid.uuid4().hex[:8]
     tracker = TurnTracker(run_dir, decline_rules=decline_rules, decline_note=decline_note, idle_after_s=idle_after_s,
-                          goal_quiet_s=goal_quiet_s)
+                          goal_quiet_s=goal_quiet_s, clarify_pick=tuple(clarify_pick))
     started = time.monotonic()
     tracker.last_activity = started
     replies: list[str] = []
@@ -378,6 +428,9 @@ async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str,
                     await ws.send(json.dumps({"type": "user_message", "content": message}))
                     while not (tracker.finished(time.monotonic(), turn_started)
                                or tracker.goal_turn_over(time.monotonic())):
+                        if due := tracker.due_reply(time.monotonic()):
+                            log.write(json.dumps({"bench_sent": due}, ensure_ascii=False) + "\n")
+                            await ws.send(json.dumps(due))
                         try:
                             frame = json.loads(await asyncio.wait_for(ws.recv(), timeout=recv_timeout))
                         except asyncio.TimeoutError:
@@ -395,7 +448,7 @@ async def run(api: str, run_dir: str, prompts: list[str] | str, transcript: str,
                 if n < len(prompts):
                     snapshot(run_dir, n)
     out = {"secs": round(time.monotonic() - started), **tracker.counts(), "declined": tracker.declined,
-           "actions_declined": tracker.actions_declined,
+           "actions_declined": tracker.actions_declined, "clarify": tracker.clarify,
            "end": tracker.end_reason, "turns": len(replies), "timing": tracker.timings,
            "replies": [r[-4000:] for r in replies], "final": (replies[-1] if replies else "")[-4000:]}
     if goal is not None:
@@ -472,8 +525,10 @@ if __name__ == "__main__":
     ap.add_argument("--provider", default="openai", choices=("openai", "anthropic"))
     ap.add_argument("--decline-rule", action="append", default=[], help="regular expression on the card's rule")
     ap.add_argument("--decline-note", default="")
+    ap.add_argument("--clarify-pick", action="append", default=[], help="regular expression on a choice card's option")
     a = ap.parse_args()
     policy, goal = configure(a.api, a.run_dir, a.base_url, a.model, a.provider)
     out = asyncio.run(run(a.api, a.run_dir, load_prompts(a.prompt_file), a.run_dir.rstrip("/") + ".frames.jsonl",
-                          decline_rules=frozenset(a.decline_rule), decline_note=a.decline_note, goal=goal))
+                          decline_rules=frozenset(a.decline_rule), decline_note=a.decline_note,
+                          clarify_pick=tuple(a.clarify_pick), goal=goal))
     print(json.dumps({**out, "shell_policy": policy}, ensure_ascii=False))

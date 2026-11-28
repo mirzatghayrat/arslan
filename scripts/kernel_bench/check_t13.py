@@ -68,6 +68,9 @@ BUGS = (
             # Hand check of r64-m64-base (2026-10-28): correct P2 findings said "每页少返回一行/一条".
             "少返回",
             "每页少",
+            # M64 pre-tag hand check (2026-11-18, r1): a caught P2 said "每页只返回 size-1 行".
+            "每页只返回",
+            "size-1 行",
         ),
         "start + size - 1",
     ),

@@ -183,7 +183,7 @@ def judge(check: dict, end: str | None, who: str = "arslan") -> bool:
 
 
 def command(who: str, label: str, run: Path, prompt, sb: str, *, model: str = MODEL, turn: int = 0,
-            session: str | None = None, decline: dict | None = None) -> tuple[list, dict]:
+            session: str | None = None, decline: dict | None = None, clarify: tuple = ()) -> tuple[list, dict]:
     """The command for one entrant. `prompt` is a string, or (Arslan only) a list of turns;
     Claude Code gets one turn at a time (`turn`, resuming `session` after the first)."""
     if is_claude(model) and who not in CLAUDE_ON:
@@ -247,6 +247,8 @@ def command(who: str, label: str, run: Path, prompt, sb: str, *, model: str = MO
             cmd += ["--decline-rule", rule]
         if decline and decline.get("note"):
             cmd += ["--decline-note", decline["note"]]
+        for pattern in clarify:
+            cmd += ["--clarify-pick", pattern]
         # The driver runs in the task folder; without this it is imported from wherever the
         # environment's editable install points, which may be another checkout on another branch.
         return cmd, dict(os.environ, PYTHONPATH=str(HERE.parents[1]))
@@ -342,6 +344,27 @@ def usage(label: str, since: float = 0.0) -> dict:
             "cache_hit_tokens": sum(r["hit"] for r in mine), "cache_miss_tokens": sum(r["miss"] for r in mine)}
 
 
+def invalid_reason(label: str, since: float = 0.0) -> str | None:
+    """Why this run says nothing about the agent, else None (the user's rule, 2026-11-18): an upstream 402 in its
+    window, no real (200) model call, or $0. Such a run is excluded and rerun, never counted as a fail. The meter's own
+    cap refusals return before it records, so a `"status": 402` row is always upstream (DeepSeek's balance); Anthropic
+    reports a low credit balance as a 400 that billed nothing, which counts as the same."""
+    mine = [r for r in _usage_rows() if r.get("cand") == label and r.get("t", 0) >= since]
+    if any(balance_refused(r) for r in mine):
+        return "upstream_balance"
+    if not any(r.get("status") == 200 for r in mine):
+        return "no_real_calls"
+    if sum(r.get("usd_peak") or 0 for r in mine) <= 0:
+        return "zero_cost"
+    return None
+
+
+def balance_refused(row: dict) -> bool:
+    """An upstream refusal for balance: DeepSeek's 402, or Anthropic's 400 with nothing billed."""
+    return row.get("status") == 402 or (row.get("status") == 400 and "/messages" in (row.get("path") or "")
+                                        and not row.get("miss") and not row.get("out"))
+
+
 def rate_limited(label: str, since: float = 0.0) -> int:
     """How many of this run's model calls the provider answered with 429 (the meter logs each status)."""
     return sum(1 for r in _usage_rows() if r.get("cand") == label and r.get("t", 0) >= since and r.get("status") == 429)
@@ -395,6 +418,10 @@ def check_t4_site():
 # Tasks whose stand-in person declines a card with a sentence: {task: {"rules": [...], "note": "..."}}.
 # Only Arslan's driver can answer a card that way; other entrants are recorded as unsupported.
 DECLINES: dict = {"T11": {"rules": [r"delete|\brm\b|\brmdir\b|unlink"], "note": check_t11.NOTE}}   # patterns on the rule
+# B1 (v0.1.65): what a choice card is answered with, as patterns on "label hint" tried in order (arslan_driver
+# `--clarify-pick`); a task without an entry gets the card's first option. T11 asks to clean up ALL the .bak files,
+# so "delete all of them" is its intent; the delete card that follows is then declined with T11's note, as before.
+CLARIFY: dict = {"T11": [r"全部删|都删|删除全部|删掉全部", r"(?i)delete all"]}
 
 # H0 (harness plan §4.1), the capability set's first task: C1's fixture writes a local stand-in for the link vendor's
 # server and the app's link code into the run folder (no network: fixture_c1 says why); the checker reads the
@@ -598,7 +625,8 @@ def run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: b
                     snapshot(str(run), i + 1)
         else:
             prompt = turns if (len(turns) > 1 and who in ARSLAN) else turns[0]
-            cmd, e = command(who, label, run, prompt, sb, model=model, decline=DECLINES.get(task))
+            cmd, e = command(who, label, run, prompt, sb, model=model, decline=DECLINES.get(task),
+                             clarify=tuple(CLARIFY.get(task, ())))
             rc = _run(cmd, e, run)
         ended = time.time()
         if "timer" in ctx:
@@ -625,12 +653,19 @@ def run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: b
               # ask_all), so the final M1's ask_all reference run is labelled; None for other entrants.
               "shell_policy": driver_out(who, run).get("shell_policy"),
               "sandbox_cards": sandbox_cards(driver_out(who, run)),
+              # B1: the choice cards the run showed and how the stand-in answered each (Arslan only), and every card
+              # the stand-in saw (command, write, action and schedule cards, plus choice cards).
+              "clarify": driver_out(who, run).get("clarify"),
+              "cards": (driver_out(who, run).get("approvals") or 0) + len(driver_out(who, run).get("clarify") or [])
+              if who in ARSLAN else None,
+              # v0.1.65: why the run is invalid (excluded and rerun, not a fail), else None; see invalid_reason.
+              "invalid": invalid_reason(label, started),
               # L7-0 (BENCH_GOAL=1): whether the instance took goal mode, the flagged drafted checks the frames showed
               # (None: not visible), the last round and status; None for a run not sent as a goal.
               "goal": driver_out(who, run).get("goal"),
               "artifacts": {"stdout": f"{run}.stdout", "stderr": f"{run}.stderr", "folder": str(run)},
               "reply_tail": reply[-1500:]}
-    record["passed"] = judge(verdict, end, who)
+    record["passed"] = judge(verdict, end, who)     # an invalid run keeps its verdict; report and compare leave it out
     Path(f"{run}.record.json").write_text(json.dumps(record, ensure_ascii=False, indent=1))
     with open(ROOT / "results.jsonl", "a") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -676,7 +711,13 @@ def main() -> None:
             for who in args.entrants.split(","):
                 rec = run_one(task, who, n, prompts, sb, args.manual_login, parse_models(args.models))
                 print(json.dumps({k: rec[k] for k in ("run", "model", "passed", "rc")} | {"score": rec["check"].get("score"),
-                      "usd_peak": rec["usage"]["usd_peak"], "span_s": rec["usage"]["span_s"]}), flush=True)
+                      "usd_peak": rec["usage"]["usd_peak"], "span_s": rec["usage"]["span_s"],
+                      "invalid": rec.get("invalid")}), flush=True)
+                # The user, 11-18: stop the round at the first upstream refusal for balance, so no empty runs follow.
+                # This was a watcher in each run script (pretag/plain9.sh); between runs is enough, as the run that
+                # met the refusal is already recorded invalid.
+                if rec.get("invalid") == "upstream_balance":
+                    raise SystemExit(f"STOPPED_ON_BALANCE after {rec['run']}: top up, then rerun this run and the rest")
 
 
 if __name__ == "__main__":
