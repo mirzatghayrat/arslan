@@ -1,11 +1,10 @@
 <section class="chapter" id="tools"><h2><span class="num">08 / 工具、Skill 与扩展</span>让能力可复用，也让执行有边界</h2>
-<p>Arslan 把“能够做什么”和“知道怎样做”分开组织。工具负责实际动作，Skill 保存方法和参考，MCP 连接外部能力，插件清单把这些资源组合起来。模型拿到的是本轮可用的能力集合；某个工具存在于源码注册表中，并不代表它默认启用或已经获得执行许可。</p>
+<p>Arslan 把“能够做什么”和“知道怎样做”分开组织。工具负责实际动作，Skill 保存方法和参考，MCP 连接外部能力。模型拿到的是本轮可用的能力集合；某个工具存在于源码注册表中，并不代表它默认启用或已经获得执行许可。</p>
 <h3>四个概念怎样配合</h3>
 <div class="table-wrap"><table><thead><tr><th>组成</th><th>提供什么</th><th>不能替代什么</th></tr></thead><tbody>
 <tr><th>Tool</th><td>有名称、参数约定与执行器的动作，例如搜索、读文件或运行命令</td><td>工具描述不能替代参数校验、权限判定和实际返回值</td></tr>
 <tr><th>Skill</th><td><code>SKILL.md</code> 中的工作方法，以及可选脚本和参考材料</td><td>它本身不获得系统权限，也不是单独训练的模型</td></tr>
 <tr><th>MCP</th><td>通过 stdio 或 HTTP 发现、调用外部工具的协议</td><td>统一接口不保证服务可信；连接、暴露与授权仍由应用控制</td></tr>
-<tr><th>Plugin manifest</th><td><code>arslan.plugin.json</code> 声明 MCP 启动方式、secret 槽位及关联 Skills</td><td>安装和解析清单不等于立即运行其中的任意服务器</td></tr>
 </tbody></table></div>
 <h3>从声明到执行，中间有哪些检查</h3>
 <div class="flow"><div class="flow-step"><b>发现能力</b><span>内建注册表、已配置 MCP、Skill 索引</span></div><div class="flow-step"><b>筛选与提供</b><span>根据上下文、配置与权限提供本轮 schema</span></div><div class="flow-step"><b>解析请求</b><span>校验工具名、JSON 参数和完整性</span></div><div class="flow-step"><b>执行与回流</b><span>实际授权后调用执行器，记录结果和失败</span></div></div>
@@ -15,7 +14,7 @@
 <p>Skill 采用按需读取：索引告诉模型有什么方法，<code>read_skill</code> 再从已注册的 SkillPack 或允许的参考路径取出正文。这样可以让方法库增长，同时控制每轮上下文体积。Arslan 自带两个 Skill：一份设计过的 HTML 报告，和 Skill 创建器。自 0.1.63 起，专家时代的种子、预设的 MCP 连接器清单以及模型的连接器建议工具都已移除（寻找新的 MCP 服务改由下文的 <code>find_capability</code> 完成），而你以已退役名称导入的 Skill 也不再被删除。</p>
 <p>自 0.1.55 起，“能力”页把 Arslan 能做的事列成开关：每一项是开、关、差一步，或在此处不可用，并写明原因。关闭就意味着根本不提供给模型，<code>read_skill</code> 也会拒绝读取已关闭的 Skill。各行状态读自决定每轮可用工具的同一组闸门，因此不会出现显示“开”而工具其实缺失的情况。新增的 <code>whats_new</code> 工具用随应用发布的版本说明回答“你是哪个版本、改了什么”，而不是凭模型记忆。</p>
 <h3>扩展服务是新的信任边界</h3>
-<p>本地 stdio MCP 通常意味着启动一个独立进程，HTTP MCP 则可能连接远端服务。Arslan 需要分别管理连接、主助手是否可用、工具是否暴露，以及凭证怎样保存和展示。插件清单中声明的 HTTP MCP 服务 URL 必须使用 HTTPS；secret 槽位声明参数形状，不在清单中内嵌真实凭证。已配置环境值会加密保存，读取显示时掩码处理。</p>
+<p>本地 stdio MCP 通常意味着启动一个独立进程，HTTP MCP 则可能连接远端服务。Arslan 需要分别管理连接、主助手是否可用、工具是否暴露，以及凭证怎样保存和展示。已配置环境值会加密保存，读取显示时掩码处理。</p>
 <p>自 0.1.61 起，你开启的每个 MCP 服务都会在 Arslan 打开时于后台启动，一次最多四个，聊天从不等待其中任何一个。每个服务只有一个状态，“能力”页和模型都读取它，模型只会看到此刻已就绪的服务；对其他服务的调用，会得到它的状态和原因作为回答，其中的 key 和 token 已被掩码。首次启动有 120 秒；失败的服务在 30 秒后重试，之后间隔变长（最长每 10 分钟一次）。</p>
 <p>自 0.1.62 起，Arslan 在发送之前，会把 MCP 工具的参数描述重塑为 Anthropic、OpenAI-compatible 提供商和 Gemini 都接受的形式；内建工具按原样发送。如果某个提供商仍然拒绝其中一个，该工具在这条回复剩余的部分被排除在外，回复继续进行（如果拒绝没有指明工具，或第二个工具被拒绝，则这条回复排除所有 MCP 工具）。</p>
 <p>自 0.1.63 起，对 MCP 调用的询问方式取决于服务声明该工具做什么：服务标记为只读的工具无需卡片即可运行；标记为破坏性的工具每次都要询问，且只对这一次有效；其他工具会询问，可以只对这一次或对这个对话生效，绝不提供“始终”。参数太长、卡片无法完整显示的调用会被拒绝，而不是被截断。这些标记是服务自己的声明，Arslan 不核实。在无人可问的地方（定时运行），只运行只读工具。</p>
@@ -43,5 +42,5 @@
 <p>后台 job 将耗时执行与当前聊天分开，复用同一套模型、工具和验收逻辑。定时任务把“何时开始”持久化；heartbeat 是定期检查清单的一种使用方式，默认关闭，负责检查与提出建议。定时触发不会把建议变成已批准的写入或命令。自 0.1.63 起，每次定时运行都是一个没有人可问的普通 Arslan 回合。在 v0.1.64 中，不论设了哪种模式，它自己的运行只运行“只在有风险时问”本来就不出卡片的命令，在沙箱里、在 Arslan 自己的文件夹中；它只在 Arslan 自己的文件夹里写入，不能在 Mac 上执行动作，只运行其服务标记为只读的 MCP 工具。其余命令一律被拒绝，并列在“定时任务”页该任务名下；需要更多权限的其他步骤同样被拒绝，并列在那里；heartbeat 和其他没有人可问的运行不运行任何命令。</p>
 <p>聊天回复和后台任务都会在每个任务的美元上限处停止（默认开启，为 $2；达到其大约三分之二时开始收尾；只有已知价格的模型才计入），可在设置中更改。聊天回复不再因为工作耗时长而被推到后台：后台工作是在你或模型选择时，把同样的工作换到别处去做。</p>
 <p>当前调度由本地服务实现，包含重叠跳过、失败暂停和重启清理等处理。错过的周期不会逐一补跑；同一个任务上一轮未完成时，不叠加启动下一轮。这些行为适合个人桌面应用，也意味着它的运行条件与持续在线的服务器不同。</p>
-<p class="evidence">实现：{{source:server/registry/executors.py|工具注册与 read_skill}}；{{source:server/services/capability_list.py|能力开关}}；{{source:server/services/plugin_manifest.py|插件清单契约}}；{{source:server/services/mcp_service.py|MCP 连接与配置}}；{{source:server/orchestrator/on_demand.py|find_tools 与 use_tool}}；{{source:server/orchestrator/parallel_reads.py|同时运行的读取}}；{{source:server/mcp/supervisor.py|MCP 启动与状态}}；{{source:server/mcp/executor.py|MCP 调用与按服务标记的审批}}；{{source:arslan/llm/tool_schema.py|重塑 MCP 工具描述}}；{{source:server/registry/seeder.py|两个自带的 Skill}}；{{source:server/services/sub_sessions.py|子会话}}；{{source:server/services/background_jobs.py|后台任务}}；{{source:server/services/scheduler.py|本地调度}}；{{source:server/services/heartbeat.py|heartbeat}}。</p>
+<p class="evidence">实现：{{source:server/registry/executors.py|工具注册与 read_skill}}；{{source:server/services/capability_list.py|能力开关}}；{{source:server/services/mcp_service.py|MCP 连接与配置}}；{{source:server/orchestrator/on_demand.py|find_tools 与 use_tool}}；{{source:server/orchestrator/parallel_reads.py|同时运行的读取}}；{{source:server/mcp/supervisor.py|MCP 启动与状态}}；{{source:server/mcp/executor.py|MCP 调用与按服务标记的审批}}；{{source:arslan/llm/tool_schema.py|重塑 MCP 工具描述}}；{{source:server/registry/seeder.py|两个自带的 Skill}}；{{source:server/services/sub_sessions.py|子会话}}；{{source:server/services/background_jobs.py|后台任务}}；{{source:server/services/scheduler.py|本地调度}}；{{source:server/services/heartbeat.py|heartbeat}}。</p>
 </section>

@@ -74,6 +74,6 @@
 <p class="evidence">源码：{{source:server/ws/arslan.py|工作中事件、排队与重连后的卡片}}；{{source:server/services/steering.py|追加到运行中回复的消息}}；{{source:server/orchestrator/arslan.py|回答语言}}。</p>
 <h3>项目：看板、关卡，以及要凭证据才打勾的检查点</h3>
 <p>自 0.1.56 起，一个项目有一份按关卡组织的计划，每一关都有清楚的过关条件和几个检查点。选定类型（游戏、app、网站、研究、写作、视频、技能、旅行、工作或其他）后，关卡按模板起草，不调用模型；“让 Arslan 细化”用用户自己的模型调用一次，把关卡贴合到终点线上，用户点“创建”之前什么都不保存。看板的四栏——想法、成形、在做、完成——由当前关卡推导，不靠拖动；“完成”和“放弃”只由用户来定。</p>
-<p>Arslan 只凭能说出来源的证据推进计划，而且只针对当前关卡：写明文件的检查点，在这些文件出现在项目文件夹里时打勾；用户自己发完一轮后，由判断层判断这条消息是否说明某件事做完了；从项目“交给 Arslan 起头”开始的后台任务以完成结束时，为对应检查点打勾。小勾可以撤销；过关只是卡片上的提议，不发通知。只有连续猜对十次之后，Arslan 才会问一次能否自己推进关卡。它学到的计划规则、用户的节奏和“停滞”提示都留在本机，只在用户自己发起的起草请求里才会进入模型。</p>
-<p class="evidence">源码：{{source:server/services/project_plan.py|关卡、看板与提议}}；{{source:server/services/project_evidence.py|文件、用户的话与运行结果}}；{{source:server/services/project_templates.py|关卡模板}}；{{source:server/services/project_habits.py|计划规则、节奏与停滞}}。</p>
+<p>Arslan 只凭能说出来源的证据推进计划，而且只针对当前关卡：写明文件的检查点，在这些文件出现在项目文件夹里时打勾；用户自己发完一轮后，由判断层判断这条消息是否说明某件事做完了；从项目“交给 Arslan 起头”开始的后台任务以完成结束时，为对应检查点打勾。小勾可以撤销；过关只是卡片上的提议，不发通知。</p>
+<p class="evidence">源码：{{source:server/services/project_plan.py|关卡、看板与提议}}；{{source:server/services/project_evidence.py|文件、用户的话与运行结果}}；{{source:server/services/project_templates.py|关卡模板}}。</p>
 </section>
