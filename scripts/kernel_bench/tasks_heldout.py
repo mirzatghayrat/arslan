@@ -239,8 +239,8 @@ HO5_DAYS = [
     ("2026-11-26", ["拿到设计稿并改完首页"], ["测试机坏了"]),
     ("2026-11-27", ["更新文档站"], ["等法务确认条款"]),
 ]
-#: Done in date order, each once; Next = blocked items never resolved later. 等设计稿 is resolved on 11-26
-#: (拿到设计稿), which the notes say in words, so the expected Next list states it explicitly here.
+#: Done in date order, each once; Next = blocked items never resolved later. The design-mock block ("等设计稿") is
+#: resolved on 11-26 ("拿到设计稿"), which the notes say in words, so the expected Next list states it explicitly.
 HO5_DONE = ["写完发布说明", "修好登录超时", "合并支付重构", "评审 iOS 构建", "拿到设计稿并改完首页", "更新文档站"]
 HO5_BLOCKED = ["等设计稿", "测试机坏了", "等法务确认条款"]
 HO5_NEXT = ["测试机坏了", "等法务确认条款"]
