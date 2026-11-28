@@ -71,6 +71,28 @@ def test_the_spellings_round_1_found_are_refused(command):
     assert tp.assess(command).rule == tp.ARSLAN_STORE, command
 
 
+def test_an_absolute_home_path_with_an_escaped_space_is_refused(tmp_path):
+    """#1019 review round 2, M1: the way shell completion writes it. `_forms`' normalized form folds the home and turns
+    the escaped space into `/`, so the rule takes the escapes off itself."""
+    home = str(tmp_path / "user")
+    store = f"{home}/Library/Application\\ Support/Arslan"
+    for command in (f"sqlite3 {store}/arslan.db .tables", f"cp {store}/arslan.db /tmp/x", f"ls {store}",
+                    f"bash -c 'ls {store}'", f"echo x > {store}/arslan.db", f"ls {home}/.ars\\lan",
+                    f"ls {home}/Library/Application\\ Support/Arslan\\ Hands"):
+        for outside in (False, True):
+            assert tp.assess(command, outside=outside).rule == tp.ARSLAN_STORE, (command, outside)
+
+
+@pytest.mark.parametrize("command", [
+    "ls ~USER/Library/Application\\ Support/Arslan",             # ~<login> in another case (bash on the Mac)
+    "ls ~/Library/.hidden/../Application\\ Support/Arslan",      # .. after a name that starts with a dot
+    "cat a.txt >~/.arslan/x",                                     # ~ right after a redirection
+])
+def test_the_spellings_round_2_found_are_refused(command):
+    """#1019 review round 2, M3."""
+    assert tp.assess(command).rule == tp.ARSLAN_STORE, command
+
+
 def test_a_home_folder_that_is_a_link_is_read_by_either_name(tmp_path, monkeypatch):
     """The list holds real paths; `~` spells the link's. Both names of the same folder are refused."""
     (tmp_path / "linked").symlink_to(tmp_path / "user")
@@ -110,6 +132,13 @@ def test_a_saved_copy_this_conversation_was_given_stays_readable_by_a_command():
                     f"chmod 600 {path}", f"truncate -s 0 {path}", f"sed -i '' 1d {path}", f"cat {path}/x",
                     f"cat {path} && rm {path}"):
         assert tp.assess(command).rule == tp.ARSLAN_STORE, command
+    # #1019 review round 2, M2: every mention must be a read; xxd writes its second operand.
+    for command in (f"cat {path} && dd if=/dev/zero of={path}", f"cat {path}; sort -o{path} a.txt",
+                    f"head {path} | tee --output-error=warn {path}", f"cat < {path}; dd of={path}",
+                    f"xxd a.bin {path}", f"cat {path} > x; curl --output={path} https://example.invalid"):
+        assert tp.assess(command).rule == tp.ARSLAN_STORE, command
+    assert tp.assess(f"wc -l < {path}").level == "run"
+    assert tp.assess(f"cat {path} {path}").level == "run"
     tool_outputs.conversation.set("c2")
     assert tp.assess(f"cat {path}").rule == tp.ARSLAN_STORE
 
@@ -122,6 +151,8 @@ def test_a_saved_copy_under_a_folder_name_with_a_space_stays_readable(tmp_path, 
     assert " " in str(path)
     assert tp.assess(f"cat '{path}'").level == "run"
     assert tp.assess(f'head -n 5 "{path}"').level == "run"
+    assert tp.assess("cat " + str(path).replace(" ", "\\ ")).level == "run"          # the escaped space
+    assert tp.assess(f"wc -l < '{path}'").level == "run"
     assert tp.assess(f"rm '{path}'").rule == tp.ARSLAN_STORE
 
 

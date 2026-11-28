@@ -1567,9 +1567,10 @@ def _forbid(text: str, texts: tuple[str, ...]) -> Assessment | None:
 # every command (`command_sandbox.default_protected`, `minimal_profile`); this refuses early, with a way forward, so no
 # card asks the user to let a command read the database (its memory, conversations and stored keys). One list: the
 # kernel's (`command_sandbox.arslan_protected`), with its one exception, a saved copy this conversation was given
-# (`tool_outputs.given`): read by name, by a program that only reads (`_COPY_READERS`), with no redirection onto it.
-# Spelt out before matching: quotes (backslash escapes: `_forms`' normalized form), `~` and `~<login>`, `$HOME` and
-# `${HOME}` anywhere, a doubled `/`, `/./` and `<name>/..`, and a home folder that is a link (either spelling).
+# (`tool_outputs.given`): every mention of it is a read, an operand of a program that only reads (`_COPY_READERS`) or
+# a `<` redirection.
+# Spelt out before matching: quotes and backslash escapes, `~` and `~<login>` (any case), `$HOME` and `${HOME}`
+# anywhere, a doubled `/`, `/./` and `<name>/..`, and a home folder that is a link (either spelling).
 # Not read here, so left to the kernel (#1019 review): a relative path (after `cd`, from a working folder inside, or an
 # option's bare value), a link named in the text, a glob, `$VAR` pieces, a percent-encoded `file:` or SQLite URI, and
 # a path built inside a script; a form that already asks keeps its card.
@@ -1586,34 +1587,40 @@ _FILE_END = r"(?=$|[\s;&|()<>`])"
 _HOME_VAR = re.compile(r"\$\{HOME\}|\$HOME\b")
 #: Programs that only read the files they are given: the one use of a saved copy a command is let do by name.
 _COPY_READERS = frozenset({"cat", "head", "tail", "less", "more", "wc", "grep", "egrep", "fgrep", "rg", "cut", "file",
-                           "stat", "jq", "diff", "cmp", "strings", "od", "xxd", "shasum", "md5", "nl", "tac"})
+                           "stat", "jq", "diff", "cmp", "strings", "od", "shasum", "md5", "nl", "tac"})
 
 
 def _plain_paths(form: str, homes: tuple[str, ...], logins: tuple[str, ...]) -> str:
-    """`form` with its quotes off, `~`, `~<login>`, `$HOME` and `${HOME}` spelt as `homes[0]`, and `//`, `/./` and
-    `<name>/..` folded, so a path reads as one string however it is written (`~/Library/"Application Support"/Arslan`).
-    Backslash escapes are already off in the normalized form `_forms` gives (#1019 review: a second pass here was dead
-    code). Words this joins or splits only add matches."""
-    plain = form.replace("'", "").replace('"', "")
+    """`form` with its quotes and backslash escapes off, `~`, `~<login>`, `$HOME` and `${HOME}` spelt as `homes[0]`,
+    and `//`, `/./` and `<name>/..` folded, so a path reads as one string however it is written
+    (`~/Library/"Application Support"/Arslan`, `/Users/me/Library/Application\\ Support/Arslan`). The escapes come off
+    here too: `_forms`' normalized form folds the home first and turns an escaped space in the rest into `/` (#1019
+    review, round 2). Words this joins or splits only add matches."""
+    plain = re.sub(r"\\(.)", r"\1", form, flags=re.S).replace("'", "").replace('"', "")
     home = homes[0]
     plain = _HOME_VAR.sub(lambda _m: home, plain)
     tilde = r"~(?:" + "|".join(map(re.escape, logins)) + r")?" if logins else r"~"
-    plain = re.sub(r"(?:(?<=^)|(?<=[\s=:(<]))" + tilde + r"(?=/|$|\s)", lambda _m: home, plain)
+    plain = re.sub(r"(?:(?<=^)|(?<=[\s=:(<>]))" + tilde + r"(?=/|$|\s)", lambda _m: home, plain, flags=re.I)
     plain = re.sub(r"/(?:\.?/)+", "/", plain)
     while True:
-        folded = re.sub(r"/[^/\s.][^/\s]*/\.\.(?=/|$|\s)", "", plain, count=1)
+        folded = re.sub(r"/(?!\.\.?/)[^/\s]+/\.\.(?=/|$|\s)", "", plain, count=1)
         if folded == plain:
             return plain
         plain = folded
 
 
-def _copy_reads_only(form: str, plain: str, copy: str, homes: tuple[str, ...], logins: tuple[str, ...]) -> bool:
-    """Whether every command of `form` with `copy` as a word (spelt out as `_plain_paths` does) is a program that only
-    reads, and nothing in `plain` redirects onto it."""
-    named = [words for words in _command_words(form)
-             if any(_plain_paths(w, homes, logins).lower() == copy.lower() for w in words[1:])]
-    return bool(named) and all(words[0].rsplit("/", 1)[-1].lower() in _COPY_READERS for words in named) \
-        and not re.search(r">[>|&]?\s*" + re.escape(copy), plain, re.I)
+def _copy_reads_only(forms: tuple[str, str], plain: str, copy: str, homes: tuple[str, ...],
+                     logins: tuple[str, ...]) -> bool:
+    """Whether every mention of `copy` in `plain` is a read: an operand of a program that only reads, among the words
+    of the form or of the text as written (`forms`; the larger count, never both, so a read isn't counted twice), or a
+    `<` redirection. A mention anywhere else (an option's value, `of=`, `-o`, a `>` redirection, another program)
+    counts against it (#1019 review, round 2)."""
+    mentions = len(re.findall(re.escape(copy) + _FILE_END, plain, re.I))
+    reads = max(sum(1 for words in _command_words(text) if words[0].rsplit("/", 1)[-1].lower() in _COPY_READERS
+                    for w in words[1:] if _plain_paths(w, homes, logins).lower() == copy.lower())
+                for text in forms)
+    reads += len(re.findall(r"(?<![<>&|])<\s*" + re.escape(copy) + _FILE_END, plain, re.I))
+    return mentions > 0 and reads >= mentions
 
 
 def _names_arslan_store(texts: tuple[str, ...]) -> bool:
@@ -1640,7 +1647,7 @@ def _names_arslan_store(texts: tuple[str, ...]) -> bool:
             for m in re.finditer(re.escape(path) + _PATH_END, plain, re.I):
                 copy = next((c for c in given if low.startswith(c.lower(), m.start())
                              and re.match(_FILE_END, plain[m.start() + len(c):])), None)
-                if copy is None or not _copy_reads_only(form, plain, copy, (home,), logins):
+                if copy is None or not _copy_reads_only((form, texts[0]), plain, copy, (home,), logins):
                     return True
     return False
 
