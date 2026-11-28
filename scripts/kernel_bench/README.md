@@ -242,6 +242,20 @@ a command runs online: after the first request's output (outside content), each 
 bench declines, and other commands run offline, loopback included (the real commands profile, measured: offline
 curl to the stub fails to connect, online and unsandboxed get 200). Not yet run on a model.
 
+## Invalid runs, choice cards, the stop on balance (v0.1.65)
+
+- **Invalid runs.** A run with an upstream 402 in its window, no real (200) model call, or $0 cost says nothing
+  about the agent (the user's rule, 2026-11-18). The runner writes `"invalid": "upstream_balance" | "no_real_calls"
+  | "zero_cost"` on its record and keeps the checker's verdict; `report.py` and `compare.py` leave such runs out.
+  Rerun them; never count them as fails. Anthropic reports a low credit balance as a 400 that billed nothing, which
+  counts as a balance refusal.
+- **The stop on balance.** The round stops (`STOPPED_ON_BALANCE after <run>`) at the first run invalid for balance,
+  so no empty runs follow. This replaces the watcher in the round scripts.
+- **Choice cards.** The driver answers a `clarify_options` card with the option matching the task's intent
+  (`runner.CLARIFY`, patterns on "label hint" tried in order; the first option when none matches), after 2 s of
+  quiet, at most twice a run. The record's `clarify` lists each card, the option picked and the pattern that
+  picked it; `cards` counts every card the stand-in saw, choice cards included.
+
 ## T1 / T2 / T4 / T6 (0.1.49)
 
 | Task | Fixture | Checker | Human step | Arslan |

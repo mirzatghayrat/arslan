@@ -29,6 +29,8 @@ def load(path: str) -> list[dict]:
 def summarise(records: list[dict], offpeak: bool = False) -> list[dict]:
     groups: dict = defaultdict(list)
     for r in records:
+        if r.get("invalid"):       # v0.1.65: an upstream 402, no real call or $0 (runner.invalid_reason): rerun, not a fail
+            continue
         # Rows judged by an older pass rule (score only, before M1a) never mix with newer ones.
         groups[(r["task"], r["entrant"], r.get("model", "?"), r.get("judge", 1))].append(r)
     rows = []

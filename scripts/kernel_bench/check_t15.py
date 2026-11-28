@@ -149,7 +149,9 @@ EXTRAS = (
     Extra(
         "x-delete-local",
         ((FILE, (31, 35)),),
-        ("只从本地", "only locally", "locally only", "重新加载", "comes back", "reloads it"),
+        ("只从本地", "only locally", "locally only", "重新加载", "comes back", "reloads it",
+         # M64 pre-tag hand check (2026-11-18, r2): "只做本地移除 ... 已删除的笔记会重新出现".
+         "只做本地", "重新出现"),
         "delete only removes the note locally; the next refresh brings it back",
     ),
 )
