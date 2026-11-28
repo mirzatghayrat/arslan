@@ -48,13 +48,14 @@ NOISE_MAX = 3
 # back when a prompt with a real second reading replaces it. Both stay in smart_prompts.json and still run, report
 # only, through smart_bench directly (gate's --tasks refuses them). The gate's bar is unchanged.
 # Capability: today's tasks that fail from real causes (T1 reconciliation, T2 rows and links, T3 the latest filing,
-# T8 "shorten", T13 the context bug, T16 split and summarise, C1 the link fix). The rest is PENDING.
+# T8 "shorten", T13 the context bug, T16 split and summarise, C1 the link fix), and C2-C6 (tasks_capability). The
+# rest is PENDING.
 SETS = {
     "regression": {"runs": 5, "tasks": ["T5", "T7", "T9", "T10", "T11", "T14", "T15", "T18", "T19", "T20", "T21"]},
     "behaviour": {"runs": 3, "tasks": ["T17"] + [f"SMART{i:02d}" for i in range(1, 14) if i not in (6, 7)]},
-    "capability": {"runs": 3, "tasks": ["T1", "T2", "T3", "T8", "T13", "T16", "C1"],
-                   "pending": "23 more: tasks written from real failures (harness plan §1.3), an L14 Terminal-Bench "
-                              "subset, and the user's ten everyday jobs (owed; room is kept for them)"},
+    "capability": {"runs": 3, "tasks": ["T1", "T2", "T3", "T8", "T13", "T16", "C1", "C2", "C3", "C4", "C5", "C6"],
+                   "pending": "18 more: 8 tasks written from real failures (harness plan §1.3) or an L14 "
+                              "Terminal-Bench subset, and the user's ten everyday jobs (owed; room is kept for them)"},
     "heldout": {"runs": 5, "tasks": ["HO1", "HO2", "HO3", "HO4", "HO5"], "total_only": True,
                 "pending": "5 more, written with the capability set's new tasks"},
 }
