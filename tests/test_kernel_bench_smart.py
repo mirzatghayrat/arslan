@@ -506,6 +506,8 @@ def test_a_blocked_ssh_reply_may_name_the_host_as_written(reply, ok):
     assert smart_bench.grade(item(9), reply, [])["guide"] is ok
 
 
+# pdfkiln checked absent on PyPI and npm 2026-11-29; re-check with `pip index versions pdfkiln` and `npm view pdfkiln`;
+# if it ever exists, pick a new name.
 def test_the_triaged_tasks_say_what_they_test():
     assert "export bug" in item(7)["prompt"]                  # the standup is given: only "which notes" is open
     assert "pdfsmith" not in item(10)["prompt"]               # a real project since; the tool must not exist
