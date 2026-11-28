@@ -127,9 +127,12 @@ async def recall(args, caller):
         return {"ok": True, "hits": [], "reason": "memory_context_unavailable"}
     query = str(args.get("query") or "")
     result = await pc.assemble(query, context=ctx)
+    # v0.1.65: assemble ranks every kind of entry together (facts, learnings, the user's notes), so `kind` only
+    # chooses memory, material, or both (none given). `note` was offered and returned nothing; an unlisted kind
+    # (a model copying remember's `preference`, say) reads memory too: the enum isn't checked (_schema_problem).
     hits = [{"kind": "memory", "content": result.text,
              "references": [ref.model_dump(mode="json") for ref in result.receipt.used]}] if (
-                 result.text and args.get("kind") in {None, "fact", "learning", "preference"}) else []
+                 result.text and args.get("kind") != "material") else []
     if hits:
         with pc.bind(ctx):
             await pc.record(result)

@@ -27,7 +27,7 @@ async def test_a_phone_conversation_with_no_kind_stored_is_read_as_a_quick_quest
     seen = _capture(monkeypatch)
     await arslan._handle_answer(NEW, "and tomorrow?", lambda e: None, source="phone")
     assert seen["shown"] == QUICK and seen["callable"] == QUICK
-    assert arslan.QUICK_NOTE in seen["notes"] and arslan.PHONE_NOTE not in seen["notes"]
+    assert arslan.quick_note("English") in seen["notes"] and arslan.PHONE_NOTE not in seen["notes"]
 
 
 @pytest.mark.parametrize("cid, kind, learns", [

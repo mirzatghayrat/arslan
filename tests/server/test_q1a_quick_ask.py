@@ -51,7 +51,7 @@ import pytest  # noqa: E402
 from server.db.companion_models import ConversationContext  # noqa: E402
 from server.orchestrator import arslan, tool_loop  # noqa: E402
 
-QUICK = ["conversation_search", "recall", "web_extract", "web_search"]
+QUICK = ["conversation_search", "my_status", "recall", "web_extract", "web_search"]  # v0.1.65 A4: my_status
 
 
 async def _store(db, conversation_id, kind):
@@ -80,7 +80,7 @@ async def test_a_stored_quick_question_is_shown_and_may_call_exactly_four_tools(
     await arslan._handle_answer("phone-0b7c9a2e-1c1d-4f5e-9a8b-3c2d1e0f9a8b", "weather in Acme City?", lambda e: None,
                                 source="phone")
     assert seen["shown"] == QUICK and seen["callable"] == QUICK
-    assert arslan.QUICK_NOTE in seen["notes"] and arslan.PHONE_NOTE not in seen["notes"]
+    assert arslan.quick_note("English") in seen["notes"] and arslan.PHONE_NOTE not in seen["notes"]
 
 
 async def test_the_same_message_in_an_ordinary_conversation_gets_every_tool(execution_db, monkeypatch):
@@ -88,7 +88,7 @@ async def test_the_same_message_in_an_ordinary_conversation_gets_every_tool(exec
     await arslan._handle_answer("c-plain", "weather in Acme City?", lambda e: None, source="phone")
     assert {"find_tools", "use_tool", "run_command", "remember"} <= set(seen["shown"])
     assert set(QUICK) < set(seen["callable"]) and "run_command" in seen["callable"]
-    assert arslan.PHONE_NOTE in seen["notes"] and arslan.QUICK_NOTE not in seen["notes"]
+    assert arslan.PHONE_NOTE in seen["notes"] and arslan.quick_note("English") not in seen["notes"]
 
 
 @pytest.mark.parametrize("source", [None, "phone"], ids=["window", "phone"])
@@ -101,7 +101,7 @@ async def test_a_kind_that_cannot_be_read_gets_the_four_tools_never_every_tool(e
     seen = _capture(monkeypatch)
     await arslan._handle_answer("c-plain", "weather in Acme City?", lambda e: None, **({"source": source} if source else {}))
     assert seen["shown"] == QUICK and seen["callable"] == QUICK
-    assert arslan.QUICK_NOTE not in seen["notes"] and arslan.PHONE_NOTE not in seen["notes"]
+    assert arslan.quick_note("English") not in seen["notes"] and arslan.PHONE_NOTE not in seen["notes"]
 
 
 async def test_only_the_stored_kind_counts_never_what_a_frame_says(execution_db, monkeypatch):
