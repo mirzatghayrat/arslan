@@ -51,7 +51,27 @@ async def test_installing_a_skill_lists_find_capability_beside_create_skill(exec
     assert names[:2] == ["create_skill", "find_capability"], names
 
 
-async def test_the_capability_tools_say_it_is_the_only_way(execution_db, mac):
-    every = {t["key"]: t["description"] for t in await arslan._every_tool()}
-    assert "add, install or connect an MCP server, skill or plugin" in every["find_capability"]
-    assert "never by reading or editing Arslan's own settings, files or database" in every["propose_capability"]
+async def test_what_find_tools_shows_names_the_install_case(execution_db, mac):
+    """#1016 review: find_tools shows a built-in tool by its first sentence and its parameters only, so the install
+    case has to be there, not later in the description (the whole text reaches the model only the next turn)."""
+    shown = {t["key"] for t in await arslan._arslan_tools()}
+    candidates = [t for t in await arslan._every_tool() if t["key"] not in shown] + SERVER_TOOLS
+    entry = next(t for t in on_demand.find(QUERIES[0], candidates, tool_loop._tool_params)["tools"]
+                 if t["name"] == "find_capability")
+    assert "the user asks you to add, install or connect one" in entry["about"], entry["about"]
+    assert "What the user asked to add" in entry["parameters"]["properties"]["need"]["description"]
+
+
+async def test_every_find_capability_result_says_never_by_arslans_own_store(monkeypatch):
+    """The "never another way" line rides on every find_capability result, which the model reads in this turn."""
+    from server.registry import executors
+    from server.services import capability_search
+    monkeypatch.setattr(capability_search, "search", _no_candidates)
+    monkeypatch.setattr(capability_search, "remember", lambda *a, **k: None)
+    monkeypatch.setattr(capability_search, "for_model", lambda result: {"candidates": []})
+    out = await executors.FindCapabilityExecutor().execute({"need": "zz-server", "keywords": ["mcp"]})
+    assert "never by reading or editing Arslan's own settings, files or database" in out["note"]
+
+
+async def _no_candidates(*args, **kwargs):
+    return {}

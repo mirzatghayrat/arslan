@@ -574,7 +574,8 @@ class FindCapabilityExecutor:
                         "'usable', and an MCP server's license is read at its version when proposed. "
                         "not_here 'add_by_hand': the user's one-click list does not cover it; only the user can add "
                         "it, by hand in Capabilities. Never install by other means (no pip/npm/git clone in the "
-                        "terminal for this)."}
+                        "terminal for this), and never by reading or editing Arslan's own settings, files or "
+                        "database."}
 
 
 class WhatsNewExecutor:

@@ -52,17 +52,19 @@ CAPABILITY = (
     # move when the user asks to add or install one (Mac run 789: the agent found no install tool and offered to
     # edit Arslan's own database by hand).
     Tool("find_capability",
-         "When a step failed because none of your tools can do it (e.g. you can read an .xlsx's values "
-         "but not its formulas), search the official MCP Registry, GitHub, skill libraries and the official plugin "
-         "directory for a capability that can. Not a first move: try what you have first. Except when the user "
-         "asks you to add, install or connect an MCP server, skill or plugin: then this, then propose_capability, "
-         "is the only way; put its name, package or link in `need` as written. Returns candidates with "
-         "license, how they would run and what they need; it installs nothing. "
+         "Find an MCP server, skill or plugin to add: the only way when the user asks you to add, install or "
+         "connect one (then propose_capability), or when a step failed because none of your tools can do it. "
+         "It searches the official MCP Registry, GitHub, skill libraries and the official plugin directory. After "
+         "a failure it is not a first move: try what you have first (you can read an .xlsx's values but not its "
+         "formulas, say). The name, package or link the user gave goes in `need` as written. Returns candidates "
+         "with license, how they would run and what they need; it installs nothing. "
          "args: {need, keywords: [1-4 English words], kinds?: [mcp|skill|plugin|project]}.",
          {
              "type": "object",
              "properties": {
-                 "need": {"type": "string", "description": "What could not be done, in one sentence."},
+                 "need": {"type": "string", "description": "What the user asked to add (its name, package or "
+                                                           "link as written), or what could not be done, in one "
+                                                           "sentence."},
                  "keywords": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string"},
                               "description": "1-4 short English search words, e.g. [\"excel\", \"xlsx\"]."},
                  "kinds": {"type": "array", "items": {"type": "string",
