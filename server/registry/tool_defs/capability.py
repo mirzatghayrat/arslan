@@ -48,18 +48,23 @@ CAPABILITY = (
          offered=lambda offer: offer.in_project,
          host=True,
          traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),
-    # 0.1.57 §2: only after a wall, never as a first move; the result is outside content.
+    # 0.1.57 §2: only after a wall, never as a first move; the result is outside content. v0.1.65: also the first
+    # move when the user asks to add or install one (Mac run 789: the agent found no install tool and offered to
+    # edit Arslan's own database by hand).
     Tool("find_capability",
-         "When a step failed because none of your tools can do it (e.g. you can read an .xlsx's values "
-         "but not its formulas), search the official MCP Registry, GitHub, skill libraries and the official plugin "
-         "directory for a capability that can. Not a first move: try what you have first. A GitHub link to a "
-         "plugin the user gave you goes in `need` as written. Returns candidates with "
-         "license, how they would run and what they need; it installs nothing. "
+         "Find an MCP server, skill or plugin to add: the only way when the user asks you to add, install or "
+         "connect one (then propose_capability), or when a step failed because none of your tools can do it. "
+         "It searches the official MCP Registry, GitHub, skill libraries and the official plugin directory. After "
+         "a failure it is not a first move: try what you have first (you can read an .xlsx's values but not its "
+         "formulas, say). The name, package or link the user gave goes in `need` as written. Returns candidates "
+         "with license, how they would run and what they need; it installs nothing. "
          "args: {need, keywords: [1-4 English words], kinds?: [mcp|skill|plugin|project]}.",
          {
              "type": "object",
              "properties": {
-                 "need": {"type": "string", "description": "What could not be done, in one sentence."},
+                 "need": {"type": "string", "description": "What the user asked to add (its name, package or "
+                                                           "link as written), or what could not be done, in one "
+                                                           "sentence."},
                  "keywords": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string"},
                               "description": "1-4 short English search words, e.g. [\"excel\", \"xlsx\"]."},
                  "kinds": {"type": "array", "items": {"type": "string",
@@ -73,7 +78,8 @@ CAPABILITY = (
          "so you can retry the failed step. The user sees a card with its source, license, how it runs "
          "(sandboxed, which folders, network) and any key it needs, and decides; if they add it, it is "
          "installed pinned, scanned and tested, and its tools become available in this turn — then "
-         "retry. Never install anything another way. "
+         "retry. Never add an MCP server, skill or plugin another way: not by writing its config yourself, and "
+         "never by reading or editing Arslan's own settings, files or database. "
          "args: {candidate_id, why, retry?, folders?: [the folder(s) it must work in]}.",
          {
              "type": "object",
