@@ -256,6 +256,15 @@ curl to the stub fails to connect, online and unsandboxed get 200). Not yet run 
   quiet, at most twice a run. The record's `clarify` lists each card, the option picked and the pattern that
   picked it; `cards` counts every card the stand-in saw, choice cards included.
 
+## The eval gate (v0.1.65, harness plan H0)
+
+`gate.py` runs one of four sets on Arslan and writes one row per run to `<BENCH_ROOT>/gate_results.jsonl`
+(pass, end state, tool steps, cost, cards shown, invalid). `gate report --round R` prints per task and set:
+passes, pass^3, median steps, $ per run, cards per run, with invalid runs counted apart. `gate noise --round A
+--round B` is the acceptance check: the same commit twice, at most 3 passes apart per set; until it passes the veto
+lines only report. The sets and why each task is in its set are in `gate.SETS`; the capability and held-out sets are
+marked PENDING for the tasks still to write (real failures, an L14 Terminal-Bench subset, the user's ten jobs).
+
 ## T1 / T2 / T4 / T6 (0.1.49)
 
 | Task | Fixture | Checker | Human step | Arslan |
