@@ -83,7 +83,8 @@ def test_run_refuses_without_a_round_and_a_set_without_tasks(monkeypatch):
     monkeypatch.setattr(runner, "ROUND", "")
     with pytest.raises(SystemExit, match="BENCH_ROUND"):
         gate.run("regression", ["T5"], 1, "m", "g1")
+    monkeypatch.setitem(gate.SETS, "empty", {"runs": 1, "tasks": [], "pending": "later"})
     with pytest.raises(SystemExit, match="no tasks yet"):
-        gate.main(["run", "--set", "heldout", "--round", "g1"])
+        gate.main(["run", "--set", "empty", "--round", "g1"])
     with pytest.raises(SystemExit, match="not in regression"):
         gate.main(["run", "--set", "regression", "--round", "g1", "--tasks", "T1"])
