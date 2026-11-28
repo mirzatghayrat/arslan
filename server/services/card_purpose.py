@@ -733,8 +733,10 @@ _WORD = re.compile(r"\S+")
 #: A `scheme://` url's part after `://` that white space (or the end) cuts before any `/`, `?`, `#` or `@`.
 _CUT_AUTHORITY = re.compile(r"(?<=://)[^/?#@\s]*(?=\s|\Z)")
 #: What such a part is when it is a whole host: a name (letters of any script, digits, `-`, `.`; no `_`) or an IPv6
-#: literal, with an optional port, and the punctuation prose puts after a url (`,` `)` `]` `"` `>` …; #1012 review).
-_HOST = re.compile(r"(?:(?:[^\W_]|[-.])+|\[[0-9A-Fa-f:.]+\])(?::\d*)?[,;:!)\]}>'\"’”»…]*")
+#: literal, with an optional port, and the marks prose and Markdown put after a url (`.` `,` `;` `:` `!` `)` `]` `}`
+#: `>` quotes `…` and the backtick and `*`; #1012 review, both rounds). The name part is possessive (`++`): a plain `+`
+#: made the fullmatch quadratic on a long run of dots, and nothing on the server caps a reason's length.
+_HOST = re.compile(r"(?:(?:[^\W_]|[-.])++|\[[0-9A-Fa-f:.]+\])(?::\d*)?[.,;:!)\]}>'\"’”»…`*]*")
 #: From there on to the first `@` before a `/`, `?` or `#`, white space included.
 _TO_AT = re.compile(r"[^/?#@]*@")
 

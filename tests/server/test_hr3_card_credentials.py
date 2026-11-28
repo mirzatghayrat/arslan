@@ -210,7 +210,13 @@ def test_a_userinfo_split_by_white_space_comes_off_too(url, plain):
                                   "deploy to https://staging.example.invalid, then tell zz-ops@example.invalid",
                                   "see [docs](https://example.invalid) and (https://example.invalid:8443)",
                                   "open \"https://example.invalid\" or <https://example.invalid> now",
-                                  "the url is ‘https://example.invalid’; mail zz-ops@example.invalid!"])
+                                  "the url is ‘https://example.invalid’; mail zz-ops@example.invalid!",
+                                  # Round 2: a full stop after a port or a closing mark, the backtick and `**`.
+                                  "Start the dev server on http://localhost:3000. Then mail zz-ops@example.invalid",
+                                  "see (https://example.invalid). Ask zz-ops@example.invalid",
+                                  'open "https://example.invalid". Then zz-ops@example.invalid',
+                                  "run `curl https://example.invalid` for zz-ops@example.invalid",
+                                  "**https://example.invalid** is the page, zz-ops@example.invalid owns it"])
 def test_a_host_cut_by_white_space_keeps_the_words_after_it(text):
     """What the split rule leaves: a url whose part after `://` is a host (a name, an IPv6 literal, a port) keeps the
     words after it, up to an `@` there (an ssh login, an e-mail address)."""
