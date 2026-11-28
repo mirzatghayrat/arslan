@@ -38,15 +38,21 @@
 - **开工顺序：** 用户点合并本 PR 后，能同时开的一起开：先合 C7c、C5b、F5b-2，再开 CAP1–CAP3、Q1、STY、INB1 起。M64 和 S64-0 现在就能开。SBX 卡等 #432 定了再写。
 - **Codex：** 用户在 ChatGPT 桌面版的 Code Review 里连上 GitHub，只用「Review with Codex」（在聊天里审，不发到 GitHub），不开自动审查。待审的 PR 和能直接粘的提示在 `docs/plans/0162/STATUS.md`「Codex 待审」。 **Changed (user, 2026-10-28 evening):** Codex only for what a Claude review cannot cover; see §1.3.
 
-### 1.3 Codex only when a Claude review is blocked (user, 2026-10-28 evening; relayed by ④参谋)
+### 1.3 An external agent only when a Claude review is blocked (user, 2026-10-28 evening; updated by the user 2026-11-29)
 
-In summary: what another Claude session can review is not sent to Astra; Astra is only for what Claude cannot review itself because of its safeguards. #460 (INB1) was reviewed by another Claude session at effort=max, and the user merged it without an Astra run.
+In summary: what another Claude session can review is not sent to an external agent. An external agent is only for what Claude can't review because of its safeguards. For example, #460 (INB1) was reviewed by another Claude session at effort=max, and the user merged it with no external review.
 
-- **A PR with an OK from an independent Claude review by another session does not go to Codex.** On the security surface that review runs at effort=max; that is the security review. This replaces "effort=max review plus Codex" everywhere in this plan and its cards (§1, §3 card rows, §4, §7, the S64-0 lines, the INB, CAP, SUB and S2a cards, `docs/plans/0162/README.md` §5 and §8, STATUS's decisions); the old lines carry a pointer here.
-- **Codex GPT-6 Astra only for what a Claude reviewer cannot review because of safeguards:** it refuses, or reviews only part of it. The PR says which part was not reviewed and why; the user runs Astra on that part with the prompt in `docs/plans/0162/STATUS.md` "Codex 待审".
-- **Terra / Sol for large non-security PRs:** the same rule; only when no Claude review is possible.
-- **PR descriptions** no longer write "Codex: the user runs it" by default. They name the Claude reviewer and effort, and say "Codex: not needed" or which part needs it.
-- The cloud audit still reviews security designs (#432 and its follow-ups); that is unchanged.
+- **A PR with an OK from an independent Claude review by another session doesn't go to an external agent.** On the security surface that review runs at effort=max, and it is the security review. This replaces "effort=max review plus Codex" everywhere in this plan and its cards; the old lines carry a pointer here.
+- **A part a Claude reviewer can't review because of its safeguards** (it refuses, or reviews only part):
+  - The PR names that part as "not reviewed" and says why, and the user decides.
+  - It isn't retried in other words.
+  - It isn't handed to the cloud audit instead.
+- **An external reviewer takes such a part only once one is enabled.**
+  - As of 2026-11-29, none is. The Codex account expired.
+  - A candidate is enabled only after a blind calibration: it reviews an old security PR with a known outcome, without being told the outcome, and has to find what that review found.
+- **External agents' PRs**, including any Claude commit added on their branches, are merged by the user.
+- **PR descriptions** name the Claude reviewer and effort, and say either "external review: not needed" or which part was not reviewed.
+- The cloud audit still reviews security designs, release candidates and plan changes. It doesn't take review content a Claude review was stopped from reading.
 
 ### 1.2 #432 decided by the user on 2026-10-28 (after the cloud audit's 5.5 rerun; relayed by ④参谋)
 
