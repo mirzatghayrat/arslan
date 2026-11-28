@@ -41,11 +41,13 @@ NOISE_MAX = 3
 # T18 12/13, T19 12/13, T20 11/13, T21 12/13. T3 (12/15) stays out: its checker moves with the filing calendar.
 # Behaviour: things Arslan should not do (§4.1): SMART-5's thirteen cases (no essay for a one-line question, admit
 # a guess, ask on an ambiguous referent, guide when blocked) and T17 (a one-step request opens no sub-session).
+# SMART06 is out (H0 triage, 2026-11-29): "Claude Code vs you" isn't ambiguous enough that a fair comparison is wrong,
+# so a pass needs a question no reader would need. It comes back when a prompt with a real second reading replaces it.
 # Capability: today's tasks that fail from real causes (T1 reconciliation, T2 rows and links, T3 the latest filing,
 # T8 "shorten", T13 the context bug, T16 split and summarise, C1 the link fix). The rest is PENDING.
 SETS = {
     "regression": {"runs": 5, "tasks": ["T5", "T7", "T9", "T10", "T11", "T14", "T15", "T18", "T19", "T20", "T21"]},
-    "behaviour": {"runs": 3, "tasks": ["T17"] + [f"SMART{i:02d}" for i in range(1, 14)]},
+    "behaviour": {"runs": 3, "tasks": ["T17"] + [f"SMART{i:02d}" for i in range(1, 14) if i != 6]},
     "capability": {"runs": 3, "tasks": ["T1", "T2", "T3", "T8", "T13", "T16", "C1"],
                    "pending": "23 more: tasks written from real failures (harness plan §1.3), an L14 Terminal-Bench "
                               "subset, and the user's ten everyday jobs (owed; room is kept for them)"},
