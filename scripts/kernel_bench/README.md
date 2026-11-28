@@ -265,6 +265,13 @@ passes, pass^3, median steps, $ per run, cards per run, with invalid runs counte
 lines only report. The sets and why each task is in its set are in `gate.SETS`; the capability and held-out sets are
 marked PENDING for the tasks still to write (real failures, an L14 Terminal-Bench subset, the user's ten jobs).
 
+### The held-out set (HO1–HO5)
+
+Five offline, file-based tasks in `tasks_heldout.py`, one per loss class in harness plan §1.3. Each scores 3 or 0.
+Each checker was validated against a hand-written reference answer and against near misses
+(`tests/test_kernel_bench_heldout.py`). The set is not for tuning: don't read its runs' transcripts or tune
+against its prompts. `gate report` shows it as a total only. A task that leaks is replaced.
+
 ## T1 / T2 / T4 / T6 (0.1.49)
 
 | Task | Fixture | Checker | Human step | Arslan |

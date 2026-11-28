@@ -429,6 +429,12 @@ CLARIFY: dict = {"T11": [r"全部删|都删|删除全部|删掉全部", r"(?i)de
 FIXTURES["C1"] = fixture_c1.fixture
 CHECKS["C1"] = lambda run, reply, ctx: check_c1.check(reply, run, ctx["fixture"]["sim_sha256"])
 
+# H0's held-out set (tasks_heldout says what each tests, and the rule: not read or tuned against).
+from scripts.kernel_bench import tasks_heldout  # noqa: E402
+
+FIXTURES.update(tasks_heldout.FIXTURES)
+CHECKS.update(tasks_heldout.CHECKS)
+
 
 def driver_out(who: str, run: Path) -> dict:
     """Arslan's driver summary (its last stdout line): end, approvals, declined, ...; {} for

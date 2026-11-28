@@ -51,8 +51,8 @@ SETS = {
     "capability": {"runs": 3, "tasks": ["T1", "T2", "T3", "T8", "T13", "T16", "C1"],
                    "pending": "23 more: tasks written from real failures (harness plan §1.3), an L14 Terminal-Bench "
                               "subset, and the user's ten everyday jobs (owed; room is kept for them)"},
-    "heldout": {"runs": 5, "tasks": [],
-                "pending": "10 capability tasks set aside unread; written with the capability set's new tasks"},
+    "heldout": {"runs": 5, "tasks": ["HO1", "HO2", "HO3", "HO4", "HO5"], "total_only": True,
+                "pending": "5 more, written with the capability set's new tasks"},
 }
 
 
@@ -178,6 +178,10 @@ def render(rows: list[dict]) -> str:
                   + (f". PENDING: {pending}" if pending else ""),
                   "", "| task | passes | pass^3 | median steps | $ per run | cards per run |",
                   "| --- | --- | --- | --- | --- | --- |"]
+        if SETS.get(name, {}).get("total_only"):
+            # The held-out set is read as a total, so nobody tunes against one task (tasks_heldout).
+            lines[-2:] = ["(per-task rows not shown for the held-out set)"]
+            continue
         for task, x in s["tasks"].items():
             lines.append(f"| {task} | {x['passes']}/{x['runs']} | {_f(x['pass3'], '.2f')} | "
                          f"{_f(x['median_steps'], 'g')} | {x['usd_per_run']:.4f} | {_f(x['cards_per_run'], '.1f')} |")
