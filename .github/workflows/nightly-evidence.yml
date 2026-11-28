@@ -38,6 +38,7 @@ jobs:
       # pytest itself ("file or directory not found").
       EVIDENCE_MODULES: >-
         tests/server/quoted_args_file_run_evidence.py
+        tests/server/test_deploy_secret_rule.py
         tests/server/test_folder_tracking_r3_matrix.py
         tests/server/test_folder_tracking_r4.py
         tests/server/test_folder_tracking_r6.py
