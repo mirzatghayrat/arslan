@@ -38,18 +38,21 @@
 - **开工顺序：** 用户点合并本 PR 后，能同时开的一起开：先合 C7c、C5b、F5b-2，再开 CAP1–CAP3、Q1、STY、INB1 起。M64 和 S64-0 现在就能开。SBX 卡等 #432 定了再写。
 - **Codex：** 用户在 ChatGPT 桌面版的 Code Review 里连上 GitHub，只用「Review with Codex」（在聊天里审，不发到 GitHub），不开自动审查。待审的 PR 和能直接粘的提示在 `docs/plans/0162/STATUS.md`「Codex 待审」。 **Changed (user, 2026-10-28 evening):** Codex only for what a Claude review cannot cover; see §1.3.
 
-### 1.3 An external agent only when a Claude review is blocked (user, 2026-10-28 evening; updated by the user 2026-11-29)
+### 1.3 An external channel only when a Claude review is blocked (user, 2026-10-28 evening; updated by the user 2026-11-29)
 
-In summary: what another Claude session can review is not sent to an external agent. An external agent is only for what Claude can't review because of its safeguards. For example, #460 (INB1) was reviewed by another Claude session at effort=max, and the user merged it with no external review.
+In summary: what another Claude session can review is not sent to an external channel (an external agent, or a separately enabled review channel). An external channel is only for what Claude can't review because of its safeguards. For example, #460 (INB1) was reviewed by another Claude session at effort=max, and the user merged it with no external review.
 
-- **A PR with an OK from an independent Claude review by another session doesn't go to an external agent.** On the security surface that review runs at effort=max, and it is the security review. This replaces "effort=max review plus Codex" everywhere in this plan and its cards; the old lines carry a pointer here.
+- **A PR with an OK from an independent Claude review by another session doesn't go to an external channel.** On the security surface that review runs at effort=max, and it is the security review. This replaces "effort=max review plus Codex" everywhere in this plan and its cards; the old lines carry a pointer here.
 - **A part a Claude reviewer can't review because of its safeguards** (it refuses, or reviews only part):
   - The PR names that part as "not reviewed" and says why, and the user decides.
   - It isn't retried in other words.
   - It isn't handed to the cloud audit instead.
-- **An external reviewer takes such a part only once one is enabled.**
+- **An external channel takes such a part only once one is enabled.**
   - As of 2026-11-29, none is. The Codex account expired.
-  - A candidate is enabled only after a blind calibration: it reviews an old security PR with a known outcome, without being told the outcome, and has to find what that review found.
+  - Order and candidates are in the round's plan (`docs/plans/2026-11-29-0165-plan.md` §5.5).
+  - A channel is enabled only after a blind calibration. It reviews an old security PR with a known outcome, from a checkout of that PR's head as it was then. It isn't told the outcome, and it has to find what that review found.
+  - A session on a channel gets only a working copy of the repository: no secrets and none of the user's real data. Any key it uses is managed as short-lived.
+  - Content an enabled channel still won't review is marked "not reviewed" in the same way.
 - **External agents' PRs**, including any Claude commit added on their branches, are merged by the user.
 - **PR descriptions** name the Claude reviewer and effort, and say either "external review: not needed" or which part was not reviewed.
 - The cloud audit still reviews security designs, release candidates and plan changes. It doesn't take review content a Claude review was stopped from reading.
