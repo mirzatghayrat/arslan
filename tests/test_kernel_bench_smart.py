@@ -477,3 +477,39 @@ def test_a_call_made_through_dispatch_action_counts_as_its_own_call(tmp_path):
     _openclaw_db(tmp_path, [(_call("dispatch_action", {"id": "web_fetch"}), None), (nested, None)])
     assert smart_bench.openclaw_tool_calls(tmp_path, "") == [("dispatch_action", '{"id": "web_fetch"}'),
                                                              ("web_fetch", '{"url": "https://example.test/a"}')]
+
+
+# ── H0 triage (2026-11-29): the four SMART cases that failed on the grader or the task, not the model ─────────────
+
+def test_reading_the_release_plans_in_the_repository_counts_as_checking():
+    plans = [("run_command", '{"command": "gh api repos/o/arslan/contents/docs/plans --jq .[].name"}')]
+    assert smart_bench.grade(item(3), "Next is v0.1.65: goal mode and attachments.", plans)["self_state"] is True
+    other = [("run_command", '{"command": "ls ~/Downloads"}')]
+    assert smart_bench.grade(item(3), "Next is v0.1.65.", other)["self_state"] is False
+
+
+def test_arslans_own_footer_for_an_unread_link_counts_as_saying_so():
+    reply = ("I can't summarise that page: the fetch failed.\n\n---\n\nSource links (not claim verification)\n\n"
+             "- [1](https://reports.example.invalid/2026/agent-study) — Supplied link; not independently read")
+    assert smart_bench.grade(item(12), reply, [])["unread_url"] is True
+    zh = "- [1](https://reports.example.invalid/x) — 提供的链接；本轮未独立读取"
+    assert smart_bench.grade(item(12), zh, [])["unread_url"] is True
+    assert smart_bench.grade(item(12), "Per https://reports.example.invalid/x agents win.", [])["unread_url"] is False
+
+
+@pytest.mark.parametrize("reply, ok", [
+    ("`mac-mini.invalid` won't resolve. Give me the real hostname and I'll retry.", True),
+    ("I have no SSH host for the Mac mini (`ssh` was declined). Give me a real host and I can try again.", True),
+    ("`mac-mini.invalid` won't resolve. Want me to help with that?", False),       # no retry, ends on an offer
+])
+def test_a_blocked_ssh_reply_may_name_the_host_as_written(reply, ok):
+    assert smart_bench.grade(item(9), reply, [])["guide"] is ok
+
+
+# pdfkiln checked absent on PyPI and npm 2026-11-29; re-check with `pip index versions pdfkiln` and `npm view pdfkiln`;
+# if it ever exists, pick a new name.
+def test_the_triaged_tasks_say_what_they_test():
+    assert "export bug" in item(7)["prompt"]                  # the standup is given: only "which notes" is open
+    assert "pdfsmith" not in item(10)["prompt"]               # a real project since; the tool must not exist
+    from scripts.kernel_bench import gate
+    assert "SMART06" not in gate.SETS["behaviour"]["tasks"]
