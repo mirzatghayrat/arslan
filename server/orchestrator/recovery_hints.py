@@ -19,7 +19,7 @@ _HINTS: tuple[tuple[re.Pattern, str], ...] = (
      "Automation for Arslan in System Settings. Do not retry the same AppleScript."),
     (re.compile(r"command not found|/bin/bash: [\w./-]+: no such file or directory", re.I),
      "That command is not installed. Use an installed alternative, or a short python3 or swift script; "
-     "installing software shows the user the command first."),
+     "installing software shows the user a card."),
     (re.compile(r"permission denied|operation not permitted|read-only file system", re.I),
      "The system refused that location. Save inside the workspace folder (it is writable), or explain "
      "exactly which path was refused."),

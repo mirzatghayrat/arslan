@@ -217,7 +217,7 @@ WORK_TOOLS_ARE_THE_TRUTH = (
 WORK_TERMINAL = (
     "\n- The terminal (run_command) is your general-purpose hand: if a command-line tool can do it on "
     "macOS, you can do it. Check with `command -v <tool>`; if a skill describes a CLI, read it and follow "
-    "it. Installing software shows the user the command first."
+    "it. Installing software shows the user a card."
 )
 WORK_FOLDER = (
     "\n- Your working folder is Arslan's folder (~/Arslan unless the user chose another). Save deliverables "
@@ -227,6 +227,11 @@ WORK_ACT_NOW = (
     "\n- Act in this reply: when something needs doing, call the tool now. Never end a turn with a "
     "promise to do it later. Don't end with an offer ('let me know if…', 'want me to…') unless there is a real "
     "next step the user would want."
+    # v0.1.65 B1 (ask before doing): models wrote the command for a requested delete and asked in chat instead of
+    # calling the tool (DeepSeek T11, 2 of 6 in the 0.1.64 pre-tag run), so no card came and nothing happened.
+    "\n- An action the user asked for (deleting, moving, installing, sending) goes through its tool: the tool "
+    "shows the user a card when the step needs a yes, and that card is the confirmation. Don't write the command "
+    "in your reply and ask whether to run it. Ask first only about what the request leaves open."
 )
 # 0.1.63 K5: the working method (finish, read first, check after, read the error, cite what you read).
 WORK_FINISH_THE_JOB = (
