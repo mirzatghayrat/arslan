@@ -488,7 +488,7 @@
     "sectionAppearance": "Apariencia e idioma",
     "sectionLlmConfig": "Configuración LLM",
     "labelOrchestratorShell": "Terminal",
-    "orchestratorShellDesc": "Arslan usa la terminal para hacer las cosas: leer, convertir, compilar, ejecutar scripts. Todo lo que envía, publica, borra, instala o controla otra app pregunta antes. Leer contraseñas del llavero, sudo y borrar carpetas del sistema nunca se permite.",
+    "orchestratorShellDesc": "Arslan usa la terminal para hacer las cosas: leer, convertir, compilar, ejecutar scripts. Todo lo que envía, publica, borra, instala o controla otra app pregunta antes. Leer contraseñas del llavero, sudo, borrar carpetas del sistema y leer o cambiar la carpeta de datos de Arslan (guarda tu memoria, tus conversaciones y tus claves) nunca se permite. Para añadir un servidor MCP, una habilidad o un plugin, Arslan te lo ofrece en una tarjeta desde Capacidades; hacer una copia de esa carpeta o mirar dentro te toca a ti, en el Finder o en Terminal.",
     "labelDefaultPermissionMode": "Modo para conversaciones nuevas",
     "defaultPermissionModeDesc": "Cada conversación puede cambiarlo con el botón junto a su campo de texto. El teléfono y la Island no pueden cambiarlo.",
     "shellPolicyUndoPointer": "Si un comando cambió o eliminó en la carpeta de trabajo algo que no querías, abre ⋯ debajo de esa respuesta, elige «Deshacer este turno…» y luego «Deshacer archivos»: esos archivos vuelven a como estaban antes del turno. Funciona cuando la carpeta de trabajo tiene como máximo 20.000 archivos y 5 GB, sin contar los entornos de Python, node_modules, los archivos de compilación ni las cachés de Python, que nunca se recuperan.",

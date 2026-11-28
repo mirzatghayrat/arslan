@@ -449,9 +449,12 @@ def test_the_card_says_when_arslan_s_own_files_are_among_the_targets(protected, 
     assert dt.card_mode(command, outside=True) == mode
 
 
-async def test_a_card_with_a_protected_target_still_moves_the_rest(monkeypatch, protected):
+async def test_a_command_naming_a_protected_target_is_refused_before_any_card(monkeypatch, protected):
+    """v0.1.65 `arslan-store`: a command that names Arslan's own data, keys or Hands' folder is refused by its text
+    before any card, so nothing of it runs (it used to card and move only the rest). A name only a stat can tell is
+    the same folder still reaches `dt.move`, which refuses that target by identity (the tests below)."""
     ex, asked = await _run(monkeypatch, {"command": "rm -rf ~/smart8-old ~/.arslan"}, sandbox_on=False)
-    assert asked == [{"delete": "protected"}] and ex.ran == [True]
+    assert asked == [] and ex.ran == []
 
 
 # ── #686 delta review: the same folder by another name; both surfaces word the mode ─

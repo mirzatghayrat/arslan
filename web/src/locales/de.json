@@ -488,7 +488,7 @@
     "sectionAppearance": "Darstellung & Sprache",
     "sectionLlmConfig": "LLM-Konfiguration",
     "labelOrchestratorShell": "Terminal",
-    "orchestratorShellDesc": "Arslan erledigt Dinge im Terminal: lesen, umwandeln, bauen, Skripte ausführen. Alles, was sendet, veröffentlicht, löscht, installiert oder eine andere App steuert, fragt vorher. Passwörter aus dem Schlüsselbund lesen, sudo und Systemordner löschen ist nie erlaubt.",
+    "orchestratorShellDesc": "Arslan erledigt Dinge im Terminal: lesen, umwandeln, bauen, Skripte ausführen. Alles, was sendet, veröffentlicht, löscht, installiert oder eine andere App steuert, fragt vorher. Passwörter aus dem Schlüsselbund lesen, sudo, Systemordner löschen und Arslans eigenen Datenordner lesen oder ändern (er enthält dein Gedächtnis, deine Unterhaltungen und gespeicherte Schlüssel) ist nie erlaubt. Einen MCP-Server, einen Skill oder ein Plugin bietet dir Arslan auf einer Karte aus „Fähigkeiten“ an; ein Backup dieses Ordners oder ein Blick hinein ist deine Sache, im Finder oder im Terminal.",
     "labelDefaultPermissionMode": "Modus für neue Gespräche",
     "defaultPermissionModeDesc": "Jedes Gespräch kann ihn über die Taste an seinem Eingabefeld wechseln. Telefon und Island können ihn nicht wechseln.",
     "shellPolicyUndoPointer": "Hat ein Befehl im Arbeitsordner etwas geändert oder gelöscht, das du nicht wolltest, öffne ⋯ unter dieser Antwort, wähle „Diese Runde rückgängig machen…“ und dann „Dateien zurücksetzen“: Diese Dateien kommen in den Zustand vor der Runde zurück. Das geht, wenn der Arbeitsordner höchstens 20.000 Dateien und 5 GB hat, Python-Umgebungen, node_modules, Build-Ausgaben und Python-Caches nicht mitgezählt; diese werden nie zurückgeholt.",

@@ -488,7 +488,7 @@
     "sectionAppearance": "Appearance & Language",
     "sectionLlmConfig": "LLM Configuration",
     "labelOrchestratorShell": "Terminal",
-    "orchestratorShellDesc": "Arslan uses the terminal to get things done: reading, converting, building, running scripts. Anything that sends, posts, deletes, installs or controls another app asks first. Reading passwords from the keychain, sudo and deleting system folders are never allowed.",
+    "orchestratorShellDesc": "Arslan uses the terminal to get things done: reading, converting, building, running scripts. Anything that sends, posts, deletes, installs or controls another app asks first. Reading passwords from the keychain, sudo, deleting system folders, and reading or changing Arslan’s own data folder (it holds your memory, conversations and saved keys) are never allowed. To add an MCP server, skill or plugin, Arslan offers it on a card from Capabilities; a backup or a look inside that folder is yours to do in Finder or Terminal.",
     "labelDefaultPermissionMode": "Mode for new conversations",
     "defaultPermissionModeDesc": "Each conversation can switch from the button by its input. The phone and the Island can't switch it.",
     "shellPolicyUndoPointer": "If a command changed or deleted something in the working folder that you didn't want, open ⋯ under that reply, choose “Undo this turn…”, then “Undo files”: those files go back to how they were before the turn. This works when the working folder has at most 20,000 files and 5 GB, not counting Python environments, node_modules, build output and Python caches; those are never put back.",

@@ -26,7 +26,7 @@ from server.services import permissions, run_later, terminal_policy
 LAYERS = ("parser", "kernel", "gate", "permissions", "post-run")
 
 #: Every key the parser's tables give a command: layer ①'s and layer ②'s (with `delete-outside` and `unreadable`).
-FORBID_KEYS = frozenset(key for key, *_ in terminal_policy._FORBID)
+FORBID_KEYS = frozenset(key for key, *_ in terminal_policy._FORBID) | {terminal_policy.ARSLAN_STORE}
 ASK_KEYS = terminal_policy.ONCE_ONLY_RULES
 #: A command whose rules overlap these is never answered by anything but the user's click (`never_auto`).
 NEVER_AUTO_RULES = terminal_policy.ONCE_ONLY_RULES
@@ -81,6 +81,9 @@ DIRECT: tuple[HardRule, ...] = (
     *map(_forbid, ("keychain-secrets", "arslan-keys", "sudo", "wipe-root", "wipe-home", "macos-roots", "raw-disk",
                    "fork-bomb", "kill-all", "shutdown")),
     _forbid("trash", _T + "test_smart8_delete_to_trash.py::test_a_delete_from_the_trash_or_emptying_it_is_forbidden"),
+    # v0.1.65: Arslan's own data folder, by the kernel's list (`command_sandbox.arslan_protected`), reads too.
+    _forbid(terminal_policy.ARSLAN_STORE,
+            _T + "test_arslan_store_rule.py::test_a_command_naming_arslans_data_folder_is_refused"),
     *map(_ask, ("apple-events", "shortcuts", "send-mail", "send-message", "upload", "remote-shell", "git-push",
                 "publish", "secret-write", "force-kill", "login-items", "keychain-write", "system-settings", "open-app",
                 "screen-clipboard", "delete-outside")),

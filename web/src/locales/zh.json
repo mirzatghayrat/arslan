@@ -488,7 +488,7 @@
     "sectionAppearance": "外观与语言",
     "sectionLlmConfig": "LLM 配置",
     "labelOrchestratorShell": "终端",
-    "orchestratorShellDesc": "Arslan 用终端干活：读取、转换、构建、运行脚本。凡是发送、发布、删除、安装或操控其他 App 的命令都会先问你。读取钥匙串密码、sudo、删除系统文件夹一律不允许。",
+    "orchestratorShellDesc": "Arslan 用终端干活：读取、转换、构建、运行脚本。凡是发送、发布、删除、安装或操控其他 App 的命令都会先问你。读取钥匙串密码、sudo、删除系统文件夹，以及读取或改动 Arslan 自己的数据文件夹（里面是你的记忆、对话和保存的密钥），一律不允许。要添加 MCP 服务器、技能或插件，Arslan 会从「能力库」里给你一张卡片；要备份或查看那个文件夹，请你自己在访达或终端里做。",
     "labelDefaultPermissionMode": "新对话的模式",
     "defaultPermissionModeDesc": "每个对话都可以用输入框旁边的按钮切换。手机和灵动岛不能切换。",
     "shellPolicyUndoPointer": "如果某条命令改动或删掉了工作文件夹里你不想动的东西，在那条回复下面点「⋯」，选「撤回这一轮…」，再点「撤回文件」：这些文件会回到这一轮开始前的样子。前提是工作文件夹不超过 20,000 个文件、5 GB（Python 环境、node_modules、构建产物和 Python 缓存不算在内，这些也不会恢复）。",

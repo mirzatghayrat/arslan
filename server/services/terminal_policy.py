@@ -1551,6 +1551,8 @@ def _forbid(text: str, texts: tuple[str, ...]) -> Assessment | None:
         if (_matches(pattern, masked if quote_masked else texts)
                 or (named and key in named_rules)):
             return Assessment("forbid", key, why)
+    if _names_arslan_store(texts):
+        return Assessment("forbid", ARSLAN_STORE, _ARSLAN_STORE_WHY)
     # After every other rule, so what one refuses keeps its rule.
     payloads = _payloads(texts + tuple(shlex.join(words) for words in _command_words(text)
                                        if words[0].lower() in ("find", "xargs")))
@@ -1558,6 +1560,50 @@ def _forbid(text: str, texts: tuple[str, ...]) -> Assessment | None:
         if key in _PAYLOAD_RULES and _matches(pattern, payloads):
             return Assessment("forbid", key, why)
     return None
+
+
+# v0.1.65 (Mac run 789; the user, 2026-11-29: "whole folder, reads too"): a command that names Arslan's own data, keys
+# or Hands' folder, inside the sandbox or out, is refused before any card. The kernel already closes these paths to
+# every command (`command_sandbox.default_protected`, `minimal_profile`); this refuses early, with a way forward, so no
+# card asks the user to let a command read the database (its memory, conversations and stored keys). One list: the
+# kernel's (`command_sandbox.arslan_protected`), with its one exception, the saved copies this conversation was given
+# (`tool_outputs.given`, read file by file).
+ARSLAN_STORE = "arslan-store"
+_ARSLAN_STORE_WHY = ("reads or changes Arslan's own data folder, which holds the user's memory, conversations and "
+                     "stored keys. To add an MCP server, skill or plugin, use find_capability, then "
+                     "propose_capability; to read a saved tool output, use read_file; a backup or a look at the "
+                     "folder is the user's to do in Finder or Terminal")
+#: A path's end: what can't continue a file name in a command once its quotes and escapes are off.
+_PATH_END = r"(?=$|[/\s;&|()<>`])"
+#: `~`, `$HOME` and `${HOME}` where a path can start: at the start, after white space, `=`, `:` or an opening bracket.
+_HOME_WORD = re.compile(r"(?:(?<=^)|(?<=[\s=:(<]))(?:~(?=/|$|\s)|\$\{HOME\}|\$HOME\b)")
+
+
+def _plain_paths(form: str, home: str) -> str:
+    """`form` with its quotes and backslash escapes off and the home folder spelt out, so a path reads as one string
+    however it is written (`~/Library/"Application Support"/Arslan`, `$HOME/Library/Application\\ Support/Arslan`).
+    Words this joins or splits only add matches."""
+    plain = re.sub(r"\\(.)", r"\1", form, flags=re.S).replace("'", "").replace('"', "")
+    return _HOME_WORD.sub(lambda _m: home, plain)
+
+
+def _names_arslan_store(texts: tuple[str, ...]) -> bool:
+    """Whether a form of the command names a path of `command_sandbox.arslan_protected()`, or one inside it, other than
+    a saved copy this conversation was given. Case-insensitive, as the Mac's disk is by default."""
+    from pathlib import Path
+    from server.services import command_sandbox, tool_outputs
+    protected = [str(p) for p in command_sandbox.arslan_protected()]
+    given = [str(p) for p in tool_outputs.given(tool_outputs.conversation.get())]
+    home = str(Path.home())
+    for form in texts:
+        plain = _plain_paths(form, home)
+        low = plain.lower()
+        for path in protected:
+            for m in re.finditer(re.escape(path) + _PATH_END, plain, re.I):
+                if not any(low.startswith(copy.lower(), m.start()) and re.match(_PATH_END, plain[m.start() + len(copy):])
+                           for copy in given):
+                    return True
+    return False
 
 
 _PROTECTED_NAME_C = re.compile(_PROTECTED_NAME + r"|/(?:private/)?etc/")
