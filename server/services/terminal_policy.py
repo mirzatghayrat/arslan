@@ -362,10 +362,17 @@ class Assessment:
 # Programs that run the shell command they are given as one quoted argument, like `sh -c` (which
 # Hermes' variants already read): `watch 'rm -rf ~'`, `script -q /dev/null -c '…'`, `tmux new '…'`.
 # Their argument is read as a command too (②Main's review of S2a-2).
+#: v0.1.65 (the user, 2026-11-29: closed on main, stricter only): a launcher's words may be quoted (`'npx'`), in any
+#: case (the Mac's disk finds `WATCH` as `watch`), and tmux takes its global options (`-L name`) before the command
+#: that starts a shell command, `respawn-window` among them.
+_Q = r"['\"]?"
+_TMUX_GLOBAL = r"(?:\s+-[A-Za-z0-9]+(?:\s+(?!-)[^\s;&|]+)?)*"
 _LAUNCHER = re.compile(
-    r"(?:^|[\n;&|(]\s*)(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)\s+(?:-\S+\s+)*)?"
-    r"(?:watch|script|concurrently|parallel|tmux\s+(?:new(?:-session|-window)?|split-window|send-keys|respawn-pane)"
-    r"|screen)(?=\s)")
+    r"(?:^|[\n;&|(]\s*)(?:" + _Q + r"(?:npx|bunx|pnpm" + _Q + r"\s+" + _Q + r"dlx|yarn" + _Q + r"\s+" + _Q + r"dlx)"
+    + _Q + r"\s+(?:-\S+\s+)*)?" + _Q
+    + r"(?:watch|script|concurrently|parallel|tmux" + _Q + _TMUX_GLOBAL + r"\s+" + _Q
+    + r"(?:new(?:-session|-window)?|split-window|send-keys|respawn-pane|respawn-window)"
+    r"|screen)" + _Q + r"(?=\s)", re.I)
 _ARG_END = frozenset({";", "&&", "||", "|", "&", "|&", ";;"})
 # shlex's own punctuation, and a newline: outside quotes it ends the launcher's command, inside them it is part of
 # the argument, and so a line of the command it runs.
@@ -1178,6 +1185,9 @@ _OPTION_COMMANDS: dict[str, tuple[tuple[str, ...], str]] = {
     "gtar": (("to-command", "use-compress-program", "checkpoint-action", "info-script", "new-volume-script",
               "rsh-command", "rmt-command"), "IF"),
     "rsync": (("rsh", "rsync-path"), "e"),
+    # v0.1.65: sort runs its compress program on its temporary files (the user, 2026-11-29: closed on main).
+    "sort": (("compress-program",), ""),
+    "gsort": (("compress-program",), ""),
     "emacs": (("eval", "execute", "load", "funcall", "script"), "lfx"),
     "emacsclient": (("eval", "alternate-editor"), "ea"),
     **{name: (("cmd", "remote-expr", "remote-send"), "cSusU" + ("l" if name in ("nvim", "nvimdiff") else ""))
