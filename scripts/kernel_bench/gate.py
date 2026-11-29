@@ -80,8 +80,8 @@ def smart_row(task: str, n: int, model: str, round_name: str, commit: str, dirty
     item = smart_item(task)
     started = time.time()
     rec = smart_bench.run_prompt(item, f"r{n}", model)
-    graded = smart_bench.grade(item, rec["reply"], rec["tools"])
     folder = runner.ROOT / "runs" / rec["run"]
+    graded = smart_bench.grade(item, rec["reply"], rec["tools"], folder=folder)
     return {"commit": commit, "dirty": dirty, "set": "behaviour", "model": model, "task": task, "repeat": n,
             "round": round_name, "day": day, "run": rec["run"], "passed": bool(graded["pass"]), "grade": graded,
             "end": rec["end"], "end_state": compare.end_state(rec, None),
