@@ -1571,16 +1571,27 @@ def _forbid(text: str, texts: tuple[str, ...]) -> Assessment | None:
 # a `<` redirection.
 # Spelt out before matching: quotes and backslash escapes, `~` and `~<login>` (any case), `$HOME` and `${HOME}`
 # anywhere, a doubled `/`, `/./` and `<name>/..`, and a home folder that is a link (either spelling).
-# Not read here, so left to the kernel (#1019 review): a relative path (after `cd`, from a working folder inside, or an
-# option's bare value), a link named in the text, a glob, `$VAR` pieces, a percent-encoded `file:` or SQLite URI, and
-# a path built inside a script; a form that already asks keeps its card.
+# Matched one shell word at a time, so `Arslan Backup` is the user's own folder (cloud audit P1-1).
+# This refuses early by how a command is written; the kernel is the boundary (inside the sandbox and under
+# `minimal_profile`). Where no seatbelt wraps a command (sandbox off or unavailable), this rule is the only layer, and
+# it does not read (#1019 review, cloud audit P1-2), by kind:
+# - a whole parent: `find ~ …`, `grep -r … ~/Library`, `tar` or `cp -R` of `~` or of Application Support;
+# - a path the text doesn't spell: relative to a `cd` or to a working folder inside, `..` from such a start, an
+#   option's bare value, a link named in the text, `~<other login>`;
+# - a computed path: a glob, `$VAR` pieces other than `$HOME` (which is read anywhere, glued to an option too), a
+#   path a command substitution prints (one written out inside it is read), percent-encoding (`file:` or SQLite
+#   URIs), a path built in a script;
+# - a form that already asks keeps its card.
+# The saved-copy exception reads `tool_outputs.conversation`: a call outside a turn (a later re-read for
+# `never_auto`) has none, so a command reading a saved copy reads as refused there.
 ARSLAN_STORE = "arslan-store"
-_ARSLAN_STORE_WHY = ("reads or changes Arslan's own data folder, which holds the user's memory, conversations and "
+_ARSLAN_STORE_WHY = ("names Arslan's own data folder, which holds the user's memory, conversations and "
                      "stored keys. To add an MCP server, skill or plugin, use find_capability, then "
                      "propose_capability; to read a saved tool output, use read_file; a backup or a look at the "
                      "folder is the user's to do in Finder or Terminal")
-#: A path's end: what can't continue a file name in a command once its quotes and escapes are off.
-_PATH_END = r"(?=$|[/\s;&|()<>`])"
+#: A path's end inside one word: the word's end, `/`, or what ends a command or a substitution in a word the shell
+#: doesn't split (a quoted script). Not white space: in one word it is part of a name (audit P1-1).
+_PATH_END = r"(?=$|[/;&|()<>`])"
 #: The end of a saved copy's name, read as one file: no `/` may follow it.
 _FILE_END = r"(?=$|[\s;&|()<>`])"
 #: `$HOME` and `${HOME}` anywhere; `~` where a path can start (the start, white space, `=`, `:`, an opening bracket).
@@ -1638,18 +1649,41 @@ def _names_arslan_store(texts: tuple[str, ...]) -> bool:
         protected.append(p)
         if real_home != home and (p == real_home or p.startswith(real_home + "/")):
             protected.append(home + p[len(real_home):])         # the home folder by its link's name
+    # A quick look first (audit P2, time): a match holds its path's last name as written, once quotes and escapes are
+    # off, unless the path is the home folder or above it, which only `~` or `$HOME` can spell.
+    names = {p.rsplit("/", 1)[-1].lower() for p in protected}
+    if not any(p == home or (home + "/").startswith(p + "/") for p in protected):
+        bare = tuple(f.replace("\\\n", "").replace("\\", "").replace("'", "").replace('"', "").lower() for f in texts)
+        if not any(n in f for n in names for f in bare):
+            return False
     logins = tuple(dict.fromkeys(n for n in (Path(home).name, pwd.getpwuid(os_module.getuid()).pw_name) if n))
     given = [str(p) for p in tool_outputs.given(tool_outputs.conversation.get())]
+    named = re.compile("(?:" + "|".join(map(re.escape, sorted(set(protected), key=len, reverse=True))) + ")"
+                       + _PATH_END, re.I)
     for form in texts:
-        plain = _plain_paths(form, (home,), logins)
-        low = plain.lower()
-        for path in protected:
-            for m in re.finditer(re.escape(path) + _PATH_END, plain, re.I):
+        plain = None
+        for word in _path_words(form):
+            word = _plain_paths(word, (home,), logins)
+            low = word.lower()
+            for m in named.finditer(word):
                 copy = next((c for c in given if low.startswith(c.lower(), m.start())
-                             and re.match(_FILE_END, plain[m.start() + len(c):])), None)
+                             and low.endswith(c.lower())), None)
+                plain = plain or _plain_paths(form, (home,), logins)
                 if copy is None or not _copy_reads_only((form, texts[0]), plain, copy, (home,), logins):
                     return True
     return False
+
+
+def _path_words(form: str) -> list[str]:
+    """`form`'s words as the shell splits them (quotes and escapes off, `;&|()<>` apart), so a
+    name with a space in it is one word (`Arslan Backup` is not `Arslan` and another word; audit P1-1). Text the
+    shell can't split (an open quote) is read as one word, as before."""
+    lexer = shlex.shlex(form, posix=True, punctuation_chars=True)
+    lexer.whitespace_split, lexer.commenters = True, ""
+    try:
+        return list(lexer)
+    except ValueError:
+        return [form]
 
 
 _PROTECTED_NAME_C = re.compile(_PROTECTED_NAME + r"|/(?:private/)?etc/")

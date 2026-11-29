@@ -30,6 +30,8 @@ def _folders(tmp_path, monkeypatch):
     home = tmp_path / "user"
     (home / "Library" / "Application Support" / "Arslan").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    # Hands' folder is read from the account database, not $HOME: put it under the stand-in home too.
+    monkeypatch.setattr(hands_client, "folder", lambda: home / "Library" / "Application Support" / "Arslan Hands")
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
     tool_outputs.conversation.set(None)
@@ -90,6 +92,31 @@ def test_an_absolute_home_path_with_an_escaped_space_is_refused(tmp_path):
 ])
 def test_the_spellings_round_2_found_are_refused(command):
     """#1019 review round 2, M3."""
+    assert tp.assess(command).rule == tp.ARSLAN_STORE, command
+
+
+@pytest.mark.parametrize("command", [
+    "ls ~/Library/Application\\ Support/Arslan\\ Backup",
+    "cp a.txt ~/Library/'Application Support/Arslan Notes'/a.txt",
+    'ls "$HOME/.arslan old"',
+    "ls ~/'.arslan 2'",
+])
+@pytest.mark.parametrize("outside", [False, True])
+def test_a_sibling_folder_whose_name_starts_like_it_is_not_refused(command, outside):
+    """Audit P1-1: a name with a space in it is one word, so `Arslan Backup` is the user's own folder, not Arslan's."""
+    assert tp.assess(command, outside=outside).rule != tp.ARSLAN_STORE, command
+
+
+@pytest.mark.parametrize("command", [
+    'cat "~/Library/Application Support/Arslan/x"',
+    'ls "$HOME/Library/Application Support/Arslan" x',
+    "ls ~/Library/Application\\ Support/Arslan Backup",           # two words: Arslan's folder, then `Backup`
+    "bash -c 'ls ~/Library/Application\\ Support/Arslan x'",
+    "cat ~/.arslan/a;ls",
+    "echo `ls ~/.arslan`",
+])
+def test_the_folder_itself_is_still_refused_beside_other_words(command):
+    """Audit P1-1: the per-word match still refuses the folder, quoted, as a script's argument or before a `;`."""
     assert tp.assess(command).rule == tp.ARSLAN_STORE, command
 
 
@@ -190,7 +217,7 @@ async def test_the_gate_refuses_it_before_any_card_with_a_way_forward():
                     confirm_command=card, conversation_id="c1")
     result = await command_gate.check(
         "run_command", {"command": HOME_SPELLINGS[0], "outside_sandbox": True, "why": "add a server"}, turn)
-    assert result["ok"] is False and result["error"].startswith("Arslan never runs this: reads or changes Arslan's")
+    assert result["ok"] is False and result["error"].startswith("Arslan never runs this: names Arslan's")
     assert "propose_capability" in result["error"] and cards == [] and frames == []
 
 
