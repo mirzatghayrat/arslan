@@ -50,6 +50,7 @@ NOISE_MAX = 3
 # Capability: today's tasks that fail from real causes (T1 reconciliation, T2 rows and links, T3 the latest filing,
 # T8 "shorten", T13 the context bug, T16 split and summarise, C1 the link fix), C2-C6 (tasks_capability) and the
 # harder C7-C14 (tasks_capability_hard). The user's ten jobs are PENDING.
+# C7–C14 scored 8/8 in two DeepSeek pilots (2026-11-29). They catch regressions; they don't measure headroom.
 SETS = {
     "regression": {"runs": 5, "tasks": ["T5", "T7", "T9", "T10", "T11", "T14", "T15", "T18", "T19", "T20", "T21"]},
     "behaviour": {"runs": 3, "tasks": ["T17"] + [f"SMART{i:02d}" for i in range(1, 14) if i not in (6, 7)]},

@@ -280,6 +280,8 @@ user's ten everyday jobs stay PENDING until the user writes them.
 
 ### Capability tasks C7–C14
 
+C7–C14 scored 8/8 in two DeepSeek pilots (2026-11-29). They catch regressions; they don't measure headroom.
+
 C2–C6 scored 15/15 on DeepSeek, so `tasks_capability_hard.py` adds eight harder ones, aimed at about half. Each has
 a longer chain, a distractor, a plausible wrong shortcut or a failure midway:
 - C7 reverts only the commit that broke the tests.
