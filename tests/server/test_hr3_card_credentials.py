@@ -184,10 +184,17 @@ def test_the_machines_label_loses_a_urls_userinfo_and_nothing_else(label, plain)
 #: and the reason as the frame shows it (None: no `@` closes it, so only that the stand-in is gone is pinned).
 SPLIT = [("https://zz-user:FAKE part@example.invalid/zz", "push to https://example.invalid/zz now"),
          ("https://FAKE_tok en@example.invalid", "push to https://example.invalid now"),
-         ("https://zz-user:FAKE", None)]
+         ("https://zz-user:FAKE", None),
+         # #1012 review round 3: a dash or a CJK mark inside the first part cuts it there, and it still comes off.
+         ("https://zz-user:FA\u2014KE more@example.invalid/zz", "push to https://example.invalid/zz now"),
+         ("https://zz-user:FA\u3001KE more@example.invalid", "push to https://example.invalid now"),
+         ("https://\u2014zz-user:FAKE more@example.invalid", "push to https://example.invalid now"),
+         # ... and with no `@` to close it, the part is hidden up to the white space, past the mark.
+         ("https://zz-user:FA\u2014KE", "push to https://… now")]
 
 
-@pytest.mark.parametrize("url, plain", SPLIT, ids=["user-pass", "token", "no-at"])
+@pytest.mark.parametrize("url, plain", SPLIT, ids=["user-pass", "token", "no-at", "dash", "cjk-comma",
+                                                        "dash-first", "dash-no-at"])
 def test_a_userinfo_split_by_white_space_comes_off_too(url, plain):
     """#901 follow-up: word by word, a `scheme://` whose part after `://` ends at white space and isn't a host (with
     an optional port) is the start of a userinfo, so it comes off up to the next `@` before a `/`, `?` or `#` (or is
@@ -219,11 +226,35 @@ def test_a_userinfo_split_by_white_space_comes_off_too(url, plain):
                                   "**https://example.invalid** is the page, zz-ops@example.invalid owns it",
                                   # Round 2 (b): a dash or a CJK / full-width mark ends the url.
                                   "部署到 https://example.invalid，然后通知 zz-ops@example.invalid",
-                                  "open https://example.invalid—then mail zz-ops@example.invalid"])
+                                  "open https://example.invalid—then mail zz-ops@example.invalid",
+                                  # Round 3: the closing quotes of German, Czech and Danish, CJK punctuation.
+                                  "Oeffne „https://example.invalid“ und schreib zz-ops@prod.example.invalid",
+                                  "Otevři ‚https://example.invalid‘ a napiš zz-ops@prod.example.invalid",
+                                  "Åbn »https://example.invalid« og skriv til zz-ops@prod.example.invalid",
+                                  "访问 http://localhost:5173。然后通知 zz-ops@prod.example.invalid",
+                                  "打开「https://example.invalid」、再找 zz-ops@prod.example.invalid",
+                                  "サイト https://example.invalid・連絡 zz-ops@prod.example.invalid"])
 def test_a_host_cut_by_white_space_keeps_the_words_after_it(text):
     """What the split rule leaves: a url whose part after `://` is a host (a name, an IPv6 literal, a port) keeps the
     words after it, up to an `@` there (an ssh login, an e-mail address)."""
     assert card_purpose.shown_words(text) == text
+
+
+def test_a_host_in_full_width_letters_is_not_cut():
+    """#1012 review round 3: only marks end a url, not the full-width blocks' letters and digits."""
+    for text in ("open https://ｅｘａｍｐｌｅ.invalid now", "open https://ｅｘａｍｐｌｅ.invalid, mail zz-ops@example.invalid",
+                 "open https://ｻﾝﾌﾟﾙ.invalid now"):
+        assert card_purpose.shown_words(text) == text
+
+
+def test_a_long_run_of_dots_reads_in_linear_time():
+    """#1012 review round 2 and 3: the host's name part is possessive, so a long run of dots doesn't make the fullmatch
+    quadratic (a plain `+` took 0.66 s on 16,000 dots)."""
+    import time
+    text = "see https://" + "." * 50_000 + "( now"
+    start = time.perf_counter()
+    card_purpose.shown_words(text)
+    assert time.perf_counter() - start < 0.5
 
 
 def test_a_long_label_loses_the_userinfo_before_the_titles_cut():

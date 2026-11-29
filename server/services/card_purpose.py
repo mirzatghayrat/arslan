@@ -731,32 +731,41 @@ def _shown_purpose(purpose: dict) -> dict:
 
 _WORD = re.compile(r"\S+")
 #: A `scheme://` url's part after `://` that white space (or the end) cuts before any `/`, `?`, `#` or `@`. #1012
-#: review round 2 (b): a dash or a CJK or full-width mark ends a url in prose too (`https://example.invalid，…`), so
-#: it cuts the part as white space does. The cost: a userinfo with such a raw mark in it after a host-like start
-#: stays whole (no url holds one unencoded).
-_URL_END = "\u2010-\u2015\u3000-\u303f\uff00-\uffef"
+#: review round 2 (b): a dash or a CJK or full-width punctuation mark ends a url in prose too
+#: (`https://example.invalid，…`), so it cuts the part as white space does. Marks only (round 3): the dashes, CJK
+#: punctuation and brackets, the katakana middle dot, and the full-width forms of ASCII punctuation, not the blocks'
+#: letters and digits. The cost: a userinfo with such a raw mark in it after a host-like start stays whole (an RFC
+#: 3986 url holds none unencoded; an IRI may).
+_URL_END = ("\u2010-\u2015\u3001-\u3003\u3008-\u3011\u3014-\u301f\u30fb"
+            "\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65")
 _CUT_AUTHORITY = re.compile(r"(?<=://)[^/?#@\s" + _URL_END + r"]*(?=[\s" + _URL_END + r"]|\Z)")
 #: What such a part is when it is a whole host: a name (letters of any script, digits, `-`, `.`; no `_`) or an IPv6
 #: literal, with an optional port, and the marks prose and Markdown put after a url (`.` `,` `;` `:` `!` `)` `]` `}`
-#: `>` quotes `…` and the backtick and `*`; #1012 review, both rounds). The name part is possessive (`++`): a plain `+`
-#: made the fullmatch quadratic on a long run of dots, and nothing on the server caps a reason's length.
-_HOST = re.compile(r"(?:(?:[^\W_]|[-.])++|\[[0-9A-Fa-f:.]+\])(?::\d*)?[.,;:!)\]}>'\"’”»…`*]*")
+#: `>`, the quotes `'` `"` `’` `”` `“` `‘` `»` `«`, `…`, the katakana middle dot `・`, the backtick and `*`; #1012
+#: review, all three rounds: `“` `‘` `«` close a quote in German, Czech and Danish). The name part is possessive
+#: (`++`): a plain `+` made the fullmatch quadratic on a long run of dots, and nothing on the server caps a reason's
+#: length.
+_HOST = re.compile(r"(?:(?:[^\W_]|[-.])++|\[[0-9A-Fa-f:.]+\])(?::\d*)?[.,;:!)\]}>'\"’”“‘»«…・`*]*")
 #: From there on to the first `@` before a `/`, `?` or `#`, white space included.
 _TO_AT = re.compile(r"[^/?#@]*@")
+#: With no such `@`: the rest of the part, up to white space (#1012 review round 3: a mark that cut it doesn't end it).
+_REST = re.compile(r"[^/?#@\s]*")
 
 
 def _split_userinfo_off(text: str) -> str:
     """#901 follow-up: a url's userinfo that white space splits (`https://user:pa ss@host`). Its first part, cut at the
     white space, is no host, so from `://` on it comes off up to the next `@` before a `/`, `?` or `#`, as one word's
-    would; with no such `@`, that part alone is hidden ("…"). A part that is a host keeps the words after it (an ssh
-    login or e-mail address later in the text is not its userinfo)."""
+    would; with no such `@`, that part is hidden ("…") up to white space. The cut is at white space, a dash, or a CJK
+    or full-width punctuation mark (`_URL_END`). A part that is a host (`_HOST`: a name or an IPv6 literal, an
+    optional `:digits`, then only the marks prose puts after a url) keeps the words after it (an ssh login or e-mail
+    address later in the text is not its userinfo)."""
     out, i = [], 0
     for m in _CUT_AUTHORITY.finditer(text):
         if _HOST.fullmatch(m.group()):
             continue
         at = _TO_AT.match(text, m.end())
         out += [text[i:m.start()], "" if at else "…"]
-        i = at.end() if at else m.end()
+        i = at.end() if at else _REST.match(text, m.end()).end()
     return "".join(out) + text[i:]
 
 
@@ -767,8 +776,10 @@ def shown_words(text: str) -> str:
     e-mail address), which `shown` on the whole text would take, and the words before it. White space as it is.
     #901 follow-up: first, a userinfo that white space splits, whose first part is no host (`_split_userinfo_off`).
     Not covered: a credential that isn't a `scheme://` url's userinfo (a token as a word of its own, a password in a
-    url's query); the words after a split userinfo that no `@` closes; and a split userinfo whose first part reads as
-    a host (a token of letters, digits, `-` and `.` only), whose whole userinfo then stays."""
+    url's query); the words after a split userinfo that no `@` closes; a split userinfo whose first part reads as a
+    host (a token of letters, digits, `-` and `.` only, with an optional `:digits` and trailing marks), whose whole
+    userinfo then stays; and, the cost of #1012's round 2 (b), a userinfo whose host-like first part is followed by a
+    raw dash or CJK or full-width punctuation mark, which stays whole too."""
     return _WORD.sub(lambda word: shown(word.group()), _split_userinfo_off(text))
 
 
