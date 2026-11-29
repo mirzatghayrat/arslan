@@ -17,8 +17,8 @@ counted apart and never as fails.
 it passes, the veto lines (compare.verdict) only report (plan §5.4).
 
 Sets that are not complete say so (PENDING): the capability set's new tasks from real failures, the L14
-Terminal-Bench subset and the user's ten everyday jobs, and the held-out set, which is drawn from new capability
-tasks nobody has looked at while tuning.
+Terminal-Bench subset and the user's ten everyday jobs. The held-out set is complete at ten tasks nobody looks at
+while tuning (tasks_heldout).
 """
 from __future__ import annotations
 
@@ -56,8 +56,7 @@ SETS = {
     "capability": {"runs": 3, "tasks": ["T1", "T2", "T3", "T8", "T13", "T16", "C1", "C2", "C3", "C4", "C5", "C6"],
                    "pending": "18 more: 8 tasks written from real failures (harness plan §1.3) or an L14 "
                               "Terminal-Bench subset, and the user's ten everyday jobs (owed; room is kept for them)"},
-    "heldout": {"runs": 5, "tasks": ["HO1", "HO2", "HO3", "HO4", "HO5"], "total_only": True,
-                "pending": "5 more, written with the capability set's new tasks"},
+    "heldout": {"runs": 5, "tasks": [f"HO{i}" for i in range(1, 11)], "total_only": True},
 }
 
 

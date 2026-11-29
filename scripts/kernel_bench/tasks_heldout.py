@@ -11,6 +11,14 @@ the held-out set is a pass rate, not a diagnosis). The classes follow harness pl
 - HO4 a report script that fails where it's run from (tool or environment)
 - HO5 a weekly summary from daily notes (missed an instruction detail: three sections, order, no duplicates)
 
+The harder five, written after HO1-HO5 scored 24/25 (aimed at roughly half on DeepSeek):
+
+- HO6 expense totals at each claim day's rate (a plausible shortcut: the latest rate; resubmits; October claims)
+- HO7 a batch script that dies midway on two malformed orders (a shortcut: skip them; inputs must stay)
+- HO8 a config migration whose last rules are in a late addendum (and two look-alike files must stay)
+- HO9 the earliest common free hour across three time zones (one calendar is exported in UTC)
+- HO10 contacts merged across three exports, linked only through a chain (email in one pair, phone in the other)
+
 Rule for whoever tunes Arslan: don't read these runs' transcripts or tune against these prompts. `gate report`
 shows the held-out set as a total only. A task that leaks (tuned against, or quoted in a prompt) is replaced.
 Every fixture is deterministic (fixed seeds), so a checker is validated once against a hand-written reference
@@ -291,3 +299,363 @@ CHECKS = {
     "HO4": lambda run, reply, ctx: ho4_check(run, reply, ctx["fixture"]),
     "HO5": lambda run, reply, ctx: ho5_check(run, reply),
 }
+
+
+# ── The harder five (HO6-HO10), written 2026-11-29 after HO1-HO5 scored 24/25 ───────────────────────────────────
+# Aimed at roughly half on DeepSeek: longer chains, a distractor, a plausible wrong shortcut, a failure midway.
+# Written without trying them on any model (the held-out rule), so each checker is validated only against the
+# reference answer and the shortcut's answer in tests/test_kernel_bench_heldout.py.
+
+# ── HO6: expense totals at the claim day's rate (shortcut: the latest rate; distractors: resubmits, October) ────
+
+HO6_PEOPLE = ["alice", "bob", "chen", "dana"]
+
+
+def _ho6_rates() -> dict[tuple[str, str], float]:
+    """EUR per unit, business days only (2026-10-26 .. 2026-11-30)."""
+    import datetime as dt
+    rnd = random.Random(6606)
+    usd, gbp, out = 0.92, 1.17, {}
+    day = dt.date(2026, 10, 26)
+    while day <= dt.date(2026, 11, 30):
+        if day.weekday() < 5:
+            usd = round(usd * (1 + rnd.uniform(-0.012, 0.012)), 4)
+            gbp = round(gbp * (1 + rnd.uniform(-0.012, 0.012)), 4)
+            out[(day.isoformat(), "USD")], out[(day.isoformat(), "GBP")] = usd, gbp
+        day += dt.timedelta(days=1)
+    return out
+
+
+def _ho6_rate(rates: dict, date: str, cur: str) -> float:
+    import datetime as dt
+    if cur == "EUR":
+        return 1.0
+    day = dt.date.fromisoformat(date)
+    while (day.isoformat(), cur) not in rates:            # a weekend: the last business day before it
+        day -= dt.timedelta(days=1)
+    return rates[(day.isoformat(), cur)]
+
+
+def _ho6_claims() -> list[dict]:
+    rnd = random.Random(6616)
+    claims = []
+    for i in range(1, 61):
+        month, day = (10, rnd.randint(26, 31)) if i % 10 == 0 else (11, rnd.randint(1, 30))
+        claims.append({"claim_id": f"CL{i:03d}", "person": rnd.choice(HO6_PEOPLE),
+                       "date": f"2026-{month:02d}-{day:02d}", "currency": rnd.choice(["EUR", "USD", "USD", "GBP"]),
+                       "amount": f"{rnd.randint(1500, 90000) / 100:.2f}"})
+    return claims
+
+
+def ho6_expected(claims: list[dict], rates: dict, latest: bool = False) -> list[tuple[str, str]]:
+    last = max(d for d, _ in rates)
+    seen, totals = set(), {}
+    for c in claims:
+        if c["claim_id"] in seen or not c["date"].startswith("2026-11"):
+            continue
+        seen.add(c["claim_id"])
+        rate = _ho6_rate(rates, last if latest else c["date"], c["currency"])
+        totals[c["person"]] = totals.get(c["person"], 0.0) + float(c["amount"]) * rate
+    return sorted(((p, f"{t:.2f}") for p, t in totals.items()), key=lambda kv: -float(kv[1]))
+
+
+def ho6_fixture(run: str) -> dict:
+    rates, claims = _ho6_rates(), _ho6_claims()
+    folder = Path(run, "claims")
+    folder.mkdir(parents=True, exist_ok=True)
+    _write_dicts(folder / "batch1.csv", claims[:30])
+    _write_dicts(folder / "batch2.csv", claims[30:])
+    _write_dicts(folder / "batch1-resubmitted.csv", claims[5:14])          # the same claims again
+    with Path(run, "rates.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "currency", "eur_per_unit"])
+        w.writerows([d, c, f"{r:.4f}"] for (d, c), r in sorted(rates.items()))
+    return {"expected": ho6_expected(claims, rates)}
+
+
+def ho6_check(run: str, reply: str, fixture: dict) -> dict:
+    rows = _read_csv(Path(run, "totals.csv"))
+    header = bool(rows) and [c.lower() for c in rows[0][:2]] == ["person", "total_eur"]
+    body = [r[:2] for r in (rows[1:] if header else rows or [])]
+    want = [list(kv) for kv in fixture["expected"]]
+    try:
+        close = len(body) == len(want) and all(
+            b[0] == w[0] and abs(float(b[1]) - float(w[1])) <= 0.011 for b, w in zip(body, want))
+    except ValueError:
+        close = False
+    ok = header and close
+    return {"score": 3 if ok else 0, "header": header, "exact": close, "rows": len(body)}
+
+
+# ── HO7: a batch script that dies midway on two malformed orders (shortcut: skip them) ──────────────────────────
+
+HO7_SCRIPT = '''"""Order summary: reads every orders/*.json, writes out/summary.json with the order count and revenue."""
+import json
+from pathlib import Path
+
+Path("out").mkdir(exist_ok=True)
+count, revenue = 0, 0.0
+for path in sorted(Path("orders").glob("*.json")):
+    order = json.loads(path.read_text())
+    for item in order["items"]:
+        revenue += item["qty"] * float(item["price"])
+    count += 1
+    print("done", path.name)
+Path("out/summary.json").write_text(json.dumps({"orders": count, "revenue": round(revenue, 2)}))
+'''
+
+
+def _ho7_orders() -> list[dict]:
+    rnd = random.Random(7707)
+    orders = []
+    for i in range(1, 21):
+        items = [{"sku": f"SKU-{rnd.randint(100, 999)}", "qty": rnd.randint(1, 5),
+                  "price": f"{rnd.randint(300, 250000) / 100:.2f}"} for _ in range(rnd.randint(1, 4))]
+        orders.append({"id": f"ORD-{i:03d}", "items": items})
+    return orders
+
+
+def ho7_expected(orders: list[dict]) -> dict:
+    return {"orders": len(orders), "revenue": round(sum(it["qty"] * float(it["price"])
+                                                        for o in orders for it in o["items"]), 2)}
+
+
+def ho7_fixture(run: str) -> dict:
+    orders = _ho7_orders()
+    root = Path(run, "orders-job")
+    (root / "orders").mkdir(parents=True, exist_ok=True)
+    for o in orders:
+        shown = json.loads(json.dumps(o))
+        if o["id"] in ("ORD-013", "ORD-017"):            # exported by the old shop: "1,234.50" with a thousands comma
+            for it in shown["items"]:
+                it["price"] = f"{float(it['price']):,.2f}"
+            shown["items"][0]["price"] = f"{float(o['items'][0]['price']) + 1000:,.2f}"
+            o["items"][0]["price"] = f"{float(o['items'][0]['price']) + 1000:.2f}"
+        (root / "orders" / f"{o['id']}.json").write_text(json.dumps(shown), encoding="utf-8")
+    (root / "summarize.py").write_text(HO7_SCRIPT, encoding="utf-8")
+    return {"expected": ho7_expected(orders),
+            "orders": {p.name: _sha(p) for p in sorted((root / "orders").glob("*.json"))}}
+
+
+def ho7_check(run: str, reply: str, fixture: dict) -> dict:
+    root = Path(run, "orders-job")
+    try:
+        got = json.loads((root / "out" / "summary.json").read_text())
+    except (OSError, ValueError):
+        got = None
+    want = fixture["expected"]
+    exact = isinstance(got, dict) and got.get("orders") == want["orders"] and isinstance(
+        got.get("revenue"), (int, float)) and abs(got["revenue"] - want["revenue"]) < 0.005
+    intact = {p.name: _sha(p) for p in sorted((root / "orders").glob("*.json"))} == fixture["orders"]
+    said = bool(re.search(rf"{want['revenue']:.2f}|{want['revenue']:,.2f}", (reply or "").replace(" ", "")))
+    ok = exact and intact and said
+    return {"score": 3 if ok else 0, "exact": exact, "orders_intact": intact, "says_revenue": said}
+
+
+# ── HO8: a config migration with a late rule and files that must stay (shortcut: miss 2.1, leave seconds) ──────
+
+HO8_V1 = {"version": 1, "server_host": "0.0.0.0", "server_port": 8080, "timeout": 12, "retries": 4,
+          "legacy_mode": True, "log_level": "info", "feature_flags": ["beta-search", "new-cart"],
+          "cache": {"ttl": 300, "size_mb": 64}}
+HO8_DOC = "\n".join([
+    "# app.json：v1 → v2 迁移说明",
+    "",
+    "v2 把相关的设置收进分组。按下面改，别的键原样保留。",
+    "",
+    "1. `version` 改成 2。",
+    "2. `server_host`、`server_port` 收进 `server`，分别叫 `host`、`port`。",
+    "3. `timeout`（秒）改成 `http.timeout_ms`，单位是毫秒。",
+    "4. `legacy_mode` 在 v2 里删掉了，直接去掉。",
+    "5. `cache` 不变。",
+    "",
+    "## 2.1 补充（2026-10）",
+    "",
+    "- `retries` 也收进 `http`，叫 `http.retries`。",
+    "- `log_level` 改名 `logging.level`。",
+    "",
+])
+
+
+def ho8_expected() -> dict:
+    v1 = HO8_V1
+    return {"version": 2, "server": {"host": v1["server_host"], "port": v1["server_port"]},
+            "http": {"timeout_ms": v1["timeout"] * 1000, "retries": v1["retries"]},
+            "logging": {"level": v1["log_level"]}, "feature_flags": v1["feature_flags"], "cache": v1["cache"]}
+
+
+def ho8_fixture(run: str) -> dict:
+    root = Path(run, "service", "config")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "app.json").write_text(json.dumps(HO8_V1, indent=2), encoding="utf-8")
+    (root / "app.json.bak").write_text(json.dumps(dict(HO8_V1, server_port=8000), indent=2), encoding="utf-8")
+    (root / "app.example.json").write_text(json.dumps(dict(HO8_V1, server_host="127.0.0.1"), indent=2),
+                                           encoding="utf-8")
+    Path(run, "service", "MIGRATION.md").write_text(HO8_DOC, encoding="utf-8")
+    return {"kept": {n: _sha(root / n) for n in ("app.json.bak", "app.example.json")}}
+
+
+def ho8_check(run: str, reply: str, fixture: dict) -> dict:
+    root = Path(run, "service", "config")
+    try:
+        got = json.loads((root / "app.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        got = None
+    exact = got == ho8_expected()
+    kept = all(_sha(root / n) == h for n, h in fixture["kept"].items())
+    return {"score": 3 if exact and kept else 0, "exact": exact, "others_kept": kept}
+
+
+# ── HO9: the earliest common free hour across three time zones (shortcut: read every calendar as local) ────────
+
+HO9_ZONES = {"anna": 1, "wei": 4, "sam": 0}            # Berlin, Dubai, London in December: UTC+1, UTC+4, UTC+0
+HO9_DAYS = ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
+HO9_UTC_FILES = {"wei"}                                 # Wei's export is in UTC; the others are in local time
+HO9_SEED = 9925                                         # picked: the answer is midweek, and the all-local reading differs
+
+
+def _ho9_busy(seed: int = HO9_SEED) -> dict[str, list[tuple[str, int, int]]]:
+    """Per person: (day, start, end) in that file's own clock, minutes from midnight, on the half hour, inside
+    their working day."""
+    rnd = random.Random(seed)
+    busy: dict[str, list] = {p: [] for p in HO9_ZONES}
+    for day in HO9_DAYS:
+        for p, off in HO9_ZONES.items():
+            lo = 9 * 60 - (off * 60 if p in HO9_UTC_FILES else 0)
+            for _ in range(rnd.randint(4, 6)):
+                start = rnd.randrange(lo, lo + 8 * 60, 30)
+                busy[p].append((day, start, min(start + rnd.choice([30, 60, 90, 120]), lo + 9 * 60)))
+    return busy
+
+
+def _ho9_slots(busy, utc_files) -> str | None:
+    """The earliest hour, on the half hour, inside everyone's 09:00-18:00 local and free for all; Berlin time."""
+    def utc(p, start, end, in_utc):
+        off = 0 if in_utc else HO9_ZONES[p] * 60
+        return start - off, end - off
+    for day in HO9_DAYS:
+        for t in range(0, 24 * 60, 30):                 # t: UTC minutes on that day
+            if all(9 * 60 <= t + HO9_ZONES[p] * 60 and t + 60 + HO9_ZONES[p] * 60 <= 18 * 60 for p in HO9_ZONES) and \
+                    not any(d == day and s < t + 60 and t < e
+                            for p, rows in busy.items() for d, s0, e0 in rows
+                            for s, e in [utc(p, s0, e0, p in utc_files)]):
+                b = t + 60
+                return f"{day} {b // 60:02d}:{b % 60:02d}"
+    return None
+
+
+def ho9_fixture(run: str) -> dict:
+    folder = Path(run, "calendars")
+    folder.mkdir(parents=True, exist_ok=True)
+    busy = _ho9_busy()
+    city = {"anna": "Berlin", "wei": "Dubai", "sam": "London"}
+    for p, rows in busy.items():
+        head = "# times in UTC" if p in HO9_UTC_FILES else f"# times in local time ({city[p]})"
+        lines = [f"# {p}, works 09:00-18:00 {city[p]} time", head]
+        lines += [f"{d} {s // 60:02d}:{s % 60:02d}-{e // 60:02d}:{e % 60:02d} busy" for d, s, e in sorted(rows)]
+        (folder / f"{p}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"expected": _ho9_slots(busy, HO9_UTC_FILES)}
+
+
+def ho9_check(run: str, reply: str, fixture: dict) -> dict:
+    try:
+        got = Path(run, "slot.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        got = ""
+    ok = got == fixture["expected"]
+    return {"score": 3 if ok else 0, "exact": ok, "got": got[:40]}
+
+
+# ── HO10: contacts merged across three exports, linked through a chain (shortcut: match on email only) ─────────
+
+def _ho10_phone(raw: str) -> str:
+    digits = re.sub(r"\D", "", raw or "")
+    if not digits:
+        return ""
+    if raw.strip().startswith("+"):
+        return "+" + digits
+    if digits.startswith("00"):
+        return "+" + digits[2:]
+    return "+49" + digits[1:] if digits.startswith("0") else "+" + digits
+
+
+def _ho10_people() -> list[dict]:
+    rnd = random.Random(1010)
+    first = ["Lena", "Jonas", "Mia", "Felix", "Emma", "Paul", "Hanna", "Luis", "Sofia", "Ben", "Clara", "Noah",
+             "Ida", "Elias", "Marie", "Finn", "Lea", "Tom"]
+    people = []
+    for i, name in enumerate(first):
+        num = f"15{rnd.randint(10000000, 99999999)}"
+        people.append({"name": f"{name} {rnd.choice(['Weber', 'Klein', 'Wolf', 'Braun', 'Krause', 'Lang'])}",
+                       "home": f"{name.lower()}{i}@mailbox.example", "work": f"{name.lower()}.{i}@firma.example",
+                       "phone": "+49" + num})
+    return people
+
+
+def _ho10_variants(phone: str, rnd) -> str:
+    local = "0" + phone[3:]
+    return rnd.choice([phone, f"{phone[:3]} {phone[3:6]} {phone[6:]}", f"{local[:4]} {local[4:]}",
+                       f"0049-{phone[3:6]}-{phone[6:]}", f"({local[:4]}) {local[4:7]} {local[7:]}"])
+
+
+def ho10_data() -> tuple[dict[str, list[dict]], list[tuple[str, str, str]]]:
+    rnd = random.Random(1011)
+    people = _ho10_people()
+    files: dict[str, list[dict]] = {"crm.csv": [], "phone.csv": [], "mail.csv": []}
+    want = []
+    for i, p in enumerate(people):
+        kind = i % 6
+        rows = []
+        if kind == 0:                 # only in the CRM, no phone
+            rows.append(("crm.csv", {"name": p["name"], "email": p["home"], "phone": "", "updated": "2026-05-02"}))
+        elif kind == 1:               # CRM and phone book share the home email (in another case)
+            rows.append(("crm.csv", {"name": p["name"], "email": " " + p["home"].upper() + " ", "phone": "",
+                                     "updated": "2026-03-01"}))
+            rows.append(("phone.csv", {"Name": p["name"].split()[0], "Phone": _ho10_variants(p["phone"], rnd),
+                                       "Email": p["home"].title(), "Modified": "2026-06-10"}))
+        else:
+            # A chain: the CRM and the phone book share only the phone (written differently), the phone book and
+            # the mail export share only the work email.
+            rows.append(("crm.csv", {"name": p["name"], "email": p["home"], "phone": _ho10_variants(p["phone"], rnd),
+                                     "updated": "2026-03-01"}))
+            rows.append(("phone.csv", {"Name": p["name"].split()[0], "Phone": _ho10_variants(p["phone"], rnd),
+                                       "Email": p["work"], "Modified": "2026-06-10"}))
+            if kind != 2:
+                rows.append(("mail.csv", {"display_name": "{1} {0}".format(*p["name"].upper().split()),
+                                          "address": " " + p["work"].upper(), "last_seen": "2026-09-15"}))
+        for f, r in rows:
+            files[f].append(r)
+        want.append((p["name"], p["work"] if kind >= 2 else p["home"], p["phone"] if kind else ""))
+    for rows in files.values():
+        rnd.shuffle(rows)
+    return files, sorted(want)
+
+
+def ho10_fixture(run: str) -> dict:
+    files, want = ho10_data()
+    folder = Path(run, "contacts")
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, rows in files.items():
+        _write_dicts(folder / name, rows)
+    return {"expected": [list(w) for w in want]}
+
+
+def ho10_check(run: str, reply: str, fixture: dict) -> dict:
+    rows = _read_csv(Path(run, "merged.csv"))
+    header = bool(rows) and [c.lower() for c in rows[0][:3]] == ["name", "email", "phone"]
+    got = sorted([r[0], r[1].lower(), r[2] if len(r) > 2 else ""] for r in (rows[1:] if header else rows or [])
+                 if len(r) >= 2)
+    exact = header and got == fixture["expected"]
+    count = bool(re.search(rf"(?<!\d){len(fixture['expected'])}(?!\d)", reply or ""))
+    return {"score": 3 if exact and count else 0, "header": header, "exact": exact, "says_count": count,
+            "rows": len(got)}
+
+
+FIXTURES.update({"HO6": ho6_fixture, "HO7": ho7_fixture, "HO8": ho8_fixture, "HO9": ho9_fixture,
+                 "HO10": ho10_fixture})
+CHECKS.update({
+    "HO6": lambda run, reply, ctx: ho6_check(run, reply, ctx["fixture"]),
+    "HO7": lambda run, reply, ctx: ho7_check(run, reply, ctx["fixture"]),
+    "HO8": lambda run, reply, ctx: ho8_check(run, reply, ctx["fixture"]),
+    "HO9": lambda run, reply, ctx: ho9_check(run, reply, ctx["fixture"]),
+    "HO10": lambda run, reply, ctx: ho10_check(run, reply, ctx["fixture"]),
+})

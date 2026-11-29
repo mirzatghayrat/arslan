@@ -22,7 +22,7 @@ def test_the_sets_name_real_tasks():
     every = [t for s in gate.SETS.values() for t in s["tasks"]]
     assert len(every) == len(set(every))                             # a task is in one set only
     assert len(gate.SETS["regression"]["tasks"]) in range(10, 14) and gate.SETS["regression"]["runs"] == 5
-    assert gate.SETS["capability"]["pending"] and gate.SETS["heldout"]["pending"]
+    assert gate.SETS["capability"]["pending"] and "pending" not in gate.SETS["heldout"]   # held-out: 10, complete
 
 
 @pytest.mark.parametrize("passes, runs, want", [(5, 5, 1.0), (4, 5, 0.4), (2, 5, 0.0), (3, 3, 1.0), (1, 2, None)])
