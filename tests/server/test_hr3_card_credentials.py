@@ -233,11 +233,32 @@ def test_a_userinfo_split_by_white_space_comes_off_too(url, plain):
                                   "Åbn »https://example.invalid« og skriv til zz-ops@prod.example.invalid",
                                   "访问 http://localhost:5173。然后通知 zz-ops@prod.example.invalid",
                                   "打开「https://example.invalid」、再找 zz-ops@prod.example.invalid",
-                                  "サイト https://example.invalid・連絡 zz-ops@prod.example.invalid"])
+                                  "サイト https://example.invalid・連絡 zz-ops@prod.example.invalid",
+                                  # Round 4: one mark from each of `_URL_END`'s sub-ranges the file didn't pin.
+                                  "见 https://example.invalid〜 zz-ops@prod.example.invalid",
+                                  "見る https://example.invalid： zz-ops@prod.example.invalid",
+                                  "见 https://example.invalid［1］ zz-ops@prod.example.invalid",
+                                  "见 https://example.invalid～ zz-ops@prod.example.invalid"])
 def test_a_host_cut_by_white_space_keeps_the_words_after_it(text):
     """What the split rule leaves: a url whose part after `://` is a host (a name, an IPv6 literal, a port) keeps the
     words after it, up to an `@` there (an ssh login, an e-mail address)."""
     assert card_purpose.shown_words(text) == text
+
+
+@pytest.mark.parametrize("why", [
+    "打开http://localhost:3000页面，再用https://zz-user:FAKE@example.invalid推送",
+    "check http://web_app:8000—https://zz-user:FAKE@example.invalid/zz",
+    "see https://—https://zz-user:FAKE@example.invalid now",
+])
+def test_a_url_glued_after_a_hidden_part_still_loses_its_userinfo(why):
+    """#1012 review round 4: hiding a part up to white space stops before the `:` of a `scheme://` glued on, so that
+    url's own userinfo still comes off, in the frame's `why` and `remote_host` and in every title."""
+    frame = protocol.propose_run_command("c", "git", ["push"], why=why, remote_host=why, fingerprints=["SHA256:zz"])
+    assert _no_userinfo(frame["why"]) and _no_userinfo(frame["remote_host"]), frame
+    for lang in LANGS:
+        for where in FORMS:
+            assert _no_userinfo(card_purpose.phrase(LINE, why, lang=lang, **where)), (lang, where)
+        assert _no_userinfo(card_purpose.phrase("uptime", lang=lang, host=why)), lang
 
 
 def test_a_host_in_full_width_letters_is_not_cut():

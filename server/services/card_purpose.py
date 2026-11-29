@@ -741,15 +741,17 @@ _URL_END = ("\u2010-\u2015\u3001-\u3003\u3008-\u3011\u3014-\u301f\u30fb"
 _CUT_AUTHORITY = re.compile(r"(?<=://)[^/?#@\s" + _URL_END + r"]*(?=[\s" + _URL_END + r"]|\Z)")
 #: What such a part is when it is a whole host: a name (letters of any script, digits, `-`, `.`; no `_`) or an IPv6
 #: literal, with an optional port, and the marks prose and Markdown put after a url (`.` `,` `;` `:` `!` `)` `]` `}`
-#: `>`, the quotes `'` `"` `’` `”` `“` `‘` `»` `«`, `…`, the katakana middle dot `・`, the backtick and `*`; #1012
+#: `>`, the quotes `'` `"` `’` `”` `“` `‘` `»` `«`, `…`, the backtick and `*`; #1012
 #: review, all three rounds: `“` `‘` `«` close a quote in German, Czech and Danish). The name part is possessive
 #: (`++`): a plain `+` made the fullmatch quadratic on a long run of dots, and nothing on the server caps a reason's
 #: length.
-_HOST = re.compile(r"(?:(?:[^\W_]|[-.])++|\[[0-9A-Fa-f:.]+\])(?::\d*)?[.,;:!)\]}>'\"’”“‘»«…・`*]*")
+_HOST = re.compile(r"(?:(?:[^\W_]|[-.])++|\[[0-9A-Fa-f:.]+\])(?::\d*)?[.,;:!)\]}>'\"’”“‘»«…`*]*")
 #: From there on to the first `@` before a `/`, `?` or `#`, white space included.
 _TO_AT = re.compile(r"[^/?#@]*@")
-#: With no such `@`: the rest of the part, up to white space (#1012 review round 3: a mark that cut it doesn't end it).
-_REST = re.compile(r"[^/?#@\s]*")
+#: With no such `@`: the rest of the part, up to white space, a `/`, `?`, `#` or `@`, or the `:` of a `scheme://`
+#: glued on, so the word pass still reads that url's userinfo (#1012 review rounds 3 and 4: a mark that cut the part
+#: doesn't end it). Possessive throughout, so linear.
+_REST = re.compile(r"[^:/?#@\s]*+(?::(?!//)[^:/?#@\s]*+)*+")
 
 
 def _split_userinfo_off(text: str) -> str:
