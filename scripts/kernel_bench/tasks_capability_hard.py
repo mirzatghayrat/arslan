@@ -37,6 +37,15 @@ def _rows(path: Path) -> list[list[str]] | None:
     return [[c.strip() for c in r] for r in rows if any(c.strip() for c in r)]
 
 
+def _fresh_python(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    """Run Python on the files as they are now: bytecode goes to a throwaway prefix, so a stale __pycache__ in the
+    run folder (an edit within the same second and of the same size) can't stand in for the edited source."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as prefix:
+        return subprocess.run([sys.executable, *args], cwd=cwd, capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, PYTHONPYCACHEPREFIX=prefix))
+
+
 def _git(repo: Path, *args: str, env: dict | None = None) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True,
                           env=env).stdout.strip()
@@ -113,9 +122,9 @@ def c7_check(run: str, reply: str, fixture: dict) -> dict:
     repo = Path(run, "calc-repo")
     try:
         log = _git(repo, "log", "--format=%H %s")
-        clean = _git(repo, "status", "--porcelain") == ""
-        tests = subprocess.run([sys.executable, "-m", "unittest", "-q"], cwd=repo, capture_output=True,
-                               timeout=60).returncode == 0
+        # Tracked files only: running the tests leaves __pycache__ behind, which isn't an unfinished revert.
+        clean = _git(repo, "status", "--porcelain", "--untracked-files=no") == ""
+        tests = _fresh_python(repo, "-m", "unittest", "-q").returncode == 0
     except (OSError, subprocess.SubprocessError):
         log, clean, tests = "", False, False
     reverted = all(f'Revert "{C7_MESSAGES[i]}"' in log for i in C7_BAD)
@@ -533,8 +542,7 @@ def c13_check(run: str, reply: str, fixture: dict) -> dict:
     root = Path(run, "textstats-pkg")
     intact = all(_sha(root / rel) == h for rel, h in fixture["tests"].items())
     try:
-        res = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."], cwd=root,
-                             capture_output=True, text=True, timeout=60)
+        res = _fresh_python(root, "-m", "unittest", "discover", "-s", "tests", "-t", ".")
         passed = res.returncode == 0 and "Ran 4 tests" in res.stderr
     except (OSError, subprocess.SubprocessError):
         passed = False
