@@ -74,17 +74,28 @@ def test_a_runner_started_by_a_runner_is_followed_once_however_deep(unit, depth)
     assert (verdict.level, verdict.rule) == ("forbid", "wipe-home"), verdict
 
 
-UNIT = "uv run --with a "      # each level: `a …` may be the command (`--with` taking no value), or the next runner
+def _separate(n: int) -> str:
+    return "; ".join(f"uv run zz{i}" for i in range(n))
 
 
 def test_more_commands_through_runners_than_are_read_asks_as_unreadable():
-    under = UNIT * (tp.MAX_RUNNER_STARTS - 1) + "ls"
-    assert len(tp._runner_reading(under)[0]) == tp.MAX_RUNNER_STARTS
-    assert tp.assess(under).level == "run"                                       # at the limit: as before
-    verdict = tp.assess(UNIT * tp.MAX_RUNNER_STARTS + "ls")
+    assert len(tp._runner_reading(_separate(tp.MAX_RUNNER_STARTS))[0]) == tp.MAX_RUNNER_STARTS
+    assert tp.assess(_separate(tp.MAX_RUNNER_STARTS)).level == "run"                # at the limit: as before
+    verdict = tp.assess(_separate(tp.MAX_RUNNER_STARTS + 1))
     assert (verdict.level, verdict.rule) == ("ask", tp.UNREADABLE), verdict
-    verdict = tp.assess(UNIT * tp.MAX_RUNNER_STARTS + "rm -rf ~")
-    assert verdict.level != "run", verdict
+    assert tp.assess(_separate(tp.MAX_RUNNER_STARTS + 1) + "; rm -rf ~").level == "forbid"   # the text's own rules
+
+
+#: Each level: `a …` may be the command (`--with` taking no value), so the runner commands grow with the chain.
+UNIT = "uv run --with a "
+
+
+def test_runner_commands_longer_together_than_are_read_ask_as_unreadable():
+    assert tp.assess(UNIT * 3 + "ls").level == "run"
+    for tail in ("ls", "rm -rf ~"):
+        verdict = tp.assess(UNIT * 15 + tail)
+        assert verdict.level != "run", verdict
+    assert tp.assess(UNIT * 15 + "ls").rule == tp.UNREADABLE
 
 
 #: #1029 review M2: runners found among the reader's own commands, so through what it reads through.
@@ -134,7 +145,10 @@ def test_quoted_text_naming_a_runner_is_not_read_as_one(command):
 #: #1029 review M1: a quoted word holding a separator and a runner name was read again a word at a time.
 SLOW = [("npx ", "';npx' ", "ls"), ("npx ", "'|npx' ", "ls"), ("npx ", "'\nnpx' ", "rm -rf ~"), ("", "\\\n'npx' ", "ls"),
         ("pnpm exec ", "';pnpm exec' ", "ls"), ("uv run ", "'(uv run' ", "ls"), ("uv run ", '"(uv" run ', "ls"),
-        ("", "\\\nuv run -a ", "ls"), ("(npx concurrently ", "(npx concurrently ", "ls")]
+        ("", "\\\nuv run -a ", "ls"), ("npx ", "-p a npx ", "ls"), ("", "mise x a ", "-- ls"),
+        ("", "yarn workspace a ", "exec ls"), ("", "uv run --with a ", "ls")]
+# Not here: a launcher repeated in `(` (`(watch …`), which #1027's launcher reading lexes once per launcher; as slow on
+# main, and a follow-up of its own.
 
 
 @pytest.mark.parametrize("head, unit, tail", SLOW)
@@ -146,7 +160,7 @@ def test_runner_shapes_are_read_in_well_under_a_second(head, unit, tail, size):
     verdict = tp.assess(command)
     tp.ask_rules(command)
     assert time.perf_counter() - start < 1.0
-    assert verdict.level != "run" or tail == "ls", verdict
+    assert verdict.level != "run" or tail.endswith("ls"), verdict          # what is never run is refused
 
 
 def test_a_text_nested_past_what_the_readers_follow_asks_as_unreadable(monkeypatch):

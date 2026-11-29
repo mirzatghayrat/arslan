@@ -379,6 +379,7 @@ _ARG_END = frozenset({";", "&&", "||", "|", "&", "|&", ";;"})
 _LAUNCHER_PUNCTUATION = "();<>|&\n"
 
 
+@functools.lru_cache(maxsize=64)        # _text_forms and _runner_reading both ask
 def _launcher_args(text: str) -> tuple[str, ...]:
     """Every quoted argument of a launcher, up to the end of its command (`concurrently 'a' 'b'` runs both). An
     argument may span lines (`watch 'ls<newline>x'`): read only to the first line, it had no closing quote and
@@ -424,6 +425,9 @@ _NEEDS_QUOTES = re.compile(r"[\s;&|()<>'\"`\\]")
 #: text asks as `unreadable` (on main it ran). Each is read in full, so their number bounds the time; a runner started
 #: by a runner over the same words (`uv run uv run …`) is followed there and is not one.
 MAX_RUNNER_STARTS = 16
+#: And their length together, as a multiple of the text's (plus a little): runner commands that each run to the end of a
+#: long text are each read in full (`uv run -a uv run -a …`). Past it the text asks as `unreadable` too.
+MAX_RUNNER_READ = 4
 
 
 def _shell_words(words) -> str:
@@ -433,18 +437,22 @@ def _shell_words(words) -> str:
 @functools.lru_cache(maxsize=64)        # _forms, _unparseable and _command_words all ask
 def _runner_reading(text: str) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...], bool]:
     """The commands package runners in `text` start, as shell text and as the reader's commands of that text, and
-    whether there were more than `MAX_RUNNER_STARTS`. Read level by level from one work list, never by recursion:
-    a launcher's quoted argument in `text` is read for runners too."""
+    whether there were more than `MAX_RUNNER_STARTS` or they were longer than `MAX_RUNNER_READ` allows. Read level by
+    level from one work list, never by recursion: a launcher's quoted argument in `text` is read for runners too."""
     found: list[str] = []
     commands: list[tuple[str, ...]] = []
+    if shell_text.too_complex(text):
+        return (), (), False               # it asks as `unreadable` already, and is read no further (`_forms`)
+    budget = MAX_RUNNER_READ * len(text) + 256
     queue = [text, *_launcher_args(text)]
     seen = set(queue)
     while queue:
         for words in _parsed(queue.pop(0)).commands:
-            for command in _runner_payloads(words):
+            for command in _runner_payloads(words, budget):
                 if command in seen:
                     continue
-                if len(found) == MAX_RUNNER_STARTS:
+                budget -= len(command)
+                if len(found) == MAX_RUNNER_STARTS or budget < 0:
                     return tuple(found), tuple(dict.fromkeys(commands)), True
                 seen.add(command)
                 found.append(command)
@@ -453,66 +461,78 @@ def _runner_reading(text: str) -> tuple[tuple[str, ...], tuple[tuple[str, ...], 
     return tuple(found), tuple(dict.fromkeys(commands)), False
 
 
-def _runner_payloads(words: tuple[str, ...]) -> list[str]:
+def _runner_payloads(words: tuple[str, ...], budget: int) -> list[str]:
     """What the runner whose name is `words[0]` may start: from each place its command may start (past its options,
     each taking a value or not), and each shell line it is given. A runner started there is followed over the same
-    words, once per place."""
+    words, once per place. Stops once more than `MAX_RUNNER_STARTS` commands, or `budget` characters of them, are found:
+    the caller then asks. Linear in the words up to there: they are folded once and never sliced per place."""
+    folded = [w.casefold() for w in words]
+    dashes = [i for i, w in enumerate(words) if w == "--"]
     out: list[str] = []
     todo, seen = [0], set()
-    while todo:
+    while todo and len(out) <= MAX_RUNNER_STARTS and budget >= 0:
         at = todo.pop()
         if at in seen or at >= len(words):
             continue
         seen.add(at)
-        head = _runner_head(words, at)
+        head = _runner_head(words, folded, dashes, at)
         if head is None:
             if at:
                 out.append(_shell_words(words[at:]))
+                budget -= len(out[-1])
             continue
         starts, lines = head
         out += lines
+        budget -= sum(map(len, lines))
         todo += starts
     return list(dict.fromkeys(out))
 
 
-def _runner_head(words: tuple[str, ...], at: int, name: str = "") -> tuple[list[int], list[str]] | None:
+#: How far past its subcommand mise's tools and options are read for a shell-line option.
+_MISE_SCAN = 32
+
+
+def _runner_head(words: tuple[str, ...], folded: list[str], dashes: list[int], at: int,
+                 name: str = "") -> tuple[list[int], list[str]] | None:
     """For a runner at `words[at]`: where its command may start, and the shell lines its options or mode give. None
     when `words[at]` is not a runner, or no subcommand of its starts a command. `name`: read `words[at]` as that
     runner (yarn's `workspace <name> …` and `workspaces foreach …` take yarn's own subcommands after them)."""
-    name = name or words[at].casefold()
+    name = name or folded[at]
     if name not in _RUNNERS:
         return None
-    rest = [w.casefold() for w in words]
-    places = [at + 1 + p for p in _command_starts(words[at + 1:])]
+    places = _command_starts(words, at + 1)
     if name == "yarn":
         for p in places:
-            if rest[p] == "workspace" or rest[p:p + 2] == ["workspaces", "foreach"]:
-                if inner := _runner_head(words, p + 1, "yarn"):
+            if folded[p] == "workspace" or folded[p:p + 2] == ["workspaces", "foreach"]:
+                if inner := _runner_head(words, folded, dashes, p + 1, "yarn"):
                     return inner
-    regions = sorted({p + len(sub) for p in ([at + 1] if () in _RUNNERS[name] else places)
-                      for sub in _RUNNERS[name] if tuple(rest[p:p + len(sub)]) == sub})
-    if not regions:
+    subs = _RUNNERS[name]
+    found = sorted({(p + len(sub), sub) for p in ([at + 1] if () in subs else places)
+                    for sub in subs if tuple(folded[p:p + len(sub)]) == sub})
+    if not found:
         return None
     starts: list[int] = []
     lines: list[str] = []
-    for r in regions:
-        sub = next((tuple(rest[p:r]) for p in range(at + 1, r + 1) if tuple(rest[p:r]) in _RUNNERS[name]), ())
-        shell_mode = (name, *sub) in _SHELL_MODE and _SHELL_MODE[(name, *sub)] is None
+    for r, sub in found:
+        mode = _SHELL_MODE.get((name, *sub), ())
+        shell_mode = (name, *sub) in _SHELL_MODE and mode is None
+        dash = next((d for d in dashes if d >= r), len(words))      # few: a command has one or two
         i = r
-        # mise takes its tools before its options (`mise x node@20 -c '…'`): read to its `--`
-        while i < len(words) and words[i] != "--" and (name == "mise" or words[i].startswith("-")):
+        # mise takes its tools before its options (`mise x node@20 -c '…'`): read a little way, to its `--`
+        while i < min(dash, r + _MISE_SCAN if name == "mise" else len(words)) and (
+                name == "mise" or words[i].startswith("-")):
             option, _, value = words[i].partition("=")
             if option in _SHELL_LINE_OPTIONS:
-                lines += [value] if value else words[i + 1:i + 2]
-            if option in (_SHELL_MODE.get((name, *sub)) or ()):
+                lines += [value] if value else list(words[i + 1:i + 2])
+            if option in (mode or ()):
                 shell_mode = True
             i += 1
         if name == "mise":
-            here = [words.index("--", r) + 1] if "--" in words[r:] else [r]
+            here = [dash + 1] if dash < len(words) else [r]
         elif name == "direnv":
-            here = [r + 1 + s for s in _command_starts(words[r + 1:])]
+            here = _command_starts(words, r + 1)
         else:
-            here = [r + s for s in _command_starts(words[r:])]
+            here = _command_starts(words, r)
         if name == "hatch":             # `hatch run test: …` names an environment first
             here += [s + 1 for s in here if s < len(words) and words[s].endswith(":")]
         starts += here
@@ -521,11 +541,11 @@ def _runner_head(words: tuple[str, ...], at: int, name: str = "") -> tuple[list[
     return starts, [line for line in lines if line.strip()]
 
 
-def _command_starts(words) -> list[int]:
-    """Where the command may start among a runner's words: past its options, each option taking a value or not, at
-    `--` or at a word that isn't an option."""
+def _command_starts(words, base: int = 0) -> list[int]:
+    """Where the command may start among `words` from `base` on: past its options, each option taking a value or not,
+    at `--` or at a word that isn't an option."""
     out: set[int] = set()
-    todo, seen = [0], set()
+    todo, seen = [base], set()
     while todo:
         i = todo.pop()
         if i in seen or i >= len(words):
