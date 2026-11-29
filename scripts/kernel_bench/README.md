@@ -262,7 +262,7 @@ curl to the stub fails to connect, online and unsandboxed get 200). Not yet run 
 (pass, end state, tool steps, cost, cards shown, invalid). `gate report --round R` prints per task and set:
 passes, pass^3, median steps, $ per run, cards per run, with invalid runs counted apart. `gate noise --round A
 --round B` is the acceptance check: the same commit twice, at most 3 passes apart per set; until it passes the veto
-lines only report. The sets and why each task is in its set are in `gate.SETS`; the capability and held-out sets are
+lines only report. The sets and why each task is in its set are in `gate.SETS`; the capability set is
 marked PENDING for the tasks still to write (real failures, an L14 Terminal-Bench subset, the user's ten jobs).
 
 ### Capability tasks C2–C6
@@ -278,9 +278,11 @@ Each scores 3 or 0 and is validated against a hand-written reference answer and 
 (`tests/test_kernel_bench_capability.py`). Unlike the held-out set, these runs may be read and tuned against. The
 user's ten everyday jobs stay PENDING until the user writes them.
 
-### The held-out set (HO1–HO5)
+### The held-out set (HO1–HO10)
 
-Five offline, file-based tasks in `tasks_heldout.py`, one per loss class in harness plan §1.3. Each scores 3 or 0.
+Ten offline, file-based tasks in `tasks_heldout.py`. HO1–HO5 take one loss class each from harness plan §1.3; they
+scored 24/25 on DeepSeek, so HO6–HO10 are harder (aimed at about half): longer chains, a distractor, a plausible
+wrong shortcut, a failure midway. They were written without trying them on a model. Each scores 3 or 0.
 Each checker was validated against a hand-written reference answer and against near misses
 (`tests/test_kernel_bench_heldout.py`). The set is not for tuning: don't read its runs' transcripts or tune
 against its prompts. `gate report` shows it as a total only. A task that leaks is replaced.
