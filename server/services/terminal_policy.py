@@ -1685,11 +1685,19 @@ def _names_arslan_store(texts: tuple[str, ...]) -> bool:
     return False
 
 
+#: Where the shell pairs quotes or splits words otherwise than shlex: a `#` comment, a heredoc body, a substitution
+#: inside double quotes, ANSI-C quoting. Such a form is read whole, a blank ending a path, which fails closed (#1019
+#: review round 4: an even count of quote marks across comments pairs up, and `"$( … )"` is a command line).
+_SHELL_READS_OTHERWISE = re.compile(r"#|`|\$\(|<<|\$'")
+
+
 def _path_words(form: str) -> list[str] | None:
     """`form`'s words as the shell splits them (quotes and escapes off, `;&|()<>` apart), so a
     name with a space in it is one word (`Arslan Backup` is not `Arslan` and another word; audit P1-1). None for text
     the shell can't split (an open quote, a trailing backslash, in a `#` comment too): the caller then reads the whole
     form as before, a blank ending a path, which fails closed (#1019 review round 3)."""
+    if _SHELL_READS_OTHERWISE.search(form):
+        return None
     lexer = shlex.shlex(form, posix=True, punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters = True, ""
     try:

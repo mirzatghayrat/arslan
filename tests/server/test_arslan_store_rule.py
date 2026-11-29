@@ -136,6 +136,17 @@ def test_a_text_the_shell_cant_split_still_refuses_the_folder(command, outside):
 
 
 @pytest.mark.parametrize("command", [
+    "# it's the backup\ncp -R ~/.arslan /tmp/b\n# that's all",                 # quote marks pairing across comments
+    'echo "size: $(du -sh ~/Library/Application\\ Support/Arslan x)"',        # a blank inside "$( … )"
+])
+@pytest.mark.parametrize("outside", [False, True])
+def test_where_the_shell_reads_words_otherwise_the_form_is_read_whole(command, outside):
+    """#1019 review round 4: a `#` comment, a backtick, `$(`, `<<` or `$'` and the form is read whole, a blank ending a
+    path, as at `1012aebe8`."""
+    assert tp.assess(command, outside=outside).rule == tp.ARSLAN_STORE, command
+
+
+@pytest.mark.parametrize("command", [
     "cp ~/.arslan/'.. x'/../secret_key /tmp/k",                                # a folder named `.. x` inside it
     "ls ~/Library/'Application Support/Arslan Backup'/../Arslan",              # a spaced sibling, then `..` back
 ])
