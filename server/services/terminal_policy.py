@@ -1572,15 +1572,19 @@ def _forbid(text: str, texts: tuple[str, ...]) -> Assessment | None:
 # Spelt out before matching: quotes and backslash escapes, `~` and `~<login>` (any case), `$HOME` and `${HOME}`
 # anywhere, a doubled `/`, `/./` and `<name>/..`, and a home folder that is a link (either spelling).
 # Matched one shell word at a time, so `Arslan Backup` is the user's own folder (cloud audit P1-1).
-# This refuses early by how a command is written; the kernel is the boundary (inside the sandbox and under
-# `minimal_profile`). Where no seatbelt wraps a command (sandbox off or unavailable), this rule is the only layer, and
-# it does not read (#1019 review, cloud audit P1-2), by kind:
+# This refuses early by how a command is written; the kernel is the boundary: inside the sandbox, and under
+# `minimal_profile` outside it and with the sandbox switched off. This rule is the only layer only where seatbelt
+# can't start, and for a bare run (an approved plain osascript or `shortcuts run`). It does not read (#1019 review,
+# cloud audit P1-2, round 3), by kind:
 # - a whole parent: `find ~ …`, `grep -r … ~/Library`, `tar` or `cp -R` of `~` or of Application Support;
 # - a path the text doesn't spell: relative to a `cd` or to a working folder inside, `..` from such a start, an
 #   option's bare value, a link named in the text, `~<other login>`;
 # - a computed path: a glob, `$VAR` pieces other than `$HOME` (which is read anywhere, glued to an option too), a
 #   path a command substitution prints (one written out inside it is read), percent-encoding (`file:` or SQLite
 #   URIs), a path built in a script;
+# - a quoted script other than a `-c` payload (an `osascript -e` text, say) is read as one word, so a path in it
+#   that a blank ends is left to its own card;
+# - `:` or `,` after the folder's name (a container's volume flag, a mount option list), as before this rule;
 # - a form that already asks keeps its card.
 # The saved-copy exception reads `tool_outputs.conversation`: a call outside a turn (a later re-read for
 # `never_auto`) has none, so a command reading a saved copy reads as refused there.
@@ -1601,12 +1605,15 @@ _COPY_READERS = frozenset({"cat", "head", "tail", "less", "more", "wc", "grep", 
                            "stat", "jq", "diff", "cmp", "strings", "od", "shasum", "md5", "nl", "tac"})
 
 
-def _plain_paths(form: str, homes: tuple[str, ...], logins: tuple[str, ...]) -> str:
+def _plain_paths(form: str, homes: tuple[str, ...], logins: tuple[str, ...], word: bool = False) -> str:
     """`form` with its quotes and backslash escapes off, `~`, `~<login>`, `$HOME` and `${HOME}` spelt as `homes[0]`,
     and `//`, `/./` and `<name>/..` folded, so a path reads as one string however it is written
     (`~/Library/"Application Support"/Arslan`, `/Users/me/Library/Application\\ Support/Arslan`). The escapes come off
     here too: `_forms`' normalized form folds the home first and turns an escaped space in the rest into `/` (#1019
-    review, round 2). Words this joins or splits only add matches."""
+    review, round 2). `word`: `form` is one shell word, where a blank is part of a name, so `<name>/..` folds a name
+    with a blank in it (`Arslan Backup/..`) and a `..` followed by a blank is a name, not `..` (#1019 review round 3).
+    The whole form keeps the fold within words, so a write's mention of a copy is never folded away. Words this joins
+    or splits only add matches."""
     plain = re.sub(r"\\(.)", r"\1", form, flags=re.S).replace("'", "").replace('"', "")
     home = homes[0]
     plain = _HOME_VAR.sub(lambda _m: home, plain)
@@ -1614,7 +1621,8 @@ def _plain_paths(form: str, homes: tuple[str, ...], logins: tuple[str, ...]) -> 
     plain = re.sub(r"(?:(?<=^)|(?<=[\s=:(<>]))" + tilde + r"(?=/|$|\s)", lambda _m: home, plain, flags=re.I)
     plain = re.sub(r"/(?:\.?/)+", "/", plain)
     while True:
-        folded = re.sub(r"/(?!\.\.?/)[^/\s]+/\.\.(?=/|$|\s)", "", plain, count=1)
+        folded = re.sub(r"/(?!\.\.?/)[^/]+/\.\.(?=/|$)" if word else r"/(?!\.\.?/)[^/\s]+/\.\.(?=/|$|\s)",
+                        "", plain, count=1)
         if folded == plain:
             return plain
         plain = folded
@@ -1658,14 +1666,17 @@ def _names_arslan_store(texts: tuple[str, ...]) -> bool:
             return False
     logins = tuple(dict.fromkeys(n for n in (Path(home).name, pwd.getpwuid(os_module.getuid()).pw_name) if n))
     given = [str(p) for p in tool_outputs.given(tool_outputs.conversation.get())]
-    named = re.compile("(?:" + "|".join(map(re.escape, sorted(set(protected), key=len, reverse=True))) + ")"
-                       + _PATH_END, re.I)
+    alternatives = "(?:" + "|".join(map(re.escape, sorted(set(protected), key=len, reverse=True))) + ")"
+    named = re.compile(alternatives + _PATH_END, re.I)
+    named_whole = re.compile(alternatives + r"(?=$|[/\s;&|()<>`])", re.I)
     for form in texts:
         plain = None
-        for word in _path_words(form):
-            word = _plain_paths(word, (home,), logins)
+        words = _path_words(form)
+        pattern = named if words is not None else named_whole
+        for word in (words if words is not None else [form]):
+            word = _plain_paths(word, (home,), logins, word=words is not None)
             low = word.lower()
-            for m in named.finditer(word):
+            for m in pattern.finditer(word):
                 copy = next((c for c in given if low.startswith(c.lower(), m.start())
                              and low.endswith(c.lower())), None)
                 plain = plain or _plain_paths(form, (home,), logins)
@@ -1674,16 +1685,17 @@ def _names_arslan_store(texts: tuple[str, ...]) -> bool:
     return False
 
 
-def _path_words(form: str) -> list[str]:
+def _path_words(form: str) -> list[str] | None:
     """`form`'s words as the shell splits them (quotes and escapes off, `;&|()<>` apart), so a
-    name with a space in it is one word (`Arslan Backup` is not `Arslan` and another word; audit P1-1). Text the
-    shell can't split (an open quote) is read as one word, as before."""
+    name with a space in it is one word (`Arslan Backup` is not `Arslan` and another word; audit P1-1). None for text
+    the shell can't split (an open quote, a trailing backslash, in a `#` comment too): the caller then reads the whole
+    form as before, a blank ending a path, which fails closed (#1019 review round 3)."""
     lexer = shlex.shlex(form, posix=True, punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters = True, ""
     try:
         return list(lexer)
     except ValueError:
-        return [form]
+        return None
 
 
 _PROTECTED_NAME_C = re.compile(_PROTECTED_NAME + r"|/(?:private/)?etc/")

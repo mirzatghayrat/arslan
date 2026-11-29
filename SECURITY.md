@@ -33,7 +33,7 @@ Please read these before exposing Arslan beyond a trusted local machine:
     - Your `~/.npm`, `~/.cache` and `~/Library/Caches` are read-only to it, so a package it plants there can't be installed later by something unsandboxed.
   - *What it can't read or write*: Arslan's own data and keys, your credential folders (SSH, keychains, cloud CLIs, browser profiles, Claude Code's and Codex's config and sign-ins) and Mail, Messages and Photos data.
     - It can still read elsewhere and run programs.
-    - A command that names Arslan's own data folder, keys or Hands' folder is refused before any card, inside the sandbox or out (v0.1.65). That rule goes by how the command is written (a relative path, a glob or a computed path gets past it); the kernel is the boundary, and where no seatbelt wraps the command (the sandbox off or unavailable) the rule is the only layer.
+    - A command that names Arslan's own data folder, keys or Hands' folder is refused before any card, inside the sandbox or out (v0.1.65). That rule goes by how the command is written (a relative path, a glob or a computed path gets past it); the kernel is the boundary: inside the sandbox, and outside it or with the sandbox switched off under the minimal profile. The rule is the only layer only where seatbelt can't start, and for a bare run (an approved plain `osascript` or `shortcuts run`).
   - *The skill and plugin folders* (`~/.agents/skills`):
     - A command can't read or write them, and neither can a command you let out of the sandbox.
     - An MCP server can't write them either, and each installed MCP server writes only its own cache.

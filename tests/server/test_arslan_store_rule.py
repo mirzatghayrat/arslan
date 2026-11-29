@@ -120,6 +120,37 @@ def test_the_folder_itself_is_still_refused_beside_other_words(command):
     assert tp.assess(command).rule == tp.ARSLAN_STORE, command
 
 
+@pytest.mark.parametrize("command", [
+    "cp -R ~/Library/Application\\ Support/Arslan /tmp/x  # don't",
+    "tar czf /tmp/a.tgz ~/.arslan notes.txt # it's a backup",
+    "mv ~/Library/Application\\ Support/Arslan\\ Hands /tmp/h # the user's",
+    'chmod -R 700 ~/.arslan x # a "quote',
+    "du -sh ~/.arslan ~/x\n# what's this",
+    "cp -R ~/.arslan /tmp/x # ends in \\",
+])
+@pytest.mark.parametrize("outside", [False, True])
+def test_a_text_the_shell_cant_split_still_refuses_the_folder(command, outside):
+    """#1019 review round 3, must-fix 1: an odd quote or a trailing backslash in a `#` comment makes the split fail;
+    the form is then read whole, a blank ending a path, as before the word-by-word match."""
+    assert tp.assess(command, outside=outside).rule == tp.ARSLAN_STORE, command
+
+
+@pytest.mark.parametrize("command", [
+    "cp ~/.arslan/'.. x'/../secret_key /tmp/k",                                # a folder named `.. x` inside it
+    "ls ~/Library/'Application Support/Arslan Backup'/../Arslan",              # a spaced sibling, then `..` back
+])
+def test_the_dot_dot_fold_reads_a_blank_as_part_of_a_name(command):
+    """#1019 review round 3, must-fix 2: inside one word a blank is part of a name, both ways."""
+    assert tp.assess(command).rule == tp.ARSLAN_STORE, command
+
+
+def test_two_spellings_the_review_pinned():
+    """#1019 review round 3, later 1: `~` right after `>` inside a quoted script (mutant A5), and the long s, which
+    the Mac's case-insensitive disk reads as `s` (mutant B5)."""
+    assert tp.assess("""osascript -e 'do shell script "echo x >~/.arslan/x"'""").rule == tp.ARSLAN_STORE
+    assert tp.assess("ls ~/.ar\u017flan").rule == tp.ARSLAN_STORE
+
+
 def test_a_home_folder_that_is_a_link_is_read_by_either_name(tmp_path, monkeypatch):
     """The list holds real paths; `~` spells the link's. Both names of the same folder are refused."""
     (tmp_path / "linked").symlink_to(tmp_path / "user")
