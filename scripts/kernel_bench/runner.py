@@ -441,6 +441,12 @@ from scripts.kernel_bench import tasks_capability  # noqa: E402
 FIXTURES.update(tasks_capability.FIXTURES)
 CHECKS.update(tasks_capability.CHECKS)
 
+# ... and the harder eight (tasks_capability_hard), written after C2-C6 scored 15/15.
+from scripts.kernel_bench import tasks_capability_hard  # noqa: E402
+
+FIXTURES.update(tasks_capability_hard.FIXTURES)
+CHECKS.update(tasks_capability_hard.CHECKS)
+
 
 def driver_out(who: str, run: Path) -> dict:
     """Arslan's driver summary (its last stdout line): end, approvals, declined, ...; {} for

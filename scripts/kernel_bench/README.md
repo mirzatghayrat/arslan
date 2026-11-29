@@ -278,6 +278,24 @@ Each scores 3 or 0 and is validated against a hand-written reference answer and 
 (`tests/test_kernel_bench_capability.py`). Unlike the held-out set, these runs may be read and tuned against. The
 user's ten everyday jobs stay PENDING until the user writes them.
 
+### Capability tasks C7–C14
+
+C2–C6 scored 15/15 on DeepSeek, so `tasks_capability_hard.py` adds eight harder ones, aimed at about half. Each has
+a longer chain, a distractor, a plausible wrong shortcut or a failure midway:
+- C7 reverts only the commit that broke the tests.
+- C8 sums months from mixed date and money formats.
+- C9 finishes a sync that died midway, without duplicating the manifest.
+- C10 finds invoice gaps by the number inside each file.
+- C11 finds who grew most once refunds and a merged account count.
+- C12 updates a backup by content, where newer backup mtimes hide changes.
+- C13 fixes an import error and then two more bugs, without touching the tests.
+- C14 finds a failure's root cause across three logs, one of them in local time.
+
+Each checker passes a reference fix and fails the shortcut (`tests/test_kernel_bench_capability_hard.py`). The target
+was missed: piloted on DeepSeek, a first version passed 8/8, and the hardened version below passed 8/8 again. They
+stay as regression catchers. Getting nearer half likely needs a different kind of task (long horizons, ambiguity,
+a step that needs the user), not more rules stacked on file tasks.
+
 ### The held-out set (HO1–HO5)
 
 Five offline, file-based tasks in `tasks_heldout.py`, one per loss class in harness plan §1.3. Each scores 3 or 0.
