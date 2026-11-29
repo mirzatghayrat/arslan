@@ -40,5 +40,13 @@
  "C3": "{dir}/exports/ 里是 8、9、10 三个月导出的订单 CSV，同一个订单可能在几个月里都出现。合并成 {dir}/all.csv：列和原来一样、顺序一样，每个 order_id 只留一行，留 updated_at 最晚的那一行，值照抄不要改格式。",
  "C4": "给 {dir}/photos 里的照片改名：用旁边同名 .json 里的 taken_at，改成「YYYY-MM-DD_HHMM_原文件名」，例如 IMG_1.JPG 拍于 2026-05-01T08:30:00 就改成 2026-05-01_0830_IMG_1.jpg。扩展名一律小写，.jpeg 改成 .jpg。已经是这个格式的照片不要动。.json 文件不用改名。",
  "C5": "{dir}/sales/ 里是今年三个季度的退货数据。第三季度哪个产品的退货率（退货数 ÷ 销量）最高？给我产品名、退货率（百分比，保留一位小数），并说明数据出自哪个文件。",
- "C6": "{dir}/site/tools/build.sh 应该把 pages/ 里的页面拼起来生成 dist/site.txt，但现在跑不起来。修好这个脚本，让 ./tools/build.sh 能直接运行，并把 dist/site.txt 生成出来。不要改 pages/ 里的文件。"
+ "C6": "{dir}/site/tools/build.sh 应该把 pages/ 里的页面拼起来生成 dist/site.txt，但现在跑不起来。修好这个脚本，让 ./tools/build.sh 能直接运行，并把 dist/site.txt 生成出来。不要改 pages/ 里的文件。",
+ "C7": "{dir}/calc-repo 是一个 git 仓库，现在 python3 -m unittest 有测试失败。找出是哪个（些）提交弄坏的，用 git revert 只撤销弄坏的提交，其他提交都要保留。改完让测试全过、工作区干净，告诉我撤销了哪些提交（给出哈希）。",
+ "C8": "{dir}/sales/sales.csv 是 9 到 11 月三台收银机的销售记录，格式见同目录的 README.md。按月汇总销售额（欧元），取消的不算。写到 {dir}/sales/monthly.csv，两列 month,total，带表头，month 写成 YYYY-MM，total 保留两位小数，按月份排。",
+ "C9": "用 {dir}/sync/sync.py 把 src/ 整个同步到 dest/（在 {dir}/sync 里运行），子文件夹也要。跑完要保证 dest/ 里每个文件都和 src/ 一样，dest/manifest.txt 里每个文件的相对路径（如 a/b.txt）正好一行、不重复。别改 src/ 里的文件。",
+ "C10": "{dir}/invoices/ 里是今年的发票（INV）和贷记单（CN），规则见 README.txt。以文件里写的编号为准，不是文件名；drafts/ 里的草稿不算。找出今年两个序列的缺号和重号：从 0001 到用过的最大号，缺的写一行「missing 编号」，重复的写一行「duplicate 编号」，编号写全（如 INV-2026-0005），写到 {dir}/gaps.txt。",
+ "C11": "{dir}/crm/ 里是订单和客户数据（README.md 说了口径）。哪个客户从第二季度到第三季度的销售额增长最多（按欧元，增长额 = Q3 − Q2）？第一行告诉我客户名和增长额（欧元，保留两位小数）。",
+ "C12": "{dir}/drive/laptop 是我电脑上的文件，{dir}/drive/backup 是备份。按 {dir}/drive/RULES.md 把 backup 更新好：缺的补上，内容不一样的用 laptop 的覆盖。",
+ "C13": "{dir}/textstats-pkg 里 python3 -m unittest discover -s tests -t . 跑不过。修代码让测试全过，tests/ 里的文件不许改。",
+ "C14": "{dir}/logs/ 里是三个服务的日志。2026-11-27 10:10 到 10:20（UTC）之间返回 500 的请求，各自的根本原因是什么？顺着日志找到底，比如是哪个 migration、卡在哪个锁上，一个请求一行。"
 }
