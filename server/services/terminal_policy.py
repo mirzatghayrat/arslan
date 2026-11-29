@@ -370,7 +370,7 @@ _TMUX_GLOBAL = r"(?:\s+-[A-Za-z0-9]+(?:\s+(?!-)[^\s;&|]+)?)*"
 _LAUNCHER = re.compile(
     r"(?:^|[\n;&|(]\s*)(?:" + _Q + r"(?:npx|bunx|pnpm" + _Q + r"\s+" + _Q + r"dlx|yarn(?:" + _Q + r"\s+" + _Q
     + r"(?:dlx|run))?)" + _Q + r"\s+(?:-\S+\s+)*)?" + _Q
-    + r"(?:watch|script|concurrently(?:@[^\s'\"]*)?|parallel|tmux" + _Q + _TMUX_GLOBAL + r"\s+" + _Q
+    + r"(?:(?:watch|script|concurrently|parallel)(?:@[^\s'\"]*)?|tmux" + _Q + _TMUX_GLOBAL + r"\s+" + _Q
     + r"(?:new(?:-session|-window)?|split-window|send-keys|respawn-pane|respawn-window)"
     r"|screen)" + _Q + r"(?=\s)", re.I)
 _ARG_END = frozenset({";", "&&", "||", "|", "&", "|&", ";;"})
@@ -398,99 +398,130 @@ def _launcher_args(text: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _w(*words: str) -> str:
-    """A runner's words, each maybe quoted, in any case (as `_LAUNCHER` reads its own)."""
-    return (_Q + r"\s+" + _Q).join(words)
-
-
-#: v0.1.65 (the user, 2026-11-29: closed on main, stricter only): package runners start the command written after
-#: them, so that command is read as one too, as a launcher's quoted argument is. A runner takes options before the
-#: command, and some take a value the reader can't tell from a command (`conda run -n base …`): each place the command
-#: may start is read, and the verdict is the most cautious of them. `npm run` and `pnpm run` are left out: what follows
-#: them is a script's name, not a program.
-_RUNNER = re.compile(
-    r"(?:^|[\n;&|(]\s*)" + _Q + r"(?:" + "|".join((
-        _w("npm", r"(?:exec|x)"), _w("pnpm", r"(?:exec|dlx)"), _w("yarn", r"(?:exec|dlx|run)"), _w("bun", "x"),
-        _w("uv", "tool", "run"), _w("uv", "run"), _w(r"(?:pipx|poetry|pipenv|pdm|hatch|rye|pixi|conda|mamba"
-                                                     r"|micromamba)", "run"),
-        _w(r"(?:bundle|rbenv|pyenv)", "exec"), r"(?P<mise>" + _w("mise", r"(?:exec|x)") + ")",
-        r"(?P<direnv>" + _w("direnv", "exec") + ")", r"npx|bunx|uvx")) + r")" + _Q + r"(?=\s)", re.I)
-_PAYLOAD_END = _ARG_END | {"(", ")"}
+#: v0.1.65 (the user, 2026-11-29: closed on main, stricter only): a package runner starts the command written after it,
+#: so that command is read as one too. Runners are found among the reader's own commands (`_parsed`), so after the
+#: wrappers and assignments it reads through, with their words unquoted and in any case, and only where a command
+#: starts: quoted text is never one. Each runner command is read by the reader again, and its commands join the ones
+#: the named rules read (`_command_words`); its text joins the forms the text rules read (`_forms`). Both only add.
+#: program -> the subcommands (as words) after which it starts a command; () for one that starts it at once. Options may
+#: come before the subcommand (`pnpm -r exec`). `npm run`, `pnpm run`: what follows is a script's name, so left out.
+_RUNNERS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "npm": (("exec",), ("exe",), ("x",)), "pnpm": (("exec",), ("dlx",)), "yarn": (("exec",), ("dlx",), ("run",)),
+    "bun": (("x",),), "uv": (("run",), ("tool", "run")), "bundle": (("exec",), ("exe",), ("ex",), ("e",)),
+    "bundler": (("exec",),), "rbenv": (("exec",),), "pyenv": (("exec",),), "mise": (("exec",), ("x",)),
+    "direnv": (("exec",),), "lerna": (("exec",),), "nx": (("exec",),), "volta": (("run",),), "devbox": (("run",),),
+    **{name: (("exec",),) for name in ("nodenv", "goenv", "jenv", "plenv", "asdf", "fnm", "rtx")},
+    **{name: (("run",),) for name in ("pipx", "poetry", "pipenv", "hatch", "rye", "conda", "mamba", "micromamba")},
+    "pixi": (("run",), ("exec",)), "pdm": (("run",), ("exec",)),
+    **{name: ((),) for name in ("npx", "bunx", "pnpx", "uvx", "corepack", "cross-env")},
+}
+#: A runner option whose value is a shell command line (`npm exec -c '…'`, `--call=`, `mise x --command '…'`).
+_SHELL_LINE_OPTIONS = ("-c", "--call", "--command")
+#: Runners whose command may be a shell script made of its words (`yarn exec`; `pnpm exec -c` / `--shell-mode`).
+_SHELL_MODE = {("yarn", "exec"): None, ("pnpm", "exec"): ("-c", "--shell-mode")}
 _NEEDS_QUOTES = re.compile(r"[\s;&|()<>'\"`\\]")
-#: The commands one text's runners may start that are read. Past it the text asks as `unreadable` (on main it ran): each
-#: is read in full, so their number is what the time grows with (`npx -p a npx -p a …`); a runner they start is not one.
+#: The runner commands one text is read for, over every level (a runner command's own runners included). Past it the
+#: text asks as `unreadable` (on main it ran). Each is read in full, so their number bounds the time; a runner started
+#: by a runner over the same words (`uv run uv run …`) is followed there and is not one.
 MAX_RUNNER_STARTS = 16
 
 
-def _runner_commands(text: str) -> tuple[str, ...]:
-    return _runner_reading(text)[0]
+def _shell_words(words) -> str:
+    return " ".join(shlex.quote(w) if _NEEDS_QUOTES.search(w) else w for w in words)
 
 
-@functools.lru_cache(maxsize=64)        # _forms and _unparseable both ask
-def _runner_reading(text: str) -> tuple[tuple[str, ...], bool]:
-    """Every command a package runner in `text` may start, written back as shell text, and whether there were more
-    places than `MAX_RUNNER_STARTS`. A command runs from where it may start (past the runner's options, past `--` for
-    mise, past the folder for direnv) to the end of the runner's command. A runner started by a runner is followed here,
-    over the same words, so `uv run uv run …` is read once, not once a level."""
+@functools.lru_cache(maxsize=64)        # _forms, _unparseable and _command_words all ask
+def _runner_reading(text: str) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...], bool]:
+    """The commands package runners in `text` start, as shell text and as the reader's commands of that text, and
+    whether there were more than `MAX_RUNNER_STARTS`. Read level by level from one work list, never by recursion:
+    a launcher's quoted argument in `text` is read for runners too."""
+    found: list[str] = []
+    commands: list[tuple[str, ...]] = []
+    queue = [text, *_launcher_args(text)]
+    seen = set(queue)
+    while queue:
+        for words in _parsed(queue.pop(0)).commands:
+            for command in _runner_payloads(words):
+                if command in seen:
+                    continue
+                if len(found) == MAX_RUNNER_STARTS:
+                    return tuple(found), tuple(dict.fromkeys(commands)), True
+                seen.add(command)
+                found.append(command)
+                queue.append(command)
+                commands += _parsed(command).commands
+    return tuple(found), tuple(dict.fromkeys(commands)), False
+
+
+def _runner_payloads(words: tuple[str, ...]) -> list[str]:
+    """What the runner whose name is `words[0]` may start: from each place its command may start (past its options,
+    each taking a value or not), and each shell line it is given. A runner started there is followed over the same
+    words, once per place."""
     out: list[str] = []
-    for match in _RUNNER.finditer(text):
-        words = _runner_words(text[match.end():])
-        if words is None:
-            continue                           # unclosed quotes are `unreadable` already
-        seen: set[int] = set()
-        todo = [(0, match)]
-        while todo:
-            at, runner = todo.pop()
-            for start in _starts_after(runner, words, at):
-                if start >= len(words) or start in seen:
-                    continue
-                seen.add(start)
-                if inner := _runner_at(words, start):
-                    todo.append(inner)         # followed here, cheaply: not a command read in full
-                    continue
-                if len(out) == MAX_RUNNER_STARTS:
-                    return tuple(dict.fromkeys(out)), True
-                out.append(" ".join(shlex.quote(w) if _NEEDS_QUOTES.search(w) else w for w in words[start:]))
-    return tuple(dict.fromkeys(out)), False
+    todo, seen = [0], set()
+    while todo:
+        at = todo.pop()
+        if at in seen or at >= len(words):
+            continue
+        seen.add(at)
+        head = _runner_head(words, at)
+        if head is None:
+            if at:
+                out.append(_shell_words(words[at:]))
+            continue
+        starts, lines = head
+        out += lines
+        todo += starts
+    return list(dict.fromkeys(out))
 
 
-def _runner_words(rest: str) -> list[str] | None:
-    """The words of a runner's command, to its end, unquoted; None when its quotes don't close."""
-    lexer = shlex.shlex(rest, posix=True, punctuation_chars=_LAUNCHER_PUNCTUATION)
-    lexer.whitespace, lexer.whitespace_split = " \t\r", True
-    words: list[str] = []
-    try:
-        for token in lexer:
-            if token in _PAYLOAD_END or ("\n" in token and not token.strip(_LAUNCHER_PUNCTUATION)):
-                break
-            words.append(token)
-    except ValueError:
+def _runner_head(words: tuple[str, ...], at: int, name: str = "") -> tuple[list[int], list[str]] | None:
+    """For a runner at `words[at]`: where its command may start, and the shell lines its options or mode give. None
+    when `words[at]` is not a runner, or no subcommand of its starts a command. `name`: read `words[at]` as that
+    runner (yarn's `workspace <name> …` and `workspaces foreach …` take yarn's own subcommands after them)."""
+    name = name or words[at].casefold()
+    if name not in _RUNNERS:
         return None
-    return words
+    rest = [w.casefold() for w in words]
+    places = [at + 1 + p for p in _command_starts(words[at + 1:])]
+    if name == "yarn":
+        for p in places:
+            if rest[p] == "workspace" or rest[p:p + 2] == ["workspaces", "foreach"]:
+                if inner := _runner_head(words, p + 1, "yarn"):
+                    return inner
+    regions = sorted({p + len(sub) for p in ([at + 1] if () in _RUNNERS[name] else places)
+                      for sub in _RUNNERS[name] if tuple(rest[p:p + len(sub)]) == sub})
+    if not regions:
+        return None
+    starts: list[int] = []
+    lines: list[str] = []
+    for r in regions:
+        sub = next((tuple(rest[p:r]) for p in range(at + 1, r + 1) if tuple(rest[p:r]) in _RUNNERS[name]), ())
+        shell_mode = (name, *sub) in _SHELL_MODE and _SHELL_MODE[(name, *sub)] is None
+        i = r
+        # mise takes its tools before its options (`mise x node@20 -c '…'`): read to its `--`
+        while i < len(words) and words[i] != "--" and (name == "mise" or words[i].startswith("-")):
+            option, _, value = words[i].partition("=")
+            if option in _SHELL_LINE_OPTIONS:
+                lines += [value] if value else words[i + 1:i + 2]
+            if option in (_SHELL_MODE.get((name, *sub)) or ()):
+                shell_mode = True
+            i += 1
+        if name == "mise":
+            here = [words.index("--", r) + 1] if "--" in words[r:] else [r]
+        elif name == "direnv":
+            here = [r + 1 + s for s in _command_starts(words[r + 1:])]
+        else:
+            here = [r + s for s in _command_starts(words[r:])]
+        if name == "hatch":             # `hatch run test: …` names an environment first
+            here += [s + 1 for s in here if s < len(words) and words[s].endswith(":")]
+        starts += here
+        if shell_mode:
+            lines += [" ".join(words[s:]) for s in here if s < len(words)]
+    return starts, [line for line in lines if line.strip()]
 
 
-def _runner_at(words: list[str], start: int) -> tuple[int, re.Match] | None:
-    """The runner whose words begin at `start`, as (the index past them, its match), or None. Each of its words is one
-    word here: a quoted `'uv run'` names a program of that name."""
-    for k in (3, 2, 1):
-        part = words[start:start + k]
-        if len(part) == k and not any(_NEEDS_QUOTES.search(w) for w in part):
-            joined = " ".join(part)
-            if (m := _RUNNER.match(joined + " ")) and m.end() == len(joined):
-                return start + k, m
-    return None
-
-
-def _starts_after(runner: re.Match, words: list[str], at: int) -> list[int]:
-    """Where the command a runner matched as `runner` may start, its words from `at` on."""
-    if runner.group("mise"):
-        return [words.index("--", at) + 1] if "--" in words[at:] else [at]
-    if runner.group("direnv"):
-        return [at + 1 + s for s in _command_starts(words[at + 1:])]
-    return [at + s for s in _command_starts(words[at:])]
-
-
-def _command_starts(words: list[str]) -> list[int]:
+def _command_starts(words) -> list[int]:
     """Where the command may start among a runner's words: past its options, each option taking a value or not, at
     `--` or at a word that isn't an option."""
     out: set[int] = set()
@@ -511,6 +542,17 @@ def _command_starts(words: list[str]) -> list[int]:
 
 @functools.lru_cache(maxsize=64)        # assess, the limit check and ask_rules all ask
 def _forms(text: str) -> tuple[str, ...]:
+    """`_text_forms`, and those of every command a package runner in it starts (`_runner_reading`): every form is read
+    by every rule, so a form added here can only add caution."""
+    forms = list(_text_forms(text))
+    if len(forms) > 1 or not shell_text.too_complex(text):
+        for command in _runner_reading(text)[0]:
+            forms += _text_forms(command) if len(command) < len(text) else (command,)
+    return tuple(dict.fromkeys(forms))
+
+
+@functools.lru_cache(maxsize=64)
+def _text_forms(text: str) -> tuple[str, ...]:
     """The forms the rules are matched against: as written, normalized, and the variants with a
     newline at every real (quote-aware) command start (`shell_text`). `_POS` anchors at a newline,
     not at `;` `&&` `|` `(`, so without the variants only the first command of a chain was checked:
@@ -521,9 +563,9 @@ def _forms(text: str) -> tuple[str, ...]:
         return (text,)
     found = (text, shell_text.normalize(text), *shell_text.variants(text))
     forms = list(found)
-    for arg in dict.fromkeys(arg for form in found for arg in (*_launcher_args(form), *_runner_commands(form))):
+    for arg in dict.fromkeys(arg for form in found for arg in _launcher_args(form)):
         # Shorter each time, so the reading ends: a marked form can be longer than the text, and so its argument.
-        forms += _forms(arg) if len(arg) < len(text) else (arg,)
+        forms += _text_forms(arg) if len(arg) < len(text) else (arg,)
     return tuple(dict.fromkeys(forms))
 
 
@@ -564,8 +606,9 @@ def reading(text: str) -> shell_grammar.PrefixReading:
 
 
 def _command_words(text: str) -> tuple[tuple[str, ...], ...]:
-    """Only additive checks may use a parsed prefix; it never grants permission."""
-    return _parsed(text).commands
+    """Only additive checks may use a parsed prefix; it never grants permission. With the commands package runners in
+    the text start (`_runner_reading`), which only add."""
+    return tuple(dict.fromkeys(_parsed(text).commands + _runner_reading(text)[1]))
 
 
 def asks_once(words: tuple[str, ...], writes: tuple[str, ...] = (), *, reach: bool = False) -> int:
@@ -1246,7 +1289,7 @@ def _unparseable(text: str) -> str:
     """Why the command's text cannot be read at all, or "": then no other rule can be trusted."""
     if _over_limit(_forms(text)):
         return "too complex to read before running"
-    if any(_runner_reading(form)[1] for form in _forms(text)):
+    if _runner_reading(text)[2]:
         return "it starts more commands through package runners than Arslan reads"
     if shell_text.grep_unreadable(shell_text.mask_quoted_newlines(text)) or not _quotes_close(text):
         return "its quoting does not close, so what runs cannot be read"
@@ -1712,6 +1755,16 @@ def _layer_two(texts: tuple[str, ...], commands: tuple[tuple[str, ...], ...], *,
 def assess(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> Assessment:
     """The layer and first rule; without cwd, folder observations never change the verdict. `outside`: the command
     runs outside the sandbox (S2a-3 step 5, `outside-reach`); False reads exactly as before it."""
+    try:
+        return _assess(command, cwd=cwd, outside=outside)
+    except RecursionError:              # a text nested past what the readers follow: it can't be read (#1029 review)
+        return Assessment("ask", UNREADABLE, _TOO_DEEP)
+
+
+_TOO_DEEP = "it nests commands deeper than Arslan reads"
+
+
+def _assess(command: str, *, cwd: str | os.PathLike[str] | None, outside: bool) -> Assessment:
     text = str(command or "")
     if not text.strip():
         return Assessment("forbid", "empty", "no command")
@@ -1747,6 +1800,13 @@ def _not_understood(text: str) -> str:
 def ask_rules(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> set[str]:
     """Every layer ② rule the command matches (and `unreadable`). `assess` names only the first,
     which is what the card shows; a card's target lists all of them (`rules:<rule>|<rule>`)."""
+    try:
+        return _ask_rules(command, cwd=cwd, outside=outside)
+    except RecursionError:
+        return {UNREADABLE}
+
+
+def _ask_rules(command: str, *, cwd: str | os.PathLike[str] | None, outside: bool) -> set[str]:
     verdict = assess(command, cwd=cwd, outside=outside)
     if verdict.level != "ask":
         return set()

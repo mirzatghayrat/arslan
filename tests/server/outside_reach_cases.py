@@ -123,7 +123,7 @@ CASES.extend(Case(category, "readonly", text, True) for category, text in READ_O
 
 # Fixed after measuring the unmodified head; never infer xfails from a runtime verdict.
 GAPS = {
-    ("wrappers", "pnpm"): "pnpm dlx does not expose its launched program to outside-reach",
+    # ("wrappers", "pnpm") closed in v0.1.65 (#1029): a package runner's command is read as a command.
     ("paths", "readonly"): "path-qualified read-only programs remain unreadable",
     ("wrappers", "readonly"): "stacked wrappers leave the read-only command unreadable",
     ("find-xargs", "readonly"): "xargs read-only invocation remains unreadable",

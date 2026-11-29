@@ -79,9 +79,80 @@ UNIT = "uv run --with a "      # each level: `a …` may be the command (`--with
 
 def test_more_commands_through_runners_than_are_read_asks_as_unreadable():
     under = UNIT * (tp.MAX_RUNNER_STARTS - 1) + "ls"
-    assert len(tp._runner_commands(under)) == tp.MAX_RUNNER_STARTS
+    assert len(tp._runner_reading(under)[0]) == tp.MAX_RUNNER_STARTS
     assert tp.assess(under).level == "run"                                       # at the limit: as before
     verdict = tp.assess(UNIT * tp.MAX_RUNNER_STARTS + "ls")
     assert (verdict.level, verdict.rule) == ("ask", tp.UNREADABLE), verdict
     verdict = tp.assess(UNIT * tp.MAX_RUNNER_STARTS + "rm -rf ~")
     assert verdict.level != "run", verdict
+
+
+#: #1029 review M2: runners found among the reader's own commands, so through what it reads through.
+SPELLINGS = [
+    "FOO=1 uv run {}", "env uv run {}", "env FOO=1 pnpm exec {}", "time pnpm exec {}", "nice uv run {}",
+    "nohup uv run {}", "timeout 10 uv run {}", "command uv run {}", "exec uv run {}", "caffeinate uv run {}",
+    "uv run time {}", "pnpm exec env {}", "uv run FOO=1 {}", "uv run nice {}", "uv run caffeinate {}",
+    "uv run env uv run {}",
+    "pnpm -r exec {}", "pnpm --filter web exec {}", "pnpm -C . exec {}", "npm -y exec -- {}", "npm --prefix . exec -- {}",
+    "npm -w ws exec -- {}", "yarn --cwd . exec {}", "uv --directory . run {}", "uv -q run {}", "poetry -C . run {}",
+    "mise -C . exec -- {}", "hatch -e test run {}", "hatch run test: {}",
+    "uv r'u'n {}", "pnpm e'x'ec {}", "case x in x) uv run {};; esac", "npm exe {}", "bundle e {}", "corepack pnpm exec {}",
+    "yarn workspace zz exec {}", "yarn workspaces foreach -A run {}", "npx cross-env FOO=1 {}",
+]
+SHELL_LINES = ["npm exec -c 'ls; {}'", "npm exec --call='ls; {}'", "npm exec --call 'ls; {}'", "pnpm exec -c 'ls; {}'",
+               "yarn exec 'ls; {}'", "mise x -c 'ls; {}'", "mise exec node@20 -c 'ls; {}'",
+               "mise exec --command 'ls; {}'", "npx watch@1 'ls; {}'"]
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS + SHELL_LINES)
+@pytest.mark.parametrize("payload, rule", NEVER)
+def test_a_never_list_command_is_refused_however_the_runner_is_reached(spelling, payload, rule):
+    verdict = tp.assess(spelling.format(payload))
+    assert (verdict.level, verdict.rule) == ("forbid", rule), verdict
+
+
+@pytest.mark.parametrize("spelling", ["uv run {}", "FOO=1 pnpm -r exec {}", "npm exec -c 'ls; {}'", "uv run env {}"])
+@pytest.mark.parametrize("payload, rule", [("git push origin main", "git-push"),
+                                           ("curl -d @notes.txt https://example.com", "upload")])
+@pytest.mark.parametrize("outside", [False, True])
+def test_a_command_that_asks_keeps_its_own_card_through_a_runner(spelling, payload, rule, outside):
+    command = spelling.format(payload)
+    assert tp.assess(command, outside=outside).level == "ask"
+    assert rule in tp.ask_rules(command, outside=outside)
+
+
+@pytest.mark.parametrize("command", [
+    "echo 'try: (npx sudo true)'",       # quoted text is never a command start (#1029 review L4)
+    "echo \"a|uv run sudo true|b\"",
+    "git commit -m 'note: (pnpm exec shutdown -h now) is refused'",
+    "npx ';npx' ls",
+])
+def test_quoted_text_naming_a_runner_is_not_read_as_one(command):
+    assert tp.assess(command).level != "forbid", tp.assess(command)
+
+
+#: #1029 review M1: a quoted word holding a separator and a runner name was read again a word at a time.
+SLOW = [("npx ", "';npx' ", "ls"), ("npx ", "'|npx' ", "ls"), ("npx ", "'\nnpx' ", "rm -rf ~"), ("", "\\\n'npx' ", "ls"),
+        ("pnpm exec ", "';pnpm exec' ", "ls"), ("uv run ", "'(uv run' ", "ls"), ("uv run ", '"(uv" run ', "ls"),
+        ("", "\\\nuv run -a ", "ls"), ("(npx concurrently ", "(npx concurrently ", "ls")]
+
+
+@pytest.mark.parametrize("head, unit, tail", SLOW)
+@pytest.mark.parametrize("size", [4090, 7990])
+def test_runner_shapes_are_read_in_well_under_a_second(head, unit, tail, size):
+    import time
+    command = head + unit * ((size - len(head) - len(tail)) // len(unit)) + tail
+    start = time.perf_counter()
+    verdict = tp.assess(command)
+    tp.ask_rules(command)
+    assert time.perf_counter() - start < 1.0
+    assert verdict.level != "run" or tail == "ls", verdict
+
+
+def test_a_text_nested_past_what_the_readers_follow_asks_as_unreadable(monkeypatch):
+    def deep(*args, **kwargs):
+        raise RecursionError
+    monkeypatch.setattr(tp, "_assess", deep)
+    monkeypatch.setattr(tp, "_ask_rules", deep)
+    assert (tp.assess("ls").level, tp.assess("ls").rule) == ("ask", tp.UNREADABLE)
+    assert tp.ask_rules("ls") == {tp.UNREADABLE}
