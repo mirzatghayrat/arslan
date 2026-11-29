@@ -10,6 +10,7 @@ Stand-in payloads only (`true`, `pass`); nothing runs.
 import pytest
 
 from server.services import hard_rules, terminal_policy as tp
+from server.services.permissions import Request
 
 
 @pytest.mark.parametrize("command", [
@@ -24,13 +25,22 @@ from server.services import hard_rules, terminal_policy as tp
 def test_sorts_compress_program_asks_as_unreadable(command, outside):
     verdict = tp.assess(command, outside=outside)
     assert (verdict.level, verdict.rule, verdict.reason) == ("ask", tp.UNREADABLE, tp.HIDDEN_OPTION), verdict
-    assert hard_rules.never_auto(tp.ask_rules(command))
+    assert hard_rules.never_auto(_card(command))
+
+
+def _card(command: str) -> Request:
+    """The request a command card carries, its target built as the gate builds it: what `hard_rules.never_auto` reads
+    (#1027 review: a set passed in its place is always true)."""
+    rules = tp.ask_rules(command, outside=True)
+    target = "rules:" + "|".join(sorted(rules)) if rules else "text:" + command
+    return Request(kind="command", target=target, title="t", detail=command, once_only=False)
 
 
 @pytest.mark.parametrize("command", ["sort big.txt", "sort -u -k2 big.txt", "sort --check big.txt",
                                      "sort -c big.txt", "echo --compress-program"])
 def test_ordinary_sort_still_runs(command):
     assert tp.assess(command).level == "run"
+    assert not hard_rules.never_auto(_card(command))   # so the line above can fail
 
 
 LAUNCHERS = ["WATCH", "Watch -n 1", "'watch'", "'npx' 'concurrently'", "NPX concurrently", "tmux -L zz new",
