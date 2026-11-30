@@ -209,13 +209,13 @@ In the plan's order: table → carried-over fixes only where needed → R5 → p
 
 | PR | What | Max review |
 |---|---|---|
-| S1-R1 | Inside the sandbox, the **go** rules stop showing a card (`force-kill`; `delete-outside` where no writable root holds home). The **router** rules except `apple-events` and `shortcuts` go straight to the leave-sandbox card instead of a card that runs inside and fails. Lands together with run 766's note (what the sandbox refused, and what to do next), not before it. B4 is specified here as a rule about the leave-sandbox click. | yes |
+| S1-R1 | Inside the sandbox, the **go** rules stop showing a card (`force-kill`; `delete-outside` where no writable root holds home). The **router** rules except `apple-events` and `shortcuts` go straight to the leave-sandbox card instead of a card that runs inside and fails. Lands together with run 766's note (what the sandbox refused, and what to do next), not before it. **The effect-line item** lands before S1-R1 or with it: the leave-sandbox card states what the command does in Arslan's own words (plan `:419`). Today that card leads with the model's why, and a router raises it without one. B4 is specified here as a rule about the leave-sandbox click. | yes |
 | S1-R2 | The kernel holds every home-level name `protected-write` guards (`TP:185`–`TP:192`, `TP:1665`–`TP:1671`) where a writable root holds home, so `protected-write` and the home case of `unreadable` can go inside. It doesn't change `delete-outside`: ordinary home files stay writable where home is the work folder (`CG:262`), a delete inside the sandbox is permanent (`server/services/delete_to_trash.py:8`), Full access has no fallback (`PM:701`), and U2 keeps it asking. crontab stays with `login-items` (`K3:62`). | yes (kernel) |
 | S1-R3 | `unreadable` stops showing a card inside, in every case after S1-R2, and stops asking under Full access (property 3). It changes nothing else: **unread commands inside keep running offline** (`CG:298`, `CG:715`), "Ask every step" still asks, and the stored-outside-grant exception (`CG:302`) stays until S1-R6. | yes |
 | S1-R4 | Deleting the reader code that only served the every-spelling promise. Basis of review: **a deletion, with the bypass corpus as proof** that only the expected verdicts change, not a review of a new reader. See below. | yes, each |
 | S1-R5 | `jxa`'s refusal becomes an error hint. The forbid list is otherwise the courtesy list in §1, unchanged. Small; may fold into S1-R1. | yes |
 | S1-R6 | The stored outside grant and the `unsandboxed:*` conversation grant go or narrow (property 2). Design first: the plan leaves it open (`:411`, `:418`). Until then go rules keep asking outside. | yes |
-| S1-R7 | `SECURITY.md` and the release notes: Full access stated as trusting the model, U1's gap stated, and the runner promise restated. Same release (plan `:420`). | yes |
+| S1-R7 | `SECURITY.md` and the release notes: Full access stated as trusting the model, U1's gap stated with its three holes, and the runner promise restated. In plain words: **under Full access, an unread write stops counting as a run-later hit.** That is a way for something to persist, and the user should see it. Same release (plan `:420`). | yes |
 
 **S1-R4's size.**
 - TP, SG and ST are 4,412 lines together (2,498 + 958 + 956). Were all of it to go, that would be about 5.5 PRs at 800 lines.
@@ -223,13 +223,23 @@ In the plan's order: table → carried-over fixes only where needed → R5 → p
   - the 7 send rules and the courtesy list read through the rule tables and their command positions (`TP:77`–`TP:352`), the word rules and their option tables (`TP:473`–`TP:1100`), and ST's detection forms;
   - `outside-reach` (`TP:1276`–`TP:1320`) and the run-later direct forms (`TP:1650`–`TP:2214`) read through SG;
   - S1-R3 keeps SG's "not understood" refusals as the offline trigger.
+  - **So do the hidden-code patterns** (`TP:321`–`TP:349`, `TP:1147`–`TP:1172`). On main, `python -c`, `node -e`, a download piped into a shell, `eval` and a script run from a file all read as unreadable, so they run offline (the cloud audit's round 2). Deleting the patterns would put every inline script online with no card. That is the whole class of scripts, not U1's one option on one program.
 - What can go is the chase:
   - the option-command table and its reader (`TP:1175`–`TP:1236`, whose own comment says to delete it);
   - the launcher-argument reading (`TP:362`–`TP:398` and `TP:413`–`TP:415`; `_forms` itself, `TP:401`–`TP:416`, stays);
-  - the hidden-code patterns (`TP:321`–`TP:349`, `TP:1147`–`TP:1172`), **only on the user's explicit call before S1-R4**: deleting them narrows S1-R3's offline trigger (a download piped into a shell, an inline script that reaches out);
   - the router rules' word branches, once they only route;
   - and whatever of SG's wrapper and launcher reading only those use.
 - **Estimate: 1–2 PRs.** The first starts with that inventory, line by line.
+
+**Lane order, if the Hands lane is tight.**
+- The user-visible part is S1-R1, with run 766's note and the effect-line card. That ships first.
+- S1-R7 describes only what has shipped in the same release, so `SECURITY.md` is never ahead of the code.
+- These can follow in a later version, each with its own `SECURITY.md` line in the release it ships in:
+  - S1-R2: stricter only; until then `protected-write` keeps asking.
+  - S1-R4: a deletion; until then the reader is unchanged and U1's gap is as it is today.
+  - S1-R5: an error hint.
+  - S1-R6: a design first; until then the stored grants and their `SECURITY.md` text stand.
+- S1-R3 follows S1-R2 for the home case. Its Full access part can ship on its own only together with S1-R7's wording of it.
 
 **Total:**
 - 6–8 PRs: S1-R1 to S1-R7, with S1-R4 as one or two, and S1-R5 possibly folded into S1-R1. Every one gets a max review.
@@ -258,7 +268,7 @@ Not blocking this table; kept here so they aren't lost.
 4. **S1-R4:**
    - Only `TP:362`–`TP:398` and `TP:413`–`TP:415` are the launcher chase.
    - `_forms` (`TP:401`–`TP:416`) stays.
-   - Deleting the hidden-code patterns needs the user's explicit call first (see S1-R4's size).
+   - The hidden-code patterns stay as the offline trigger. The option table and the launcher-argument reading go as written.
 5. **The count** is 6–8 PRs.
 6. **Allowed folders:** an allowed folder can't be or hold home (`CS:494`–`CS:501`). When S4b is wired, revisit `delete-outside` in any allowed folder.
 7. **U1's gap exists today** for readable spellings (`SECURITY.md:82`). S1-R4 widens it.
