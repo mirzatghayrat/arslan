@@ -21,6 +21,7 @@ from server.orchestrator.turn_state import (  # noqa: F401
 from server.orchestrator.untrusted import GUARD_NOTE, wrap_external
 from server.registry import tool_defs
 from server.registry.executors import EXECUTORS, resolve_executor
+from server.services import card_purpose
 from server.services.llm_factory import build_adapter
 
 logger = logging.getLogger(__name__)
@@ -497,7 +498,7 @@ async def _admit(tool_key, args, assistant_content, budget, turn: ToolTurn) -> d
                                    mcp_fail_counts=mcp_fail_counts)
     from server.services import desktop_status
     emit({"type": "tool_call", "tool": tool_key,
-          "args_summary": json.dumps(args, ensure_ascii=False)[:200],
+          "args_summary": card_purpose.args_summary(args),
           # The one short thing that names the step (a host, a file, a command): a job's
           # "now doing" line and the phone's step titles. Never framed to a window.
           "target": desktop_status.step_target(tool_key, args)})

@@ -730,16 +730,88 @@ def _shown_purpose(purpose: dict) -> dict:
 
 
 _WORD = re.compile(r"\S+")
+_SCHEME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-")
+_AUTHORITY_END = re.compile(r"[/?#]")
+#: What stands for a cut that took words of prose with it (one that took only a userinfo leaves nothing, as `shown`).
+HIDDEN = "…"
+
+
+def _next_scheme(text: str, lo: int) -> tuple[int, int] | None:
+    """The next `scheme://` at or after `lo`: (where its scheme starts, where its authority starts), or None. Found by
+    its `://` and read back over the scheme's characters, never below `lo`, so the whole pass stays linear (a regex
+    search for a scheme is quadratic on a long run of letters). A scheme starts with a letter."""
+    while (colon := text.find("://", lo)) >= 0:
+        start = colon
+        while start > lo and text[start - 1] in _SCHEME_CHARS:
+            start -= 1
+        while start < colon and not text[start].isalpha():
+            start += 1
+        if start < colon:
+            return start, colon + 3
+        lo = colon + 3
+    return None
+
+
+def _authority_off(text: str) -> str:
+    """v0.1.66 (#1041's verdict on #1012): a `scheme://` url's userinfo in prose, wherever white space splits it, with
+    no host grammar deciding where a url ends.
+
+    - The authority runs from the `://` to the next `/`, `?` or `#`, or to the next url's scheme, or to the end of the
+      text, white space included, since prose can split a userinfo (`https://user pass@host`).
+    - With an `@` in it, everything up to its last `@` comes off: as `shown` does when that part is one word, as
+      `HIDDEN` when it held white space. The cost is over-hiding: after a url with no path, prose up to a later `@`
+      (an ssh login, an e-mail address) goes too, never the other way round.
+    - With no `@`, its first word is hidden when a letter follows its first `:` (`user:pass` can't be a host and a
+      port). Not covered: a numeric password with no `@` after it.
+
+    The command itself is never changed here (the Mac card shows it whole)."""
+    out, pos = [], 0
+    while (found := _next_scheme(text, pos)) is not None:
+        start = found[1]
+        end_at = _AUTHORITY_END.search(text, start)
+        end = end_at.start() if end_at is not None else len(text)
+        after = _next_scheme(text, start)
+        if after is not None and after[0] < end:
+            end = after[0]
+        at = text.rfind("@", start, end)
+        out.append(text[pos:start])
+        if at >= 0:
+            out.append(HIDDEN if any(ch.isspace() for ch in text[start:at]) else "")
+            pos = at + 1
+            continue
+        first = re.match(r"\S*", text[start:end]).group()
+        colon = first.find(":")
+        if colon >= 0 and any(ch.isalpha() for ch in first[colon + 1:]):
+            out.append(HIDDEN)
+            pos = start + len(first)
+        else:
+            pos = start
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def shown_words(text: str) -> str:
     """HR-3 review round 1: `shown` for a text a card shows as it is given (Arslan's reason for a step, the label of the
-    machine a command runs on), word by word: in such a text a url ends at white space, which a url can't hold, so its
-    userinfo never runs on to an `@` in a word after it (the ssh login, `user@host`, a machine's label ends with, or an
-    e-mail address), which `shown` on the whole text would take, and the words before it. White space as it is.
+    machine a command runs on). v0.1.66: first `_authority_off`, which takes a url's userinfo off even where white space
+    splits it, then each word through `shown`. White space as it is.
     Not covered: a credential that isn't a `scheme://` url's userinfo (a token as a word of its own, a password in a
-    url's query), nor a userinfo with white space in it (no url has one)."""
-    return _WORD.sub(lambda word: shown(word.group()), text)
+    url's query), nor a userinfo holding an unencoded `/`, `?` or `#` (the authority ends there)."""
+    return _WORD.sub(lambda word: shown(word.group()), _authority_off(text))
+
+
+def args_summary(args, limit: int = 200) -> str:
+    """The `tool_call` event's `args_summary`: the call's arguments as JSON, cut to `limit`. It reaches the phone as a
+    progress line, the Mac's replay and the run log. v0.1.66 (#1012's follow-up): every text value passes `shown_words`
+    first, so a url's userinfo in a reason or a command never goes out. Keys and the JSON's shape are unchanged."""
+    def clean(value):
+        if isinstance(value, str):
+            return shown_words(value)
+        if isinstance(value, dict):
+            return {key: clean(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [clean(item) for item in value]
+        return value
+    return json.dumps(clean(args), ensure_ascii=False)[:limit]
 
 
 def shown_name(text, limit: int) -> str:

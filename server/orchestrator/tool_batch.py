@@ -25,7 +25,7 @@ from server.orchestrator.tool_loop import (  # tool_loop imports this module whe
     _tool_params, _tool_turn, _web_read_feedback)
 from server.orchestrator.turn_state import StepMode, StepReply, TurnRequest, TurnState
 from server.orchestrator.turn_stream import _progress_updates, _shown
-from server.services import steering
+from server.services import card_purpose, steering
 
 # K9b: a call of the batch not started when the user sent a message (it is read right after these results).
 SKIPPED_FOR_MESSAGE = ("Not run: the user sent a message while you were working. It comes right after these "
@@ -268,7 +268,7 @@ async def _find_tools(request: TurnRequest, state: TurnState, call: Call) -> Cal
         request.emit, state.tool_trace, state.convo, state.policy, state.resolve_callable)
     name, args = call.name, call.args
     if name == "find_tools" and "find_tools" in state.wired_keys:
-        emit({"type": "tool_call", "tool": name, "args_summary": json.dumps(args, ensure_ascii=False)[:200]})
+        emit({"type": "tool_call", "tool": name, "args_summary": card_purpose.args_summary(args)})
         unseen = [t for t in await resolve_callable() if t["key"] not in state.wired_keys]
         result = _record_tool_result(name, args, on_demand.find(str(args.get("query") or ""), unseen, _tool_params),
                                      emit, tool_trace, json.dumps({"tool": name, "args": args}, ensure_ascii=False),
@@ -320,7 +320,7 @@ async def _plan_change(request: TurnRequest, state: TurnState, call: Call, assis
         # 0.1.56 §7: bookkeeping like update_plan — the proposal waits for the
         # user on a card; nothing in the plan changes here.
         emit({"type": "tool_call", "tool": name,
-              "args_summary": json.dumps(args, ensure_ascii=False)[:200]})
+              "args_summary": card_purpose.args_summary(args)})
         outcome = await _propose_plan_change(args, emit)
         _record_tool_result(name, args, outcome, emit, tool_trace, assistant_content, convo)
         return HANDLED
@@ -342,7 +342,7 @@ async def _capability_card(request: TurnRequest, state: TurnState, call: Call,
         # turn nobody watches adds nothing. On success the tools are read again, so the new
         # capability (or read_skill's list) is there for the rest of this turn.
         emit({"type": "tool_call", "tool": name,
-              "args_summary": json.dumps(args, ensure_ascii=False)[:200]})
+              "args_summary": card_purpose.args_summary(args)})
         from server.services import background_jobs, capability_flow, memory_import, skill_forge
         ask = None if background_jobs.inside_job() else getattr(confirm_command, "ask_capability", None)
         if name == "create_skill":
@@ -369,7 +369,7 @@ async def _update_plan(request: TurnRequest, state: TurnState, call: Call, assis
     name, args = call.name, call.args
     if name == "update_plan" and "update_plan" in state.wired_keys:
         emit({"type": "tool_call", "tool": name,
-              "args_summary": json.dumps(args, ensure_ascii=False)[:200]})
+              "args_summary": card_purpose.args_summary(args)})
         outcome = plan.update(args)
         _record_tool_result(name, args, outcome, emit, tool_trace, assistant_content, convo)
         if outcome.get("ok"):

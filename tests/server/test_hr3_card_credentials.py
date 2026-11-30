@@ -150,11 +150,15 @@ def test_the_reason_loses_a_urls_userinfo_before_any_cut():
                 assert _no_userinfo(title), (n, lang, where, title)
     assert protocol.propose_run_command("c", "git", ["push"], why=f"push to {U}/zz.git, then {T}/zz")["why"] == (
         f"push to {PLAIN}/zz.git, then {PLAIN}/zz")
-    # Word by word: a url with no path keeps the words after it, up to an `@` there (an ssh login, an e-mail address).
+    # v0.1.66 (#1041's verdict on #1012): a url with no path runs on to the next `/`, `?` or `#`, white space included,
+    # so prose up to a later `@` (an ssh login, an e-mail address) goes with its userinfo: over-hidden, never leaked.
     plain = f"push to {PLAIN} for {LOGIN}, then zz-ops@example.invalid"
-    assert protocol.propose_run_command("c", "git", ["push"], why=plain)["why"] == plain
+    assert protocol.propose_run_command("c", "git", ["push"], why=plain)["why"] == "push to https://…example.invalid"
     assert protocol.propose_run_command("c", "git", ["push"], why=f"push to {T} for {LOGIN}")["why"] == (
-        f"push to {PLAIN} for {LOGIN}")
+        "push to https://…192.0.2.1")
+    # With a path after the url, nothing after it is touched.
+    assert protocol.propose_run_command("c", "git", ["push"], why=f"push to {T}/zz for {LOGIN}")["why"] == (
+        f"push to {PLAIN}/zz for {LOGIN}")
     hidden = f"push to https:/{chr(0x200B)}/zz-user:FAKE@example.invalid/zz"
     assert protocol.propose_run_command("c", "git", ["push"], why=hidden)["why"] == f"push to {PLAIN}/zz"
     assert all(_no_userinfo(card_purpose.phrase(LINE, hidden, lang=lang)) for lang in LANGS)
@@ -163,11 +167,12 @@ def test_the_reason_loses_a_urls_userinfo_before_any_cut():
 @pytest.mark.parametrize("label, plain", [
     (U, PLAIN),
     (f"zz-node {U}/zz ({LOGIN})", f"zz-node {PLAIN}/zz ({LOGIN})"),
-    (f"{T} ({LOGIN})", f"{PLAIN} ({LOGIN})"),
+    (f"{T} ({LOGIN})", "https://…192.0.2.1)"),          # v0.1.66: no path, so over-hidden up to the login's `@`
+    (f"{T}/zz ({LOGIN})", f"{PLAIN}/zz ({LOGIN})"),
     (LOGIN, LOGIN),
     (f"zz-node ({LOGIN})", f"zz-node ({LOGIN})"),
     ("zz-user@example.invalid:zz.git", "zz-user@example.invalid:zz.git"),
-], ids=["url", "named-url", "named-token", "login", "named-login", "scp-like"])
+], ids=["url", "named-url", "named-token", "named-token-path", "login", "named-login", "scp-like"])
 def test_the_machines_label_loses_a_urls_userinfo_and_nothing_else(label, plain):
     """The label of the machine a command runs on (an enrolled machine's free-form name, then its ssh login): the frame's
     `remote_host`, which the Mac card puts first on its touches row, is the label without a url's userinfo and as given
