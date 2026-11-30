@@ -16,7 +16,8 @@ Every citation is `FILE:LINE` on main at `97620951d` (#1040's merge), plan citat
   - S1-R7 carries this wording, holes included, into `SECURITY.md`.
   - Holding sends at the proxy by destination is a later design item, not a v0.1.66 build.
     - For that design (the cloud audit): a local VPN or proxy client on loopback is reachable from the sandbox (`PX:28`). Such clients are common, so a destination rule at Arslan's proxy doesn't cover traffic that goes around it.
-  - *Re-confirmed 2026-12-01 with the scope above, on one condition: S1-R4 doesn't delete the option-command table or the launcher-argument reading (v0.1.65's #1027 fixes) until the proxy-by-destination design exists. With that condition, S1 doesn't widen the gap: it stays as it is today (note 7).*
+  - **Re-confirmed (2026-12-01), with the scope above:** "Still accept, on one condition: S1-R4 does not delete the option-command table or the launcher-argument reading until the proxy-by-destination design exists. Those are the two fixes v0.1.65 just shipped. With them kept, the gap stays as it is today instead of growing."
+    - The two fixes are #1027's; see S1-R4's size and note 7.
 - **U2, the nine rows the first draft left open:** "The nine open rows all keep asking under Full access in v0.1.66; revisit them with the card recount."
   - They are `apple-events`, `shortcuts`, `force-kill`, `keychain-write`, `system-settings`, `open-app`, `screen-clipboard`, `delete-outside` and `outside-reach`.
   - "Open" was a reading of property 3: its parenthesis (sending, publishing, pushing; money, writes that run later) gives examples, not a boundary (plan `:412`).
