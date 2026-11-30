@@ -33,6 +33,7 @@
 <li><strong>回答随书写显示（0.1.63）。</strong>对要求了它的手机，回复以 <code>partial</code> 事件到达，每个事件带着到目前为止的整条回复，最多每秒一次，且不超过 100 KB；最终消息会取代它们。在 Mac 上输入的文字会显示在手机上，并标明来自 Mac，且绝不会让手机响铃。</li>
 <li><strong>改变方向（0.1.63）。</strong>回复运行期间发出的消息，会在那条回复的下一步就到达它，而不必等待；iPhone、Mac 窗口和按住说话都是如此。回复正在写最终答案时已经没有下一步，所以这条消息在它之后立即运行。0.1.63 中已知的限制：在回复期间于 Mac 窗口中追加的消息，只会从下一条回复起显示在 iPhone 上；iPhone 自己的消息被追加之后，它仍然显示“排在当前回合之后”。</li>
 <li><strong>发到手机的文件（0.1.63）。</strong>当你要一个文件（截图、图表、导出文件、文档）时，Arslan 会把它附在回答上：Mac 窗口里是一张文件卡片，iPhone 上是文件本身，不超过 20 MiB 的限制。</li>
+<li><strong>快速提问（0.1.64、0.1.65）。</strong>从 iPhone 发来的快速提问只能调用固定清单里的只读工具：网页搜索、读取网页、<code>recall</code>、搜索以前的对话，自 0.1.65 起还有 <code>my_status</code>，所以它能查看 Arslan 自己的状态。它不能在 Mac 上动手，回复里会说明这一点；自 0.1.65 起，只有回复是中文时，这条回复才用中文标签称呼 iPhone 上的按钮，其他情况下称它为“New conversation”；此前，英文回复里也带着中文标签。这份清单读自对话已保存的类别，绝不读自帧。</li>
 </ul>
 <p class="evidence">{{source:desktop/bridge/Sources/BridgeCore/FrameMapper.swift|批准标记与原有动作的映射}}；{{source:desktop/bridge/Sources/BridgeCore/Mailbox.swift|移除或重新配对手机时的清理}}；{{source:server/api/phone.py|状态、功能字段、手机文件和实时对话的收件箱}}；{{source:desktop/bridge/Sources/BridgeCore/ConversationLinks.swift|实时关联、来自手机的文件和部分回复}}；{{source:spec/mobile-bridge/reference.py|独立协议参考实现}}；<a href="https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.54">0.1.54 公开交付状态</a>。</p>
 </section>
