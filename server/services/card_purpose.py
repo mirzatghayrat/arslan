@@ -821,16 +821,19 @@ def shown_words(text: str) -> str:
     return shown_label(_authority_off(shown_label(text)))
 
 
-#: Argument keys whose value is a command or its words: passed through as given (#1042's narrowing). A record of a
-#: command reads as on main; scrubbing it by a url heuristic let the command's writer pick the host it showed.
-COMMAND_KEYS = frozenset({"command", "argv"})
+#: Argument keys whose value is run: passed through as given (#1042's narrowing), so a record of what runs reads as on
+#: main; scrubbing it by a url heuristic let its writer pick the host it showed. From the tool schemas
+#: (server/registry/tool_defs): `command` and `argv` (run_command, terminal.py; ssh_run, network.py), `code`
+#: (run_python, __init__.py; executors.RunPython), `script` (mac_applescript, mac.py). Not covered: an MCP tool's own
+#: keys, which no schema here names.
+COMMAND_KEYS = frozenset({"command", "argv", "code", "script"})
 
 
 def args_summary(args, limit: int = 200) -> str:
     """The `tool_call` event's `args_summary`: the call's arguments as JSON, cut to `limit`. It reaches the phone as a
     progress line, the Mac's replay and the run log. v0.1.66 (#1012's follow-up): every text value outside a command
     (a reason, a query, a name) passes `shown_words` before the cut, so a url's userinfo there comes off as far as
-    `shown_words` reaches. A `command` or `argv` value passes as given, as on main: credentials in a command's record
+    `shown_words` reaches. A value under `COMMAND_KEYS` (a command, its argv, code, a script) passes as given, as on main: credentials in a command's record
     are a follow-up of their own. Keys aren't scrubbed. The JSON's shape is unchanged."""
     def clean(value, raw=False):
         if raw:
