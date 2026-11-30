@@ -90,7 +90,7 @@ def capture(tool: str, args: dict, result: dict) -> dict | None:
         exit_code = result.get("exit_code")
         from server.services import card_purpose      # v0.1.66: a url's userinfo off before the cut (#1042 review)
         return {"kind": "command",
-                "command": card_purpose.shown_command(terminal_policy.as_shell(args.get("command"), args.get("argv")))[:1000],
+                "command": card_purpose.shown_words(terminal_policy.as_shell(args.get("command"), args.get("argv")))[:1000],
                 "exit": exit_code if isinstance(exit_code, int) else None, "lines": _tail(output)}
     if tool in ("web_extract", "browser_open"):
         return {"kind": "web", "url": str(args.get("url") or "")[:500]}

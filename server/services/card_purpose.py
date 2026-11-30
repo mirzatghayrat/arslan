@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 from pathlib import Path
 
 from server.orchestrator import untrusted
@@ -822,37 +821,20 @@ def shown_words(text: str) -> str:
     return shown_label(_authority_off(shown_label(text)))
 
 
-#: One shell word: plain characters, a backslash escape, or a quoted part (white space ends a word only outside quotes).
-_SHELL_WORD = re.compile(r"""(?:\\.|[^\s'"\\]+|'[^']*'|"(?:\\.|[^"\\])*")+""")
-
-
-def shown_command(text: str) -> str:
-    """`shown` for a command's record (the `command` of a step's arguments, its `target`, its terminal review): each
-    shell word through `shown`, so a url's userinfo comes off and its host stays, since a record must still name the
-    host the command ran against (the cloud audit on #1042: `curl https://api.example -d @body.json` keeps
-    `api.example`). White space ends a url here unless it is inside quotes, so a quoted userinfo with white space in it
-    comes off whole. A text whose quotes don't close is read as free text (`shown_words`), which over-hides."""
-    try:
-        shlex.split(text)
-    except ValueError:
-        return shown_words(text)
-    return _SHELL_WORD.sub(lambda word: shown(word.group()), text)
-
-
 def args_summary(args, limit: int = 200) -> str:
     """The `tool_call` event's `args_summary`: the call's arguments as JSON, cut to `limit`. It reaches the phone as a
     progress line, the Mac's replay and the run log, and once `run_redact` sweeps `args_full`, the replay's record of
-    the call (`run_process`). v0.1.66 (#1012's follow-up): a `command` value passes `shown_command` and each `argv`
-    word `shown`, so the host it ran against stays; every other text value passes `shown_words`. Either takes a url's
-    userinfo off as far as it reaches (their docstrings say what they don't). Keys aren't scrubbed. The JSON's shape is
+    the call (`run_process`). v0.1.66 (#1012's follow-up): every text value, a command's and argv's included, passes
+    `shown_words` first. That is fail-safe: a record may lose a host behind `…`, but it never names a wrong one. A
+    reader that keeps a command's real host is a follow-up of its own (#1042). Keys aren't scrubbed. The JSON's shape is
     unchanged."""
-    def clean(value, key=None):
+    def clean(value):
         if isinstance(value, str):
-            return shown_command(value) if key == "command" else shown(value) if key == "argv" else shown_words(value)
+            return shown_words(value)
         if isinstance(value, dict):
-            return {name: clean(item, name) for name, item in value.items()}
+            return {key: clean(item) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
-            return [clean(item, key if key == "argv" else None) for item in value]
+            return [clean(item) for item in value]
         return value
     return json.dumps(clean(args), ensure_ascii=False)[:limit]
 

