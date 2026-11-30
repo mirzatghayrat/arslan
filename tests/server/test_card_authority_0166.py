@@ -22,17 +22,17 @@ ROOT = Path(__file__).resolve().parents[2]
 
 #: (a url as prose may write it, the reason "push to <url> now" as the frame shows it). #1012's cases first.
 SPLIT = [
-    ("https://zz-user:FAKE part@example.invalid/zz", "push to https://…example.invalid/zz now"),
-    ("https://FAKE_tok en@example.invalid", "push to https://…example.invalid now"),
+    ("https://zz-user:FAKE part@example.invalid/zz", "push to https://…/zz now"),
+    ("https://FAKE_tok en@example.invalid", "push to https://… now"),
     ("https://zz-user:FAKE", "push to https://… now"),
-    ("https://zz-user:FA—KE more@example.invalid/zz", "push to https://…example.invalid/zz now"),
-    ("https://zz-user:FA、KE more@example.invalid", "push to https://…example.invalid now"),
-    ("https://—zz-user:FAKE more@example.invalid", "push to https://…example.invalid now"),
+    ("https://zz-user:FA—KE more@example.invalid/zz", "push to https://…/zz now"),
+    ("https://zz-user:FA、KE more@example.invalid", "push to https://… now"),
+    ("https://—zz-user:FAKE more@example.invalid", "push to https://… now"),
     ("https://zz-user:FA—KE", "push to https://… now"),
     # New here: a colon and white space, a line break, a tab, and a password with an `@` of its own.
-    ("https://zz-user: FAKE@example.invalid/zz", "push to https://…example.invalid/zz now"),
-    ("https://zz-user\nFAKE@example.invalid", "push to https://…example.invalid now"),
-    ("https://zz-user\tFAKE@example.invalid/zz", "push to https://…example.invalid/zz now"),
+    ("https://zz-user: FAKE@example.invalid/zz", "push to https://…/zz now"),
+    ("https://zz-user\nFAKE@example.invalid", "push to https://… now"),
+    ("https://zz-user\tFAKE@example.invalid/zz", "push to https://…/zz now"),
     ("https://zz-user:FA@KE@example.invalid/zz", "push to https://example.invalid/zz now"),
 ]
 
@@ -43,13 +43,14 @@ SPLIT = [
 def test_a_userinfo_split_by_white_space_comes_off(url, plain):
     """In the frame's `why` and `remote_host`, and in every title, in every language and form."""
     why = f"push to {url} now"
-    frame = protocol.propose_run_command("c", "git", ["push"], why=why, remote_host=why, fingerprints=["SHA256:zz"])
+    label = card_purpose.machine_label(why, "zz-user", "192.0.2.1")      # a machine named so, as tool_gates builds it
+    frame = protocol.propose_run_command("c", "git", ["push"], why=why, remote_host=label, fingerprints=["SHA256:zz"])
     assert _no_userinfo(frame["why"]) and _no_userinfo(frame["remote_host"]), frame
-    assert frame["why"] == frame["remote_host"] == plain
+    assert frame["why"] == plain and frame["remote_host"] == f"{plain} (zz-user@192.0.2.1)"
     for lang in LANGS:
         for where in FORMS:
             assert _no_userinfo(card_purpose.phrase(LINE, why, lang=lang, **where)), (lang, where)
-        assert _no_userinfo(card_purpose.phrase("uptime", lang=lang, host=why)), lang
+        assert _no_userinfo(card_purpose.phrase("uptime", lang=lang, host=label)), lang
 
 
 @pytest.mark.parametrize("why", [
@@ -60,7 +61,8 @@ def test_a_userinfo_split_by_white_space_comes_off(url, plain):
 ])
 def test_a_url_glued_after_another_still_loses_its_userinfo(why):
     """#1012 review round 4's cases: an authority ends where the next url's scheme starts, so that url is read too."""
-    frame = protocol.propose_run_command("c", "git", ["push"], why=why, remote_host=why, fingerprints=["SHA256:zz"])
+    label = card_purpose.machine_label(why, "zz-user", "192.0.2.1")
+    frame = protocol.propose_run_command("c", "git", ["push"], why=why, remote_host=label, fingerprints=["SHA256:zz"])
     assert _no_userinfo(frame["why"]) and _no_userinfo(frame["remote_host"]), frame
     for lang in LANGS:
         assert _no_userinfo(card_purpose.phrase(LINE, why, lang=lang)), lang
@@ -82,15 +84,18 @@ def test_with_no_userinfo_to_take_the_text_is_as_given(text):
 
 
 @pytest.mark.parametrize("text, shown", [
-    ("push to https://example.invalid for zz-user@192.0.2.1", "push to https://…192.0.2.1"),
-    ("Start the dev server on http://localhost:3000. Then mail zz-ops@example.invalid",
-     "Start the dev server on http://…example.invalid"),
+    ("push to https://example.invalid for zz-user@192.0.2.1", "push to https://…"),
+    ("Start the dev server on http://localhost:3000. Then mail zz-ops@example.invalid", "Start the dev server on http://…"),
+    # #1042 review: the word after the `@` is a later word's host, not the url's, so it goes too.
+    ("Deploy to https://staging.example.invalid, then ssh deploy@10.0.0.5 to restart", "Deploy to https://… to restart"),
+    ("clone https://zz-user FAKE@github.example/org/repo.git", "clone https://…/org/repo.git"),
     # No `@`, but a letter after the first `:` of the first word: it may be `user:pass`, so the word goes.
     ("check http://web_app:8000—then the logs", "check http://… the logs"),
 ])
 def test_over_hiding_is_the_cost_and_is_pinned(text, shown):
-    """A url with no path runs on to a later `@`: the words between go (marked `…`), the host after the `@` stays. And a
-    first word that may be `user:pass` goes whole."""
+    """A url with no path runs on to a later `@`: the words between go (marked `…`), and so does the word after that
+    `@`, which may be a later word's host and would read as the url's. A first word that may be `user:pass` goes
+    whole."""
     assert card_purpose.shown_words(text) == shown
 
 
@@ -118,10 +123,14 @@ def test_args_summary_names_no_userinfo_and_keeps_its_json():
     summary = card_purpose.args_summary(args)
     assert "fake" not in summary.lower()
     assert json.loads(summary) == {"command": "git push https://example.invalid/zz.git main",
-                                   "why": "push to https://…example.invalid now",
+                                   "why": "push to https://… now",
                                    "nested": [{"url": "https://x.invalid"}], "count": 3, "flag": True}
     long = card_purpose.args_summary({"why": "w" * 190 + " https://zz-user:FAKE@example.invalid"})
     assert len(long) == 200 and "fake" not in long.lower() and "zz-user" not in long
+    # #1042 review: the scrub comes before the cut. Cut first, this one would end inside the token (no `@` left).
+    cut = card_purpose.args_summary({"why": "w" * 172 + " https://FAKE-token@example.invalid/zz"})
+    assert "fake" not in cut.lower(), cut
+    assert "fake" in json.dumps({"why": "w" * 172 + " https://FAKE-token@example.invalid/zz"})[:200].lower()
 
 
 def test_every_tool_call_event_builds_args_summary_this_way():
@@ -130,3 +139,40 @@ def test_every_tool_call_event_builds_args_summary_this_way():
         source = (ROOT / name).read_text(encoding="utf-8")
         assert '"args_summary": json.dumps' not in source, name
         assert "card_purpose.args_summary(args)" in source, name
+
+
+@pytest.mark.parametrize("text", [
+    "check http://web_app:8000—\u0444\u0442\u043f://zz-user:FAKE@example.invalid",
+    "see https\u200b://zz-user:FAKE@example.invalid",
+])
+def test_whatever_main_took_off_is_taken_off_here_too(text):
+    """#1042 review: each word through `shown` first, so a scheme `_authority_off` doesn't read (a non-ASCII one, a
+    zero-width character before `://`) still loses its userinfo, as on main."""
+    assert "fake" not in card_purpose.shown_words(text).lower()
+    assert "fake" not in card_purpose.args_summary({"why": text}).lower()
+
+
+def test_the_machines_label_keeps_its_login_and_address():
+    """#1042 review: the label's last `@` is always the ssh login's, and the address is the one the user approves, so
+    the label is read word by word (`shown_label`), never through `_authority_off`; its free-form name is scrubbed
+    where the label is built (tool_gates)."""
+    label = "zz-node https://FAKE-token@example.invalid (zz-user@192.0.2.1)"
+    frame = protocol.propose_run_command("c", "uptime", [], remote_host=label, fingerprints=["SHA256:zz"])
+    assert frame["remote_host"] == "zz-node https://example.invalid (zz-user@192.0.2.1)"
+    assert all("192.0.2.1" in card_purpose.phrase("uptime", lang=lang, host=label) for lang in LANGS)
+    assert card_purpose.machine_label("zz-node https://zz-user FAKE@example.invalid", "zz-user", "192.0.2.1") == (
+        "zz-node https://… (zz-user@192.0.2.1)")
+    assert card_purpose.machine_label(None, "zz-user", "192.0.2.1") == "zz-user@192.0.2.1"
+    source = (ROOT / "server/orchestrator/tool_gates.py").read_text(encoding="utf-8")
+    assert 'card_purpose.machine_label(prep.get("node_name"), prep["user"], prep["host"])' in source
+
+
+def test_the_steps_target_and_its_terminal_review_name_no_userinfo():
+    """#1042 review: the same event's `target` (the phone's job line, the island, run detail) and the result's
+    `review.command` (the phone's terminal view) are scrubbed too, before their cuts."""
+    from server.services import desktop_status, tool_review
+    command = "git push https://zz-user FAKE@example.invalid/zz main"
+    target = desktop_status.step_target("run_command", {"command": command})
+    review = tool_review.capture("run_command", {"command": command}, {"stdout": "", "exit_code": 0})
+    assert "fake" not in target.lower() and "fake" not in review["command"].lower(), (target, review)
+    assert review["command"] == "git push https://…/zz main"

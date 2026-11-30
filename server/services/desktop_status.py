@@ -180,8 +180,10 @@ def step_target(tool: str, args: dict) -> str | None:
         return PurePosixPath(str(args.get("path") or "")).name or None
     if tool == "web_search":
         return _clip(args.get("query") or args.get("q"), TARGET_CHARS)
-    if tool == "run_command":
-        return _clip(args.get("command"), TARGET_CHARS)
+    if tool == "run_command":                # v0.1.66: a url's userinfo off before the cut (#1042 review)
+        from server.services import card_purpose
+        command = args.get("command")
+        return _clip(card_purpose.shown_words(command) if isinstance(command, str) else command, TARGET_CHARS)
     if tool == "desktop_access":             # Hands v2 P2-4: the apps asked for in one card
         apps = args.get("apps") if isinstance(args.get("apps"), list) else []
         return _clip(" · ".join(str(x) for x in apps if x), TARGET_CHARS) or None

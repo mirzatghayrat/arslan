@@ -151,11 +151,12 @@ def test_the_reason_loses_a_urls_userinfo_before_any_cut():
     assert protocol.propose_run_command("c", "git", ["push"], why=f"push to {U}/zz.git, then {T}/zz")["why"] == (
         f"push to {PLAIN}/zz.git, then {PLAIN}/zz")
     # v0.1.66 (#1041's verdict on #1012): a url with no path runs on to the next `/`, `?` or `#`, white space included,
-    # so prose up to a later `@` (an ssh login, an e-mail address) goes with its userinfo: over-hidden, never leaked.
+    # so prose up to a later `@` (an ssh login, an e-mail address) and the word after it go with its userinfo:
+    # over-hidden, never leaked.
     plain = f"push to {PLAIN} for {LOGIN}, then zz-ops@example.invalid"
-    assert protocol.propose_run_command("c", "git", ["push"], why=plain)["why"] == "push to https://…example.invalid"
+    assert protocol.propose_run_command("c", "git", ["push"], why=plain)["why"] == "push to https://…"
     assert protocol.propose_run_command("c", "git", ["push"], why=f"push to {T} for {LOGIN}")["why"] == (
-        "push to https://…192.0.2.1")
+        "push to https://…")
     # With a path after the url, nothing after it is touched.
     assert protocol.propose_run_command("c", "git", ["push"], why=f"push to {T}/zz for {LOGIN}")["why"] == (
         f"push to {PLAIN}/zz for {LOGIN}")
@@ -167,7 +168,7 @@ def test_the_reason_loses_a_urls_userinfo_before_any_cut():
 @pytest.mark.parametrize("label, plain", [
     (U, PLAIN),
     (f"zz-node {U}/zz ({LOGIN})", f"zz-node {PLAIN}/zz ({LOGIN})"),
-    (f"{T} ({LOGIN})", "https://…192.0.2.1)"),          # v0.1.66: no path, so over-hidden up to the login's `@`
+    (f"{T} ({LOGIN})", f"{PLAIN} ({LOGIN})"),   # v0.1.66: the label is read word by word (`shown_label`)
     (f"{T}/zz ({LOGIN})", f"{PLAIN}/zz ({LOGIN})"),
     (LOGIN, LOGIN),
     (f"zz-node ({LOGIN})", f"zz-node ({LOGIN})"),

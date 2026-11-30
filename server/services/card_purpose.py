@@ -758,9 +758,10 @@ def _authority_off(text: str) -> str:
 
     - The authority runs from the `://` to the next `/`, `?` or `#`, or to the next url's scheme, or to the end of the
       text, white space included, since prose can split a userinfo (`https://user pass@host`).
-    - With an `@` in it, everything up to its last `@` comes off: as `shown` does when that part is one word, as
-      `HIDDEN` when it held white space. The cost is over-hiding: after a url with no path, prose up to a later `@`
-      (an ssh login, an e-mail address) goes too, never the other way round.
+    - With an `@` in it, everything up to its last `@` comes off: as `shown` does when that part is one word. When it
+      held white space, it shows as `HIDDEN`, and the word after that `@` goes too, since it may be a later word's
+      host rather than this url's. The cost is over-hiding: after a url with no path, prose up to and including the
+      word after a later `@` (an ssh login, an e-mail address) goes, never the other way round.
     - With no `@`, its first word is hidden when a letter follows its first `:` (`user:pass` can't be a host and a
       port). Not covered: a numeric password with no `@` after it.
 
@@ -776,8 +777,13 @@ def _authority_off(text: str) -> str:
         at = text.rfind("@", start, end)
         out.append(text[pos:start])
         if at >= 0:
-            out.append(HIDDEN if any(ch.isspace() for ch in text[start:at]) else "")
+            crossed = any(ch.isspace() for ch in text[start:at])
+            out.append(HIDDEN if crossed else "")
             pos = at + 1
+            if crossed:
+                # #1042 review: the word after that `@` may be a later word's host (`ssh deploy@10.0.0.5`, an e-mail
+                # address), not this url's, so it goes too: kept, it would read as the url's host.
+                pos += len(re.match(r"\S*", text[pos:end]).group())
             continue
         first = re.match(r"\S*", text[start:end]).group()
         colon = first.find(":")
@@ -790,19 +796,36 @@ def _authority_off(text: str) -> str:
     return "".join(out)
 
 
+def shown_label(text: str) -> str:
+    """HR-3 review round 1: `shown` for each word of a text, white space as it is. The machine label's own form
+    (`protocol.propose_run_command`'s `remote_host`, the title's fact): its last `@` is always the ssh login's, and the
+    address after it is the one the user approves, so `_authority_off` never runs on the whole label; its free-form
+    name is scrubbed with `shown_words` where the label is built (tool_gates)."""
+    return _WORD.sub(lambda word: shown(word.group()), text)
+
+
+def machine_label(name, user: str, host: str) -> str:
+    """The label a remote card names its machine by: `user@host`, or the enrolled machine's free-form name before it.
+    v0.1.66 (#1042 review): the name is free text, so it passes `shown_words` here; the login and the address, which
+    the user approves, are as given."""
+    login = f"{user}@{host}"
+    return f"{shown_words(str(name))} ({login})" if name else login
+
+
 def shown_words(text: str) -> str:
-    """HR-3 review round 1: `shown` for a text a card shows as it is given (Arslan's reason for a step, the label of the
-    machine a command runs on). v0.1.66: first `_authority_off`, which takes a url's userinfo off even where white space
-    splits it, then each word through `shown`. White space as it is.
+    """`shown` for free text a card or an event shows as given (Arslan's reason for a step, a tool's arguments, a
+    machine's free-form name): each word through `shown` (what main took off, by construction), then `_authority_off`,
+    which takes a url's userinfo off even where white space splits it, then each word again. White space as it is.
     Not covered: a credential that isn't a `scheme://` url's userinfo (a token as a word of its own, a password in a
     url's query), nor a userinfo holding an unencoded `/`, `?` or `#` (the authority ends there)."""
-    return _WORD.sub(lambda word: shown(word.group()), _authority_off(text))
+    return shown_label(_authority_off(shown_label(text)))
 
 
 def args_summary(args, limit: int = 200) -> str:
     """The `tool_call` event's `args_summary`: the call's arguments as JSON, cut to `limit`. It reaches the phone as a
     progress line, the Mac's replay and the run log. v0.1.66 (#1012's follow-up): every text value passes `shown_words`
-    first, so a url's userinfo in a reason or a command never goes out. Keys and the JSON's shape are unchanged."""
+    first, so a url's userinfo in a reason or a command is taken off as far as `shown_words` reaches (its docstring
+    says what it doesn't). Keys and the JSON's shape are unchanged."""
     def clean(value):
         if isinstance(value, str):
             return shown_words(value)
@@ -812,6 +835,12 @@ def args_summary(args, limit: int = 200) -> str:
             return [clean(item) for item in value]
         return value
     return json.dumps(clean(args), ensure_ascii=False)[:limit]
+
+
+def shown_label_name(text, limit: int) -> str:
+    """`shown_name` for the machine's label: `shown_label` (each word, never `_authority_off`) before the cut."""
+    whole = untrusted.clean_name(text, len(str(text or "")))
+    return untrusted.clean_name(shown_label(whole), limit)
 
 
 def shown_name(text, limit: int) -> str:
@@ -929,7 +958,7 @@ def phrase(shell: str, why: str = "", rules: str | list[str] | None = None, *, l
     elif unsandboxed:
         facts.append(_say(lang, "fact", "noSandbox", {}))
     if host:
-        facts.append(_say(lang, "fact", "onHost", {"host": shown_name(host, 80)}))
+        facts.append(_say(lang, "fact", "onHost", {"host": shown_label_name(host, 80)}))
     if run_later:
         facts.extend(_run_later_fact(lang, shell, run_later))
     if network and not on_network:
