@@ -821,18 +821,24 @@ def shown_words(text: str) -> str:
     return shown_label(_authority_off(shown_label(text)))
 
 
+#: Argument keys whose value is a command or its words: passed through as given (#1042's narrowing). A record of a
+#: command reads as on main; scrubbing it by a url heuristic let the command's writer pick the host it showed.
+COMMAND_KEYS = frozenset({"command", "argv"})
+
+
 def args_summary(args, limit: int = 200) -> str:
     """The `tool_call` event's `args_summary`: the call's arguments as JSON, cut to `limit`. It reaches the phone as a
-    progress line, the Mac's replay and the run log, and once `run_redact` sweeps `args_full`, the replay's record of
-    the call (`run_process`). v0.1.66 (#1012's follow-up): every text value, a command's and argv's included, passes
-    `shown_words` first. That is fail-safe: a record may lose a host behind `…`, but it never names a wrong one. A
-    reader that keeps a command's real host is a follow-up of its own (#1042). Keys aren't scrubbed. The JSON's shape is
-    unchanged."""
-    def clean(value):
+    progress line, the Mac's replay and the run log. v0.1.66 (#1012's follow-up): every text value outside a command
+    (a reason, a query, a name) passes `shown_words` before the cut, so a url's userinfo there comes off as far as
+    `shown_words` reaches. A `command` or `argv` value passes as given, as on main: credentials in a command's record
+    are a follow-up of their own. Keys aren't scrubbed. The JSON's shape is unchanged."""
+    def clean(value, raw=False):
+        if raw:
+            return value
         if isinstance(value, str):
             return shown_words(value)
         if isinstance(value, dict):
-            return {key: clean(item) for key, item in value.items()}
+            return {key: clean(item, key in COMMAND_KEYS) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
             return [clean(item) for item in value]
         return value
