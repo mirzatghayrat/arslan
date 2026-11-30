@@ -15,7 +15,8 @@ Every citation is `FILE:LINE` on main at `97620951d` (#1040's merge), plan citat
     - an unannounced local proxy on loopback is reachable (`PX:28`).
   - S1-R7 carries this wording, holes included, into `SECURITY.md`.
   - Holding sends at the proxy by destination is a later design item, not a v0.1.66 build.
-  - *Scope corrected after round 2; user re-confirmation: pending.*
+    - For that design (the cloud audit): a local VPN or proxy client on loopback is reachable from the sandbox (`PX:28`). Such clients are common, so a destination rule at Arslan's proxy doesn't cover traffic that goes around it.
+  - *Re-confirmed 2026-12-01 with the scope above, on one condition: S1-R4 doesn't delete the option-command table or the launcher-argument reading (v0.1.65's #1027 fixes) until the proxy-by-destination design exists. With that condition, S1 doesn't widen the gap: it stays as it is today (note 7).*
 - **U2, the nine rows the first draft left open:** "The nine open rows all keep asking under Full access in v0.1.66; revisit them with the card recount."
   - They are `apple-events`, `shortcuts`, `force-kill`, `keychain-write`, `system-settings`, `open-app`, `screen-clipboard`, `delete-outside` and `outside-reach`.
   - "Open" was a reading of property 3: its parenthesis (sending, publishing, pushing; money, writes that run later) gives examples, not a boundary (plan `:412`).
@@ -224,25 +225,27 @@ In the plan's order: table → carried-over fixes only where needed → R5 → p
   - `outside-reach` (`TP:1276`–`TP:1320`) and the run-later direct forms (`TP:1650`–`TP:2214`) read through SG;
   - S1-R3 keeps SG's "not understood" refusals as the offline trigger.
   - **So do the hidden-code patterns** (`TP:321`–`TP:349`, `TP:1147`–`TP:1172`). On main, `python -c`, `node -e`, a download piped into a shell, `eval` and a script run from a file all read as unreadable, so they run offline (the cloud audit's round 2). Deleting the patterns would put every inline script online with no card. That is the whole class of scripts, not U1's one option on one program.
-- What can go is the chase:
-  - the option-command table and its reader (`TP:1175`–`TP:1236`, whose own comment says to delete it);
-  - the launcher-argument reading (`TP:362`–`TP:398` and `TP:413`–`TP:415`; `_forms` itself, `TP:401`–`TP:416`, stays);
+- **These stay until the proxy-by-destination design exists**, under U1's condition:
+  - the option-command table and its reader (`TP:1175`–`TP:1236`);
+  - the launcher-argument reading (`TP:362`–`TP:398` and `TP:413`–`TP:415`; `_forms` itself, `TP:401`–`TP:416`, stays in any case).
+  - The reason: they are v0.1.65's #1027 fixes. They make a send hidden in a tool's option, or in a launcher's quoted argument, read as `unreadable`, so it runs offline. Deleting them would widen U1's gap past today's.
+- **What can still go:**
   - the router rules' word branches, once they only route;
-  - and whatever of SG's wrapper and launcher reading only those use.
-- **Estimate: 1–2 PRs.** The first starts with that inventory, line by line.
+  - whatever of SG's reading only those use.
+- **Estimate: 0–1 PRs, possibly none.** It starts with that inventory, line by line, and is dropped if the inventory finds nothing worth a PR.
 
 **Lane order, if the Hands lane is tight.**
 - The user-visible part is S1-R1, with run 766's note and the effect-line card. That ships first.
 - S1-R7 describes only what has shipped in the same release, so `SECURITY.md` is never ahead of the code.
 - These can follow in a later version, each with its own `SECURITY.md` line in the release it ships in:
   - S1-R2: stricter only; until then `protected-write` keeps asking.
-  - S1-R4: a deletion; until then the reader is unchanged and U1's gap is as it is today.
+  - S1-R4, if any: a small deletion; until then the reader is unchanged. U1's gap stays as it is today either way.
   - S1-R5: an error hint.
   - S1-R6: a design first; until then the stored grants and their `SECURITY.md` text stand.
 - S1-R3 follows S1-R2 for the home case. Its Full access part can ship on its own only together with S1-R7's wording of it.
 
 **Total:**
-- 6–8 PRs: S1-R1 to S1-R7, with S1-R4 as one or two, and S1-R5 possibly folded into S1-R1. Every one gets a max review.
+- 5–7 PRs: S1-R1 to S1-R7, with S1-R4 as none or one, and S1-R5 possibly folded into S1-R1. Every one gets a max review.
 - Besides these: #1012's redesign (1 PR, max review); the card that says what an outside command does (plan `:419`); and U2's revisit of the nine rows with the card recount.
 - Holding sends at the proxy by destination (U1) is a later design, not counted here.
 
@@ -268,7 +271,7 @@ Not blocking this table; kept here so they aren't lost.
 4. **S1-R4:**
    - Only `TP:362`–`TP:398` and `TP:413`–`TP:415` are the launcher chase.
    - `_forms` (`TP:401`–`TP:416`) stays.
-   - The hidden-code patterns stay as the offline trigger. The option table and the launcher-argument reading go as written.
-5. **The count** is 6–8 PRs.
+   - The hidden-code patterns stay as the offline trigger. The option table and the launcher-argument reading stay until the proxy design (U1's condition).
+5. **The count** is 5–7 PRs.
 6. **Allowed folders:** an allowed folder can't be or hold home (`CS:494`–`CS:501`). When S4b is wired, revisit `delete-outside` in any allowed folder.
-7. **U1's gap exists today** for readable spellings (`SECURITY.md:82`). S1-R4 widens it.
+7. **U1's gap exists today** for readable spellings (`SECURITY.md:82`). With U1's condition, S1 adds nothing to it.
