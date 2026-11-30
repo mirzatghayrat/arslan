@@ -1,6 +1,6 @@
 # Generated capability inventory
 
-Desktop configuration version: `0.1.64`.
+Desktop configuration version: `0.1.65`.
 
 Generated in the release PR; between two releases it may not match the code.
 
@@ -118,7 +118,7 @@ trust decisions; see THIRD_PARTY_NOTICES.md and docs/RELIABILITY.md.
 
 | Source | SHA-256 |
 | --- | --- |
-| `server/registry/executors.py` | `a74f23ed3cdcdae0efb3155bd31414c688996df954d94663d4f4283a5c2964d7` |
+| `server/registry/executors.py` | `55c45fd2f1d4a6278af459e8e8f232dc6d73325425354aafdbcbc2e2ece3d711` |
 | `server/registry/file_tools.py` | `b6639a8e206557c4a9ff004a91a01b95ed9f9405728cc5061085eb96f97df4af` |
 | `server/registry/hands_tools.py` | `00015f0c4a60e43b4a3dd10879b88df3f8f0c95237648501a6fbd2b24503fc50` |
 | `server/registry/lan_tools.py` | `34778593e80f8276d545f4ab569803a208a290d5fe4e8d52402f7a876b6f63b1` |
