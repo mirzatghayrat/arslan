@@ -216,7 +216,7 @@ def test_a_commands_record_never_names_a_wrong_host(command, shown):
     """`args_summary` (the replay's record once `args_full` is swept), the step's `target` and its terminal review read
     a command as free text: a single-word userinfo comes off and the host stays; a cut across white space hides up to
     and including the word after the `@`."""
-    from server.services import desktop_status, tool_review
+    from server.services import tool_review
     assert card_purpose.shown_words(command) == shown
     assert json.loads(card_purpose.args_summary({"command": command}, limit=10_000))["command"] == shown
     assert tool_review.capture("run_command", {"command": command}, {"stdout": "", "exit_code": 0})["command"] == shown
