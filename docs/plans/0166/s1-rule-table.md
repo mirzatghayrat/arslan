@@ -9,8 +9,13 @@ Every citation is `FILE:LINE` on main at `97620951d` (#1040's merge), plan citat
 - **U1, sends inside the sandbox:** "I accept the residual gap for sends inside the sandbox as the audit described it, and I want holding sends at the proxy by destination looked at as a later design."
   - The gap, plainly: after S1-R3 and S1-R4, a command that sends in a spelling the seven send rules don't match runs online with no card in the default mode (for example, a send through `sort`'s compress-program option).
   - What still holds: the network cut after outside content, where it applies (§4), and the proxy's refusal of a site seen only in outside content (`PX:303`).
-  - So the gap is the model sending work-folder data on its own, not an injected page directing it.
+  - So the gap is mainly the model sending work-folder data on its own. An injected page directing a send is held only as far as the outside-only refusal reaches, and that has three documented holes:
+    - a host spelled so no reader sees it is `unknown` and passes (`server/services/net_policy.py:38`);
+    - a restart forgets the record (`server/services/net_policy.py:35`);
+    - an unannounced local proxy on loopback is reachable (`PX:28`).
+  - S1-R7 carries this wording, holes included, into `SECURITY.md`.
   - Holding sends at the proxy by destination is a later design item, not a v0.1.66 build.
+  - *Scope corrected after round 2; user re-confirmation: pending.*
 - **U2, the nine rows the first draft left open:** "The nine open rows all keep asking under Full access in v0.1.66; revisit them with the card recount."
   - They are `apple-events`, `shortcuts`, `force-kill`, `keychain-write`, `system-settings`, `open-app`, `screen-clipboard`, `delete-outside` and `outside-reach`.
   - "Open" was a reading of property 3: its parenthesis (sending, publishing, pushing; money, writes that run later) gives examples, not a boundary (plan `:412`).
@@ -39,7 +44,7 @@ Every citation is `FILE:LINE` on main at `97620951d` (#1040's merge), plan citat
 **Inside the sandbox** (`CS:510`, built on `SB:143`):
 - The profile denies by default (`SB:184`).
 - Writes go only to the writable roots: the work folder, the run's temp and Arslan's command cache (`SB:195`, `CS:88`).
-  - The user's allowed folders are a writable root in `commands_profile(allowed=…)`, but they **aren't wired on main**: the executor passes no `allowed=` (`server/services/terminal_exec.py:389`). When S4b wires them, any allowed folder that holds home opens the same home case as the work folder does below.
+  - The user's allowed folders are a writable root in `commands_profile(allowed=…)`, but they **aren't wired on main**: the executor passes no `allowed=` (`server/services/terminal_exec.py:389`). An allowed folder can't be or hold home (`CS:494`–`CS:501`), but when S4b wires them, `delete-outside` is revisited for any allowed folder (note 6 below).
 - The user's caches are never written (`CS:615`). The run-later names are held even inside the work folder (`CS:637`, `CS:640`, `RL:59`, `RL:108`).
 - Arslan's own data and keys, the user's credentials and browser profiles (`CS:320`, `CS:335`), and other apps' private data (`CS:411`) are closed to reads and writes (`SB:227`).
 - Signals reach only the same sandbox (`SB:186`).
@@ -71,7 +76,7 @@ Every citation is `FILE:LINE` on main at `97620951d` (#1040's merge), plan citat
 **Full access today:**
 - It answers with no card a command with no layer ② rule, including its outside card and its `unsandboxed:*` card (`PM:785`, `PM:797`).
 - Every forbid and once-only rule is never automatic (`HR:284`, read outside `HR:299`).
-- Unlike "Ask only when risky", it has no fallback to "Ask every step" when the work folder holds home or the sandbox is off (`PM:700`, against `PM:768`; `CG:36`).
+- Unlike "Ask only when risky", it has no fallback to "Ask every step" when the work folder holds home or the sandbox is off (`PM:701`, against `PM:768`; `CG:36`).
 - Outside the sandbox under Full access, the reader is the only guard (plan `:415`).
 
 ## How to read the table
@@ -125,7 +130,7 @@ The text patterns are in `_ASK` (`TP:195`). The word rules are in `_named_rules`
 | `send-mail` `TP:200`, `TP:995` | Sending email | **Nothing holds the send:** CONNECT goes to any public host and port (`PX:15`). A local sendmail is held by its maildrop write, which isn't in a writable root (by inspection). | This card only. | **stay-and-name** (sends data out; the U1 gap applies) | **keeps** |
 | `send-message` `TP:202`, `TP:997` | Sending a message or a post | Nothing (public hosts pass). | This card only. | **stay-and-name** | **keeps** |
 | `upload` `TP:203`, `TP:211`, `TP:225`, `TP:226`, `TP:999`, `TP:1059` | Sending data to a website or a cloud | Nothing. The proxy refuses only non-public and outside-only sites (`PX:300`, `PX:303`). | This card only. | **stay-and-name** | **keeps** |
-| `remote-shell` `TP:230`, `TP:237`, `TP:1000` | A shell on another machine, or a raw socket that sends | Port 22 isn't allowed in proxy mode (`SB:210`). A public host and port is reachable through CONNECT (`PX:15`). | This card only. | **stay-and-name** | **keeps** |
+| `remote-shell` `TP:230`, `TP:237`, `TP:1000` | A shell on another machine, or a raw socket that sends | Port 22 is allowed only in port-22 mode, which is ssh_run's, not proxy mode (`SB:218`). A public host and port is reachable through CONNECT (`PX:15`). | This card only. | **stay-and-name** | **keeps** |
 | `git-push` `TP:238`, `TP:1004` | Publishing to a remote repository, and the CI files it sends (HR-2b) | Nothing. | This card only. | **stay-and-name** | **keeps** |
 | `publish` `TP:240`, `TP:1010` (`TP:696`, `TP:711`) | Publishing a package or deploying | Nothing. | This card only. | **stay-and-name** | **keeps** |
 | `secret-write` `TP:270` (`TP:718`) | Setting a secret that CI or production reads | Nothing. | This card only. | **stay-and-name** | **keeps** |
@@ -138,7 +143,7 @@ The text patterns are in `_ASK` (`TP:195`). The word rules are in `_named_rules`
 | `open-app` `TP:295`, `TP:1025` | Opening an app, a script or a link, which runs outside any sandbox | **Kernel** (LaunchServices `K2:23`, `K2:46`) | This card only. | **router** | **keeps** (U2) |
 | `screen-clipboard` `TP:299`, `TP:1031` | Reading the screen or the clipboard | **Kernel** (pasteboard `K2:28`, window server `K2:29`) | This card only. | **router.** B4 (a screenshot with no card) is really a rule about this leave-sandbox click; see S1-R1. | **keeps** (U2) |
 | `protected-write` `TP:301`, `TP:1007`, `TP:1034`; after a `cd` `TP:1454`; by a script `TP:1576` | Shell startup files, SSH and credential files, LaunchAgents, other agents' settings | **Kernel only for** the credential list (`CS:335`), LaunchAgents (`CS:640`) and run_later's exact agent names (`RL:68`). Where a writable root holds home, these are writable inside and this rule is their only guard (run_later says so itself, `RL:40`; the names are in `TP:1665`): shell startup files (`TP:185`); `~/.gitconfig` and `git config --global` (`TP:188`, `TP:305`); `~/.config/git/config` and `~/.config/fish` (`TP:186`, `TP:1671`); `~/Library/Application Support/Claude/`, `~/.continue/` and `~/.hermes/` (`TP:191`); and the rest of `~/.claude`, `~/.codex`, `~/.cursor` and `~/.gemini` beyond run_later's exact names and the credential files (`RL:68`, `CS:343`, `TP:1667`). | This card only. | **stay-and-name** until S1-R2 makes the kernel hold every name listed here. Then **go**. | **keeps** (most are writes that run later) |
-| `delete-outside` `TP:1256`, `TP:1275`, `TP:972`, `TP:984`; after a `cd` `TP:1454` | Deleting outside the work folder | **Kernel** where no writable root holds home (`SB:195`); this is run 766's card (plan `:415`). **Where a writable root holds home**, a path under `/` or `~` (`TP:1245`) is writable, and inside the sandbox the delete is permanent: the Trash is used only outside (`server/services/delete_to_trash.py:8`). Today it asks even under Full access (`HR:284`), and Full access has no ask-every-step fallback (`PM:700`). Deleting inside the work folder has no rule. | This card only (outside, allowed deletes go to the Trash). | **go only where no writable root holds home; stays otherwise.** | **keeps** (U2) |
+| `delete-outside` `TP:1256`, `TP:1275`, `TP:972`, `TP:984`; after a `cd` `TP:1454` | Deleting outside the work folder | **Kernel** where no writable root holds home (`SB:195`); this is run 766's card (plan `:415`). **Where a writable root holds home**, a path under `/` or `~` (`TP:1245`) is writable, and inside the sandbox the delete is permanent: the Trash is used only outside (`server/services/delete_to_trash.py:8`). Today it asks even under Full access (`HR:284`), and Full access has no ask-every-step fallback (`PM:701`). Deleting inside the work folder has no rule. | This card only (outside, allowed deletes go to the Trash). | **go only where no writable root holds home; stays otherwise.** | **keeps** (U2) |
 | `outside-reach` `TP:1279`, `TP:1299` | open, at, batch, launchctl, shortcuts, networksetup and tccutil asking macOS to act outside the sandbox | **Never shows a card inside:** it is read only outside (`TP:1593`). The kernel refuses those services inside (`K2:46`, `K2:88`, `K3:97`). `at` and `batch` are not measured inside (`K3:49`, strict xfail). | It makes at, batch, launchctl and open ask outside, Full access included (`PM:797`). | **Out of S1-R1's reach** (it isn't read inside). Outside it stays: `at`, `batch` and `launchctl setenv` are writes that run later. | **keeps** |
 | `unreadable` `TP:317`. Sources: `_unparseable` `TP:1134` (limits `ST:226`), `_hidden_code` `TP:1166`, `_option_command` `TP:1201` (`TP:1182`), `_not_understood` `TP:1626` (SG's refusals, e.g. `SG:688`, `SG:706`, `SG:710`, `SG:853`) | A command whose text the reader can't follow | Runs **offline** with no card (`CG:298`, `CG:715`), except: a writable root holds home (`CG:262`); "Ask every step"; an outside grant (`CG:302`); or the call asks for `network: true` (`CG:307`). **Offline is what holds sending for spellings no send rule sees.** | The main guard outside: under Full access it makes an unread command ask. | **go as a card** inside once S1-R2 holds the home case. **Stays as the offline trigger.** | **loses** (the every-spelling promise) |
 
@@ -146,12 +151,12 @@ The text patterns are in `_ASK` (`TP:195`). The word rules are in `_named_rules`
 
 | Rule | What it guards | Inside the sandbox today | Outside, and Full access, today | Verdict | Full access under S1 |
 |---|---|---|---|---|---|
-| Run-later direct forms `TP:2158`; click-lift `CG:697`, `CG:700`, `CG:773`, `CG:829` | A write into a file that runs later | **Kernel** (`CS:637`, `RL:59`; `tests/server/sbx/test_hr1_run_later_kernel.py`) | Only this reading, plus the user's click on the command's own card. | **stay-and-name** outside. Once S1-R6 gives every outside command its own click, the lift reduces to naming the file on that card. | **keeps.** The every-spelling promise goes, so under Full access an unread write stops counting as a hit (decided in S1-R3). |
+| Run-later direct forms `TP:2158`; click-lift `CG:697`, `CG:700`, `CG:773`, `CG:829` | A write into a file that runs later | **Kernel** (`CS:637`, `RL:59`; `tests/server/sbx/test_hr1_run_later_kernel.py`) | Only this reading, plus the user's click on the command's own card. | **stay-and-name** outside. Once S1-R6 gives every outside command its own click, the lift reduces to naming the file on that card. | **keeps.** The every-spelling promise goes, so under Full access an unread write stops counting as a hit (S1-R3 names this change; note 3 below). |
 | `git_config` `CG:323` | The user's lift of the kernel's hold on `.git/config`, for one conversation | **Kernel** until the click | Same | **stay-and-name** | **keeps** |
 | `git_include` `CG:370` | git in a repository whose include outside the work folder changed | **Kernel** plus the post-run check | Same | **stay-and-name** | **keeps** |
 | `git_refused` `CG:412` | A commit after git was refused a held file | n/a | n/a | a usability card, not a guard; out of S1's scope | as today |
 | `app_data` `CG:466` | Reopening one app's private data read-only for one command | **Kernel** closes it (`CS:411`); the card reopens it. | The floor doesn't close it. | **stay-and-name** | as today |
-| Network after outside content `CG:141` | Sending data out after the turn read outside content | **NET-a judging is on by default** (`server/services/net_policy.py:488`). The command stays online through the proxy with no card (`CG:189`), and the proxy refuses a site seen only in outside content (`PX:303`). It runs offline only for a scheduled fire or with the switch off; that old path is DELETE-BY (`CG:193`). | Outside: offline unless clicked (the floor, `CS:838`). | **stay-and-name** (sending out) | **keeps** |
+| Network after outside content `CG:141` | Sending data out after the turn read outside content | **NET-a judging is on by default** (`server/services/net_policy.py:488`). The command stays online through the proxy with no card (`CG:191`–`CG:192`), and the proxy refuses a site seen only in outside content (`PX:303`). It runs offline only for a scheduled fire or with the switch off; that old path is DELETE-BY (`CG:193`). | Outside: offline unless clicked (the floor, `CS:838`). | **stay-and-name** (sending out) | **keeps** |
 | NET-b pre-flight card `CG:849` | A site the command names that only outside content named | Asked before the run; on a no the command runs without that site (`CG:846`). | n/a (inside only) | **stay-and-name** (sending out) | **keeps** |
 | The outside card `CG:733`; the stored outside grant (`PM:92`, `CG:679`) | Leaving the sandbox | n/a | It *is* the outside boundary. Under a stored grant there is no per-command click (`CG:721`). | **stay.** It becomes S1 property 2. The grant goes or narrows in S1-R6 (plan `:411`, `:418`). | Full access answers it for a command with no layer ② rule (`PM:797`); S1-R7 states that. |
 | The no-sandbox card `CG:721`, target `unsandboxed:*` (`AP:573`), storable for a conversation (`AP:512`) | Running with no profile at all | n/a | It is the outside boundary, and Full access answers it (`PM:785`). | **stay** (property 2). S1-R6 covers its conversation grant too. | as the outside card |
@@ -205,7 +210,7 @@ In the plan's order: table → carried-over fixes only where needed → R5 → p
 | PR | What | Max review |
 |---|---|---|
 | S1-R1 | Inside the sandbox, the **go** rules stop showing a card (`force-kill`; `delete-outside` where no writable root holds home). The **router** rules except `apple-events` and `shortcuts` go straight to the leave-sandbox card instead of a card that runs inside and fails. Lands together with run 766's note (what the sandbox refused, and what to do next), not before it. B4 is specified here as a rule about the leave-sandbox click. | yes |
-| S1-R2 | The kernel holds every home-level name `protected-write` guards (`TP:185`–`TP:192`, `TP:1665`–`TP:1671`) where a writable root holds home, so `protected-write`, the home case of `delete-outside` and the home case of `unreadable` can go inside. crontab stays with `login-items` (`K3:62`). | yes (kernel) |
+| S1-R2 | The kernel holds every home-level name `protected-write` guards (`TP:185`–`TP:192`, `TP:1665`–`TP:1671`) where a writable root holds home, so `protected-write` and the home case of `unreadable` can go inside. It doesn't change `delete-outside`: ordinary home files stay writable where home is the work folder (`CG:262`), a delete inside the sandbox is permanent (`server/services/delete_to_trash.py:8`), Full access has no fallback (`PM:701`), and U2 keeps it asking. crontab stays with `login-items` (`K3:62`). | yes (kernel) |
 | S1-R3 | `unreadable` stops showing a card inside, in every case after S1-R2, and stops asking under Full access (property 3). It changes nothing else: **unread commands inside keep running offline** (`CG:298`, `CG:715`), "Ask every step" still asks, and the stored-outside-grant exception (`CG:302`) stays until S1-R6. | yes |
 | S1-R4 | Deleting the reader code that only served the every-spelling promise. Basis of review: **a deletion, with the bypass corpus as proof** that only the expected verdicts change, not a review of a new reader. See below. | yes, each |
 | S1-R5 | `jxa`'s refusal becomes an error hint. The forbid list is otherwise the courtesy list in §1, unchanged. Small; may fold into S1-R1. | yes |
@@ -220,14 +225,14 @@ In the plan's order: table → carried-over fixes only where needed → R5 → p
   - S1-R3 keeps SG's "not understood" refusals as the offline trigger.
 - What can go is the chase:
   - the option-command table and its reader (`TP:1175`–`TP:1236`, whose own comment says to delete it);
-  - the launcher-argument reading (`TP:368`–`TP:418`);
-  - the hidden-code patterns, if U1's gap is held to cover them (`TP:321`–`TP:349`, `TP:1147`–`TP:1172`);
+  - the launcher-argument reading (`TP:362`–`TP:398` and `TP:413`–`TP:415`; `_forms` itself, `TP:401`–`TP:416`, stays);
+  - the hidden-code patterns (`TP:321`–`TP:349`, `TP:1147`–`TP:1172`), **only on the user's explicit call before S1-R4**: deleting them narrows S1-R3's offline trigger (a download piped into a shell, an inline script that reaches out);
   - the router rules' word branches, once they only route;
   - and whatever of SG's wrapper and launcher reading only those use.
 - **Estimate: 1–2 PRs.** The first starts with that inventory, line by line.
 
 **Total:**
-- 7–8 PRs: S1-R1 to S1-R7, with S1-R4 as one or two, and S1-R5 possibly folded into S1-R1. Every one gets a max review.
+- 6–8 PRs: S1-R1 to S1-R7, with S1-R4 as one or two, and S1-R5 possibly folded into S1-R1. Every one gets a max review.
 - Besides these: #1012's redesign (1 PR, max review); the card that says what an outside command does (plan `:419`); and U2's revisit of the nine rows with the card recount.
 - Holding sends at the proxy by destination (U1) is a later design, not counted here.
 
@@ -242,3 +247,18 @@ In the plan's order: table → carried-over fixes only where needed → R5 → p
   - "Not measured" cells (`sudo`, `shutdown`, diskutil, crontab, at and batch, external `kill`/`killall` in K3) are reasoning.
   - The commands profile's own holds are by inspection over the measured base.
 - **Risk:** a **go** or **router** verdict is only as good as the kernel test it cites. S1-R1 to S1-R3 each need the required macOS CI job green (`.github/workflows/ci.yml:292`), with its pinned counts, before they merge.
+
+## Notes for the S1-R PRs
+
+Not blocking this table; kept here so they aren't lost.
+
+1. **S1-R1:** the router card carries the matched rule, as the outside card's rules frame does today (`PM:797`–`PM:804`). It is once-only, never "In this conversation" (`PM:88`).
+2. **B4 and U2 for `screencapture` under Full access:** B4's no-card exit applies only to a whole, plain `screencapture`.
+3. **S1-R3:** a call with `network: true` keeps its card (`CG:307`). S1-R3 also names the change that, under Full access, an unread write stops counting as a run-later hit (`HR:269`–`HR:270`); §4's run-later row points here.
+4. **S1-R4:**
+   - Only `TP:362`–`TP:398` and `TP:413`–`TP:415` are the launcher chase.
+   - `_forms` (`TP:401`–`TP:416`) stays.
+   - Deleting the hidden-code patterns needs the user's explicit call first (see S1-R4's size).
+5. **The count** is 6–8 PRs.
+6. **Allowed folders:** an allowed folder can't be or hold home (`CS:494`–`CS:501`). When S4b is wired, revisit `delete-outside` in any allowed folder.
+7. **U1's gap exists today** for readable spellings (`SECURITY.md:82`). S1-R4 widens it.
