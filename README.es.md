@@ -43,7 +43,7 @@
 > *“Crea una nota en Notas con los tres puntos de esta reunión.”*<br/>
 > *“Cada mañana a las 9, mira esta página y avísame si cambió el precio.”*
 
-Sigues hablando mientras trabaja. Todo lo que borra, envía, instala o toca otra app **te pregunta primero** — en tu Mac o en tu iPhone.
+Sigues hablando mientras trabaja. Todo lo que envía, publica, borra fuera de la carpeta de trabajo, instala una capacidad o toca otra app **te pregunta primero** — en tu Mac o en tu iPhone.
 
 ## Empieza en un minuto
 
@@ -53,13 +53,13 @@ Sigues hablando mientras trabaja. Todo lo que borra, envía, instala o toca otra
 
 Y ya está. Sin cuenta, sin registro, sin servidor de Arslan.
 
-## Novedades de 0.1.63 — cambiar el rumbo a mitad de respuesta, respuestas a medida que se escriben, deshacer un turno
+## Novedades de 0.1.65 — un hotfix: comandos leídos con más detalle, peticiones de instalación, pregunta rápida, tareas programadas
 
-Escribe un mensaje mientras Arslan trabaja y llegará a la respuesta en su siguiente paso; las respuestas aparecen a medida que el modelo las escribe; se ejecutan hasta cuatro lecturas a la vez; y antes de que un turno cambie por primera vez tu carpeta de trabajo, Arslan guarda un punto de control, así que «Deshacer este turno» devuelve los archivos a su sitio. Los archivos que pides vuelven como adjuntos, también en el iPhone. Primero van dos cambios de seguridad: **cada comando de terminal nuevo ahora pregunta antes de ejecutarse** (vuelve atrás en Ajustes › Qué puede hacer Arslan › Terminal), y **las tareas programadas no ejecutan comandos** en esta versión — un paso que necesita uno se omite y aparece en tu Inbox. Además, cada respuesta y cada tarea en segundo plano se detiene por defecto en 2 $ de gasto en el modelo, y el código de la era de los expertos ha desaparecido (12.514 líneas de producto menos que en 0.1.62). Las notas también enumeran lo que pasó a 0.1.64 y dos listones previos al lanzamiento que no alcanzamos. [Notas completas →](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.63)
+0.1.65 es un hotfix sobre 0.1.64. Primero van dos correcciones de seguridad: una opción más con la que un programa ejecuta otro programa ahora se lee como un comando (fuera del sandbox pregunta siempre; antes, un comando escondido así se ejecutaba sin tarjeta), y un comando de la lista de nunca (**forbid**) detrás de más formas de lanzador se rechaza por su propia regla. Una petición de añadir un servidor MCP, una skill o un plugin se dirige a la tarjeta de instalación. Una pregunta rápida desde el iPhone nombra el botón de conversación nueva solo en el idioma de la respuesta y puede consultar el estado del propio Arslan. Una tarea programada que se dispara en una conversación ocupada espera al siguiente tic en vez de registrarse como error, y `recall` con el tipo note devuelve memoria. Queda un hueco abierto, con un arreglo previsto para 0.1.66: un comando de la lista de nunca iniciado mediante un ejecutor de paquetes, o mediante un programa que Arslan no tiene en su lista, puede ejecutarse sin tarjeta. [Notas completas →](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.65)
 
 Recientemente:
-- **[0.1.62](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.62)** — los comandos largos terminan: un comando se ejecuta hasta su propio límite (2 minutos por defecto, 10 como máximo), «necesita tu revisión» solo cuando algo puede haber ocurrido de verdad, las descripciones de herramientas MCP ya no pueden romper un chat, y escribir un archivo nunca sigue un enlace fuera de tu carpeta de trabajo.
-- **[0.1.61](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.61)** — una tarjeta de aprobación en todas partes (chat, Inbox, Island, iPhone), servidores MCP que se inician solos, y Claude vuelve a funcionar tras un ajuste `temperature` rechazado.
+- **[0.1.64](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.64)** — pregunta solo cuando importa: «Preguntar solo si hay riesgo» vuelve a ser el valor por defecto; cada conversación tiene su propio modo (Planificar, Preguntar en cada paso, Preguntar solo si hay riesgo, Acceso total); los comandos de terminal, Python y los servidores MCP que instala Arslan se ejecutan en un sandbox que lo deniega todo por defecto y cuya única red es el proxy del propio Arslan; las tareas programadas vuelven a ejecutar comandos, dentro del sandbox; llegan los chats laterales, las subsesiones, las preguntas rápidas desde el iPhone y una página «Programadas»; el Inbox y el resumen matutino se han eliminado; el modo objetivo viene incluido, desactivado por defecto.
+- **[0.1.63](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.63)** — cambiar el rumbo a mitad de respuesta, respuestas a medida que se escriben, «Deshacer este turno» para los cambios de archivos de un turno, y un límite por defecto de 2 $ de gasto en el modelo por respuesta y por tarea en segundo plano. En esa versión cada comando nuevo preguntaba primero y las tareas programadas no ejecutaban comandos; 0.1.64 cambió ambas cosas.
 
 <div align="center">
   <img src="docs/assets/readme/devices.jpg" alt="Arslan en un Mac — un trabajo en segundo plano reúne facturas — y Arslan para iPhone con una aprobación pendiente" width="100%">
@@ -90,7 +90,7 @@ Recientemente:
 | **Mensaje** | Desde la ventana, tu iPhone o tu voz — una conversación, un bucle | `server/orchestrator/arslan.py`, `server/services/phone_bridge.py` |
 | **Bucle** | Llamadas nativas a herramientas; el plan lo guarda el host; una respuesta cortada continúa en vez de adivinar; 75 s por llamada al modelo | `server/orchestrator/tool_loop.py` |
 | **Política** | `run` · `ask` · `forbid`, una función pura del texto del comando | `server/services/terminal_policy.py` (lectura de comandos y suelo inamovible adaptados de Hermes Agent, MIT) |
-| **Sandbox** | Seatbelt de macOS: los comandos solo escriben en la carpeta de trabajo, temporales y cachés; claves SSH, llavero y datos de Arslan quedan cerrados; las claves del modelo nunca llegan a un comando; un comando se ejecuta hasta su propio límite, 2 min por defecto, 10 como máximo | `server/services/command_sandbox.py`, `terminal_exec.py` |
+| **Sandbox** | Seatbelt de macOS, que desde 0.1.64 lo deniega todo por defecto: un comando solo escribe en la carpeta de trabajo, su propia carpeta temporal y la caché de herramientas de Arslan; claves SSH, llavero, datos de otras apps y datos de Arslan quedan cerrados; solo llega a la red a través del proxy del propio Arslan; las claves del modelo nunca llegan a un comando; un comando se ejecuta hasta su propio límite, 2 min por defecto, 10 como máximo | `server/services/command_sandbox.py`, `sandbox_proxy.py`, `terminal_exec.py` |
 | **Resultado** | Envuelto como no confiable y revisado antes de llegarte; un guardián determinista detecta afirmaciones de trabajo que nunca se hizo | `server/orchestrator/untrusted.py`, `promise_guard.py` |
 
 ## La puerta
@@ -101,11 +101,11 @@ Recientemente:
 
 | Respuesta | Cuándo | Ejemplos (cada uno es la respuesta real de `terminal_policy.assess()`) |
 |---|---|---|
-| **run** | Leer, listar, convertir, compilar, descargar una página | `ls -la ~/Downloads` · `ffmpeg -i talk.mov talk.mp4` · `npm run build` · `curl -s https://example.com` |
-| **ask** | Destructivo, o actuar hacia fuera en tu nombre | `rm -rf build/` · `git push --force` · `curl … \| sh` · `osascript …` · `brew install jq` · `mail -s …` · `scp … mac-mini:` |
-| **forbid** | Nunca, ni con «no volver a preguntar» | `security find-generic-password … -w` · `cat ~/.arslan/secret_key` · `rm -rf ~` · `sudo …` · `shutdown` |
+| **run** | Leer, listar, convertir, compilar, descargar una página, cambiar archivos de la carpeta de trabajo | `ls -la ~/Downloads` · `ffmpeg -i talk.mov talk.mp4` · `npm run build` · `curl -s https://example.com` · `rm -rf build/` |
+| **ask** | Actuar hacia fuera en tu nombre, salir de la carpeta de trabajo o tocar el sistema, o un comando que Arslan no puede leer | `git push --force` · `npm publish` · `mail -s …` · `scp … mac-mini:` · `osascript …` · `rm -rf ~/Documents/old` · `kill -9 4242` · `curl … \| sh` |
+| **forbid** | Nunca, en ningún modo; no se muestra tarjeta | `security find-generic-password … -w` · `cat ~/.arslan/secret_key` · `rm -rf ~` · `sudo …` · `shutdown` |
 
-«No volver a preguntar» se recuerda por tipo de comando y aparece en Ajustes › Avanzado; las reglas forbid nunca se pueden recordar. La puerta protege de errores e instrucciones coladas — no es una jaula: un comando que permites se ejecuta con tus permisos. Desde 0.1.63 un comando nuevo pregunta primero por defecto, diga lo que diga su fila de arriba. Prueba 64 comandos en el [sitio del proyecto](https://aralem.dev/arslan/#gate).
+La tabla es lo que decide por sí solo el texto del comando. Desde 0.1.64, lo que pasa después lo decide el modo de la conversación, que se elige junto al cuadro de entrada: «Planificar», «Preguntar en cada paso», «Preguntar solo si hay riesgo» (por defecto) o «Acceso total». Con «Preguntar solo si hay riesgo», un comando **run** se ejecuta dentro del sandbox sin tarjeta, y un comando **ask** muestra una tarjeta cuya respuesta vale solo para esta vez. Un comando que es **ask** solo porque Arslan no puede leerlo (`curl … | sh`) se ejecuta dentro del sandbox, sin conexión y sin tarjeta. «Preguntar en cada paso» pregunta antes de cada comando nuevo; «Preguntar solo si hay riesgo» recurre a él, y dice por qué, mientras el sandbox esté apagado o no pueda arrancar, la carpeta de trabajo sea tu carpeta de inicio o Arslan no pueda guardar un punto de control para deshacer. Un comando sale del sandbox solo con tu clic en su tarjeta (ese clic puede valer también para el resto de la conversación) o, si es un comando **run** que no escribe ningún archivo que se ejecute más tarde, con «Acceso total». Un comando **forbid** nunca se ejecuta. Lo que le dijiste a Arslan que recordara aparece en Ajustes › Lo que Arslan puede hacer › Respuestas recordadas, y allí puedes retirar cada respuesta. La puerta protege de errores e instrucciones coladas — no es una jaula: un comando que dejas salir del sandbox se ejecuta con tus permisos. Prueba 64 comandos en el [sitio del proyecto](https://aralem.dev/arslan/#gate).
 
 ## Manos, trabajo en segundo plano y el iPhone
 
@@ -133,12 +133,13 @@ Reconocimiento de texto en imágenes y PDF escaneados, la postura de seguridad c
 
 ## Estado — honestos sobre lo comprobado
 
-- **Pre-v1.** Por ahora solo macOS 11+ en Apple Silicon. Los sandboxes son seatbelt de macOS; en otras plataformas el Python generado se rechaza y los comandos de shell se ejecutan sin sandbox, indicándolo.
+- **Pre-v1.** Por ahora solo macOS 11+ en Apple Silicon. Los sandboxes son seatbelt de macOS; en otras plataformas el Python generado se rechaza, y un comando de shell pregunta primero (salvo que la conversación esté en «Acceso total») y luego se ejecuta sin sandbox, indicándolo.
 - **Tu propia clave de modelo.** Arslan funciona con tu cuenta; te factura tu proveedor. El transporte nativo de herramientas está implementado y probado a nivel de protocolo para rutas compatibles con OpenAI, Anthropic y Gemini — no es una certificación en vivo de cada modelo o endpoint.
 - **Hands aún no puede hacer clic en una posición de la pantalla ni arrastrar.** Llega a una ventana de otro escritorio yendo allí un momento (mientras tomar prestado el primer plano esté activado). Una tecla pulsada en los ~50 ms en que una app salta al frente va a esa app, y una ventana grande (Notas con muchas notas) puede tardar 10–20 segundos en leerse.
 - **Arslan para iPhone llega pronto a la App Store.** La parte de Mac está en 0.1.53.
 - **El gasto tiene un límite por defecto, no una garantía.** Cada respuesta y cada tarea en segundo plano se detiene en 2 $ de gasto en el modelo (Ajustes › Segundo plano), contando solo los modelos con precio conocido; pon aun así un límite duro en la facturación de tu proveedor.
-- **Por defecto cada comando nuevo pregunta primero, y las tareas programadas no ejecutan comandos** (0.1.63).
+- **«Preguntar solo si hay riesgo» vuelve a ser el valor por defecto (0.1.64).** Un comando se ejecuta sin tarjeta salvo que una regla lo señale, dentro de un sandbox que lo deniega todo por defecto y cuya única red es el proxy del propio Arslan. Solo los servidores MCP que instala Arslan se ejecutan en ese sandbox; uno que añades a mano, o que importas de Claude Code o Codex, se ejecuta fuera. La ejecución propia de una tarea programada ejecuta, dentro del sandbox, solo los comandos que ese modo ejecutaría sin tarjeta; los demás se rechazan y aparecen bajo la tarea en la página «Programadas».
+- **Algunos comandos todavía se leen como propios de otro programa (0.1.65).** Un comando de la lista de nunca (**forbid**) iniciado mediante un ejecutor de paquetes, o mediante un programa que inicia comandos y que Arslan no tiene en su lista, puede ejecutarse sin tarjeta: dentro del sandbox y, cuando la conversación puede ejecutar comandos fuera de él, también fuera, y puede enviar datos. Hay un arreglo previsto para 0.1.66; los detalles están en [SECURITY.md](SECURITY.md).
 - Las API, esquemas y valores predeterminados pueden cambiar antes de v1.
 
 ## Comunidad

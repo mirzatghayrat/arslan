@@ -2497,5 +2497,30 @@
       }
     ],
     "commit_count_no_merges_since_previous_tag": 719
+  },
+  {
+    "version": "v0.1.65",
+    "title": "热修复：更仔细地读命令、安装请求、快速提问、定时任务",
+    "date": "2026-11-30",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-11-30T06:27:28Z",
+    "published_at_shanghai": "2026-11-30T14:27:28+08:00",
+    "summary": "又一个让程序运行另一个程序的选项被当作命令来读；读取更多启动器写法，其下属于 forbid 的命令被拒绝；添加 MCP 服务、技能或插件的请求被引到安装卡片；修复快速提问、在对话忙碌时触发的定时任务和 recall 的 note 类别；说明列出四项计划在 0.1.66 修复的已知限制。",
+    "status": "published_stable",
+    "tagged_commit": "cc7ae6a8c30fda9b6393bdf6ee54d59f3b0b0e75",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.65",
+        "published_at": "2026-11-30T06:27:28Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.64...v0.1.65"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 46
   }
 ]
