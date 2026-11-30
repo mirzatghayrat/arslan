@@ -1,7 +1,7 @@
-<section class="chapter" id="versions"><h2><span class="num">16 / 版本附录</span>从 0.1.0 到 0.1.64 的完整变化记录</h2>
-<p>本附录覆盖 v0.1.0–v0.1.64 共 65 个稳定格式版本标签，以及 0.1.40 的预览支线和 0.1.59 的 beta。以 2026 年 11 月 29 日核对的公开发布记录为准，GitHub 当前可见 <strong>64 个正式 Release 和 6 个预发布 Release，共 70 个</strong>。v0.1.39 有版本标签，但当前没有对应公开 Release。</p>
-<p>最新正式版 v0.1.64 发表于北京时间 <strong>2026 年 11 月 18 日 20:51:31</strong>；原始 UTC 时间是 11 月 18 日 12:51:31。下表统一使用北京时间的日期。除明确标出的 v0.1.39 标签日期外，日期均来自 Release 的 <code>published_at</code>，不以提交日期代替发布日期。</p>
-<div class="note"><strong>版本变化不等于当前能力的累加。</strong>表格描述各版当时的变化。专家编排在 0.1.44–0.1.48 退役，旧专家方法可以转为 Skill；0.1.32 的独立朗读开关也在 0.1.48 移除。判断当前行为，应以 0.1.64 的实现与明确标注的限制为准。</div>
+<section class="chapter" id="versions"><h2><span class="num">16 / 版本附录</span>从 0.1.0 到 0.1.65 的完整变化记录</h2>
+<p>本附录覆盖 v0.1.0–v0.1.65 共 66 个稳定格式版本标签，以及 0.1.40 的预览支线和 0.1.59 的 beta。以 2026 年 11 月 30 日核对的公开发布记录为准，GitHub 当前可见 <strong>65 个正式 Release 和 6 个预发布 Release，共 71 个</strong>。v0.1.39 有版本标签，但当前没有对应公开 Release。</p>
+<p>最新正式版 v0.1.65 发表于北京时间 <strong>2026 年 11 月 30 日 14:27:28</strong>；原始 UTC 时间是 11 月 30 日 06:27:28。下表统一使用北京时间的日期。除明确标出的 v0.1.39 标签日期外，日期均来自 Release 的 <code>published_at</code>，不以提交日期代替发布日期。</p>
+<div class="note"><strong>版本变化不等于当前能力的累加。</strong>表格描述各版当时的变化。专家编排在 0.1.44–0.1.48 退役，旧专家方法可以转为 Skill；0.1.32 的独立朗读开关也在 0.1.48 移除。判断当前行为，应以 0.1.65 的实现与明确标注的限制为准。</div>
 <!-- RELEASE_TIMELINE -->
 <label class="search-row screen-only" for="version-search"><input id="version-search" type="search" aria-label="搜索版本或更新关键词" placeholder="搜索版本或关键词，例如：OCR、记忆、沙箱" autocomplete="off"><span id="version-count" aria-live="polite"></span></label>
 <div class="table-wrap"><table id="version-table"><thead><tr><th>版本</th><th>北京时间</th><th>发布状态</th><th>主要变化</th></tr></thead><tbody>
@@ -70,6 +70,7 @@
 <tr data-version="v0.1.62"><th><a href="https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.62">v0.1.62</a></th><td>2026-10-18</td><td>正式发布</td><td><strong>长命令能跑完、更少的“需要你检查”、MCP 工具不会让聊天失败</strong><br>一次修复版本。终端命令按它所请求的时长运行（默认 2 分钟，最多 10 分钟），时间限制会保留它已打印的内容；“需要你检查”只用于动作可能在 Mac 之外留下痕迹、而 Arslan 无法判断的情形；MCP 工具描述被重塑为 Anthropic、OpenAI-compatible 提供商和 Gemini 都接受的形式，提供商仍然拒绝的工具会被排除，而不是让回复失败；常见终端写法的 <code>osascript</code> 和 <code>shortcuts run</code> 每次都询问；写入文件绝不顺着链接跑出工作文件夹。更正了 0.1.61 说明里的两行。</td></tr>
 <tr data-version="v0.1.63"><th><a href="https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.63">v0.1.63</a></th><td>2026-10-27</td><td>正式发布</td><td><strong>回复中途改变方向、回答随书写显示、撤销一个回合</strong><br>每条新的终端命令默认先询问，定时任务不运行命令；回复期间输入的消息会在下一步到达它；回答随书写流式显示（OpenAI-compatible 提供商、Claude、Gemini）；最多四个连续的读取同时运行；“撤回这一轮”从检查点把工作文件夹放回去；文件以附件形式返回，iPhone 上也一样；先用模型自己的搜索；每次请求携带的工具更少；MCP 工具按它们的作用来询问；每个任务 $2 的上限；桌面应用的服务被锁紧；专家时代的代码被移除（产品代码比 0.1.62 少 12,514 行）。说明中列出了被挪到 0.1.64 的事项，以及两项没有达到的发布前标准。</td></tr>
 <tr data-version="v0.1.64"><th><a href="https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.64">v0.1.64</a></th><td>2026-11-18</td><td>正式发布</td><td><strong>只在必要时询问、命令在沙箱里运行、旁聊、子会话</strong><br>“仅在有风险时询问”重新成为默认，每个对话有自己的模式（计划、每步都问、仅在有风险时询问、完全访问）；终端命令、Python 和 MCP 服务在默认拒绝的沙箱里运行，唯一的网络出口是 Arslan 自己的代理，逐个判断站点；定时任务在沙箱里运行无需确认的命令；对话旁边可开旁聊；子会话在后台运行并回报；可以从 iPhone 快速提问；进度页先列出等你处理的事，定时任务有了自己的页面；收件箱和晨报已移除。</td></tr>
+<tr data-version="v0.1.65"><th><a href="https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.65">v0.1.65</a></th><td>2026-11-30</td><td>正式发布</td><td><strong>热修复：更仔细地读命令、安装请求、快速提问、定时任务</strong><br>又有一个让程序去运行另一个程序的选项（<code>sort --compress-program</code>）被当作命令来读；能读取的启动器写法更多了（换了大小写、某个词加引号、tmux 的全局选项、<code>tmux respawn-window</code>），所以它们下面属于 forbid 的命令会被拒绝；添加 MCP 服务、技能或插件的请求被引到安装卡片；快速提问不再把 iPhone 按钮的中文标签放进非中文的回复，并且能查看 Arslan 自己的状态；在对话忙碌时触发的定时任务会等到下一次检查；<code>recall</code> 的 note 类别会返回记忆；只在行号和列号上有差别的 lint 报告不再被当作重复输出而停下；记忆编辑器里那个已禁用的专家范围已移除。说明列出四项新的已知限制，计划在 0.1.66 修复。</td></tr>
 </tbody></table></div>
 <h3>0.1.40 的预览支线：编号存在不代表已经发布</h3>
 <p>公开预发布版是 beta.3、beta.5 和 beta.6。beta.1、beta.2 保留候选标签与相关记录；beta.4 未单独发布，改动并入 beta.5。不能把六个编号理解为六次面向用户的公开预发布。</p>

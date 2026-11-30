@@ -43,7 +43,7 @@
 > *“Notlar'da bu toplantının üç maddesiyle bir not oluştur.”*<br/>
 > *“Her sabah 9'da bu sayfaya bak, fiyat değiştiyse bana söyle.”*
 
-O çalışırken sen konuşmaya devam edersin. Silen, gönderen, kuran ya da başka bir uygulamaya dokunan her şey **önce sana sorar** — Mac'inde ya da iPhone'unda.
+O çalışırken sen konuşmaya devam edersin. Gönderen, yayımlayan, çalışma klasörünün dışında silen, bir yetenek kuran ya da başka bir uygulamaya dokunan her şey **önce sana sorar** — Mac'inde ya da iPhone'unda.
 
 ## Bir dakikada başla
 
@@ -53,13 +53,13 @@ O çalışırken sen konuşmaya devam edersin. Silen, gönderen, kuran ya da ba�
 
 Bu kadar. Hesap yok, kayıt yok, Arslan sunucusu yok.
 
-## 0.1.63'te yeni — yanıt sürerken yön değiştir, yanıtlar yazıldıkça görünür, bir turu geri al
+## 0.1.65'te yeni — bir hotfix: komutlar daha yakından okunuyor, kurulum istekleri, hızlı soru, zamanlanmış görevler
 
-Arslan çalışırken bir mesaj yaz; mesaj yanıta bir sonraki adımında ulaşır. Yanıtlar model yazdıkça görünür, en fazla dört okuma aynı anda çalışır ve bir tur çalışma klasörünü ilk kez değiştirmeden önce Arslan bir kontrol noktası kaydeder; böylece "Bu turu geri al" dosyaları yerine koyar. İstediğin dosyalar ek olarak geri gelir, iPhone'da da. Önce iki güvenlik değişikliği: **her yeni terminal komutu artık çalışmadan önce sorar** (Ayarlar › Arslan'ın neye izni var › Terminal'den eski haline dönebilirsin) ve **zamanlanmış görevler hiçbir komut çalıştırmaz** — bu sürümde komut gerektiren bir adım atlanır ve Gelen Kutusu'nda listelenir. Her yanıt ve her arka plan görevi ayrıca varsayılan olarak $2 tutarındaki model harcamasında durur ve uzman dönemine ait kod kaldırıldı (0.1.62'ye göre 12.514 satır daha az ürün kodu). Notlar ayrıca 0.1.64'e kalanları ve kaçırdığımız iki yayın öncesi eşiği de listeliyor. [Tüm sürüm notları →](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.63)
+0.1.65, 0.1.64'ün üzerine bir hotfix'tir. Önce iki güvenlik düzeltmesi: bir programa başka bir program çalıştırtan bir seçenek daha artık komut olarak okunuyor (sanal alanın dışında her seferinde sorar; önceden böyle gizlenmiş bir komut kart olmadan çalışıyordu) ve daha fazla başlatıcı biçiminin arkasındaki, asla listesindeki (**forbid**) bir komut kendi kuralıyla reddediliyor. Bir MCP sunucusu, beceri ya da eklenti ekleme isteği kurulum kartına yönlendiriliyor. iPhone'dan sorulan hızlı bir soru, yeni sohbet düğmesinin adını yalnızca yanıtın dilinde veriyor ve Arslan'ın kendi durumuna bakabiliyor. Meşgul bir sohbete denk gelen zamanlanmış bir görev, hata olarak kaydedilmek yerine bir sonraki tiki bekliyor ve note türüyle `recall` bellek döndürüyor. Hâlâ duran açıklardan biri (düzeltmeleri 0.1.66 için planlandı): bir paket çalıştırıcısı üzerinden ya da Arslan'ın listesinde olmayan bir program üzerinden başlatılan, asla listesindeki bir komut kart olmadan çalışabilir. [Tüm sürüm notları →](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.65)
 
 Son sürümler:
-- **[0.1.62](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.62)** — uzun komutlar biter: bir komut kendi sınırına kadar çalışır (varsayılan 2 dakika, en fazla 10), "kontrol etmen gerek" yalnızca gerçekten bir şey olmuş olabilirse çıkar, MCP araç açıklamaları artık bir sohbeti bozamaz ve bir dosyaya yazmak çalışma klasörünün dışına çıkan bir bağlantıyı asla izlemez.
-- **[0.1.61](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.61)** — her yerde tek onay kartı (sohbet, Gelen Kutusu, island, iPhone), kendiliğinden başlayan MCP sunucuları ve reddedilen bir `temperature` ayarından sonra yeniden çalışan Claude.
+- **[0.1.64](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.64)** — yalnızca önemli olduğunda sorar: “Yalnızca riskliyse sor” (Ask only when risky) yeniden varsayılan; her sohbetin kendi modu var (Plan, Her adımda sor, Yalnızca riskliyse sor, Tam erişim); terminal komutları, Python ve Arslan'ın kurduğu MCP sunucuları, varsayılan olarak her şeyi reddeden ve tek ağı Arslan'ın kendi proxy'si olan bir sanal alanda çalışır; zamanlanmış görevler yeniden komut çalıştırır, sanal alanın içinde; yan sohbetler, alt oturumlar, iPhone'dan hızlı sorular ve bir “Zamanlanmış” (Scheduled) sayfası geldi; Gelen Kutusu ve sabah özeti kaldırıldı; hedef modu sürümde var, varsayılan olarak kapalı.
+- **[0.1.63](https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.63)** — yanıt sürerken yön değiştirme, yazıldıkça görünen yanıtlar, bir turun dosya değişiklikleri için "Bu turu geri al" ve yanıt başına ve arka plan görevi başına varsayılan $2 tutarında model harcaması sınırı. O sürümde her yeni komut önce soruyordu ve zamanlanmış görevler hiçbir komut çalıştırmıyordu; 0.1.64 ikisini de değiştirdi.
 
 <div align="center">
   <img src="docs/assets/readme/devices.jpg" alt="Mac'te Arslan — arka planda faturaları toplayan bir iş — ve bekleyen bir onayı gösteren iPhone için Arslan" width="100%">
@@ -90,7 +90,7 @@ Son sürümler:
 | **Mesaj** | Pencereden, iPhone'undan ya da sesinle — tek sohbet, tek döngü | `server/orchestrator/arslan.py`, `server/services/phone_bridge.py` |
 | **Döngü** | Yerel araç çağrıları; planı ana süreç tutar; yarıda kesilen yanıt tahmin yerine devam eder; model çağrısı başına 75 sn | `server/orchestrator/tool_loop.py` |
 | **Politika** | `run` · `ask` · `forbid`, komut metninin saf bir fonksiyonu | `server/services/terminal_policy.py` (komut okuma ve sert taban Hermes Agent'tan uyarlandı, MIT) |
-| **Sanal alan** | macOS seatbelt: komutlar yalnızca çalışma klasörüne, geçici klasörlere ve önbelleklere yazar; SSH anahtarları, anahtar zinciri ve Arslan'ın verileri kapalı kalır; model anahtarları bir komuta asla ulaşmaz; bir komut kendi sınırına kadar çalışır, varsayılan 2 dk, en fazla 10 | `server/services/command_sandbox.py`, `terminal_exec.py` |
+| **Sanal alan** | macOS seatbelt, 0.1.64'ten beri varsayılan olarak her şeyi reddeder: bir komut yalnızca çalışma klasörüne, kendi geçici klasörüne ve Arslan'ın araç önbelleğine yazar; SSH anahtarları, anahtar zinciri, diğer uygulamaların verileri ve Arslan'ın verileri kapalı kalır; ağa yalnızca Arslan'ın kendi proxy'si üzerinden ulaşır; model anahtarları bir komuta asla ulaşmaz; bir komut kendi sınırına kadar çalışır, varsayılan 2 dk, en fazla 10 | `server/services/command_sandbox.py`, `sandbox_proxy.py`, `terminal_exec.py` |
 | **Sonuç** | Güvenilmez veri olarak sarılır ve sana ulaşmadan kontrol edilir; hiç yapılmamış işle ilgili iddiaları deterministik bir koruma yakalar | `server/orchestrator/untrusted.py`, `promise_guard.py` |
 
 ## Kapı
@@ -101,11 +101,11 @@ Son sürümler:
 
 | Cevap | Ne zaman | Örnekler (her biri `terminal_policy.assess()`'in gerçek cevabı) |
 |---|---|---|
-| **run** | Okuma, listeleme, dönüştürme, derleme, bir sayfa çekme | `ls -la ~/Downloads` · `ffmpeg -i talk.mov talk.mp4` · `npm run build` · `curl -s https://example.com` |
-| **ask** | Yıkıcı ya da senin adına dışarıya dönük | `rm -rf build/` · `git push --force` · `curl … \| sh` · `osascript …` · `brew install jq` · `mail -s …` · `scp … mac-mini:` |
-| **forbid** | Asla, “bir daha sorma” ile bile | `security find-generic-password … -w` · `cat ~/.arslan/secret_key` · `rm -rf ~` · `sudo …` · `shutdown` |
+| **run** | Okuma, listeleme, dönüştürme, derleme, bir sayfa çekme, çalışma klasöründeki dosyaları değiştirme | `ls -la ~/Downloads` · `ffmpeg -i talk.mov talk.mp4` · `npm run build` · `curl -s https://example.com` · `rm -rf build/` |
+| **ask** | Senin adına dışarıya dönük, çalışma klasörünün dışına ya da sisteme uzanan, ya da Arslan'ın okuyamadığı bir komut | `git push --force` · `npm publish` · `mail -s …` · `scp … mac-mini:` · `osascript …` · `rm -rf ~/Documents/old` · `kill -9 4242` · `curl … \| sh` |
+| **forbid** | Asla, hiçbir modda; kart gösterilmez | `security find-generic-password … -w` · `cat ~/.arslan/secret_key` · `rm -rf ~` · `sudo …` · `shutdown` |
 
-“Bir daha sorma” komut türüne göre hatırlanır ve Ayarlar › Gelişmiş'te listelenir; forbid kuralları asla hatırlanamaz. Kapı hatalara ve araya sızdırılmış talimatlara karşı korur — kafes değildir: izin verdiğin bir komut senin yetkilerinle çalışır. 0.1.63'ten itibaren yeni bir komut, yukarıdaki satırı ne derse desin, varsayılan olarak önce sorar. 64 komutu [proje sitesinde](https://aralem.dev/arslan/#gate) dene.
+Tablo, yalnızca komutun metninin belirlediği şeydir. 0.1.64'ten itibaren sonrasında ne olacağına, giriş kutusunun yanından seçilen sohbet modu karar verir: “Plan” (Plan), “Her adımda sor” (Ask every step), “Yalnızca riskliyse sor” (Ask only when risky; varsayılan) ya da “Tam erişim” (Full access). “Yalnızca riskliyse sor” modunda bir **run** komutu sanal alanın içinde kart olmadan çalışır, bir **ask** komutu ise yanıtı yalnızca bu sefer için geçerli olan bir kart gösterir. Yalnızca Arslan okuyamadığı için **ask** olan bir komut (`curl … | sh`) sanal alanın içinde, çevrimdışı ve kart olmadan çalışır. “Her adımda sor” her yeni komuttan önce sorar; sanal alan kapalıyken ya da başlatılamıyorken, çalışma klasörü ev klasörünken ya da Arslan geri alma için bir kontrol noktası kaydedemiyorken “Yalnızca riskliyse sor” ona geri döner ve nedenini söyler. Bir komut sanal alandan yalnızca sen kartına tıklayınca çıkar (bu tıklama sohbetin geri kalanını da kapsayabilir) ya da, sonradan çalışacak hiçbir dosya yazmayan bir **run** komutuysa, “Tam erişim” modunda çıkar. Bir **forbid** komutu asla çalışmaz. Arslan'a hatırlamasını söylediklerin Ayarlar › Arslan'ın neye izni var › Hatırlanan yanıtlar (Remembered answers) altında listelenir; her yanıtı oradan geri alabilirsin. Kapı hatalara ve araya sızdırılmış talimatlara karşı korur — kafes değildir: sanal alanın dışına çıkardığın bir komut senin yetkilerinle çalışır. 64 komutu [proje sitesinde](https://aralem.dev/arslan/#gate) dene.
 
 ## Eller, arka plan işleri ve iPhone
 
@@ -133,12 +133,13 @@ Görsellerde ve taranmış PDF'lerde metin tanıma, güvenlik duruşunun tamamı
 
 ## Durum — kanıtlanana dair dürüst
 
-- **Pre-v1.** Şimdilik yalnızca Apple Silicon'da macOS 11+. Sanal alanlar macOS seatbelt'tir; diğer platformlarda üretilen Python reddedilir, kabuk komutları ise sanal alan olmadan çalışır ve bu açıkça belirtilir.
+- **Pre-v1.** Şimdilik yalnızca Apple Silicon'da macOS 11+. Sanal alanlar macOS seatbelt'tir; diğer platformlarda üretilen Python reddedilir, bir kabuk komutu ise önce sorar (sohbet “Tam erişim” modunda değilse), sonra sanal alan olmadan çalışır ve bu açıkça belirtilir.
 - **Kendi model anahtarın.** Arslan senin hesabınla çalışır; faturayı sağlayıcın keser. Yerel araç taşıma OpenAI uyumlu, Anthropic ve Gemini yolları için uygulanmış ve protokol düzeyinde test edilmiştir — bu her model ya da uç noktanın canlı sertifikası değildir.
 - **Hands henüz ekrandaki bir konuma tıklayamıyor ya da sürükleyemiyor.** Başka bir masaüstündeki pencereye kısa bir süre oraya giderek ulaşır (önü ödünç alma açıkken). Bir uygulamanın öne fırladığı ~50 ms içinde basılan tuş o uygulamaya gider ve büyük bir pencerenin (çok notlu Notlar) okunması 10–20 saniye sürebilir.
 - **iPhone için Arslan yakında App Store'da.** Mac tarafı 0.1.53 ile geldi.
 - **Harcamanın varsayılan bir sınırı var, garantisi yok.** Her yanıt ve her arka plan görevi $2 tutarındaki model harcamasında durur (Ayarlar › Arka plan); yalnızca fiyatı bilinen modeller sayılır. Yine de sağlayıcının fatura panelinde kesin bir sınır koy.
-- **Varsayılan olarak her yeni komut önce sorar ve zamanlanmış görevler hiçbir komut çalıştırmaz** (0.1.63).
+- **“Yalnızca riskliyse sor” yeniden varsayılan (0.1.64).** Bir komut, bir kural onu işaretlemedikçe kart olmadan, varsayılan olarak her şeyi reddeden ve tek ağı Arslan'ın kendi proxy'si olan bir sanal alanın içinde çalışır. Bu sanal alanda yalnızca Arslan'ın kurduğu MCP sunucuları çalışır; elle eklediğin ya da Claude Code veya Codex'ten içe aktardığın bir sunucu onun dışında çalışır. Zamanlanmış bir görevin kendi çalışması, sanal alanın içinde, yalnızca bu modun kart olmadan çalıştıracağı komutları çalıştırır; geri kalanlar reddedilir ve “Zamanlanmış” sayfasında görevin altında listelenir.
+- **Bazı komutlar hâlâ başka bir programın kendi komutu olarak okunuyor (0.1.65).** Bir paket çalıştırıcısı üzerinden ya da komut başlatan ve Arslan'ın listesinde olmayan bir program üzerinden başlatılan, asla listesindeki (**forbid**) bir komut kart olmadan çalışabilir: sanal alanın içinde ve sohbet onun dışında komut çalıştırabiliyorsa dışında da; ayrıca veri gönderebilir. Düzeltme 0.1.66 için planlandı; ayrıntılar [SECURITY.md](SECURITY.md) içinde.
 - API'ler, şemalar ve varsayılanlar v1'den önce değişebilir.
 
 ## Topluluk
