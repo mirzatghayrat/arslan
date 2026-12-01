@@ -14,17 +14,15 @@ interface Props {
   onClose: () => void;
   onChanged: () => void;
   allLabels: string[];
-  /** open another note (a backlink click). Routed through BrainSection so the graph and
-   * the activity strip re-light with it, instead of swapping ids behind their backs. */
+  /** open another note (a backlink click): Materials shows it in place of this one. */
   onOpenNote?: (id: number, title: string) => void;
-  onHover?: (id: string | null) => void;
 }
 
 /** Hand-written markdown note editor — title + content + tags, [[wikilink]]
  * autocomplete fed by `allLabels` (note titles + every other Second-Brain leaf
  * label), AI 建议关联 (suggest links from the LLM) + backlinks. Mirrors the
  * dark-orange BrainEntryDetail chrome but is fully editable. */
-export default function NoteEditor({ noteId, onClose, onChanged, allLabels, onOpenNote, onHover }: Props) {
+export default function NoteEditor({ noteId, onClose, onChanged, allLabels, onOpenNote }: Props) {
   const { t: tr } = useTranslation();
   const [note, setNote] = useState<NoteDto | null>(null);
   const [title, setTitle] = useState("");
@@ -286,8 +284,6 @@ export default function NoteEditor({ noteId, onClose, onChanged, allLabels, onOp
               (note.backlinks ?? []).map((b) => (
                 <button key={b.id} type="button" className="note-editor__backlink"
                   data-testid="backlink"
-                  onMouseEnter={() => onHover?.(`note:${b.id}`)}
-                  onMouseLeave={() => onHover?.(null)}
                   onClick={() => void (async () => {
                     // 🔴 Navigating away would DISCARD unsaved edits with no prompt —
                     // silent data loss, and the edits are the user's own typing. Ask

@@ -385,58 +385,53 @@ async def brain_graph() -> dict:
     return {"nodes": [self_node, *nodes, *tag_nodes, *ghosts.values()], "links": links}
 
 
+#: Chunks each search route may return before they are grouped into one row per material (Materials' search). Many
+#: chunks of one large material can fill it; `truncated` then says so.
+SEARCH_CHUNKS = 200
+
+
 @router.get("/brain/search")
-async def brain_search(q: str = Query(..., min_length=1),
+async def brain_search(q: str = Query(..., min_length=1, max_length=500),
                        limit: int = Query(20, ge=1, le=50)) -> dict:
-    """Search the brain through the SAME pipeline a spawn reads it with.
+    """Materials' content search (v0.1.66, memory merge: the user kept "search notes and materials" when the graph
+    went). The user's own page searching their own materials and notes, no model involved: every collection's
+    chunks through knowledge's FTS route (and its vector route, which uses only an installed local embedding model
+    without a task context, so the query never leaves the machine), and every note's title and text. Each result
+    carries the ref Materials lists it under (`material:coll:…`, `note:<id>`), so a hit opens that item.
 
-    The point is not "a search box" — BrainNav already filters the loaded tree
-    as a string match. The point is that what you see here is what the agent
-    sees: retrieve_scoped is the single retrieval entry point for dispatch and
-    for Arslan's own chat, so a result missing here is a result the agent would
-    also have missed.
+    Before v0.1.66 this ran `knowledge.retrieve_scoped`, which returns nothing without a bound task context (the
+    route binds none) and searches only a project's collections, never notes: it found nothing at all.
 
-    🔴 `ranking` IS A HONESTY FIELD, not metadata. knowledge.rerank is LEXICAL
-    overlap (CJK-aware), not semantic similarity. A relevance percentage beside
-    these rows would dress a word match as understanding, so the endpoint
-    reports which pipeline actually ran and the UI is tested for not rendering a
-    score. `hybrid` only when an embedding provider is configured.
+    🔴 `ranking` IS A HONESTY FIELD, not metadata: "hybrid" only when the vector route returned rows, else
+    "lexical" (FTS word match). No relevance score is returned. `truncated` says a capped list is capped: more
+    rows than `limit`, or a route that filled its SEARCH_CHUNKS pool (chunks are grouped into one row per material
+    only after the pool, so a full pool may have left a material out).
+    record_usage stays off: browsing your own materials is not the agent using them."""
+    from sqlalchemy import or_
 
-    `truncated` follows the /brain/usage-events precedent: a capped list that
-    does not say it was capped gets read as the complete answer.
+    from server.services import knowledge
 
-    record_usage=False on purpose: browsing your own memory is not the agent
-    using it, and counting it would inflate the usage counters that drive the
-    activity strip — the instrument would start measuring the person looking at
-    it.
-    """
-    from server.services import embedding_service, knowledge
-
-    hits = await knowledge.retrieve_scoped(
-        q, spawn_id=None, k=limit + 1, record_usage=False)
-
-    truncated = len(hits) > limit
-    hits = hits[:limit]
-
-    try:
-        ranking = "hybrid" if await embedding_service.active_provider() else "lexical"
-    except Exception:  # noqa: BLE001 — an unreadable provider must not fail the search
-        ranking = "lexical"
-
-    results = []
-    for source, text in hits:
-        kind, _, ref = (source or "").partition(":")
-        results.append({
-            "kind": kind or "material",
-            "ref": ref or source or "",
-            "title": (source or "").strip(),
-            # The snippet is the matched body, capped. Decision: results carry
-            # it so a hit can be judged without opening it.
-            "snippet": (text or "").strip()[:400],
-        })
-
-    return {"query": q, "ranking": ranking, "truncated": truncated,
-            "results": results}
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    async with db_session.AsyncSessionLocal() as db:
+        fts_ids, meta = await knowledge._fts_route(db, q, "1=1", {}, cap=SEARCH_CHUNKS)
+        vec_ids, vector_meta = await knowledge._vector_route(db, q, "1=1", {}, cap=SEARCH_CHUNKS)
+        meta.update(vector_meta)
+        notes = (await db.execute(select(Note.id, Note.title, Note.content).where(or_(
+            Note.title.ilike(f"%{escaped}%", escape="\\"), Note.content.ilike(f"%{escaped}%", escape="\\"),
+        )).order_by(Note.updated_at.desc()).limit(limit + 1))).all()
+    results = [{"kind": "note", "ref": f"note:{note_id}", "title": title, "snippet": (content or "").strip()[:400]}
+               for note_id, title, content in notes]
+    seen = set()
+    for chunk_id in knowledge.rrf_merge([ids for ids in (fts_ids, vec_ids) if ids], k=SEARCH_CHUNKS):
+        source, text, collection_id, spawn_id = meta[chunk_id]
+        ref = _mat_ref(collection_id, spawn_id, source)
+        if ref not in seen:                       # one row per material, its best chunk
+            seen.add(ref)
+            results.append({"kind": "material", "ref": ref, "title": (source or "").strip(),
+                             "snippet": (text or "").strip()[:400]})
+    full = len(fts_ids) >= SEARCH_CHUNKS or len(vec_ids) >= SEARCH_CHUNKS
+    return {"query": q, "ranking": "hybrid" if vec_ids else "lexical", "truncated": len(results) > limit or full,
+            "results": results[:limit]}
 
 
 @router.get("/brain/entry/{kind}/{ref:path}")

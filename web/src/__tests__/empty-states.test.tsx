@@ -44,11 +44,7 @@ const SITES: Site[] = [
     needsBody: true, needsAction: false,
     why: "the skill-import and MCP panels are on the same page",
   },
-  {
-    testId: "empty-brain-graph", file: "components/brain/BrainSection.tsx", panel: "Second brain graph",
-    needsBody: true, needsAction: false,
-    why: "the feed field IS the left panel the copy points at",
-  },
+  // v0.1.66: the brain graph (empty-brain-graph) is gone with the memory merge; Memory is the list.
   // 0.1.44: the sidebar expert picker (empty-sidebar-spawns) is gone with the experts.
   {
     testId: "empty-skills-filtered", file: "components/CapabilityCatalog.tsx", panel: "Skills, filtered",

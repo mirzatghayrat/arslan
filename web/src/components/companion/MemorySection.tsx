@@ -1,36 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import BrainSection from "../brain/BrainSection";
 import { Button } from "../kit";
 import Materials from "./Materials";
 import MemoryList from "./MemoryList";
 
-export const MEMORY_VIEW_KEY = "arslan.memory.view";
-/** 0.1.55 §13: one page with two views. Materials is a sub-page reached from the rail. */
-export type MemoryView = "list" | "graph";
-export function initialMemoryView(legacy: boolean): MemoryView {
-  try {
-    const value = localStorage.getItem(MEMORY_VIEW_KEY);
-    if (value === "list" || value === "graph") return value;
-    // Before 0.1.55 the views were about / materials / graph.
-    if (value === "about" || value === "materials") return "list";
-  } catch { /* Storage is optional. */ }
-  return legacy ? "graph" : "list";
-}
-
 type MaterialsMode = "browse" | "feed" | "note";
 
-export default function MemorySection({ legacy = false }: { legacy?: boolean }) {
+/** 0.1.55 §13, v0.1.66: one page, one view (the list, with "To sort" as the one review inbox). Materials is a
+ *  sub-page reached from the rail or "Add". The view choice older versions stored (`arslan.memory.view`) is no
+ *  longer read. */
+export default function MemorySection() {
   const { t } = useTranslation();
-  const [view, setView] = useState<MemoryView>(() => initialMemoryView(legacy));
   const [materials, setMaterials] = useState<MaterialsMode | null>(null);
   const [addRequest, setAddRequest] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    try { localStorage.setItem(MEMORY_VIEW_KEY, view); } catch { /* Storage is optional. */ }
-  }, [view]);
   useEffect(() => {
     if (!menuOpen) return;
     const close = (event: MouseEvent) => { if (!menu.current?.contains(event.target as Node)) setMenuOpen(false); };
@@ -41,7 +26,7 @@ export default function MemorySection({ legacy = false }: { legacy?: boolean }) 
   }, [menuOpen]);
   const add = (what: "memory" | "feed" | "note") => {
     setMenuOpen(false);
-    if (what === "memory") { setMaterials(null); setView("list"); setAddRequest(n => n + 1); }
+    if (what === "memory") { setMaterials(null); setAddRequest(n => n + 1); }
     else setMaterials(what);
   };
   const item = "block w-full rounded-md px-3 py-1.5 text-left text-[13px] hover:bg-fill";
@@ -64,16 +49,10 @@ export default function MemorySection({ legacy = false }: { legacy?: boolean }) 
           <button role="menuitem" className={item} onClick={() => add("note")}>{t("memoryPage.addNote")}</button>
         </div>}
       </div>
-      {!materials && <div role="tablist" aria-label={t("memoryPage.title")} className="inline-flex rounded-lg bg-fill p-0.5">
-        {(["list", "graph"] as const).map(key => <button key={key} role="tab" aria-selected={view === key} data-testid={`memory-view-${key}`}
-          className={`rounded-md px-3 py-1 text-[12.5px] ${view === key ? "bg-background font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-          onClick={() => setView(key)}>{t(key === "list" ? "memoryPage.viewList" : "memoryPage.viewGraph")}</button>)}
-      </div>}
     </header>
     <div className="relative flex min-h-0 flex-1">
       {materials ? <Materials mode={materials} />
-        : view === "list" ? <MemoryList addRequest={addRequest} onAddHandled={() => setAddRequest(0)} onOpenMaterials={setMaterials} />
-        : <BrainSection page />}
+        : <MemoryList addRequest={addRequest} onAddHandled={() => setAddRequest(0)} onOpenMaterials={setMaterials} />}
     </div>
   </div>;
 }

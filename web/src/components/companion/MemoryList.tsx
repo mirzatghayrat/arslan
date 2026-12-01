@@ -89,10 +89,9 @@ export function withCore(entry: MemoryEntry, core: MemoryWrite["core"]): MemoryW
 
 /** INB2 (v0.1.64): "To sort" groups what was not remembered directly by why it waits. A memory entry's proposal
  *  names its reason; every other one (confirmation_required, and all from before v0.1.64) is "other". */
-const TO_SORT = ["sensitive", "external_seen", "not_present", "curation", "other"] as const;
+const TO_SORT = ["sensitive", "external_seen", "not_present", "other"] as const;
 const WAITS_BECAUSE = new Set<string>(["sensitive", "external_seen", "not_present"]);
-const sortGroup = (item: PendingMemoryItem) => item.source === "curation" ? "curation"
-  : item.reason && WAITS_BECAUSE.has(item.reason) ? item.reason : "other";
+const sortGroup = (item: PendingMemoryItem) => item.reason && WAITS_BECAUSE.has(item.reason) ? item.reason : "other";
 
 /** Most recently used first; never-used ones after, newest edit first. */
 export function byRecentUse(a: MemoryEntry, b: MemoryEntry): number {
@@ -280,7 +279,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     setLoading(true); setError(null);
     try {
       const [memories, projectRows, waiting, earlier, learned, numbers] = await Promise.all([companionApi.memories(), companionApi.projects(),
-        loadPendingMemory(t).catch(() => [] as PendingMemoryItem[]), companionApi.noticedEarlier().catch(() => ({ count: 0 })),
+        loadPendingMemory().catch(() => [] as PendingMemoryItem[]), companionApi.noticedEarlier().catch(() => ({ count: 0 })),
         lessonsApi.list().catch(() => [] as Lesson[]), companionApi.memoryStats().catch(() => null)]);
       if (request === generation.current) {
         setNoticed(earlier.count); setPractices(learned); setStats(numbers);
@@ -395,8 +394,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     </div>;
   };
 
-  const pendingLabel = (item: PendingMemoryItem) => item.source === "curation" ? t("pendingMemory.apply")
-    : item.sensitive ? t("pendingMemory.keepLocal") : t("pendingMemory.keep");
+  const pendingLabel = (item: PendingMemoryItem) => item.sensitive ? t("pendingMemory.keepLocal") : t("pendingMemory.keep");
 
   return <section className="h-full overflow-y-auto px-5 py-5 sm:px-8" aria-label={t("memoryPage.title")}>
     <div className="mx-auto flex max-w-6xl flex-col gap-5 lg:flex-row lg:items-start">
@@ -421,7 +419,8 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
         {/* INB2 (v0.1.64): "To sort", folded. What was not remembered directly, by why it waits; nothing here is
             pushed or counted in the badge, and nothing is answered on its own: every row stays as it was until
             the user answers it, and "Use all" for what was noticed earlier stays.
-            DELETE-BY: v0.1.65 when memory files land (the "To sort" rows are merged into them) */}
+            v0.1.66 (memory merge): the one review inbox; the graph's inbox and the v1 curation cards are gone.
+            DELETE-BY: v0.1.67 when memory files land (the "To sort" rows are merged into them) */}
         {(pending.length > 0 || noticed > 0) && <section data-testid="memory-to-sort" className="overflow-hidden rounded-xl bg-ask-soft">
           <h2 className="text-[12px]">
             <button type="button" aria-expanded={showPending} onClick={() => setShowPending(value => !value)}
@@ -445,7 +444,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
             return rows.length > 0 && <div key={group} data-testid={`to-sort-group-${group}`} className="border-t border-ask/10">
               <h3 className="px-4 pb-0.5 pt-2 text-[11px] font-semibold text-ask">{t(`memoryPage.toSortGroup_${group}`)} <span className="font-mono">{rows.length}</span></h3>
               {rows.map(item => <ProposalRow key={item.key} testId={`pending-memory-${item.key}`} text={item.text}
-                meta={<><Tag>{t(`pendingMemory.source.${item.source}`)}</Tag>{item.sensitive ? <Tag tone="danger">{t("memoryPage.sensitive")}</Tag> : null}
+                meta={<>{item.sensitive ? <Tag tone="danger">{t("memoryPage.sensitive")}</Tag> : null}
                   {item.proposal && <button className="hover:text-foreground" onClick={() => setDialog({ kind: "proposal", proposal: item.proposal! })}>{t("memoryPage.review")} ›</button>}</>}
                 actions={<>
                   <Button size="sm" tone="primary" disabled={busy} onClick={() => void answer(item.accept)}>{pendingLabel(item)}</Button>

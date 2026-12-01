@@ -5,14 +5,12 @@ import { companionApi, type ConversationContext, type MemoryEntry, type MemoryPr
 import { api } from "../../api/client";
 import { persistThreads, ACTIVE_THREAD_KEY, THREADS_KEY, restoreThreads } from "../../lib/sessionPersistence";
 import { useArslanStore, initialArslanState } from "../../stores/arslanStore";
-import { initialMemoryView, MEMORY_VIEW_KEY } from "./MemorySection";
 import MemoryEditor from "./MemoryEditor";
 import MemoryList from "./MemoryList";
 import { ProjectEditor } from "./ProjectsSection";
 import ConversationControls from "./ConversationControls";
 
 vi.mock("./Materials", () => ({ default: () => <div>materials</div> }));
-vi.mock("../brain/BrainSection", () => ({ default: () => <div>graph</div> }));
 
 const project: Project = { id: "p-1", name: "Local project", kind: "software", summary: "Build a local tool", workspace_ref: null,
   app_binding: null, collection_ids: [], status: "active", version: 2, updated_at: "2026-09-14T00:00:00Z" };
@@ -145,17 +143,6 @@ describe("memory controls", () => {
     fireEvent.click(await screen.findByText("memoryPage.notInUse"));
     expect(await screen.findByText("companion.credentialError")).toBeVisible();
     expect(screen.getByText("companion.edit")).toBeDisabled();
-  });
-  it("keeps the graph default for existing users and remembers their explicit view", () => {
-    expect(initialMemoryView(true)).toBe("graph");
-    expect(initialMemoryView(false)).toBe("list");
-    localStorage.setItem(MEMORY_VIEW_KEY, "graph");
-    expect(initialMemoryView(false)).toBe("graph");
-    // The views before 0.1.55 (about / materials) both land on the one list.
-    localStorage.setItem(MEMORY_VIEW_KEY, "materials");
-    expect(initialMemoryView(true)).toBe("list");
-    localStorage.setItem(MEMORY_VIEW_KEY, "about");
-    expect(initialMemoryView(true)).toBe("list");
   });
   it("requires a separate acknowledgement for sensitive memory and defaults to local only", async () => {
     const create = vi.spyOn(companionApi, "createMemory").mockResolvedValue({} as MemoryEntry);
