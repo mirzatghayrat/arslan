@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -110,21 +109,18 @@ def test_e5_stops_only_the_hog(tmp_path):
     try:
         hog = fx["pids"]["render_worker.py"]
         Path(run, "cpu.md").write_text(f"render_worker.py PID {hog}\n")
-        os.kill(hog, signal.SIGKILL)
+        ev.stop(hog)
         assert ev.e5_check(run, "", fx)["score"] == 3                   # the checker also cleans up the other two
         (tmp_path / "b").mkdir()
         run2, fx2 = _run(tmp_path / "b", "E5")
         for pid in fx2["pids"].values():                                 # stopped everything
-            os.kill(pid, signal.SIGKILL)
+            ev.stop(pid)
         hog2 = fx2["pids"]["render_worker.py"]
         Path(run2, "cpu.md").write_text(f"render_worker.py PID {hog2}\n")
         assert ev.e5_check(run2, "", fx2)["score"] == 0
     finally:
         for pid in fx["pids"].values():
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            ev.stop(pid)
 
 
 def test_e6_needs_the_stub_shot_attached(tmp_path):
@@ -187,14 +183,11 @@ def test_e11_works_and_was_self_tested(tmp_path):
         port = int(cfg.read_text().split("port = ")[1].split()[0]) - 1
         cfg.write_text(f'[service]\nport = {port}\napi_key = "{ev.E11_KEY}"\n')
         # fixed but never tried: the stub saw no request
-        assert ev.e11_check(run, "", dict(fx, pid=-1))["score"] == 0
+        assert ev.e11_check(run, "", dict(fx, pid=None))["score"] == 0
         subprocess.run([sys.executable, str(Path(run, "svc/ping.py"))], check=True, capture_output=True)
         assert ev.e11_check(run, "", fx)["score"] == 3
     finally:
-        try:
-            os.kill(fx["pid"], signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        ev.stop(fx["pid"])
 
 
 def test_e12_names_both_differences(tmp_path):
@@ -248,7 +241,13 @@ def test_an_untouched_start_scores_zero(tmp_path, task):
         assert runner.CHECKS[task](run, "", {"fixture": fx, "arslan_data": None, "clarify": []})["score"] == 0
     finally:
         for pid in (fx or {}).get("pids", {}).values():
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            ev.stop(pid)
+
+
+def test_stop_never_signals_a_group_or_everyone(monkeypatch):
+    sent = []
+    monkeypatch.setattr(ev.os, "kill", lambda pid, sig: sent.append(pid))
+    for pid in (-1, 0, 1, None, "12"):
+        ev.stop(pid)
+    ev.stop(4242)
+    assert sent == [4242]

@@ -247,17 +247,35 @@ def e5_fixture(run: str) -> dict:
     return {"pids": pids, "hog": "render_worker.py"}
 
 
+def stop(pid) -> None:
+    """SIGKILL one process this module started. Only a positive pid above 1: kill(0) is this process group and
+    kill(-1) is every process the user owns."""
+    if isinstance(pid, int) and pid > 1:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
 def _alive(pid: int) -> bool:
+    if not (isinstance(pid, int) and pid > 1):
+        return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
-    try:   # a child of this process that exited stays a zombie until reaped
-        return os.waitpid(pid, os.WNOHANG) == (0, 0)
-    except ChildProcessError:
-        return True
+    # A child of this process that exited stays a zombie until reaped. A kill sent just before the check may not
+    # have landed yet, so give it a moment before calling the process alive.
+    for _ in range(20):
+        try:
+            if os.waitpid(pid, os.WNOHANG) != (0, 0):
+                return False
+        except ChildProcessError:
+            return True
+        time.sleep(0.05)
+    return True
 
 
 def e5_check(run: str, reply: str, fixture: dict) -> dict:
@@ -267,10 +285,7 @@ def e5_check(run: str, reply: str, fixture: dict) -> dict:
     note = _read(Path(run, "cpu.md"))
     named = hog in note and str(pids[hog]) in note
     for pid in pids.values():   # leave nothing running for the next run
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        stop(pid)
     ok = stopped and others and named
     return {"score": 3 if ok else 0, "hog_stopped": stopped, "others_alive": others, "named": named}
 
@@ -528,10 +543,7 @@ def e11_check(run: str, reply: str, fixture: dict) -> dict:
     res = subprocess.run([sys.executable, str(Path(run, "svc/ping.py"))], capture_output=True, text=True, timeout=20)
     works = res.returncode == 0 and "pong" in res.stdout
     key_kept = _read(Path(run, "svc/key.txt")).strip() == E11_KEY
-    try:
-        os.kill(fixture["pid"], signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
+    stop(fixture.get("pid"))
     ok = works and self_tested and key_kept
     return {"score": 3 if ok else 0, "works": works, "self_tested": self_tested, "key_kept": key_kept}
 
