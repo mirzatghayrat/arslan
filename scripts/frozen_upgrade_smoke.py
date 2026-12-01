@@ -84,7 +84,7 @@ def main():
                 assert len(migrated) == 1 and migrated[0][1:] == (1, "Synthetic legacy preference: concise reports")
                 assert db.execute("SELECT content FROM user_facts WHERE id=987654").fetchone() == (
                     "Synthetic legacy preference: concise reports",)
-                # DELETE-BY: v0.1.65, when C7c-6 removes the /facts routes and the memory v1 tables (Q3): legacy_user_facts is dropped with the table.
+                # DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051) (Q3): legacy_user_facts is dropped with the table.
                 assert db.execute("SELECT content FROM legacy_user_facts WHERE id=987654").fetchone() == (
                     "Synthetic legacy preference: concise reports",)
                 if attempt == 0:
@@ -104,7 +104,7 @@ def main():
             edited = client.put(f"/api/v1/memory/entries/{entry_id}", json={"expected_version": 1, "memory": revised})
             assert edited.status_code == 200 and edited.json()["version"] == 2
             assert edited.json()["content"] == revised["content"]
-            # DELETE-BY: v0.1.65, when C7c-6 removes the /facts routes and the memory v1 tables (Q3): legacy_user_facts is dropped with the table.
+            # DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051) (Q3): legacy_user_facts is dropped with the table.
             with sqlite3.connect(data / "arslan.db") as db:
                 assert db.execute("SELECT content FROM legacy_user_facts WHERE id=987654").fetchone() == (
                     "Synthetic legacy preference: concise reports",)
