@@ -12,7 +12,6 @@ vi.mock("react-i18next", () => {
 import RememberedLine from "../components/RememberedLine";
 import MemoryList from "../components/companion/MemoryList";
 import { companionApi, type MemoryEntry, type MemoryProposal } from "../api/companion";
-import { api } from "../api/client";
 import { lessonsApi } from "../api/lessons";
 import { loadPendingMemory } from "../lib/pendingMemory";
 
@@ -54,8 +53,7 @@ describe("keeping a waiting write", () => {
     vi.spyOn(companionApi, "proposals").mockResolvedValue([
       proposal({ entry: entry({ sensitivity: sensitive ? "sensitive" : "normal" }) }, candidate)]);
     const resolve = vi.spyOn(companionApi, "resolveProposal").mockResolvedValue({} as never);
-    vi.spyOn(api, "listMemoryProposals").mockResolvedValue([]);
-    const [item] = await loadPendingMemory(((key: string) => key) as never);
+    const [item] = await loadPendingMemory();
     await item.accept();
     expect(resolve).toHaveBeenCalledWith(7, true, sensitive, cloud, 1);
   });
@@ -65,7 +63,6 @@ describe("keeping a waiting write", () => {
     vi.spyOn(companionApi, "projects").mockResolvedValue([]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
     vi.spyOn(companionApi, "memoryStats").mockResolvedValue(undefined as never);
-    vi.spyOn(api, "listMemoryProposals").mockResolvedValue([]);
     vi.spyOn(lessonsApi, "list").mockResolvedValue([]);
     vi.spyOn(companionApi, "proposals").mockResolvedValue([proposal({ waits_because: "external_seen" })]);
     const resolve = vi.spyOn(companionApi, "resolveProposal").mockResolvedValue({} as never);
