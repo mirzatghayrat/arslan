@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
+import time
 from datetime import datetime, timedelta
 
 from sqlalchemy import select, text
@@ -57,6 +59,8 @@ _NOT_A_CHAT_TURN = text(
     "AND json_extract(t.privacy, '$.driver.kind') = 'background' LIMIT 1")
 #: How many of the latest runs are looked through for the last chat turn.
 _LOOK_BACK = 5
+#: OpenAI's code for an account out of credit, which the window's own reading (`llm_errors.classify`) misses.
+_OUT_OF_QUOTA = re.compile(r"\binsufficient_quota\b")
 
 
 def _reason(status: str, error_kind: str | None, error_text: str | None) -> str | None:
@@ -77,6 +81,9 @@ def _reason(status: str, error_kind: str | None, error_text: str | None) -> str 
             sentence = messages.get(category)
             if sentence and stored.startswith(sentence):
                 return reason
+    # Stored raw, the window had no sentence for it. Only a provider's own error code, matched whole, is read.
+    if _OUT_OF_QUOTA.search(stored):
+        return _REASONS["payment"]
     return _UNKNOWN
 
 
@@ -124,27 +131,44 @@ _PERMISSIONS = {
     "accessibility": "Accessibility (clicking and typing in apps)",
     "screen_recording": "Screen Recording (window screenshots)",
 }
-#: The whole read, lost-reply recovery included (`hands_client._recover` waits up to 12 s more): a slow
-#: Hands leaves the fact out rather than holding the turn.
+#: The whole read, lost-reply recovery included (`hands_client._recover` waits up to 12 s more).
 STATUS_TIMEOUT = 2.0
+#: A turn never waits for Hands: it reads the last answer, at most this old, and an older one is fetched in
+#: the background for the turns after it. A permission the user just turned on can read as off this long.
+STATUS_MAX_AGE = 120.0
+_status: dict = {"at": None, "reply": None, "task": None}
+
+
+async def _refresh() -> None:
+    try:
+        from server.services import hands_client
+        reply = await asyncio.wait_for(
+            hands_client.call("status", {}, timeout=STATUS_TIMEOUT, start=False), STATUS_TIMEOUT)
+    except Exception:  # noqa: BLE001 — an unanswered status is no fact, never a failed turn
+        logger.info("Hands status not read for the turn note", exc_info=True)
+        reply = None
+    _status.update(at=time.monotonic(), reply=reply if isinstance(reply, dict) else None)
 
 
 async def mac_permissions() -> str | None:
     """The permissions Arslan Hands reports off, read the way Settings reads them (server/api/hands.py,
     `_status`). Only while Hands is turned on and already running: it is never started for this. A
-    permission Hands doesn't report is not named. Automation isn't in Hands' status, so it isn't here."""
+    permission Hands doesn't report is not named. Automation isn't in Hands' status, so it isn't here.
+    Never awaits Hands (`STATUS_MAX_AGE`): the first turn after Hands starts has no fact yet."""
     if not enabled("mac_permissions"):
         return None
     try:
         from server.services import hands_client, hands_service
         if not hands_service.settings()["enabled"] or not hands_client.running():
             return None
-        reply = await asyncio.wait_for(
-            hands_client.call("status", {}, timeout=STATUS_TIMEOUT, start=False), STATUS_TIMEOUT)
-    except Exception:  # noqa: BLE001 — an unanswered status is no fact, never a failed turn
-        logger.info("Hands status not read for the turn note", exc_info=True)
+    except Exception:  # noqa: BLE001 — unreadable settings are no fact, never a failed turn
+        logger.info("Hands settings not read for the turn note", exc_info=True)
         return None
-    off = [label for key, label in _PERMISSIONS.items() if reply.get(key) is False]
+    fresh = _status["at"] is not None and time.monotonic() - _status["at"] < STATUS_MAX_AGE
+    if not fresh and (_status["task"] is None or _status["task"].done()):
+        _status["task"] = asyncio.create_task(_refresh())
+    reply = _status["reply"] if fresh else None
+    off = [label for key, label in _PERMISSIONS.items() if reply is not None and reply.get(key) is False]
     if not off:
         return None
     return (f"On this Mac, Arslan Hands doesn't have {' or '.join(off)}. Steps that need it fail until "

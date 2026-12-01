@@ -65,6 +65,10 @@ def test_stored_text_that_is_not_a_window_sentence_is_never_read_or_quoted():
     # Raw text isn't classified: an unrelated "401" or "429" inside it would mislabel the failure.
     for raw in (RAW_402, "tool exited 401 times", "something odd happened"):
         assert facts._reason("failed", "HostError", raw) == facts._UNKNOWN
+    # OpenAI's out-of-credit code, which the window doesn't recognise, matched whole.
+    for raw in ('{"error":{"code":"insufficient_quota"}}', "Error: insufficient_quota."):
+        assert facts._reason("failed", "HostError", raw) == facts._REASONS["payment"]
+    assert facts._reason("failed", "HostError", "insufficient_quotas_unrelated") == facts._UNKNOWN
     assert facts._reason("failed", "model_error_after_text", "model_error_after_text") == facts._BROKE_OFF
     assert facts._reason("cancelled", None, None) == facts._STOPPED
     assert facts._reason("interrupted", None, None) == facts._RESTARTED
@@ -172,6 +176,15 @@ async def test_a_phone_turn_is_told_nobody_is_at_the_mac(execution_db, monkeypat
 
 # mac_permissions
 
+@pytest.fixture(autouse=True)
+async def _no_cached_status(monkeypatch):
+    monkeypatch.setattr(facts, "_status", {"at": None, "reply": None, "task": None})
+    yield
+    task = facts._status["task"]
+    if task is not None and not task.done():
+        task.cancel()
+
+
 def _hands(monkeypatch, reply, running=True, enabled=True):
     calls = []
 
@@ -186,24 +199,49 @@ def _hands(monkeypatch, reply, running=True, enabled=True):
     return calls
 
 
+async def _settled():
+    """The background read the last turn started, finished."""
+    if facts._status["task"] is not None:
+        await facts._status["task"]
+
+
+async def _read():
+    """A first turn, which starts the read and has no fact yet, then the next turn's line."""
+    assert await facts.mac_permissions() is None
+    await _settled()
+    return await facts.mac_permissions()
+
+
 async def test_only_the_permissions_that_are_off_are_named(monkeypatch):
     calls = _hands(monkeypatch, {"accessibility": True, "screen_recording": False})
-    line = await facts.mac_permissions()
+    line = await _read()
     assert "Screen Recording" in line and "Accessibility" not in line
     assert calls == [("status", facts.STATUS_TIMEOUT, False)]     # never starts Hands
-    _hands(monkeypatch, {"accessibility": True, "screen_recording": True})
+    for reply in ({"accessibility": True, "screen_recording": True}, {"accessibility": True}):  # none off; not reported
+        monkeypatch.setattr(facts, "_status", {"at": None, "reply": None, "task": None})
+        _hands(monkeypatch, reply)
+        assert await _read() is None
+
+
+async def test_a_turn_never_waits_for_hands_and_the_answer_is_kept_a_while(monkeypatch):
+    calls = _hands(monkeypatch, {"screen_recording": False})
+    await _read()
+    for _ in range(3):
+        assert "Screen Recording" in await facts.mac_permissions()
+    assert len(calls) == 1                                       # one read per STATUS_MAX_AGE
+    facts._status["at"] -= facts.STATUS_MAX_AGE + 1             # too old: not used, read again behind the turn
     assert await facts.mac_permissions() is None
-    _hands(monkeypatch, {"accessibility": True})                 # not reported: not named
-    assert await facts.mac_permissions() is None
+    await _settled()
+    assert len(calls) == 2 and "Screen Recording" in await facts.mac_permissions()
 
 
 async def test_hands_not_running_or_not_answering_gives_no_fact(monkeypatch):
     calls = _hands(monkeypatch, {"screen_recording": False}, running=False)
-    assert await facts.mac_permissions() is None and calls == []
+    assert await facts.mac_permissions() is None and calls == [] and facts._status["task"] is None
     calls = _hands(monkeypatch, {"screen_recording": False}, enabled=False)
-    assert await facts.mac_permissions() is None and calls == []
+    assert await facts.mac_permissions() is None and calls == [] and facts._status["task"] is None
     _hands(monkeypatch, TimeoutError())
-    assert await facts.mac_permissions() is None
+    assert await _read() is None
 
     def unreadable():
         raise OSError("settings unreadable")
@@ -211,9 +249,10 @@ async def test_hands_not_running_or_not_answering_gives_no_fact(monkeypatch):
     assert await facts.mac_permissions() is None
 
 
-async def test_a_wedged_hands_is_given_up_on_in_time(monkeypatch):
+async def test_a_wedged_hands_never_holds_the_turn(monkeypatch):
     """A Hands that takes the request and never answers: the real client would then ask for the lost
-    reply with a 12 s read (`_recover`). The fact gives up at STATUS_TIMEOUT instead."""
+    reply with a 12 s read (`_recover`). The turn doesn't wait at all; the background read gives up at
+    STATUS_TIMEOUT."""
     folder = tempfile.mkdtemp(prefix="hs")        # short: a socket path has a length limit
 
     async def wedged(reader, writer):
@@ -229,7 +268,10 @@ async def test_a_wedged_hands_is_given_up_on_in_time(monkeypatch):
         monkeypatch.setattr(facts, "STATUS_TIMEOUT", 0.3)
         started = time.monotonic()
         assert await facts.mac_permissions() is None
+        assert time.monotonic() - started < 0.1
+        await _settled()
         assert time.monotonic() - started < 1.5
+        assert await facts.mac_permissions() is None
     finally:
         server.close()
         shutil.rmtree(folder, ignore_errors=True)
@@ -247,7 +289,9 @@ async def test_hands_is_asked_only_on_a_turn_that_offers_its_tools(execution_db,
         seen = _capture(monkeypatch)
         await arslan._handle_answer(conversation, "what's the weather", lambda e: None, source="phone")
         assert "Arslan Hands" not in seen["notes"] + seen["quiet"]
-    assert calls == []
+    assert calls == [] and facts._status["task"] is None
+    await arslan._handle_answer("c-6", "click Save", lambda e: None)
+    await _settled()
     seen = _capture(monkeypatch)
     await arslan._handle_answer("c-6", "click Save", lambda e: None)
     # A quiet line: never in the notes that turn the status block on.
@@ -294,6 +338,7 @@ async def test_a_quiet_line_never_turns_the_status_block_on(monkeypatch):
 
 async def test_each_fact_switches_off(execution_db, monkeypatch):
     _hands(monkeypatch, {"screen_recording": False})
+    await _read()
 
     async def turn():
         await _run(execution_db, "c-5", "failed", "HostError", PAYMENT)
