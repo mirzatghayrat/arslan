@@ -1,4 +1,5 @@
 """H0's capability set, the harder eight (C7-C14), written 2026-11-29 after C2-C6 scored 15/15 on DeepSeek.
+Out of H0's capability set since 2026-12-01 (displaced by the user's everyday jobs, gate.SETS); still runnable.
 
 Same contract as tasks_capability: offline, file-based, deterministic; expected answers stay in ctx; a run scores
 3 or 0; these runs may be read and tuned against. Each aimed at roughly half on DeepSeek with a longer chain, a

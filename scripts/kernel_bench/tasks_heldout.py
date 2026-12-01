@@ -10,6 +10,7 @@ the held-out set is a pass rate, not a diagnosis). The classes follow harness pl
 - HO3 policy lookup with a superseded value (facts or sources: the newer file, named)
 - HO4 a report script that fails where it's run from (tool or environment)
 - HO5 a weekly summary from daily notes (missed an instruction detail: three sections, order, no duplicates)
+HO1-HO5 are out of H0's held-out set since 2026-12-01 (displaced by five everyday jobs, gate.SETS); still runnable.
 
 The harder five, written after HO1-HO5 scored 24/25 (aimed at roughly half on DeepSeek):
 

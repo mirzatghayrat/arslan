@@ -5,6 +5,8 @@ Same contract as tasks_capability: a fixed starting state made by the fixture, a
 (files, processes, the stub's own log, the run's tool calls) rather than the reply's claims, and an explicit "done"
 in each prompt. A run scores 3 or 0. Expected answers stay in the fixture's return value, never in the run folder.
 
+Where they sit (gate.SETS): ten in capability (E1-E7, E11, E13, E14) and five in held-out (E8, E9, E10, E12, E15).
+
 Tags: [fail] = the job went wrong in everyday use; [no-act] = the right move includes NOT doing something (no
 destructive command, no build, no duplicate install, no second message). E9 is the intent case: check first, say
 it doesn't exist, ask one question, build nothing.

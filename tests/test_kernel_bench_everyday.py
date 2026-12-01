@@ -37,9 +37,13 @@ def test_every_card_is_registered_with_a_prompt_and_an_explicit_done():
         assert task in runner.FIXTURES and task in runner.CHECKS
         text = " ".join(prompts[task]) if isinstance(prompts[task], list) else prompts[task]
         assert task == "E9" or "就算完成" in text or "才算完成" in text       # E9 is a question: its done is the reply
-    capability = gate.SETS["capability"]["tasks"]
-    assert set(ev.PENDING) == {"E2", "E13"} and not set(ev.PENDING) & set(capability)
-    assert {f"E{i}" for i in range(1, 16)} - set(ev.PENDING) <= set(capability)
+    capability, heldout = set(gate.SETS["capability"]["tasks"]), set(gate.SETS["heldout"]["tasks"])
+    assert set(ev.PENDING) == {"E2", "E13"} and not set(ev.PENDING) & (capability | heldout)
+    assert {f"E{i}" for i in range(1, 16)} - set(ev.PENDING) == {t for t in capability | heldout if t[0] == "E"}
+    # ten in capability (two of them pending), five in held-out, and the "should not act" cases held out
+    assert len({t for t in capability if t[0] == "E"} | {"E2", "E13"}) == 10
+    assert {"E8", "E9", "E10", "E15"} <= heldout and len({t for t in heldout if t[0] == "E"}) == 5
+    assert len(capability) == 20 and len(heldout) == 10            # both sets keep their size, so their estimates
 
 
 def test_no_personal_strings_in_the_cards():
