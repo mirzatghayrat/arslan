@@ -49,12 +49,13 @@ async def delete_note(note_id: int) -> dict:
 async def suggest(note_id: int) -> dict:
     from server.db import session as db_session
     from sqlalchemy import text as sa_text
+    # v0.1.66 (memory merge): the link candidates are what a note can link to in Materials, note titles and material
+    # names. Memory entries are not among them any more: the v1 user_facts / learnings views handed every fact's text,
+    # sensitive ones included, to the model that suggests links.
     async with db_session.AsyncSessionLocal() as db:
         titles = [r[0] for r in (await db.execute(sa_text("SELECT title FROM notes"))).all()]
-        labels = [r[0] for r in (await db.execute(sa_text("SELECT label FROM learnings WHERE label IS NOT NULL"))).all()]
-        facts = [r[0] for r in (await db.execute(sa_text("SELECT COALESCE(label, content) FROM user_facts"))).all()]
         srcs = [r[0] for r in (await db.execute(sa_text("SELECT DISTINCT source FROM knowledge_chunks"))).all()]
-    return await note_service.suggest_links(note_id, candidate_labels=titles + labels + facts + srcs)
+    return await note_service.suggest_links(note_id, candidate_labels=titles + srcs)
 
 
 @router.post("/brain/notes/generate")
