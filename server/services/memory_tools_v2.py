@@ -221,8 +221,25 @@ async def _note_set(repo, owner_id: str, member: str) -> list[dict]:
     ).where(MemoryEntry.owner_id == owner_id, MemoryEntry.kind == kind, MemoryEntry.scope_kind == "global",
             MemoryEntry.status.in_(("active", "proposed"))).order_by(MemoryEntry.updated_at.desc()))).all()
     return [{"id": entry.id, "version": entry.version, "status": entry.status,
-             "text": " ".join((revision.content or "").split())}
+             "text": " ".join((revision.content or "").split()),
+             "sensitivity": entry.sensitivity, "use_policy": entry.use_policy}
             for entry, revision in rows if (revision.structured_value or {}).get("core") == member]
+
+
+def _listing(ctx, member: str, cap: int, used: int, current: list[dict]) -> dict:
+    """What a memory_note answer may show the model of a set: what its memory block could (v0.1.66 privacy fix A).
+    Before, every active and proposed entry was listed whatever the context: a sensitive, waiting entry reached a cloud
+    model in a conversation with memory off. Now only active entries whose sensitivity and use this context allows
+    (`personal_context.shown_to_model`), and none where no memory may be shown (`may_show_memory`: memory off, or a
+    cloud model without cloud memory). `withheld` says how many the model is not shown."""
+    if pc.may_show_memory(ctx):
+        sensitivities, uses = pc.shown_to_model(ctx)
+        shown = [{key: row[key] for key in ("id", "version", "status", "text")} for row in current
+                 if row["status"] == "active" and row["sensitivity"] in sensitivities and row["use_policy"] in uses]
+    else:
+        shown = []
+    return {"set": member, "limit_chars": cap, "used_chars": used, "entries": shown,
+            "withheld": len(current) - len(shown)}
 
 
 async def note(args, caller):
@@ -258,7 +275,7 @@ async def note(args, caller):
         async with repository() as repo:
             current = await _note_set(repo, ctx.owner_id, member)
             used = sum(len(row["text"]) for row in current if row["status"] == "active")
-            listing = {"set": member, "limit_chars": cap, "used_chars": used, "entries": current}
+            listing = _listing(ctx, member, cap, used, current)
             merged = await repo.merge_into(match.id, match.version, MemoryWrite(
                 content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                 sensitivity=_flagged(args)), actor) if match else None
