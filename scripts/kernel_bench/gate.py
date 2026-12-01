@@ -16,9 +16,9 @@ counted apart and never as fails.
 `noise` is §4.5's acceptance check: the same commit run twice, per set, may differ by at most NOISE_MAX passes. Until
 it passes, the veto lines (compare.verdict) only report (plan §5.4).
 
-Sets that are not complete say so (PENDING): the capability set's new tasks from real failures, the L14
-Terminal-Bench subset and the user's ten everyday jobs. The held-out set is complete at ten tasks nobody looks at
-while tuning (tasks_heldout).
+Sets that are not complete say so (PENDING): two of the user's everyday jobs (E2, E13) wait for the scheduler,
+and the L14 Terminal-Bench subset is still to come. The held-out set is ten tasks nobody looks at while tuning:
+HO6-HO10 (tasks_heldout) and five everyday jobs (tasks_everyday).
 """
 from __future__ import annotations
 
