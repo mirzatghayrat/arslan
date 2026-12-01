@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from server.orchestrator import command_gate
+from server.orchestrator import command_gate, tool_loop, untrusted
 from server.orchestrator.turn_state import ToolTurn
-from server.services import card_purpose, command_sandbox, net_policy, permissions, terminal_exec
+from server.services import card_purpose, command_sandbox, net_policy, permissions, settings_service, terminal_exec
 from server.services import terminal_policy as tp
 
 DENY = '(deny process-exec (literal "/bin/launchctl") (regex #"/launchctl$"))'
@@ -46,6 +46,14 @@ def test_the_outside_floor_holds_it_only_where_it_holds_the_run_later_files(tmp_
     with no click (`run_later_in`) never starts launchctl. With the user's click the floor is unchanged."""
     assert DENY in command_sandbox.minimal_profile(run_later_in=tmp_path)
     assert DENY not in command_sandbox.minimal_profile()
+
+
+def test_the_outside_floor_holds_it_for_a_yes_that_wasnt_a_click(tmp_path):
+    """The user's decision (2026-12-01): Full access's yes with no click gets the deny too, without the run-later
+    hold, which stays the stored grant's alone."""
+    text = command_sandbox.minimal_profile(no_launchctl=True)
+    assert DENY in text and "LaunchAgents" not in text
+    assert text.count(DENY) == command_sandbox.minimal_profile(run_later_in=tmp_path, no_launchctl=True).count(DENY) == 1
 
 
 # ── the reading ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -141,6 +149,111 @@ async def test_asked_to_leave_the_sandbox_it_gets_the_outside_card(gate):
 async def test_a_read_verb_is_not_refused_by_the_gate(gate):
     plan = await command_gate.check("run_command", {"command": "launchctl list"}, _turn([]))
     assert isinstance(plan, command_gate.CommandPlan) and not plan.run_outside
+
+
+# ── the outside floor: only the user's click on its own card lets launchctl start out there ─────────────────────────
+
+class _Exec:
+    key = "run_command"
+
+    def __init__(self):
+        self.seen: list[tuple[bool, bool, bool]] = []
+
+    async def execute(self, args):
+        self.seen.append((terminal_exec.OUTSIDE_SANDBOX.get(), terminal_exec.HOLD_LAUNCHCTL.get(),
+                          terminal_exec.HOLD_RUN_LATER.get()))
+        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "outside"}
+
+
+async def _out(monkeypatch, args, *, grant, by: str | None):
+    """As HR-1's gate test (`test_hr1_run_later._run`): the whole tool loop, the executor stubbed."""
+    async def answer(value):
+        return value
+    monkeypatch.setattr(command_gate, "_sandbox_enabled", lambda: answer(True))
+    monkeypatch.setattr(command_gate, "_asks_for_everything", lambda: answer(False))
+    monkeypatch.setattr(command_gate, "_work_folder_holds_home", lambda: answer(False))
+    monkeypatch.setattr(command_gate, "_outside_grant", lambda conversation_id, command: answer(grant))
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    monkeypatch.setattr(settings_service, "default_permission_mode", lambda db: answer("full"))
+    asked: list = []
+
+    async def card(command, argv, **kw):
+        asked.append(kw)
+        if by is not None:
+            permissions.LAST_DECISION.set(permissions.Decision(True, by, "once"))
+            from server.services import approvals
+            approvals.LAST_OUTCOME.set("approved")
+        return by is not None
+    ex = _Exec()
+    monkeypatch.setitem(tool_loop.EXECUTORS, "run_command", ex)
+
+    async def resolve():
+        return [{"key": "run_command", "description": "run"}]
+    turn = untrusted.track_turn()
+    try:
+        await tool_loop._run_tool("run_command", args, "{}", ToolTurn(resolve_tools=resolve, emit=lambda e: None,
+                                  tool_timeout_s=5, tool_trace=[], convo=[], confirm_command=card,
+                                  conversation_id="c-lctl"))
+    finally:
+        untrusted.end_turn(turn)
+    return ex.seen, asked
+
+
+OUT = {"command": "make install", "outside_sandbox": True, "why": "the build needs it"}
+
+
+async def test_full_access_yes_with_no_click_holds_launchctl_outside(execution_db, monkeypatch):
+    """Full access answers the outside card itself (`by="mode"`): out, and launchctl held, run-later files not."""
+    seen, asked = await _out(monkeypatch, OUT, grant=None, by="mode")
+    assert seen == [(True, True, False)] and len(asked) == 1
+
+
+async def test_the_users_click_lets_launchctl_start_outside(execution_db, monkeypatch):
+    seen, asked = await _out(monkeypatch, OUT, grant=None, by="user")
+    assert seen == [(True, False, False)] and len(asked) == 1
+
+
+async def test_a_stored_grant_holds_launchctl_outside_as_before(execution_db, monkeypatch):
+    seen, asked = await _out(monkeypatch, {"command": "make install"}, grant=object(), by=None)
+    assert seen == [(True, True, True)] and asked == []
+
+
+async def test_the_executor_and_terminal_exec_pass_the_hold_to_the_outside_floor(tmp_path, monkeypatch):
+    """As HR-1's: the tool loop's flag reaches the floor (`outside_wrapper(no_launchctl=...)`); the model can't set it."""
+    from server.registry.executors import RunCommandExecutor
+    from tests.server.test_workspace_tool_gate import _wire
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    await _wire(tmp_path, monkeypatch, workspace=str(ws))
+    floors: list = []
+
+    def floor(**kw):
+        floors.append(kw.get("no_launchctl"))
+        return ["/usr/bin/env"]
+    monkeypatch.setattr(command_sandbox, "outside_wrapper", floor)
+    tokens = [terminal_exec.OUTSIDE_SANDBOX.set(True), terminal_exec.HOLD_LAUNCHCTL.set(True)]
+    try:
+        await RunCommandExecutor().execute({"command": "true"})
+    finally:
+        terminal_exec.HOLD_LAUNCHCTL.reset(tokens[1])
+        terminal_exec.OUTSIDE_SANDBOX.reset(tokens[0])
+    token = terminal_exec.OUTSIDE_SANDBOX.set(True)
+    try:
+        await RunCommandExecutor().execute({"command": "true", "hold_launchctl": False, "outside_sandbox": True})
+    finally:
+        terminal_exec.OUTSIDE_SANDBOX.reset(token)
+    assert floors == [True, False]
+
+
+def test_the_floors_refusal_says_it_needs_the_users_click(tmp_path):
+    result = {"ok": False, "exit_code": 2, "stdout": "", "stderr": "make: /bin/launchctl: Operation not permitted",
+              "sandbox": "outside", "error": "exit 2"}
+    terminal_exec.explain(result, cwd=tmp_path, closed=[], mode="outside", timed_out=False, command="make install",
+                          no_launchctl=True)
+    assert result["note"] == command_gate.LAUNCHCTL_CLICK_NOTE and "click" in result["note"]
+    clicked = {**result, "note": None}
+    terminal_exec.explain(clicked, cwd=tmp_path, closed=[], mode="outside", timed_out=False, command="make install")
+    assert clicked.get("note") != command_gate.LAUNCHCTL_CLICK_NOTE
 
 
 def _refused(command, stderr, tmp_path, closed=()):
@@ -272,6 +385,21 @@ def test_any_executable_named_launchctl_is_refused(scratch):
     other = _sandboxed(_commands_profile(scratch), "cp /bin/echo ./e && ./e hello", scratch)
     assert named.returncode == 126 and REFUSED in named.stderr, named.stderr
     assert REFUSED not in other.stderr
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("floor", ["full access, no click", "a stored grant"])
+def test_the_outside_floor_with_no_click_never_starts_launchctl(scratch, floor):
+    """The user's decision (2026-12-01): `make` that runs launchctl itself, let out with no click, changes nothing."""
+    prior = _state(LABEL)
+    kw = {"no_launchctl": True} if floor == "full access, no click" else {"run_later_in": scratch}
+    try:
+        result = _sandboxed(command_sandbox.minimal_profile(**kw), _spellings(LABEL)["sh -c"], scratch)
+        assert result.returncode != 0 and REFUSED in result.stderr, result.stderr
+        assert _state(LABEL) == prior
+    finally:
+        _put_back(LABEL, prior)
 
 
 SIMULATOR_LAUNCHCTL = sorted(glob.glob("/Library/Developer/CoreSimulator/Volumes/*/Library/Developer/CoreSimulator/"

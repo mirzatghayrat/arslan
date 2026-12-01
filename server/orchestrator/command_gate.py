@@ -129,8 +129,14 @@ LAUNCHCTL_REFUSAL = ("launchctl doesn't start inside the sandbox: launchd would 
 LAUNCHCTL_RAN_NOTE = ("launchctl doesn't start inside the sandbox (launchd would change its own state for it), so the "
                       "launchctl part of this command failed; other parts of it may have run.")
 LAUNCHCTL_NOTE = ("If the user's request needs it, run the same command again with outside_sandbox: true and a why; "
-                  "the user is asked on a card. In a sub-session or an unattended run there is no card to ask on: "
-                  "tell the user what to run instead.")
+                  "launchctl starts outside the sandbox only when the user clicks that command's own card. In a "
+                  "sub-session or an unattended run there is no card to ask on: tell the user what to run instead.")
+#: v0.1.66 (the user's decision of 2026-12-01): terminal_exec's note when the outside floor refused launchctl, in a run
+#: let out with no click on its own card (Full access's yes, or a stored grant).
+LAUNCHCTL_CLICK_NOTE = ("launchctl starts outside the sandbox only when the user clicks this command's own card, and "
+                        "this run was let out without that click (Full access, or a stored permission). The launchctl "
+                        "part of this command failed; other parts of it may have run. Tell the user what to run, or "
+                        "that this step needs their click.")
 
 
 def _outside_request(command: str, title: str = ""):
@@ -464,6 +470,9 @@ class CommandPlan:
     # HR-1 (ruling 2): out under the grant with no click on its own card, so the outside floor keeps the run-later
     # files unwritable. Only the user's click on this command's own card lifts that.
     holds_run_later: bool = False
+    # v0.1.66 (the launchd gap, the user's decision of 2026-12-01): out of the sandbox with no click on its own card
+    # (a stored grant, or Full access's yes), so the outside floor never starts launchctl. Only that click lifts it.
+    holds_launchctl: bool = False
     git_config: bool = False        # HR-1b: in the sandbox under this conversation's git_config grant
     #: SBX-5b: one app's listed private data folder reopened read-only for this one command in the sandbox
     #: (`commands_profile(open_once=...)`), by the user's click on its once-only `app_data` card. Never stored.
@@ -631,7 +640,8 @@ class _Draft:
                            kept_for_comment=self._kept_for_comment(),
                            network=self.network, deletes_outside=self.deletes_outside, confined=self.confined,
                            offline_reason=self.offline_reason,
-                           holds_run_later=self.run_outside and self.by_grant and not self.clicked)
+                           holds_run_later=self.run_outside and self.by_grant and not self.clicked,
+                           holds_launchctl=self.run_outside and not self.clicked)
 
 
 def _delete_kw(d: _Draft, outside: bool) -> dict:
@@ -783,6 +793,8 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     from server.services import approvals as _approvals
     _approvals.LAST_OUTCOME.set(None)          # S2a-1: an earlier card's click never counts here
     _approvals.LAST_ANSWERED_BY.set(None)
+    from server.services import permissions
+    permissions.LAST_DECISION.set(None)        # v0.1.66: nor an earlier decision, for `clicked` below
     if not await confirm_command(command, argv, sandbox="outside", why=why, **d.net_kw, **_delete_kw(d, True),
                                  **({"run_later": d.later_line} if d.later_line else {})):
         result = {"ok": False, "error": _declined("user declined running this command outside the sandbox", "running this command outside the sandbox")}
@@ -790,9 +802,9 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     d.run_outside = True
     # ⓪Plan review, fix 2: the network is answered only by the user's own click on this card (as below for
     # the command's card), never by whatever else let the command out.
-    from server.services import permissions
     decided = permissions.LAST_DECISION.get()
     d.net_clicked = d.net_due and decided is not None and decided.by == "user"
+    d.clicked = decided is not None and decided.by == "user"     # v0.1.66: else the floor holds launchctl
     if d.later and not (decided is not None and decided.by == "user"):
         return _run_later_refused(d.later)         # HR-3 part 1: only the user's click on this card lifts it
     # S2a-1: the plain outside card records whose click approved it (approvals.LAST_ANSWERED_BY);
