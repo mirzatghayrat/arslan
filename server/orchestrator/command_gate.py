@@ -139,6 +139,19 @@ LAUNCHCTL_CLICK_NOTE = ("launchctl starts outside the sandbox only when the user
                         "that this step needs their click.")
 
 
+#: B5 (v0.1.66): what the model reads in plan mode. A command runs only where it needs no OK (read outside the sandbox,
+#: so a program that hands its work to a macOS service asks), read-only and offline in the sandbox; anything else is
+#: refused before any card (ASKS, NO_SANDBOX: nothing ran), and a run that failed is told plan mode may be why (RAN).
+PLAN_ASKS = ("Plan mode: this command would need the user's OK ({why}), so it was not run. Nothing ran. In plan mode "
+             "only commands that need no OK run, read-only and offline. Put this step in the plan; the user presses "
+             "Start to carry it out.")
+PLAN_NO_SANDBOX = ("Plan mode runs commands only read-only and offline in the sandbox, and {why}. Nothing ran. Put "
+                   "this step in the plan; the user presses Start to carry it out.")
+PLAN_RAN_NOTE = ("Plan mode: commands run read-only and offline in the sandbox (only the run's temp folder can be "
+                 "written), which may be why this one failed: it can't change files elsewhere or reach the network. "
+                 "Put any change in the plan; the user presses Start to carry it out.")
+
+
 def _outside_request(command: str, title: str = ""):
     """S4a: what running `command` outside the sandbox asks: every command of the conversation may (`outside`
     / `*`), the card's "In this conversation" (command_confirm). `title`, where it is shown (SMART-8): its plain
@@ -481,6 +494,9 @@ class CommandPlan:
     #: ASK1-b round 1 (G2): a scheduled fire's command. The executor runs it in the sandbox or not at all: a setting
     #: switched off, or seatbelt gone, after this gate is a refusal listed for the user, never the outside runner.
     sandbox_only: bool = False
+    #: B5 (v0.1.66): a plan-mode command (`_plan_mode`): in the sandbox, offline, writing only in its run's temp folder.
+    #: The executor also reads the mode again as the command starts.
+    read_only: bool = False
 
 
 NOT_A_COMMAND = CommandPlan()
@@ -572,6 +588,9 @@ async def _check(args: dict, turn: ToolTurn) -> dict | CommandPlan:
     refused = _never_runs(draft)
     if refused is not None:
         return refused
+    planned = await _plan_mode(draft, args, turn.conversation_id)
+    if planned is not None:
+        return planned
     refused = await _where_it_runs(draft, args, turn.conversation_id)
     if refused is not None:
         return refused
@@ -676,6 +695,39 @@ def _never_runs(d: _Draft) -> dict | None:
                           "Notes or Contacts, without outside_sandbox; or use mac_applescript."}
         return result
     return None
+
+
+async def _plan_mode(d: _Draft, args: dict, conversation_id: str | None) -> dict | CommandPlan | None:
+    """B5 (v0.1.66), in plan mode only (None otherwise): the plan to run with, or the refusal. Decided here, so no
+    stage after this one runs: no card, no Inbox row, no ledger row, whatever the command.
+
+    It runs only where "Ask only when risky" would run it with no card, read as if outside the sandbox (so the
+    `outside-reach` rule asks for a program that hands its work to a macOS service): layer ③'s `run`, or an
+    `unreadable` command alone (`_runs_offline_unread`; not whether the work folder holds home, since nothing is
+    written). It runs in the sandbox, offline, writing only in its run's temp folder
+    (`command_sandbox.commands_profile(read_only=True)`); the kernel holds "no writes", the text picks only the words.
+    Anything else is refused: a rule that asks, "outside_sandbox", "network", "git_config" or "app_data_once" (each
+    a card), or no sandbox to run in. A stored grant to leave the sandbox isn't read: the command stays in."""
+    from server.services import command_sandbox, permissions, settings_service, terminal_policy
+    if not await permissions.in_plan_mode(conversation_id):
+        return None
+    given = [name for name in ("outside_sandbox", "network", "git_config") if args.get(name) is True]
+    if args.get("app_data_once") is not None:
+        given.append("app_data_once")
+    if given:
+        return {"ok": False, "code": "plan_mode", "error": PLAN_NO_SANDBOX.format(
+            why=f"{given[0]} would need the user's OK")}
+    own = settings_service.run_sub_folder() != ()
+    if not ((own or await _sandbox_enabled()) and command_sandbox.available()):
+        return {"ok": False, "code": "plan_mode", "error": PLAN_NO_SANDBOX.format(
+            why="the sandbox is switched off or can't start here")}
+    verdict = terminal_policy.assess(d.command, cwd=d.cwd, outside=True)
+    unread = (verdict.level == "ask"
+              and terminal_policy.ask_rules(d.command, cwd=d.cwd, outside=True) == {terminal_policy.UNREADABLE})
+    if verdict.level != "run" and not unread:
+        return {"ok": False, "code": "plan_mode", "error": PLAN_ASKS.format(why=str(verdict.reason)[:200])}
+    return CommandPlan(command=d.command, sandbox_on=True, confined=True, network={"offline": True},
+                       offline_reason=terminal_policy.UNREADABLE if unread else "", read_only=True)
 
 
 async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> dict | None:

@@ -929,6 +929,16 @@ class RunCommandExecutor:
                                                      and not terminal_exec.OUTSIDE_SANDBOX.get()):
             from server.orchestrator import command_gate
             return {"ok": False, "executed": False, "error": await command_gate.fire_sandbox_refused(command)}
+        # B5 (v0.1.66): the mode read again as the command starts (as SANDBOX_ONLY above): in plan mode it runs
+        # read-only and offline in the sandbox, whatever the gate saw, or not at all.
+        from server.services import permissions
+        conversation = terminal_exec.CONVERSATION.get()
+        read_only = terminal_exec.READ_ONLY.get() or (conversation is not None
+                                                      and await permissions.in_plan_mode(conversation))
+        if read_only and not ((sandboxed or in_sub) and command_sandbox.available()):
+            from server.orchestrator import command_gate
+            return {"ok": False, "executed": False, "code": "plan_mode",
+                    "error": command_gate.PLAN_NO_SANDBOX.format(why="the sandbox is switched off or can't start now")}
         if in_sub and (cwd is None or not command_sandbox.available()):
             return {"ok": False, "executed": False,
                     "error": "a sub-session's commands run only in the sandbox, in its own folder, and "
@@ -973,11 +983,12 @@ class RunCommandExecutor:
         # 0.1.63 S3: the run's first change saves the working folder first (only that folder: a
         # command let out of the sandbox can change others, and those are not saved).
         from server.services import checkpoints, execution_context
-        await checkpoints.ensure(execution_context.current_run_id(), [cwd])
+        if not read_only:                   # B5: a plan-mode command changes nothing, so nothing is saved for undo
+            await checkpoints.ensure(execution_context.current_run_id(), [cwd])
         # SMART-8: an allowed delete outside the working folder that runs outside the sandbox and reads with
         # certainty moves its targets to the Trash; the command itself never runs (the tool loop sets this).
         from server.services import delete_to_trash
-        if delete_to_trash.TRASH.get() and not in_sub:
+        if delete_to_trash.TRASH.get() and not in_sub and not read_only:
             import asyncio
             result = await asyncio.to_thread(delete_to_trash.move, command, cwd)
             result["summary"] = f"moved {len(result.get('trashed') or [])} item(s) to the Trash"
@@ -991,17 +1002,18 @@ class RunCommandExecutor:
         denied = [*closed, *command_sandbox.default_protected(), *command_sandbox.app_data()]
         before = await asyncio.to_thread(move_report.snapshot, command, cwd, denied) if "mv" in command else {}
         result = await terminal_exec.run(command, cwd=cwd, timeout_s=limit,
-                                         offline=terminal_exec.OFFLINE.get(),
-                                         sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get()
+                                         offline=terminal_exec.OFFLINE.get() or read_only,
+                                         sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
                                          or (sandboxed and not terminal_exec.OUTSIDE_SANDBOX.get()),
                                          closed=closed, readable=readable,
                                          copies=tool_outputs.given(tool_outputs.conversation.get()),
-                                         unwrapped=terminal_exec.UNWRAPPED.get() and not in_sub,
+                                         unwrapped=terminal_exec.UNWRAPPED.get() and not in_sub and not read_only,
                                          hold_run_later=terminal_exec.HOLD_RUN_LATER.get(),
                                          hold_launchctl=terminal_exec.HOLD_LAUNCHCTL.get(),
-                                         git_config=terminal_exec.GIT_CONFIG.get(),
+                                         git_config=terminal_exec.GIT_CONFIG.get() and not read_only,
                                          walk_root=workspace if in_sub else None,
-                                         open_once=terminal_exec.OPEN_ONCE.get())     # SBX-5b: its card's click
+                                         open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
+                                         read_only=read_only)
         head = command if len(command) <= 80 else command[:77] + "…"
         result["summary"] = (f"`{head}` → exit {result['exit_code']}" if not result.get("error", "").startswith("stopped")
                              else f"`{head}` → {result['error']}")

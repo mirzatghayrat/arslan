@@ -215,8 +215,8 @@ async def test_a_command_that_would_ask_is_refused_and_listed_not_waited_on(ran,
 
 
 #: S5a (the merge of #890): what a fire's commands do in each mode. Full access is no wider than ask_risky (nobody is
-#: there, so the mode answers nothing for the run); plan runs none.
-_FIRE_BY_MODE = {"plan": "plan_mode", "ask": "ask_all_note", "ask_risky": "runs", "full_access": "runs"}
+#: there, so the mode answers nothing for the run); plan runs what needs no OK, offline and read-only (B5, v0.1.66).
+_FIRE_BY_MODE = {"plan": "read_only", "ask": "ask_all_note", "ask_risky": "runs", "full_access": "runs"}
 
 
 @pytest.mark.parametrize("mode", list(_FIRE_BY_MODE))
@@ -224,7 +224,7 @@ async def test_a_fires_outcome_in_each_of_the_four_modes(ran, tmp_path, mode):
     await _set(default_permission_mode=mode)
     out = await _fire("ls")
     outcome = ("runs" if ran == [("ls", True, False, _own(tmp_path))] and out.get("ok") is not False else
-               "plan_mode" if ran == [] and out.get("code") == "plan_mode" else
+               "read_only" if ran == [("ls", True, True, _own(tmp_path))] and out.get("ok") is not False else
                "ask_all_note" if ran == [] and out.get("note") == command_gate.FIRE_ASK_ALL_NOTE else repr(out))
     assert outcome == _FIRE_BY_MODE[mode]
 

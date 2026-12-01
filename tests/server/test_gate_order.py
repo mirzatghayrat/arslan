@@ -104,6 +104,13 @@ def _plan(env):
     env.monkeypatch.setattr(permissions, "_chosen", plan)
 
 
+def _plan_command(env):
+    """B5 (v0.1.66): plan mode lets a command that needs no OK run read-only; one that asks (here, to leave the
+    sandbox) is refused by the command gate's plan-mode stage, after what never runs and before any card."""
+    _plan(env)
+    env.args.update(outside_sandbox=True, why="it needs the keychain")
+
+
 def _no_path(env):
     env.args["path"] = ""
 
@@ -207,6 +214,8 @@ UNAVAILABLE = Gate("unavailable", _not_live, "is not available to you; you may e
 COMMON = [BUDGET, CREDENTIALS, UNAVAILABLE]
 # S5a (#893): after the common gates and before the tool's own, for a command or any tool that isn't a read.
 PLAN = Gate("plan mode", _plan, "Plan mode: this conversation only reads and plans for now")
+# B5 (v0.1.66): run_command's plan mode is the command gate's, after the never-runs refusals.
+PLAN_COMMAND = Gate("plan mode", _plan_command, "Plan mode runs commands only read-only and offline in the sandbox")
 FILE_ARGUMENTS = Gate("file arguments", _no_path, "A non-empty string path is required; write_file also requires "
                       "string content. No permission decision was requested and no file was accessed.")
 WRITE_DECLINED = Gate("write declined", _write_declined, "user declined workspace write access", card="write")
@@ -237,7 +246,7 @@ CHAINS = {
         BUDGET, CREDENTIALS,
         Gate("nobody to ask", _nobody, "needs the user's OK, and this run has nobody to ask: a scheduled run never "
              "takes such a step, and no earlier answer counts here. It was not done."),
-        UNAVAILABLE, PLAN, FORBIDDEN, HEREDOC, JXA,
+        UNAVAILABLE, FORBIDDEN, HEREDOC, JXA, PLAN_COMMAND,
         Gate("outside, no click", _outside_no_callback, "running a command outside the sandbox needs the user's "
              "click, which is not available here"),
         Gate("outside, no why", _outside_no_why, "outside_sandbox needs a why: one short sentence on why this has to "

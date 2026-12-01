@@ -339,6 +339,15 @@ markers = 1
 cases = 2
 xfail = 0
 
+# v0.1.66 B5: plan mode runs read-only commands. Under the read-only profile, 19 writes (into the work folder, an
+# allowed folder, the cache and a home dotfile, and through links, a held descriptor and a rename) change nothing,
+# the control writes the run's temp folder (and today's profile the work folder), 7 reads run, and nothing changes
+# through a macOS service (preferences, keychain, a signal, the clipboard) or reaches loopback or a unix socket.
+["server/test_b5_plan_mode_reads.py"]
+markers = 5
+cases = 29
+xfail = 0
+
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
 ["server/test_cap10_verify.py"]
 markers = 2

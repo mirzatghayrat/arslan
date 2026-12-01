@@ -365,7 +365,9 @@ async def _run_tool(monkeypatch, tool_key: str, args: dict) -> tuple[dict, list]
 @pytest.mark.parametrize("tool_key, args", [
     ("write_file", {"path": "a.txt", "content": "x"}),
     ("edit_file", {"path": "a.txt", "old": "x", "new": "y"}),
-    ("run_command", {"command": "ls"}),
+    # B5 (v0.1.66): a command that needs no OK runs read-only in plan mode (test_b5_plan_mode_reads); one that asks
+    # is refused, before any card.
+    ("run_command", {"command": "git push origin main"}),
 ])
 async def test_plan_refuses_writes_and_commands_with_a_message(monkeypatch, tool_key, args):
     await _set(CONV, "plan")
