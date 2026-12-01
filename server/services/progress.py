@@ -344,13 +344,23 @@ async def stuck(db: AsyncSession, now: datetime | None = None, *, hide_private: 
     return out
 
 
-async def _titles(db: AsyncSession, units: list[Waiting]) -> dict[tuple[str, object], str]:
-    """What the user sees each unit called: a conversation's opening line as the sidebar shows it, a project's or a task's name."""
+async def _titles(db: AsyncSession, units: list[Waiting], *, for_model: bool = False) -> dict[tuple[str, object], str]:
+    """What the user sees each unit called: a conversation's opening line as the sidebar shows it, a project's or a task's name.
+    `for_model` (progress_report, v0.1.66 privacy fix B): the opening line is the first user message a model may still be
+    shown (`memory_history.eligible_messages`), never a deleted memory's suppressed source; the user's own Progress page
+    keeps the sidebar's line."""
     cids = set().union(*(u.conversations for u in units))
     pids = set().union(*(u.projects for u in units))
     tids = set().union(*(u.scheduled for u in units))
     out: dict[tuple[str, object], str] = {}
-    if cids:
+    if cids and for_model:
+        from server.services.memory_history import eligible_messages
+        for cid in cids:
+            content = (await db.scalars(eligible_messages(cid).with_only_columns(ArslanMessage.content)
+                                        .where(ArslanMessage.role == "user").order_by(ArslanMessage.id).limit(1))).first()
+            if content is not None:
+                out[("conversation", cid)] = " ".join(content.split())[:TITLE_CHARS]
+    elif cids:
         first = (select(func.min(ArslanMessage.id)).where(ArslanMessage.conversation_id.in_(list(cids)),
                                                           ArslanMessage.role == "user")
                  .group_by(ArslanMessage.conversation_id))
@@ -382,7 +392,7 @@ async def brief(db: AsyncSession, *, hide_private: bool = False) -> dict:
     hide = {"hide_private": hide_private}
     lines = {"done_today": await done_today(db, **hide), "running": await running_now(db, **hide),
              "stuck": await stuck(db, **hide), "waiting_on_you": await waiting_on_user(db, **hide)}
-    titles = await _titles(db, list(lines.values()))
+    titles = await _titles(db, list(lines.values()), for_model=hide_private)
     out = {key: _line(units, titles, why=key == "stuck") for key, units in lines.items()}
     out["lines"] = [f"Done today: {lines['done_today'].count}.", f"Running now: {lines['running'].count}.",
                     f"Stuck: {lines['stuck'].count}.", f"Waiting on you: {lines['waiting_on_you'].count}."]
