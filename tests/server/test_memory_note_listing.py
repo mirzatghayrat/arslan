@@ -189,10 +189,8 @@ async def test_a_withheld_id_answers_exactly_like_an_unknown_one(memory, action)
 
 async def test_a_proposal_answer_names_its_version(memory):  # noqa: F811
     first = await _write("remember", "Prefers green tea")
-    async with repository() as repo:
-        legacy = await repo.compatibility_id(await repo.get(first["id"]), "user_facts")
     out = await _write("remember", "Prefers coffee", action="supersede",
-                       entry={"target_id": legacy, "expected_version": first["version"]})
+                       entry={"target_id": first["id"], "expected_version": first["version"]})
     assert out["status"] == "proposed" and out["version"] == first["version"]
 
 
@@ -286,18 +284,33 @@ async def test_an_explicit_save_repeating_a_waiting_entry_answers_as_a_fresh_one
 
 @pytest.mark.parametrize("ctxkw", [CLOUD_OFF, CLOUD_ON], ids=["memory-off", "cloud-memory-on"])
 async def test_a_supersede_of_a_withheld_id_answers_like_an_unknown_one(memory, ctxkw):  # noqa: F811
-    """F2: compatibility ids are sequential; a hidden one answered by version and got a proposal."""
+    """F2: a hidden id answered by version and got a proposal. The sequential compatibility ids went with 0104 (PR4);
+    the entry id of a hidden entry still answers exactly as an unknown one."""
     hidden = await _plain("Takes blood pressure pills", sensitivity="sensitive", sensitive_acknowledged=True,
                           use_policy="local_only")
-    async with repository() as repo:
-        alias = await repo.compatibility_id(await repo.get(hidden["id"]), "user_facts")
     ctx = dataclasses.replace(_ctx(), **ctxkw)
 
     async def supersede(target, expected):
         return await _write("remember", "Takes no pills", ctx=ctx, action="supersede",
                             entry={"target_id": target, "expected_version": expected})
-    known, wrong_version, unknown = await supersede(alias, 1), await supersede(alias, 7), await supersede(alias + 1000, 1)
+    known, wrong_version = await supersede(hidden["id"], 1), await supersede(hidden["id"], 7)
+    unknown = await supersede("00000000-0000-4000-8000-0000000000ff", 1)
     assert known == wrong_version == unknown and await _pending(memory, hidden["id"]) == 0
+
+
+async def test_a_supersede_of_another_kinds_id_answers_like_an_unknown_one(memory):  # noqa: F811
+    """PR4: the supersede takes the entry id the memory block shows. A learning's supersede aimed at a preference's id
+    (or the reverse) answers exactly as an unknown id, and nothing is proposed."""
+    shown = await _write("remember", "Prefers green tea")
+
+    async def supersede(target, kind):
+        return await _write("remember", "Prefers coffee", action="supersede",
+                            entry={"kind": kind, "target_id": target, "expected_version": shown["version"]})
+    other_kind = await supersede(shown["id"], "learning")
+    unknown = await supersede("00000000-0000-4000-8000-0000000000ff", "learning")
+    assert other_kind == unknown and other_kind["code"] == "memory_not_found"
+    assert await _pending(memory, shown["id"]) == 0
+    assert (await supersede(shown["id"], "preference"))["status"] == "proposed"      # the right kind still works
 
 
 async def test_a_merge_into_an_unseen_entry_meets_the_full_set_check(memory, judge, monkeypatch):  # noqa: F811
