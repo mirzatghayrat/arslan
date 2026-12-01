@@ -304,5 +304,5 @@ Not blocking this table; kept here so they aren't lost.
   - A record never names a host the command doesn't contact.
   - Credentials in a record are hidden.
   - A command's record still names the host it runs against. Hiding the host behind `…` does not meet this.
-  - The scrub's cost stays linear in the text. Both failed attempts broke this or the first property: #1042's round-2 `shlex` pass was quadratic, about 7 s per MB.
+  - The scrub's cost stays linear in the text. Both failed attempts broke this or the first property: #1042's round-2 `shlex` pass was quadratic, about 7 s at 1 MB.
   - It needs its own spoof corpus (the cases above, glued operators `&&`, `;`, `>`, `${IFS}`, quoted prose) and its own max review before any code.
