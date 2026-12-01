@@ -28,6 +28,11 @@ from server.db.models import (
 )
 
 
+# B7: tools whose answer is other conversations' words (a search snippet, another conversation's brief): no
+# receipt can cite them, so a tree that called one loses its summaries when any memory is deleted.
+CARRIER_TOOLS = ("conversation_search", "progress_report")
+
+
 def _id() -> str:
     return str(uuid.uuid4())
 
@@ -700,15 +705,25 @@ class MemoryRepository:
         sub-session's or side chat's result is brought back), so the unit is the tree. A summary is cleared when
         (a) a context receipt anywhere in its tree cites the entry: that turn's memory block or recall carried it;
         (b) the entry came from its tree: `origins` are its sources' (kind, id) pairs (conversation, message, task,
-            run), whose messages are suppressed from now on, but a summary may have folded them in already; or
-        (c) its tree has a message older than the first receipt ever written: that history can't be vouched for.
-        Every turn that used memory since writes its receipt before the model call (`personal_context.record`), and
-        receipts are never pruned, so a tree with neither keeps its summaries."""
+            run), whose messages are suppressed from now on, but a summary may have folded them in already;
+        (c) its tree has a message older than the first receipt ever written: that history can't be vouched for; or
+        (d) its history called a tool that brings other conversations' words in with no receipt to cite them
+            (CARRIER_TOOLS, from the runs' recorded steps), or has a run never finished, whose steps were not recorded.
+        When (a) or (b) reaches a conversation since deleted, every summary is cleared, as before B7: a deleted
+        conversation keeps no link to the sub-sessions it let live on as chats.
+        Receipts are written by the memory block and `recall` before the model call (`personal_context.record`), and
+        by the tool answers that hand stored memory back (`personal_context.record_returned`: memory_note's listing,
+        remember landing on an existing entry); receipts are never pruned. A no-memory or temporary context writes
+        no memory receipt, so those answers must carry no memory there (memory_note's listing, privacy fix A). A tree
+        with none of (a)-(d) keeps its summaries."""
         from server.db.models import ArslanMessage, ContextReceiptRecord, ConversationContext
         summaries = (await self.db.execute(select(ArslanSummary.id, ArslanSummary.conversation_id))).all()
         if not summaries:
             return []
-        links = dict((await self.db.execute(select(ConversationContext.id, ConversationContext.parent_id))).all())
+        rows = (await self.db.execute(select(ConversationContext.id, ConversationContext.parent_id,
+                                             ConversationContext.kind))).all()
+        links = {conversation_id: parent for conversation_id, parent, _ in rows}
+        tombstones = {conversation_id for conversation_id, _, kind in rows if kind == "deleted"}
 
         def root(conversation_id: str) -> str:
             seen = {conversation_id}
@@ -721,18 +736,28 @@ class MemoryRepository:
             "SELECT DISTINCT r.conversation_id FROM context_receipts r, json_each(r.receipt, '$.used') u "
             "WHERE json_extract(u.value, '$.kind') = 'memory' AND json_extract(u.value, '$.id') = :entry"),
             {"entry": entry_id})).scalars().all()
-        touched = {root(conversation_id) for conversation_id in cited}
+        reached = set(cited)
         ids = {kind: [value for key, value in origins if key == kind]
                for kind in ("conversation_id", "message_id", "task_id", "run_id")}
-        touched |= {root(conversation_id) for conversation_id in ids["conversation_id"]}
+        reached |= set(ids["conversation_id"])
         numbers = {kind: [int(value) for value in ids[kind] if value.isdigit()] for kind in ("message_id", "run_id")}
         if numbers["message_id"] or numbers["run_id"]:          # a run id may be a runs.id, kept on its messages
-            touched |= {root(c) for c in (await self.db.execute(select(ArslanMessage.conversation_id).where(or_(
-                ArslanMessage.id.in_(numbers["message_id"]), ArslanMessage.run_id.in_(numbers["run_id"]))))).scalars()}
+            reached |= set((await self.db.execute(select(ArslanMessage.conversation_id).where(or_(
+                ArslanMessage.id.in_(numbers["message_id"]), ArslanMessage.run_id.in_(numbers["run_id"]))))).scalars())
         if ids["task_id"] or ids["run_id"]:
-            touched |= {root(c) for c in (await self.db.execute(select(ContextReceiptRecord.conversation_id).where(
+            reached |= set((await self.db.execute(select(ContextReceiptRecord.conversation_id).where(
                 or_(ContextReceiptRecord.task_id.in_(ids["task_id"]),
-                    ContextReceiptRecord.run_id.in_(ids["run_id"]))))).scalars()}
+                    ContextReceiptRecord.run_id.in_(ids["run_id"]))))).scalars())
+        if reached & tombstones:
+            # A deleted conversation keeps no link to the sub-sessions it let live on as chats (`sub_sessions._promote`
+            # clears their parent_id; the tombstone, its own): which of them its history reached can't be told.
+            return [identity for identity, _ in summaries]
+        touched = {root(conversation_id) for conversation_id in reached}
+        carried = (await self.db.execute(text(
+            "SELECT DISTINCT r.conversation_id FROM runs r WHERE r.status = 'recording' OR EXISTS (SELECT 1 FROM "
+            "run_steps s WHERE s.run_id = r.id AND s.kind = 'tool_call' AND json_extract(s.ref, '$.tool') IN "
+            f"({', '.join(repr(tool) for tool in CARRIER_TOOLS)}))"))).scalars().all()
+        touched |= {root(conversation_id) for conversation_id in carried}
         floor = await self.db.scalar(select(func.min(ContextReceiptRecord.created_at)))
         if floor is None:
             return [identity for identity, _ in summaries]      # no receipt was ever written: nothing is vouched for
