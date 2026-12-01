@@ -47,7 +47,10 @@ export async function loadPendingMemory(): Promise<PendingMemoryItem[]> {
       text: p.candidate?.content ?? p.entry.content ?? "",
       // Kept for local models only: the safe default for something that waited. Both answers name the version
       // the row showed (#475 recheck, G4): one that changed since is refused, and Memory shows it again.
-      accept: () => companionApi.resolveProposal(p.id, true, sensitive, false, p.entry.version),
+      // v0.1.66 duplicates review: keeping it keeps the write's own use (a form write's cloud choice), never wider
+      // for a sensitive one.
+      accept: () => companionApi.resolveProposal(p.id, true, sensitive,
+        !sensitive && p.candidate?.use_policy === "cloud_allowed", p.entry.version),
       reject: () => companionApi.resolveProposal(p.id, false, false, false, p.entry.version),
     };
   }).sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));

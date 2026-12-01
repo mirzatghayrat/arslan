@@ -97,6 +97,8 @@ export interface MemoryProposal {
   target_version: number;
   candidate: MemoryWrite | null;
   reason: string;
+  /** v0.1.66 duplicates review: INB2's own reason (external_seen, not_present, sensitive) beside a duplicate's or contradiction's. */
+  waits_because?: string | null;
   entry: MemoryEntry;
 }
 export interface MemoryRevision {

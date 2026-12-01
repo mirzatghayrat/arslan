@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
 from server.db.models import MemoryEntry, MemoryRevision
@@ -106,7 +106,8 @@ def _tell_the_window(ctx, result: dict) -> None:
              "sensitive": result.get("sensitivity", "normal") != "normal",
              "entry_id": result.get("id"), "version": result.get("version")}
     if waiting:
-        frame |= {"proposal_id": result.get("proposal_id"), "reason": result.get("reason")}
+        frame |= {"proposal_id": result.get("proposal_id"), "reason": result.get("reason"),
+                  "waits_because": result.get("waits_because")}
     run_registry.make_emit(ctx.conversation_id)(frame)     # each window is isolated there: a dead one breaks nothing
 
 
@@ -236,7 +237,10 @@ async def _note_set(repo, owner_id: str, member: str) -> list[dict]:
     rows = (await repo.db.execute(select(MemoryEntry, MemoryRevision).join(
         MemoryRevision, MemoryRevision.id == MemoryEntry.current_revision_id,
     ).where(MemoryEntry.owner_id == owner_id, MemoryEntry.kind == kind, MemoryEntry.scope_kind == "global",
-            MemoryEntry.status.in_(("active", "proposed"))).order_by(MemoryEntry.updated_at.desc()))).all()
+            MemoryEntry.status.in_(("active", "proposed")),
+            # One past its review date is out of the context: it takes no room in the set (#1058 review).
+            or_(MemoryEntry.review_at.is_(None), MemoryEntry.review_at > datetime.utcnow()),
+            ).order_by(MemoryEntry.updated_at.desc()))).all()
     return [{"id": entry.id, "version": entry.version, "status": entry.status,
              "text": " ".join((revision.content or "").split()),
              "sensitivity": entry.sensitivity, "use_policy": entry.use_policy}

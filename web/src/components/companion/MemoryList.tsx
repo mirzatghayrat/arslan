@@ -18,8 +18,11 @@ function ReviewProposal({ proposal, scopeLabel, onClose, onSaved }: {
 }) {
   const { t } = useTranslation();
   const [ack, setAck] = useState(false);
-  // 0.1.52 (D1): a normal memory is usable with the chosen model by default.
-  const [cloud, setCloud] = useState((proposal.candidate?.sensitivity ?? proposal.entry.sensitivity) === "normal");
+  // 0.1.52 (D1): a normal memory is usable with the chosen model by default. v0.1.66 duplicates review: a waiting write that names its own
+  // use (the user's form write, local only by default) keeps it unless the user changes it here.
+  const [cloud, setCloud] = useState(proposal.candidate?.use_policy
+    ? proposal.candidate.use_policy === "cloud_allowed"
+    : (proposal.candidate?.sensitivity ?? proposal.entry.sensitivity) === "normal");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sensitive = (proposal.candidate?.sensitivity ?? proposal.entry.sensitivity) !== "normal";
@@ -447,6 +450,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
               <h3 className="px-4 pb-0.5 pt-2 text-[11px] font-semibold text-ask">{t(`memoryPage.toSortGroup_${group}`)} <span className="font-mono">{rows.length}</span></h3>
               {rows.map(item => <ProposalRow key={item.key} testId={`pending-memory-${item.key}`} text={item.text}
                 meta={<>{item.sensitive ? <Tag tone="danger">{t("memoryPage.sensitive")}</Tag> : null}
+                  {item.proposal?.waits_because ? <Tag>{t(`chat.memoryWhy_${item.proposal.waits_because}`)}</Tag> : null}
                   {item.proposal && <button className="hover:text-foreground" onClick={() => setDialog({ kind: "proposal", proposal: item.proposal! })}>{t("memoryPage.review")} ›</button>}</>}
                 actions={<>
                   <Button size="sm" tone="primary" disabled={busy} onClick={() => void answer(item.accept)}>{pendingLabel(item)}</Button>

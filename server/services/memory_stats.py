@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from server.db.models import (
     ContextReceiptRecord, KnowledgeChunk, MemoryEntry, MemoryRevision, MemorySource, Note,
@@ -56,7 +56,9 @@ async def core_budgets(db, *, owner_id: str = "local") -> dict:
     from server.services.personal_context import CORE_ABOUT_YOU_CHARS, CORE_NOTES_CHARS, _core
     rows = (await db.execute(select(MemoryEntry, MemoryRevision).join(
         MemoryRevision, MemoryRevision.id == MemoryEntry.current_revision_id,
-    ).where(MemoryEntry.owner_id == owner_id, MemoryEntry.status == "active"))).all()
+    ).where(MemoryEntry.owner_id == owner_id, MemoryEntry.status == "active",
+            # Past its review date it is out of the context (personal_context), so out of the budget too.
+            or_(MemoryEntry.review_at.is_(None), MemoryEntry.review_at > datetime.utcnow())))).all()
     about_you, notes = _core([tuple(row) for row in rows])
     marked = {"about_you": 0, "notes": 0}
     for _entry, revision in rows:

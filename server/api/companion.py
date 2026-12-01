@@ -453,7 +453,9 @@ async def memory_proposals(limit: int = Query(200, ge=1, le=500),
         .order_by(MemoryProposal.created_at.desc(), MemoryProposal.id.desc()).limit(limit).offset(offset))).all()
     return [{"id": proposal.id, "target_id": entry.id, "target_version": proposal.target_version,
              "candidate": proposal.candidate, "entry": await repo.present(entry),
-             "reason": proposal.reason} for proposal, entry in rows]
+             "reason": proposal.reason,
+             # #1058 review: INB2's own reason beside a duplicate's or contradiction's, when it would have waited anyway.
+             "waits_because": (proposal.provenance or {}).get("waits_because")} for proposal, entry in rows]
 
 
 def _noticed_earlier():

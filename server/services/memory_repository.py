@@ -37,11 +37,13 @@ CARRIER_TOOLS = ("conversation_search", "progress_report")
 # is declared in tests/server/test_b7_tool_carriers.py as handing over none, so a new tool fails there until it is
 # placed in one of the three.
 RECEIPTED_TOOLS = ("recall", "remember", "memory_note")
-# Duplicates (v0.1.66): an experience note Arslan writes that names an Arslan version ("Arslan 0.1.61", "version
-# 0.1.64", "v0.1.64") goes stale with the next release, so it leaves the context after VERSION_NOTE_REVIEW_DAYS
-# (`review_at`; personal_context skips an entry past it). 14 days: about the gap between recent releases.
-_NAMES_A_VERSION = re.compile(r"(?i)(?:\barslan\b\D{0,12}|\bversion\s+|\bv)0\.\d+\.\d+")
+# Duplicates (v0.1.66): an experience note Arslan writes that names an Arslan version ("Arslan 0.1.61", "Arslan
+# v0.1.64", "Arslan version 1.0.0") goes stale with the next release, so it leaves the context after
+# VERSION_NOTE_REVIEW_DAYS (`review_at`; personal_context skips an entry past it). 14 days: about the gap between recent
+# releases. Only "Arslan" followed by a version: another product's "version 0.9.3" is not dated.
+_NAMES_A_VERSION = re.compile(r"(?i)\barslan\W{0,3}(?:v(?:ersion)?\s*)?\d+\.\d+\.\d+\b")
 VERSION_NOTE_REVIEW_DAYS = 14
+_WAITS_BECAUSE = frozenset({"external_seen", "not_present", "sensitive"})
 
 
 def _id() -> str:
@@ -293,12 +295,14 @@ class MemoryRepository:
         await self._sync_index(entry.id)
         return await self.present(entry, **({"proposal_id": proposal_id, "reason": reason} if proposal_id else {}))
 
-    async def _proposal(self, entry, actor, candidate, reason: str = "confirmation_required"):
+    async def _proposal(self, entry, actor, candidate, reason: str = "confirmation_required",
+                        waits_because: str | None = None):
         proposal = MemoryProposal(
             kind="memory_v2", table_name="memory_entries", old_id=None, new_id=None,
             target_entry_id=entry.id, target_version=entry.version, candidate=candidate,
             reason=reason, status="pending",
-            provenance={"source_kind": actor.origin, "task_id": actor.task_id},
+            provenance={"source_kind": actor.origin, "task_id": actor.task_id,
+                        **({"waits_because": waits_because} if waits_because else {})},
             conversation_id=actor.task_id,
         )
         self.db.add(proposal)
@@ -331,10 +335,14 @@ class MemoryRepository:
             return None
         await self._scope_exists(write.scope, actor)
         await self._not_suppressed(write, actor)
-        proposal_id = await self._proposal(entry, actor, write.model_dump(mode="json"), reason=reason)
+        # INB2's own reason, when the write would have waited anyway (it read outside content, nobody was there, it
+        # is sensitive), stays beside `reason`: "To sort" and the chat line say both (#1058 review).
+        waits_because = decision.reason if decision.status == "proposed" and decision.reason in _WAITS_BECAUSE else None
+        proposal_id = await self._proposal(entry, actor, write.model_dump(mode="json"), reason=reason,
+                                           waits_because=waits_because)
         return {"proposal_id": proposal_id, "status": "proposed", "target_id": entry.id, "id": entry.id,
                 "version": entry.version, "target_version": entry.version, "content": write.content.strip(),
-                "sensitivity": decision.sensitivity, "reason": reason}
+                "sensitivity": decision.sensitivity, "reason": reason, "waits_because": waits_because}
 
     async def merge_into(self, entry_id: str, expected_version: int, write: MemoryWrite, actor: MemoryActor) -> dict | None:
         """MEM1: `write` says the same as this entry (memory_merge.same_meaning). None when the entry moved on
