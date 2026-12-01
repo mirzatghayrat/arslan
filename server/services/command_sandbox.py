@@ -507,6 +507,16 @@ def _inside(path: Path, folders: list[Path]) -> bool:
     return any(path == folder or folder in path.parents for folder in folders)
 
 
+#: v0.1.66 (the launchd gap): the system's launchctl, by its real path. launchd's disabled-services database (`launchctl
+#: disable`/`enable`, and an override `unload -w` writes) is changed by launchd for its caller, so no file rule sees it,
+#: and launchd lets a sandboxed caller do it (measured on macOS 27.2.1: `disable gui/UID/<label>` succeeded from the
+#: commands profile). So the commands profile, and the outside floor where it holds the run-later files, never start
+#: it, under any spelling: a link to it is judged by its real path, a copy is killed by code signing (measured on 27.2.1
+#: only; not on macOS 11-12). Not covered: another program that talks to launchd itself through libxpc (an interpreter
+#: the system ships can), which no exec rule sees; it is open, assumed reachable (the user's decision, 2026-12-01).
+LAUNCHCTL = "/bin/launchctl"
+
+
 def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool = False, closed: list[Path] = (),
                      readable: list[Path] = (), copies: list[Path] = (), network: NetworkMode | None = None,
                      proxy_port: int | None = None, denied_ports: tuple[int, ...] = (),
@@ -651,6 +661,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.deny("file-write*", *hold.by_name)
     if trust_service and network == NetworkMode.PROXY:
         after.allow("mach-lookup", _TRUST_SERVICE)
+    after.deny("process-exec", literal(Path(LAUNCHCTL)))     # v0.1.66: launchd's state is never changed from here
     after.allow_paths("file-read*", map(_real, copies), literal)
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
@@ -855,6 +866,8 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
         rules.deny("file-write*", *run_later.home_filters(Path.home()))   # LaunchAgents and login items
         if hold.at_targets:                 # #813 review 10: the held names at a link's real path
             rules.deny("file-write*", *hold.at_targets)
+        # v0.1.66: a launchd override changes what runs later, as a LaunchAgent file does (`LAUNCHCTL`).
+        rules.deny("process-exec", literal(Path(LAUNCHCTL)))
     held = held_ancestors([Path("/")], arslan_protected(), planted=cap6b_spellings(plugin_folder),
                           kept=hold.kept if hold is not None else ())
     if held:

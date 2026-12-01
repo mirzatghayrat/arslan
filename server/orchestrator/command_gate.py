@@ -121,6 +121,13 @@ async def _scheduled_command_refused(args: dict, conversation_id: str | None) ->
             "note": SCHEDULED_COMMAND_NOTE}
 
 
+#: v0.1.66: what the model reads for launchctl in the sandbox (`_where_it_runs`, and terminal_exec's note for a read).
+LAUNCHCTL_REFUSAL = ("launchctl doesn't start inside the sandbox: launchd would change its own state for it, past "
+                     "anything the sandbox holds. Nothing ran.")
+LAUNCHCTL_NOTE = ("If the user's request needs it, run the same command again with outside_sandbox: true and a why; "
+                  "the user is asked on a card. Otherwise tell the user what to run.")
+
+
 def _outside_request(command: str, title: str = ""):
     """S4a: what running `command` outside the sandbox asks: every command of the conversation may (`outside`
     / `*`), the card's "In this conversation" (command_confirm). `title`, where it is shown (SMART-8): its plain
@@ -693,6 +700,11 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     if d.outside:
         d.verdict = terminal_policy.assess(command, cwd=d.cwd, outside=True)
     d.out_kw = {"outside": True} if d.verdict.rule == terminal_policy.OUTSIDE_REACH[0] else {}
+    # v0.1.66 (the launchd gap): launchctl never starts in the sandbox (`command_sandbox.LAUNCHCTL`), so a launchctl
+    # verb that acts, about to run there, is refused before any card: a card's yes would only run it where it can't
+    # start. The model is told to ask to leave the sandbox, which is always a card (Full access too).
+    if not d.outside and not d.wants_out and terminal_policy.launchctl_acts(command):
+        return {"ok": False, "executed": False, "error": LAUNCHCTL_REFUSAL, "note": LAUNCHCTL_NOTE}
     # HR-3 part 1, the click-lift rule: in the sandbox the kernel holds the files that run later (HR-1). Wherever this
     # command would run outside it (a grant, the setting off, seatbelt unable to start), a write into one, by a direct
     # form or one `run_later_targets` can't read, is let through only by the user's click on this command's own card:

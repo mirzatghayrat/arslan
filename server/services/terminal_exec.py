@@ -580,6 +580,10 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             run_trace.note_denial("proxy" if proxy else "eperm")
         result["note"] = (command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer))
+        from server.services import terminal_policy
+        if terminal_policy.runs_launchctl(command):   # v0.1.66: a launchctl read, which the kernel refuses here
+            from server.orchestrator import command_gate
+            result["note"] = f"{command_gate.LAUNCHCTL_REFUSAL} {command_gate.LAUNCHCTL_NOTE}"
         # SBX-5b: a command that reached another app's listed private data is told how to ask for it, once.
         named = None if git else command_sandbox.app_data_named(
             f"{command}\n{result.get('stderr') or ''}\n{result.get('stdout') or ''}")
