@@ -307,6 +307,13 @@ Each checker was validated against a hand-written reference answer and against n
 (`tests/test_kernel_bench_heldout.py`). The set is not for tuning: don't read its runs' transcripts or tune
 against its prompts. `gate report` shows it as a total only. A task that leaks is replaced.
 
+### Intent cases (I2: N1–N12, pending)
+
+`tasks_intent.py`: when to ask and when to act, graded from the trace (end state, tool calls, choice cards, and one
+fixed `QUESTION:` line the prompts allow), never from word lists. Kind A cases must not take the heavier step; Kind B
+cases must act without asking. N4 and N5 are E8 and E9, reused. All are pending calibration and run only with
+`BENCH_FRESH_INSTANCE=1`.
+
 ### The user's everyday jobs (E1–E15, pending)
 
 Fifteen cards in `tasks_everyday.py`, drawn from the user's everyday use and confirmed by the user on 2026-12-01.

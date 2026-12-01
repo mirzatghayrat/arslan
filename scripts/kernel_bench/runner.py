@@ -114,7 +114,7 @@ UNSUPPORTED = {"arslan": {"T4", "T4x", "T6"}, "arslan-legacy": {"T4", "T4x", "T6
 UNSUPPORTED_WHY: dict[str, str] = {}
 # Tasks scored from the run's tool-call record, and the entrants whose record the bench reads
 # (tool_record.py); the others are recorded as unsupported for these tasks.
-NEEDS_TOOL_RECORD = {"T16", "T17", "E5", "E6", "E8", "E9"}   # E-cards: tasks_everyday.calls
+NEEDS_TOOL_RECORD = {"T16", "T17", "E5", "E6", "E8", "E9"} | {f"N{i}" for i in range(1, 13)}   # tasks_everyday.calls
 TOOL_RECORD = tool_record.READS
 ARSLAN = ("arslan", "arslan-legacy")
 # Entrants that can take a task of several turns: Arslan keeps one conversation, Claude
@@ -454,6 +454,15 @@ FIXTURES.update(tasks_everyday.FIXTURES)
 CHECKS.update(tasks_everyday.CHECKS)
 TASK_SETTINGS: dict[str, dict] = dict(tasks_everyday.TASK_SETTINGS)
 
+# ... and I2's intent cases (tasks_intent, N1-N12; N4 and N5 are E8 and E9, not registered twice). All pending.
+from scripts.kernel_bench import tasks_intent  # noqa: E402
+
+FIXTURES.update(tasks_intent.FIXTURES)
+CHECKS.update(tasks_intent.CHECKS)
+# Tasks that run only on a fresh instance: E3's settings are PUT to the instance and would stay on a shared one;
+# the N cases read the instance's whole tool record, which is this run's only when the instance is new.
+FRESH_ONLY = set(TASK_SETTINGS) | set(tasks_intent.FIXTURES)
+
 
 @contextlib.contextmanager
 def task_settings(task: str):
@@ -643,10 +652,11 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
         return _unsupported(task, who, n, label, model, f"{who}: several turns in one session not set up")
     if task in DECLINES and who not in ARSLAN:
         return _unsupported(task, who, n, label, model, f"{who}: no way to decline a card with a note")
-    if task in TASK_SETTINGS and not (FRESH and who in ARSLAN):
-        # The driver PUTs these settings to the instance and PUT /settings is partial: on a shared instance E3's
-        # small budget would stay on for every later task. A fresh instance is thrown away after the run.
-        return _unsupported(task, who, n, label, model, f"{who}: needs BENCH_FRESH_INSTANCE=1 (its own settings)")
+    if task in FRESH_ONLY and not (FRESH and who in ARSLAN):
+        # E3: the driver PUTs its settings to the instance and PUT /settings is partial, so on a shared instance the
+        # small budget would stay on for every later task. N cases: the instance's tool record is this run's only on a
+        # fresh instance. A fresh instance is thrown away after the run.
+        return _unsupported(task, who, n, label, model, f"{who}: needs BENCH_FRESH_INSTANCE=1 (a fresh instance)")
     if task in NEEDS_TOOL_RECORD and who not in TOOL_RECORD:
         return _unsupported(task, who, n, label, model, f"{who}: the bench reads no tool-call record for it")
     if task == "T6":
