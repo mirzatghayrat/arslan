@@ -178,7 +178,10 @@
     "memoryWhy_not_present": "这不是你在场时写的",
     "memoryWhy_sensitive": "它是敏感的",
     "memoryWhy_confirmation_required": "要你确认一下",
-    "memorySeeInMemory": "去「记忆」里看"
+    "memorySeeInMemory": "去「记忆」里看",
+    "memoryWhy_contradicts": "它和你已有的一条矛盾",
+    "memoryWhy_same_as_existing": "你已经有这一条了",
+    "memoryWhyBoth": "{{a}}，而且{{b}}"
   },
   "clarify_card": {
     "answered": "已选择"

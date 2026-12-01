@@ -241,8 +241,8 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
               "content": fact.content, "sensitive": fact.sensitive,
               "entry_id": getattr(fact, "entry_id", None), "version": getattr(fact, "version", None),
               # INB2: which proposal it waits as, and why (window socket only; the Bridge never forwards it).
-              **({"proposal_id": getattr(fact, "proposal_id", None), "reason": getattr(fact, "reason", None)}
-                 if waiting else {})})
+              **({"proposal_id": getattr(fact, "proposal_id", None), "reason": getattr(fact, "reason", None),
+                  "waits_because": getattr(fact, "waits_because", None)} if waiting else {})})
     if created:
         try:
             from server.services import recap_service
@@ -284,7 +284,7 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
             async with repository() as repo:
                 write = MemoryWrite(content=content, scope=scope,
                                     sensitivity="sensitive" if fact.get("sensitive") else "normal")
-                merged = await repo.merge_into(match.id, match.version, write, actor) if match else None
+                merged = await repo.place(match, write, actor) if match else None
                 if merged is not None:
                     if merged.get("proposal_id"):
                         result.append(_saved(merged, content=content, status="proposed"))
@@ -300,7 +300,8 @@ def _saved(value: dict, *, content: str, status: str | None = None) -> SimpleNam
     """What capture() announces: the write's own words, and the proposal it waits as (INB2's two buttons)."""
     return SimpleNamespace(content=content, sensitive=value["sensitivity"] != "normal",
                            status=status or value["status"], entry_id=value["id"], version=value["version"],
-                           proposal_id=value.get("proposal_id"), reason=value.get("reason"))
+                           proposal_id=value.get("proposal_id"), reason=value.get("reason"),
+                           waits_because=value.get("waits_because"))
 
 
 async def _live_contents(scope, limit: int = 500) -> list[str]:

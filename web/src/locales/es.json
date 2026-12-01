@@ -178,7 +178,10 @@
     "memoryWhy_not_present": "no estabas cuando se escribió",
     "memoryWhy_sensitive": "es sensible",
     "memoryWhy_confirmation_required": "necesita tu visto bueno",
-    "memorySeeInMemory": "Ver en Memoria"
+    "memorySeeInMemory": "Ver en Memoria",
+    "memoryWhy_contradicts": "contradice algo que ya tienes",
+    "memoryWhy_same_as_existing": "ya lo tienes",
+    "memoryWhyBoth": "{{a}}, y {{b}}"
   },
   "clarify_card": {
     "answered": "Elección enviada"

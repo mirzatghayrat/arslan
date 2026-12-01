@@ -178,7 +178,10 @@
     "memoryWhy_not_present": "tu n'étais pas là quand cela a été écrit",
     "memoryWhy_sensitive": "c'est sensible",
     "memoryWhy_confirmation_required": "il faut ton accord",
-    "memorySeeInMemory": "Voir dans Mémoire"
+    "memorySeeInMemory": "Voir dans Mémoire",
+    "memoryWhy_contradicts": "cela contredit quelque chose que tu as déjà",
+    "memoryWhy_same_as_existing": "tu l'as déjà",
+    "memoryWhyBoth": "{{a}}, et {{b}}"
   },
   "clarify_card": {
     "answered": "Choix envoyé"

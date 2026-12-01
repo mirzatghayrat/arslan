@@ -15,9 +15,13 @@ export function toUser(text: string): string {
 
 type Asked = RememberedFact & { proposalId: number };
 
-const WHY = new Set(["external_seen", "not_present", "sensitive", "confirmation_required"]);
-/** Why one waits, as the line says it. A frame from before INB2 names no reason. */
-const whyOf = (f: RememberedFact) => (f.reason && WHY.has(f.reason) ? f.reason : f.sensitive ? "sensitive" : "confirmation_required");
+const WHY = new Set(["external_seen", "not_present", "sensitive", "confirmation_required", "contradicts", "same_as_existing"]);
+/** Why one waits, as the line says it. A frame from before INB2 names no reason. v0.1.66 duplicates review: a contradiction or duplicate
+ *  that would have waited anyway (it read outside content, …) says both: "contradicts+external_seen". */
+const whyOf = (f: RememberedFact) => {
+  const why = f.reason && WHY.has(f.reason) ? f.reason : f.sensitive ? "sensitive" : "confirmation_required";
+  return f.waitsBecause && WHY.has(f.waitsBecause) ? `${why}+${f.waitsBecause}` : why;
+};
 
 const link = "ml-2 underline underline-offset-2 hover:text-foreground disabled:opacity-50";
 
@@ -58,7 +62,9 @@ export default function RememberedLine({ facts }: { facts: RememberedFact[] }) {
       </p>}
       {asks.map((f) => <Ask key={f.proposalId} fact={f} />)}
       {[...new Set(waiting.map(whyOf))].map((why) => <p key={why} data-testid="memory-waits">
-        <span>{t("chat.memoryWaits", { text: join(waiting.filter((f) => whyOf(f) === why)), reason: t(`chat.memoryWhy_${why}`) })}</span>
+        <span>{t("chat.memoryWaits", { text: join(waiting.filter((f) => whyOf(f) === why)), reason: why.includes("+")
+          ? t("chat.memoryWhyBoth", { a: t(`chat.memoryWhy_${why.split("+")[0]}`), b: t(`chat.memoryWhy_${why.split("+")[1]}`) })
+          : t(`chat.memoryWhy_${why}`) })}</span>
         <button type="button" className={link} onClick={() => openSection("brain")}>{t("chat.memorySeeInMemory")}</button>
       </p>)}
     </div>

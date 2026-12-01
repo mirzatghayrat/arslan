@@ -399,7 +399,11 @@ async def export_deletion_manifest(repo=Depends(_repository, scope="function")):
 
 @router.post("/memory/entries", status_code=201)
 async def create_memory(body: MemoryWrite, repo=Depends(_repository, scope="function")):
-    return await repo.create(body, USER)
+    # Duplicates (v0.1.66): one that says the same as, or contradicts, an active entry waits in "To sort" against it
+    # (status "proposed", reason same_as_existing / contradicts); never merged. The judge runs before any write here.
+    from server.services import memory_merge
+    match = await memory_merge.for_user_write(body)
+    return (await repo.place(match, body, USER) if match else None) or await repo.create(body, USER)
 
 
 @router.get("/memory/entries/{entry_id}")
@@ -449,7 +453,9 @@ async def memory_proposals(limit: int = Query(200, ge=1, le=500),
         .order_by(MemoryProposal.created_at.desc(), MemoryProposal.id.desc()).limit(limit).offset(offset))).all()
     return [{"id": proposal.id, "target_id": entry.id, "target_version": proposal.target_version,
              "candidate": proposal.candidate, "entry": await repo.present(entry),
-             "reason": proposal.reason} for proposal, entry in rows]
+             "reason": proposal.reason,
+             # #1058 review: INB2's own reason beside a duplicate's or contradiction's, when it would have waited anyway.
+             "waits_because": (proposal.provenance or {}).get("waits_because")} for proposal, entry in rows]
 
 
 def _noticed_earlier():

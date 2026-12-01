@@ -133,7 +133,7 @@ async def _mark_the_same(entries: list[dict], ctx) -> None:
     async def one(entry: dict) -> None:
         async with gate:
             match = await memory_merge.same_meaning(entry["text"], ctx=ctx, kind="preference", scope=scope,
-                                                    core=None, sensitive=False)
+                                                    core=None, sensitive=False, contradictions=False)
             stored = await _said_by(match.id) if match else None
         if stored:
             entry.update(ticked=False, same_as=stored)

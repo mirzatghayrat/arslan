@@ -355,11 +355,12 @@ def test_outside_a_turn_a_job_that_asks_is_told_yes():
 
 @pytest.fixture
 def judge(monkeypatch):
-    """answers[point] = True / False / None (no answer), or a function of the pair asked about."""
+    """answers[point] = True / False / None (no answer), or a function of the pair asked about. A point not set
+    answers yes, except memory.contradicts (v0.1.66), which answers no: tests from before it keep their meaning."""
     answers = {}
 
     async def fake(point, state, *, ref=None, conversation_id=None):
-        answer = answers.get(point, True)
+        answer = answers.get(point, point != "memory.contradicts")
         answer = answer(state) if callable(answer) else answer
         return None if answer is None else judgment.Verdict(answer, 0.99 if answer else 0.01, 1)
     monkeypatch.setattr(judgment, "judge", fake)

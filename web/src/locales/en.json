@@ -178,7 +178,10 @@
     "memoryWhy_not_present": "you weren't there when it was written",
     "memoryWhy_sensitive": "it is sensitive",
     "memoryWhy_confirmation_required": "it needs your OK",
-    "memorySeeInMemory": "See in Memory"
+    "memorySeeInMemory": "See in Memory",
+    "memoryWhy_contradicts": "it contradicts something you have",
+    "memoryWhy_same_as_existing": "you already have it",
+    "memoryWhyBoth": "{{a}}, and {{b}}"
   },
   "clarify_card": {
     "answered": "Choice sent"

@@ -86,6 +86,14 @@ REGISTRY: dict[str, DecisionPoint] = {p.name: p for p in (
                   "adds nothing the existing entry does not already say?",
                   ("candidate", "existing"), "active", 0.8, after_turn=True,
                   budget="judgment.memory_same", daily_cap=MEMORY_SAME_DAILY_CAP, redact=True),
+    # Duplicates (v0.1.66): asked of the same nearest entries when memory.same says no (memory_merge). A yes makes the
+    # newer write a proposal against the older entry in "To sort"; it never replaces anything by itself. It shares
+    # memory.same's budget and daily cap, so MEM1's total cost stays bounded as before.
+    DecisionPoint("memory.contradicts",
+                  "Do the candidate and the existing entry contradict each other about the user, so that both cannot "
+                  "be true at the same time?",
+                  ("candidate", "existing"), "active", 0.8, after_turn=True,
+                  budget="judgment.memory_same", daily_cap=MEMORY_SAME_DAILY_CAP, redact=True),
     DecisionPoint("memory.conflict",
                   "Does the candidate advise the opposite of the existing entry for the same situation?",
                   ("candidate", "existing"), "active", 0.8, after_turn=True, redact=True),

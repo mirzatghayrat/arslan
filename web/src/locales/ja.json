@@ -178,7 +178,10 @@
     "memoryWhy_not_present": "あなたがいないときに書かれた",
     "memoryWhy_sensitive": "機微な内容",
     "memoryWhy_confirmation_required": "あなたの確認が必要",
-    "memorySeeInMemory": "「メモリ」で見る"
+    "memorySeeInMemory": "「メモリ」で見る",
+    "memoryWhy_contradicts": "既にあるものと矛盾する",
+    "memoryWhy_same_as_existing": "既にある",
+    "memoryWhyBoth": "{{a}}、そして{{b}}"
   },
   "clarify_card": {
     "answered": "選択済み"

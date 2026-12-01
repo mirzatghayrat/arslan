@@ -558,6 +558,8 @@ export interface RememberedFact {
    *  confirmation_required). Only a "sensitive" one is asked about in the chat, bound to this proposal. */
   proposalId?: number | null;
   reason?: string | null;
+  /** v0.1.66 duplicates review: why it would have waited anyway, beside `reason` "contradicts" / "same_as_existing". */
+  waitsBecause?: string | null;
 }
 
 /** What the install-and-retry card shows (server/services/capability_flow.card_for). */
@@ -847,7 +849,7 @@ export type ArslanServerMessage =
       detail: string; background?: boolean } & CardV2Fields)
   | { type: "fact_saved"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number }
   | { type: "memory_proposed"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number;
-      proposal_id?: number | null; reason?: string | null }
+      proposal_id?: number | null; reason?: string | null; waits_because?: string | null }
   | { type: "plan_proposed"; project_id: string; proposal_id: string; diff: import("./projects").PlanDiffLine[]; reason: string; cleared: number }
   | { type: "lesson_learned"; lesson: { id: number; text: string; status: string; not_in_effect?: string | null } }
   // source "phone": the paired iPhone's message, shown live in a window open on its conversation.

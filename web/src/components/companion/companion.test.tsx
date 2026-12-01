@@ -156,6 +156,18 @@ describe("memory controls", () => {
     await waitFor(() => expect(saved).toHaveBeenCalledOnce());
     expect(create.mock.calls[0][0]).toMatchObject({ content: "Private preference", sensitivity: "sensitive", sensitive_acknowledged: true, use_policy: "local_only" });
   });
+  it("v0.1.66: a new memory that repeats or contradicts one you have says it waits in To sort, then closes", async () => {
+    vi.spyOn(companionApi, "createMemory").mockResolvedValue(
+      { id: "old", status: "proposed", reason: "contradicts", proposal_id: 7 } as unknown as MemoryEntry);
+    const saved = vi.fn();
+    render(<MemoryEditor projects={[]} onClose={() => {}} onSaved={saved} />);
+    fireEvent.change(screen.getByLabelText("companion.content"), { target: { value: "Long answers" } });
+    fireEvent.click(screen.getByText("companion.save"));
+    expect(await screen.findByTestId("memory-waits")).toHaveTextContent("memoryPage.savedWaits_contradicts");
+    expect(saved).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("companion.close"));
+    expect(saved).toHaveBeenCalledOnce();
+  });
   it("retains typed memory content after a failed save", async () => {
     vi.spyOn(companionApi, "createMemory").mockRejectedValue(new Error("offline"));
     render(<MemoryEditor projects={[]} onClose={() => {}} onSaved={() => {}} />);

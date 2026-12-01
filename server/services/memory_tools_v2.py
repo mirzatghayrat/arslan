@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
 from server.db.models import MemoryEntry, MemoryRevision
@@ -106,7 +106,8 @@ def _tell_the_window(ctx, result: dict) -> None:
              "sensitive": result.get("sensitivity", "normal") != "normal",
              "entry_id": result.get("id"), "version": result.get("version")}
     if waiting:
-        frame |= {"proposal_id": result.get("proposal_id"), "reason": result.get("reason")}
+        frame |= {"proposal_id": result.get("proposal_id"), "reason": result.get("reason"),
+                  "waits_because": result.get("waits_because")}
     run_registry.make_emit(ctx.conversation_id)(frame)     # each window is isolated there: a dead one breaks nothing
 
 
@@ -173,7 +174,7 @@ async def remember(args, caller):
         async with repository() as repo:
             if action == "append":
                 write = MemoryWrite(content=content, kind=kind, scope=scope, sensitivity=_flagged(args))
-                result = (await repo.merge_into(match.id, match.version, write, actor) if match else None) \
+                result = (await repo.place(match, write, actor) if match else None) \
                     or await repo.create(write, actor)
             else:
                 target = args.get("target_id")
@@ -236,7 +237,10 @@ async def _note_set(repo, owner_id: str, member: str) -> list[dict]:
     rows = (await repo.db.execute(select(MemoryEntry, MemoryRevision).join(
         MemoryRevision, MemoryRevision.id == MemoryEntry.current_revision_id,
     ).where(MemoryEntry.owner_id == owner_id, MemoryEntry.kind == kind, MemoryEntry.scope_kind == "global",
-            MemoryEntry.status.in_(("active", "proposed"))).order_by(MemoryEntry.updated_at.desc()))).all()
+            MemoryEntry.status.in_(("active", "proposed")),
+            # One past its review date is out of the context: it takes no room in the set (#1058 review).
+            or_(MemoryEntry.review_at.is_(None), MemoryEntry.review_at > datetime.utcnow()),
+            ).order_by(MemoryEntry.updated_at.desc()))).all()
     return [{"id": entry.id, "version": entry.version, "status": entry.status,
              "text": " ".join((revision.content or "").split()),
              "sensitivity": entry.sensitivity, "use_policy": entry.use_policy}
@@ -305,11 +309,11 @@ async def note(args, caller):
             current = await _note_set(repo, ctx.owner_id, member)
             used = sum(len(row["text"]) for row in current if row["status"] == "active")
             listing = await _listing(repo, ctx, member, cap, used, current)
-            merged = await repo.merge_into(match.id, match.version, MemoryWrite(
+            merged = await repo.place(match, MemoryWrite(
                 content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                 sensitivity=_flagged(args)), actor) if match else None
             if merged is not None:
-                result = merged                               # MEM1: nothing added to the set
+                result = merged                               # MEM1: nothing added to the set (yet: a proposal)
                 if member == "about_you" and merged.get("proposal_id"):
                     _tell_the_window(ctx, {"ok": True, **merged})
             elif action == "add":
