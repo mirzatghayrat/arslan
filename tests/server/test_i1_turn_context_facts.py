@@ -146,6 +146,32 @@ async def test_a_background_job_or_scheduled_fire_is_not_the_users_turn(executio
     assert "no credit left" in await facts.failed_turn("c-1", current)
 
 
+async def test_a_task_the_user_started_in_chat_is_their_turn(execution_db):
+    """Every chat turn runs as a task too (driver `host`): only a `background` driver is passed over."""
+    await _run(execution_db, "c-1", "completed")
+    stopped = await _run(execution_db, "c-1", "cancelled")
+    async with execution_db() as session:
+        session.add(CompanionTask(id="t-chat", conversation_id="c-1", attempt_id="a-chat", budget={},
+                                  privacy={"driver": {"kind": "host"}}))
+        session.add(TaskAttempt(id="a-chat", task_id="t-chat", number=1, spec_revision=1, run_ids=[stopped]))
+        await session.commit()
+    current = await _run(execution_db, "c-1", "recording")
+    assert "the user stopped it" in await facts.failed_turn("c-1", current)
+
+
+async def test_only_this_conversations_tasks_are_looked_at(execution_db):
+    # The indexed conversation filter: another chat's background task never decides about this chat's run
+    # (`link_run` keeps a task to its own conversation, so this row can't arise in practice).
+    stopped = await _run(execution_db, "c-1", "cancelled")
+    async with execution_db() as session:
+        session.add(CompanionTask(id="t-else", conversation_id="c-2", attempt_id="a-else", budget={},
+                                  privacy={"driver": {"kind": "background"}}))
+        session.add(TaskAttempt(id="a-else", task_id="t-else", number=1, spec_revision=1, run_ids=[stopped]))
+        await session.commit()
+    current = await _run(execution_db, "c-1", "recording")
+    assert "the user stopped it" in await facts.failed_turn("c-1", current)
+
+
 async def test_the_chat_turn_carries_it(execution_db, monkeypatch):
     await _run(execution_db, "c-2", "cancelled")
     seen = _capture(monkeypatch)
