@@ -451,8 +451,9 @@ def off_list_in(injected: bool):
 
 
 def known_local_call(tool_key: str, result: dict) -> bool:
-    """A call on the allowlist. memory_note answers a full set, or an id not in it, with the set's entries,
-    waiting ones too: stored text, like recall, so that answer is off the list."""
+    """A call on the allowlist. memory_note answers a full set, or an id not in it, with the set's entries the memory
+    block could show (active ones, v0.1.66 privacy fix A): stored text, like recall, so an answer that lists any is off
+    the list; one that lists none brought no stored text back."""
     return tool_key in KNOWN_LOCAL_TOOLS and not (tool_key == "memory_note" and result.get("entries"))
 
 
