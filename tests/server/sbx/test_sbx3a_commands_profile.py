@@ -140,7 +140,7 @@ def _shared_caches_read_only() -> str:
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text
     # v0.1.66 (the launchd gap): then launchctl never starts (`command_sandbox.LAUNCHCTL`).
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
-            + RUN_LATER_TEXT + home_text() + '(deny process-exec (literal "/bin/launchctl"))\n')
+            + RUN_LATER_TEXT + home_text() + '(deny process-exec (literal "/bin/launchctl") (regex #"/launchctl$"))\n')
 
 
 def test_the_commands_profile_starts_with_the_base_text(home):
@@ -190,7 +190,7 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     assert '"<H>/.agents/skills"' in tail[2]                               # SBX-5: CAP6b closes again too
     assert tail[3] == '(deny file-write* (subpath "<H>/Library/Caches") (subpath "<H>/.cache") (subpath "<H>/.npm"))'
     assert tail[4:4 + len(later)] == later                                 # HR-1: after the reopen, before the copies
-    assert tail[4 + len(later)] == '(deny process-exec (literal "/bin/launchctl"))'     # v0.1.66: the launchd gap
+    assert tail[4 + len(later)] == '(deny process-exec (literal "/bin/launchctl") (regex #"/launchctl$"))'     # v0.1.66: the launchd gap
     assert tail[-1] == '(allow file-read* (literal "<H>/Library/Application Support/Arslan/out.txt"))'
     assert shown[len(shown) - 7 - len(later)].startswith("(deny network-outbound ")   # the base's protected sockets
 

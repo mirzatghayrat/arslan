@@ -9,6 +9,7 @@ they leave that one entry in launchd's disabled-services database on any Mac tha
 an entry). Never another label, and never a real agent."""
 from __future__ import annotations
 
+import glob
 import os
 import shutil
 import subprocess
@@ -22,7 +23,7 @@ from server.orchestrator.turn_state import ToolTurn
 from server.services import card_purpose, command_sandbox, net_policy, permissions, terminal_exec
 from server.services import terminal_policy as tp
 
-DENY = '(deny process-exec (literal "/bin/launchctl"))'
+DENY = '(deny process-exec (literal "/bin/launchctl") (regex #"/launchctl$"))'
 
 
 # ── the profiles ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -33,7 +34,8 @@ def _commands_profile(folder: Path) -> str:
 
 def test_the_commands_profile_never_starts_launchctl(tmp_path):
     """Read from the profile's text: no seatbelt needed, so it runs in every CI job. The deny comes after the base's
-    `process-exec` allow, so it wins."""
+    `process-exec` allow, so it wins. It names the system's launchctl and every other executable named launchctl
+    (Xcode's simulator runtimes ship their own, #1052 review)."""
     text = _commands_profile(tmp_path)
     assert DENY in text
     assert text.index(DENY) > text.index("(allow process-exec process-fork)")
@@ -141,18 +143,55 @@ async def test_a_read_verb_is_not_refused_by_the_gate(gate):
     assert isinstance(plan, command_gate.CommandPlan) and not plan.run_outside
 
 
+def _refused(command, stderr, tmp_path, closed=()):
+    result = {"ok": False, "exit_code": 126, "stdout": "", "stderr": stderr, "sandbox": "workspace", "error": "exit 126"}
+    terminal_exec.explain(result, cwd=tmp_path, closed=list(closed), mode="workspace", timed_out=False,
+                          command=command)
+    return result["note"]
+
+
 def test_a_read_the_kernel_refused_says_why(tmp_path):
-    result = {"ok": False, "exit_code": 126, "stdout": "", "stderr": "/bin/sh: /bin/launchctl: Operation not permitted",
-              "sandbox": "workspace", "error": "exit 126"}
-    terminal_exec.explain(result, cwd=tmp_path, closed=[], mode="workspace", timed_out=False, command="launchctl list")
-    assert result["note"] == f"{command_gate.LAUNCHCTL_REFUSAL} {command_gate.LAUNCHCTL_NOTE}"
+    note = _refused("launchctl list", "/bin/sh: /bin/launchctl: Operation not permitted", tmp_path)
+    assert note.endswith(f"{command_gate.LAUNCHCTL_RAN_NOTE} {command_gate.LAUNCHCTL_NOTE}")
+    assert "Nothing ran" not in note
+
+
+def test_the_launchctl_note_is_added_to_the_others_not_put_in_their_place(tmp_path):
+    """#1052 review: `rm -rf build && launchctl list` ran its first part, and a closed file's note still applies."""
+    closed = tmp_path / "closed.txt"
+    closed.write_text("x")
+    alone = _refused(f"cat {closed}", f"cat: {closed}: Operation not permitted", tmp_path, [closed])
+    both = _refused(f"launchctl list; cat {closed}", f"/bin/sh: /bin/launchctl: Operation not permitted\n"
+                    f"cat: {closed}: Operation not permitted", tmp_path, [closed])
+    assert alone and both.startswith(alone) and command_gate.LAUNCHCTL_RAN_NOTE in both
+    assert "Nothing ran" not in both
+
+
+@pytest.mark.parametrize("command", ["/bin/launchctl disable gui/501/zz.example", "X=launchctl; $X list",
+                                     "python3 -c 'import subprocess; subprocess.run([\"launchctl\", \"list\"])'"])
+def test_a_spelling_the_reader_doesnt_read_is_named_from_the_eperm_line(tmp_path, command):
+    stderr = ("PermissionError: [Errno 1] Operation not permitted: 'launchctl'" if "python3" in command
+              else "/bin/sh: /bin/launchctl: Operation not permitted")
+    assert command_gate.LAUNCHCTL_RAN_NOTE in _refused(command, stderr, tmp_path)
+
+
+@pytest.mark.parametrize("name", ["x", "launchctl_notes/x", "my-launchctl.txt"])
+def test_another_eperm_gets_no_launchctl_note(tmp_path, name):
+    """A path that merely contains the word isn't launchctl (pytest's own tmp_path for these tests does)."""
+    assert command_gate.LAUNCHCTL_RAN_NOTE not in _refused(f"touch /etc/{name}",
+                                                           f"touch: /etc/{name}: Operation not permitted", tmp_path)
+
+
+def test_the_refusal_tells_a_run_with_no_card_what_to_do():
+    assert "sub-session" in command_gate.LAUNCHCTL_NOTE and "unattended" in command_gate.LAUNCHCTL_NOTE
 
 
 # ── the kernel (macOS with seatbelt only) ───────────────────────────────────────────────────────────────────────
 
 LABEL = "zz.arslan.probe.s1"
 SEATBELT = sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists() and Path("/bin/launchctl").exists()
-macos = pytest.mark.skipif(not SEATBELT, reason="macOS with seatbelt and launchctl only")
+macos = pytest.mark.skipif(sys.platform != "darwin" or not SEATBELT, reason="macOS with seatbelt and launchctl only")
+REFUSED = "Operation not permitted"     # the kernel's EPERM, as sh, env and Python print it
 
 
 def _state(label: str) -> str:
@@ -188,25 +227,28 @@ def scratch():
 def _spellings(label: str) -> dict[str, str]:
     target = f"gui/{os.getuid()}/{label}"
     return {"plain": f"launchctl disable {target}", "absolute": f"/bin/launchctl disable {target}",
-            "sh -c": f"sh -c 'launchctl disable {target}'", "env": f"env launchctl disable {target}",
+            "upper case": f"/bin/LAUNCHCTL disable {target}", "sh -c": f"sh -c 'launchctl disable {target}'",
+            "env": f"env launchctl disable {target}", "env -i": f"env -i /bin/launchctl disable {target}",
             "a variable": f"X=launchctl; $X disable {target}",
             "a python subprocess": f"python3 -c \"import subprocess; subprocess.run(['launchctl', 'disable', "
                                    f"'{target}'])\"",
             "a link in the work folder": f"ln -s /bin/launchctl ./lc && ./lc disable {target}"}
 
 
+@pytest.mark.macos
 @macos
 @pytest.mark.parametrize("spelling", list(_spellings(LABEL)))
 def test_no_spelling_of_launchctl_changes_launchds_state_from_the_sandbox(scratch, spelling):
     prior = _state(LABEL)
     try:
         result = _sandboxed(_commands_profile(scratch), _spellings(LABEL)[spelling], scratch)
-        assert result.returncode != 0, result.stderr
+        assert result.returncode != 0 and REFUSED in result.stderr, result.stderr
         assert _state(LABEL) == prior
     finally:
         _put_back(LABEL, prior)
 
 
+@pytest.mark.macos
 @macos
 def test_control_the_same_call_changes_launchds_state_without_the_deny(scratch):
     """K2's pattern: without the deny the call goes through, so the refusals above are the deny's. It changes the fixed
@@ -219,3 +261,34 @@ def test_control_the_same_call_changes_launchds_state_without_the_deny(scratch):
         assert result.returncode == 0 and _state(LABEL) == "disabled", result.stderr
     finally:
         _put_back(LABEL, prior)
+
+
+@pytest.mark.macos
+@macos
+def test_any_executable_named_launchctl_is_refused(scratch):
+    """The regex half of the deny, with no launchd call at all: the system's echo under the name launchctl is refused
+    by the profile (EPERM), where under another name it isn't (a copy is killed by code signing instead, SIGKILL)."""
+    named = _sandboxed(_commands_profile(scratch), "cp /bin/echo ./launchctl && ./launchctl hello", scratch)
+    other = _sandboxed(_commands_profile(scratch), "cp /bin/echo ./e && ./e hello", scratch)
+    assert named.returncode == 126 and REFUSED in named.stderr, named.stderr
+    assert REFUSED not in other.stderr
+
+
+SIMULATOR_LAUNCHCTL = sorted(glob.glob("/Library/Developer/CoreSimulator/Volumes/*/Library/Developer/CoreSimulator/"
+                                       "Profiles/Runtimes/*/Contents/Resources/RuntimeRoot/bin/launchctl"))
+
+
+@pytest.mark.skipif(not (SEATBELT and SIMULATOR_LAUNCHCTL), reason="a Mac with an Xcode simulator runtime only")
+def test_a_simulator_runtimes_launchctl_is_refused(scratch):
+    """Not marked `macos`: a CI runner may have no simulator runtime, and the macOS job counts a skip as a failure.
+    On 27.2.1 these builds are killed even unsandboxed; the profile refuses them before that."""
+    for build in SIMULATOR_LAUNCHCTL:
+        prior = _state(LABEL)
+        root = build.removesuffix("/bin/launchctl")
+        try:
+            result = _sandboxed(_commands_profile(scratch),
+                                f'DYLD_ROOT_PATH="{root}" "{build}" disable gui/{os.getuid()}/{LABEL}', scratch)
+            assert result.returncode == 126 and REFUSED in result.stderr, result.stderr
+            assert _state(LABEL) == prior
+        finally:
+            _put_back(LABEL, prior)

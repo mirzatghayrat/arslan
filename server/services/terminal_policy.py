@@ -1301,7 +1301,11 @@ def _launchctl_words(commands: tuple[tuple[str, ...], ...]) -> tuple[tuple[str, 
     (its disabled-services database), so inside the sandbox launchctl reads as it does outside: every verb off
     `_REACH_READ_ONLY`, a verb a later macOS adds included, asks `outside-reach`. The kernel is what holds it: the
     commands profile never starts launchctl (`command_sandbox.LAUNCHCTL`); this reading only routes the command to
-    the card that lets it out (`command_gate`). A wrapper (`sh -c`, `env`) isn't chased here; the kernel holds it."""
+    the card that lets it out (`command_gate`). Read as launchctl: the bare name in any case, and inside the wrappers the
+    reader unwraps (`sh -c`, `env`). Not read as launchctl: a path (`/bin/launchctl`), a variable, `PATH=`, `env -i`,
+    `zsh -c`, `xargs`, `find -exec` and an interpreter's subprocess. Those read `unreadable` as any such text does, so
+    they get the general card or note, and only the kernel holds them (terminal_exec's note names launchctl when the
+    EPERM line does)."""
     return tuple(words for words in commands if words and words[0].rsplit("/", 1)[-1].lower() == "launchctl")
 
 

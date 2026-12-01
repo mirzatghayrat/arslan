@@ -18,6 +18,7 @@ import collections
 import contextlib
 import contextvars
 import os
+import re
 import signal
 from pathlib import Path
 
@@ -536,6 +537,22 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
                    net_refused=tuple(net_run.refused) if net_run is not None else ())
 
 
+def _launchctl_refused(command: str, result: dict) -> bool:
+    """v0.1.66: the kernel refused launchctl in this run. The reader's launchctl words (a read verb, which the gate lets
+    through), or the EPERM line of a spelling the reader doesn't read as launchctl (a path, a variable, an
+    interpreter's subprocess), which names it."""
+    from server.services import terminal_policy
+    if terminal_policy.runs_launchctl(command):
+        return True
+    return any(_LAUNCHCTL_EPERM.search(line) and "operation not permitted" in line.lower()
+               for line in str(result.get("stderr") or "").splitlines())
+
+
+#: launchctl as the program an EPERM line names (`/bin/sh: /bin/launchctl: …`, Python's `…: 'launchctl'`), not a
+#: folder or file whose name merely contains the word.
+_LAUNCHCTL_EPERM = re.compile(r"""(?:^|[\s/'"])launchctl(?=[:'"]|$)""", re.IGNORECASE)
+
+
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = ()) -> dict:
     """What the model reads beside a finished command's output: why the sandbox stopped it, if it did. Records the
@@ -580,10 +597,10 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             run_trace.note_denial("proxy" if proxy else "eperm")
         result["note"] = (command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer))
-        from server.services import terminal_policy
-        if terminal_policy.runs_launchctl(command):   # v0.1.66: a launchctl read, which the kernel refuses here
+        if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
             from server.orchestrator import command_gate
-            result["note"] = f"{command_gate.LAUNCHCTL_REFUSAL} {command_gate.LAUNCHCTL_NOTE}"
+            result["note"] = (f"{result.get('note') or ''} {command_gate.LAUNCHCTL_RAN_NOTE} "
+                              f"{command_gate.LAUNCHCTL_NOTE}").strip()
         # SBX-5b: a command that reached another app's listed private data is told how to ask for it, once.
         named = None if git else command_sandbox.app_data_named(
             f"{command}\n{result.get('stderr') or ''}\n{result.get('stdout') or ''}")

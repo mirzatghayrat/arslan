@@ -121,11 +121,16 @@ async def _scheduled_command_refused(args: dict, conversation_id: str | None) ->
             "note": SCHEDULED_COMMAND_NOTE}
 
 
-#: v0.1.66: what the model reads for launchctl in the sandbox (`_where_it_runs`, and terminal_exec's note for a read).
+#: v0.1.66: what the model reads for launchctl in the sandbox: `_where_it_runs` refuses an acting verb before it runs
+#: (REFUSAL, then NOTE); terminal_exec adds RAN_NOTE, then NOTE, to the notes of a run the kernel refused it in, where
+#: other parts of the command may have run.
 LAUNCHCTL_REFUSAL = ("launchctl doesn't start inside the sandbox: launchd would change its own state for it, past "
                      "anything the sandbox holds. Nothing ran.")
+LAUNCHCTL_RAN_NOTE = ("launchctl doesn't start inside the sandbox (launchd would change its own state for it), so the "
+                      "launchctl part of this command failed; other parts of it may have run.")
 LAUNCHCTL_NOTE = ("If the user's request needs it, run the same command again with outside_sandbox: true and a why; "
-                  "the user is asked on a card. Otherwise tell the user what to run.")
+                  "the user is asked on a card. In a sub-session or an unattended run there is no card to ask on: "
+                  "tell the user what to run instead.")
 
 
 def _outside_request(command: str, title: str = ""):
