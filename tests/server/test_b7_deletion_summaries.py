@@ -246,3 +246,53 @@ async def test_remember_landing_on_a_paused_entry_is_receipted(store):
     assert out["id"] == paused["id"] and out["status"] == "paused"
     await _forget(paused)
     assert await _left(store) == ["untouched"]
+
+
+# -- round 2 (max review) ------------------------------------------------------------------------------
+
+async def test_a_run_the_boot_reaper_marked_interrupted_still_counts_as_unfinished(store):
+    """A turn that crashed mid-way left no steps; at the next start the reaper marks it 'interrupted'."""
+    from server.services import run_reaper
+    entry = await _entry()
+    async with store() as db:
+        await _conversation(db, "crashed")
+        await _run(db, "crashed", status="recording")
+        await _conversation(db, "quiet")
+        await db.commit()
+    assert await run_reaper.mark_interrupted_runs() == 1
+    await _forget(entry)
+    assert await _left(store) == ["quiet"]
+
+
+async def test_a_carrier_call_in_a_deleted_parent_clears_every_summary(store):
+    """The parent searched other conversations, then was deleted keeping its sub-session (now a chat)."""
+    from server.api.conversations import delete_conversation
+    entry = await _entry()
+    async with store() as db:
+        await _conversation(db, "parent")
+        await _run(db, "parent", tools=("conversation_search",))
+        await _conversation(db, "sub-child", parent="parent")
+        await _conversation(db, "unrelated")
+        await db.commit()
+    async with store() as db:
+        await delete_conversation("parent", sub_sessions="keep", db=db)
+    await _forget(entry)
+    assert await _left(store) == []
+
+
+async def test_memory_that_went_through_a_deleted_parent_to_a_sibling_clears_every_summary(store):
+    """It reached kept sub-session 1, went back to the parent, and on in the parent's brief to kept sub-session 2."""
+    from server.api.conversations import delete_conversation
+    entry = await _entry()
+    async with store() as db:
+        await _conversation(db, "parent")
+        await _conversation(db, "sub-1", parent="parent")
+        db.add(_receipt("sub-1", used=[entry["id"]]))
+        await _conversation(db, "sub-2", parent="parent")
+        await _conversation(db, "unrelated")
+        await db.commit()
+    async with store() as db:
+        await delete_conversation("parent", sub_sessions="keep", db=db)
+        assert (await db.get(ConversationContext, "sub-1")).parent_id is None
+    await _forget(entry)
+    assert await _left(store) == []

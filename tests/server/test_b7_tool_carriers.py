@@ -12,6 +12,7 @@ outside what receipts can track, and outside this list's claim. MCP tools come f
 import inspect
 
 from server.registry.executors import EXECUTORS
+from server.registry.tool_defs import TOOLS, UNLISTED
 from server.services import memory_tools_v2
 from server.services.memory_repository import CARRIER_TOOLS, RECEIPTED_TOOLS
 
@@ -36,15 +37,25 @@ NO_STORED_TEXT = {
     "background_status": "own tree", "task_progress": "own tree", "start_background_work": "own tree",
     "stop_background_work": "own tree", "start_sub_session": "own tree", "my_status": "settings",
     "list_my_tasks": "task names", "schedule_task": "task names", "cancel_task": "task names",
+    # The tools the loop answers itself, and the unlisted ones (round 2: the guard walked only EXECUTORS).
+    "ask_user_choice": "the user's answer", "update_plan": "this turn's plan", "escalate": "this turn, a stronger model",
+    "find_tools": "catalog", "create_skill": "catalog", "propose_capability": "catalog",
+    "propose_plan_change": "this project's plan", "import_memories": "counts only (the stored text goes to the card)",
+    # use_tool calls another tool by name, and the call is recorded under that tool's name (so it is placed there).
+    "use_tool": "routes to a named tool",
 }
 
+ALL_TOOLS = {tool.name for tool in TOOLS} | set(UNLISTED) | set(EXECUTORS)
 
-def test_every_built_in_tool_is_placed_exactly_once():
+
+def test_every_tool_name_is_placed_exactly_once():
+    """Every name a model can call: the registry's tools (TOOLS, including those the loop answers itself), the unlisted
+    ones (UNLISTED) and the executors."""
     groups = [set(CARRIER_TOOLS), set(RECEIPTED_TOOLS), set(NO_STORED_TEXT)]
     placed = set().union(*groups)
     assert sum(len(group) for group in groups) == len(placed), "a tool is placed twice"
-    assert set(EXECUTORS) - placed == set(), "place each new tool: receipted, carrier, or no stored text (and why)"
-    assert placed - set(EXECUTORS) == set(), "a placed tool no longer exists"
+    assert ALL_TOOLS - placed == set(), "place each new tool: receipted, carrier, or no stored text (and why)"
+    assert placed - ALL_TOOLS == set(), "a placed tool no longer exists"
 
 
 def test_the_receipted_tools_do_write_their_receipts():

@@ -634,7 +634,7 @@ class MemoryRepository:
         stale = await self._summaries_that_may_hold(entry_id, suppressions)
         if stale:
             await self.db.execute(delete(ArslanSummary).where(ArslanSummary.id.in_(stale)))
-        # Run prompts are still all cleared: narrowing them too is a privacy question nobody has decided (B7).
+        # Run prompts are still all cleared, as the user decided (B7, 2026-12-01: keep wiping them all).
         await self.db.execute(update(Run).values(system_prompt=None, injected_kb=None))
         await self._erase_legacy_payload(entry_id)
         await self._sync_index(entry_id)
@@ -714,8 +714,8 @@ class MemoryRepository:
         (c) its tree has a message older than the first receipt ever written: that history can't be vouched for; or
         (d) its history called a tool that brings other conversations' words in with no receipt to cite them
             (CARRIER_TOOLS, from the runs' recorded steps), or has a run never finished, whose steps were not recorded.
-        When (a) or (b) reaches a conversation since deleted, every summary is cleared, as before B7: a deleted
-        conversation keeps no link to the sub-sessions it let live on as chats.
+        When (a), (b) or (d) involves a conversation since deleted, or a sub-session one let live on as a chat, every
+        summary is cleared, as before B7: a deleted conversation keeps no link to those sub-sessions.
         Receipts are written by the memory block and `recall` before the model call (`personal_context.record`), and
         by the tool answers that hand stored memory back (`personal_context.record_returned`: memory_note's listing,
         remember landing on an existing entry); receipts are never pruned. A no-memory or temporary context writes
@@ -753,16 +753,23 @@ class MemoryRepository:
             reached |= set((await self.db.execute(select(ContextReceiptRecord.conversation_id).where(
                 or_(ContextReceiptRecord.task_id.in_(ids["task_id"]),
                     ContextReceiptRecord.run_id.in_(ids["run_id"]))))).scalars())
-        if reached & tombstones:
-            # A deleted conversation keeps no link to the sub-sessions it let live on as chats (`sub_sessions._promote`
-            # clears their parent_id; the tombstone, its own): which of them its history reached can't be told.
-            return [identity for identity, _ in summaries]
-        touched = {root(conversation_id) for conversation_id in reached}
+        # (d) A run never finished has no recorded steps: still recording, or reaped at the next start ('interrupted',
+        # run_reaper), whose partial output a resumed task reads.
         carried = (await self.db.execute(text(
-            "SELECT DISTINCT r.conversation_id FROM runs r WHERE r.status = 'recording' OR EXISTS (SELECT 1 FROM "
-            "run_steps s WHERE s.run_id = r.id AND s.kind = 'tool_call' AND json_extract(s.ref, '$.tool') IN "
-            f"({', '.join(repr(tool) for tool in CARRIER_TOOLS)}))"))).scalars().all()
-        touched |= {root(conversation_id) for conversation_id in carried}
+            "SELECT DISTINCT r.conversation_id FROM runs r WHERE r.status IN ('recording', 'interrupted') OR EXISTS "
+            "(SELECT 1 FROM run_steps s WHERE s.run_id = r.id AND s.kind = 'tool_call' AND "
+            f"json_extract(s.ref, '$.tool') IN ({', '.join(repr(tool) for tool in CARRIER_TOOLS)}))"))).scalars().all()
+        # A deleted conversation keeps no link to the sub-sessions it let live on as chats (`sub_sessions._promote`
+        # clears their parent_id; the tombstone, its own): which of them its history reached can't be told. So when
+        # what reached the entry, or carried other words in, is a deleted conversation, or a sub-session left a chat
+        # by one (its root still has the `sub-` id it was made with: a sibling may share its history through the
+        # deleted parent), every summary is cleared, as before B7.
+        from server.services.sub_sessions import CHILD_PREFIX
+        involved = set(reached) | set(carried)
+        if involved & tombstones or any(root(c).startswith(CHILD_PREFIX) and links.get(root(c)) is None
+                                        for c in involved):
+            return [identity for identity, _ in summaries]
+        touched = {root(conversation_id) for conversation_id in involved}
         floor = await self.db.scalar(select(func.min(ContextReceiptRecord.created_at)))
         if floor is None:
             return [identity for identity, _ in summaries]      # no receipt was ever written: nothing is vouched for
