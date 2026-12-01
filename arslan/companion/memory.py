@@ -89,6 +89,9 @@ class MemoryActor:
     source_message_id: int | None = None
     source_run_id: int | None = None
     conversation_id: str | None = None
+    # B1 provenance (v0.1.66): the tool that wrote it ("remember", "memory_note"), recorded on the source. Set only by
+    # those executors from their own name, never from arguments.
+    tool: str | None = None
     # v0.1.64 INB2: an "about you" memory Arslan writes takes effect directly when the user is present
     # (server/services/presence.py, the allowlist) and the whole conversation took in only what the user's
     # allowlist names (`runs.read_outside`; #475 F2: nothing attached, no project knowledge, only known-local

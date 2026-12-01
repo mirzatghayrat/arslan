@@ -256,7 +256,7 @@ export interface MemoryListProps {
  * use and who can use memory on the right.
  */
 export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMaterials }: MemoryListProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [pending, setPending] = useState<PendingMemoryItem[]>([]);
@@ -512,7 +512,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     {dialog?.kind === "source" && <CompanionDialog title={t("companion.source")} onClose={() => setDialog(null)}>
       <StyleReferenceView reference={dialog.entry.style_reference} />
       <ul className="space-y-3">{dialog.entry.sources.map(source => <li key={source.id} className="rounded-lg border border-border p-3 text-sm">
-        <p>{sourceName(source.kind)}</p><dl className="mt-2 space-y-1 break-all text-xs text-muted-foreground">{Object.entries(source.reference).map(([key, value]) => <div key={key}><dt className="inline">{key}: </dt><dd className="inline">{String(value)}</dd></div>)}</dl>
+        <p>{sourceName(source.kind)}{source.observed_at && <> · <time dateTime={source.observed_at}>{new Date(source.observed_at).toLocaleString(i18n.resolvedLanguage)}</time></>}</p><dl className="mt-2 space-y-1 break-all text-xs text-muted-foreground">{Object.entries(source.reference).map(([key, value]) => <div key={key}><dt className="inline">{key}: </dt><dd className="inline">{String(value)}</dd></div>)}</dl>
       </li>)}</ul>
       {!dialog.entry.sources.length && <p className="text-sm">{t("companion.unknownSource")}</p>}
     </CompanionDialog>}
