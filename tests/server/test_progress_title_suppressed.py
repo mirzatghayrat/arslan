@@ -50,3 +50,22 @@ async def test_a_later_message_names_it_instead(execution_db):
 async def test_the_users_own_progress_page_keeps_the_sidebars_title(execution_db):
     await _seed(execution_db)
     assert await _titles(hide_private=False) == [SOURCE]
+
+
+async def test_the_title_is_the_first_eligible_message_the_user_wrote(execution_db):
+    """Review of #1062: neither an earlier reply of Arslan's nor a later message of the user's names it."""
+    async with execution_db() as db:
+        db.add_all([
+            ArslanMessage(conversation_id="c-two", role="arslan", content="Hello! How can I help?",
+                          timestamp=NOW - timedelta(minutes=40)),
+            ArslanMessage(conversation_id="c-two", role="user", content="Plan the weekend trip",
+                          timestamp=NOW - timedelta(minutes=30)),
+            ArslanMessage(conversation_id="c-two", role="user", content="Add a museum visit",
+                          timestamp=NOW - timedelta(minutes=20)),
+            Run(conversation_id="c-two", user_message="x", status="completed", kind=sorted(USER_RUN_KINDS)[0],
+                started_at=NOW - timedelta(minutes=30), ended_at=NOW - timedelta(minutes=1)),
+        ])
+        await db.commit()
+    async with db_session.AsyncSessionLocal() as db:
+        brief = await progress.brief(db, hide_private=True)
+    assert [item["title"] for item in brief["done_today"]["items"] if item["id"] == "c-two"] == ["Plan the weekend trip"]
