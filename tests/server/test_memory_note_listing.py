@@ -88,7 +88,9 @@ async def test_the_listing_follows_the_memory_blocks_dates_too(memory, monkeypat
     monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 1))
     out = await _write("memory_note", "Prefers tea", ctx=_ctx())
     assert [row["text"] for row in out["entries"]] == ["Short answers"]
-    assert "Initech" not in (block.text or "") and out["withheld"] == 3
+    # v0.1.66 duplicates (#1058): an entry past its review date takes no room in the set, so it is not among the
+    # withheld either; the expired and the not-yet-valid ones are.
+    assert "Initech" not in (block.text or "") and out["withheld"] == 2
 
 
 async def test_a_full_set_the_model_sees_whole_asks_it_to_make_room_itself(memory, monkeypatch):  # noqa: F811
