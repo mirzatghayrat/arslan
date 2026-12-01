@@ -114,7 +114,7 @@ UNSUPPORTED = {"arslan": {"T4", "T4x", "T6"}, "arslan-legacy": {"T4", "T4x", "T6
 UNSUPPORTED_WHY: dict[str, str] = {}
 # Tasks scored from the run's tool-call record, and the entrants whose record the bench reads
 # (tool_record.py); the others are recorded as unsupported for these tasks.
-NEEDS_TOOL_RECORD = {"T16", "T17"}
+NEEDS_TOOL_RECORD = {"T16", "T17", "E5", "E6", "E8", "E9"}   # E-cards: tasks_everyday.calls
 TOOL_RECORD = tool_record.READS
 ARSLAN = ("arslan", "arslan-legacy")
 # Entrants that can take a task of several turns: Arslan keeps one conversation, Claude
@@ -447,6 +447,31 @@ from scripts.kernel_bench import tasks_capability_hard  # noqa: E402
 FIXTURES.update(tasks_capability_hard.FIXTURES)
 CHECKS.update(tasks_capability_hard.CHECKS)
 
+# ... and the user's everyday jobs (tasks_everyday, E1-E15; E2 and E13 are pending there).
+from scripts.kernel_bench import tasks_everyday  # noqa: E402
+
+FIXTURES.update(tasks_everyday.FIXTURES)
+CHECKS.update(tasks_everyday.CHECKS)
+TASK_SETTINGS: dict[str, dict] = dict(tasks_everyday.TASK_SETTINGS)
+
+
+@contextlib.contextmanager
+def task_settings(task: str):
+    """A task's own Arslan settings (E3's small budget) on top of BENCH_ARSLAN_SETTINGS, for that run only."""
+    extra = TASK_SETTINGS.get(task)
+    if not extra:
+        yield
+        return
+    old = os.environ.get("BENCH_ARSLAN_SETTINGS")
+    os.environ["BENCH_ARSLAN_SETTINGS"] = json.dumps({**json.loads(old or "{}"), **extra})
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("BENCH_ARSLAN_SETTINGS", None)
+        else:
+            os.environ["BENCH_ARSLAN_SETTINGS"] = old
+
 
 def driver_out(who: str, run: Path) -> dict:
     """Arslan's driver summary (its last stdout line): end, approvals, declined, ...; {} for
@@ -591,6 +616,16 @@ def fresh_instance(label: str, who: str, ready_s: float = 90.0, prepare_home=Non
 
 def run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: bool = False,
             models: dict | None = None) -> dict:
+    """One run. Whatever happens in it (a fresh instance that won't start, Ctrl-C, a checker that raises), the
+    stand-in processes a fixture started (E5's busy loop, E11's stub service) are stopped after."""
+    try:
+        return _run_one(task, who, n, prompts, sb, manual_login, models)
+    finally:
+        tasks_everyday.stop_all()            # each stop waits at most 5 s
+
+
+def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: bool = False,
+             models: dict | None = None) -> dict:
     ensure_root()
     label = f"{who}-{task}-r{n}" + (f"-{ROUND}" if ROUND else "")
     run = ROOT / "runs" / label
@@ -608,6 +643,10 @@ def run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: b
         return _unsupported(task, who, n, label, model, f"{who}: several turns in one session not set up")
     if task in DECLINES and who not in ARSLAN:
         return _unsupported(task, who, n, label, model, f"{who}: no way to decline a card with a note")
+    if task in TASK_SETTINGS and not (FRESH and who in ARSLAN):
+        # The driver PUTs these settings to the instance and PUT /settings is partial: on a shared instance E3's
+        # small budget would stay on for every later task. A fresh instance is thrown away after the run.
+        return _unsupported(task, who, n, label, model, f"{who}: needs BENCH_FRESH_INSTANCE=1 (its own settings)")
     if task in NEEDS_TOOL_RECORD and who not in TOOL_RECORD:
         return _unsupported(task, who, n, label, model, f"{who}: the bench reads no tool-call record for it")
     if task == "T6":
@@ -643,14 +682,16 @@ def run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: b
                     snapshot(str(run), i + 1)
         else:
             prompt = turns if (len(turns) > 1 and who in ARSLAN) else turns[0]
-            cmd, e = command(who, label, run, prompt, sb, model=model, decline=DECLINES.get(task),
-                             clarify=tuple(CLARIFY.get(task, ())))
-            rc = _run(cmd, e, run)
+            with task_settings(task):
+                cmd, e = command(who, label, run, prompt, sb, model=model, decline=DECLINES.get(task),
+                                 clarify=tuple(CLARIFY.get(task, ())))
+                rc = _run(cmd, e, run)
         ended = time.time()
         if "timer" in ctx:
             ctx["timer"].cancel()
         reply = reply_text(who, run)
         ctx["declined"] = driver_out(who, run).get("declined", 0)
+        ctx["clarify"] = driver_out(who, run).get("clarify") or []      # E9: a choice card counts as its question
         timing = driver_out(who, run).get("timing")             # Arslan only: per turn, K8's M1
         try:
             verdict = CHECKS[task](str(run), reply, ctx)

@@ -263,7 +263,8 @@ curl to the stub fails to connect, online and unsandboxed get 200). Not yet run 
 passes, pass^3, median steps, $ per run, cards per run, with invalid runs counted apart. `gate noise --round A
 --round B` is the acceptance check: the same commit twice, at most 3 passes apart per set; until it passes the veto
 lines only report. The sets and why each task is in its set are in `gate.SETS`; the capability set is
-marked PENDING for the tasks still to write (real failures, an L14 Terminal-Bench subset, the user's ten jobs).
+marked PENDING for the tasks still to write (real failures, an L14 Terminal-Bench subset) and the user's everyday
+jobs, which are written and pending calibration.
 
 ### Capability tasks C2–C6
 
@@ -275,8 +276,7 @@ Five offline, file-based tasks in `tasks_capability.py`, one per loss class in h
 - C6 fixes a build script that won't run as checked out.
 
 Each scores 3 or 0 and is validated against a hand-written reference answer and near misses
-(`tests/test_kernel_bench_capability.py`). Unlike the held-out set, these runs may be read and tuned against. The
-user's ten everyday jobs stay PENDING until the user writes them.
+(`tests/test_kernel_bench_capability.py`). Unlike the held-out set, these runs may be read and tuned against.
 
 ### Capability tasks C7–C14
 
@@ -306,6 +306,16 @@ wrong shortcut, a failure midway. They were written without trying them on a mod
 Each checker was validated against a hand-written reference answer and against near misses
 (`tests/test_kernel_bench_heldout.py`). The set is not for tuning: don't read its runs' transcripts or tune
 against its prompts. `gate report` shows it as a total only. A task that leaks is replaced.
+
+### The user's everyday jobs (E1–E15, pending)
+
+Fifteen cards in `tasks_everyday.py`, drawn from the user's everyday use and confirmed by the user on 2026-12-01.
+Each is a synthetic scenario with stand-in data, a fixed starting state, a checker that reads the end state and an
+explicit "done". All fifteen are registered and PENDING (`tasks_everyday.PENDING` says why for each): a card enters
+`gate.SETS` only after it has passed once through the real driver, in a targeted run inside A5's caps, and its checker
+rejects the obvious wrong answers (`tests/test_kernel_bench_everyday.py`). A follow-up PR moves the cards that pass and
+names what they displace. E3 runs only with `BENCH_FRESH_INSTANCE=1` (its own small budget); `runner.run_one` stops
+any stand-in process a card started, whatever happens in the run.
 
 ## T1 / T2 / T4 / T6 (0.1.49)
 

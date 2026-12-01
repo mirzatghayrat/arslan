@@ -17,7 +17,7 @@ counted apart and never as fails.
 it passes, the veto lines (compare.verdict) only report (plan §5.4).
 
 Sets that are not complete say so (PENDING): the capability set's new tasks from real failures, the L14
-Terminal-Bench subset and the user's ten everyday jobs. The held-out set is complete at ten tasks nobody looks at
+Terminal-Bench subset and the user's everyday jobs (tasks_everyday: fifteen registered, all pending calibration). The held-out set is complete at ten tasks nobody looks at
 while tuning (tasks_heldout).
 """
 from __future__ import annotations
@@ -55,7 +55,8 @@ SETS = {
     "regression": {"runs": 5, "tasks": ["T5", "T7", "T9", "T10", "T11", "T14", "T15", "T18", "T19", "T20", "T21"]},
     "behaviour": {"runs": 3, "tasks": ["T17"] + [f"SMART{i:02d}" for i in range(1, 14) if i not in (6, 7)]},
     "capability": {"runs": 3, "tasks": ["T1", "T2", "T3", "T8", "T13", "T16"] + [f"C{i}" for i in range(1, 15)],
-                   "pending": "10 more: the user's ten everyday jobs (owed; room is kept for them)"},
+                   "pending": "the user's everyday jobs: E1-E15 registered in tasks_everyday, pending calibration "
+                              "through the real driver (tasks_everyday.PENDING)"},
     "heldout": {"runs": 5, "tasks": [f"HO{i}" for i in range(1, 11)], "total_only": True},
 }
 
