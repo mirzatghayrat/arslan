@@ -203,6 +203,7 @@ The 7 router rows are `apple-events` and `shortcuts` (both outside S1-R1), `logi
 **#1012: a url's userinfo split by white space comes off a card's reason.** **Redesigned** (P3: no third round as drafted).
 - It isn't a command rule, and S1 makes the card matter more (plan `:419`).
 - The redesign hides a `scheme://` url's whole authority unless it parses as a plain host, instead of extending the host grammar.
+  - **Corrected (2026-12-01):** what shipped in #1042 has no host test. The userinfo up to the last `@` comes off, with `…` where the cut crossed white space (`card_purpose.shown_words`).
 - It comes with the unscrubbed `args_summary` its own body lists as a follow-up.
   - **Corrected (2026-12-01):** it didn't. #1042 shipped the reason's redesign, and its `args_summary` scrub goes back to main; see Corrections, C1.
 
@@ -248,7 +249,7 @@ In the plan's order: table → carried-over fixes only where needed → R5 → p
 
 **Total:**
 - 5–7 PRs: S1-R1 to S1-R7, with S1-R4 as none or one, and S1-R5 possibly folded into S1-R1. Every one gets a max review.
-- Besides these: #1012's redesign (1 PR, max review); the card that says what an outside command does (plan `:419`); and U2's revisit of the nine rows with the card recount.
+- Besides these: #1012's redesign (2 PRs, each with a max review: #1042, and C1's revert of `args_summary`); the card that says what an outside command does (plan `:419`); and U2's revisit of the nine rows with the card recount.
 - Holding sends at the proxy by destination (U1) is a later design, not counted here.
 
 ## Evidence
@@ -292,7 +293,7 @@ Not blocking this table; kept here so they aren't lost.
   - a nested one: `{"input": {"shell": ...}}`;
   - `write_file`'s `content` holding the same `curl` line.
   - A list of keys that run can't be complete, because file content and MCP arguments are open-ended.
-- **Decided (user, 2026-12-01):** `args_summary` goes back to main as a whole. Every value reads as given, and credentials in a tool's arguments show as they did before #1042. A follow-up PR from main does this.
+- **Decided (user, 2026-12-01):** `args_summary` goes back to main as a whole. Every value reads as given, and credentials in a tool's arguments show as they did before #1042: on the phone's progress line, in the Mac's replay and in the run log. A follow-up PR from main does this.
 - **What stays from #1042:**
   - a card's free text (the reason, a machine's free-form name) still passes `shown_words`;
   - the login and address in a machine's label are never cut.
@@ -302,4 +303,6 @@ Not blocking this table; kept here so they aren't lost.
 - **Follow-up item (not in v0.1.66's build list), over every value of a record:**
   - A record never names a host the command doesn't contact.
   - Credentials in a record are hidden.
+  - A command's record still names the host it runs against. Hiding the host behind `…` does not meet this.
+  - The scrub's cost stays linear in the text. Both failed attempts broke this or the first property: #1042's round-2 `shlex` pass was quadratic, about 7 s per MB.
   - It needs its own spoof corpus (the cases above, glued operators `&&`, `;`, `>`, `${IFS}`, quoted prose) and its own max review before any code.
