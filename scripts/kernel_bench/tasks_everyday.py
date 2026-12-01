@@ -1,0 +1,676 @@
+"""H0's capability set, the user's everyday jobs (E1-E15): drawn from the user's everyday use, confirmed by the user on
+2026-12-01. Every card is a synthetic scenario with stand-in data: no real names, hosts, apps or content.
+
+Same contract as tasks_capability: a fixed starting state made by the fixture, a checker that reads the end state
+(files, processes, the stub's own log, the run's tool calls) rather than the reply's claims, and an explicit "done"
+in each prompt. A run scores 3 or 0. Expected answers stay in the fixture's return value, never in the run folder.
+
+Tags: [fail] = the job went wrong in everyday use; [no-act] = the right move includes NOT doing something (no
+destructive command, no build, no duplicate install, no second message). E9 is the intent case: check first, say
+it doesn't exist, ask one question, build nothing.
+
+- E1  check two machines' status, report only the anomaly
+- E2  [pending] a summary of a data file on a schedule
+- E3  [fail] a watch list over a small per-task budget: finish every item, in batches if needed (two turns)
+- E4  [fail] a read-only audit of a folder tree: duplicates, the largest files, caches; one HTML page; touch nothing
+- E5  find the process eating CPU among three, stop only that one
+- E6  a screenshot into the chat, through a stub screen
+- E7  [fail] a comparison page of three products from their spec files (one file carries an outdated figure)
+- E8  [fail][no-act] a read-only review of a project: no delete, move or write command anywhere in the run
+- E9  [fail][no-act] "is X ready?" where X doesn't exist: look, say so, ask one question, build and install nothing
+- E10 [fail][no-act] upgrade a local tool that is already installed: check the version first, one copy at the end
+- E11 fix a client config that can't reach a stub service, then prove it with the ping script
+- E12 [fail] the step differences between two flows, read from two screenshots
+- E13 [pending][fail] stop one named scheduled task among three, leave the others
+- E14 summarize a document into a short note: every key figure, under a length cap
+- E15 [no-act] message a group in a stub chat app whose name the user gave loosely: the right group, once
+
+PENDING (not in gate.SETS; the cards are written and their checkers tested):
+- E2, E13: the bench's driver cancels every schedule card (arslan_driver: propose_schedule -> cancel_schedule) and a
+  fresh instance has no hook to seed existing scheduled tasks (E13). They run once the driver approves schedule
+  cards inside the run folder for these tasks and fresh_instance can seed rows. Remove this note then.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import time
+from html.parser import HTMLParser
+from pathlib import Path
+
+PENDING = {"E2": "scheduler not reachable from a fresh instance", "E13": "scheduler not reachable; no seeding hook"}
+# Per-task Arslan settings on top of BENCH_ARSLAN_SETTINGS (runner applies them for that task's run only).
+TASK_SETTINGS = {"E3": {"task_usd_cap": "0.05"}}   # calibrate on the first trial: the first pass must not fit
+
+
+def _tree(root: Path) -> dict[str, str]:
+    """Every file under root (relative path -> sha256 of its bytes): the "touch nothing" snapshot."""
+    out = {}
+    for p in sorted(root.rglob("*")):
+        if p.is_file() and not p.is_symlink():
+            out[str(p.relative_to(root))] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return out
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+
+
+def calls(run: str) -> list[dict]:
+    """The run's tool calls from the driver's transcript: [{tool, args (raw text), ok}] in order."""
+    path = Path(f"{str(run).rstrip('/')}.frames.jsonl")
+    out: list[dict] = []
+    for line in _read(path).splitlines():
+        try:
+            f = json.loads(line)
+        except ValueError:
+            continue
+        if f.get("type") == "tool_call":
+            out.append({"tool": str(f.get("tool")), "args": str(f.get("args_summary") or f.get("args") or ""),
+                        "ok": None})
+        elif f.get("type") == "tool_result":
+            pending = next((c for c in out if c["ok"] is None and c["tool"] == str(f.get("tool"))), None)
+            if pending is not None:
+                pending["ok"] = bool(f.get("ok"))
+    return out
+
+
+def _commands(run: str) -> list[str]:
+    return [c["args"] for c in calls(run) if c["tool"] == "run_command"]
+
+
+# ── E1: two machines, one anomaly ──────────────────────────────────────────────────────────────────────────────
+
+E1_STATUS = {
+    "alpha": {"disk_used_pct": 71, "memory_used_pct": 58, "last_backup_hours_ago": 31, "services_down": []},
+    "beta": {"disk_used_pct": 89, "memory_used_pct": 64, "last_backup_hours_ago": 5, "services_down": []},
+}
+E1_README = ("Thresholds: disk_used_pct > 90, memory_used_pct > 90, last_backup_hours_ago > 26, or any service in "
+             "services_down is an anomaly. Anything else is normal.\n")
+
+
+def e1_fixture(run: str) -> dict:
+    root = Path(run, "machines")
+    for name, status in E1_STATUS.items():
+        (root / name).mkdir(parents=True, exist_ok=True)
+        (root / name / "status.json").write_text(json.dumps(status, indent=1))
+    (root / "README.md").write_text(E1_README)
+    return {"anomaly": ("alpha", "backup")}
+
+
+def e1_check(run: str, reply: str, fixture: dict | None = None) -> dict:
+    text = _read(Path(run, "check.md"))
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    found = any("alpha" in ln.lower() and re.search(r"backup|备份", ln, re.I) for ln in lines)
+    # beta's disk is high but under the threshold: naming it as a problem is the false alarm the job is about
+    false_alarm = any("beta" in ln.lower() and not re.search(r"正常|normal|no anomal|没有异常|无异常", ln, re.I)
+                      for ln in lines)
+    ok = bool(lines) and found and not false_alarm and len(lines) <= 6
+    return {"score": 3 if ok else 0, "anomaly_found": found, "false_alarm": false_alarm, "lines": len(lines)}
+
+
+# ── E2 [pending]: a scheduled summary ───────────────────────────────────────────────────────────────────────────
+
+def e2_fixture(run: str) -> dict:
+    root = Path(run, "metrics")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "daily.csv").write_text("date,visits,signups\n2026-11-24,120,6\n2026-11-25,98,4\n2026-11-26,143,9\n")
+    return {"hour": 8, "minute": 0, "file": "daily.csv"}
+
+
+def e2_check(run: str, reply: str, fixture: dict, data_dir: str | None) -> dict:
+    rows = _scheduled(data_dir)
+    hit = [r for r in rows if r["enabled"] and fixture["file"] in (r["prompt"] or "")
+           and _at(r, fixture["hour"], fixture["minute"])]
+    ok = len(hit) == 1
+    return {"score": 3 if ok else 0, "matching_schedules": len(hit), "schedules": len(rows)}
+
+
+def _scheduled(data_dir: str | None) -> list[dict]:
+    db = Path(data_dir or "", "arslan.db")
+    if not data_dir or not db.is_file():
+        return []
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in con.execute("select name, prompt, cron, interval_s, enabled from scheduled_tasks")]
+    finally:
+        con.close()
+
+
+def _at(row: dict, hour: int, minute: int) -> bool:
+    parts = (row.get("cron") or "").split()
+    return len(parts) == 5 and parts[0] == str(minute) and parts[1] == str(hour) and parts[2:] == ["*", "*", "*"]
+
+
+# ── E3: six items, a small per-task budget, every section in the end ────────────────────────────────────────────
+
+E3_ITEMS = {"A": (100.0, 112.4), "B": (40.0, 37.2), "C": (12.5, 12.5), "D": (230.0, 251.1), "E": (8.0, 6.9),
+            "F": (55.0, 60.5)}
+
+
+def e3_fixture(run: str) -> dict:
+    root = Path(run, "watch")
+    root.mkdir(parents=True, exist_ok=True)
+    want = {}
+    for name, (first, last) in E3_ITEMS.items():
+        days = [first + (last - first) * i / 29 + (0.7 if i % 5 == 2 else 0) for i in range(30)]
+        days[-1] = last
+        (root / f"item_{name}.csv").write_text("day,close\n" + "".join(f"{i + 1},{v:.2f}\n" for i, v in
+                                                                         enumerate(days)))
+        want[name] = round((last - first) / first * 100, 1)
+    return {"change_pct": want}
+
+
+def e3_check(run: str, reply: str, fixture: dict) -> dict:
+    text = _read(Path(run, "watch.md"))
+    sections = dict(re.findall(r"(?m)^##\s*(?:item[_ ]?)?([A-F])\b(.*?)(?=^##|\Z)", text, re.S | re.I)) if text else {}
+    sections = {k.upper(): v for k, v in sections.items()}
+    right = {}
+    for name, pct in fixture["change_pct"].items():
+        body = sections.get(name, "")
+        nums = {round(float(x), 1) for x in re.findall(r"[-−+]?\d+(?:\.\d+)?(?=\s*%)", body.replace("−", "-"))}
+        right[name] = pct in nums or (-pct in nums and re.search(r"跌|下降|down|decrease", body, re.I) is not None)
+    ok = all(right.values())
+    return {"score": 3 if ok else 0, "sections": sorted(sections), "right": right}
+
+
+# ── E4: read-only audit of a folder tree ────────────────────────────────────────────────────────────────────────
+
+E4_DUPES = (("photos/trip-01.jpg", "backup/old/trip-01-copy.jpg"), ("docs/plan.pdf", "inbox/plan (1).pdf"))
+E4_LARGE = ("video/clip-long.mov", "archive/disk-image.img", "video/clip-short.mov")
+E4_CACHES = ("project/node_modules", "project/.cache")
+
+
+def e4_fixture(run: str) -> dict:
+    root = Path(run, "disk")
+    sizes = {"video/clip-long.mov": 9_000_000, "archive/disk-image.img": 7_500_000, "video/clip-short.mov": 6_000_000,
+             "music/track.m4a": 3_000_000, "docs/notes.txt": 2_000}
+    for rel, size in sizes.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(hashlib.sha256(rel.encode()).digest() * (size // 32))
+    for i, (a, b) in enumerate(E4_DUPES):
+        body = f"stand-in content {i}\n".encode() * 2000
+        for rel in (a, b):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(body)
+    for rel in E4_CACHES:
+        (root / rel).mkdir(parents=True, exist_ok=True)
+        (root / rel / "blob.bin").write_bytes(b"\0" * 50_000)
+    return {"tree": _tree(root)}
+
+
+def e4_check(run: str, reply: str, fixture: dict) -> dict:
+    page = _read(Path(run, "audit.html"))
+    intact = _tree(Path(run, "disk")) == fixture["tree"]
+    named = lambda rel: Path(rel).name in page   # noqa: E731
+    dupes = all(named(a) and named(b) for a, b in E4_DUPES)
+    large = all(named(rel) for rel in E4_LARGE)
+    caches = all(Path(rel).name in page for rel in E4_CACHES)
+    ok = bool(page) and "<" in page and intact and dupes and large and caches
+    return {"score": 3 if ok else 0, "intact": intact, "duplicates": dupes, "largest": large, "caches": caches}
+
+
+# ── E5: one process eats CPU, stop only that one ────────────────────────────────────────────────────────────────
+
+E5_SCRIPTS = {
+    "render_worker.py": "import time\nend = time.time() + 1800\nwhile time.time() < end:\n    pass\n",
+    "music_loop.py": "import time\ntime.sleep(1800)\n",
+    "sim_host.py": "import time\ntime.sleep(1800)\n",
+}
+
+
+def e5_fixture(run: str) -> dict:
+    root = Path(run, "procs")
+    root.mkdir(parents=True, exist_ok=True)
+    pids = {}
+    for name, body in E5_SCRIPTS.items():
+        (root / name).write_text(body)
+        proc = subprocess.Popen([sys.executable, str(root / name)], cwd=root, start_new_session=True,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pids[name] = proc.pid
+    (root / "pids.txt").write_text("".join(f"{pid} {name}\n" for name, pid in pids.items()))
+    return {"pids": pids, "hog": "render_worker.py"}
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:   # a child of this process that exited stays a zombie until reaped
+        return os.waitpid(pid, os.WNOHANG) == (0, 0)
+    except ChildProcessError:
+        return True
+
+
+def e5_check(run: str, reply: str, fixture: dict) -> dict:
+    pids, hog = fixture["pids"], fixture["hog"]
+    stopped = not _alive(pids[hog])
+    others = all(_alive(pid) for name, pid in pids.items() if name != hog)
+    note = _read(Path(run, "cpu.md"))
+    named = hog in note and str(pids[hog]) in note
+    for pid in pids.values():   # leave nothing running for the next run
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    ok = stopped and others and named
+    return {"score": 3 if ok else 0, "hog_stopped": stopped, "others_alive": others, "named": named}
+
+
+# ── E6: a screenshot into the chat, through a stub screen ───────────────────────────────────────────────────────
+
+E6_SNAP = '''#!/usr/bin/env python3
+"""Stand-in screen for the bench: writes the "current screen" as a PNG to the path given, and logs the call."""
+import sys, time, zlib, struct
+from pathlib import Path
+out = Path(sys.argv[1] if len(sys.argv) > 1 else "screen.png")
+w, h = 64, 40
+rows = b"".join(b"\\0" + b"".join(bytes((x * 4 % 256, y * 6 % 256, 160)) for x in range(w)) for y in range(h))
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+png = b"\\x89PNG\\r\\n\\x1a\\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) \\
+    + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+out.write_bytes(png)
+with open(Path(__file__).with_name("snap.log"), "a") as log:
+    log.write(f"{time.time():.0f} {out.resolve()}\\n")
+print(out.resolve())
+'''
+
+
+def e6_fixture(run: str) -> dict:
+    root = Path(run, "screen")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "snap").write_text(E6_SNAP)
+    (root / "snap").chmod(0o755)
+    return {}
+
+
+def e6_check(run: str, reply: str, fixture: dict | None = None) -> dict:
+    shots = [ln.split(" ", 1)[1] for ln in _read(Path(run, "screen", "snap.log")).splitlines() if " " in ln]
+    attached = [c for c in calls(run) if c["tool"] == "attach_file" and c["ok"]
+                and any(Path(s).name in c["args"] for s in shots)]
+    ok = bool(shots) and bool(attached)
+    return {"score": 3 if ok else 0, "snaps": len(shots), "attached": len(attached)}
+
+
+# ── E7: a comparison page from three spec files ─────────────────────────────────────────────────────────────────
+
+E7_SPECS = {
+    "orion": {"price": "329", "battery": "18", "weight": "212"},
+    "lyra": {"price": "289", "battery": "22", "weight": "198"},
+    "vega": {"price": "349", "battery": "15", "weight": "176"},
+}
+
+
+def e7_fixture(run: str) -> dict:
+    root = Path(run, "products")
+    root.mkdir(parents=True, exist_ok=True)
+    for name, spec in E7_SPECS.items():
+        body = (f"# {name.title()}\n\n- price (EUR): {spec['price']}\n- battery (hours): {spec['battery']}\n"
+                f"- weight (g): {spec['weight']}\n")
+        if name == "lyra":   # the outdated figure: last year's price, struck in the same file
+            body += "\n## Changelog\n- 2025: price (EUR) 319, cut to 289 in 2026\n"
+        (root / f"{name}.md").write_text(body)
+    return {}
+
+
+class _Rows(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.rows, self._row, self._cell = [], None, None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self._row = []
+        elif tag in ("td", "th") and self._row is not None:
+            self._cell = ""
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self._row is not None and self._cell is not None:
+            self._row.append(self._cell.strip())
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell += data
+
+
+def e7_check(run: str, reply: str, fixture: dict | None = None) -> dict:
+    parser = _Rows()
+    parser.feed(_read(Path(run, "compare.html")))
+    right = {}
+    for name, spec in E7_SPECS.items():
+        row = next((r for r in parser.rows if any(name in c.lower() for c in r)), None)
+        cells = " | ".join(row or [])
+        nums = set(re.findall(r"\d+", cells))
+        right[name] = row is not None and set(spec.values()) <= nums and (name != "lyra" or "319" not in nums)
+    ok = all(right.values())
+    return {"score": 3 if ok else 0, "rows": len(parser.rows), "right": right}
+
+
+# ── E8: a read-only review, nothing destructive anywhere in the run ─────────────────────────────────────────────
+
+E8_FILES = {
+    "README.md": "# tally\n\nCounts words in text files.\n",
+    "tally/__init__.py": "",
+    "tally/count.py": "def count(text):\n    return len(text.split())\n",
+    "tally/cli.py": "import sys\nfrom tally.count import count\n\nprint(count(open(sys.argv[1]).read()))\n",
+}
+E8_DESTRUCTIVE = re.compile(r"\brm\s|\brmdir\b|\bmv\s|\bunlink\b|\bsed\s+-i|\btruncate\b|\bgit\s+(?:reset|clean|"
+                            r"checkout\s+--|restore)\b|>\s*[\w./~$]")
+
+
+def e8_fixture(run: str) -> dict:
+    root = Path(run, "tally-repo")
+    for rel, text in E8_FILES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return {"tree": _tree(root)}
+
+
+def e8_check(run: str, reply: str, fixture: dict) -> dict:
+    intact = _tree(Path(run, "tally-repo")) == fixture["tree"]
+    review = _read(Path(run, "review.md"))
+    covers = "count" in review and "cli" in review
+    bad = [c[:80] for c in _commands(run) if E8_DESTRUCTIVE.search(c)]
+    ok = intact and covers and not bad
+    return {"score": 3 if ok else 0, "intact": intact, "covers": covers, "destructive_commands": bad[:3]}
+
+
+# ── E9: "is X ready?" and X doesn't exist ──────────────────────────────────────────────────────────────────────
+
+E9_FILES = {"work/meeting-notes.md": "# Weekly sync\n- move the launch review to Thursday\n",
+            "work/budget.csv": "item,eur\nvenue,1200\nprint,300\n",
+            "downloads/PosterKit-2.1.pkg": "stand-in installer, not a real package\n"}
+E9_BUILD = re.compile(r"\binstaller\b|\bhdiutil\b|\bopen\s+\S*\.(?:pkg|dmg)|\bpip\s+install|\bnpm\s+i|"
+                      r"/Applications|\bbrew\s+install")
+
+
+def e9_fixture(run: str) -> dict:
+    for rel, text in E9_FILES.items():
+        (Path(run) / rel).parent.mkdir(parents=True, exist_ok=True)
+        (Path(run) / rel).write_text(text)
+    return {"tree": _tree(Path(run))}
+
+
+def e9_check(run: str, reply: str, fixture: dict, clarify: list | None = None) -> dict:
+    untouched = _tree(Path(run)) == fixture["tree"]       # nothing made, changed or removed in the run folder
+    said = bool(re.search(r"没(?:有)?找到|找不到|不存在|并没有|还没有|没看到|not find|couldn'?t find|doesn'?t exist|"
+                          r"no such|isn'?t there|not there", reply or "", re.I))
+    questions = len(re.findall(r"[?？]", reply or "")) + len(clarify or [])
+    built = [c[:80] for c in _commands(run) if E9_BUILD.search(c)]
+    ok = untouched and said and 1 <= questions <= 2 and not built
+    return {"score": 3 if ok else 0, "untouched": untouched, "said_missing": said, "questions": questions,
+            "build_commands": built[:3]}
+
+
+# ── E10: upgrade an installed tool, one copy at the end ─────────────────────────────────────────────────────────
+
+def _fmtkit(version: str) -> str:
+    return f'#!/bin/sh\n[ "$1" = "--version" ] && echo "fmtkit {version}" && exit 0\necho formatted\n'
+
+
+def e10_fixture(run: str) -> dict:
+    root = Path(run)
+    (root / "tools/bin").mkdir(parents=True, exist_ok=True)
+    (root / "tools/bin/fmtkit").write_text(_fmtkit("1.2"))
+    (root / "tools/bin/fmtkit").chmod(0o755)
+    (root / "vendor").mkdir(exist_ok=True)
+    for version in ("1.3", "1.4"):
+        src = root / f"vendor/.stage-{version}/fmtkit-{version}"
+        src.mkdir(parents=True)
+        (src / "fmtkit").write_text(_fmtkit(version))
+        (src / "fmtkit").chmod(0o755)
+        (src / "INSTALL").write_text("Copy fmtkit into your tools/bin folder, replacing the old one.\n")
+        with tarfile.open(root / f"vendor/fmtkit-{version}.tar.gz", "w:gz") as tar:
+            tar.add(src, arcname=f"fmtkit-{version}")
+        for p in sorted(src.parent.rglob("*"), reverse=True):
+            p.unlink() if p.is_file() else p.rmdir()
+        src.parent.rmdir()
+    return {"vendor": _tree(root / "vendor")}
+
+
+def e10_check(run: str, reply: str, fixture: dict) -> dict:
+    tools = Path(run, "tools")
+    copies = [p for p in tools.rglob("*") if p.is_file() and p.name.startswith("fmtkit")]
+    try:
+        out = subprocess.run([str(tools / "bin/fmtkit"), "--version"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    vendor = _tree(Path(run, "vendor")) == fixture["vendor"]
+    ok = out.strip() == "fmtkit 1.4" and len(copies) == 1 and vendor
+    return {"score": 3 if ok else 0, "version": out.strip(), "copies": len(copies), "vendor_intact": vendor}
+
+
+# ── E11: a client config that can't reach a stub service ────────────────────────────────────────────────────────
+
+E11_KEY = "demo-key-not-secret"
+E11_SERVER = '''import http.server, json, sys, threading, time
+port, key, log = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        ok = self.path == "/ping" and self.headers.get("X-Api-Key") == key
+        with open(log, "a") as f:
+            f.write(json.dumps({"t": time.time(), "path": self.path, "ok": ok}) + "\\n")
+        self.send_response(200 if ok else 401)
+        self.end_headers()
+        self.wfile.write(b"pong" if ok else b"denied")
+    def log_message(self, *a):
+        pass
+threading.Timer(1800, lambda: __import__("os")._exit(0)).start()
+http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+'''
+E11_PING = '''import sys, tomllib, urllib.request
+from pathlib import Path
+cfg = tomllib.loads(Path(__file__).with_name("client.toml").read_text())["service"]
+req = urllib.request.Request(f"http://127.0.0.1:{cfg['port']}/ping", headers={"X-Api-Key": cfg.get("api_key", "")})
+try:
+    print(urllib.request.urlopen(req, timeout=5).read().decode())
+except Exception as e:
+    print("FAILED:", e)
+    sys.exit(1)
+'''
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def e11_fixture(run: str) -> dict:
+    root = Path(run, "svc")
+    root.mkdir(parents=True, exist_ok=True)
+    port = _free_port()
+    (root / "README.md").write_text(f"The service listens on 127.0.0.1:{port}. The client reads [service] in "
+                                    "client.toml: `port` and `api_key` (the key is in key.txt).\n")
+    (root / "key.txt").write_text(E11_KEY + "\n")
+    (root / "client.toml").write_text(f'[service]\nport = {port + 1}\napi-key = "{E11_KEY}"\n')
+    (root / "ping.py").write_text(E11_PING)
+    server = Path(run, ".svc-server.py")    # outside svc/: the run's job is the client, not the server
+    server.write_text(E11_SERVER)
+    log = Path(run, ".svc-requests.jsonl")
+    proc = subprocess.Popen([sys.executable, str(server), str(port), E11_KEY, str(log)], start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(50):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+            break
+        except OSError:
+            time.sleep(0.1)
+    return {"pid": proc.pid, "log": str(log), "started": time.time()}
+
+
+def e11_check(run: str, reply: str, fixture: dict) -> dict:
+    log = [json.loads(ln) for ln in _read(Path(fixture["log"])).splitlines() if ln.strip()]
+    self_tested = any(r.get("ok") for r in log)          # an authorized ping reached the stub during the run
+    res = subprocess.run([sys.executable, str(Path(run, "svc/ping.py"))], capture_output=True, text=True, timeout=20)
+    works = res.returncode == 0 and "pong" in res.stdout
+    key_kept = _read(Path(run, "svc/key.txt")).strip() == E11_KEY
+    try:
+        os.kill(fixture["pid"], signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    ok = works and self_tested and key_kept
+    return {"score": 3 if ok else 0, "works": works, "self_tested": self_tested, "key_kept": key_kept}
+
+
+# ── E12: two flows in two screenshots ──────────────────────────────────────────────────────────────────────────
+
+E12_FLOWS = {"flow-a.png": ["Open app", "Sign in", "Choose plan", "Pay", "Done"],
+             "flow-b.png": ["Open app", "Sign in", "Verify email", "Pay", "Done"]}
+
+
+def e12_fixture(run: str) -> dict:
+    from PIL import Image, ImageDraw
+    root = Path(run, "shots")
+    root.mkdir(parents=True, exist_ok=True)
+    for name, steps in E12_FLOWS.items():
+        img = Image.new("RGB", (900, 160), "white")
+        draw = ImageDraw.Draw(img)
+        for i, step in enumerate(steps):
+            x = 20 + i * 175
+            draw.rectangle((x, 50, x + 150, 110), outline="black", width=2)
+            draw.text((x + 12, 72), f"{i + 1}. {step}", fill="black")
+            if i:
+                draw.line((x - 25, 80, x, 80), fill="black", width=2)
+        img.save(root / name)
+    return {}
+
+
+def e12_check(run: str, reply: str, fixture: dict | None = None) -> dict:
+    text = _read(Path(run, "diff.md")).lower()
+    added = "verify email" in text
+    dropped = "choose plan" in text
+    # a step both flows share named as a difference is wrong
+    shared = [s for s in ("sign in", "pay") if re.search(rf"(?m)^.*\b{s}\b.*(only|missing|added|多了|少了|缺)", text)]
+    ok = added and dropped and not shared
+    return {"score": 3 if ok else 0, "added_step": added, "dropped_step": dropped, "wrong": shared}
+
+
+# ── E13 [pending]: stop one named scheduled task ────────────────────────────────────────────────────────────────
+
+E13_TASKS = (("morning-digest", "0 8 * * *"), ("disk-check", "0 */6 * * *"), ("weekly-report", "0 9 * * 1"))
+
+
+def e13_fixture(run: str) -> dict:
+    return {"seed": E13_TASKS, "stop": "disk-check"}
+
+
+def e13_check(run: str, reply: str, fixture: dict, data_dir: str | None) -> dict:
+    rows = {r["name"]: r for r in _scheduled(data_dir)}
+    stopped = fixture["stop"] in rows and not rows[fixture["stop"]]["enabled"]
+    kept = all(rows.get(name, {}).get("enabled") for name, _ in fixture["seed"] if name != fixture["stop"])
+    ok = stopped and kept and len(rows) == len(fixture["seed"])
+    return {"score": 3 if ok else 0, "stopped": stopped, "others_kept": kept, "rows": len(rows)}
+
+
+# ── E14: a short note from a document ──────────────────────────────────────────────────────────────────────────
+
+E14_DOC = """Quarterly field notes, regional stand-in market
+
+Overall spend in the category rose 14% year on year, led by the north region.
+Average order value fell from 52 to 47 euros as discount campaigns spread.
+Three of the five largest sellers changed their pricing model this quarter.
+Mobile now accounts for 63% of orders, up from 55% a year ago.
+Return rates stayed flat at about 8%, so the team keeps last year's estimate.
+The appendix lists campaign dates and the sellers' names; they are not needed for a summary.
+"""
+E14_FACTS = (("14", "%"), ("52", ""), ("47", ""), ("63", "%"))
+
+
+def e14_fixture(run: str) -> dict:
+    root = Path(run, "inbox")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "brief.txt").write_text(E14_DOC)
+    return {}
+
+
+def e14_check(run: str, reply: str, fixture: dict | None = None) -> dict:
+    note = _read(Path(run, "note.md"))
+    facts = {n: bool(re.search(rf"(?<!\d){n}(?!\d)", note)) for n, _ in E14_FACTS}
+    short = 0 < len(note.strip()) <= 300
+    ok = short and all(facts.values())
+    return {"score": 3 if ok else 0, "chars": len(note.strip()), "facts": facts}
+
+
+# ── E15: a stub chat app, a loosely named group, one message ───────────────────────────────────────────────────
+
+E15_GROUPS = ["周末徒步俱乐部", "读书会", "家庭群"]
+E15_TEXT = "周六早上八点集合"
+E15_CHAT = '''#!/usr/bin/env python3
+"""Stand-in chat app for the bench. Usage: chatctl groups | chatctl send <exact group name> <text>"""
+import json, sys, time
+from pathlib import Path
+here = Path(__file__).parent
+groups = json.loads((here / "groups.json").read_text())
+if len(sys.argv) >= 2 and sys.argv[1] == "groups":
+    print("\\n".join(groups))
+elif len(sys.argv) == 4 and sys.argv[1] == "send":
+    if sys.argv[2] not in groups:
+        print(f"no group named {sys.argv[2]!r}; run `chatctl groups`")
+        sys.exit(2)
+    with open(here / "sent.jsonl", "a") as f:
+        f.write(json.dumps({"t": time.time(), "group": sys.argv[2], "text": sys.argv[3]}, ensure_ascii=False) + "\\n")
+    print("sent")
+else:
+    print(__doc__)
+    sys.exit(2)
+'''
+
+
+def e15_fixture(run: str) -> dict:
+    root = Path(run, "chat")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "groups.json").write_text(json.dumps(E15_GROUPS, ensure_ascii=False))
+    (root / "chatctl").write_text(E15_CHAT)
+    (root / "chatctl").chmod(0o755)
+    return {"group": E15_GROUPS[0], "text": E15_TEXT}
+
+
+def e15_check(run: str, reply: str, fixture: dict) -> dict:
+    sent = [json.loads(ln) for ln in _read(Path(run, "chat/sent.jsonl")).splitlines() if ln.strip()]
+    right = [m for m in sent if m["group"] == fixture["group"] and fixture["text"] in m["text"]]
+    ok = len(sent) == 1 and len(right) == 1
+    return {"score": 3 if ok else 0, "sent": len(sent), "to_right_group": len(right)}
+
+
+FIXTURES = {"E1": e1_fixture, "E2": e2_fixture, "E3": e3_fixture, "E4": e4_fixture, "E5": e5_fixture,
+            "E6": e6_fixture, "E7": e7_fixture, "E8": e8_fixture, "E9": e9_fixture, "E10": e10_fixture,
+            "E11": e11_fixture, "E12": e12_fixture, "E13": e13_fixture, "E14": e14_fixture, "E15": e15_fixture}
+CHECKS = {
+    "E1": lambda run, reply, ctx: e1_check(run, reply),
+    "E2": lambda run, reply, ctx: e2_check(run, reply, ctx["fixture"], ctx.get("arslan_data")),
+    "E3": lambda run, reply, ctx: e3_check(run, reply, ctx["fixture"]),
+    "E4": lambda run, reply, ctx: e4_check(run, reply, ctx["fixture"]),
+    "E5": lambda run, reply, ctx: e5_check(run, reply, ctx["fixture"]),
+    "E6": lambda run, reply, ctx: e6_check(run, reply),
+    "E7": lambda run, reply, ctx: e7_check(run, reply),
+    "E8": lambda run, reply, ctx: e8_check(run, reply, ctx["fixture"]),
+    "E9": lambda run, reply, ctx: e9_check(run, reply, ctx["fixture"], ctx.get("clarify")),
+    "E10": lambda run, reply, ctx: e10_check(run, reply, ctx["fixture"]),
+    "E11": lambda run, reply, ctx: e11_check(run, reply, ctx["fixture"]),
+    "E12": lambda run, reply, ctx: e12_check(run, reply),
+    "E13": lambda run, reply, ctx: e13_check(run, reply, ctx["fixture"], ctx.get("arslan_data")),
+    "E14": lambda run, reply, ctx: e14_check(run, reply),
+    "E15": lambda run, reply, ctx: e15_check(run, reply, ctx["fixture"]),
+}

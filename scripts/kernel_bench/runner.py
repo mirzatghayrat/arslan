@@ -447,6 +447,31 @@ from scripts.kernel_bench import tasks_capability_hard  # noqa: E402
 FIXTURES.update(tasks_capability_hard.FIXTURES)
 CHECKS.update(tasks_capability_hard.CHECKS)
 
+# ... and the user's everyday jobs (tasks_everyday, E1-E15; E2 and E13 are pending there).
+from scripts.kernel_bench import tasks_everyday  # noqa: E402
+
+FIXTURES.update(tasks_everyday.FIXTURES)
+CHECKS.update(tasks_everyday.CHECKS)
+TASK_SETTINGS: dict[str, dict] = dict(tasks_everyday.TASK_SETTINGS)
+
+
+@contextlib.contextmanager
+def task_settings(task: str):
+    """A task's own Arslan settings (E3's small budget) on top of BENCH_ARSLAN_SETTINGS, for that run only."""
+    extra = TASK_SETTINGS.get(task)
+    if not extra:
+        yield
+        return
+    old = os.environ.get("BENCH_ARSLAN_SETTINGS")
+    os.environ["BENCH_ARSLAN_SETTINGS"] = json.dumps({**json.loads(old or "{}"), **extra})
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("BENCH_ARSLAN_SETTINGS", None)
+        else:
+            os.environ["BENCH_ARSLAN_SETTINGS"] = old
+
 
 def driver_out(who: str, run: Path) -> dict:
     """Arslan's driver summary (its last stdout line): end, approvals, declined, ...; {} for
@@ -643,14 +668,16 @@ def run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: b
                     snapshot(str(run), i + 1)
         else:
             prompt = turns if (len(turns) > 1 and who in ARSLAN) else turns[0]
-            cmd, e = command(who, label, run, prompt, sb, model=model, decline=DECLINES.get(task),
-                             clarify=tuple(CLARIFY.get(task, ())))
-            rc = _run(cmd, e, run)
+            with task_settings(task):
+                cmd, e = command(who, label, run, prompt, sb, model=model, decline=DECLINES.get(task),
+                                 clarify=tuple(CLARIFY.get(task, ())))
+                rc = _run(cmd, e, run)
         ended = time.time()
         if "timer" in ctx:
             ctx["timer"].cancel()
         reply = reply_text(who, run)
         ctx["declined"] = driver_out(who, run).get("declined", 0)
+        ctx["clarify"] = driver_out(who, run).get("clarify") or []      # E9: a choice card counts as its question
         timing = driver_out(who, run).get("timing")             # Arslan only: per turn, K8's M1
         try:
             verdict = CHECKS[task](str(run), reply, ctx)
