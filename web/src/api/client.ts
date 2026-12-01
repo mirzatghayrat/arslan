@@ -124,46 +124,6 @@ export interface BrainLeaf {
   sensitive?: boolean;
 }
 export interface BrainBranch { kind: BrainLeaf["kind"]; label: string; children: BrainLeaf[]; }
-/** One node of GET /brain/graph.
- *
- * `kind` stays a loose string on purpose: besides the four entry kinds the graph also
- * emits synthetic "ghost" | "tag" | "self" nodes, which are built as bare literals and
- * therefore carry ONLY the five base fields — every per-kind extra below is optional
- * for that reason. `sensitive` is a rendering hint, not protection (see BrainLeaf). */
-export interface GraphNodeDto {
-  id: string;
-  ref: string;
-  kind: string;
-  label: string;
-  val: number;
-  /** profile nodes */
-  source?: string | null;
-  confidence?: number | null;
-  sensitive?: boolean;
-  /** profile + learning nodes (P1 temporal) */
-  superseded_by?: number | null;
-  /** D4 — every REAL node (profile/material/learning/note); absent on the synthetic
-   * ghost/tag/self nodes, hence optional. `val` already folds usage into a render
-   * size; these are the raw values the activity timeline needs. */
-  usage_count?: number;
-  last_used_at?: string | null;
-  /** D4 — profile + learning only. Facts read their JSON column; learnings synthesize
-   * `{source_kind, source_ref}` because that pair IS their provenance. */
-  provenance_record?: Record<string, unknown> | null;
-  /** F1 — profile + learning ONLY: when the belief took effect. */
-  valid_from?: string | null;
-  /** F1 — note + material ONLY: when the row came into existence.
-   *
-   * 🔴 Two names, never interchangeable. Notes and materials have no superseded_by and
-   * no valid_from column at all, so they have no belief lifetime — only an existence.
-   * Because both fields are optional, reading the wrong one for a kind typechecks
-   * cleanly and silently yields undefined (= "never filter this"), which is why the
-   * exact key sets in tests/server/test_brain_payload_shape.py assert `==` per kind:
-   * that test, not the compiler, is what holds these two apart. */
-  created_at?: string | null;
-}
-export interface GraphLinkDto { source: string; target: string; type: string }
-export interface BrainGraphDto { nodes: GraphNodeDto[]; links: GraphLinkDto[] }
 export interface BrainEntry {
   kind: string;
   ref: string;
@@ -186,27 +146,6 @@ export interface BrainEntry {
   sensitive?: boolean;
 }
 
-export interface BrainUsageEventDto {
-  kind: string;
-  ref_key: string;
-  used_at: string | null;
-  used_ref: string | null;
-}
-/** D5 — GET /brain/usage-events. The honesty fields are backend-supplied by design;
- * see getBrainUsageEvents. */
-export interface BrainUsageEventsDto {
-  /** the kinds that actually produce events — NOT the kinds the graph draws */
-  covered_kinds: string[];
-  /** human-readable coverage + truncation caveat; render it, do not re-derive it */
-  coverage_note: string;
-  /** events before this point were pruned by retention, not absent because unused */
-  window_start: string | null;
-  applied_limit: number;
-  /** true ⇒ the OLDEST part of the requested window is missing from `events` */
-  truncated: boolean;
-  events: BrainUsageEventDto[];
-}
-
 /** The evolve spend gate's 409 payload (批1 P5). Every field is supplied by the BACKEND
  * so the dialog states facts rather than guesses — same rule as the brain usage-event
  * coverage note. It carries no token figure at all: the only one available over-stated
@@ -220,37 +159,6 @@ export interface EvolveRepeatRefusal {
   /** What the dialog shows now: the derived dispatch ceiling. Null on an estimate that
    * predates it, in which case no figure is shown at all rather than a misleading one. */
   est_dispatches_max: number | null;
-}
-
-/** One row of GET /brain/proposals — the Tier-2 human gate (F2).
- *
- * 🔴 `new_excerpt` / `old_excerpt` are present ONLY on the LIST response. accept/dismiss
- * return the same row WITHOUT them, so patching a cached list row with an action's
- * response silently deletes the excerpts. Refetch instead — which is required anyway,
- * because accepting one proposal auto-dismisses its siblings server-side with no signal
- * in the response.
- *
- * 🔴 Excerpts are TRUNCATED to 200 chars while `provenance.content` / `new_array` are
- * not, so diffing one against the other invents deletions at the tail of any long value. */
-export interface MemoryProposalDto {
-  id: number;
-  kind:
-    | "supersede_suspect"
-    | "append_suspect"
-    | "delete_suspect"
-    | "edit_high_conf_suspect"
-    | "preference_overwrite_suspect";
-  table_name: string;
-  new_id: number | null;
-  /** 0 is a SENTINEL meaning "nothing existed before" (append_suspect), not row 0 */
-  old_id: number | null;
-  reason: string | null;
-  status: string;
-  provenance: Record<string, unknown> | null;
-  created_at: string | null;
-  resolved_at: string | null;
-  new_excerpt?: string | null;
-  old_excerpt?: string | null;
 }
 
 import type { ServerConversation } from "../lib/sessionPersistence";
@@ -279,41 +187,6 @@ export const api = {
   getBrainTree: () => request<{ branches: BrainBranch[] }>("/brain/tree"),
   getBrainEntry: (kind: string, ref: string) =>
     request<BrainEntry>(`/brain/entry/${kind}/${encodeURIComponent(ref)}`),
-  getBrainGraph: () => request<BrainGraphDto>("/brain/graph"),
-  /** D5 — the per-use event log behind the activity timeline. `covered_kinds` and
-   * `coverage_note` come from the BACKEND on purpose: the log covers material /
-   * learning / note only (profile facts are never recorded as usage events), and a
-   * truncated page is missing its OLDEST end, which would otherwise render as a quiet
-   * period. Show the note; do not re-derive coverage on the client. */
-  listMemoryProposals: (opts?: { status?: string; limit?: number; offset?: number }) => {
-    const q = new URLSearchParams();
-    if (opts?.status) q.set("status", opts.status);
-    if (opts?.limit != null) q.set("limit", String(opts.limit));
-    if (opts?.offset != null) q.set("offset", String(opts.offset));
-    const qs = q.toString();
-    return request<MemoryProposalDto[]>(`/brain/proposals${qs ? `?${qs}` : ""}`);
-  },
-  /** Materialize a proposal. NOTE the server also auto-dismisses sibling proposals for
-   * the same (kind, table, old_id, conversation) — so callers must REFETCH the list,
-   * never patch the single row. */
-  acceptMemoryProposal: (id: number) =>
-    request<MemoryProposalDto>(`/brain/proposals/${id}/accept`, { method: "POST" }),
-  dismissMemoryProposal: (id: number) =>
-    request<MemoryProposalDto>(`/brain/proposals/${id}/dismiss`, { method: "POST" }),
-  getBrainUsageEvents: (opts?: { since?: string; limit?: number }) => {
-    const q = new URLSearchParams();
-    if (opts?.since) q.set("since", opts.since);
-    if (opts?.limit != null) q.set("limit", String(opts.limit));
-    const qs = q.toString();
-    return request<BrainUsageEventsDto>(`/brain/usage-events${qs ? `?${qs}` : ""}`);
-  },
-  /** D3 — restore a superseded entry to active. Only `profile` and `learning` entries
-   * can be superseded at all; any other kind is refused with 422 by the server. */
-  undoSupersede: (kind: "profile" | "learning", ref: string) =>
-    request<{ kind: string; ref: string; superseded_by: null }>("/brain/undo-supersede", {
-      method: "POST",
-      body: JSON.stringify({ kind, ref }),
-    }),
   listNotes: () => request<NoteDto[]>("/brain/notes"),
   getNote: (id: number) => request<NoteDto>(`/brain/notes/${id}`),
   createNote: (b: { title: string; content?: string; tags?: string[] }) =>
@@ -370,16 +243,6 @@ export const api = {
   /** What THIS machine's text recognition can read, asked at request time.
    * Never a constant: the set grows with the OS version, so a list baked
    * into the UI would promise the user what their system may not do. */
-  /** Search the brain through the SAME pipeline a spawn reads it with.
-   *  `ranking` names the pipeline that actually ran — rerank is lexical
-   *  overlap, not semantics, so the UI must never render a relevance score. */
-  searchBrain: (q: string, limit = 20) =>
-    request<{
-      query: string;
-      ranking: "lexical" | "hybrid";
-      truncated: boolean;
-      results: { kind: string; ref: string; title: string; snippet: string }[];
-    }>(`/brain/search?q=${encodeURIComponent(q)}&limit=${limit}`),
   listOcrLanguages: () =>
     request<{ available: string[]; max_selectable: number; platform_supported: boolean }>(
       "/settings/ocr-languages"),

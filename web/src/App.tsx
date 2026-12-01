@@ -813,7 +813,7 @@ export default function App() {
             {activeSection === 'scheduled' && <ScheduledPage attention={scheduledAttention} waitingTasks={waiting.scheduled} onOpenConversation={openCardConversation}
               focus={scheduledFocus}
               onOpenModelSettings={() => { setSettingsInitialSection('models'); setActiveSection('settings'); }} />}
-            {activeSection === 'brain' && <MemorySection legacy={!restoredInit.mintedFresh} />}
+            {activeSection === 'brain' && <MemorySection />}
             {activeSection === 'progress' && <ActivityView waiting={waiting} threads={threads} projects={sidebarProjects}
               onOpenConversation={(conversationId) => openCardConversation(conversationId, false)}
               onOpenProject={(projectId) => { setOpenProjectId(projectId); setActiveSection('projects'); }} />}

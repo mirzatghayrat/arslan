@@ -19,7 +19,8 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-BRAIN_NAV = ROOT / "web" / "src" / "components" / "brain" / "BrainNav.tsx"
+# v0.1.66: the graph (and its BrainNav picker) is gone; Materials is where material is fed now.
+MATERIALS = ROOT / "web" / "src" / "components" / "companion" / "Materials.tsx"
 COMPOSER = ROOT / "web" / "src" / "components" / "ComposerAttach.tsx"
 FORMAT_PATH = ROOT / "web/src/lib/input_formats.json"
 FORMATS = json.loads(FORMAT_PATH.read_text())
@@ -42,12 +43,12 @@ def _backend_extensions() -> set[str]:
     return {"." + ext for values in input_formats.REGISTRY.values() if isinstance(values, list) for ext in values}
 
 
-def test_the_second_brain_picker_offers_nothing_the_server_refuses():
-    offered = _accept_list(BRAIN_NAV, "INPUT_ACCEPT")
+def test_the_materials_picker_offers_nothing_the_server_refuses():
+    offered = _accept_list(MATERIALS, "INPUT_ACCEPT")
     handled = _backend_extensions()
     unsupported = offered - handled
     assert not unsupported, (
-        f"the second-brain picker offers {sorted(unsupported)}, which "
+        f"the materials picker offers {sorted(unsupported)}, which "
         f"_extract_file refuses with 400. Handled: {sorted(handled)}")
 
 
@@ -64,7 +65,7 @@ def test_the_reader_actually_finds_something():
     """(0) pre-assertion. Both tests above pass trivially if either reader
     returns an empty set — an accept list that parsed to nothing is a subset of
     everything, and a backend set that swallowed everything hides all gaps."""
-    assert len(_accept_list(BRAIN_NAV, "INPUT_ACCEPT")) >= 8
+    assert len(_accept_list(MATERIALS, "INPUT_ACCEPT")) >= 8
     assert len(_backend_extensions()) >= 8
 
 

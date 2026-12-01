@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { api, type BrainLeaf } from "../../api/client";
 import { useBrainTree } from "../../hooks/useBrainTree";
 import { feedFile, feedTextOrUrl } from "../../lib/feed";
+import { INPUT_ACCEPT } from "../../lib/inputFormats";
 import BrainEntryDetail from "../brain/BrainEntryDetail";
 import NoteEditor from "../brain/NoteEditor";
 import { buttonClass, inputClass, primaryClass } from "./CompanionDialog";
@@ -45,7 +46,7 @@ export default function Materials({ mode = "browse" }: { mode?: "browse" | "feed
           <textarea ref={feedBox} data-testid="materials-feed" className={inputClass} rows={3} value={text} aria-label={t("brain.feed_ph")} placeholder={t("brain.feed_ph")} onChange={event => setText(event.target.value)} />
           <div className="flex flex-wrap gap-2"><button className={primaryClass} disabled={busy || !text.trim()}><Plus size={14} />{t("brain.feed_btn")}</button>
             <button type="button" className={buttonClass} disabled={busy} onClick={() => fileInput.current?.click()}><Upload size={14} />{t("brain.upload_title")}</button></div>
-          <input ref={fileInput} type="file" multiple className="hidden" onChange={event => {
+          <input ref={fileInput} type="file" multiple accept={INPUT_ACCEPT} className="hidden" onChange={event => {
             const files = Array.from(event.target.files ?? []); event.target.value = "";
             void act(async () => { for (const file of files) await feedFile(file, t); });
           }} />
@@ -69,6 +70,6 @@ export default function Materials({ mode = "browse" }: { mode?: "browse" | "feed
       </li>)}</ul>
     </div></div>
     {picked?.kind === "note" ? <NoteEditor noteId={Number(picked.ref.split(":")[1])} onClose={() => setPicked(null)} onChanged={() => void refresh()} allLabels={leaves.map(leaf => leaf.label)} onOpenNote={pickNote} />
-      : picked ? <BrainEntryDetail leaf={picked} onClose={() => setPicked(null)} onChanged={() => void refresh()} /> : null}
+      : picked ? <BrainEntryDetail leaf={picked} onClose={() => setPicked(null)} /> : null}
   </section>;
 }

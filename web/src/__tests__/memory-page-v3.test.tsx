@@ -9,9 +9,6 @@ vi.mock("react-i18next", () => {
     : o && "cap" in o ? `${key}:${o.used}/${o.cap}` : key);
   return { useTranslation: () => ({ t, i18n: { resolvedLanguage: "en" } }) };
 });
-vi.mock("../components/brain/BrainSection", () => ({
-  default: (props: { page?: boolean }) => <div data-testid="graph" data-page={String(!!props.page)} />,
-}));
 vi.mock("../components/companion/Materials", () => ({
   default: (props: { mode?: string }) => <div data-testid="materials" data-mode={props.mode} />,
 }));
@@ -26,7 +23,6 @@ import { OPEN_SECTION_EVENT, readOpenSection } from "../lib/sections";
 import { loadPendingMemory } from "../lib/pendingMemory";
 import { resolveSection } from "../components/settings/sectionRegistry";
 import { memoryPageMessages } from "../locales/memoryPage";
-import BrainNav from "../components/brain/BrainNav";
 
 const entry = (over: Partial<MemoryEntry>): MemoryEntry => ({
   id: "x", content: "x", kind: "preference", status: "active", version: 1, revision_id: "r",
@@ -47,7 +43,6 @@ beforeEach(() => {
   vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
   vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
   vi.spyOn(companionApi, "memoryStats").mockResolvedValue(stats());
-  vi.spyOn(api, "listMemoryProposals").mockResolvedValue([]);
   vi.spyOn(api, "embeddingStatus").mockResolvedValue({ embedded: 10, pending: 0, total: 10 } as never);
   vi.spyOn(lessonsApi, "list").mockResolvedValue([]);
 });
@@ -116,30 +111,23 @@ describe("about you", () => {
 describe("待整理 (to sort): what was not remembered directly (INB2)", () => {
   const proposal = (id: number, reason: string, over: Partial<MemoryEntry> = {}) => ({ id, target_id: `e${id}`,
     target_version: 1, candidate: null, reason, entry: entry({ id: `e${id}`, content: `memory ${id}`, status: "proposed", ...over }) });
-  const suggestion = { id: 9, kind: "supersede_suspect", table_name: "t", new_id: 1, old_id: 2, reason: "Merge two rules",
-    status: "pending", provenance: null, created_at: "2026-10-07T00:00:00Z", resolved_at: null } as const;
   const practice = { id: 5, text: "Rename → use the shell", status: "proposed", source: "detour", situation: "", advice: "",
     polarity: "do", pinned: false, recalled: 0, followed: 0, succeeded: 0, failed: 0, evidence: {}, last_used_at: null,
     created_at: "2026-10-06T00:00:00Z", updated_at: "" } as Lesson;
 
-  it("both sources load with why each waits; one failing hides nothing else; practices are not among them", async () => {
+  it("loads memory entries that wait, with why; practices are not among them", async () => {
     vi.spyOn(companionApi, "proposals").mockResolvedValue([proposal(1, "external_seen", { sensitivity: "sensitive" })] as never);
-    vi.spyOn(api, "listMemoryProposals").mockRejectedValue(new Error("down"));
     vi.spyOn(lessonsApi, "list").mockResolvedValue([practice]);
-    const items = await loadPendingMemory(((k: string) => k) as never);
-    expect(items.map((i) => [i.key, i.source, i.reason, i.sensitive])).toEqual([["m:1", "memory", "external_seen", true]]);
+    const items = await loadPendingMemory();
+    expect(items.map((i) => [i.key, i.reason, i.sensitive])).toEqual([["m:1", "external_seen", true]]);
   });
 
-  it("loads every waiting row, page by page, not only the first page of each source (#475 review)", async () => {
+  it("loads every waiting row, page by page, not only the first page (#475 review)", async () => {
     const proposals = vi.spyOn(companionApi, "proposals").mockImplementation(async (offset = 0) =>
       (offset === 0 ? Array.from({ length: 100 }, (_, i) => proposal(i + 1, "external_seen")) : [proposal(501, "sensitive")]) as never);
-    const suggestions = vi.spyOn(api, "listMemoryProposals").mockImplementation(async (opts) =>
-      (opts?.offset ? [] : Array.from({ length: 100 }, (_, i) => ({ ...suggestion, id: 1000 + i }))) as never);
-    const items = await loadPendingMemory(((k: string) => k) as never);
-    expect(items).toHaveLength(201);
+    const items = await loadPendingMemory();
+    expect(items).toHaveLength(101);
     expect(proposals.mock.calls.map((c) => c[0])).toEqual([0, 100]);
-    expect(suggestions.mock.calls.map((c) => c[0])).toEqual([{ status: "pending", limit: 100, offset: 0 },
-                                                             { status: "pending", limit: 100, offset: 100 }]);
   });
 
   it("is folded, counts every row, and opened lists them by why they wait; nothing is answered on its own", async () => {
@@ -148,43 +136,38 @@ describe("待整理 (to sort): what was not remembered directly (INB2)", () => {
       proposal(1, "external_seen"), proposal(2, "sensitive", { sensitivity: "sensitive" }), proposal(3, "confirmation_required"),
       proposal(4, "not_present"), proposal(6, "external_seen", { sensitivity: "sensitive" }),
     ] as unknown as MemoryProposal[]);
-    vi.spyOn(api, "listMemoryProposals").mockResolvedValue([suggestion]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 1 });
     vi.spyOn(lessonsApi, "list").mockResolvedValue([practice]);
     const resolve = vi.spyOn(companionApi, "resolveProposal").mockResolvedValue({} as never);
-    const apply = vi.spyOn(api, "acceptMemoryProposal").mockResolvedValue({} as never);
     const useAll = vi.spyOn(companionApi, "acceptNoticedEarlier").mockResolvedValue({ accepted: 0 });
     render(<MemoryList />);
     const block = await screen.findByTestId("memory-to-sort");
     const toggle = within(block).getByRole("button", { name: /memoryPage\.toSort/ });
-    await waitFor(() => expect(within(toggle).getByTestId("to-sort-count")).toHaveTextContent("6"));
+    await waitFor(() => expect(within(toggle).getByTestId("to-sort-count")).toHaveTextContent("5"));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(within(block).queryAllByTestId(/^pending-memory-/)).toHaveLength(0);
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     const groups = within(block).getAllByTestId(/^to-sort-group-/);
     expect(groups.map((group) => group.dataset.testid)).toEqual(["to-sort-group-sensitive", "to-sort-group-external_seen",
-      "to-sort-group-not_present", "to-sort-group-curation", "to-sort-group-other"]);
+      "to-sort-group-not_present", "to-sort-group-other"]);
     const rows = (group: HTMLElement) => within(group).getAllByTestId(/^pending-memory-/).map((row) => row.dataset.testid);
     expect(groups.map(rows)).toEqual([["pending-memory-m:2"], ["pending-memory-m:1", "pending-memory-m:6"],
-      ["pending-memory-m:4"], ["pending-memory-c:9"], ["pending-memory-m:3"]]);
+      ["pending-memory-m:4"], ["pending-memory-m:3"]]);
     expect(within(groups[1]).getByTestId("pending-memory-m:6")).toHaveTextContent("memoryPage.sensitive");
     expect(within(block).getByText("companion.useAll")).toBeInTheDocument();      // "Use all" for what was noticed earlier stays
     // v0.1.64 (INB1): a practice that is not in effect is listed with its reason, not here.
     expect(within(block).queryByTestId("pending-memory-l:5")).toBeNull();
     expect(within(await screen.findByTestId("practices-not-in-effect")).getByTestId("practice-5")).toBeInTheDocument();
     expect(resolve).not.toHaveBeenCalled();
-    expect(apply).not.toHaveBeenCalled();
     expect(useAll).not.toHaveBeenCalled();
   });
 
-  it("each row is answered in place: a sensitive one for this Mac only, a suggestion applied, any one dropped", async () => {
+  it("each row is answered in place: a sensitive one for this Mac only, any one dropped", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([]);
     vi.spyOn(companionApi, "proposals").mockResolvedValue([proposal(2, "sensitive", { sensitivity: "sensitive" }),
       proposal(1, "external_seen")] as unknown as MemoryProposal[]);
-    vi.spyOn(api, "listMemoryProposals").mockResolvedValue([suggestion]);
     const resolve = vi.spyOn(companionApi, "resolveProposal").mockResolvedValue({} as never);
-    const apply = vi.spyOn(api, "acceptMemoryProposal").mockResolvedValue({} as never);
     render(<MemoryList />);
     const block = await screen.findByTestId("memory-to-sort");
     fireEvent.click(within(block).getByRole("button", { name: /memoryPage\.toSort/ }));
@@ -198,8 +181,6 @@ describe("待整理 (to sort): what was not remembered directly (INB2)", () => {
     await waitFor(() => expect(resolve).toHaveBeenCalledWith(2, true, true, false, 1));
     await press("pending-memory-m:1", "pendingMemory.drop");
     await waitFor(() => expect(resolve).toHaveBeenLastCalledWith(1, false, false, false, 1));
-    await press("pending-memory-c:9", "pendingMemory.apply");
-    await waitFor(() => expect(apply).toHaveBeenCalledWith(9));
     expect(within(block).getByRole("button", { name: /memoryPage\.toSort/ })).toHaveAttribute("aria-expanded", "true");
   });
 });
@@ -241,19 +222,15 @@ describe("the rail", () => {
 });
 
 describe("the page", () => {
-  it("Add › Remember something opens the editor once, even from the graph", async () => {
+  it("v0.1.66: one view, the list, even where an older version stored the graph as the view", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([]);
     localStorage.setItem("arslan.memory.view", "graph");
     render(<MemorySection />);
-    expect(screen.getByTestId("graph")).toHaveAttribute("data-page", "true");
+    expect(await screen.findByTestId("memory-rail")).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).toBeNull();
     fireEvent.click(screen.getByTestId("memory-add"));
     fireEvent.click(screen.getByText("memoryPage.addMemory"));
     expect(await screen.findByText("companion.addMemory")).toBeInTheDocument();
-    // Close it, go to the graph and back: it does not reopen by itself.
-    fireEvent.click(screen.getByTestId("memory-view-graph"));
-    fireEvent.click(screen.getByTestId("memory-view-list"));
-    await screen.findByTestId("memory-rail");
-    expect(screen.queryByText("companion.addMemory")).toBeNull();
     localStorage.clear();
   });
 
@@ -293,19 +270,5 @@ describe("memory page strings", () => {
           .toEqual((memoryPageMessages.en[key as keyof typeof messages].match(/\{\{[^}]+\}\}/g) ?? []).sort());
       }
     }
-  });
-});
-
-describe("the graph's floating card", () => {
-  const props = { branches: [{ kind: "profile", children: [] }], litId: null, onHover: () => {}, onPick: () => {},
-    onChanged: () => {}, onTagFilter: () => {}, activeTag: null, onClearTag: () => {}, showTags: true, onToggleTags: () => {} } as unknown as Parameters<typeof BrainNav>[0];
-  it("browses and filters only: no feed box, no index strip (they live in Add and the rail)", () => {
-    render(<BrainNav {...props} floating />);
-    expect(screen.getByTestId("brain-nav")).toHaveClass("brain-nav--floating");
-    expect(screen.queryByTestId("feed-image-disclosure")).toBeNull();
-    expect(screen.queryByText("brain.index_health")).toBeNull();
-    cleanup();
-    render(<BrainNav {...props} />);
-    expect(screen.getByTestId("feed-image-disclosure")).toBeInTheDocument();
   });
 });
