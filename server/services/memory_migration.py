@@ -1,7 +1,8 @@
 """Transactional, idempotent legacy-memory snapshot into versioned storage.
 
 No model calls, credential reads, index requests, or legacy row modifications.
-The later repository activation makes legacy writes read-only in one transition.
+Since v0.1.66 its callers are history: migrations 0047 and 0103, and activation (which 0104 runs on an install never
+activated). 0104 then drops the v1 tables and `memory_legacy_map`, once every v1 row has its copy here.
 """
 from __future__ import annotations
 

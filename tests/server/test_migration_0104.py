@@ -2,10 +2,14 @@
 
 Three starting points: a new install (booted the way the app boots), an install activated before v0.1.66 (v1 behind
 read-only `legacy_` tables, guard triggers and views; rebuilt here the way that activation left it), and an install
-never activated (its memory still in v1 tables). Every value is synthetic.
+never activated (its memory still in v1 tables). And the hold: a v1 row with no v2 copy keeps all of v1 (review of
+PR4). Every value is synthetic.
 """
 from __future__ import annotations
 
+import json
+
+import pytest
 import sqlalchemy as sa
 from sqlalchemy import insert
 
@@ -13,9 +17,8 @@ from server.db.migrations.versions._0104_drop_v1_memory import upgrade_sync as d
 from server.db.models import MemoryProposal
 from server.db.session import build_engine
 from server.services import storage_boot
-from server.services.memory_migration import migrate_legacy_sync
 from tests.server.conftest import _legacy_schema
-from tests.server.v1_memory_tables import Learning, UserFact
+from tests.server.v1_memory_tables import Learning, UserFact, activate_as_before_v0166
 
 V1 = {"user_facts", "learnings", "legacy_user_facts", "legacy_learnings", "learnings_fts", "memory_legacy_map",
       "brain_usage_events"}
@@ -42,23 +45,6 @@ def _engine(tmp_path):
             {"kind": "memory_v2", "table_name": "memory_entries", "old_id": None, "status": "pending", "reason": "v2"},
         ])
     return engine
-
-
-def _activate_as_before_v0166(conn) -> None:
-    """What activation did until v0.1.66 (memory_activation.py at v0.1.65): copy into v2, keep the v1 tables as
-    read-only `legacy_` inputs behind guard triggers, and put views of the same names over the copy. The views are
-    trimmed to their id column; what matters here is that they depend on memory_legacy_map."""
-    migrate_legacy_sync(conn)
-    for name in ("user_facts", "learnings"):
-        conn.exec_driver_sql(f"ALTER TABLE {name} RENAME TO legacy_{name}")
-        for action in ("INSERT", "UPDATE", "DELETE"):
-            conn.exec_driver_sql(
-                f"CREATE TRIGGER guard_legacy_{name}_{action.lower()} BEFORE {action} ON legacy_{name} "
-                "WHEN (SELECT phase FROM memory_store_state WHERE id=1) != 'maintenance' "
-                "BEGIN SELECT RAISE(ABORT, 'legacy_memory_is_read_only'); END")
-        conn.exec_driver_sql(f"CREATE VIEW {name} AS SELECT CAST(m.source_key AS INTEGER) AS id "
-                             f"FROM memory_legacy_map m WHERE m.source_table='{name}'")
-    conn.exec_driver_sql("UPDATE memory_store_state SET phase='active' WHERE id=1")
 
 
 def _state(engine) -> dict:
@@ -88,7 +74,7 @@ AFTER = {
 def test_an_install_activated_before_v0166_loses_v1_and_keeps_its_memory(tmp_path):
     engine = _engine(tmp_path)
     with engine.begin() as conn:
-        _activate_as_before_v0166(conn)
+        activate_as_before_v0166(conn)
     before = _state(engine)
     assert V1 <= set(before["v1"]) and len(before["guards"]) == 6 and before["contents"] == AFTER["contents"]
     with engine.begin() as conn:
@@ -134,3 +120,66 @@ async def test_a_new_install_has_no_v1(tmp_path):
         assert V1 & names == set()
         assert conn.exec_driver_sql("SELECT 1 FROM schema_version WHERE version='0104'").scalar() == 1
     sync.dispose()
+
+
+# -- review of PR4, P1: the drop waits until every v1 row has its v2 copy (the user's condition) ----------------------
+
+BOGUS = "00000000-0000-4000-8000-0000000000ff"
+DAMAGE = {
+    # a v1 row no copy was ever made of (written under 'maintenance', past the guard triggers)
+    "an unmapped row": ("UPDATE memory_store_state SET phase='maintenance' WHERE id=1",
+                        "INSERT INTO legacy_user_facts (id, content, source, sensitive, provenance) "
+                        "VALUES (50, 'Synthetic: never copied', 'manual', 0, '{}')",
+                        "UPDATE memory_store_state SET phase='active' WHERE id=1"),
+    "a lost map row": ("DELETE FROM memory_legacy_map WHERE source_table='learnings'",),
+    "a map row to a missing entry": (f"UPDATE memory_legacy_map SET entry_id='{BOGUS}' WHERE source_table='user_facts'",),
+}
+HELD = {"an unmapped row": {"user_facts": 1}, "a lost map row": {"learnings": 1},
+        "a map row to a missing entry": {"user_facts": 1}}
+
+
+def _reports(engine) -> list:
+    with engine.connect() as conn:
+        return [json.loads(s) for (s,) in conn.exec_driver_sql(
+            "SELECT summary FROM memory_migration_reports WHERE source_version='0104'")]
+
+
+@pytest.mark.parametrize("damage", list(DAMAGE))
+def test_a_v1_row_without_a_v2_copy_holds_the_whole_drop(tmp_path, damage):
+    engine = _engine(tmp_path)
+    with engine.begin() as conn:
+        activate_as_before_v0166(conn)
+        for statement in DAMAGE[damage]:
+            conn.exec_driver_sql(statement)
+    before = _state(engine)
+    for _ in range(2):                    # a second run holds again and leaves one marker
+        with engine.begin() as conn:
+            drop_v1(conn)
+        after = _state(engine)
+        assert (after["v1"], after["guards"], after["contents"]) == (before["v1"], before["guards"], before["contents"])
+        assert after["proposals"] == AFTER["proposals"]
+        assert _reports(engine) == [{"v1_drop": "held", "uncopied_rows": HELD[damage]}]
+    engine.dispose()
+
+
+async def test_a_held_install_still_boots(tmp_path):
+    """The hold never fails the boot: 0104 is recorded, v1 stays, and the marker says why."""
+    engine = _engine(tmp_path)
+    with engine.begin() as conn:
+        activate_as_before_v0166(conn)
+        for statement in DAMAGE["an unmapped row"]:
+            conn.exec_driver_sql(statement)
+    engine.dispose()
+    booted = build_engine(f"sqlite+aiosqlite:///{tmp_path / 'arslan.db'}")
+    try:
+        await storage_boot.initialize(booted)
+    finally:
+        await booted.dispose()
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'arslan.db'}")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT 1 FROM schema_version WHERE version='0104'").scalar() == 1
+        assert conn.exec_driver_sql("SELECT content FROM legacy_user_facts WHERE id=50").scalar() == (
+            "Synthetic: never copied")
+    assert _reports(engine) == [{"v1_drop": "held", "uncopied_rows": {"user_facts": 1}}]
+    assert V1 <= set(_state(engine)["v1"])
+    engine.dispose()

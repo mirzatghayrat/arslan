@@ -86,14 +86,11 @@ async def test_old_backup_reconciles_later_deletion_before_install(execution_db,
     content = "Synthetic report preference deleted after backup"
     if mode == "legacy":
         from sqlalchemy import insert
-        from server.services.memory_migration import migrate_legacy_sync
-        from tests.server.v1_memory_tables import UserFact
-        from server.services.memory_activation import activate_sync
+        from tests.server.v1_memory_tables import UserFact, activate_as_before_v0166
         async with execution_db.kw["bind"].begin() as connection:
             await connection.execute(insert(UserFact).values(id=99, content=content, source="manual",
                                      sensitive=False, provenance={"source_kind": "manual"}))
-            await connection.run_sync(migrate_legacy_sync)
-            await connection.run_sync(activate_sync)
+            await connection.run_sync(activate_as_before_v0166)      # as v0.1.65 left it: legacy_ tables, views
         async with repository() as repo:
             entry = (await repo.list_entries())[0]
     else:
@@ -128,6 +125,8 @@ async def test_old_backup_reconciles_later_deletion_before_install(execution_db,
             assert db.execute("SELECT deletion_epoch FROM memory_store_state").fetchone() == (1,)
             assert db.execute("SELECT count(*) FROM memory_deletions").fetchone() == (1,)
             if mode == "legacy":
+                # The v1 copy is erased by the restore, not left for the next boot's upgrade backup (review of PR4).
+                assert db.execute("SELECT count(*) FROM legacy_user_facts WHERE id=99").fetchone() == (0,)
                 assert db.execute("SELECT count(*) FROM memory_entries_fts").fetchone() == (0,)
         engine = create_engine(f"sqlite:///{target / 'arslan.db'}")
         try:
