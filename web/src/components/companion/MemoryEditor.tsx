@@ -21,6 +21,8 @@ export default function MemoryEditor({ entry, projects, onClose, onSaved }: {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** v0.1.66 (duplicates): the new memory was not added because it repeats or contradicts one you have. */
+  const [waits, setWaits] = useState<string | null>(null);
   const changedScope = !!entry && JSON.stringify(scope) !== JSON.stringify(entry.scope);
   const valid = !!content.trim() && (scope.kind === "global" || !!scope.id?.trim())
     && (!sensitive || acknowledged) && (!changedScope || scopeConfirmed)
@@ -35,7 +37,13 @@ export default function MemoryEditor({ entry, projects, onClose, onSaved }: {
       ...(referenceEnabled ? { style_reference: reference } : entry?.style_reference ? { style_reference: null } : {}) };
     try {
       if (entry) await companionApi.editMemory(entry, body, scopeConfirmed);
-      else await companionApi.createMemory(body);
+      else {
+        const created = await companionApi.createMemory(body);
+        if (created.status === "proposed" && (created.reason === "same_as_existing" || created.reason === "contradicts")) {
+          setWaits(created.reason);
+          return;
+        }
+      }
       onSaved();
     } catch (cause) { setError(companionError(cause)); }
     finally { setBusy(false); }
@@ -94,8 +102,10 @@ export default function MemoryEditor({ entry, projects, onClose, onSaved }: {
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={cloud} onChange={event => setCloud(event.target.checked)} />{t("companion.cloud")}</label>
       <p className="text-xs text-muted-foreground">{t("companion.cloudHint")}</p>
       {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
-      <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={busy} onClick={onClose}>{t("companion.cancel")}</button>
-        <button className={primaryClass} disabled={!valid || busy}>{t(busy ? "companion.loading" : "companion.save")}</button></div>
+      {waits ? <><p role="status" data-testid="memory-waits" className="text-sm">{t(`memoryPage.savedWaits_${waits}`)}</p>
+        <div className="flex justify-end"><button type="button" className={primaryClass} onClick={onSaved}>{t("companion.close")}</button></div></>
+        : <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={busy} onClick={onClose}>{t("companion.cancel")}</button>
+          <button className={primaryClass} disabled={!valid || busy}>{t(busy ? "companion.loading" : "companion.save")}</button></div>}
     </form>
   </CompanionDialog>;
 }

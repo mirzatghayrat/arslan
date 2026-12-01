@@ -136,7 +136,10 @@ export const companionApi = {
   editProject: (project: Project, body: ProjectInput, status = project.status) => request<Project>(
     `/projects/${encodeURIComponent(project.id)}`, json("PUT", { expected_version: project.version, project: projectBody(body), status })),
   memories: (offset = 0) => request<MemoryEntry[]>(`/memory/entries?limit=100&offset=${offset}`),
-  createMemory: (body: MemoryWrite) => request<MemoryEntry>("/memory/entries", json("POST", body)),
+  /** v0.1.66 (duplicates): one that repeats or contradicts an entry you have is not added; it waits against that
+   *  entry (`status` "proposed", `reason` same_as_existing / contradicts, `proposal_id`). */
+  createMemory: (body: MemoryWrite) => request<MemoryEntry & { reason?: string | null; proposal_id?: number }>(
+    "/memory/entries", json("POST", body)),
   editMemory: (entry: MemoryEntry, body: MemoryWrite, confirmScopeChange: boolean) => request<MemoryEntry>(
     `/memory/entries/${encodeURIComponent(entry.id)}`, json("PUT", {
       expected_version: entry.version, memory: body, confirm_scope_change: confirmScopeChange,

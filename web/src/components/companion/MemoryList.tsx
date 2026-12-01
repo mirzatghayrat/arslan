@@ -89,8 +89,10 @@ export function withCore(entry: MemoryEntry, core: MemoryWrite["core"]): MemoryW
 
 /** INB2 (v0.1.64): "To sort" groups what was not remembered directly by why it waits. A memory entry's proposal
  *  names its reason; every other one (confirmation_required, and all from before v0.1.64) is "other". */
-const TO_SORT = ["sensitive", "external_seen", "not_present", "other"] as const;
-const WAITS_BECAUSE = new Set<string>(["sensitive", "external_seen", "not_present"]);
+const TO_SORT = ["same_as_existing", "contradicts", "sensitive", "external_seen", "not_present", "other"] as const;
+// v0.1.66 (duplicates): one that says the same as, or contradicts, an entry you have waits against it; its review
+// shows both, and keeping it puts its words on that entry.
+const WAITS_BECAUSE = new Set<string>(["same_as_existing", "contradicts", "sensitive", "external_seen", "not_present"]);
 const sortGroup = (item: PendingMemoryItem) => item.reason && WAITS_BECAUSE.has(item.reason) ? item.reason : "other";
 
 /** Most recently used first; never-used ones after, newest edit first. */

@@ -173,7 +173,7 @@ async def remember(args, caller):
         async with repository() as repo:
             if action == "append":
                 write = MemoryWrite(content=content, kind=kind, scope=scope, sensitivity=_flagged(args))
-                result = (await repo.merge_into(match.id, match.version, write, actor) if match else None) \
+                result = (await repo.place(match, write, actor) if match else None) \
                     or await repo.create(write, actor)
             else:
                 target = args.get("target_id")
@@ -305,11 +305,11 @@ async def note(args, caller):
             current = await _note_set(repo, ctx.owner_id, member)
             used = sum(len(row["text"]) for row in current if row["status"] == "active")
             listing = await _listing(repo, ctx, member, cap, used, current)
-            merged = await repo.merge_into(match.id, match.version, MemoryWrite(
+            merged = await repo.place(match, MemoryWrite(
                 content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                 sensitivity=_flagged(args)), actor) if match else None
             if merged is not None:
-                result = merged                               # MEM1: nothing added to the set
+                result = merged                               # MEM1: nothing added to the set (yet: a proposal)
                 if member == "about_you" and merged.get("proposal_id"):
                     _tell_the_window(ctx, {"ok": True, **merged})
             elif action == "add":

@@ -8,11 +8,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -36,6 +37,11 @@ CARRIER_TOOLS = ("conversation_search", "progress_report")
 # is declared in tests/server/test_b7_tool_carriers.py as handing over none, so a new tool fails there until it is
 # placed in one of the three.
 RECEIPTED_TOOLS = ("recall", "remember", "memory_note")
+# Duplicates (v0.1.66): an experience note Arslan writes that names an Arslan version ("Arslan 0.1.61", "version
+# 0.1.64", "v0.1.64") goes stale with the next release, so it leaves the context after VERSION_NOTE_REVIEW_DAYS
+# (`review_at`; personal_context skips an entry past it). 14 days: about the gap between recent releases.
+_NAMES_A_VERSION = re.compile(r"(?i)(?:\barslan\b\D{0,12}|\bversion\s+|\bv)0\.\d+\.\d+")
+VERSION_NOTE_REVIEW_DAYS = 14
 
 
 def _id() -> str:
@@ -219,6 +225,9 @@ class MemoryRepository:
                                          write.scope.id, digest]).encode()).hexdigest()
 
     async def create(self, write: MemoryWrite, actor: MemoryActor) -> dict:
+        if (write.kind == "experience" and actor.origin != "user" and write.review_at is None
+                and _NAMES_A_VERSION.search(write.content)):
+            write = write.model_copy(update={"review_at": datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)})
         decision = decide_write(write, actor)
         await self._scope_exists(write.scope, actor)
         digest = await self._not_suppressed(write, actor)
@@ -295,6 +304,37 @@ class MemoryRepository:
         self.db.add(proposal)
         await self.db.flush()
         return proposal.id
+
+    async def place(self, match, write: MemoryWrite, actor: MemoryActor) -> dict | None:
+        """Where a write memory_merge matched goes (None: store it as a new entry). Arslan's write that says the same
+        merges (MEM1, `merge_into`); one that contradicts, and the user's own that says the same or contradicts,
+        waits as a proposal against the older entry (`propose_over`, v0.1.66 duplicates)."""
+        if match.relation == "same" and actor.origin != "user":
+            return await self.merge_into(match.id, match.version, write, actor)
+        return await self.propose_over(match.id, match.version, write, actor,
+                                       reason="same_as_existing" if match.relation == "same" else "contradicts")
+
+    async def propose_over(self, entry_id: str, expected_version: int, write: MemoryWrite, actor: MemoryActor, *,
+                           reason: str) -> dict | None:
+        """Duplicates (v0.1.66): `write` waits as a proposal against an active entry it contradicts, or that the
+        user's own write repeats. "To sort" shows both (the entry and the proposal's candidate); accepting puts the
+        write's words on the entry (`resolve_proposal` → `revise`: the newer replaces the older), dismissing keeps the
+        older. Nothing changes until the user answers. None when the entry is not active or moved on, is of another
+        scope, or the write is the user's explicit request to remember (its words are theirs, M1): the caller stores
+        the write as a new entry, as before."""
+        entry = await self.db.get(MemoryEntry, entry_id)
+        if (entry is None or entry.owner_id != actor.owner_id or entry.version != expected_version
+                or entry.status != "active" or (entry.scope_kind, entry.scope_id) != (write.scope.kind, write.scope.id)):
+            return None
+        decision = decide_write(write, actor)
+        if decision.confirmation_kind == "explicit_user_request":
+            return None
+        await self._scope_exists(write.scope, actor)
+        await self._not_suppressed(write, actor)
+        proposal_id = await self._proposal(entry, actor, write.model_dump(mode="json"), reason=reason)
+        return {"proposal_id": proposal_id, "status": "proposed", "target_id": entry.id, "id": entry.id,
+                "version": entry.version, "target_version": entry.version, "content": write.content.strip(),
+                "sensitivity": decision.sensitivity, "reason": reason}
 
     async def merge_into(self, entry_id: str, expected_version: int, write: MemoryWrite, actor: MemoryActor) -> dict | None:
         """MEM1: `write` says the same as this entry (memory_merge.same_meaning). None when the entry moved on

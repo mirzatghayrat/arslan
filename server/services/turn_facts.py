@@ -284,7 +284,7 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
             async with repository() as repo:
                 write = MemoryWrite(content=content, scope=scope,
                                     sensitivity="sensitive" if fact.get("sensitive") else "normal")
-                merged = await repo.merge_into(match.id, match.version, write, actor) if match else None
+                merged = await repo.place(match, write, actor) if match else None
                 if merged is not None:
                     if merged.get("proposal_id"):
                         result.append(_saved(merged, content=content, status="proposed"))

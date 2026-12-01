@@ -399,7 +399,11 @@ async def export_deletion_manifest(repo=Depends(_repository, scope="function")):
 
 @router.post("/memory/entries", status_code=201)
 async def create_memory(body: MemoryWrite, repo=Depends(_repository, scope="function")):
-    return await repo.create(body, USER)
+    # Duplicates (v0.1.66): one that says the same as, or contradicts, an active entry waits in "To sort" against it
+    # (status "proposed", reason same_as_existing / contradicts); never merged. The judge runs before any write here.
+    from server.services import memory_merge
+    match = await memory_merge.for_user_write(body)
+    return (await repo.place(match, body, USER) if match else None) or await repo.create(body, USER)
 
 
 @router.get("/memory/entries/{entry_id}")
