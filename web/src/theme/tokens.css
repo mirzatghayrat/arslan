@@ -8,8 +8,8 @@
   --background: #FAFBFC; --surface: #FFFFFF; --surface-raised: #F5F7FA; --sidebar: #FAFBFC;
   --foreground: #0F172A; --muted-foreground: #64748B; --subtle-foreground: #94A3B8;
   --border: #E2E8F0; --border-strong: #CBD5E1; --ring: rgba(229,125,27,0.28);
-  --primary: #D9741A; --primary-hover: #C2640C; --primary-foreground: #FFFFFF;
-  --hub: #B45309;
+  --primary: #D9741A; --primary-hover: #C2640C; --primary-foreground: #1F0F00;
+  --hub: #C2640C;
   --success: #059669; --danger: #DC2626; --warning: #B45309; --info: #2563EB; --unfinished: #A16207;
   /* Second-brain hue palette — a curated categorical set, warm-led to harmonize with
      Arslan's orange, cool anchors for contrast, muted-vibrant for a premium feel.
@@ -25,7 +25,7 @@
   --background: #0A0C10; --surface: #121622; --surface-raised: #1A1C22; --sidebar: #0D0F15;
   --foreground: #FFFFFF; --muted-foreground: #94A3B8; --subtle-foreground: #6B7280;
   --border: #1E2330; --border-strong: #23293E; --ring: rgba(255,142,36,0.20);
-  --primary: #D9741A; --primary-hover: #C2640C; --primary-foreground: #FFFFFF;
+  --primary: #D9741A; --primary-hover: #E8873A; --primary-foreground: #1F0F00;
   --hub: #FFC773;
   --success: #10B981; --danger: #EF4444; --warning: #F59E0B; --info: #3B82F6; --unfinished: #EAB308;
   /* Second-brain hue palette — dark set (luminous, not neon, for contrast on charcoal). */
