@@ -96,10 +96,14 @@ async def test_present_in_a_clean_conversation_an_ordinary_about_you_takes_effec
 
 
 async def test_it_is_marked_as_arslans_about_you_and_follows_the_cloud_setting(memory):
+    from server.services.memory_repository import repository
     out = await _write("remember", "The user prefers short answers")
-    assert (out["confirmation_kind"], out["use_policy"]) == ("arslan_about_you", "local_only")
+    async with repository() as repo:          # the answer names only id, status and version (privacy fix A)
+        entry = await repo.get(out["id"])
+    assert (entry.confirmation_kind, entry.use_policy) == ("arslan_about_you", "local_only")
     out = await _write("remember", "The user writes in British English", ctx=_ctx(cloud_memory_default=True))
-    assert out["use_policy"] == "cloud_allowed"
+    async with repository() as repo:
+        assert (await repo.get(out["id"])).use_policy == "cloud_allowed"
 
 
 async def test_another_conversation_reading_outside_content_does_not_matter(memory):

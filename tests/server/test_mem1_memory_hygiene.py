@@ -314,7 +314,10 @@ async def test_an_explicit_request_to_remember_is_never_merged(memory, judge):  
     digest = hashlib.sha256(normalized_memory(SAME).encode()).hexdigest()
     explicit = _ctx(explicit_save_ref="message:9", explicit_save_digest=digest, allow_global_save=True)
     out = await _write("remember", SAME, ctx=explicit)
-    assert asked == [] and len(await _entries(memory)) == 2 and out["confirmation_kind"] == "explicit_user_request"
+    from server.services.memory_repository import repository
+    async with repository() as repo:          # the answer names only id, status and version (privacy fix A)
+        kind = (await repo.get(out["id"])).confirmation_kind
+    assert asked == [] and len(await _entries(memory)) == 2 and kind == "explicit_user_request"
 
 
 async def test_merge_into_itself_refuses_an_explicit_request(memory):  # noqa: F811
@@ -349,8 +352,9 @@ async def test_a_proposal_a_merge_makes_is_announced(memory, judge):  # noqa: F8
     await _write("remember", FIRST)
     memory.frames.clear()
     out = await _write("remember", SAME, outside=True)
+    [proposal] = await _proposals(memory, out["id"])
     assert [(f["type"], f["proposal_id"], f["content"]) for f in memory.frames] == [
-        ("memory_proposed", out["proposal_id"], SAME)]
+        ("memory_proposed", proposal.id, SAME)]
 
 
 def test_a_pronoun_about_someone_else_is_kept():

@@ -1,6 +1,6 @@
 """Unified-memory implementation of legacy recall/remember tool names."""
 from dataclasses import replace
-from datetime import UTC
+from datetime import UTC, datetime
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -198,12 +198,19 @@ async def remember(args, caller):
                     review_at=entry.review_at.replace(tzinfo=UTC) if entry.review_at else None,
                     expires_at=entry.expires_at.replace(tzinfo=UTC) if entry.expires_at else None,
                 ), replace(actor, explicit_save_ref=None, allow_global_save=False))
-        out = {"ok": True, **result, "saved": result.get("status") == "active",
-               "requires_confirmation": result.get("status") == "proposed"}
+        # The window's chat line reads the whole result (its words, sensitivity, proposal); the model's answer is only
+        # what became of its write, as memory_note answers (v0.1.66 privacy fix A): landing on an existing entry
+        # (paused, waiting, or the same words) used to hand the model that entry's own text, sources and settings.
+        window = {"ok": True, **result}
+        out = {"ok": True, "id": result.get("id") or result.get("target_id"), "status": result.get("status"),
+               "version": result.get("version"), "saved": result.get("status") == "active",
+               "requires_confirmation": result.get("status") == "proposed",
+               # the user's pending decision, by id: no text
+               **({"proposal_id": result["proposal_id"]} if result.get("proposal_id") else {})}
         # MEM1: a refresh is not a new memory; a proposal a merge made or joined is announced (②Main's L2).
         if action == "append" and kind == "preference" and caller.actor == "host" and (
                 not result.get("merged") or result.get("proposal_id")):
-            _tell_the_window(ctx, out)
+            _tell_the_window(ctx, window)
         return out
     except MemoryError as exc:
         return {"ok": False, "code": exc.code}
@@ -221,8 +228,37 @@ async def _note_set(repo, owner_id: str, member: str) -> list[dict]:
     ).where(MemoryEntry.owner_id == owner_id, MemoryEntry.kind == kind, MemoryEntry.scope_kind == "global",
             MemoryEntry.status.in_(("active", "proposed"))).order_by(MemoryEntry.updated_at.desc()))).all()
     return [{"id": entry.id, "version": entry.version, "status": entry.status,
-             "text": " ".join((revision.content or "").split())}
+             "text": " ".join((revision.content or "").split()),
+             "sensitivity": entry.sensitivity, "use_policy": entry.use_policy}
             for entry, revision in rows if (revision.structured_value or {}).get("core") == member]
+
+
+async def _listing(repo, ctx, member: str, cap: int, used: int, current: list[dict]) -> dict:
+    """What a memory_note answer may show the model of a set: exactly what its memory block could (v0.1.66 privacy
+    fix A). Before, every active and proposed entry was listed whatever the context: a sensitive, waiting entry reached
+    a cloud model in a conversation with memory off. Now the entries the memory block's own rule admits in this
+    context (`personal_context._eligible_statement`: active and confirmed, not superseded, within its valid, expiry
+    and review dates, of a sensitivity and use the context allows), and nothing where no memory may be shown
+    (`may_show_memory`). With memory shown, `withheld` says how many the model is not shown; with none, the answer
+    says nothing of what is stored (no count, no size)."""
+    if not pc.may_show_memory(ctx):
+        return {"set": member, "limit_chars": cap, "entries": []}
+    eligible = await pc._eligible_statement(repo.db, ctx, datetime.utcnow())
+    ids = [row["id"] for row in current]
+    allowed = set((await repo.db.execute(eligible.with_only_columns(MemoryEntry.id).where(
+        MemoryEntry.id.in_(ids)))).scalars()) if ids else set()
+    shown = [{key: row[key] for key in ("id", "version", "status", "text")} for row in current if row["id"] in allowed]
+    return {"set": member, "limit_chars": cap, "used_chars": used, "entries": shown,
+            "withheld": len(current) - len(shown)}
+
+
+def _full(listing: dict, answer: dict) -> dict:
+    """A full set. When the model is not shown every entry in it, it has nothing to replace or remove: the user makes
+    room in Memory."""
+    if listing.get("withheld", 1):          # memory off says nothing, so it counts as unseen too
+        answer = {**answer, "next_action": "ask the user to make room in this set in Memory: some of its entries "
+                                           "are not shown here"}
+    return {**answer, **listing}
 
 
 async def note(args, caller):
@@ -258,7 +294,7 @@ async def note(args, caller):
         async with repository() as repo:
             current = await _note_set(repo, ctx.owner_id, member)
             used = sum(len(row["text"]) for row in current if row["status"] == "active")
-            listing = {"set": member, "limit_chars": cap, "used_chars": used, "entries": current}
+            listing = await _listing(repo, ctx, member, cap, used, current)
             merged = await repo.merge_into(match.id, match.version, MemoryWrite(
                 content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                 sensitivity=_flagged(args)), actor) if match else None
@@ -268,8 +304,8 @@ async def note(args, caller):
                     _tell_the_window(ctx, {"ok": True, **merged})
             elif action == "add":
                 if used + len(text) > cap:
-                    return {"ok": False, "code": "core_set_full", **listing,
-                            "next_action": "replace or remove an entry by id, then add"}
+                    return _full(listing, {"ok": False, "code": "core_set_full",
+                                           "next_action": "replace or remove an entry by id, then add"})
                 result = await repo.create(MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"),
                                                        core=member, sensitivity=_flagged(args)), actor)
                 if member == "about_you":
@@ -280,7 +316,7 @@ async def note(args, caller):
                     return {"ok": False, "code": "memory_note_not_in_set", **listing}
                 freed = len(target["text"]) if target["status"] == "active" else 0
                 if action == "replace" and used - freed + len(text) > cap:
-                    return {"ok": False, "code": "core_set_full", **listing}
+                    return _full(listing, {"ok": False, "code": "core_set_full"})
                 entry = await repo.get(target["id"], owner_id=ctx.owner_id)
                 revision = await repo.db.get(MemoryRevision, entry.current_revision_id)
                 # Like remember's supersede: an earlier explicit save request never

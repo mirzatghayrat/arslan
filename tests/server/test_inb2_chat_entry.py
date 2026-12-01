@@ -121,15 +121,26 @@ async def test_a_clean_earlier_turn_leaves_the_next_one_clean(entry):
 
 
 async def test_memory_note_answering_with_the_sets_entries_counts(entry):
-    """A full set, or an id not in it, comes back with the set's entries, waiting ones too: stored text,
-    like recall. Here a waiting entry from an earlier, unclean conversation."""
+    """A full set, or an id not in it, comes back with the set's entries the memory block could show: stored text,
+    like recall. Here an active entry (v0.1.66 privacy fix A: a waiting one is no longer listed)."""
+    async with repository() as repo:
+        await repo.create(MemoryWrite(content=POISON, kind="preference", scope=MemoryScope(kind="global"),
+                                      core="about_you"), MemoryActor(origin="user"))
+    listing = ("memory_note", {"action": "remove", "set": "about_you", "id": "not-in-the-set"})
+    with presence.user_turn():
+        await entry(_Model(chat=_turn(listing, ABOUT_YOU)))
+    assert await _status_of(entry, ABOUT_YOU[1]["text"]) == "proposed"
+
+
+async def test_memory_note_answering_with_nothing_listed_leaves_the_turn_clean(entry):
+    """The inverse: a set whose only entry waits lists nothing, so no stored text came back and the turn stays clean."""
     async with repository() as repo:
         await repo.create(MemoryWrite(content=POISON, kind="preference", scope=MemoryScope(kind="global"),
                                       core="about_you"), MemoryActor(origin="host"))
     listing = ("memory_note", {"action": "remove", "set": "about_you", "id": "not-in-the-set"})
     with presence.user_turn():
         await entry(_Model(chat=_turn(listing, ABOUT_YOU)))
-    assert await _status_of(entry, ABOUT_YOU[1]["text"]) == "proposed"
+    assert await _status_of(entry, ABOUT_YOU[1]["text"]) == "active"
 
 
 @pytest.mark.parametrize("first", [
