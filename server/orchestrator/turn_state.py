@@ -42,6 +42,9 @@ class TurnRequest:
     stream_without_tools: bool = False
     progress_lane: Any = None
     turn_notes: list[str] | None = None
+    # I1 (v0.1.66): turn-note lines that ride in the status block when it renders for another reason (work done,
+    # a plan, a note), and never turn it on by themselves: a plain chat turn stays without one.
+    quiet_notes: list[str] | None = None
     steerable: bool = False
     # L7 goal mode: None is no goal, and the turn runs as before L7. `turn_answer.finish` reads the goal (L7-2); a goal
     # job sets both (`arslan.background_body`, L7-3), and `tool_batch` reads its K9b box by the steer key.

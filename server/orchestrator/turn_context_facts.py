@@ -1,20 +1,23 @@
 """I1 (v0.1.66 plan §4): facts Arslan owes the model about this turn, as turn-note lines.
 
-Plain facts, no judgement and no new permission: the previous run in this chat failed and why
+Plain facts, no judgement and no new permission: the user's previous chat turn failed and why
 (`failed_turn`), nobody is at the Mac when the user is on the phone (`phone_steps`), and which of
 Arslan Hands' macOS permissions are off (`mac_permissions`). Each is its own function returning one
 line or None, so I2 can measure each one alone (H10): `ARSLAN_I1_OFF` names the facts to leave out
-("failed_turn,phone_steps,mac_permissions", or "all").
+("failed_turn,phone_steps,mac_permissions", or "all"). A fact that can't be read is left out; it never
+fails the turn.
 
 DELETE-BY: v0.1.67, the `ARSLAN_I1_OFF` switch, once I2 has measured each fact (H10); a fact I2
 doesn't keep goes with it.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +29,9 @@ def enabled(fact: str) -> bool:
     return fact not in off and "all" not in off
 
 
-# failed_turn: Arslan's own words for why the run failed. The provider's raw error text never goes in
-# the note: it can carry key fragments and account ids.
+# failed_turn: Arslan's own words for why the turn failed. The stored text is only matched against the
+# window's own sentences, never classified or quoted: raw provider text can carry key fragments and
+# account ids, and an unrecognised failure reads as "it ended with an error".
 _REASONS = {
     "payment": "the model provider reported no credit left",
     "key_limit": "the API key reached its usage limit",
@@ -42,6 +46,17 @@ _STOPPED = "the user stopped it"
 _RESTARTED = "Arslan was restarted while it ran"
 _BROKE_OFF = "the model's reply broke off partway"
 _UNKNOWN = "it ended with an error"
+#: An older failure is no longer what the user's message is about.
+MAX_AGE = timedelta(hours=24)
+#: Runs of this chat that aren't the user's own turns: a background job, a goal or sub-session job (a
+#: task whose driver is `background`), and a scheduled fire.
+_NOT_A_CHAT_TURN = text(
+    "SELECT 1 FROM scheduled_task_runs WHERE run_id = :run_id "
+    "UNION ALL SELECT 1 FROM task_attempts AS a JOIN companion_tasks AS t ON t.id = a.task_id, "
+    "json_each(a.run_ids) AS j WHERE j.value = :run_id "
+    "AND json_extract(t.privacy, '$.driver.kind') = 'background' LIMIT 1")
+#: How many of the latest runs are looked through for the last chat turn.
+_LOOK_BACK = 5
 
 
 def _reason(status: str, error_kind: str | None, error_text: str | None) -> str | None:
@@ -53,37 +68,47 @@ def _reason(status: str, error_kind: str | None, error_text: str | None) -> str 
         return None
     if error_kind == "model_error_after_text":
         return _BROKE_OFF
-    from server.orchestrator import llm_errors
     from server.services import provider_error_messages
-    text = (error_text or "").strip()
+    stored = (error_text or "").strip()
     # A recognised failure is stored as the window's sentence, in the UI's language, sometimes with a
-    # retry note after it; an unrecognised one is stored raw, and classify() reads that.
+    # retry note after it.
     for messages in provider_error_messages.MESSAGES.values():
-        for category in _REASONS:
+        for category, reason in _REASONS.items():
             sentence = messages.get(category)
-            if sentence and text.startswith(sentence):
-                return _REASONS[category]
-    return _REASONS.get(llm_errors.classify(text) or "", _UNKNOWN)
+            if sentence and stored.startswith(sentence):
+                return reason
+    return _UNKNOWN
 
 
 async def failed_turn(conversation_id: str, current_run_id: int | None) -> str | None:
-    """The run before this one in the conversation, when it ended without its answer."""
+    """The user's previous chat turn in this conversation, when it ended without its answer."""
     if not enabled("failed_turn"):
         return None
+    try:
+        reason = await _last_chat_turn(conversation_id, current_run_id)
+    except Exception:  # noqa: BLE001 — an unreadable fact is left out, never a failed turn
+        logger.warning("previous turn not read for the turn note", exc_info=True)
+        return None
+    if reason is None:
+        return None
+    return (f"The user's previous turn in this chat ended without its answer: {reason}. "
+            "Their message may be about that.")
+
+
+async def _last_chat_turn(conversation_id: str, current_run_id: int | None) -> str | None:
     from server.db import session as db_session
     from server.db.models import Run
-    query = (select(Run.status, Run.error_kind, Run.error_text)
-             .where(Run.conversation_id == conversation_id, Run.kind == "host", Run.status != "recording")
-             .order_by(Run.id.desc()).limit(1))
+    query = (select(Run.id, Run.status, Run.error_kind, Run.error_text)
+             .where(Run.conversation_id == conversation_id, Run.kind == "host", Run.status != "recording",
+                    Run.started_at >= datetime.utcnow() - MAX_AGE)
+             .order_by(Run.id.desc()).limit(_LOOK_BACK))
     if current_run_id is not None:
         query = query.where(Run.id < current_run_id)
     async with db_session.AsyncSessionLocal() as db:
-        row = (await db.execute(query)).first()
-    reason = _reason(*row) if row is not None else None
-    if reason is None:
-        return None
-    return (f"Arslan's previous run in this chat ended without its answer: {reason}. "
-            "The user's message may be about that.")
+        for run_id, status, error_kind, error_text in (await db.execute(query)).all():
+            if (await db.execute(_NOT_A_CHAT_TURN, {"run_id": run_id})).first() is None:
+                return _reason(status, error_kind, error_text)
+    return None
 
 
 PHONE_STEPS = ("Nobody is at the Mac: a step that needs someone there (a system dialog, signing in, granting "
@@ -99,8 +124,9 @@ _PERMISSIONS = {
     "accessibility": "Accessibility (clicking and typing in apps)",
     "screen_recording": "Screen Recording (window screenshots)",
 }
-#: Hands answers `status` at once; a slow answer leaves the fact out rather than holding the turn.
-_STATUS_TIMEOUT = 2.0
+#: The whole read, lost-reply recovery included (`hands_client._recover` waits up to 12 s more): a slow
+#: Hands leaves the fact out rather than holding the turn.
+STATUS_TIMEOUT = 2.0
 
 
 async def mac_permissions() -> str | None:
@@ -109,11 +135,12 @@ async def mac_permissions() -> str | None:
     permission Hands doesn't report is not named. Automation isn't in Hands' status, so it isn't here."""
     if not enabled("mac_permissions"):
         return None
-    from server.services import hands_client, hands_service
-    if not hands_service.settings()["enabled"] or not hands_client.running():
-        return None
     try:
-        reply = await hands_client.call("status", {}, timeout=_STATUS_TIMEOUT, start=False)
+        from server.services import hands_client, hands_service
+        if not hands_service.settings()["enabled"] or not hands_client.running():
+            return None
+        reply = await asyncio.wait_for(
+            hands_client.call("status", {}, timeout=STATUS_TIMEOUT, start=False), STATUS_TIMEOUT)
     except Exception:  # noqa: BLE001 — an unanswered status is no fact, never a failed turn
         logger.info("Hands status not read for the turn note", exc_info=True)
         return None
