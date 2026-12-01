@@ -12,7 +12,8 @@ In order, inside the boot's transaction:
    before their tables go (`memory_activation.activate_sync`; a new install passes through it with nothing to copy).
 2. Pending v1 proposals (`kind != 'memory_v2'`: the graph's curation cards, notes appends and deletions included)
    are dismissed. Nothing lists or answers them any more; the rows stay for audit.
-3. The guard triggers, the two views (or the never-activated tables), `legacy_user_facts`, `legacy_learnings`,
+3. The two views (or the never-activated tables), `legacy_user_facts` and `legacy_learnings` (their guard triggers
+   go with them: SQLite drops a table's triggers with the table),
    `learnings_fts` (0025's index over learnings, never read), `memory_legacy_map` and `brain_usage_events` (the
    graph's usage log, only read by its timeline) are dropped.
 Each step is idempotent: a database without one of these has nothing to drop.
@@ -41,9 +42,6 @@ def upgrade_sync(connection) -> None:
             "UPDATE memory_proposals SET status='dismissed', resolved_at=? "
             "WHERE status='pending' AND kind != 'memory_v2'", (datetime.utcnow().isoformat(sep=" "),))
     objects = _objects(connection)
-    for name, kind in objects.items():
-        if kind == "trigger" and name.startswith(("guard_legacy_user_facts_", "guard_legacy_learnings_")):
-            connection.exec_driver_sql(f'DROP TRIGGER IF EXISTS "{name}"')
     for name in _V1:
         if objects.get(name) == "view":
             connection.exec_driver_sql(f"DROP VIEW {name}")

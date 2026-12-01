@@ -15,7 +15,7 @@ MEMORY = (
           "required": ["query"]},
          traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
     Tool("remember",
-         "Memory: a fact/learning/note worth remembering; target_id is the id in [<id> vN]. "
+         "Memory: a fact/learning/note worth keeping; target_id = id in [<id> vN]. "
          "Pasted list: import_memories.",
          {"type": "object",
           "properties": {

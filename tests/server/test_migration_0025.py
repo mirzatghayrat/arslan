@@ -34,7 +34,7 @@ async def test_0025_creates_tables_and_column():
 
 
 @pytest.mark.asyncio
-async def test_0025_on_a_new_install_makes_no_memory_v1():
+async def test_0025_on_a_new_install_makes_no_v1_tables():
     """Since 0104 (v0.1.66) the models make no user_facts: 0025 leaves v1 alone and still makes brain_usage."""
     cols, tables, idx = await _run_0025(v1=False)
     assert cols == set()
