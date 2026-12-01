@@ -137,7 +137,14 @@
     "kind_profile": "Über dich",
     "kind_note": "Notizen",
     "kind_self": "Du",
-    "graph_empty_body": "Füttere es über das linke Panel mit einem Link, einer Datei oder einer Notiz — was es lernt, erscheint hier als begehbarer Graph."
+    "materials_empty": "Noch nichts da. Füge über die Felder oben einen Link oder eine Datei hinzu oder schreib eine Notiz.",
+    "materials_search_hint_local": "Die Liste wird nach Namen gefiltert. Drücke Enter, um den Text aller Materialien und Notizen zu durchsuchen.",
+    "materials_search_hint_content": "Der Text aller Materialien und Notizen wurde durchsucht.",
+    "materials_search_hits": "{{count}} gefunden",
+    "materials_search_none": "Kein Material und keine Notiz passt.",
+    "materials_search_word": "Wortübereinstimmung",
+    "materials_search_hybrid": "Wort- und Bedeutungsübereinstimmung",
+    "materials_search_truncated": "Es gibt mehr Treffer als angezeigt."
   },
   "chat": {
     "fromPhone": "vom iPhone",

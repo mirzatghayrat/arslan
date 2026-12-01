@@ -137,7 +137,14 @@
     "kind_profile": "あなたについて",
     "kind_note": "ノート",
     "kind_self": "あなた",
-    "graph_empty_body": "左のパネルからリンク・ファイル・メモを投入すると、学んだ内容がここに辿れるグラフとして現れます。"
+    "materials_empty": "まだ何もありません。上の欄からリンクやファイルを取り込むか、ノートを書いてください。",
+    "materials_search_hint_local": "名前で一覧を絞り込んでいます。Enter で全資料とノートの本文を検索します。",
+    "materials_search_hint_content": "全資料とノートの本文を検索しました。",
+    "materials_search_hits": "{{count}} 件",
+    "materials_search_none": "一致する資料やノートはありません。",
+    "materials_search_word": "語の一致",
+    "materials_search_hybrid": "語と意味の一致",
+    "materials_search_truncated": "表示されている以外にも一致があります。"
   },
   "chat": {
     "fromPhone": "iPhone から",

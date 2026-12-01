@@ -137,7 +137,14 @@
     "kind_profile": "À votre sujet",
     "kind_note": "Notes",
     "kind_self": "Vous",
-    "graph_empty_body": "Alimentez-le avec un lien, un fichier ou une note depuis le panneau de gauche, et ce qu'il apprend apparaîtra ici sous forme de graphe navigable."
+    "materials_empty": "Rien pour l'instant. Ajoute un lien ou un fichier, ou écris une note, avec les champs ci-dessus.",
+    "materials_search_hint_local": "Filtrage de la liste par nom. Appuie sur Entrée pour chercher dans le texte de tous les documents et notes.",
+    "materials_search_hint_content": "Recherche faite dans le texte de tous les documents et notes.",
+    "materials_search_hits": "{{count}} trouvés",
+    "materials_search_none": "Aucun document ni note ne correspond.",
+    "materials_search_word": "correspondance de mots",
+    "materials_search_hybrid": "correspondance de mots et de sens",
+    "materials_search_truncated": "Il y a plus de correspondances que celles affichées."
   },
   "chat": {
     "fromPhone": "depuis l’iPhone",

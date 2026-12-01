@@ -185,6 +185,15 @@ export const api = {
   /** INB4: the window shows this conversation; its newest message is seen. */
   markConversationSeen: (id: string) => request<{ seen_message_id: number }>(`/conversations/${encodeURIComponent(id)}/seen`, { method: "POST" }),
   getBrainTree: () => request<{ branches: BrainBranch[] }>("/brain/tree"),
+  /** v0.1.66: Materials' content search over every material and note. Each hit carries the ref Materials lists it
+   *  under. `ranking` names what ran (never a score); `truncated` says a capped list is capped. */
+  searchMaterials: (q: string, limit = 20) =>
+    request<{
+      query: string;
+      ranking: "lexical" | "hybrid";
+      truncated: boolean;
+      results: { kind: "material" | "note"; ref: string; title: string; snippet: string }[];
+    }>(`/brain/search?q=${encodeURIComponent(q)}&limit=${limit}`),
   getBrainEntry: (kind: string, ref: string) =>
     request<BrainEntry>(`/brain/entry/${kind}/${encodeURIComponent(ref)}`),
   listNotes: () => request<NoteDto[]>("/brain/notes"),

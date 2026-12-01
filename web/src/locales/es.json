@@ -137,7 +137,14 @@
     "kind_profile": "Sobre ti",
     "kind_note": "Notas",
     "kind_self": "Tú",
-    "graph_empty_body": "Aliméntalo con un enlace, un archivo o una nota desde el panel de la izquierda, y lo que aprenda aparecerá aquí como un grafo que puedes recorrer."
+    "materials_empty": "Aún no hay nada. Añade un enlace o un archivo, o escribe una nota, con los campos de arriba.",
+    "materials_search_hint_local": "Filtrando la lista por nombre. Pulsa Intro para buscar en el texto de todos los materiales y notas.",
+    "materials_search_hint_content": "Se buscó en el texto de todos los materiales y notas.",
+    "materials_search_hits": "{{count}} encontrados",
+    "materials_search_none": "Ningún material ni nota coincide.",
+    "materials_search_word": "coincidencia de palabras",
+    "materials_search_hybrid": "coincidencia de palabras y significado",
+    "materials_search_truncated": "Hay más coincidencias de las que se muestran."
   },
   "chat": {
     "fromPhone": "desde el iPhone",

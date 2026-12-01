@@ -137,7 +137,14 @@
     "kind_profile": "About you",
     "kind_note": "Notes",
     "kind_self": "You",
-    "graph_empty_body": "Feed it a link, a file or a note using the panel on the left, and what it learns appears here as a graph you can walk."
+    "materials_empty": "Nothing here yet. Feed a link or a file, or write a note, with the boxes above.",
+    "materials_search_hint_local": "Filtering the list by name. Press Enter to search the text of every material and note.",
+    "materials_search_hint_content": "Searched the text of every material and note.",
+    "materials_search_hits": "{{count}} found",
+    "materials_search_none": "No material or note matched.",
+    "materials_search_word": "word match",
+    "materials_search_hybrid": "word + meaning match",
+    "materials_search_truncated": "More matches exist than are shown."
   },
   "chat": {
     "fromPhone": "from iPhone",

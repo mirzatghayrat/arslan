@@ -137,7 +137,14 @@
     "kind_profile": "关于你",
     "kind_note": "笔记",
     "kind_self": "你",
-    "graph_empty_body": "用左侧面板投喂一个链接、一个文件或一条笔记，它学到的东西会在这里长成一张可以走的图。"
+    "materials_empty": "这里还没有东西。用上面的框投喂一个链接或文件，或者写一条笔记。",
+    "materials_search_hint_local": "正在按名称筛选列表。按回车搜索所有资料和笔记的正文。",
+    "materials_search_hint_content": "已搜索所有资料和笔记的正文。",
+    "materials_search_hits": "找到 {{count}} 条",
+    "materials_search_none": "没有资料或笔记匹配。",
+    "materials_search_word": "按字词匹配",
+    "materials_search_hybrid": "按字词和含义匹配",
+    "materials_search_truncated": "匹配的不止这些，只显示了一部分。"
   },
   "chat": {
     "fromPhone": "来自 iPhone",
