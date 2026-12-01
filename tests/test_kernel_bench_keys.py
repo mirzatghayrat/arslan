@@ -14,12 +14,18 @@ DUMMY = "dummy-not-a-key-0000"
 
 
 def _check(tmp_path: Path, security_prints: str | None, env_key: str | None, *args: str) -> subprocess.CompletedProcess:
-    """Run `start_proxy.sh --check-key` with a stand-in `security` on PATH and a HOME with no shell profile."""
+    """Run `start_proxy.sh --check-key` with stand-in `security` and `zsh` on PATH and a HOME of its own."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     body = f'echo "{security_prints}"' if security_prints is not None else "exit 44"
     (bin_dir / "security").write_text(f'#!/bin/sh\n[ "$1" = find-generic-password ] || exit 2\necho "$@" >> {tmp_path}/argv\n{body}\n')
     (bin_dir / "security").chmod(0o755)
+    # A stand-in `zsh` too: CI's Linux runner has none. It reads $HOME/.zshrc as an interactive zsh would, prints a
+    # profile line first (the marker must skip it), then the marked value of the variable named in $KEYVAR.
+    (bin_dir / "zsh").write_text(
+        '#!/bin/sh\n[ "$1" = -i ] && [ "$2" = -c ] || exit 2\n[ -f "$HOME/.zshrc" ] && . "$HOME/.zshrc"\n'
+        'echo "Restored session: stand-in"\neval "v=\\${$KEYVAR:-}"\nprintf "\\n__ARSLAN_KEY__%s\\n" "$v"\n')
+    (bin_dir / "zsh").chmod(0o755)
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path), "USER": "benchuser",
            "BENCH_ROOT": str(tmp_path / "root")}
     if env_key is not None:
