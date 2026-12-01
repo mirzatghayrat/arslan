@@ -1219,7 +1219,7 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
         own_folder=own_folder, saved=agent_status.owned_outputs(tool_trace, ws_root, turn_started),
         plan=plan.render(), tool_calls=budget.tool_calls, model_calls=budget.model_requests,
         wrap_up_at=budget.soft.tool_calls if budget.soft is not None else None,
-        notes=lesson_notes + turn_lines + notes)
+        notes=lesson_notes + turn_lines + list(request.quiet_notes or ()) + notes)
     try:
         usage_sink.note_context_parts(_context_parts(system, schemas, convo, current_request, status))
     except Exception:  # noqa: BLE001 — the ring's breakdown is telemetry: it never fails a turn
