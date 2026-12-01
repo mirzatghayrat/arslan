@@ -470,8 +470,9 @@ class CommandPlan:
     # HR-1 (ruling 2): out under the grant with no click on its own card, so the outside floor keeps the run-later
     # files unwritable. Only the user's click on this command's own card lifts that.
     holds_run_later: bool = False
-    # v0.1.66 (the launchd gap, the user's decision of 2026-12-01): out of the sandbox with no click on its own card
-    # (a stored grant, or Full access's yes), so the outside floor never starts launchctl. Only that click lifts it.
+    # v0.1.66 (the launchd gap, the user's decision of 2026-12-01): it runs without the commands profile (let out of
+    # the sandbox, or the sandbox setting off) with no click on its own card (a stored grant, Full access's yes), so
+    # the outside floor never starts launchctl. Only that click lifts it. Where seatbelt can't start there is no floor.
     holds_launchctl: bool = False
     git_config: bool = False        # HR-1b: in the sandbox under this conversation's git_config grant
     #: SBX-5b: one app's listed private data folder reopened read-only for this one command in the sandbox
@@ -641,7 +642,7 @@ class _Draft:
                            network=self.network, deletes_outside=self.deletes_outside, confined=self.confined,
                            offline_reason=self.offline_reason,
                            holds_run_later=self.run_outside and self.by_grant and not self.clicked,
-                           holds_launchctl=self.run_outside and not self.clicked)
+                           holds_launchctl=(self.run_outside or not self.sandbox_on) and not self.clicked)
 
 
 def _delete_kw(d: _Draft, outside: bool) -> dict:

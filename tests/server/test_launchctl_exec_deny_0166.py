@@ -23,7 +23,7 @@ from server.orchestrator.turn_state import ToolTurn
 from server.services import card_purpose, command_sandbox, net_policy, permissions, settings_service, terminal_exec
 from server.services import terminal_policy as tp
 
-DENY = '(deny process-exec (literal "/bin/launchctl") (regex #"/launchctl$"))'
+DENY = '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))'
 
 
 # ── the profiles ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -174,7 +174,7 @@ async def _out(monkeypatch, args, *, grant, by: str | None):
     monkeypatch.setattr(command_gate, "_work_folder_holds_home", lambda: answer(False))
     monkeypatch.setattr(command_gate, "_outside_grant", lambda conversation_id, command: answer(grant))
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
-    monkeypatch.setattr(settings_service, "default_permission_mode", lambda db: answer("full"))
+    monkeypatch.setattr(settings_service, "default_permission_mode", lambda db: answer("full_access"))
     asked: list = []
 
     async def card(command, argv, **kw):
@@ -232,14 +232,17 @@ async def test_the_executor_and_terminal_exec_pass_the_hold_to_the_outside_floor
         return ["/usr/bin/env"]
     monkeypatch.setattr(command_sandbox, "outside_wrapper", floor)
     tokens = [terminal_exec.OUTSIDE_SANDBOX.set(True), terminal_exec.HOLD_LAUNCHCTL.set(True)]
-    try:
-        await RunCommandExecutor().execute({"command": "true"})
+    try:          # the flag True, the model's args saying otherwise: the flag wins
+        await RunCommandExecutor().execute({"command": "true", "hold_launchctl": False, "no_launchctl": False,
+                                            "clicked": True})
     finally:
         terminal_exec.HOLD_LAUNCHCTL.reset(tokens[1])
         terminal_exec.OUTSIDE_SANDBOX.reset(tokens[0])
     token = terminal_exec.OUTSIDE_SANDBOX.set(True)
     try:
-        await RunCommandExecutor().execute({"command": "true", "hold_launchctl": False, "outside_sandbox": True})
+        # the flag False, the model's args saying otherwise: the flag wins
+        await RunCommandExecutor().execute({"command": "true", "hold_launchctl": True, "no_launchctl": True,
+                                            "outside_sandbox": True})
     finally:
         terminal_exec.OUTSIDE_SANDBOX.reset(token)
     assert floors == [True, False]
@@ -251,9 +254,186 @@ def test_the_floors_refusal_says_it_needs_the_users_click(tmp_path):
     terminal_exec.explain(result, cwd=tmp_path, closed=[], mode="outside", timed_out=False, command="make install",
                           no_launchctl=True)
     assert result["note"] == command_gate.LAUNCHCTL_CLICK_NOTE and "click" in result["note"]
+    both = {**result, "note": None, "stderr": "make: /bin/launchctl: Operation not permitted\n"
+                                              "cat: /x/y: Operation not permitted"}
+    terminal_exec.explain(both, cwd=tmp_path, closed=[], mode="outside", timed_out=False, command="make install",
+                          no_launchctl=True)
+    assert both["note"].startswith("Even outside the sandbox") and both["note"].endswith(
+        command_gate.LAUNCHCTL_CLICK_NOTE)        # #1052 round 2: added to the floor's other note, not in its place
     clicked = {**result, "note": None}
     terminal_exec.explain(clicked, cwd=tmp_path, closed=[], mode="outside", timed_out=False, command="make install")
     assert clicked.get("note") != command_gate.LAUNCHCTL_CLICK_NOTE
+
+
+# ── the real ladder (`command_confirm` and `permissions.decide`), from #1052 round 2's review probes ───────────────
+
+CONV = "c-lctl-r2"
+
+
+class _Asker:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.frames = []
+
+    async def __call__(self, frame):
+        self.frames.append(frame)
+        if not self.answers:
+            return {"approved": False, "scope": None, "note": "", "by": None}
+        by, scope = self.answers.pop(0)
+        return {"approved": by is not None, "scope": scope, "note": "", "by": by}
+
+
+async def _set_mode(mode):
+    from server.db import session as db_session
+    from server.db.companion_models import ConversationContext
+    async with db_session.AsyncSessionLocal() as db:
+        row = await db.get(ConversationContext, CONV) or ConversationContext(id=CONV)
+        row.permission_mode = mode
+        db.add(row)
+        await db.commit()
+
+
+@pytest.fixture
+def wired(execution_db, monkeypatch, tmp_path):
+    from server.services import permission_store
+    permission_store._reset_for_tests()
+    permissions._reset_for_tests()
+
+    async def answer(v):
+        return v
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setattr(command_gate, "_sandbox_enabled", lambda: answer(True))
+    monkeypatch.setattr(command_gate, "_work_folder_holds_home", lambda: answer(False))
+    monkeypatch.setattr(command_gate, "run_folder", lambda: answer(work))
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    monkeypatch.setattr(card_purpose, "language", lambda: answer("en"))
+    monkeypatch.setattr(settings_service, "workspace_dir_for_run", lambda db: answer(work))
+    return monkeypatch
+
+
+async def _ladder(monkeypatch, confirm, args=OUT):
+    ex = _Exec()
+    monkeypatch.setitem(tool_loop.EXECUTORS, "run_command", ex)
+
+    async def resolve():
+        return [{"key": "run_command", "description": "run"}]
+    turn = untrusted.track_turn()
+    try:
+        await tool_loop._run_tool("run_command", args, "{}", ToolTurn(
+            resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[],
+            confirm_command=confirm, conversation_id=CONV))
+    finally:
+        untrusted.end_turn(turn)
+    return ex.seen
+
+
+def _confirm():
+    from server.services import command_confirm
+    return command_confirm.Confirmations(CONV).command
+
+
+async def test_full_access_on_the_real_ladder_holds_with_no_card(wired):
+    await _set_mode("full_access")
+    asker = _Asker()
+    with permissions.asking_with(asker):
+        seen = await _ladder(wired, _confirm())
+    assert asker.frames == [] and seen == [(True, True, False)]
+
+
+@pytest.mark.parametrize("source", ["mac", "phone", "inbox"])
+async def test_a_click_from_any_window_lifts_it_on_the_real_ladder(wired, source):
+    await _set_mode("ask")
+    asker = _Asker((source, "once"))
+    with permissions.asking_with(asker):
+        seen = await _ladder(wired, _confirm())
+    assert len(asker.frames) == 1 and seen == [(True, False, False)]
+
+
+async def test_an_earlier_click_never_counts_on_the_real_ladder(wired):
+    from server.services import approvals
+    await _set_mode("full_access")
+    permissions.LAST_DECISION.set(permissions.Decision(True, "user", "once"))      # an earlier card's click
+    approvals.LAST_OUTCOME.set("approved")
+    with permissions.asking_with(_Asker()):
+        seen = await _ladder(wired, _confirm())
+    assert seen == [(True, True, False)]
+
+
+async def test_an_earlier_click_never_counts_for_a_yes_that_records_no_decision(wired):
+    """The outside card clears LAST_DECISION first: a callback that says yes without deciding reads as no click."""
+    from server.services import approvals
+    permissions.LAST_DECISION.set(permissions.Decision(True, "user", "once"))
+    approvals.LAST_OUTCOME.set("approved")
+
+    async def yes(command, argv, **kw):
+        return True
+    assert await _ladder(wired, yes) == [(True, True, False)]
+
+
+async def test_no_carry_over_between_runs_and_a_stored_grant_holds_later(wired):
+    await _set_mode("ask_risky")
+    asker = _Asker(("mac", "conversation"))
+    with permissions.asking_with(asker):
+        first = await _ladder(wired, _confirm())
+        second = await _ladder(wired, _confirm(), {"command": "make install"})
+        third = await _ladder(wired, _confirm(), OUT)
+    assert first == [(True, False, False)]           # the click on its own card
+    assert second == [(True, True, True)]            # the stored grant: both holds, no card
+    assert third == [(True, True, True)] and len(asker.frames) == 1
+
+
+async def test_the_flag_is_reset_after_the_run(wired):
+    await _set_mode("full_access")
+    with permissions.asking_with(_Asker()):
+        seen = await _ladder(wired, _confirm())
+    assert seen == [(True, True, False)] and terminal_exec.HOLD_LAUNCHCTL.get() is False
+
+
+async def _sandbox_off(wired, mode, answers, commands):
+    """The sandbox setting off: every command runs under the outside floor (`unsandboxed:*` card)."""
+    from server.services import checkpoints
+    await _set_mode(mode)
+
+    async def answer(v):
+        return v
+    wired.setattr(command_gate, "_sandbox_enabled", lambda: answer(False))
+    wired.setattr(settings_service, "terminal_sandbox_enabled", lambda db: answer(False))
+    wired.setattr(settings_service, "default_read_enabled", lambda db: answer(True))
+    wired.setattr(checkpoints, "ensure", lambda *a, **k: answer(None))
+    floors = []
+
+    def floor(**kw):
+        floors.append(kw.get("no_launchctl"))
+        return ["/usr/bin/env"]
+    wired.setattr(command_sandbox, "outside_wrapper", floor)
+    asker = _Asker(*answers)
+
+    async def resolve():
+        return [{"key": "run_command", "description": "run"}]
+    with permissions.asking_with(asker):
+        for command in commands:
+            turn = untrusted.track_turn()
+            try:
+                await tool_loop._run_tool("run_command", {"command": command}, "{}", ToolTurn(
+                    resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[],
+                    confirm_command=_confirm(), conversation_id=CONV))
+            finally:
+                untrusted.end_turn(turn)
+    return floors, asker.frames
+
+
+@pytest.mark.parametrize("mode, answers, hold", [("full_access", [], True), ("ask", [("mac", "once")], False)])
+async def test_with_the_sandbox_off_only_a_click_lets_launchctl_start(wired, mode, answers, hold):
+    """#1052 round 2 (M1): the setting off is out of the sandbox too, so Full access's yes holds it."""
+    floors, _ = await _sandbox_off(wired, mode, answers, ["true"])
+    assert floors == [hold]
+
+
+async def test_with_the_sandbox_off_a_stored_grant_holds_it(wired):
+    """The grant the first click stored (for this command, this conversation) answers the second run: no card, held."""
+    floors, frames = await _sandbox_off(wired, "ask_risky", [("mac", "conversation")], ["make install"] * 2)
+    assert floors == [False, True] and len(frames) == 1
 
 
 def _refused(command, stderr, tmp_path, closed=()):
@@ -382,8 +562,10 @@ def test_any_executable_named_launchctl_is_refused(scratch):
     """The regex half of the deny, with no launchd call at all: the system's echo under the name launchctl is refused
     by the profile (EPERM), where under another name it isn't (a copy is killed by code signing instead, SIGKILL)."""
     named = _sandboxed(_commands_profile(scratch), "cp /bin/echo ./launchctl && ./launchctl hello", scratch)
+    upper = _sandboxed(_commands_profile(scratch), "cp /bin/echo ./LaunchCtl && ./LaunchCtl hello", scratch)
     other = _sandboxed(_commands_profile(scratch), "cp /bin/echo ./e && ./e hello", scratch)
     assert named.returncode == 126 and REFUSED in named.stderr, named.stderr
+    assert upper.returncode == 126 and REFUSED in upper.stderr, upper.stderr      # any letter case (round 2)
     assert REFUSED not in other.stderr
 
 

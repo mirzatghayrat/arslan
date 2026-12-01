@@ -549,10 +549,11 @@ def _launchctl_refused(command: str, result: dict) -> bool:
     return terminal_policy.runs_launchctl(command) or _launchctl_eperm(result)
 
 
-def _launchctl_eperm(result: dict) -> bool:
-    """An EPERM line that names launchctl as the program it couldn't start."""
-    return any(_LAUNCHCTL_EPERM.search(line) and "operation not permitted" in line.lower()
-               for line in str(result.get("stderr") or "").splitlines())
+def _launchctl_eperm(result: dict, *, only: bool = False) -> bool:
+    """An EPERM line that names launchctl as the program it couldn't start; `only`: and no other EPERM line."""
+    lines = [line for line in str(result.get("stderr") or "").splitlines() if "operation not permitted" in line.lower()]
+    named = [line for line in lines if _LAUNCHCTL_EPERM.search(line)]
+    return bool(named) and (not only or len(named) == len(lines))
 
 
 #: launchctl as the program an EPERM line names (`/bin/sh: /bin/launchctl: …`, Python's `…: 'launchctl'`), not a
@@ -635,10 +636,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             from server.orchestrator import run_trace
             run_trace.note_denial("eperm")
         result["note"] = command_sandbox.git_note(git_config=offer)
-    elif mode == "outside" and not result["ok"] and no_launchctl and _launchctl_eperm(result):
-        from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click)
-        result["note"] = command_gate.LAUNCHCTL_CLICK_NOTE
-    elif mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result):
+    elif (mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result)
+          and not (no_launchctl and _launchctl_eperm(result, only=True))):
         result["note"] = ("Even outside the sandbox a command cannot read or write Arslan's own data, keys or "
                           "Arslan Hands' folder"
                           + (", nor, without the user's click on its own card, change files that make something run "
@@ -646,6 +645,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                           + ". Tell the user what you needed.")
     elif mode == "unavailable":
         result["sandbox_note"] = "ran without the sandbox: it is not available on this system"
+    if mode == "outside" and not result["ok"] and no_launchctl and _launchctl_eperm(result):
+        from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
+        result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
     if net:
         result["net_refused"] = list(net_refused)
         if result.get("note") != net:               # its output showed no refusal a reader above knows

@@ -511,13 +511,15 @@ def _inside(path: Path, folders: list[Path]) -> bool:
 #: disable`/`enable`, and an override `unload -w` writes) is changed by launchd for its caller, so no file rule sees it,
 #: and launchd lets a sandboxed caller do it (measured on macOS 27.2.1: `disable gui/UID/<label>` succeeded from the
 #: commands profile). So the commands profile, and the outside floor where it holds the run-later files, never start
-#: it: a link to it is judged by its real path. `LAUNCHCTL_ANY` adds every other executable named launchctl (#1052
+#: it: a link to it is judged by its real path. `LAUNCHCTL_ANY` adds every other executable named launchctl, in any letter case (#1052
 #: review: Xcode's simulator runtimes ship their own; on 27.2.1 none of them changed launchd's state even unsandboxed,
 #: and a copy under another name is killed by code signing, both measured on 27.2.1 only, not on macOS 11-12). Not
 #: covered: another program that talks to launchd itself through libxpc (an interpreter the system ships can), which
 #: no exec rule sees; it is open, assumed reachable (the user's decision, 2026-12-01).
 LAUNCHCTL = "/bin/launchctl"
-LAUNCHCTL_ANY = r"/launchctl$"
+#: Any letter case (#1052 round 2): APFS is case-insensitive, and SBPL's regex has no `(?i)` (measured on 27.2.1: with
+#: it, the rule refused nothing, not even the lower-case name), so each letter is a class.
+LAUNCHCTL_ANY = r"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"
 
 
 def _no_launchctl() -> tuple[str, str]:
