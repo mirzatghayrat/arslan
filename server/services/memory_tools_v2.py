@@ -207,6 +207,10 @@ async def remember(args, caller):
                "requires_confirmation": result.get("status") == "proposed",
                # the user's pending decision, by id: no text
                **({"proposal_id": result["proposal_id"]} if result.get("proposal_id") else {})}
+        if result.get("deduplicated") or result.get("merged"):
+            # B7: it landed on an existing entry (paused, refreshed, or the same words): receipted by id, as what the
+            # model could have been shown of it (its answer carries id, status and version only, privacy fix A).
+            await pc.record_returned(ctx, [result])
         # MEM1: a refresh is not a new memory; a proposal a merge made or joined is announced (②Main's L2).
         if action == "append" and kind == "preference" and caller.actor == "host" and (
                 not result.get("merged") or result.get("proposal_id")):
@@ -219,6 +223,12 @@ async def remember(args, caller):
 
 
 NOTE_SETS = {"about_you": ("preference", pc.CORE_ABOUT_YOU_CHARS), "notes": ("experience", pc.CORE_NOTES_CHARS)}
+
+
+async def _listed(ctx, listing: dict, answer: dict) -> dict:
+    """An answer that lists a set's entries, word for word: receipted (B7), like any memory the model is shown."""
+    await pc.record_returned(ctx, listing["entries"])
+    return {**answer, **listing}
 
 
 async def _note_set(repo, owner_id: str, member: str) -> list[dict]:
@@ -304,8 +314,9 @@ async def note(args, caller):
                     _tell_the_window(ctx, {"ok": True, **merged})
             elif action == "add":
                 if used + len(text) > cap:
-                    return _full(listing, {"ok": False, "code": "core_set_full",
-                                           "next_action": "replace or remove an entry by id, then add"})
+                    return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full",
+                                                                       "next_action": "replace or remove an entry by id, "
+                                                                                      "then add"}))
                 result = await repo.create(MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"),
                                                        core=member, sensitivity=_flagged(args)), actor)
                 if member == "about_you":
@@ -313,10 +324,10 @@ async def note(args, caller):
             else:
                 target = next((row for row in current if row["id"] == args.get("id")), None)
                 if target is None:
-                    return {"ok": False, "code": "memory_note_not_in_set", **listing}
+                    return await _listed(ctx, listing, {"ok": False, "code": "memory_note_not_in_set"})
                 freed = len(target["text"]) if target["status"] == "active" else 0
                 if action == "replace" and used - freed + len(text) > cap:
-                    return _full(listing, {"ok": False, "code": "core_set_full"})
+                    return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full"}))
                 entry = await repo.get(target["id"], owner_id=ctx.owner_id)
                 revision = await repo.db.get(MemoryRevision, entry.current_revision_id)
                 # Like remember's supersede: an earlier explicit save request never

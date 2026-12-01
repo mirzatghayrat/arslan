@@ -28,6 +28,16 @@ from server.db.models import (
 )
 
 
+# B7: tools whose answer is other conversations' words (a search snippet, another conversation's brief): no
+# receipt can cite them, so a tree that called one loses its summaries when any memory is deleted.
+CARRIER_TOOLS = ("conversation_search", "progress_report")
+# B7: tools whose answer can hand stored memory to the model, and which write a receipt citing it (recall: the
+# memory block's own record; remember and memory_note: personal_context.record_returned). Every other built-in tool
+# is declared in tests/server/test_b7_tool_carriers.py as handing over none, so a new tool fails there until it is
+# placed in one of the three.
+RECEIPTED_TOOLS = ("recall", "remember", "memory_note")
+
+
 def _id() -> str:
     return str(uuid.uuid4())
 
@@ -619,9 +629,12 @@ class MemoryRepository:
                               .values(candidate=None, status="dismissed", reason="target_deleted"))
         # MEM1 (JUDGE1's rule): the judge's rows about this entry go too (they keep digests, never its text).
         await self.db.execute(delete(Judgment).where(Judgment.ref == f"memory:{entry_id}"))
-        # Legacy derived snapshots predate receipt-level provenance. Invalidate them
-        # rather than letting an old summary/prompt silently restore deleted memory.
-        await self.db.execute(delete(ArslanSummary))
+        # B7 (v0.1.66): only the summaries that may hold this memory are cleared (`_summaries_that_may_hold`), so an
+        # old summary cannot silently bring deleted memory back and the rest of every conversation's history stays.
+        stale = await self._summaries_that_may_hold(entry_id, suppressions)
+        if stale:
+            await self.db.execute(delete(ArslanSummary).where(ArslanSummary.id.in_(stale)))
+        # Run prompts are still all cleared, as the user decided (B7, 2026-12-01: keep wiping them all).
         await self.db.execute(update(Run).values(system_prompt=None, injected_kb=None))
         await self._erase_legacy_payload(entry_id)
         await self._sync_index(entry_id)
@@ -690,6 +703,82 @@ class MemoryRepository:
             await self.db.execute(delete(MemorySource).where(MemorySource.id.in_([s.id for s in sources])))
         await self.db.flush()
         return len(taught)
+
+    async def _summaries_that_may_hold(self, entry_id: str, origins: set[tuple[str, str]]) -> list[int]:
+        """B7: the ids of the summaries a deleted memory may have reached. A conversation's history reaches its whole
+        parent tree (`ConversationContext.parent_id`: a side chat reads its parent's summary and messages, a
+        sub-session's or side chat's result is brought back), so the unit is the tree. A summary is cleared when
+        (a) a context receipt anywhere in its tree cites the entry: that turn's memory block or recall carried it;
+        (b) the entry came from its tree: `origins` are its sources' (kind, id) pairs (conversation, message, task,
+            run), whose messages are suppressed from now on, but a summary may have folded them in already;
+        (c) its tree has a message older than the first receipt ever written: that history can't be vouched for; or
+        (d) its history called a tool that brings other conversations' words in with no receipt to cite them
+            (CARRIER_TOOLS, from the runs' recorded steps), or has a run never finished, whose steps were not recorded.
+        When (a), (b) or (d) involves a conversation since deleted, or a sub-session one let live on as a chat, every
+        summary is cleared, as before B7: a deleted conversation keeps no link to those sub-sessions.
+        Receipts are written by the memory block and `recall` before the model call (`personal_context.record`), and
+        by the tool answers that hand stored memory back (`personal_context.record_returned`: memory_note's listing,
+        remember landing on an existing entry); receipts are never pruned. A no-memory or temporary context writes
+        no memory receipt, so those answers must carry no memory there (memory_note's listing, privacy fix A). A tree
+        with none of (a)-(d) keeps its summaries."""
+        from server.db.models import ArslanMessage, ContextReceiptRecord, ConversationContext
+        summaries = (await self.db.execute(select(ArslanSummary.id, ArslanSummary.conversation_id))).all()
+        if not summaries:
+            return []
+        rows = (await self.db.execute(select(ConversationContext.id, ConversationContext.parent_id,
+                                             ConversationContext.kind))).all()
+        links = {conversation_id: parent for conversation_id, parent, _ in rows}
+        tombstones = {conversation_id for conversation_id, _, kind in rows if kind == "deleted"}
+
+        def root(conversation_id: str) -> str:
+            seen = {conversation_id}
+            while (parent := links.get(conversation_id)) and parent not in seen:   # a cycle ends the walk
+                seen.add(parent)
+                conversation_id = parent
+            return conversation_id
+
+        cited = (await self.db.execute(text(
+            "SELECT DISTINCT r.conversation_id FROM context_receipts r, json_each(r.receipt, '$.used') u "
+            "WHERE json_extract(u.value, '$.kind') = 'memory' AND json_extract(u.value, '$.id') = :entry"),
+            {"entry": entry_id})).scalars().all()
+        reached = set(cited)
+        ids = {kind: [value for key, value in origins if key == kind]
+               for kind in ("conversation_id", "message_id", "task_id", "run_id")}
+        reached |= set(ids["conversation_id"])
+        numbers = {kind: [int(value) for value in ids[kind] if value.isdigit()] for kind in ("message_id", "run_id")}
+        if numbers["message_id"] or numbers["run_id"]:          # a run id may be a runs.id, kept on its messages
+            reached |= set((await self.db.execute(select(ArslanMessage.conversation_id).where(or_(
+                ArslanMessage.id.in_(numbers["message_id"]), ArslanMessage.run_id.in_(numbers["run_id"]))))).scalars())
+        if ids["task_id"] or ids["run_id"]:
+            reached |= set((await self.db.execute(select(ContextReceiptRecord.conversation_id).where(
+                or_(ContextReceiptRecord.task_id.in_(ids["task_id"]),
+                    ContextReceiptRecord.run_id.in_(ids["run_id"]))))).scalars())
+        # (d) A run never finished has no recorded steps: still recording, or reaped at the next start ('interrupted',
+        # run_reaper), whose partial output a resumed task reads.
+        carried = (await self.db.execute(text(
+            "SELECT DISTINCT r.conversation_id FROM runs r WHERE r.status IN ('recording', 'interrupted') OR EXISTS "
+            "(SELECT 1 FROM run_steps s WHERE s.run_id = r.id AND s.kind = 'tool_call' AND "
+            f"json_extract(s.ref, '$.tool') IN ({', '.join(repr(tool) for tool in CARRIER_TOOLS)}))"))).scalars().all()
+        # A deleted conversation keeps no link to the sub-sessions it let live on as chats (`sub_sessions._promote`
+        # clears their parent_id; the tombstone, its own): which of them its history reached can't be told. So when
+        # what reached the entry, or carried other words in, is a deleted conversation, or a sub-session left a chat
+        # by one (its root still has the `sub-` id it was made with: a sibling may share its history through the
+        # deleted parent), every summary is cleared, as before B7.
+        from server.services.sub_sessions import CHILD_PREFIX
+        involved = set(reached) | set(carried)
+        if involved & tombstones or any(root(c).startswith(CHILD_PREFIX) and links.get(root(c)) is None
+                                        for c in involved):
+            return [identity for identity, _ in summaries]
+        touched = {root(conversation_id) for conversation_id in involved}
+        floor = await self.db.scalar(select(func.min(ContextReceiptRecord.created_at)))
+        if floor is None:
+            return [identity for identity, _ in summaries]      # no receipt was ever written: nothing is vouched for
+        oldest = (await self.db.execute(select(ArslanMessage.conversation_id, func.min(ArslanMessage.timestamp))
+                                        .group_by(ArslanMessage.conversation_id))).all()
+        for conversation_id, first in oldest:
+            if first is None or first < floor:
+                touched.add(root(conversation_id))
+        return [identity for identity, conversation_id in summaries if root(conversation_id) in touched]
 
     async def _erase_legacy_payload(self, entry_id):
         mapping = await self.db.scalar(select(MemoryLegacyMap).where(MemoryLegacyMap.entry_id == entry_id))
