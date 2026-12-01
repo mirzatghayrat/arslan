@@ -184,8 +184,7 @@ async def test_a_withheld_id_answers_exactly_like_an_unknown_one(memory, action)
     withheld = await _write("memory_note", text, ctx=ctx, action=action, entry={"id": hidden["id"]})
     unknown = await _write("memory_note", text, ctx=ctx, action=action, entry={"id": "not-in-the-set"})
     assert withheld == unknown and withheld["code"] == "memory_note_not_in_set"
-    async with repository() as repo:                                  # and nothing was proposed against it
-        assert (await repo.get(hidden["id"])).version == hidden["version"]
+    assert await _pending(memory, hidden["id"]) == 0                  # and nothing was proposed against it
 
 
 async def test_a_proposal_answer_names_its_version(memory):  # noqa: F811
@@ -204,3 +203,155 @@ async def test_waiting_entries_alone_do_not_send_the_model_to_the_user(memory, m
     monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 1))
     out = await _write("memory_note", "Prefers tea", ctx=_ctx())
     assert out["withheld"] == 0 and out["next_action"].startswith("replace or remove")
+
+
+
+# -- review of #1064, round 1 ---------------------------------------------------------------------------
+
+import hashlib  # noqa: E402
+
+from sqlalchemy import select, update  # noqa: E402
+
+from arslan.companion.memory import normalized_memory  # noqa: E402
+from server.db.companion_models import MemoryEntry  # noqa: E402
+from server.db.models import MemoryProposal  # noqa: E402
+
+CLOUD_SWITCH_OFF = {"model_is_local": False, "cloud_memory_default": False}
+CLOUD_ON = {"model_is_local": False, "cloud_memory_default": True}
+
+
+def _fields(out):
+    return ({k: out.get(k) for k in ("ok", "code", "status", "version", "saved", "requires_confirmation", "note")},
+            sorted(out))
+
+
+async def _pending(db, entry_id):
+    async with db() as session:
+        return len((await session.scalars(select(MemoryProposal.id).where(
+            MemoryProposal.target_entry_id == entry_id, MemoryProposal.status == "pending"))).all())
+
+
+async def _bump(entry_id):
+    """The user pauses it and switches it back on: the same words at version 3."""
+    async with repository() as repo:
+        entry = await repo.get(entry_id)
+        await repo.set_status(entry_id, entry.version, "paused", USER)
+        entry = await repo.get(entry_id)
+        await repo.set_status(entry_id, entry.version, "active", USER)
+        return (await repo.get(entry_id)).version
+
+
+@pytest.mark.parametrize("stored_status", ["proposed", "expired", "quarantined", "superseded"])
+@pytest.mark.parametrize("ctxkw", [CLOUD_OFF, CLOUD_SWITCH_OFF], ids=["memory-off", "cloud-switch-off"])
+async def test_a_note_repeating_an_inactive_note_answers_as_a_fresh_one(memory, ctxkw, stored_status):  # noqa: F811
+    """F1: `create` sends a repeat of an inactive entry through `revise`, which marks nothing (it answered v2)."""
+    async with repository() as repo:
+        stored = await repo.create(MemoryWrite(content="Homebrew lives in /opt/homebrew", kind="experience",
+                                               core="notes", scope=MemoryScope(kind="global")),
+                                   MemoryActor(origin="host"))
+    if stored_status != "proposed":
+        async with memory() as session:
+            await session.execute(update(MemoryEntry).where(MemoryEntry.id == stored["id"]).values(status=stored_status))
+            await session.commit()
+    ctx = dataclasses.replace(_ctx(), **ctxkw)
+    hit = await _write("memory_note", "Homebrew lives in /opt/homebrew", ctx=ctx, entry={"set": "notes"})
+    fresh = await _write("memory_note", "Python 3.12 is installed with pyenv", ctx=ctx, entry={"set": "notes"})
+    assert _fields(hit) == _fields(fresh)
+
+
+@pytest.mark.parametrize("present", [True, False], ids=["user-present", "user-not-present"])
+async def test_about_you_repeating_a_hidden_preference_at_v3_answers_as_a_fresh_one(memory, present):  # noqa: F811
+    """F1: a repeat in another set goes through `revise`; its proposal's target_version exposed v3."""
+    stored = await _plain("Prefers aisle seats on long flights", sensitivity="sensitive", sensitive_acknowledged=True,
+                          use_policy="local_only")
+    await _bump(stored["id"])
+    ctx = dataclasses.replace(_ctx(), **CLOUD_OFF)
+    hit = await _write("memory_note", "Prefers aisle seats on long flights", ctx=ctx, present=present)
+    fresh = await _write("memory_note", "Collects stamps from Portugal", ctx=ctx, present=present)
+    assert _fields(hit) == _fields(fresh)
+
+
+async def test_an_explicit_save_repeating_a_waiting_entry_answers_as_a_fresh_one(memory):  # noqa: F811
+    waiting = await _plain("Prefers window seats", MemoryActor(origin="extractor", conversation_id="c-elsewhere"))
+    assert waiting["status"] == "proposed"
+
+    def ctx_for(text):
+        digest = hashlib.sha256(normalized_memory(text).encode()).hexdigest()
+        return dataclasses.replace(_ctx(), **CLOUD_OFF, explicit_save_ref="m-1", explicit_save_digest=digest,
+                                   allow_global_save=True)
+    hit = await _write("remember", "Prefers window seats", ctx=ctx_for("Prefers window seats"))
+    fresh = await _write("remember", "Prefers oat milk", ctx=ctx_for("Prefers oat milk"))
+    assert _fields(hit) == _fields(fresh)
+
+
+@pytest.mark.parametrize("ctxkw", [CLOUD_OFF, CLOUD_ON], ids=["memory-off", "cloud-memory-on"])
+async def test_a_supersede_of_a_withheld_id_answers_like_an_unknown_one(memory, ctxkw):  # noqa: F811
+    """F2: compatibility ids are sequential; a hidden one answered by version and got a proposal."""
+    hidden = await _plain("Takes blood pressure pills", sensitivity="sensitive", sensitive_acknowledged=True,
+                          use_policy="local_only")
+    async with repository() as repo:
+        alias = await repo.compatibility_id(await repo.get(hidden["id"]), "user_facts")
+    ctx = dataclasses.replace(_ctx(), **ctxkw)
+
+    async def supersede(target, expected):
+        return await _write("remember", "Takes no pills", ctx=ctx, action="supersede",
+                            entry={"target_id": target, "expected_version": expected})
+    known, wrong_version, unknown = await supersede(alias, 1), await supersede(alias, 7), await supersede(alias + 1000, 1)
+    assert known == wrong_version == unknown and await _pending(memory, hidden["id"]) == 0
+
+
+async def test_a_merge_into_an_unseen_entry_meets_the_full_set_check(memory, judge, monkeypatch):  # noqa: F811
+    """F3: with the judge saying "same" as a waiting entry, the merge answered ok where a fresh add was refused."""
+    await _about_you("Short answers")
+    waiting = await _about_you("Has a sister in Lyon", MemoryActor(origin="host"))
+    assert waiting["status"] == "proposed"
+    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", len("Short answers") + 3))
+    judge.answers["memory.same"] = True
+    hit = await _write("memory_note", "User's sister lives in Lyon", ctx=_ctx())
+    fresh = await _write("memory_note", "Prefers tea at breakfast", ctx=_ctx())
+    assert _fields(hit) == _fields(fresh) and hit["code"] == "core_set_full"
+
+
+async def test_withheld_ids_with_memory_on_answer_like_an_unknown_one(memory):  # noqa: F811
+    hidden = await _about_you("Takes blood pressure pills", sensitivity="sensitive", sensitive_acknowledged=True,
+                              use_policy="local_only")
+    waiting = await _about_you("Has a sister in Lyon", MemoryActor(origin="host"))
+    async with repository() as repo:
+        other = await repo.create(MemoryWrite(content="Homebrew lives in /opt/homebrew", kind="experience",
+                                              core="notes", scope=MemoryScope(kind="global")), USER)
+    await _about_you("Short answers", use_policy="cloud_allowed")
+    ctx = dataclasses.replace(_ctx(), **CLOUD_ON)
+    for action in ("remove", "replace"):
+        outs = [await _write("memory_note", "x" if action == "replace" else "", ctx=ctx, action=action,
+                             entry={"id": entry_id}) for entry_id in (hidden["id"], waiting["id"], other["id"], "nope")]
+        assert all(out == outs[-1] for out in outs)
+    assert [await _pending(memory, e["id"]) for e in (hidden, waiting, other)] == [0, 1, 0]
+
+
+@pytest.mark.parametrize("present", [True, False], ids=["user-present", "user-not-present"])
+async def test_with_memory_off_even_a_normal_entry_answers_as_a_fresh_write(memory, present):  # noqa: F811
+    """Pins `_shows`' memory-off gate: a normal, cloud-allowed entry at v3 is still not shown with memory off."""
+    stored = await _plain("Prefers short answers", use_policy="cloud_allowed")
+    await _bump(stored["id"])
+    ctx = dataclasses.replace(_ctx(), **CLOUD_OFF)
+    hit = await _write("remember", "prefers short answers", ctx=ctx, present=present)
+    fresh = await _write("remember", "Collects stamps", ctx=ctx, present=present)
+    assert _fields(hit) == _fields(fresh)
+
+
+async def test_a_merge_into_a_waiting_entry_answers_as_a_fresh_write(memory, judge):  # noqa: F811
+    waiting = await _plain("Sister lives in Lyon", MemoryActor(origin="extractor", conversation_id="c-elsewhere"))
+    assert waiting["status"] == "proposed"
+    judge.answers["memory.same"] = True
+    hit = await _write("remember", "User's sister lives in Lyon", ctx=_ctx())
+    judge.answers["memory.same"] = False
+    fresh = await _write("remember", "Collects stamps", ctx=_ctx())
+    assert _fields(hit) == _fields(fresh)
+
+
+async def test_a_repeat_of_an_expired_entry_answers_as_a_fresh_one(memory, judge):  # noqa: F811
+    await _about_you("Old flat at 3 Elm Street", expires_at=datetime.now(UTC) - timedelta(days=1))
+    judge.answers["memory.same"] = False
+    hit = await _write("memory_note", "Old flat at 3 Elm Street", ctx=_ctx())
+    fresh = await _write("memory_note", "Prefers tea", ctx=_ctx())
+    assert _fields(hit) == _fields(fresh)

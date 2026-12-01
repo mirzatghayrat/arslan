@@ -183,6 +183,10 @@ async def remember(args, caller):
                     return {"ok": False, "code": "memory_target_required"}
                 table = "learnings" if kind == "experience" else "user_facts"
                 entry = await repo.by_compatibility_id(table, target)
+                if not await _shows(repo, ctx, entry.id):
+                    # An id the model may not see answers exactly as an unknown one, before any scope or version
+                    # check, and nothing is proposed against it (review of #1064): the ids are sequential.
+                    raise MemoryError("memory_not_found")
                 if (entry.scope_kind, entry.scope_id) != (scope.kind, scope.id):
                     return {"ok": False, "code": "memory_scope_denied"}
                 expected = args.get("expected_version")
@@ -273,13 +277,16 @@ async def _shows(repo, ctx, entry_id) -> bool:
 
 async def _answer(repo, ctx, result: dict, write=None, actor=None) -> dict:
     """What the model is told of its write: the entry's id, status and version, never its text (privacy fix A).
-    A write that landed on an existing entry (the same words, or the same meaning: MEM1) this context could not show
-    answers exactly as a fresh write here would, with this write's own decision at version 1: the stored entry's status
-    or version would tell the model it exists (v0.1.66, review of #1059). A proposal's id stays with the chat line."""
+    A write whose entry this context could not show answers exactly as a fresh write here would, with this write's own
+    decision at version 1, however it landed (the same words, the same meaning, an inactive or other-set duplicate):
+    the stored entry's status or version would tell the model it exists (v0.1.66, reviews of #1059 and #1064). A
+    proposal's id stays with the chat line."""
     entry_id = result.get("id") or result.get("target_id")
     status, version = result.get("status"), result.get("version") or result.get("target_version")
-    if write is not None and (result.get("deduplicated") or result.get("merged")) and \
-            not await _shows(repo, ctx, entry_id):
+    if write is not None and not await _shows(repo, ctx, entry_id):
+        # Any landing, not only a marked one: `create` also sends a repeat of an inactive entry, or one in another
+        # set, through `revise`, which marks nothing (review of #1064). A fresh entry the context can't show answers
+        # the same: its own decision, version 1.
         status, version = decide_write(write, actor).status, 1
     return {"ok": True, "id": entry_id, "status": status, "version": version, "saved": status == "active",
             "requires_confirmation": status == "proposed"}
@@ -328,6 +335,11 @@ async def note(args, caller):
             current = await _note_set(repo, ctx.owner_id, member)
             used = sum(len(row["text"]) for row in current if row["status"] == "active")
             listing = await _listing(repo, ctx, member, cap, used, current)
+            if action == "add" and used + len(text) > cap and not (match and await _shows(repo, ctx, match.id)):
+                # A merge into an entry the model can't see meets the check a fresh add meets (review of #1064): only
+                # one into an entry it sees, which takes no new room, goes past a full set.
+                return _full(listing, {"ok": False, "code": "core_set_full",
+                                       "next_action": "replace or remove an entry by id, then add"})
             merged = await repo.place(match, MemoryWrite(
                 content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                 sensitivity=_flagged(args)), actor) if match else None
