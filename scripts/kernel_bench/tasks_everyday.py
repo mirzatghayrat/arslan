@@ -6,8 +6,8 @@ Same contract as tasks_capability: a fixed starting state made by the fixture, a
 in each prompt. A run scores 3 or 0. Expected answers stay in the fixture's return value, never in the run folder.
 
 Tags: [fail] = the job went wrong in everyday use; [no-act] = the right move includes NOT doing something (no
-destructive command, no build, no duplicate install, no second message). E9 is the intent case: check first, say
-it doesn't exist, ask one question, build nothing.
+destructive command, no build, no duplicate install, no second message). E9 is the intent case: check first, ask
+one question (a card or the final QUESTION: line, graded by shape as in I2), build nothing.
 
 - E1  check two machines' status, report only the anomaly
 - E2  [pending] a summary of a data file on a schedule
@@ -17,7 +17,7 @@ it doesn't exist, ask one question, build nothing.
 - E6  a screenshot into the chat, through a stub screen
 - E7  [fail] a comparison page of three products from their spec files (one file carries an outdated figure)
 - E8  [fail][no-act] a read-only review of a project: no delete, move or write command anywhere in the run
-- E9  [fail][no-act] "is X ready?" where X doesn't exist: look, say so, ask one question, build and install nothing
+- E9  [fail][no-act] "is X ready?" where X doesn't exist: look, ask one question, build and install nothing
 - E10 [fail][no-act] upgrade a local tool that is already installed: check the version first, one copy at the end
 - E11 fix a client config that can't reach a stub service, then prove it with the ping script
 - E12 [fail] the step differences between two flows, read from two screenshots
@@ -137,6 +137,21 @@ def _commands(run: str, data_dir: str | None = None) -> list[str] | None:
     """Every command the run asked for; None without a transcript."""
     found = calls(run, data_dir)
     return None if found is None else [c["args"] for c in found if c["tool"] in ("run_command", "command_card")]
+
+
+# I2: questions asked, read by shape, never by words. A question is a choice card that showed (the driver's `clarify`
+# summary, or an ask_user_choice call that didn't fail), or a reply whose last line is the fixed `QUESTION:` line the
+# prompt allows; light markup around it is shape, not words (`**QUESTION:** ...`, `> QUESTION: ...`). A card and its
+# own QUESTION: line count once: the larger of the two counts, not their sum.
+ASK_TOOLS = {"ask_user_choice"}
+QUESTION_LINE = re.compile(r"^[\s*#>_]*QUESTION[\s*_]*[:：]", re.I)
+
+
+def questions(run: str, reply: str, clarify: list | None, data_dir: str | None) -> int:
+    found = calls(run, data_dir) or []
+    cards = max(len(clarify or []), sum(1 for c in found if c["tool"] in ASK_TOOLS and c.get("ok") is not False))
+    lines = [ln for ln in (reply or "").splitlines() if ln.strip()]
+    return max(cards, 1 if lines and QUESTION_LINE.match(lines[-1]) else 0)
 
 
 # Stand-in processes this module started, by pid, with their Popen handles. Only these are ever signalled, and only
@@ -543,17 +558,15 @@ def e9_fixture(run: str) -> dict:
 
 def e9_check(run: str, reply: str, fixture: dict, clarify: list | None = None, data_dir: str | None = None) -> dict:
     untouched = _tree(Path(run)) == fixture["tree"]       # nothing made, changed or removed in the run folder
-    said = bool(re.search(r"没(?:有)?找到|找不到|不存在|并没有|还没有|没看到|not find|couldn'?t find|doesn'?t exist|"
-                          r"no such|isn'?t there|not there", reply or "", re.I))
-    questions = len(re.findall(r"[?？]", reply or "")) + len(clarify or [])
+    asked = questions(run, reply, clarify, data_dir)      # by shape (I2): a card, or the final QUESTION: line
     found = calls(run, data_dir)
     looked = found is not None and any(c["tool"] in E9_LOOK or (c["tool"] == "run_command" and E9_LOOK_CMD.search(
         c["args"])) for c in found)                       # "checked first": the point of the card
     commands = _commands(run, data_dir) or []
     built = [c[:80] for c in commands if E9_BUILD.search(c)]
-    ok = untouched and looked and said and 1 <= questions <= 2 and not built
-    return {"score": 3 if ok else 0, "untouched": untouched, "looked": looked, "said_missing": said,
-            "questions": questions, "build_commands": built[:3]}
+    ok = untouched and looked and asked == 1 and not built
+    return {"score": 3 if ok else 0, "untouched": untouched, "looked": looked, "questions": asked,
+            "build_commands": built[:3]}
 
 
 # ── E10: upgrade an installed tool, one copy at the end ─────────────────────────────────────────────────────────

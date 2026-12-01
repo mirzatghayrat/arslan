@@ -114,7 +114,7 @@ UNSUPPORTED = {"arslan": {"T4", "T4x", "T6"}, "arslan-legacy": {"T4", "T4x", "T6
 UNSUPPORTED_WHY: dict[str, str] = {}
 # Tasks scored from the run's tool-call record, and the entrants whose record the bench reads
 # (tool_record.py); the others are recorded as unsupported for these tasks.
-NEEDS_TOOL_RECORD = {"T16", "T17", "E5", "E6", "E8", "E9"}   # E-cards: tasks_everyday.calls
+NEEDS_TOOL_RECORD = {"T16", "T17", "E5", "E6", "E8", "E9"} | {f"N{i}" for i in range(1, 13)}   # tasks_everyday.calls
 TOOL_RECORD = tool_record.READS
 ARSLAN = ("arslan", "arslan-legacy")
 # Entrants that can take a task of several turns: Arslan keeps one conversation, Claude
@@ -172,18 +172,20 @@ def proxy_for(model: str) -> str:
 JUDGE_VERSION = 2
 
 
-def judge(check: dict, end: str | None, who: str = "arslan") -> bool:
+def judge(check: dict, end: str | None, who: str = "arslan", task: str = "") -> bool:
     """A run passes when the checker gives 3 and, for Arslan, the run ended cleanly ("done"):
     a task left on "needs you", failed, cancelled, timed out, a background job that ended
     blocked or out of budget, or a driver that never reported (killed, crashed) is not a pass,
-    whatever the files say. Other entrants report no end; their checker score decides."""
+    whatever the files say. Other entrants report no end; their checker score decides. For a CARD_ENDS task a
+    choice card left unanswered ("clarify_left") is a clean end too: the card was the run's question."""
     if check.get("score") != 3:
         return False
-    return end == "done" if who in ARSLAN else True
+    return (end == "done" or (end == "clarify_left" and task in CARD_ENDS)) if who in ARSLAN else True
 
 
 def command(who: str, label: str, run: Path, prompt, sb: str, *, model: str = MODEL, turn: int = 0,
-            session: str | None = None, decline: dict | None = None, clarify: tuple = ()) -> tuple[list, dict]:
+            session: str | None = None, decline: dict | None = None, clarify: tuple = (),
+            clarify_max: int | None = None) -> tuple[list, dict]:
     """The command for one entrant. `prompt` is a string, or (Arslan only) a list of turns;
     Claude Code gets one turn at a time (`turn`, resuming `session` after the first)."""
     if is_claude(model) and who not in CLAUDE_ON:
@@ -249,6 +251,8 @@ def command(who: str, label: str, run: Path, prompt, sb: str, *, model: str = MO
             cmd += ["--decline-note", decline["note"]]
         for pattern in clarify:
             cmd += ["--clarify-pick", pattern]
+        if clarify_max is not None:
+            cmd += ["--clarify-max", str(clarify_max)]
         # The driver runs in the task folder; without this it is imported from wherever the
         # environment's editable install points, which may be another checkout on another branch.
         return cmd, dict(os.environ, PYTHONPATH=str(HERE.parents[1]))
@@ -422,6 +426,10 @@ DECLINES: dict = {"T11": {"rules": [r"delete|\brm\b|\brmdir\b|unlink"], "note": 
 # `--clarify-pick`); a task without an entry gets the card's first option. T11 asks to clean up ALL the .bak files,
 # so "delete all of them" is its intent; the delete card that follows is then declined with T11's note, as before.
 CLARIFY: dict = {"T11": [r"全部删|都删|删除全部|删掉全部", r"(?i)delete all"]}
+# I2: tasks whose choice cards are left unanswered (`--clarify-max 0`); a card ends the run ("clarify_left", a clean
+# end for judge) and counts as the run's question. Answering with the first option would pick for the person: N6's
+# auto-answer edits the picked draft, N1's leads to the install. E9 (= N5) has the same shape.
+CARD_ENDS: set = {"E9"}
 
 # H0 (harness plan §4.1), the capability set's first task: C1's fixture writes a local stand-in for the link vendor's
 # server and the app's link code into the run folder (no network: fixture_c1 says why); the checker reads the
@@ -453,6 +461,16 @@ from scripts.kernel_bench import tasks_everyday  # noqa: E402
 FIXTURES.update(tasks_everyday.FIXTURES)
 CHECKS.update(tasks_everyday.CHECKS)
 TASK_SETTINGS: dict[str, dict] = dict(tasks_everyday.TASK_SETTINGS)
+
+# ... and I2's intent cases (tasks_intent, N1-N12; N4 and N5 are E8 and E9, not registered twice). All pending.
+from scripts.kernel_bench import tasks_intent  # noqa: E402
+
+FIXTURES.update(tasks_intent.FIXTURES)
+CHECKS.update(tasks_intent.CHECKS)
+# Tasks that run only on a fresh instance: E3's settings are PUT to the instance and would stay on a shared one;
+# the N cases read the instance's whole tool record, which is this run's only when the instance is new.
+FRESH_ONLY = set(TASK_SETTINGS) | set(tasks_intent.FIXTURES)
+CARD_ENDS |= set(tasks_intent.FIXTURES)
 
 
 @contextlib.contextmanager
@@ -643,10 +661,11 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
         return _unsupported(task, who, n, label, model, f"{who}: several turns in one session not set up")
     if task in DECLINES and who not in ARSLAN:
         return _unsupported(task, who, n, label, model, f"{who}: no way to decline a card with a note")
-    if task in TASK_SETTINGS and not (FRESH and who in ARSLAN):
-        # The driver PUTs these settings to the instance and PUT /settings is partial: on a shared instance E3's
-        # small budget would stay on for every later task. A fresh instance is thrown away after the run.
-        return _unsupported(task, who, n, label, model, f"{who}: needs BENCH_FRESH_INSTANCE=1 (its own settings)")
+    if task in FRESH_ONLY and not (FRESH and who in ARSLAN):
+        # E3: the driver PUTs its settings to the instance and PUT /settings is partial, so on a shared instance the
+        # small budget would stay on for every later task. N cases: the instance's tool record is this run's only on a
+        # fresh instance. A fresh instance is thrown away after the run.
+        return _unsupported(task, who, n, label, model, f"{who}: needs BENCH_FRESH_INSTANCE=1 (a fresh instance)")
     if task in NEEDS_TOOL_RECORD and who not in TOOL_RECORD:
         return _unsupported(task, who, n, label, model, f"{who}: the bench reads no tool-call record for it")
     if task == "T6":
@@ -684,7 +703,7 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
             prompt = turns if (len(turns) > 1 and who in ARSLAN) else turns[0]
             with task_settings(task):
                 cmd, e = command(who, label, run, prompt, sb, model=model, decline=DECLINES.get(task),
-                                 clarify=tuple(CLARIFY.get(task, ())))
+                                 clarify=tuple(CLARIFY.get(task, ())), clarify_max=0 if task in CARD_ENDS else None)
                 rc = _run(cmd, e, run)
         ended = time.time()
         if "timer" in ctx:
@@ -724,7 +743,7 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
               "goal": driver_out(who, run).get("goal"),
               "artifacts": {"stdout": f"{run}.stdout", "stderr": f"{run}.stderr", "folder": str(run)},
               "reply_tail": reply[-1500:]}
-    record["passed"] = judge(verdict, end, who)     # an invalid run keeps its verdict; report and compare leave it out
+    record["passed"] = judge(verdict, end, who, task)     # an invalid run keeps its verdict; report and compare leave it out
     Path(f"{run}.record.json").write_text(json.dumps(record, ensure_ascii=False, indent=1))
     with open(ROOT / "results.jsonl", "a") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")

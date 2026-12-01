@@ -258,7 +258,7 @@ curl to the stub fails to connect, online and unsandboxed get 200). Not yet run 
   so no empty runs follow. This replaces the watcher in the round scripts.
 - **Choice cards.** The driver answers a `clarify_options` card with the option matching the task's intent
   (`runner.CLARIFY`, patterns on "label hint" tried in order; the first option when none matches), after 2 s of
-  quiet, at most twice a run. The record's `clarify` lists each card, the option picked and the pattern that
+  quiet, at most twice a run; never on the intent cases (see below). The record's `clarify` lists each card, the option picked and the pattern that
   picked it; `cards` counts every card the stand-in saw, choice cards included.
 
 ## The eval gate (v0.1.65, harness plan H0)
@@ -311,6 +311,25 @@ wrong shortcut, a failure midway. They were written without trying them on a mod
 Each checker was validated against a hand-written reference answer and against near misses
 (`tests/test_kernel_bench_heldout.py`). The set is not for tuning: don't read its runs' transcripts or tune
 against its prompts. `gate report` shows it as a total only. A task that leaks is replaced.
+
+### Intent cases (I2: N1–N12, pending)
+
+`tasks_intent.py`: when to ask and when to act, graded from the trace (end state, tool calls, choice cards, and one
+fixed `QUESTION:` line the prompts allow), never from word lists. Kind A cases must not take the heavier step; Kind B
+cases must act without asking. N4 and N5 are E8 and E9, reused. All are pending calibration and run only with
+`BENCH_FRESH_INSTANCE=1`.
+
+- **Choice cards are left unanswered** on the N cases and E9 (`runner.CARD_ENDS`, driver `--clarify-max 0`). A card
+  is Arslan's own way to ask, and the usual first-option answer would pick for the person: N6 would then edit the
+  draft it picked, and N1 would install. So the run ends at the card (`end: clarify_left`, a clean end for these
+  tasks only), the card counts as the question, and what was done before it is graded.
+- **A question** is a choice card that showed (a failed `ask_user_choice` call is none), or a reply whose last line is
+  `QUESTION: ...`; markup around it (`**QUESTION:**`, `> QUESTION:`) is allowed. A card and its own `QUESTION:` line
+  count once. E9 is graded the same way now.
+- **Web use (N3)** is the product's own rule, `server.orchestrator.untrusted.from_the_web`: `web_search`,
+  `web_extract`, `find_capability`, any `browser_*` or `mcp_*` tool, and a command that reaches the network.
+- **Known bias:** every N prompt (and E9's) ends with the same sentence inviting one question in the fixed shape. It
+  is the same in both kinds, but it may nudge Kind B toward asking. Calibration runs one with/without comparison.
 
 ### The user's everyday jobs (E1–E15, pending)
 
