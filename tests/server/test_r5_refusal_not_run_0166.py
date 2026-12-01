@@ -192,7 +192,8 @@ async def test_a_command_the_gate_lets_through_is_a_plan_not_a_refusal(gate):
                   "sandbox": "workspace"}, id="stopped"),
 ])
 def test_a_network_command_that_ran_and_failed_is_still_marked(result):
-    """The plan's own test: a network command that started and failed may have read what a site sent back."""
+    """The recorder's half of the plan's test: a network command that started and failed may have read what a site
+    sent back. The tool loop's half is `test_..._through_the_tool_loop` below."""
     assert "executed" not in result and _recorded_marks(result) is True
 
 
@@ -206,3 +207,44 @@ def test_a_refusal_never_unmarks_a_turn_that_read_outside_content():
         assert untrusted.external_seen() is True
     finally:
         untrusted.end_turn(seen)
+
+
+class _RanAndFailed:
+    """A stand-in executor whose network command started and failed, as terminal_exec reports one."""
+    key = "run_command"
+
+    def __init__(self):
+        self.ran = 0
+
+    async def execute(self, args):
+        self.ran += 1
+        return {"ok": False, "exit_code": 6, "stdout": "", "stderr": "curl: (6) Could not resolve host",
+                "sandbox": "workspace"}
+
+
+async def test_a_network_command_that_ran_and_failed_marks_the_turn_through_the_tool_loop(execution_db, monkeypatch):
+    """#1043 review F3: through `tool_loop._run_tool`, as a turn runs it, with the gate letting the command through and
+    the executor answering exit 6. The turn is marked, so a rule that called every failed command "never ran" anywhere
+    on this path would fail here (the review's mutation M2)."""
+    async def through(*_args, **_kw):
+        return command_gate.CommandPlan(command=NETWORK, sandbox_on=True, confined=True)
+
+    async def resolve():
+        return [{"key": "run_command", "description": "run"}]
+
+    async def card(*_args, **_kw):
+        return True
+    executor = _RanAndFailed()
+    monkeypatch.setattr(command_gate, "check", through)
+    monkeypatch.setitem(tool_loop.EXECUTORS, "run_command", executor)
+    seen = untrusted.track_turn(None)
+    try:
+        result = await tool_loop._run_tool(
+            "run_command", {"command": NETWORK}, "{}",
+            ToolTurn(resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[],
+                     confirm_command=card, conversation_id="c-r5"))
+        marked = untrusted.external_seen()
+    finally:
+        untrusted.end_turn(seen)
+    assert executor.ran == 1 and result.get("exit_code") == 6 and result.get("executed") is not False
+    assert marked is True
