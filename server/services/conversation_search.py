@@ -5,17 +5,24 @@ conversation, and an in-app link (`#conversation=<id>`), never a summary (summar
 the detail people search for). Temporary and "don't use memory" conversations and
 sub-sessions are never searched. Uses the trigram FTS index (migration 0059); queries shorter than three
 characters, or a database without the index, fall back to LIKE.
+
+v0.1.66 (privacy fix B): a deleted memory's source messages are kept from every model from then on
+(`memory_history.suppressed_message`, as a conversation's own history reads them); this search skips them too, and
+never names a conversation by one. Before, any other conversation could read them word for word.
 """
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from server.db import session as db_session
+from server.db.models import ArslanMessage
+from server.services.memory_history import eligible_messages, suppressed_message
 
 SNIPPET_CHARS = 240
 MAX_LIMIT = 20
+OVERFETCH = 4          # candidates per result asked for, so skipping suppressed ones still fills the answer
 #: The conversations no other conversation may read, over `conversation_contexts c`: temporary and "don't use memory" ones,
 #: and sub-sessions and side chats (SUB2, SIDE-1: their settings live along their chain, not on this row, and no list
 #: shows one; nothing of a side chat reaches its parent unless the user brings it back). `search` leaves them out, and so
@@ -61,12 +68,14 @@ def _fts_query(query: str) -> str:
 
 
 async def search(query: str, *, since: datetime | None = None, until: datetime | None = None,
-                 limit: int = 8, exclude_conversation: str | None = None) -> list[dict]:
+                 limit: int = 8, exclude_conversation: str | None = None, for_model: bool = True) -> list[dict]:
+    """`for_model`: the answer goes to a model (conversation_search), so a deleted memory's sources are skipped. Only
+    the sidebar's own search passes False: it shows the user their chats, which keep displaying those messages."""
     q = " ".join(str(query or "").split())[:200]
     if not q:
         return []
     limit = max(1, min(int(limit or 8), MAX_LIMIT))
-    params: dict = {"limit": limit, "like": f"%{q}%", "since": since, "until": until,
+    params: dict = {"limit": limit * OVERFETCH if for_model else limit, "like": f"%{q}%", "since": since, "until": until,
                     "exclude": exclude_conversation or ""}
     where = ("m.role IN ('user', 'arslan') "
              f"AND NOT EXISTS (SELECT 1 FROM conversation_contexts c WHERE c.id = m.conversation_id AND ({HIDDEN_SQL})) "
@@ -84,11 +93,16 @@ async def search(query: str, *, since: datetime | None = None, until: datetime |
             sql = (f"SELECT m.id, m.conversation_id, m.role, m.content, m.display_content, m.timestamp FROM arslan_messages m "
                    f"WHERE m.content LIKE :like AND {where} ORDER BY m.timestamp DESC LIMIT :limit")
         rows = (await db.execute(text(sql), params)).all()
+        if rows and for_model:
+            allowed = set((await db.scalars(select(ArslanMessage.id).where(
+                ArslanMessage.id.in_([r.id for r in rows]), ~suppressed_message()))).all())
+            rows = [r for r in rows if r.id in allowed][:limit]
         firsts: dict[str, str] = {}
         for cid in {r.conversation_id for r in rows}:
-            first = (await db.execute(text(
-                "SELECT content FROM arslan_messages WHERE conversation_id = :cid AND role = 'user' "
-                "ORDER BY id LIMIT 1"), {"cid": cid})).scalar()
+            messages = eligible_messages(cid) if for_model else select(ArslanMessage).where(
+                ArslanMessage.conversation_id == cid)
+            first = (await db.scalars(messages.with_only_columns(ArslanMessage.content)
+                                      .where(ArslanMessage.role == "user").order_by(ArslanMessage.id).limit(1))).first()
             firsts[cid] = " ".join((first or "").split())[:60]
     out = []
     for r in rows:

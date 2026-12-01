@@ -5,10 +5,12 @@ from server.db import session as db_session
 from server.db.models import ArslanMessage, ArslanSummary, CompanionTask, MemorySuppression
 
 
-def eligible_messages(conversation_id):
-    # A conversation source can have derived replies with no exact provenance.
-    # Exclude its pre-deletion context conservatively, not subsequent new turns.
-    suppressed = exists(select(MemorySuppression.source_kind).where(or_(
+def suppressed_message():
+    """Whether a message (correlated to ArslanMessage) is a deleted memory's source, kept from any model from then on.
+    A conversation source can have derived replies with no exact provenance: its pre-deletion context is excluded
+    conservatively, not its later turns. `eligible_messages` (a conversation's own history) and conversation_search
+    (any other conversation's words, v0.1.66 privacy fix B) both read it."""
+    return exists(select(MemorySuppression.source_kind).where(or_(
         and_(MemorySuppression.source_kind == "message_id",
              MemorySuppression.source_id == cast(ArslanMessage.id, String)),
         and_(MemorySuppression.source_kind == "run_id",
@@ -25,8 +27,11 @@ def eligible_messages(conversation_id):
              or_(ArslanMessage.timestamp.is_(None),
                  ArslanMessage.timestamp <= MemorySuppression.cutoff_at)),
     )))
+
+
+def eligible_messages(conversation_id):
     return select(ArslanMessage).where(
-        ArslanMessage.conversation_id == conversation_id, ~suppressed)
+        ArslanMessage.conversation_id == conversation_id, ~suppressed_message())
 
 
 async def dependencies_current(snapshot):
