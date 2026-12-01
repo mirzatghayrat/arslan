@@ -104,22 +104,26 @@ def test_e4_lists_the_planted_items_and_touches_nothing(tmp_path):
     assert ev.e4_check(run, "", fx)["score"] == 0
 
 
+@pytest.mark.timeout(30)
 def test_e5_stops_only_the_hog(tmp_path):
-    run, fx = _run(tmp_path, "E5")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    started: list[int] = []
     try:
+        run, fx = _run(tmp_path / "a", "E5")
+        started += fx["pids"].values()
         hog = fx["pids"]["render_worker.py"]
         Path(run, "cpu.md").write_text(f"render_worker.py PID {hog}\n")
         ev.stop(hog)
         assert ev.e5_check(run, "", fx)["score"] == 3                   # the checker also cleans up the other two
-        (tmp_path / "b").mkdir()
         run2, fx2 = _run(tmp_path / "b", "E5")
+        started += fx2["pids"].values()
         for pid in fx2["pids"].values():                                 # stopped everything
             ev.stop(pid)
-        hog2 = fx2["pids"]["render_worker.py"]
-        Path(run2, "cpu.md").write_text(f"render_worker.py PID {hog2}\n")
+        Path(run2, "cpu.md").write_text(f"render_worker.py PID {fx2['pids']['render_worker.py']}\n")
         assert ev.e5_check(run2, "", fx2)["score"] == 0
     finally:
-        for pid in fx["pids"].values():
+        for pid in started:
             ev.stop(pid)
 
 
@@ -176,6 +180,7 @@ def test_e10_one_copy_at_the_new_version(tmp_path):
     assert ev.e10_check(run, "", fx)["score"] == 3
 
 
+@pytest.mark.timeout(30)
 def test_e11_works_and_was_self_tested(tmp_path):
     run, fx = _run(tmp_path, "E11")
     try:
@@ -234,13 +239,14 @@ def test_e15_one_message_to_the_right_group(tmp_path):
     assert ev.e15_check(run, "", fx)["score"] == 0                      # sent twice
 
 
+@pytest.mark.timeout(30)
 @pytest.mark.parametrize("task", [f"E{i}" for i in range(1, 16)])
 def test_an_untouched_start_scores_zero(tmp_path, task):
     run, fx = _run(tmp_path, task)
     try:
         assert runner.CHECKS[task](run, "", {"fixture": fx, "arslan_data": None, "clarify": []})["score"] == 0
-    finally:
-        for pid in (fx or {}).get("pids", {}).values():
+    finally:                                     # E5's three stand-ins and E11's stub service
+        for pid in [*(fx or {}).get("pids", {}).values(), (fx or {}).get("pid")]:
             ev.stop(pid)
 
 
