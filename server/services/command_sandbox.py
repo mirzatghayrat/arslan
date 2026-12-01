@@ -52,7 +52,8 @@ _log = logging.getLogger(__name__)
 
 # strerror(EPERM): what seatbelt returns for a denied file operation, and what
 # sandbox-exec prints when it cannot start inside another sandbox.
-_DENIED = re.compile(r"operation not permitted", re.I)
+# v0.1.66: npm prints a refused write as `npm error code EPERM` (with the errno text only in its log file).
+_DENIED = re.compile(r"operation not permitted|\bcode EPERM\b", re.I)
 
 
 # SBX-3 §1b: why a root is writable. The classifier (CLS) reads only IN_SCOPE: its "yes" covers effects inside
@@ -76,13 +77,15 @@ class Root:
         return {"literal": literal, "subpath": subpath}.get(self.match, file_or_folder)(Path(self.path))
 
 
-# SBX-3 §1: the devices a command may write, instead of all of /dev. The null and zero devices, the terminal,
-# the descriptors (/dev/stdout and /dev/stderr point into /dev/fd), and ptys for tools that open one: the
-# master /dev/ptmx and the /dev/ttysNNN it hands out. SBX-M (#592) ran the corpus on SBX-2's base, which has this
+# SBX-3 §1: the devices a command may write, instead of all of /dev. The null and zero devices, the terminal and
+# the descriptors (/dev/stdout and /dev/stderr point into /dev/fd); until v0.1.66 also ptys for tools that open one
+# (the master /dev/ptmx and the /dev/ttysNNN it hands out). SBX-M (#592) ran the corpus on SBX-2's base, which has this
 # list, and none of the rows that fail there alone is put down to a device, so /dev/dtracehelper stays out.
+# v0.1.66: no ptys (`default_deny_profile(terminals=False)`): /dev/ptmx and /dev/ttysNNN are closed, reads included,
+# so a command reads, writes or sets no other terminal. The cost: nothing in the sandbox gets a pty of its own either
+# (Python's `pty`, `expect`), since a path rule can't tell a new pty from the user's open terminal.
 _DEVICES = (Root("/dev/null", DEVICE, "literal"), Root("/dev/zero", DEVICE, "literal"),
-            Root("/dev/tty", DEVICE, "literal"), Root("/dev/ptmx", DEVICE, "literal"),
-            Root("/dev/fd", DEVICE, "subpath"), Root(r"^/dev/ttys[0-9]+$", DEVICE, "regex"))
+            Root("/dev/tty", DEVICE, "literal"), Root("/dev/fd", DEVICE, "subpath"))
 
 
 def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None = None,
@@ -586,9 +589,11 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     a folder inside one. Unsafe ones raise ValueError (`_check_allowed`; one in a closed folder is refused, not
     reopened): no profile is built. None leaves the profile byte for byte as it was.
 
+    v0.1.66: no ptys, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or
+    set, and no new pty opens.
+
     B5 (v0.1.66): `read_only`, a command run in plan mode. The only writable root is `temp` (none without it), plus the
-    base's devices less the ptys (`default_deny_profile(terminals=False)`: no other terminal is read or written): the
-    work folder, the allowed folders and the commands cache are read, never written. Everything else is as above, so it
+    base's devices: the work folder, the allowed folders and the commands cache are read, never written. Everything else is as above, so it
     denies more, never less; the caller makes it offline."""
     root = PLUGIN_FOLDER if plugin_folder is None else plugin_folder
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
@@ -625,7 +630,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         proxy_port = None
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
                                 denied_ports=denied_ports, ipc_prefix=ipc_prefix,
-                                terminals=not read_only)        # B5: no pty devices when read-only
+                                terminals=False)    # v0.1.66: no command reaches a terminal it wasn't given
     # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
     # again so a reopened folder can't uncover them, then let the saved copies be read (S2a-1 piece 5).
@@ -1110,13 +1115,15 @@ def refused_outside(result: dict) -> bool:
 
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
-         git_config: bool = False) -> str:
-    """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant."""
-    shut = ""
-    if closed:
-        names = ", ".join(f"~/{p.name}" if p.parent == Path.home() else str(p) for p in closed)
-        shut = (f" The user keeps {names} closed (Settings: Desktop, Documents, Downloads is off), so commands "
-                "cannot open them either.")
+         git_config: bool = False, read_only: bool = False) -> str:
+    """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
+    `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
+    note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`)."""
+    if read_only:
+        return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder, and "
+                "cannot read ~/.ssh, the keychain or Arslan's data." + _closed_line(closed)
+                + " Find a way that works inside it if there is one.")
+    shut = _closed_line(closed)
     if proxy:
         head = ("The sandbox stopped this command: its network goes through Arslan's proxy, which refused a local or "
                 "non-public destination (this Mac, the local network or a link-local address).")
@@ -1143,6 +1150,29 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
             + " Find a way that works inside it if there is one. If it really has to run outside, run it "
             "again with outside_sandbox: true and a short why, which the user reads before deciding. That starts it "
             "over from the beginning, and whatever it already did stays. Otherwise tell the user what you needed.")
+
+
+def _closed_line(closed) -> str:
+    if not closed:
+        return ""
+    names = ", ".join(f"~/{p.name}" if p.parent == Path.home() else str(p) for p in closed)
+    return (f" The user keeps {names} closed (Settings: Desktop, Documents, Downloads is off), so commands cannot open "
+            "them either.")
+
+
+#: v0.1.66: a terminal the sandbox refused: another terminal's device, or a new pty (Python's `pty`, `expect`, which
+#: says so and may still exit 0).
+_PTY_REFUSED = re.compile(r"/dev/(?:ttys\d+|ptmx)\b|out of pty devices|no more ptys|openpty|forkpty", re.I)
+TERMINAL_NOTE = ("Terminal devices are closed in the sandbox: a command can't read or write another terminal, and "
+                 "can't open a terminal of its own (a pty: Python's pty module, expect, script).")
+#: What follows it outside plan mode (plan mode can't leave the sandbox).
+TERMINAL_OUTSIDE = " A tool that needs a terminal has to run outside the sandbox."
+
+
+def pty_refused(result: dict) -> bool:
+    """v0.1.66: a sandboxed run whose output shows a terminal refused (`_PTY_REFUSED`), at any exit code."""
+    return result.get("sandbox") == "workspace" and bool(_PTY_REFUSED.search(
+        f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
 
 
 # ── "for the rest of this conversation" (memory only) ─────────────────────────

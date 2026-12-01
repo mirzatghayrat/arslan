@@ -75,15 +75,14 @@ TTYS = '(regex #"^/dev/ttys[0-9]+$")'
 
 def test_read_only_reaches_no_other_terminal(roots):
     """Round 1, item 3: no read, write or ioctl on another terminal's device (`cat /dev/ttys003`, an OSC 52 escape
-    into it) and no new pty: `/dev/ttysN`, `/dev/ptmx` and `pseudo-tty` are gone; ioctl stays on `/dev/tty` only.
-    Today's profile keeps them (act mode is unchanged here)."""
-    text, today = _profile(roots, read_only=True), _profile(roots, read_only=False)
-    assert TTYS in today and '(literal "/dev/ptmx")' in today and "(allow pseudo-tty)" in today
-    assert "pseudo-tty" not in text
-    assert [line.strip() for line in text.splitlines() if TTYS in line or "/dev/ptmx" in line] == [
-        f'(deny file-read* file-write* file-ioctl (literal "/dev/ptmx") {TTYS})']     # reads are broad otherwise
-    assert [line.strip() for line in text.splitlines() if "(allow file-ioctl" in line] == [
-        '(allow file-ioctl (literal "/dev/tty"))']
+    into it) and no new pty: `/dev/ttysN` and `/dev/ptmx` are only denied, `pseudo-tty` too; ioctl stays on `/dev/tty`
+    only. Since v0.1.66 every sandboxed command is the same (tests/server/sbx/test_terminals_closed_0166.py)."""
+    for text in (_profile(roots, read_only=True), _profile(roots, read_only=False)):
+        assert "(allow pseudo-tty)" not in text and "(deny pseudo-tty)" in text
+        assert [line.strip() for line in text.splitlines() if TTYS in line or "/dev/ptmx" in line] == [
+            f'(deny file-read* file-read-data file-write* file-write-data file-ioctl (literal "/dev/ptmx") {TTYS})']     # reads are broad otherwise
+        assert [line.strip() for line in text.splitlines() if "(allow file-ioctl" in line] == [
+            '(allow file-ioctl (literal "/dev/tty"))']
 
 
 def test_read_only_writes_only_the_runs_temp_folder_and_the_devices(roots):
@@ -315,7 +314,9 @@ def test_a_failure_with_no_refusal_gets_no_plan_note():
 
 
 @pytest.mark.parametrize("stderr", ["curl: (6) Could not resolve host: example.com",
-                                    "urllib.error.URLError: <urlopen error [Errno 8] nodename nor servname provided>"])
+                                    "urllib.error.URLError: <urlopen error [Errno 8] nodename nor servname provided>",
+                                    "Error: connect EPERM 127.0.0.1:5432",                   # Node, to loopback
+                                    "dial tcp: lookup example.com: no such host"])          # Go
 def test_a_network_call_with_no_network_gets_the_plan_note(stderr):
     assert _explained(stderr, read_only=True)["note"] == command_gate.PLAN_RAN_NOTE
     assert "note" not in _explained(stderr)
@@ -333,10 +334,26 @@ def test_the_plan_note_is_added_to_every_other_note():
         "launchctl": dict(stderr="/bin/sh: /bin/launchctl: Operation not permitted", command="launchctl list"),
     }
     for name, case in cases.items():
-        plain, planned = _explained(**case)["note"], _explained(**case, read_only=True)["note"]
-        assert planned == f"{plain} {command_gate.PLAN_RAN_NOTE}", name
-    assert "read_file" in _explained(**cases["read_file"])["note"]
-    assert command_gate.LAUNCHCTL_RAN_NOTE in _explained(**cases["launchctl"])["note"]
+        planned = _explained(**case, read_only=True)["note"]
+        assert planned.endswith(f" {command_gate.PLAN_RAN_NOTE}") and "outside_sandbox" not in planned, name
+    assert "read_file" in _explained(**cases["read_file"], read_only=True)["note"]
+    assert command_gate.LAUNCHCTL_RAN_NOTE in _explained(**cases["launchctl"], read_only=True)["note"]
+    assert "Desktop" in _explained(**cases["a closed folder"], read_only=True)["note"]
+
+
+def test_in_plan_mode_the_sandboxs_note_names_temp_and_offers_no_way_out():
+    """The audit's P2 on #1065 and round 2: the sandbox's own note in plan mode says commands write only in the run's
+    temp folder, and offers neither leaving the sandbox (outside_sandbox, launchctl's), app_data_once nor git_config."""
+    act = _explained("x: Operation not permitted")["note"]
+    planned = _explained("x: Operation not permitted", read_only=True)["note"]
+    assert "outside_sandbox" in act and "working folder" in act
+    assert "outside_sandbox" not in planned and "working folder" not in planned and "temp folder" in planned
+    launchctl = _explained("/bin/sh: /bin/launchctl: Operation not permitted", command="launchctl list",
+                           read_only=True)["note"]
+    assert command_gate.LAUNCHCTL_NOTE not in launchctl and command_gate.LAUNCHCTL_RAN_NOTE in launchctl
+    messages = dict(stderr=f"ls: {Path.home()}/Library/Messages: Operation not permitted", command="ls ~/Library/Messages")
+    assert "app_data_once" in _explained(**messages)["note"]                         # act mode offers it
+    assert "app_data_once" not in _explained(**messages, read_only=True)["note"]
 
 
 def test_a_time_limit_and_a_success_get_no_plan_note():
@@ -344,6 +361,11 @@ def test_a_time_limit_and_a_success_get_no_plan_note():
                                    "sandbox": "workspace", "error": "stopped after 5 s"}, cwd=Path("/w"), closed=[],
                                   mode="workspace", timed_out=True, command="x", read_only=True)
     assert timed.get("note") != command_gate.PLAN_RAN_NOTE      # a time limit keeps its own words
+    refused = terminal_exec.explain({"ok": False, "exit_code": -9, "stdout": "", "cwd": "/w", "sandbox": "workspace",
+                                     "stderr": "touch: x: Operation not permitted", "error": "stopped after 5 s"},
+                                    cwd=Path("/w"), closed=[], mode="workspace", timed_out=True, command="x",
+                                    read_only=True)
+    assert command_gate.PLAN_RAN_NOTE not in str(refused.get("note"))     # even with a refusal line before it
     ok = {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "cwd": "/w", "sandbox": "workspace"}
     assert "note" not in terminal_exec.explain(ok, cwd=Path("/w"), closed=[], mode="workspace", timed_out=False,
                                                command="x", read_only=True)
@@ -412,6 +434,7 @@ async def test_terminal_exec_run_passes_read_only_to_the_wrapper(monkeypatch, tm
         return None                                           # no seatbelt: an offline run then doesn't start
     monkeypatch.setattr(command_sandbox, "wrapper", wrapper)
     monkeypatch.setattr(command_sandbox, "outside_wrapper", lambda **kw: None)
+    monkeypatch.setattr(command_sandbox, "available", lambda: False)     # no seatbelt probe, nor git's view
     for flag in (True, False):
         await terminal_exec.run("true", cwd=tmp_path, offline=True, sandbox=sandbox, read_only=flag)
     assert seen == ([True, False] if sandbox else [])
@@ -441,6 +464,77 @@ async def test_a_read_only_run_uses_no_outside_grant(plan_mode, monkeypatch, mod
     assert ran["read_only"] is read_only and ran["sandbox"] is read_only
     assert (bool(noted), bool(result.get("ran_outside_sandbox"))) == (not read_only, not read_only)
     assert "grant_note" not in result and "read_only" not in result
+
+
+async def test_with_the_sandbox_gone_a_plan_mode_refusal_uses_no_outside_grant(plan_mode, monkeypatch):
+    """Round 2 (audit): the executor's refusal is marked read-only, so a grant the gate let it out under writes no
+    ledger row and it isn't `ran_outside_sandbox`, though it never started."""
+    monkeypatch.setattr(command_sandbox, "available", lambda: False)
+    noted = []
+
+    async def found(*_a, **_kw):
+        return object()
+
+    async def note(*a, **kw):
+        noted.append(a)
+    monkeypatch.setattr(command_gate, "_outside_grant", found)
+    monkeypatch.setattr(permissions, "note_standing", note)
+    plan = command_gate.CommandPlan(command="ls", sandbox_on=True, run_outside=True, by_grant=True)
+    result = await tool_execute.run_executor("run_command", {"command": "ls"}, executors.RunCommandExecutor(), plan,
+                                             None, _Turn())
+    assert result["code"] == "plan_mode" and noted == [] and "ran_outside_sandbox" not in result
+    assert "read_only" not in result and "grant_note" not in result
+
+
+async def test_a_plan_mode_run_gets_no_git_config_lift(plan_mode, monkeypatch):
+    """Round 2: under the git_config grant the gate settled in act mode, a run that starts in plan mode is not
+    lifted (`executors.RunCommand`)."""
+    token = terminal_exec.GIT_CONFIG.set(True)
+    try:
+        await executors.RunCommandExecutor().execute({"command": "ls"})
+    finally:
+        terminal_exec.GIT_CONFIG.reset(token)
+    [control] = plan_mode["ran"]                          # no conversation: the mode isn't read, and it is lifted
+    assert (control["read_only"], control["git_config"]) == (False, True)
+    plan_mode["ran"].clear()
+    token, whose = terminal_exec.GIT_CONFIG.set(True), terminal_exec.CONVERSATION.set(CONV)
+    try:
+        await executors.RunCommandExecutor().execute({"command": "ls"})
+    finally:
+        terminal_exec.CONVERSATION.reset(whose)
+        terminal_exec.GIT_CONFIG.reset(token)
+    [ran] = plan_mode["ran"]
+    assert (ran["read_only"], ran["git_config"]) == (True, False)
+
+
+def test_a_plan_mode_run_doesnt_mark_the_next_git_commit(monkeypatch):
+    """Round 2: git's refusal lines in plan mode leave no HR-2b mark (nothing changed); in act mode they do."""
+    from server.services import tool_outputs
+    monkeypatch.setattr(command_sandbox, "git_refused_paths", lambda *a, **kw: [Path("/w/.git/config")])
+    monkeypatch.setattr(command_sandbox, "git_setup_failed", lambda *a, **kw: False)
+    token = tool_outputs.conversation.set("conv-b5-git")
+    try:
+        for read_only, marked in ((True, False), (False, True)):
+            command_sandbox.GIT_REFUSED_IN.discard("conv-b5-git")
+            _explained("error: could not lock config file .git/config: Operation not permitted", read_only=read_only)
+            assert ("conv-b5-git" in command_sandbox.GIT_REFUSED_IN) is marked
+    finally:
+        command_sandbox.GIT_REFUSED_IN.discard("conv-b5-git")
+        tool_outputs.conversation.reset(token)
+
+
+def test_in_plan_mode_git_is_not_offered_the_git_config_grant(monkeypatch):
+    """Round 2: git refused on the repository's config only gets HR-1b's offer in act mode, not in plan mode (which
+    refuses `git_config: true`)."""
+    monkeypatch.setattr(command_sandbox, "git_refused_paths", lambda *a, **kw: [Path("/w/.git/config")])
+    monkeypatch.setattr(command_sandbox, "git_setup_failed", lambda *a, **kw: False)
+    monkeypatch.setattr(command_sandbox, "git_config_only", lambda *a, **kw: True)
+    stderr = "error: could not lock config file .git/config: Operation not permitted"
+    try:
+        assert command_sandbox.GIT_CONFIG_HINT in _explained(stderr)["note"]
+        assert command_sandbox.GIT_CONFIG_HINT not in _explained(stderr, read_only=True)["note"]
+    finally:
+        command_sandbox.GIT_REFUSED_IN.discard("")          # the act-mode call's mark (no conversation)
 
 
 async def test_in_plan_mode_with_the_sandbox_gone_since_the_gate_nothing_runs(plan_mode, monkeypatch):
@@ -558,8 +652,8 @@ USER = {**os.environ, "HOME": pwd.getpwuid(os.getuid()).pw_dir}
 @macos
 def test_no_other_terminal_is_read_or_written(kernel):
     """Round 1, item 3: a terminal the test opens (a pty pair of its own) is neither written into (an escape sequence
-    could set a terminal's clipboard or post a notification) nor read, and no new pty opens. Today's profile reaches
-    it (the control)."""
+    could set a terminal's clipboard or post a notification) nor read, and no new pty opens. The base with its ptys
+    open (before v0.1.66) reaches it (the control)."""
     master, slave = os.openpty()
     name = os.ttyname(slave)
     try:
@@ -570,11 +664,22 @@ def test_no_other_terminal_is_read_or_written(kernel):
         os.set_blocking(master, False)
         with pytest.raises(BlockingIOError):
             os.read(master, 64)                               # nothing reached the terminal
-        today = _sandboxed(_profile(kernel, read_only=False), f"printf zz > {name}", kernel["ws"], kernel["temp"])
-        assert today.returncode == 0 and os.read(master, 64)
+        before = _sandboxed(_with_terminals(kernel), f"printf zz > {name}", kernel["ws"], kernel["temp"])
+        assert before.returncode == 0 and os.read(master, 64)
     finally:
         os.close(master)
         os.close(slave)
+
+
+def _with_terminals(kernel) -> str:
+    """The commands profile on the base with its ptys open, as before v0.1.66: the control."""
+    from server.services import sandbox_profile
+    real = sandbox_profile.default_deny_profile
+    try:
+        command_sandbox.default_deny_profile = lambda *a, **kw: real(*a, **{**kw, "terminals": True})
+        return _profile(kernel, read_only=False)
+    finally:
+        command_sandbox.default_deny_profile = real
 
 
 def _defaults_domain() -> bool:
