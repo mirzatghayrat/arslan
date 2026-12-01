@@ -121,8 +121,9 @@ async def test_link_suggestions_are_offered_notes_and_materials_never_memory(cli
     async with repository() as repo:
         await repo.create(MemoryWrite(content="Takes blood pressure pills", scope=MemoryScope(kind="global"),
                                       sensitivity="sensitive", sensitive_acknowledged=True), MemoryActor(origin="user"))
-    async with client.db_maker() as db:                  # the v1 view still shows it, as the old suggestions read it
-        assert "Takes blood pressure pills" in str((await db.execute(sa_text("SELECT content FROM user_facts"))).all())
+    async with client.db_maker() as db:                  # memory holds the text (the v1 views the old suggestions
+        assert "Takes blood pressure pills" in str((await db.execute(sa_text(   # read went with 0104)
+            "SELECT r.content FROM memory_entries e JOIN memory_revisions r ON r.id = e.current_revision_id"))).all())
     offered = []
 
     async def suggest(note_id, candidate_labels):
