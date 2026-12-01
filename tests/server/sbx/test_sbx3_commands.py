@@ -75,8 +75,9 @@ def test_commands_filesystem_boundaries(sbx):
 
 @pytest.mark.macos
 @macos
-def test_commands_signal_boundary_and_pty(sbx):
-    gates.test_same_sandbox_signals_and_pty(sbx)
+def test_commands_signal_boundary_and_no_pty(sbx):
+    # v0.1.66: the commands preset opens no pty (tests/server/sbx/test_terminals_closed_0166.py).
+    gates.test_same_sandbox_signals_and_pty(sbx, pty_opens=False)
 
 
 @pytest.mark.macos
