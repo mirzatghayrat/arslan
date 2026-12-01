@@ -31,6 +31,11 @@ from server.db.models import (
 # B7: tools whose answer is other conversations' words (a search snippet, another conversation's brief): no
 # receipt can cite them, so a tree that called one loses its summaries when any memory is deleted.
 CARRIER_TOOLS = ("conversation_search", "progress_report")
+# B7: tools whose answer can hand stored memory to the model, and which write a receipt citing it (recall: the
+# memory block's own record; remember and memory_note: personal_context.record_returned). Every other built-in tool
+# is declared in tests/server/test_b7_tool_carriers.py as handing over none, so a new tool fails there until it is
+# placed in one of the three.
+RECEIPTED_TOOLS = ("recall", "remember", "memory_note")
 
 
 def _id() -> str:
