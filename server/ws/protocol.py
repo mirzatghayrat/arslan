@@ -133,9 +133,10 @@ def propose_run_command(call_id: str, command: str, argv: list[str], reason: str
         frame["unreadable"] = unreadable
     if remote_host:
         # HR-3 review round 1: the machine's label as cards show it (an enrolled machine's free-form name, then its ssh
-        # login), without a url's userinfo and as given otherwise (`card_purpose.shown_words`); the address the command
+        # login), without a url's userinfo and as given otherwise (`card_purpose.shown_label`: word by word, since the
+        # label's last `@` is the ssh login's; its free-form name is scrubbed where it is built, tool_gates); the address the command
         # runs on is not this (command_confirm's `host`).
-        frame["remote_host"] = card_purpose.shown_words(remote_host)
+        frame["remote_host"] = card_purpose.shown_label(remote_host)
         frame["fingerprints"] = list(fingerprints or [])
     return frame
 

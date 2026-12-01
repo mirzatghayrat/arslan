@@ -360,8 +360,8 @@ async def remote_command(tool_key, args, turn: ToolTurn) -> dict | None:
     # calls it; the address alone makes them re-derive which machine that is
     # every single time, and a decision people have to re-derive is one they
     # start making by reflex.
-    label = (f"{prep['user']}@{prep['host']}" if not prep.get("node_name")
-             else f"{prep['node_name']} ({prep['user']}@{prep['host']})")
+    from server.services import card_purpose
+    label = card_purpose.machine_label(prep.get("node_name"), prep["user"], prep["host"])
     approved = await confirm_command(
         prep["command"], prep["argv"],
         remote_host=label,
