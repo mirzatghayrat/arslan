@@ -22,6 +22,7 @@ from server.orchestrator import (
     run_trace,
     tool_loop,
     turn_context,
+    turn_facts,
     turn_tools,
     untrusted,
 )
@@ -932,6 +933,12 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         quick, side, narrow = kind == "quick", kind == "side", kind == "quick"
     except Exception:  # noqa: BLE001 — an unreadable kind gets the quick tools, never every tool (Q1 card, rule 4)
         quick, side, narrow, outside_at_start = False, False, True, None
+    # I1 (v0.1.66): facts the model is owed about this turn. Hands' permissions only where its tools are offered.
+    from server.services import execution_context
+    facts = [line for line in (
+        await turn_facts.failed_turn(conversation_id, execution_context.current_run_id()),
+        await turn_facts.mac_permissions() if not (side or narrow) else None,
+    ) if line]
 
     async def _run_answer(user_content):
         return await tool_loop.run_native(
@@ -955,9 +962,11 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             # A narrowed turn that isn't quick (its kind was unreadable) gets no phone note: attach_file isn't a quick tool.
             turn_notes=[*([SIDE_NOTE] if side else [quick_note(reply_language(user_message, await _ui_locale()))]
                           if quick else
-                          [PHONE_NOTE] if source == "phone" and not narrow else []),
+                          [PHONE_NOTE, *filter(None, [turn_facts.phone_steps()])]
+                          if source == "phone" and not narrow else []),
                         *([SCHEDULED_NOTE] if command_gate.fire_runs_commands(conversation_id) else
-                          [UNATTENDED_NOTE] if command_gate._nobody_to_ask(confirm_command) else [])] or None,
+                          [UNATTENDED_NOTE] if command_gate._nobody_to_ask(confirm_command) else []),
+                        *facts] or None,
             # K9b: only a turn that holds the turn lock with the box open (handle_user_message, a resumed
             # task) reads what the user sends meanwhile; never a scheduled run, a job, a worker or a
             # delegated loop on the same conversation (review of #393).
