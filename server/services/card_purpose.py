@@ -813,8 +813,8 @@ def machine_label(name, user: str, host: str) -> str:
 
 
 def shown_words(text: str) -> str:
-    """`shown` for free text a card or an event shows as given (Arslan's reason for a step, a tool's arguments, a
-    machine's free-form name): each word through `shown` (what main took off, by construction), then `_authority_off`,
+    """`shown` for free text a card or an event shows as given (Arslan's reason for a step, a machine's free-form
+    name): each word through `shown` (what main took off, by construction), then `_authority_off`,
     which takes a url's userinfo off even where white space splits it, then each word again. White space as it is.
     Not covered: a credential that isn't a `scheme://` url's userinfo (a token as a word of its own, a password in a
     url's query), nor a userinfo holding an unencoded `/`, `?` or `#` (the authority ends there)."""
@@ -829,7 +829,9 @@ def args_summary(args, limit: int = 200) -> str:
     Every value passes as given (the user's decision, 2026-12-01, after #1042): a list of the keys whose value runs
     can't be complete (an MCP tool's own keys, a nested argument, a file's content), and scrubbing a value that runs
     by a url heuristic let whoever wrote it pick the host the record showed. Not covered: credentials in a tool's
-    arguments show as typed, as before v0.1.66. Follow-up: over every value of a record, it never names a host the
+    arguments the credential screen doesn't recognise (a url's userinfo) show as typed, as before v0.1.66. On
+    `tool_loop`'s path `contains_credential_data` refuses a call with a recognised secret before its event is emitted;
+    `tool_batch`'s four sites emit before `_admit` and have no such check, so there any credential shows. Follow-up: over every value of a record, it never names a host the
     command doesn't contact, and credentials in it are hidden."""
     return json.dumps(args, ensure_ascii=False)[:limit]
 

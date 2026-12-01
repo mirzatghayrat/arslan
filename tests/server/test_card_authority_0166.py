@@ -129,7 +129,12 @@ ARG_SPOOFS = [
     {"why": "push to https://zz-user:FAKE@example.invalid now", "count": 3, "flag": True},
     {"why": "启动开发服务器 http://localhost:5173，然后打开 https://zz-user:FAKE@example.invalid", "n": [1, "é"]},
     {"why": "w" * 190 + " https://zz-user:FAKE@example.invalid"},
-], ids=["mcp-key", "nested", "file-content", "userinfo", "non-ascii", "cut"])
+    # #1045 review: a userinfo url under arbitrary keys, at several depths and inside lists, all before the cut.
+    {"q": "https://zz-user:FAKE@example.invalid/a", "zz_opts": {"reason": ["x", {"target": "see https://u:p@x.invalid"}]},
+     "rows": [["https://FAKE-token@example.invalid"]]},
+    # #1045 review: a non-ASCII character straddling position 200, after a url the old scrub changed.
+    {"why": "https://zz-user:FAKE@example.invalid " + "w" * 153 + "日本語"},
+], ids=["mcp-key", "nested", "file-content", "userinfo", "non-ascii", "cut", "any-key-any-depth", "straddle-200"])
 def test_args_summary_is_the_arguments_as_given(args):
     """The user's decision (2026-12-01): `args_summary` is the arguments as typed, byte for byte as before v0.1.66.
     A record that runs names the host it contacts; credentials show as typed, as before (a follow-up of their own)."""
@@ -137,6 +142,8 @@ def test_args_summary_is_the_arguments_as_given(args):
     assert summary == json.dumps(args, ensure_ascii=False)[:200]
     if args in ARG_SPOOFS:
         assert "evil.example.invalid" in summary
+    if "日本語" in json.dumps(args, ensure_ascii=False):
+        assert len(summary) == 200 and summary[-1] == "日"     # cut by characters, the character whole
 
 
 def test_every_tool_call_event_builds_args_summary_this_way():
