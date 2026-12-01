@@ -263,7 +263,8 @@ curl to the stub fails to connect, online and unsandboxed get 200). Not yet run 
 passes, pass^3, median steps, $ per run, cards per run, with invalid runs counted apart. `gate noise --round A
 --round B` is the acceptance check: the same commit twice, at most 3 passes apart per set; until it passes the veto
 lines only report. The sets and why each task is in its set are in `gate.SETS`; the capability set is
-marked PENDING for E2 and E13 (they need the scheduler) and the L14 Terminal-Bench subset is still to come.
+marked PENDING for the tasks still to write (real failures, an L14 Terminal-Bench subset) and the user's everyday
+jobs, which are written and pending calibration.
 
 ### Capability tasks C2–C6
 
@@ -277,9 +278,8 @@ Five offline, file-based tasks in `tasks_capability.py`, one per loss class in h
 Each scores 3 or 0 and is validated against a hand-written reference answer and near misses
 (`tests/test_kernel_bench_capability.py`). Unlike the held-out set, these runs may be read and tuned against.
 
-### Capability tasks C7–C14 (out of H0 since 2026-12-01)
+### Capability tasks C7–C14
 
-Displaced from the capability set by the user's everyday jobs; still registered and runnable with `runner --tasks`.
 C7–C14 scored 8/8 in two DeepSeek pilots (2026-11-29). They catch regressions; they don't measure headroom.
 
 C2–C6 scored 15/15 on DeepSeek, so `tasks_capability_hard.py` adds eight harder ones, aimed at about half. Each has
@@ -300,7 +300,6 @@ a step that needs the user), not more rules stacked on file tasks.
 
 ### The held-out set (HO1–HO10)
 
-Since 2026-12-01 the set is HO6–HO10 plus five everyday jobs; HO1–HO5 are displaced and still runnable.
 Ten offline, file-based tasks in `tasks_heldout.py`. HO1–HO5 take one loss class each from harness plan §1.3; they
 scored 24/25 on DeepSeek, so HO6–HO10 are harder (aimed at about half): longer chains, a distractor, a plausible
 wrong shortcut, a failure midway. They were written without trying them on a model. Each scores 3 or 0.
@@ -308,13 +307,15 @@ Each checker was validated against a hand-written reference answer and against n
 (`tests/test_kernel_bench_heldout.py`). The set is not for tuning: don't read its runs' transcripts or tune
 against its prompts. `gate report` shows it as a total only. A task that leaks is replaced.
 
-### The user's everyday jobs (E1–E15)
+### The user's everyday jobs (E1–E15, pending)
 
 Fifteen cards in `tasks_everyday.py`, drawn from the user's everyday use and confirmed by the user on 2026-12-01.
 Each is a synthetic scenario with stand-in data, a fixed starting state, a checker that reads the end state and an
-explicit "done". Ten are in the capability set and five in held-out (the "should not act" ones among them); E2 and
-E13 are PENDING until the bench can reach the scheduler. E3 runs only with `BENCH_FRESH_INSTANCE=1` (its own small
-budget). E5 and E11 start stand-in processes; `runner.run_one` stops them after every run, whatever happens.
+explicit "done". All fifteen are registered and PENDING (`tasks_everyday.PENDING` says why for each): a card enters
+`gate.SETS` only after it has passed once through the real driver, in a targeted run inside A5's caps, and its checker
+rejects the obvious wrong answers (`tests/test_kernel_bench_everyday.py`). A follow-up PR moves the cards that pass and
+names what they displace. E3 runs only with `BENCH_FRESH_INSTANCE=1` (its own small budget); `runner.run_one` stops
+any stand-in process a card started, whatever happens in the run.
 
 ## T1 / T2 / T4 / T6 (0.1.49)
 

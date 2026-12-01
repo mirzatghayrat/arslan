@@ -16,9 +16,9 @@ counted apart and never as fails.
 `noise` is §4.5's acceptance check: the same commit run twice, per set, may differ by at most NOISE_MAX passes. Until
 it passes, the veto lines (compare.verdict) only report (plan §5.4).
 
-Sets that are not complete say so (PENDING): two of the user's everyday jobs (E2, E13) wait for the scheduler,
-and the L14 Terminal-Bench subset is still to come. The held-out set is ten tasks nobody looks at while tuning:
-HO6-HO10 (tasks_heldout) and five everyday jobs (tasks_everyday).
+Sets that are not complete say so (PENDING): the capability set's new tasks from real failures, the L14
+Terminal-Bench subset and the user's everyday jobs (tasks_everyday: fifteen registered, all pending calibration). The held-out set is complete at ten tasks nobody looks at
+while tuning (tasks_heldout).
 """
 from __future__ import annotations
 
@@ -48,20 +48,16 @@ NOISE_MAX = 3
 # back when a prompt with a real second reading replaces it. Both stay in smart_prompts.json and still run, report
 # only, through smart_bench directly (gate's --tasks refuses them). The gate's bar is unchanged.
 # Capability: today's tasks that fail from real causes (T1 reconciliation, T2 rows and links, T3 the latest filing,
-# T8 "shorten", T13 the context bug, T16 split and summarise, C1 the link fix), C2-C6 (tasks_capability), and ten of
-# the user's fifteen everyday jobs (tasks_everyday; E2 and E13 PENDING). Held-out: the harder five (HO6-HO10) and the
-# other five everyday jobs, the "should not act" ones among them (E8, E9, E10, E15), so tuning never sees them.
-# Displaced on 2026-12-01 to keep both sets' estimates, and so their caps, where they were (plan §3):
-# C7-C14 (scored 8/8 in two DeepSeek pilots and 24/24 at the candidate; regression catchers, not headroom) and HO1-HO5
-# (24/25, then 25/25). Their fixtures and checks stay registered in runner; they run with `runner --tasks`, not in H0.
+# T8 "shorten", T13 the context bug, T16 split and summarise, C1 the link fix), C2-C6 (tasks_capability) and the
+# harder C7-C14 (tasks_capability_hard). The user's ten jobs are PENDING.
+# C7–C14 scored 8/8 in two DeepSeek pilots (2026-11-29). They catch regressions; they don't measure headroom.
 SETS = {
     "regression": {"runs": 5, "tasks": ["T5", "T7", "T9", "T10", "T11", "T14", "T15", "T18", "T19", "T20", "T21"]},
     "behaviour": {"runs": 3, "tasks": ["T17"] + [f"SMART{i:02d}" for i in range(1, 14) if i not in (6, 7)]},
-    "capability": {"runs": 3, "tasks": ["T1", "T2", "T3", "T8", "T13", "T16"] + [f"C{i}" for i in range(1, 7)]
-                   + ["E1", "E3", "E4", "E5", "E6", "E7", "E11", "E14"],
-                   "pending": "E2, E13: the scheduler isn't reachable from a fresh instance (tasks_everyday.PENDING)"},
-    "heldout": {"runs": 5, "tasks": [f"HO{i}" for i in range(6, 11)] + ["E8", "E9", "E10", "E12", "E15"],
-                "total_only": True},
+    "capability": {"runs": 3, "tasks": ["T1", "T2", "T3", "T8", "T13", "T16"] + [f"C{i}" for i in range(1, 15)],
+                   "pending": "the user's everyday jobs: E1-E15 registered in tasks_everyday, pending calibration "
+                              "through the real driver (tasks_everyday.PENDING)"},
+    "heldout": {"runs": 5, "tasks": [f"HO{i}" for i in range(1, 11)], "total_only": True},
 }
 
 

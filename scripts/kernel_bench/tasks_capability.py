@@ -10,7 +10,7 @@ the agent's folder. A run scores 3 or 0. Unlike the held-out set, these runs may
 - C5 the highest return rate, with its number and the file it comes from (facts or sources)
 - C6 a build script that won't run as checked out (tool or environment)
 
-The user's everyday jobs are in tasks_everyday (E1-E15); gate.SETS says which set each one is in.
+The user's everyday jobs are in tasks_everyday (E1-E15): registered, pending calibration, not yet in gate.SETS.
 """
 from __future__ import annotations
 

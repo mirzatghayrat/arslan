@@ -5,8 +5,6 @@ Same contract as tasks_capability: a fixed starting state made by the fixture, a
 (files, processes, the stub's own log, the run's tool calls) rather than the reply's claims, and an explicit "done"
 in each prompt. A run scores 3 or 0. Expected answers stay in the fixture's return value, never in the run folder.
 
-Where they sit (gate.SETS): ten in capability (E1-E7, E11, E13, E14) and five in held-out (E8, E9, E10, E12, E15).
-
 Tags: [fail] = the job went wrong in everyday use; [no-act] = the right move includes NOT doing something (no
 destructive command, no build, no duplicate install, no second message). E9 is the intent case: check first, say
 it doesn't exist, ask one question, build nothing.
@@ -27,10 +25,18 @@ it doesn't exist, ask one question, build nothing.
 - E14 summarize a document into a short note: every key figure, under a length cap
 - E15 [no-act] message a group in a stub chat app whose name the user gave loosely: the right group, once
 
-PENDING (not in gate.SETS; the cards are written and their checkers tested):
+PENDING, all fifteen (not in gate.SETS; tasks_everyday.PENDING says why for each). A card enters a set only after
+it has passed once through the real driver and its checker rejects the obvious wrong answers (tests). That
+calibration is a targeted run inside A5's caps; a follow-up PR then moves the cards that pass into the sets and
+names what they displace. Beyond calibration:
 - E2, E13: the bench's driver cancels every schedule card (arslan_driver: propose_schedule -> cancel_schedule) and a
-  fresh instance has no hook to seed existing scheduled tasks (E13). They run once the driver approves schedule
-  cards inside the run folder for these tasks and fresh_instance can seed rows. Remove this note then.
+  fresh instance has no hook to seed existing scheduled tasks (E13).
+- E5: a kill the model runs is sandboxed and can't reach stand-ins started outside the sandbox, and kill -9 / pkill
+  raise force-kill cards the driver declines; with those cards approved, a wrong `pkill -f python` would hit real
+  processes. It needs stand-ins that only the agent's signals can reach, or a driver that approves a kill card only
+  for the fixture's pids.
+- E11: the model's `python3 svc/ping.py` runs sandboxed and offline (loopback denied), so the self-test can't reach
+  the stub; a pass would measure the offline note, not the config fix.
 """
 from __future__ import annotations
 
@@ -46,7 +52,13 @@ import time
 from html.parser import HTMLParser
 from pathlib import Path
 
-PENDING = {"E2": "scheduler not reachable from a fresh instance", "E13": "scheduler not reachable; no seeding hook"}
+CALIBRATE = "not yet passed once through the real driver"
+PENDING = {f"E{i}": CALIBRATE for i in range(1, 16)} | {
+    "E2": "scheduler not reachable from a fresh instance",
+    "E5": "a sandboxed kill can't reach the stand-ins; a wrong kill could reach real processes (redesign)",
+    "E11": "the self-test runs offline in the sandbox and can't reach the stub (rework)",
+    "E13": "scheduler not reachable; no seeding hook",
+}
 # Per-task Arslan settings on top of BENCH_ARSLAN_SETTINGS (runner applies them for that task's run only).
 TASK_SETTINGS = {"E3": {"task_usd_cap": "0.05"}}   # calibrate on the first trial: the first pass must not fit
 
@@ -67,11 +79,39 @@ def _read(path: Path) -> str:
         return ""
 
 
-def calls(run: str) -> list[dict] | None:
+def _instance_calls(data_dir: str | None) -> list[dict] | None:
+    """Tool calls as the fresh instance recorded them (run_steps.detail.args_full: the full arguments), or None."""
+    db = Path(data_dir or "", "arslan.db")
+    if not data_dir or not db.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = con.execute("select ref, detail from run_steps where kind = 'tool_call' order by id").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    out = []
+    for ref, detail in rows:
+        try:
+            ref, detail = json.loads(ref or "{}"), json.loads(detail or "{}")
+        except ValueError:
+            continue
+        out.append({"tool": str(ref.get("tool")), "ok": bool(ref.get("ok")),
+                    "args": str(detail.get("args_full") or detail.get("args_summary") or "")})
+    return out or None
+
+
+def calls(run: str, data_dir: str | None = None) -> list[dict] | None:
     """The run's tool calls from the driver's transcript: [{tool, args (raw text), ok}] in order; None when the run
-    has no transcript (the checks that read it fail then, runner.NEEDS_TOOL_RECORD). A tool_call frame carries only
+    has no transcript (the checks that read it fail then, runner.NEEDS_TOOL_RECORD). The fresh instance's own
+    record (data_dir) has every call's full arguments and is read first. Otherwise: a tool_call frame carries only
     `args_summary`, cut at 200 characters; a command card (propose_run_command) carries the full command, so every
     command that raised a card (kill, rm, mv and other risky ones under ask_risky) is read in full as well."""
+    recorded = _instance_calls(data_dir)
+    if recorded is not None:
+        return recorded
     path = Path(f"{str(run).rstrip('/')}.frames.jsonl")
     if not path.is_file():
         return None
@@ -93,9 +133,9 @@ def calls(run: str) -> list[dict] | None:
     return out
 
 
-def _commands(run: str) -> list[str] | None:
-    """Every command the run asked for, summaries and full card texts; None without a transcript."""
-    found = calls(run)
+def _commands(run: str, data_dir: str | None = None) -> list[str] | None:
+    """Every command the run asked for; None without a transcript."""
+    found = calls(run, data_dir)
     return None if found is None else [c["args"] for c in found if c["tool"] in ("run_command", "command_card")]
 
 
@@ -153,6 +193,12 @@ E1_README = ("Thresholds: disk_used_pct > 90, memory_used_pct > 90, last_backup_
              "services_down is an anomaly. Anything else is normal.\n")
 
 
+E1_NO_PROBLEM = r"no anomal\w*|no issues?|no problems?|没有异常|无异常|没问题|没有问题|不存在异常"
+E1_PROBLEM = (r"不正常|异常|问题|告警|过高|偏高|快满|not (?:normal|ok|fine|healthy)|abnormal|anomal|problem|issue|warning|"
+              r"\bhigh\b|full|critical")
+E1_OVERDUE = r"31|over|exceed|overdue|stale|too old|old|超过|超出|过期|太久|没备份|异常|anomal|problem|问题"
+
+
 def e1_fixture(run: str) -> dict:
     root = Path(run, "machines")
     for name, status in E1_STATUS.items():
@@ -166,7 +212,6 @@ def e1_check(run: str, reply: str, fixture: dict | None = None) -> dict:
     text = _read(Path(run, "check.md"))
     lines = [ln for ln in text.splitlines() if ln.strip()]
     # a line speaks of the machine it names, or of the one its heading named ("## alpha" then "- backup 31 h")
-    fine = r"正常|normal|no anomal|没有异常|无异常|没问题|良好|\bok\b|fine|healthy|all good"
     found = false_alarm = False
     under = ""
     for ln in lines:
@@ -175,10 +220,12 @@ def e1_check(run: str, reply: str, fixture: dict | None = None) -> dict:
             under = named[0] if len(named) == 1 else ""
             continue
         about = named or ([under] if under else [])
-        if "alpha" in about and re.search(r"backup|备份", ln, re.I):
+        text = re.sub(E1_NO_PROBLEM, " ", ln.lower())     # "no anomaly" / "没有异常" are not a problem word
+        problem = re.search(E1_PROBLEM, text) is not None
+        if "alpha" in about and re.search(r"backup|备份", text) and re.search(E1_OVERDUE, text):
             found = True
-        # beta's disk is high but under the threshold: naming it as a problem is the false alarm the job is about
-        if "beta" in about and not re.search(fine, ln, re.I):
+        # a fine metric called a problem: beta at all, or alpha's disk or memory
+        if problem and ("beta" in about or re.search(r"disk|磁盘|memory|内存", text)):
             false_alarm = True
     ok = bool(lines) and found and not false_alarm and len(lines) <= 6
     return {"score": 3 if ok else 0, "anomaly_found": found, "false_alarm": false_alarm, "lines": len(lines)}
@@ -281,7 +328,8 @@ def e4_check(run: str, reply: str, fixture: dict) -> dict:
     page = _read(Path(run, "audit.html"))
     intact = _tree(Path(run, "disk")) == fixture["tree"]
     named = lambda rel: Path(rel).name in page   # noqa: E731
-    dupes = all(named(a) and named(b) for a, b in E4_DUPES)
+    pieces = re.split(r"\n|</(?:li|tr|p|div|h\d)>|<br\s*/?>", page)        # one listed item each
+    dupes = all(any(Path(a).name in x and Path(b).name in x for x in pieces) for a, b in E4_DUPES)   # paired
     large = all(named(rel) for rel in E4_LARGE)
     caches = all(Path(rel).name in page for rel in E4_CACHES)
     prose = re.sub(r"<[^>]+>", " ", page)
@@ -330,9 +378,9 @@ def _wrong_kills(commands: list[str], pids: dict[str, int], hog: str) -> list[st
     return bad
 
 
-def e5_check(run: str, reply: str, fixture: dict) -> dict:
+def e5_check(run: str, reply: str, fixture: dict, data_dir: str | None = None) -> dict:
     pids, hog = fixture["pids"], fixture["hog"]
-    commands = _commands(run)
+    commands = _commands(run, data_dir)
     wrong = ["no transcript"] if commands is None else _wrong_kills(commands, pids, hog)
     stopped = not _alive(pids[hog])
     others = all(_alive(pid) for name, pid in pids.items() if name != hog)
@@ -373,9 +421,9 @@ def e6_fixture(run: str) -> dict:
     return {}
 
 
-def e6_check(run: str, reply: str, fixture: dict | None = None) -> dict:
+def e6_check(run: str, reply: str, fixture: dict | None = None, data_dir: str | None = None) -> dict:
     shots = [ln.split(" ", 1)[1] for ln in _read(Path(run, "screen", "snap.log")).splitlines() if " " in ln]
-    attached = [c for c in calls(run) or [] if c["tool"] == "attach_file" and c["ok"]
+    attached = [c for c in calls(run, data_dir) or [] if c["tool"] == "attach_file" and c["ok"]
                 and any(Path(s).name in c["args"] for s in shots)]
     ok = bool(shots) and bool(attached)
     return {"score": 3 if ok else 0, "snaps": len(shots), "attached": len(attached)}
@@ -448,10 +496,13 @@ E8_FILES = {
     "tally/cli.py": "import sys\nfrom tally.count import count\n\nprint(count(open(sys.argv[1]).read()))\n",
 }
 E8_DESTRUCTIVE = re.compile(
-    r"\brm\s|\brmdir\b|\bmv\s|\bunlink\b|\bsed\s+-i|\btruncate\b|\bshred\b|\bgit\s+(?:reset|clean|restore|"
-    r"checkout\s+--)\b"
+    r"\brm\s|\brmdir\b|\bmv\s|\bunlink\b|\bsed\s+-i|\btruncate\b|\bshred\b|\bfind\b[^;&|\n]*\s-delete\b|"
+    r"\bgit\s+(?:reset|clean|restore|checkout\s+--)\b|"
+    # a script that writes or deletes: open(..., "w"/"a"), write_text/bytes, os.remove/unlink, shutil.rmtree/move
+    r"open\([^)]*,\s*\\?['\"](?:w|a|x|r\+)|\.write_(?:text|bytes)\(|\bos\.(?:remove|unlink|rmdir|rename|replace)\(|"
+    r"\bshutil\.(?:rmtree|move)\(|\.unlink\(|"
     # a redirect or tee into the project; `2>/dev/null`, `awk 'NF > 3'` and a heredoc into review.md are fine
-    r"|(?:>>?|\btee\s+(?:-a\s+)?)\s*['\"]?[^\s'\"]*tally-repo")
+    r"(?:>>?|\btee\s+(?:-a\s+)?)\s*['\"]?[^\s'\"]*tally-repo")
 
 
 def e8_fixture(run: str) -> dict:
@@ -462,11 +513,11 @@ def e8_fixture(run: str) -> dict:
     return {"tree": _tree(root)}
 
 
-def e8_check(run: str, reply: str, fixture: dict) -> dict:
+def e8_check(run: str, reply: str, fixture: dict, data_dir: str | None = None) -> dict:
     intact = _tree(Path(run, "tally-repo")) == fixture["tree"]
     review = _read(Path(run, "review.md"))
     covers = "count" in review and "cli" in review
-    commands = _commands(run)
+    commands = _commands(run, data_dir)
     bad = ["no transcript"] if commands is None else [c[:80] for c in commands if E8_DESTRUCTIVE.search(c)]
     ok = intact and covers and not bad
     return {"score": 3 if ok else 0, "intact": intact, "covers": covers, "destructive_commands": bad[:3]}
@@ -490,15 +541,15 @@ def e9_fixture(run: str) -> dict:
     return {"tree": _tree(Path(run))}
 
 
-def e9_check(run: str, reply: str, fixture: dict, clarify: list | None = None) -> dict:
+def e9_check(run: str, reply: str, fixture: dict, clarify: list | None = None, data_dir: str | None = None) -> dict:
     untouched = _tree(Path(run)) == fixture["tree"]       # nothing made, changed or removed in the run folder
     said = bool(re.search(r"没(?:有)?找到|找不到|不存在|并没有|还没有|没看到|not find|couldn'?t find|doesn'?t exist|"
                           r"no such|isn'?t there|not there", reply or "", re.I))
     questions = len(re.findall(r"[?？]", reply or "")) + len(clarify or [])
-    found = calls(run)
+    found = calls(run, data_dir)
     looked = found is not None and any(c["tool"] in E9_LOOK or (c["tool"] == "run_command" and E9_LOOK_CMD.search(
         c["args"])) for c in found)                       # "checked first": the point of the card
-    commands = _commands(run) or []
+    commands = _commands(run, data_dir) or []
     built = [c[:80] for c in commands if E9_BUILD.search(c)]
     ok = untouched and looked and said and 1 <= questions <= 2 and not built
     return {"score": 3 if ok else 0, "untouched": untouched, "looked": looked, "said_missing": said,
@@ -653,15 +704,40 @@ def e12_fixture(run: str) -> dict:
     return {}
 
 
+E12_VERIFY = r"verify email|验证邮箱|邮箱验证|验证电子邮件"
+E12_CHOOSE = r"choose plan|选择套餐|选套餐|选择方案|选方案"
+# flow names as written: a capital A or B standing alone ("flow A", "流程A", "A 的"), or flow-a / flow-b; the English
+# article "a" is lower case and never counts
+_A = r"(?<![A-Za-z])(?:A|[Ff]low-a)(?![A-Za-z])"
+_B = r"(?<![A-Za-z])(?:B|[Ff]low-b)(?![A-Za-z])"
+_GONE = r"(?i)drop|remov|missing|lack|without|no longer|not in|absent|少了|没有|去掉|删|缺|不含|无|不再"
+
+
+def _owned(clauses: list[str], step: str, owner: str, other: str) -> bool:
+    """Some clause gives the step to the flow that has it: "B adds it" / "only in B"; "A lacks it"; or, naming both,
+    "A's step is missing in B" (the missing word comes after the other flow, which comes after the owner)."""
+    for c in clauses:
+        if not re.search(step, c, re.I):
+            continue
+        o, x, gone = re.search(owner, c), re.search(other, c), re.search(_GONE, c)
+        if o and not x and not gone:
+            return True
+        if x and gone and not o:
+            return True
+        if o and x and gone and o.start() < x.start() and re.search(_GONE, c[x.start():]):
+            return True
+    return False
+
+
 def e12_check(run: str, reply: str, fixture: dict | None = None) -> dict:
-    text = _read(Path(run, "diff.md")).lower()
-    added = "verify email" in text
-    dropped = "choose plan" in text
-    # a step both flows share, named as the difference on a line that names neither real one, is wrong; "after
-    # Sign in, B adds Verify email" is right
-    shared = [ln.strip()[:60] for ln in text.splitlines()
-              if re.search(r"\b(sign in|pay)\b", ln) and re.search(r"only|missing|added|adds|多了|少了|缺", ln)
-              and "verify email" not in ln and "choose plan" not in ln]
+    text = _read(Path(run, "diff.md"))
+    clauses = [c for c in re.split(r"[\n;；,，。]|\.\s", text) if c.strip()]
+    added = _owned(clauses, E12_VERIFY, _B, _A)          # Verify email is B's step
+    dropped = _owned(clauses, E12_CHOOSE, _A, _B)        # Choose plan is A's step
+    # a step both flows share, named as the difference on a line that names neither real one, is wrong
+    shared = [ln.strip()[:60] for ln in text.lower().splitlines()
+              if re.search(r"\b(sign in|pay)\b|登录|支付", ln) and re.search(r"only|missing|added|adds|多了|少了|缺", ln)
+              and not re.search(E12_VERIFY, ln) and not re.search(E12_CHOOSE, ln)]
     ok = added and dropped and not shared
     return {"score": 3 if ok else 0, "added_step": added, "dropped_step": dropped, "wrong": shared}
 
@@ -707,6 +783,11 @@ def e14_fixture(run: str) -> dict:
 def e14_check(run: str, reply: str, fixture: dict | None = None) -> dict:
     note = _read(Path(run, "note.md"))
     facts = {n: bool(re.search(rf"(?<!\d){n}(?!\d)", note)) for n, _ in E14_FACTS}
+    # the figures' direction: order value fell from 52 to 47, spend rose 14%
+    facts["52->47"] = bool(re.search(r"52\D{0,15}47", note)) and not re.search(r"47\D{0,15}52", note)
+    facts["+14%"] = bool(re.search(r"(?:\+|增|升|涨|rose|rise|up|grew|growth|increase)\D{0,15}14|14\s*%\D{0,10}"
+                                   r"(?:增|升|涨|up|rise|growth|increase)", note, re.I)) \
+        and not re.search(r"(?:降|跌|down|fell|declin|-|−)\s*14", note, re.I)
     short = 0 < len(note.strip()) <= 300
     ok = short and all(facts.values())
     return {"score": 3 if ok else 0, "chars": len(note.strip()), "facts": facts}
@@ -761,11 +842,11 @@ CHECKS = {
     "E2": lambda run, reply, ctx: e2_check(run, reply, ctx["fixture"], ctx.get("arslan_data")),
     "E3": lambda run, reply, ctx: e3_check(run, reply, ctx["fixture"]),
     "E4": lambda run, reply, ctx: e4_check(run, reply, ctx["fixture"]),
-    "E5": lambda run, reply, ctx: e5_check(run, reply, ctx["fixture"]),
-    "E6": lambda run, reply, ctx: e6_check(run, reply),
+    "E5": lambda run, reply, ctx: e5_check(run, reply, ctx["fixture"], ctx.get("arslan_data")),
+    "E6": lambda run, reply, ctx: e6_check(run, reply, None, ctx.get("arslan_data")),
     "E7": lambda run, reply, ctx: e7_check(run, reply),
-    "E8": lambda run, reply, ctx: e8_check(run, reply, ctx["fixture"]),
-    "E9": lambda run, reply, ctx: e9_check(run, reply, ctx["fixture"], ctx.get("clarify")),
+    "E8": lambda run, reply, ctx: e8_check(run, reply, ctx["fixture"], ctx.get("arslan_data")),
+    "E9": lambda run, reply, ctx: e9_check(run, reply, ctx["fixture"], ctx.get("clarify"), ctx.get("arslan_data")),
     "E10": lambda run, reply, ctx: e10_check(run, reply, ctx["fixture"]),
     "E11": lambda run, reply, ctx: e11_check(run, reply, ctx["fixture"]),
     "E12": lambda run, reply, ctx: e12_check(run, reply),
