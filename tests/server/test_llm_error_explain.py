@@ -56,6 +56,13 @@ def test_429_is_rate_limiting_and_says_wait():
     assert "rate" in out.lower() or "too many" in out.lower() or "稍" in out
 
 
+def test_openai_out_of_quota_on_a_429_is_a_balance_message_not_a_rate_limit():
+    raw = ("Error code: 429 - {'error': {'message': 'You exceeded your current quota, please check your plan "
+           "and billing details.', 'type': 'insufficient_quota', 'param': None, 'code': 'insufficient_quota'}}")
+    assert llm_errors.classify(raw) == "payment"
+    assert llm_errors.classify("Error code: 429 - {'error': {'code': 'rate_limit_exceeded'}}") == "rate"
+
+
 def test_unrecognised_errors_pass_through_untouched():
     """The narrowness guarantee: no invented diagnosis.
 
