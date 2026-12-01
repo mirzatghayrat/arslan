@@ -1,14 +1,15 @@
 import pytest
-from sqlalchemy import create_engine, insert, select, text
+from sqlalchemy import create_engine, insert, select
 
 from arslan.companion.memory import MemoryActor, MemoryError, MemoryScope, MemoryWrite
 from server.db.models import (ArslanMessage, ArslanSummary, Base, ConversationContext,
-                              MemoryEntry, MemoryRevision, Project, UserFact)
+                              MemoryEntry, MemoryRevision, Project)
 from server.services import backup, personal_context as pc
 from server.services.memory_activation import activate_sync
 from server.services.memory_migration import migrate_legacy_sync
 from server.services.memory_repository import repository
 from server.services.memory_restore import apply_pending_guard_sync, mark_restored_sync
+from tests.server.v1_memory_tables import UserFact, create_v1
 
 USER = MemoryActor(origin="user")
 
@@ -63,10 +64,11 @@ def test_legacy_backup_restore_guard_survives_migration_and_keeps_archive_unchan
     engine = create_engine(f"sqlite:///{source / 'arslan.db'}")
     with engine.begin() as db:
         Base.metadata.create_all(db)
+        create_v1(db)
         db.execute(insert(UserFact).values(id=1, content="Legacy manual preference", source="manual",
                                           sensitive=False, provenance={"source_kind": "manual"}))
         # Simulate a pre-v2 archive, not merely an empty prepared v2 store.
-        for table in ("memory_sources", "memory_legacy_map", "memory_suppressions", "memory_migration_reports",
+        for table in ("memory_sources", "memory_suppressions", "memory_migration_reports",
                       "memory_deletions", "memory_entries", "memory_revisions", "memory_store_state"):
             db.exec_driver_sql(f"DROP TABLE {table}")
     engine.dispose()
@@ -83,7 +85,7 @@ def test_legacy_backup_restore_guard_survives_migration_and_keeps_archive_unchan
             activate_sync(db)
             entry = db.execute(select(MemoryEntry.__table__)).mappings().one()
             assert entry["status"] == "quarantined" and entry["confirmed_at"] is None
-            assert db.execute(text("SELECT content FROM legacy_user_facts WHERE id=1")).scalar() == "Legacy manual preference"
+            assert db.execute(select(MemoryRevision.content)).scalar() == "Legacy manual preference"
             version = entry["version"]
             migrate_legacy_sync(db)
             assert db.execute(select(MemoryEntry.version)).scalar() == version

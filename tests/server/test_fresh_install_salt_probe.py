@@ -70,27 +70,27 @@ def _run(probe_mod, data_dir: Path):
     return c
 
 
-@pytest.mark.parametrize("damage", [None, "missing_view", "wrong_object_type", "hidden_legacy_data"])
-async def test_empty_storage_checks_activated_views_and_underlying_data(probe, tmp_path, monkeypatch, damage):
+@pytest.mark.parametrize("damage", [None, "v1_table_back", "v1_view_back", "user_data"])
+async def test_empty_storage_checks_v1_is_gone_and_the_stores_are_empty(probe, tmp_path, monkeypatch, damage):
     data_dir = await _real_install(tmp_path, monkeypatch, activate=True)
     with sqlite3.connect(data_dir / "arslan.db") as conn:
-        if damage in ("missing_view", "wrong_object_type"):
-            conn.execute("DROP VIEW user_facts")
-            if damage == "wrong_object_type":
-                conn.execute("CREATE TABLE user_facts (id INTEGER)")
-        if damage == "hidden_legacy_data":
-            conn.execute("UPDATE memory_store_state SET phase='maintenance' WHERE id=1")
-            conn.execute("INSERT INTO legacy_user_facts (content) VALUES ('synthetic hidden data')")
-            assert conn.execute("SELECT count(*) FROM user_facts").fetchone()[0] == 0
+        if damage == "v1_table_back":
+            conn.execute("CREATE TABLE legacy_user_facts (id INTEGER, content TEXT)")
+        if damage == "v1_view_back":
+            conn.execute("CREATE VIEW learnings AS SELECT 1 AS id")
+        if damage == "user_data":
+            conn.execute("INSERT INTO notes (title, content) VALUES ('synthetic', 'synthetic note')")
         c = probe.Checks()
         probe._check_empty_user_storage(conn, c)
     if damage is None:
         assert c.failures == []
-        assert len(c.passes) == 28
-    elif damage == "hidden_legacy_data":
-        assert any("legacy_user_facts has 1 rows" in failure for failure in c.failures)
+        assert len(c.passes) == 23
+    elif damage == "v1_table_back":
+        assert c.failures == ["memory v1 legacy_user_facts is absent"]
+    elif damage == "v1_view_back":
+        assert c.failures == ["memory v1 learnings is absent"]
     else:
-        assert "user_facts view exists" in c.failures
+        assert any("notes has 1 rows" in failure for failure in c.failures)
 
 
 async def test_it_passes_on_a_real_clean_install(probe, tmp_path, monkeypatch):

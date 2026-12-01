@@ -24,7 +24,7 @@ from arslan.companion.design import reference_data
 from arslan.companion.memory import MemoryActor, MemoryError, MemoryScope, MemoryWrite, decide_write, naive_utc
 from server.db import session as db_session
 from server.db.models import (
-    ArslanSummary, Judgment, MemoryDeletion, MemoryEntry, MemoryLegacyMap, MemoryProposal,
+    ArslanSummary, Judgment, MemoryDeletion, MemoryEntry, MemoryProposal,
     MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project, Run,
 )
 
@@ -118,28 +118,6 @@ class MemoryRepository:
         state = await self.state()
         return hmac.new(bytes.fromhex(state.digest_key), normalized_memory(content).encode(),
                         hashlib.sha256).hexdigest()
-
-    async def compatibility_id(self, entry, table: str | None = None) -> int | None:
-        mapping = await self.db.scalar(select(MemoryLegacyMap).where(MemoryLegacyMap.entry_id == entry.id))
-        if mapping:
-            return int(mapping.source_key) if mapping.source_table in {"user_facts", "learnings"} else None
-        table = table or ("learnings" if entry.kind == "experience" else "user_facts")
-        maximum = await self.db.scalar(text(
-            "SELECT COALESCE(MAX(CAST(source_key AS INTEGER)),0) FROM memory_legacy_map WHERE source_table=:t"),
-            {"t": table})
-        alias = int(maximum) + 1
-        self.db.add(MemoryLegacyMap(
-            source_table=table, source_key=str(alias), entry_id=entry.id,
-            source_sha256=hashlib.sha256(entry.id.encode()).hexdigest(), migration_note="v2_alias",
-        ))
-        await self.db.flush()
-        return alias
-
-    async def by_compatibility_id(self, table: str, alias: int):
-        mapping = await self.db.get(MemoryLegacyMap, (table, str(alias)))
-        if mapping is None:
-            raise MemoryError("memory_not_found")
-        return await self.get(mapping.entry_id)
 
     async def _sync_index(self, entry_id: str):
         # A schema-only test/prepare database may not have FTS; production activation does.
@@ -291,7 +269,6 @@ class MemoryRepository:
             reason = decision.reason if decision.status == "proposed" and decision.reason else "confirmation_required"
             proposal_id = await self._proposal(entry, actor, candidate=None, reason=reason)
         await self.db.flush()
-        await self.compatibility_id(entry)
         await self._sync_index(entry.id)
         return await self.present(entry, **({"proposal_id": proposal_id, "reason": reason} if proposal_id else {}))
 
@@ -684,7 +661,6 @@ class MemoryRepository:
             await self.db.execute(delete(ArslanSummary).where(ArslanSummary.id.in_(stale)))
         # Run prompts are still all cleared, as the user decided (B7, 2026-12-01: keep wiping them all).
         await self.db.execute(update(Run).values(system_prompt=None, injected_kb=None))
-        await self._erase_legacy_payload(entry_id)
         await self._sync_index(entry_id)
         await self.db.refresh(entry)
         self.deletions_changed = True
@@ -828,31 +804,3 @@ class MemoryRepository:
                 touched.add(root(conversation_id))
         return [identity for identity, conversation_id in summaries if root(conversation_id) in touched]
 
-    async def _erase_legacy_payload(self, entry_id):
-        mapping = await self.db.scalar(select(MemoryLegacyMap).where(MemoryLegacyMap.entry_id == entry_id))
-        if not mapping or mapping.migration_note == "v2_alias":
-            return
-        state = await self.state()
-        previous_phase = state.phase
-        state.phase = "maintenance"
-        await self.db.flush()
-        if mapping.source_table in {"user_facts", "learnings"}:
-            table = ("legacy_" + mapping.source_table) if await self.db.scalar(text(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=:name"),
-                {"name": "legacy_" + mapping.source_table}) else mapping.source_table
-            await self.db.execute(text(f"DELETE FROM {table} WHERE id=:id"),
-                                  {"id": int(mapping.source_key)})
-        elif mapping.source_table == "spawns" and "memory_facts" in {
-                row[1] for row in (await self.db.execute(text("PRAGMA table_info(spawns)"))).all()}:
-            # C7c-5c: 0103 drops `spawns` (an upgraded install may keep an empty `spawns(id)` stub). Checked by the
-            # column, not the table: the stub has no memory_facts. The pre-0103 upgrade backup still holds the
-            # value until it is pruned (the release note says so).
-            spawn_id, index = map(int, mapping.source_key.split(":"))
-            raw = await self.db.scalar(text("SELECT memory_facts FROM spawns WHERE id=:id"), {"id": spawn_id})
-            values = json.loads(raw) if isinstance(raw, str) else list(raw or [])
-            if index < len(values):
-                values[index] = ""
-                await self.db.execute(text("UPDATE spawns SET memory_facts=:values WHERE id=:id"),
-                                      {"values": json.dumps(values), "id": spawn_id})
-        state.phase = previous_phase
-        await self.db.flush()

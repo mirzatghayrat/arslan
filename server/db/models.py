@@ -103,26 +103,6 @@ class ArslanSummary(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-# DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051)
-# (Q3): this model and the legacy_user_facts table behind its user_facts view.
-class UserFact(Base):
-    """Long-term memory (scope 3): durable user preferences / key facts."""
-
-    __tablename__ = "user_facts"
-
-    id = Column(Integer, primary_key=True)
-    content = Column(Text, nullable=False)
-    source = Column(String(20), default="auto")  # "auto" | "manual"
-    sensitive = Column(Boolean, default=False)
-    category = Column(String(30), nullable=True)
-    label = Column(String(40), nullable=True)
-    confidence = Column(Float, default=0.6)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    valid_from = Column(DateTime, nullable=True)  # 生效时刻;NULL=自古有效(纯审计字段,不参与过滤)
-    superseded_by = Column(Integer, nullable=True, index=True)  # 指向取代者 user_facts.id(约定引用)
-    provenance = Column(JSON, nullable=True)  # {source_kind, spawn_id?, conversation_id?, via?...};写入层强制,列级放宽供 legacy backfill
-
-
 class Toolset(Base):
     """Registry: a named executable tool group (a spawn's 'interface')."""
 
@@ -527,30 +507,6 @@ class ConversationSeen(Base):
     seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
-# DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051)
-# (Q3): this model and the legacy_learnings table behind its learnings view.
-class Learning(Base):
-    """心得 (know-how) distilled from concrete signals (a distill event, a user
-    correction, or a repeated run pattern). Always carries a traceable source_ref.
-
-    NOTE: provenance ≡ source_kind + source_ref(写入即强制)。不要再加 provenance 列——
-    那会造出双真相源;时态概念的 provenance 在本表由这两列承载(P1 spec 定档)。
-    """
-
-    __tablename__ = "learnings"
-
-    id = Column(Integer, primary_key=True)
-    content = Column(Text, nullable=False)
-    label = Column(String(60), nullable=True)
-    source_kind = Column(String(20), nullable=False)   # distill|feedback|run_pattern|agentic (P2 remember tool)
-    source_ref = Column(JSON, nullable=False)
-    spawn_id = Column(Integer, nullable=True, index=True)
-    confidence = Column(Float, default=0.6)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    valid_from = Column(DateTime, nullable=True)
-    superseded_by = Column(Integer, nullable=True, index=True)
-
-
 class MemoryProposal(Base):
     """记忆软标记提案:规则拿不准的疑似取代/矛盾对——并存 + 人工裁决(P1 spec)。
     整理层后续把它接进可视 inbox;本表只承载 pending→accepted|dismissed 最小状态机。"""
@@ -604,29 +560,6 @@ class BrainUsage(Base):
     last_used_at = Column(DateTime, nullable=True)
     last_used_ref = Column(String(100), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
-
-
-class BrainUsageEvent(Base):
-    """D5: one row PER USE, unlike BrainUsage which is a per-entity counter.
-
-    The counter can say "used 12 times, last on Tuesday"; it cannot say when the other
-    eleven were. The frontend's activity timeline needs the individual timestamps, so
-    this table appends.
-
-    🔴 BOUNDED BY CONSTRUCTION. An append-only log with no ceiling is exactly the
-    unbounded growth the counter design avoided. `brain_usage.prune_events` enforces a
-    двойной gate (age + row count) from `usage_retention`'s heartbeat, batched so a
-    backlog cannot lock the DB in one transaction. Do not add a writer to this table
-    without checking that the pruner still bounds it.
-    """
-
-    __tablename__ = "brain_usage_events"
-
-    id = Column(Integer, primary_key=True)
-    kind = Column(String(20), nullable=False)          # material|learning|note
-    ref_key = Column(String(300), nullable=False)
-    used_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
-    used_ref = Column(String(100), nullable=True)
 
 
 class Lesson(Base):
@@ -830,7 +763,7 @@ class SshAudit(Base):
 
 # Keep Base and legacy classes import-compatible while registering the new tables.
 from server.db.companion_models import (  # noqa: E402,F401
-    ContextReceiptRecord, ConversationContext, MemoryDeletion, MemoryEntry, MemoryLegacyMap, MemoryMigrationReport,
+    ContextReceiptRecord, ConversationContext, MemoryDeletion, MemoryEntry, MemoryMigrationReport,
     MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project,
     ProjectCheckpoint, ProjectEvent, ProjectLevel,
 )

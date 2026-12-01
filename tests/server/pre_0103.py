@@ -55,14 +55,25 @@ def restore_child_tables(db_path) -> None:
     """Take a booted database back to a pre-0103 install's shape (C7c-5c): 0103 not recorded, its expert-scope
     triggers and `knowledge_chunks.origin_label` gone, `memory_entries` with the CHECK that allowed "expert", and
     the four tables that kept `spawn_id` with their pre-C7c-5b CREATE text (the foreign key to spawns).
+    Such an install also predates 0104 (v0.1.66): 0104 is not recorded either, and `memory_legacy_map` is back, so
+    the next boot runs 0103 and then 0104, as an upgrade from it does.
 
     The CREATE text differs only in those clauses, so the stored rows are laid out the same; it is rewritten in
     place. Close every other connection to the file first.
     """
+    import sqlalchemy as sa
+
+    from server.services.memory_migration import MemoryLegacyMap
     old = {statement.split()[2]: statement for statement in statements("child_tables")}
     assert set(old) == set(CHILD_TABLES)
+    engine = sa.create_engine(f"sqlite:///{db_path}")
+    try:
+        with engine.begin() as conn:
+            MemoryLegacyMap.create(conn, checkfirst=True)
+    finally:
+        engine.dispose()
     with closing(sqlite3.connect(db_path)) as conn:
-        conn.execute("DELETE FROM schema_version WHERE version = '0103'")
+        conn.execute("DELETE FROM schema_version WHERE version IN ('0103', '0104')")
         for name in RETIRED_TRIGGERS:
             conn.execute(f"DROP TRIGGER IF EXISTS {name}")
         if "origin_label" in {row[1] for row in conn.execute("PRAGMA table_info(knowledge_chunks)")}:

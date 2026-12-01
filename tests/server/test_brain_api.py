@@ -80,8 +80,16 @@ async def test_brain_entry_material_excerpt(maker):
                                        ("material", "material:coll:x:doc.pdf"), ("material", "material:other:1:a")])
 @pytest.mark.asyncio
 async def test_brain_entry_is_for_materials_only(maker, kind, ref):
-    """v0.1.66: a memory entry is read through /memory/entries/{id}; a note opens in /brain/notes/{id}."""
+    """v0.1.66: a memory entry is read through /memory/entries/{id}; a note opens in /brain/notes/{id}.
+
+    A spawn's chunk sits under (spawn 1, "a"): the old handler read any scope that wasn't `coll` as a spawn, so it
+    answered `material:other:1:a` with that chunk. Only `coll` and `spawn` are scopes now."""
     from fastapi import HTTPException
+    async with db_session.AsyncSessionLocal() as db:
+        await db.execute(sa_text(
+            "INSERT INTO knowledge_chunks (spawn_id, source, chunk_index, text, created_at) "
+            "VALUES (1, 'a', 0, 'SPAWN CHUNK', :ts)"), {"ts": dt.datetime.utcnow()})
+        await db.commit()
     with pytest.raises(HTTPException) as refused:
         await brain.brain_entry(kind, ref)
     assert refused.value.status_code == 404

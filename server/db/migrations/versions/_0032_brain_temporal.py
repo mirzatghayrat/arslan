@@ -54,6 +54,10 @@ def _upgrade(connection) -> None:
     connection.exec_driver_sql(_PROPOSALS_DDL)
     connection.exec_driver_sql(
         "CREATE INDEX IF NOT EXISTS ix_memory_proposals_status ON memory_proposals (status)")
+    # Memory v1 only where it exists: since 0104 (v0.1.66) a new install has neither table.
+    names = {r[0] for r in connection.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"user_facts", "learnings"} <= names:
+        return
     _add_missing(connection, "user_facts", _USER_FACTS_COLUMNS)
     _add_missing(connection, "learnings", _LEARNINGS_COLUMNS)
     connection.exec_driver_sql(

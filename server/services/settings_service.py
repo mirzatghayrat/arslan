@@ -71,8 +71,7 @@ _PLAIN_KEYS = (
                "sandbox_net_judgement", "sandbox_allowed_sites",
                "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms")
 # Integer keys, handled like _PLAIN_KEYS but round-tripped through int() on read.
-_INT_KEYS = ("run_debug_retention_days",
-             "brain_usage_event_retention_days", "brain_usage_event_max_rows")
+_INT_KEYS = ("run_debug_retention_days",)
 # Secret keys stored encrypted, returned masked.
 _SECRET_KEYS = ("llm_api_key", "search_api_key", "github_token")
 #: Read-only companions emitted for each secret: "unset" | "set" | "undecryptable".
@@ -550,46 +549,12 @@ async def run_debug_retention_days(session: AsyncSession) -> int:
         return DEFAULT_RUN_DEBUG_RETENTION_DAYS
 
 
-# D5 — the two gates that bound brain_usage_events. Both are settable so an install
-# that wants a longer timeline can pay for it explicitly; neither may be silently
-# unbounded, which is why an unparsable value falls back to the DEFAULT rather than to
-# "no limit". 0 disables that one gate (the other still applies), matching
-# run_debug_retention_days' meaning of 0.
-DEFAULT_BRAIN_USAGE_EVENT_RETENTION_DAYS = 30
-DEFAULT_BRAIN_USAGE_EVENT_MAX_ROWS = 200_000
-
-
-async def brain_usage_event_retention_days(session: AsyncSession) -> int:
-    """Age gate for the per-use event log. Default 30 days; 0 disables the age gate."""
-    raw = await _get_raw(session, "brain_usage_event_retention_days")
-    if raw is None:
-        return DEFAULT_BRAIN_USAGE_EVENT_RETENTION_DAYS
-    try:
-        return int(str(raw).strip())
-    except ValueError:
-        return DEFAULT_BRAIN_USAGE_EVENT_RETENTION_DAYS
-
-
-async def brain_usage_event_max_rows(session: AsyncSession) -> int:
-    """Row-count gate for the per-use event log — the gate that actually bounds a
-    burst, since age alone cannot. Default 200k; 0 disables the count gate."""
-    raw = await _get_raw(session, "brain_usage_event_max_rows")
-    if raw is None:
-        return DEFAULT_BRAIN_USAGE_EVENT_MAX_ROWS
-    try:
-        return int(str(raw).strip())
-    except ValueError:
-        return DEFAULT_BRAIN_USAGE_EVENT_MAX_ROWS
-
-
 #: Read-path registry for _INT_KEYS. Defined at module bottom because it references the
 #: accessors above; resolved at call time by get_settings. Every key in _INT_KEYS MUST
 #: appear here — a key that is writable but not readable is a silent one-way setting
 #: (see the comment in get_settings). test_settings_int_keys pins the equality.
 _INT_ACCESSORS = {
     "run_debug_retention_days": run_debug_retention_days,
-    "brain_usage_event_retention_days": brain_usage_event_retention_days,
-    "brain_usage_event_max_rows": brain_usage_event_max_rows,
 }
 
 

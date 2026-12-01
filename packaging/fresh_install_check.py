@@ -108,16 +108,14 @@ class Checks:
         return 1 if self.failures else 0
 
 
-# DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051)
-# (Q3): the legacy_user_facts / legacy_learnings entries in the list below go with those tables.
 def _check_empty_user_storage(conn, c: Checks) -> None:
     objects = dict(conn.execute("SELECT name, type FROM sqlite_master WHERE type IN ('table','view')"))
+    # Memory v1 (user_facts, learnings, their legacy_ tables, memory_legacy_map) is dropped by migration 0104.
+    for name in ("user_facts", "learnings", "legacy_user_facts", "legacy_learnings", "memory_legacy_map"):
+        c.ok(name not in objects, f"memory v1 {name} is absent")
     for name in ("arslan_messages", "arslan_summaries", "conversation_events", "runs",
-                 "user_facts", "learnings", "legacy_user_facts", "legacy_learnings",
-                 "memory_entries", "memory_revisions", "memory_sources", "memory_legacy_map",
-                 "notes", "knowledge_chunks"):
-        kind = "view" if name in ("user_facts", "learnings") else "table"
-        if not c.ok(objects.get(name) == kind, f"{name} {kind} exists"):
+                 "memory_entries", "memory_revisions", "memory_sources", "notes", "knowledge_chunks"):
+        if not c.ok(objects.get(name) == "table", f"{name} table exists"):
             continue
         count = conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0]  # noqa: S608
         c.ok(count == 0, f"{name} contains no user data", f"{name} has {count} rows on a fresh install")
@@ -559,9 +557,7 @@ def check_runtime(port: int, home: pathlib.Path, log: pathlib.Path, c: Checks, a
                  f"applied={sorted(applied)[-3:]}")
 
         # ---- everything a new user should NOT have --------------------
-        # Activated memory uses legacy compatibility views. Check their exact
-        # object type AND the underlying stores, so an empty filtered view
-        # cannot hide shipped user data.
+        # Memory v1 is gone (migration 0104); the v2 stores and the other user stores must be empty.
         _check_empty_user_storage(conn, c)
 
         # ---- no expert tables (v0.1.64 C7c-5b) -------------------------

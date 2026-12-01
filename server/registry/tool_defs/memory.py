@@ -6,7 +6,7 @@ _SENSITIVE_FLAG = {"type": "boolean", "description": "true if private"}
 
 MEMORY = (
     Tool("recall",
-         "Search the user's second brain (facts, learnings, notes) for relevant "
+         "Search the user's memory, notes and materials for relevant "
          "context before answering.",
          {"type": "object",
           "properties": {"query": {"type": "string"},
@@ -15,7 +15,8 @@ MEMORY = (
           "required": ["query"]},
          traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
     Tool("remember",
-         "Second brain: a fact/learning/note worth remembering. Pasted list: import_memories.",
+         "Memory: a fact/learning/note worth remembering; target_id is the id in [<id> vN]. "
+         "Pasted list: import_memories.",
          {"type": "object",
           "properties": {
               "kind": {"type": "string",
@@ -23,7 +24,7 @@ MEMORY = (
               "action": {"type": "string",
                          "enum": ["append", "supersede", "mark_stale", "delete"]},
               "content": {"type": "string"},
-              "target_id": {"type": "integer"},
+              "target_id": {"type": "string"},
               "sensitive": _SENSITIVE_FLAG,
           },
           "required": ["kind", "action", "content"]},

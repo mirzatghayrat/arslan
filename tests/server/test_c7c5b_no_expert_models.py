@@ -16,6 +16,7 @@ from server.db import models
 from server.db.migrations import runner
 from server.db.session import build_engine
 from server.services import storage_boot
+from tests.server.conftest import _legacy_schema
 from tests.server import pre_0103
 
 REMOVED_MODELS = ("Spawn", "ChatMessage", "Feedback", "SpawnCapability", "SpawnPhase", "ConversationSpawn",
@@ -126,9 +127,7 @@ async def _pre_c7c5b_install(db_path, *, activated: bool) -> None:
         engine = sa.create_engine(f"sqlite:///{db_path}")
         try:
             with engine.begin() as conn:
-                runner.prepare_upgrade_backup(conn)
-                models.Base.metadata.create_all(conn)
-                runner.apply_pending(conn)
+                _legacy_schema(conn)      # memory still on v1, every migration before 0104 (which would activate it)
         finally:
             engine.dispose()
     engine = sa.create_engine(f"sqlite:///{db_path}")
@@ -171,7 +170,9 @@ async def test_activating_an_upgraded_install_still_maps_the_expert_preferences(
     await _pre_c7c5b_install(db, activated=False)
     await _boot(db)
     assert _rows(db, "SELECT phase FROM memory_store_state") == [("active",)]
-    assert _rows(db, "SELECT m.source_table, m.source_key, e.scope_kind, e.status FROM memory_legacy_map m "
-                     "JOIN memory_entries e ON e.id = m.entry_id WHERE m.source_table='spawns'") == [
+    # memory_legacy_map went with 0104 (v0.1.66); the copy's source still names where it came from.
+    assert _rows(db, "SELECT json_extract(s.source_ref, '$.legacy_table'), json_extract(s.source_ref, '$.legacy_key'), "
+                     "e.scope_kind, e.status FROM memory_sources s JOIN memory_entries e ON e.id = s.entry_id "
+                     "WHERE s.source_kind = 'legacy' AND json_extract(s.source_ref, '$.legacy_table') = 'spawns'") == [
         ("spawns", "3:0", "global", "quarantined")]
     assert _rows(db, "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='spawns'") == []

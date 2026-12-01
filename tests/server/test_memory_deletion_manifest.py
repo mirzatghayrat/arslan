@@ -74,7 +74,8 @@ def test_size_and_entry_limits(monkeypatch):
         manifest.validate(valid())
 
 
-# "legacy" seeds a v1 row and migrates and activates it itself, so its database starts on memory v1.
+# "legacy" seeds a v1 row and migrates and activates it itself, so its database starts as an install from before
+# 0104 with memory on v1. Its v1 copy is not erased by the reconciliation; 0104 drops it whole on the next boot.
 # Permanent: kept while migration from v1 exists (marker memory_v1 in pyproject.toml).
 @pytest.mark.parametrize("mode", ["entry_id", "fingerprint", pytest.param("legacy", marks=pytest.mark.memory_v1),
                                   "foreign_store", "malformed"])
@@ -85,8 +86,8 @@ async def test_old_backup_reconciles_later_deletion_before_install(execution_db,
     content = "Synthetic report preference deleted after backup"
     if mode == "legacy":
         from sqlalchemy import insert
-        from server.db.models import UserFact
         from server.services.memory_migration import migrate_legacy_sync
+        from tests.server.v1_memory_tables import UserFact
         from server.services.memory_activation import activate_sync
         async with execution_db.kw["bind"].begin() as connection:
             await connection.execute(insert(UserFact).values(id=99, content=content, source="manual",
@@ -127,12 +128,20 @@ async def test_old_backup_reconciles_later_deletion_before_install(execution_db,
             assert db.execute("SELECT deletion_epoch FROM memory_store_state").fetchone() == (1,)
             assert db.execute("SELECT count(*) FROM memory_deletions").fetchone() == (1,)
             if mode == "legacy":
-                assert db.execute("SELECT count(*) FROM legacy_user_facts WHERE id=99").fetchone() == (0,)
                 assert db.execute("SELECT count(*) FROM memory_entries_fts").fetchone() == (0,)
         engine = create_engine(f"sqlite:///{target / 'arslan.db'}")
         try:
             with engine.begin() as connection:
                 assert manifest.reconcile_staged_sync(connection, payload)["deleted_entries"] == 0
+            if mode == "legacy":
+                from server.db.migrations.versions._0104_drop_v1_memory import upgrade_sync as drop_v1
+                with engine.begin() as connection:
+                    drop_v1(connection)       # the next boot: the v1 copy goes, and the deleted entry stays deleted
+                    assert connection.exec_driver_sql(
+                        "SELECT count(*) FROM sqlite_master WHERE name IN ('user_facts', 'legacy_user_facts')"
+                    ).scalar() == 0
+                    assert connection.exec_driver_sql("SELECT status FROM memory_entries WHERE id=?",
+                                                      (entry["id"],)).scalar() == "deleted"
         finally:
             engine.dispose()
     assert archive.read_bytes() == original
