@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from server.db.companion_models import MemoryEntry, MemorySource
 from server.db.models import MemoryProposal
-from server.services import memory_compat, turn_facts
+from server.services import turn_facts
 from server.services import personal_context as pc
 from tests.server.test_inb2_about_you_direct import _ctx, _run, _write, memory  # noqa: F401  (the fixture)
 from tests.server.test_s64_0_outside_content_gaps import judge  # noqa: F401  (the fixture)
@@ -156,8 +156,8 @@ async def test_the_stricter_sensitivity_is_kept(memory, judge):  # noqa: F811
 async def test_the_extractor_merges_too(memory, judge):  # noqa: F811
     judge.answers["memory.same"] = _same_as_first
     with pc.bind(_ctx()):
-        await memory_compat.save_facts([{"content": FIRST}])
-        again = await memory_compat.save_facts([{"content": SAME}])
+        await turn_facts.save_facts([{"content": FIRST}])
+        again = await turn_facts.save_facts([{"content": SAME}])
     [entry] = await _entries(memory)                                         # merged into the waiting one
     # It joined that entry's proposal, so the chat line names it (②Main's review of #559, L2).
     assert [(fact.entry_id, fact.status, fact.content) for fact in again] == [(entry.id, "proposed", SAME)]

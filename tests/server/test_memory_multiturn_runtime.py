@@ -342,8 +342,8 @@ async def test_deleted_task_source_cannot_recreate_derived_memory_from_old_summa
     async def extract_turn(conversation_id, user_message, emit, candidate):
         message_id = await memory.add_message(conversation_id, "user", user_message)
         task_context.source_message(message_id)
-        return await memory.save_facts([{"content": candidate, "source": "auto"}],
-            provenance={"source_kind": "router", "conversation_id": conversation_id})
+        from server.services import turn_facts
+        return await turn_facts.save_facts([{"content": candidate, "source": "auto"}])
 
     created = await extract_turn(source_conversation, "Source suggests purple inventory headings.",
                                  lambda event: None, content)

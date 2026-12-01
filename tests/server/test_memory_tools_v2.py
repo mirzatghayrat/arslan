@@ -3,7 +3,7 @@ import hashlib
 import pytest
 
 from arslan.companion.content_policy import normalized_memory
-from server.orchestrator import memory
+from tests.server.memory_seed import active_contents, add_manual_fact
 from server.orchestrator.tool_caller import ToolCaller, set_caller, reset_caller
 from server.registry.memory_executors import RecallExecutor, RememberExecutor
 from server.services import personal_context as pc
@@ -67,15 +67,15 @@ async def test_destructive_memory_tools_require_user_review(active_memory, actio
 
 
 async def test_tool_read_cannot_bypass_cloud_gate(active_memory):
-    await memory.add_manual_fact("Private local preference")
+    await add_manual_fact("Private local preference")
     ctx = pc.TaskMemoryContext(task_id="task-a", run_id="run-a")
     assert (await execute({"kind": "fact"}, context=ctx, recall=True))["hits"] == []
 
 
 async def test_supersede_is_a_versioned_proposal(active_memory):
-    fact = await memory.add_manual_fact("Use short replies")
+    fact = await add_manual_fact("Use short replies")
     args = {"kind": "fact", "action": "supersede", "target_id": fact.id, "content": "Use long replies"}
     assert (await execute(args))["code"] == "memory_version_required"
     result = await execute({**args, "expected_version": 1})
     assert result["status"] == "proposed" and result["requires_confirmation"]
-    assert (await memory.list_facts())[0].content == "Use short replies"
+    assert (await active_contents())[0] == "Use short replies"

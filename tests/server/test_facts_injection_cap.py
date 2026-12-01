@@ -8,6 +8,7 @@ entry needs both the call site's include_sensitive and the task context's allow_
 import inspect
 
 from server.orchestrator import memory
+from tests.server.memory_seed import add_manual_fact
 from server.services import personal_context as pc
 
 
@@ -19,15 +20,15 @@ async def test_default_is_fail_closed(execution_db):
     # 用户修正锚定:默认 include_sensitive=False
     sig = inspect.signature(memory.facts_text)
     assert sig.parameters["include_sensitive"].default is False
-    await memory.add_manual_fact("普通事实")
-    await memory.add_manual_fact("私密事实", sensitive=True)
+    await add_manual_fact("普通事实")
+    await add_manual_fact("私密事实", sensitive=True)
     with pc.bind(_context(allow_sensitive=True)):
         out = await memory.facts_text()          # 裸调用 = spawn 语义,即使上下文允许
     assert "普通事实" in out and "私密事实" not in out
 
 
 async def test_host_privilege_is_explicit(execution_db):
-    await memory.add_manual_fact("私密事实", sensitive=True)
+    await add_manual_fact("私密事实", sensitive=True)
     with pc.bind(_context(allow_sensitive=True)):
         assert "私密事实" in await memory.facts_text(include_sensitive=True)
     with pc.bind(_context()):                    # the context has not allowed it

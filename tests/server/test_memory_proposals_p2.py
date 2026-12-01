@@ -22,10 +22,9 @@ delete_suspect on user_facts): their accept branches reach memory.save_facts /
 delete_fact, which write memory v2 since C2a. The rest test v1 brain code that C2a-2
 deletes.
 
-Fixture pattern mirrors tests/server/test_facts_api.py (NOT the plain
-tests/server/conftest.py `client` fixture): accept_proposal's new branches
-call server.orchestrator.memory.save_facts / delete_fact and
-server.services.note_service.create / delete, all of which open their OWN
+Fixture pattern: NOT the plain
+tests/server/conftest.py `client` fixture. accept_proposal's new branches
+call server.services.note_service.create / delete, all of which open their OWN
 session via server.db.session.AsyncSessionLocal() rather than accepting an
 injected session — so AsyncSessionLocal must be monkeypatched to the same
 engine as the FastAPI dependency override, or the two write paths would land

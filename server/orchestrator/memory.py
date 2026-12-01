@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-from types import SimpleNamespace
 
 from sqlalchemy import select
 
@@ -310,51 +309,8 @@ async def _summarize(adapter, text: str) -> str:  # noqa: ANN001
 
 
 # ---- Scope 3: long-term facts ----
-# Memory v2 only (C2a): every launch activates it (storage_boot.initialize), so the v1 paths over
-# the user_facts table could not run and are gone. The facts are memory entries; the functions below
-# keep the old fact-shaped interface through memory_compat.
-
-async def save_facts(facts: list[dict], *, provenance: dict) -> list[SimpleNamespace]:
-    """Save auto-extracted facts as memory entries in the bound task context's scope; return their
-    fact views. Near-duplicates of something already remembered are skipped (memory_compat).
-
-    `provenance` is mandatory (a programmer guard: every caller declares where its facts come from),
-    though v2 records the source from the bound task context. Caller: arslan.py's router extraction
-    ({"source_kind": "router", "conversation_id": <cid>}). distill_service's meta-upflow was the other
-    one; it went with the v1 path in 0.1.63 C2a-2.
-    """
-    if not provenance:
-        raise ValueError("save_facts: provenance is mandatory (programmer guard)")
-    from server.services import memory_compat
-    return await memory_compat.save_facts(facts)
-
-
-async def list_facts(*, include_superseded: bool = False,
-                     include_stale: bool = False) -> list[SimpleNamespace]:
-    """Fact views of the entries behind the facts API: active only by default; include_stale adds
-    paused entries, include_superseded every entry not deleted (the Settings/Memory admin view)."""
-    from server.services import memory_compat
-    return await memory_compat.list_facts(include_superseded=include_superseded, include_stale=include_stale)
-
-
-async def add_manual_fact(content: str, sensitive: bool = False) -> SimpleNamespace:
-    """Add a user-authored fact as a global memory entry; return its fact view."""
-    from server.services import memory_compat
-    return await memory_compat.add_manual_fact(content, sensitive)
-
-
-async def update_fact(fact_id: int, content: str | None = None, sensitive: bool | None = None,
-                      *, expected_version: int | None = None) -> SimpleNamespace | None:
-    """Edit a fact's content/sensitivity as a new revision. None if not found."""
-    from server.services import memory_compat
-    return await memory_compat.update_fact(fact_id, content, sensitive, expected_version=expected_version)
-
-
-async def delete_fact(fact_id: int, *, expected_version: int | None = None) -> bool:
-    """Delete a fact. Returns True if one was removed."""
-    from server.services import memory_compat
-    return await memory_compat.delete_fact(fact_id, expected_version=expected_version)
-
+# Memory v2 only (C2a): the facts are memory entries. Noticed facts are stored by turn_facts.save_facts; the user's
+# own go through /memory/entries.
 
 async def facts_text(*, include_sensitive: bool = False,
                      limit_tokens: int = _FACTS_TOKEN_BUDGET) -> str:

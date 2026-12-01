@@ -14,10 +14,15 @@ GONE = {
     ("delete", "/api/v1/spawns/{spawn_id}/collections/{collection_id}"),
     ("post", "/api/v1/facts/dedup"),
     ("post", "/api/v1/facts/classify"),
+    # v0.1.66 memory merge: the rest of /facts, with the v1 facts layer behind it.
+    ("get", "/api/v1/facts"),
+    ("post", "/api/v1/facts"),
+    ("put", "/api/v1/facts/{fact_id}"),
+    ("delete", "/api/v1/facts/{fact_id}"),
 }
 # C7c-4 removed GET /spawns and PUT /spawns/{id}/equipment (test_c7c4_routes_gone.py).
 STAYS = {
-    ("get", "/api/v1/facts"),
+    ("get", "/api/v1/memory/entries"),
 }
 
 

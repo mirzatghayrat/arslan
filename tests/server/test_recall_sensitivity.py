@@ -3,7 +3,7 @@
 The v1 RecallExecutor tests of this went with memory v1 (C2a-1). On v2, recall runs through
 memory_tools_v2.recall with the caller's context.
 """
-from server.orchestrator import memory
+from tests.server.memory_seed import add_manual_fact
 from server.orchestrator.tool_caller import ToolCaller, reset_caller, set_caller
 from server.registry.memory_executors import RecallExecutor
 from server.services import personal_context as pc
@@ -23,15 +23,15 @@ async def _recall(actor, spawn_id=None):
 
 
 async def test_the_host_sees_a_sensitive_fact_its_turn_allows(execution_db):
-    await memory.add_manual_fact("user's dog is named Rex")
-    await memory.add_manual_fact("user's dog takes heart medicine", sensitive=True)
+    await add_manual_fact("user's dog is named Rex")
+    await add_manual_fact("user's dog takes heart medicine", sensitive=True)
     seen = await _recall("host")
     assert "Rex" in seen and "heart medicine" in seen
 
 
 async def test_a_specialist_never_sees_a_sensitive_fact(execution_db):
-    await memory.add_manual_fact("user's dog is named Rex")
-    await memory.add_manual_fact("user's dog takes heart medicine", sensitive=True)
+    await add_manual_fact("user's dog is named Rex")
+    await add_manual_fact("user's dog takes heart medicine", sensitive=True)
     seen = await _recall("spawn", spawn_id=5)
     assert "Rex" in seen
     assert "heart medicine" not in seen

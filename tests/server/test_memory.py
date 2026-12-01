@@ -47,12 +47,10 @@ async def test_facts_roundtrip_and_injection(maker):
     # Memory v2 saves a noticed fact only inside a task context, which also decides what a prompt sees.
     with pc.bind(pc.TaskMemoryContext(task_id="t", run_id="r", model_is_local=True,
                                       auto_activate_noticed=True, query="metric units")):
-        await memory.save_facts(
-            [{"content": "prefers metric units", "sensitive": False}],
-            provenance={"source_kind": "test"},
-        )
-        facts = await memory.list_facts()
-        assert facts[0].content == "prefers metric units"
+        from server.services import turn_facts
+        from tests.server.memory_seed import active_contents
+        await turn_facts.save_facts([{"content": "prefers metric units", "sensitive": False}])
+        assert await active_contents() == ["prefers metric units"]
         text = await memory.facts_text()
     assert "metric units" in text
 
