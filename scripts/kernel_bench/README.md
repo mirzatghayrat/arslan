@@ -42,8 +42,10 @@ and goose. Built for the 2026-10 kernel comparison; see `docs/plans/2026-10-01-k
 
 ## Safety
 
-- Only the metering proxies hold the real keys (`ARSLAN_SPIKE_DEEPSEEK_KEY`, and
-  `ARSLAN_SPIKE_ANTHROPIC_KEY` for the Claude proxy); entrants get a dummy key. Caps per run and in total, priced at DeepSeek peak rates; requests are refused at the cap.
+- Only the metering proxies hold the real keys; entrants get a dummy key. `start_proxy.sh` reads each key from the
+  login Keychain (service `arslan-bench-deepseek` / `arslan-bench-anthropic`, account `$USER`), else from
+  `ARSLAN_SPIKE_DEEPSEEK_KEY` / `ARSLAN_SPIKE_ANTHROPIC_KEY`. `start_proxy.sh --check-key [anthropic]` says which one it
+  found, without printing it. A 401 from the provider prints one "key rejected (expired or revoked?)" line. Caps per run and in total, priced at DeepSeek peak rates; requests are refused at the cap.
 - Outside entrants run in a macOS sandbox (`sandbox.sb.template`): writes only under `BENCH_ROOT`; no
   reads of `~/.ssh`, keychains, Arslan's data or the user's real Hermes/OpenClaw/Claude Code config.
   Claude Code also runs `--bare` (no hooks, no CLAUDE.md, no keychain) with no MCP servers.
@@ -69,6 +71,9 @@ and goose. Built for the 2026-10 kernel comparison; see `docs/plans/2026-10-01-k
 scripts/kernel_bench/install_entrants.sh          # once; installs into $BENCH_ROOT only
 scripts/kernel_bench/start_proxy.sh               # keep running (DeepSeek)
 scripts/kernel_bench/start_proxy.sh anthropic     # keep running too, for Claude models
+# keys: once, in the login Keychain (the prompt asks for the key; it never lands in shell history)
+#   security add-generic-password -a "$USER" -s arslan-bench-anthropic -w
+#   security add-generic-password -a "$USER" -s arslan-bench-deepseek -w
 # start an Arslan test instance on :8762 with HOME/ARSLAN_DATA_DIR under $BENCH_ROOT
 .venv/bin/python -m scripts.kernel_bench.runner --tasks T3,T5 --entrants arslan,hermes --repeats 3
 .venv/bin/python -m scripts.kernel_bench.runner --tasks T5 --entrants arslan,claude-code --repeats 3 \

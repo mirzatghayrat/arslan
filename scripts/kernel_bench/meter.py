@@ -9,12 +9,15 @@ Anthropic key) serves Claude Code and Arslan-on-Claude. `start_proxy.sh anthropi
 - Hard cap: refuses new requests once the conservative (peak-price) total reaches BENCH_CAP_USD.
 - Logs one JSON line per request to usage.jsonl (no key, no prompt text), with the tool names the request offered
   and its sampling, output and thinking settings (`req`, H0: what the instance actually sent).
+- A 401 from the upstream prints one clear line to stderr: the bench key was rejected (expired or revoked?), so a
+  calibration run doesn't fail silently. The key itself is never printed.
 - Hands L3 (scripts/hands_l3): for a candidate whose name ends in "-nobatch", desktop_batch is taken
   out of the tools offered, so a run can be compared with and without batches.
 """
 
 import json
 import os
+import sys
 import time
 import asyncio
 import httpx
@@ -150,7 +153,22 @@ def scan(obj, acc):
                 merge_usage(acc, obj[k]["usage"])
 
 
+_KEY_WARNED = {"done": False}
+
+
+def warn_key_rejected(status: int) -> None:
+    """Once per proxy: the upstream refused the key. The message names where the key lives, never the key."""
+    if status != 401 or _KEY_WARNED["done"]:
+        return
+    _KEY_WARNED["done"] = True
+    where = "arslan-bench-anthropic" if ANTHROPIC else "arslan-bench-deepseek"
+    print(f"meter: {UPSTREAM} rejected the bench key (401: expired or revoked?). Replace it in the login Keychain "
+          f"(service {where}) and restart the proxy; every request is failing until then.", file=sys.stderr,
+          flush=True)
+
+
 async def record(cand, path, model, acc, status, t0, sent=None):
+    warn_key_rejected(status)
     c = cost(model, acc["hit"], acc["miss"], acc["out"], acc.get("write", 0))
     async with lock:
         spent["total"] += c
