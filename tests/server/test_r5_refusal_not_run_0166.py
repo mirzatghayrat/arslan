@@ -223,11 +223,15 @@ class _RanAndFailed:
 
 
 async def test_a_network_command_that_ran_and_failed_marks_the_turn_through_the_tool_loop(execution_db, monkeypatch):
-    """#1043 review F3: through `tool_loop._run_tool`, as a turn runs it, with the gate letting the command through and
-    the executor answering exit 6. The turn is marked, so a rule that called every failed command "never ran" anywhere
-    on this path would fail here (the review's mutation M2)."""
-    async def through(*_args, **_kw):
-        return command_gate.CommandPlan(command=NETWORK, sandbox_on=True, confined=True)
+    """#1043 review F3: through `tool_loop._run_tool`, as a turn runs it, with the executor answering exit 6. The turn is
+    marked, so a rule that called every failed command "never ran" anywhere on this path would fail here (the review's
+    mutation M2). The real gate lets the command through: the sandbox is on and can start, no "ask every step", and
+    its card (if it asks) is answered yes. `check` itself is never patched: the tool holds it (test_tool_registry)."""
+    async def yes():
+        return True
+
+    async def no():
+        return False
 
     async def resolve():
         return [{"key": "run_command", "description": "run"}]
@@ -235,7 +239,9 @@ async def test_a_network_command_that_ran_and_failed_marks_the_turn_through_the_
     async def card(*_args, **_kw):
         return True
     executor = _RanAndFailed()
-    monkeypatch.setattr(command_gate, "check", through)
+    monkeypatch.setattr(command_gate, "_asks_for_everything", no)
+    monkeypatch.setattr(command_gate, "_sandbox_enabled", yes)
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
     monkeypatch.setitem(tool_loop.EXECUTORS, "run_command", executor)
     seen = untrusted.track_turn(None)
     try:
