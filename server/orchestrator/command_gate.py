@@ -114,7 +114,8 @@ async def _scheduled_command_refused(args: dict, conversation_id: str | None) ->
     card would have read under "ask for every command" (U14 c): policy, deny, no "Always"."""
     from server.services import approvals, terminal_policy
     command = terminal_policy.as_shell(args.get("command"), args.get("argv"))
-    return {"ok": False, "error": await _unattended("this run runs no commands",
+    # R5: the tool loop answers with this before any gate or executor, so nothing ran.
+    return {"ok": False, "executed": False, "error": await _unattended("this run runs no commands",
                                                     approvals._command_request(command, [], None, ask_all=True),
                                                     conversation_id),
             "note": SCHEDULED_COMMAND_NOTE}
@@ -528,9 +529,15 @@ async def check(tool_key, args: dict, turn: ToolTurn) -> dict | CommandPlan:
     after outside content. Each answers with the refusal to record, or None to go on."""
     token = _CONVERSATION.set(turn.conversation_id)       # S5a: the mode `_asks_for_everything` reads
     try:
-        return await _check(args, turn)
+        settled = await _check(args, turn)
     finally:
         _CONVERSATION.reset(token)
+    # R5 (v0.1.66): every refusal here comes before the executor (`tool_loop._run_tool` calls the gate first), so the
+    # command never started, whichever stage refused it: a card's no, nobody to ask, a rule. Said once, here, so no
+    # stage can leave it out. A refusal without it marked the turn as having read outside content when the command
+    # looked like a network one (`tool_loop._record_tool_result`, S64-0c). A command that ran and failed is the
+    # executor's result, never this one, and stays marked.
+    return {**settled, "executed": False} if isinstance(settled, dict) else settled
 
 
 async def _check(args: dict, turn: ToolTurn) -> dict | CommandPlan:
