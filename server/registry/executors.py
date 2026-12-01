@@ -1014,6 +1014,8 @@ class RunCommandExecutor:
                                          walk_root=workspace if in_sub else None,
                                          open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
                                          read_only=read_only)
+        if read_only:           # B5: for the tool loop (no outside grant used, not out of the sandbox); taken off there
+            result["read_only"] = True
         head = command if len(command) <= 80 else command[:77] + "…"
         result["summary"] = (f"`{head}` → exit {result['exit_code']}" if not result.get("error", "").startswith("stopped")
                              else f"`{head}` → {result['error']}")

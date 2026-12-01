@@ -587,8 +587,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     reopened): no profile is built. None leaves the profile byte for byte as it was.
 
     B5 (v0.1.66): `read_only`, a command run in plan mode. The only writable root is `temp` (none without it), plus the
-    base's devices: the work folder, the allowed folders and the commands cache are read, never written. Everything
-    else is as above, so it denies more, never less; the caller makes it offline."""
+    base's devices less the ptys (`default_deny_profile(terminals=False)`: no other terminal is read or written): the
+    work folder, the allowed folders and the commands cache are read, never written. Everything else is as above, so it
+    denies more, never less; the caller makes it offline."""
     root = PLUGIN_FOLDER if plugin_folder is None else plugin_folder
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
                                     or _real(root) not in plugin_read.parents):
@@ -623,7 +624,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if network != NetworkMode.PROXY:
         proxy_port = None
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
-                                denied_ports=denied_ports, ipc_prefix=ipc_prefix)    # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
+                                denied_ports=denied_ports, ipc_prefix=ipc_prefix,
+                                terminals=not read_only)        # B5: no pty devices when read-only
+    # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
     # again so a reopened folder can't uncover them, then let the saved copies be read (S2a-1 piece 5).
     # Sockets stay closed under all of them: the base allows only its listed sockets.

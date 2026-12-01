@@ -121,11 +121,14 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 raise
             finally:
                 found, grant_use["found"] = grant_use["found"], None
-                if found is not None and grant_use["invoked"]:
+                # B5: a run the executor made read-only (plan mode as it started) stayed in the sandbox: no grant used.
+                read_only = isinstance(result, dict) and bool(result.pop("read_only", False))
+                ran_outside = ran_outside and not read_only
+                if found is not None and grant_use["invoked"] and not read_only:
                     from server.services import background_jobs, permissions
                     await permissions.note_standing(command_gate._outside_request(command), permissions.Context(
                         conversation_id, job_id=background_jobs._inside_job.get()), found)
-            if by_grant and not ran_outside and isinstance(result, dict):
+            if by_grant and not ran_outside and not read_only and isinstance(result, dict):
                 result["grant_note"] = ("this conversation's permission to run commands outside the sandbox was "
                                         "taken back; it ran in the sandbox")
             if plan.git_config and isinstance(result, dict) and result.pop("git_config_held", False):

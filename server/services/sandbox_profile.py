@@ -150,6 +150,7 @@ def default_deny_profile(
     proxy_port: int | None = None,
     denied_ports: Iterable[int] = (),
     ipc_prefix: str | None = None,
+    terminals: bool = True,
 ) -> str:
     """SBX-2's candidate preset; no product entry point uses it yet.
 
@@ -166,6 +167,14 @@ def default_deny_profile(
     All modes deny binds/listens: Seatbelt's localhost bind filter also permits
     wildcard binds. Restoring dev servers requires a
     card decision before SBX-3 wiring. Offline also denies Unix sockets.
+
+    ``terminals=False`` (B5, plan mode's read-only commands): no pty devices.
+    `/dev/ptmx` and `/dev/ttysN` are left out and denied (reads included), and
+    so are new ptys, so a
+    command can't read another open terminal's input or write escape
+    sequences into it. It keeps its own output: `/dev/null`, `/dev/zero`,
+    `/dev/tty`, `/dev/stdout`, `/dev/stderr` and `/dev/fd`. Every other caller
+    keeps today's list.
     """
     network = NetworkMode(network)
     denied_ports = tuple(denied_ports)
@@ -195,11 +204,13 @@ def default_deny_profile(
     rules.allow_paths("file-write*", map(real, writable), file_or_folder)
 
     tty, ptmx, ttys = TTY_DEVICES
-    devices = [literal("/dev/null"), literal("/dev/zero"), tty, ptmx, literal("/dev/stdout"),
-               literal("/dev/stderr"), subpath("/dev/fd"), ttys]
+    ptys = [ptmx] if terminals else []
+    devices = [literal("/dev/null"), literal("/dev/zero"), tty, *ptys, literal("/dev/stdout"),
+               literal("/dev/stderr"), subpath("/dev/fd"), *([ttys] if terminals else [])]
     rules.allow("file-read* file-write-data", *devices)
-    rules.allow("pseudo-tty")
-    rules.allow("file-ioctl", *TTY_DEVICES)
+    if terminals:
+        rules.allow("pseudo-tty")
+    rules.allow("file-ioctl", *(TTY_DEVICES if terminals else (tty,)))
     if ipc_prefix is not None:
         rules.allow("ipc-posix-shm* ipc-posix-sem*",
                     f"(ipc-posix-name-prefix {sbpl_string(ipc_prefix)})")
@@ -222,6 +233,8 @@ def default_deny_profile(
     rules.deny("network-bind network-inbound")
     rules.deny("appleevent-send")
     rules.deny("user-preference-write")
+    if not terminals:       # reads are broad (`readable=None`): the ptys are closed to reads too, not only left out
+        rules.deny("file-read* file-write* file-ioctl", ptmx, ttys)
     if network == NetworkMode.NONE:
         rules.deny("network*")
     for paths in (closed, protected):

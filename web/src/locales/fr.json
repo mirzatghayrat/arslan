@@ -1520,7 +1520,7 @@
   "modes": {
     "pillAria": "Mode d’autorisation : {{label}}",
     "plan": "Planifier",
-    "planLine": "Lit et écrit un plan. Ne change rien tant que vous n’appuyez pas sur Démarrer.",
+    "planLine": "Lit et écrit un plan. Les commandes s’exécutent sans demander, en lecture seule et hors ligne. Ne change rien tant que vous n’appuyez pas sur Démarrer.",
     "ask": "Demander à chaque étape",
     "askLine": "Vous demande avant chaque commande et chaque modification.",
     "askRisky": "Demander seulement si risqué",

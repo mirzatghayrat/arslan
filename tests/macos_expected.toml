@@ -343,9 +343,10 @@ xfail = 0
 # allowed folder, the cache and a home dotfile, and through links, a held descriptor and a rename) change nothing,
 # the control writes the run's temp folder (and today's profile the work folder), 7 reads run, and nothing changes
 # through a macOS service (preferences, keychain, a signal, the clipboard) or reaches loopback or a unix socket.
+# Round 1: another terminal (a pty of the test's own) is neither read nor written, and no new pty opens.
 ["server/test_b5_plan_mode_reads.py"]
-markers = 5
-cases = 29
+markers = 6
+cases = 30
 xfail = 0
 
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.

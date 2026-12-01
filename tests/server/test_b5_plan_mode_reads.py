@@ -66,10 +66,24 @@ def _write_allows(text: str) -> list[str]:
     return [line.strip() for line in text.splitlines() if line.lstrip().startswith("(allow") and "write" in line]
 
 
-#: The base's device list (sandbox_profile.default_deny_profile), the only other place a read-only command writes.
+#: The base's device list less the ptys (`default_deny_profile(terminals=False)`), the only other place a read-only
+#: command writes: its own output, never another terminal.
 DEVICES = ('(allow file-read* file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") '
-           '(literal "/dev/ptmx") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd") '
-           '(regex #"^/dev/ttys[0-9]+$"))')
+           '(literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))')
+TTYS = '(regex #"^/dev/ttys[0-9]+$")'
+
+
+def test_read_only_reaches_no_other_terminal(roots):
+    """Round 1, item 3: no read, write or ioctl on another terminal's device (`cat /dev/ttys003`, an OSC 52 escape
+    into it) and no new pty: `/dev/ttysN`, `/dev/ptmx` and `pseudo-tty` are gone; ioctl stays on `/dev/tty` only.
+    Today's profile keeps them (act mode is unchanged here)."""
+    text, today = _profile(roots, read_only=True), _profile(roots, read_only=False)
+    assert TTYS in today and '(literal "/dev/ptmx")' in today and "(allow pseudo-tty)" in today
+    assert "pseudo-tty" not in text
+    assert [line.strip() for line in text.splitlines() if TTYS in line or "/dev/ptmx" in line] == [
+        f'(deny file-read* file-write* file-ioctl (literal "/dev/ptmx") {TTYS})']     # reads are broad otherwise
+    assert [line.strip() for line in text.splitlines() if "(allow file-ioctl" in line] == [
+        '(allow file-ioctl (literal "/dev/tty"))']
 
 
 def test_read_only_writes_only_the_runs_temp_folder_and_the_devices(roots):
@@ -283,18 +297,49 @@ async def test_a_write_the_kernel_refused_says_plan_mode_and_counts_as_run(plan_
         read_only=True)
     untrusted.track_turn(CONV)
     result, _ = await _call({"command": "curl https://example.com > out.txt"})
-    assert plan_mode["ran"] and result["note"] == command_gate.PLAN_RAN_NOTE and "executed" not in result
-    assert "outside_sandbox" not in result["note"] and untrusted.external_seen()
+    assert plan_mode["ran"] and result["note"].endswith(command_gate.PLAN_RAN_NOTE) and "executed" not in result
+    assert untrusted.external_seen()
 
 
-def test_the_plan_note_takes_the_place_of_every_other_way_out():
-    def explained(stderr, **kw):
-        return terminal_exec.explain({"ok": False, "exit_code": 1, "stdout": "", "stderr": stderr, "cwd": "/w",
-                                      "sandbox": "workspace"}, cwd=Path("/w"), closed=[], mode="workspace",
-                                     timed_out=False, command="x", **kw)
-    for stderr in ("x: Operation not permitted", "launchctl: Operation not permitted", "error: something else"):
-        assert explained(stderr, read_only=True)["note"] == command_gate.PLAN_RAN_NOTE
-        assert explained(stderr).get("note") != command_gate.PLAN_RAN_NOTE
+def _explained(stderr, *, command="x", closed=(), **kw):
+    return terminal_exec.explain({"ok": False, "exit_code": 1, "stdout": "", "stderr": stderr, "cwd": "/w",
+                                  "sandbox": "workspace"}, cwd=Path("/w"), closed=list(closed), mode="workspace",
+                                 timed_out=False, command=command, **kw)
+
+
+def test_a_failure_with_no_refusal_gets_no_plan_note():
+    """Round 1, item 2: `grep` with no match, or any failure whose output shows no refusal, isn't put down to plan
+    mode."""
+    for stderr in ("", "error: something else", "grep: no such file"):
+        assert command_gate.PLAN_RAN_NOTE not in str(_explained(stderr, read_only=True).get("note"))
+
+
+@pytest.mark.parametrize("stderr", ["curl: (6) Could not resolve host: example.com",
+                                    "urllib.error.URLError: <urlopen error [Errno 8] nodename nor servname provided>"])
+def test_a_network_call_with_no_network_gets_the_plan_note(stderr):
+    assert _explained(stderr, read_only=True)["note"] == command_gate.PLAN_RAN_NOTE
+    assert "note" not in _explained(stderr)
+
+
+def test_the_plan_note_is_added_to_every_other_note():
+    """Round 1, item 2: a closed folder's note, read_file's and launchctl's stay, with the plan note after them, so
+    the model doesn't plan a step that will still fail after Start."""
+    from server.services import tool_outputs
+    desktop, saved = Path.home() / "Desktop", tool_outputs.outputs_dir() / "a.txt"
+    cases = {
+        "a closed folder": dict(stderr=f"ls: {desktop}: Operation not permitted", command=f"ls {desktop}",
+                                closed=[desktop]),
+        "read_file": dict(stderr=f"cat: {saved}: Operation not permitted", command=f"cat {saved}"),
+        "launchctl": dict(stderr="/bin/sh: /bin/launchctl: Operation not permitted", command="launchctl list"),
+    }
+    for name, case in cases.items():
+        plain, planned = _explained(**case)["note"], _explained(**case, read_only=True)["note"]
+        assert planned == f"{plain} {command_gate.PLAN_RAN_NOTE}", name
+    assert "read_file" in _explained(**cases["read_file"])["note"]
+    assert command_gate.LAUNCHCTL_RAN_NOTE in _explained(**cases["launchctl"])["note"]
+
+
+def test_a_time_limit_and_a_success_get_no_plan_note():
     timed = terminal_exec.explain({"ok": False, "exit_code": -9, "stdout": "", "stderr": "", "cwd": "/w",
                                    "sandbox": "workspace", "error": "stopped after 5 s"}, cwd=Path("/w"), closed=[],
                                   mode="workspace", timed_out=True, command="x", read_only=True)
@@ -344,6 +389,58 @@ async def test_a_read_only_plan_stays_read_only_whatever_the_mode_is_now(plan_mo
     await tool_execute.run_executor("run_command", {"command": "ls"}, executors.RunCommandExecutor(), plan, None,
                                     _Turn())
     assert plan_mode["ran"][0]["read_only"] is True
+
+
+async def test_a_plan_settled_in_plan_mode_runs_read_only_after_a_switch_out(plan_mode, monkeypatch):
+    """Round 1, item 4: plan mode at the gate, another mode by the time the executor starts. The gate's own plan
+    (`CommandPlan.read_only`) is what keeps it read-only: the executor's re-read alone would let it write."""
+    async def in_plan(_conversation_id):
+        return terminal_exec.CONVERSATION.get() is None      # the gate and plan_refusal: plan; the executor: not
+    monkeypatch.setattr(permissions, "in_plan_mode", in_plan)
+    await _call({"command": "ls"})
+    [ran] = plan_mode["ran"]
+    assert (ran["read_only"], ran["offline"]) == (True, True)
+
+
+@pytest.mark.parametrize("sandbox", [True, False])
+async def test_terminal_exec_run_passes_read_only_to_the_wrapper(monkeypatch, tmp_path, sandbox):
+    """Round 1, item 4: `run` hands `read_only` to the sandbox's wrapper (and only in the sandbox)."""
+    seen = []
+
+    def wrapper(*_a, **kw):
+        seen.append(kw.get("read_only"))
+        return None                                           # no seatbelt: an offline run then doesn't start
+    monkeypatch.setattr(command_sandbox, "wrapper", wrapper)
+    monkeypatch.setattr(command_sandbox, "outside_wrapper", lambda **kw: None)
+    for flag in (True, False):
+        await terminal_exec.run("true", cwd=tmp_path, offline=True, sandbox=sandbox, read_only=flag)
+    assert seen == ([True, False] if sandbox else [])
+
+
+@pytest.mark.parametrize("mode, read_only", [("plan", True), ("ask_risky", False)])
+async def test_a_read_only_run_uses_no_outside_grant(plan_mode, monkeypatch, mode, read_only):
+    """Round 1, item 5: the gate let the command out under this conversation's stored grant; in plan mode when the
+    executor starts, it runs read-only in the sandbox, so no grant row is written and it isn't `ran_outside_sandbox`.
+    In another mode the grant is used, as today (the control)."""
+    async def chosen(_conversation_id):
+        return mode
+    monkeypatch.setattr(permissions, "_chosen", chosen)
+    grant, noted = object(), []
+
+    async def found(*_a, **_kw):
+        return grant
+
+    async def note(*a, **kw):
+        noted.append(a)
+    monkeypatch.setattr(command_gate, "_outside_grant", found)
+    monkeypatch.setattr(permissions, "note_standing", note)
+    plan = command_gate.CommandPlan(command="ls", sandbox_on=True, confined=True, run_outside=True, by_grant=True)
+    result = await tool_execute.run_executor("run_command", {"command": "ls"}, executors.RunCommandExecutor(), plan,
+                                             None, _Turn())
+    [ran] = plan_mode["ran"]
+    assert ran["read_only"] is read_only and ran["sandbox"] is read_only
+    assert (bool(noted), bool(result.get("ran_outside_sandbox"))) == (not read_only, not read_only)
+    assert "grant_note" not in result and "read_only" not in result
 
 
 async def test_in_plan_mode_with_the_sandbox_gone_since_the_gate_nothing_runs(plan_mode, monkeypatch):
@@ -455,6 +552,29 @@ def test_reads_run_read_only(kernel, read):
 #: The suite pins HOME to a throwaway folder (tests/real_data_dir_guard.py); the preferences and keychain cases run
 #: with the user's own, where the login keychain is, so a refusal is the kernel's and not a missing keychain.
 USER = {**os.environ, "HOME": pwd.getpwuid(os.getuid()).pw_dir}
+
+
+@pytest.mark.macos
+@macos
+def test_no_other_terminal_is_read_or_written(kernel):
+    """Round 1, item 3: a terminal the test opens (a pty pair of its own) is neither written into (an escape sequence
+    could set a terminal's clipboard or post a notification) nor read, and no new pty opens. Today's profile reaches
+    it (the control)."""
+    master, slave = os.openpty()
+    name = os.ttyname(slave)
+    try:
+        for command in (f"printf zz-arslan-b5 > {name}", f"head -c 1 < {name}",
+                        "python3 -c 'import os; os.openpty()'"):
+            result = _sandboxed(_profile(kernel, read_only=True), command, kernel["ws"], kernel["temp"])
+            assert result.returncode != 0, command
+        os.set_blocking(master, False)
+        with pytest.raises(BlockingIOError):
+            os.read(master, 64)                               # nothing reached the terminal
+        today = _sandboxed(_profile(kernel, read_only=False), f"printf zz > {name}", kernel["ws"], kernel["temp"])
+        assert today.returncode == 0 and os.read(master, 64)
+    finally:
+        os.close(master)
+        os.close(slave)
 
 
 def _defaults_domain() -> bool:

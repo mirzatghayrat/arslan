@@ -571,6 +571,18 @@ def _launchctl_eperm(result: dict, *, only: bool = False) -> bool:
 _LAUNCHCTL_EPERM = re.compile(r"""(?:^|[\s/'"])launchctl(?=[:'"]|$)""", re.IGNORECASE)
 
 
+#: B5: a failed run's output that reads as a network call with no network (as project_verify's `_NETWORK`). A reading of
+#: the output, so only whether the plan-mode note is added, never a verdict.
+_OFFLINE_FAILED = re.compile(r"ENOTFOUND|EAI_AGAIN|ECONNREFUSED|getaddrinfo|Could not resolve host|nodename nor servname|"
+                             r"Name or service not known|Temporary failure in name resolution|Network is unreachable|"
+                             r"No route to host|urlopen error|NewConnectionError", re.I)
+
+
+def _went_offline(result: dict) -> bool:
+    return not result.get("ok") and bool(_OFFLINE_FAILED.search(
+        f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
+
+
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
             no_launchctl: bool = False, read_only: bool = False) -> dict:
@@ -581,8 +593,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     named in its note (no `outside_sandbox` hint: leaving the sandbox is no way to reach them) and kept on the result
     for the tool loop's card (`net_refused`, which it takes off). `no_launchctl` (v0.1.66): the outside floor never
     started launchctl, because no click on its own card let this run out; an EPERM line that names it says so.
-    `read_only` (B5): a plan-mode command. When it failed, the note says plan mode is why, in place of any other (none
-    of their ways out, leaving the sandbox or a once-only card, is open in plan mode)."""
+    `read_only` (B5): a plan-mode command. When its output shows the sandbox refused something, or a network call
+    with no network, the note adds that plan mode may be why. Any other failure (`grep` with no match) gets no such
+    note, and every other note stays."""
     from server.services import command_sandbox, net_policy
     net = net_policy.refusal_note(net_refused) if net_refused else ""
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds
@@ -660,9 +673,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     if mode == "outside" and not result["ok"] and no_launchctl and _launchctl_eperm(result):
         from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
-    if read_only and not result["ok"] and not timed_out:      # a time limit keeps its own text (M2 counts it)
-        from server.orchestrator import command_gate
-        result["note"] = command_gate.PLAN_RAN_NOTE
+    if read_only and not timed_out and (command_sandbox.stopped_by_sandbox(result) or _went_offline(result)):
+        from server.orchestrator import command_gate        # B5: added to the other notes, which stay
+        result["note"] = f"{result.get('note') or ''} {command_gate.PLAN_RAN_NOTE}".strip()
     if net:
         result["net_refused"] = list(net_refused)
         if result.get("note") != net:               # its output showed no refusal a reader above knows

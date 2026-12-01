@@ -60,13 +60,23 @@ def _fresh(execution_db, monkeypatch, tmp_path):
     net_policy._reset_for_tests()
 
 
+class _Calls(list):
+    """What `ran` records, and `read_only` beside it."""
+
+    def __init__(self):
+        super().__init__()
+        self.read_only: list = []
+
+
 @pytest.fixture
 def ran(monkeypatch):
-    """terminal_exec.run replaced: records (command, sandbox, offline, cwd) for every command that would start."""
-    calls: list[tuple] = []
+    """terminal_exec.run replaced: records (command, sandbox, offline, cwd) for every command that would start, and
+    (B5) whether it ran read-only, in `read_only`."""
+    calls = _Calls()
 
     async def run(command, **kw):
         calls.append((command, kw.get("sandbox"), kw.get("offline"), str(kw.get("cwd"))))
+        calls.read_only.append(kw.get("read_only"))
         return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "cwd": str(kw.get("cwd")), "sandbox": "workspace"}
     monkeypatch.setattr(terminal_exec, "run", run)
     return calls
@@ -223,8 +233,10 @@ _FIRE_BY_MODE = {"plan": "read_only", "ask": "ask_all_note", "ask_risky": "runs"
 async def test_a_fires_outcome_in_each_of_the_four_modes(ran, tmp_path, mode):
     await _set(default_permission_mode=mode)
     out = await _fire("ls")
-    outcome = ("runs" if ran == [("ls", True, False, _own(tmp_path))] and out.get("ok") is not False else
-               "read_only" if ran == [("ls", True, True, _own(tmp_path))] and out.get("ok") is not False else
+    outcome = ("runs" if ran == [("ls", True, False, _own(tmp_path))] and ran.read_only == [False]
+               and out.get("ok") is not False else
+               "read_only" if ran == [("ls", True, True, _own(tmp_path))] and ran.read_only == [True]
+               and out.get("ok") is not False else
                "ask_all_note" if ran == [] and out.get("note") == command_gate.FIRE_ASK_ALL_NOTE else repr(out))
     assert outcome == _FIRE_BY_MODE[mode]
 
