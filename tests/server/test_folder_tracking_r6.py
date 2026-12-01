@@ -171,6 +171,9 @@ def test_no_cwd_equals_main(corpus, monkeypatch, prefix_never_tracks, tmp_path):
         elif later_option_command(text, before, after, main_rules):
             options += 1
             before, main_rules = after, tp.ask_rules(text)
+        elif tp.runs_launchctl(text) and after == tp.assess(text, outside=True):
+            # v0.1.66 (the launchd gap): launchctl reads inside as it does outside (test_launchctl_exec_deny_0166).
+            before, main_rules = after, tp.ask_rules(text, outside=True)
         assert (after.level, after.rule, after.reason) == (before.level, before.rule, before.reason), text
         assert tp.ask_rules(text) == main_rules, text
         main_read, reading = baseline.shell_grammar.read(text), sg.read(text)

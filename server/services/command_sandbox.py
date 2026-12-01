@@ -507,6 +507,26 @@ def _inside(path: Path, folders: list[Path]) -> bool:
     return any(path == folder or folder in path.parents for folder in folders)
 
 
+#: v0.1.66 (the launchd gap): the system's launchctl, by its real path. launchd's disabled-services database (`launchctl
+#: disable`/`enable`, and an override `unload -w` writes) is changed by launchd for its caller, so no file rule sees it,
+#: and launchd lets a sandboxed caller do it (measured on macOS 27.2.1: `disable gui/UID/<label>` succeeded from the
+#: commands profile). So the commands profile, and the outside floor where it holds the run-later files, never start
+#: it: a link to it is judged by its real path. `LAUNCHCTL_ANY` adds every other executable named launchctl, in any letter case (#1052
+#: review: Xcode's simulator runtimes ship their own; on 27.2.1 none of them changed launchd's state even unsandboxed,
+#: and a copy under another name is killed by code signing, both measured on 27.2.1 only, not on macOS 11-12). Not
+#: covered: another program that talks to launchd itself through libxpc (an interpreter the system ships can), which
+#: no exec rule sees; it is open, assumed reachable (the user's decision, 2026-12-01).
+LAUNCHCTL = "/bin/launchctl"
+#: Any letter case (#1052 round 2): APFS is case-insensitive, and SBPL's regex has no `(?i)` (measured on 27.2.1: with
+#: it, the rule refused nothing, not even the lower-case name), so each letter is a class.
+LAUNCHCTL_ANY = r"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"
+
+
+def _no_launchctl() -> tuple[str, str]:
+    """The two `process-exec` filters that keep launchctl from starting (`LAUNCHCTL`)."""
+    return literal(Path(LAUNCHCTL)), regex(LAUNCHCTL_ANY)
+
+
 def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool = False, closed: list[Path] = (),
                      readable: list[Path] = (), copies: list[Path] = (), network: NetworkMode | None = None,
                      proxy_port: int | None = None, denied_ports: tuple[int, ...] = (),
@@ -651,6 +671,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.deny("file-write*", *hold.by_name)
     if trust_service and network == NetworkMode.PROXY:
         after.allow("mach-lookup", _TRUST_SERVICE)
+    after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
     after.allow_paths("file-read*", map(_real, copies), literal)
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
@@ -820,7 +841,7 @@ def _pin_all(names, *, extra=()) -> list[root_pin.Pin]:
 
 
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
-                    run_later_in: Path | None = None, closed: list[Path] = ()) -> str:
+                    run_later_in: Path | None = None, closed: list[Path] = (), no_launchctl: bool = False) -> str:
     """S2a-1 piece 4 (decision U11): what a command the user let out of the sandbox, or one run with
     the sandbox off, still may not do — send Apple Events, reach the network when offline, read or
     write Arslan's own data, keys and Hands' folder (files and sockets). The user's secrets stay open:
@@ -831,7 +852,12 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     HR-1: `run_later_in` (the work folder) is given when the command left the sandbox under this conversation's
     grant, with no click on its own card: then the files that make something run later stay unwritable, anywhere,
     as inside the sandbox (ruling 2: only that click lifts them). `closed` (the user's closed folders) only tells
-    that walk which folders it never lists (#813 review 8); nothing is closed by it out here."""
+    that walk which folders it never lists (#813 review 8); nothing is closed by it out here.
+
+    v0.1.66 (the launchd gap, the user's decision of 2026-12-01): launchctl never starts here unless the user clicked
+    this command's own card: under a stored grant (`run_later_in`) and under Full access's yes with no click
+    (`no_launchctl`), as in the sandbox (`LAUNCHCTL`). A launchd override changes what runs later, as a LaunchAgent
+    file does, and a build tool that runs launchctl itself isn't read as launchctl."""
     rules = Profile("allow")
     rules.deny("appleevent-send")
     if offline:
@@ -855,6 +881,8 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
         rules.deny("file-write*", *run_later.home_filters(Path.home()))   # LaunchAgents and login items
         if hold.at_targets:                 # #813 review 10: the held names at a link's real path
             rules.deny("file-write*", *hold.at_targets)
+    if hold is not None or no_launchctl:    # v0.1.66: a yes that wasn't the user's click on this card (`LAUNCHCTL`)
+        rules.deny("process-exec", *_no_launchctl())
     held = held_ancestors([Path("/")], arslan_protected(), planted=cap6b_spellings(plugin_folder),
                           kept=hold.kept if hold is not None else ())
     if held:
@@ -866,7 +894,8 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
 
 
 def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
-                    run_later_in: Path | None = None, closed: list[Path] = ()) -> list[str] | None:
+                    run_later_in: Path | None = None, closed: list[Path] = (),
+                    no_launchctl: bool = False) -> list[str] | None:
     """The sandbox-exec prefix with the minimal profile, or None where seatbelt cannot start (then a
     command outside the sandbox runs as before). As `wrapper`: `-f` and a file the caller removes; `TooManyLinks`
     past the link cap when it holds the run-later files. SBX-9: the work folder it holds them in is pinned, as in
@@ -877,7 +906,7 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
     try:
         with root_pin.pinned(pins):
             text = minimal_profile(offline=offline, copies=copies, closed=closed,
-                                   run_later_in=pins[0].path if pins else None)
+                                   run_later_in=pins[0].path if pins else None, no_launchctl=no_launchctl)
     except BaseException:
         root_pin.release(pins)
         raise

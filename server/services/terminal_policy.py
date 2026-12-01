@@ -1296,6 +1296,29 @@ _REACH_HELP = frozenset({"help", "version", "-h", "--help", "-help", "--version"
 _NETWORKSETUP_READS = re.compile(r"-(?:get|list|print|show|is)\w*|-help|-version")
 
 
+def _launchctl_words(commands: tuple[tuple[str, ...], ...]) -> tuple[tuple[str, ...], ...]:
+    """v0.1.66 (the launchd gap): the reader's launchctl commands. launchd changes its own state for a sandboxed caller
+    (its disabled-services database), so inside the sandbox launchctl reads as it does outside: every verb off
+    `_REACH_READ_ONLY`, a verb a later macOS adds included, asks `outside-reach`. The kernel is what holds it: the
+    commands profile never starts launchctl (`command_sandbox.LAUNCHCTL`); this reading only routes the command to
+    the card that lets it out (`command_gate`). Read as launchctl: the bare name in any case, and inside the wrappers the
+    reader unwraps (`sh -c`, `env`). Not read as launchctl: a path (`/bin/launchctl`), a variable, `PATH=`, `env -i`,
+    `zsh -c`, `xargs`, `find -exec` and an interpreter's subprocess. Those read `unreadable` as any such text does, so
+    they get the general card or note, and only the kernel holds them (terminal_exec's note names launchctl when the
+    EPERM line does)."""
+    return tuple(words for words in commands if words and words[0].rsplit("/", 1)[-1].lower() == "launchctl")
+
+
+def runs_launchctl(command: str) -> bool:
+    """One of the reader's commands is launchctl, whatever its verb (`_launchctl_words`)."""
+    return bool(_launchctl_words(_command_words(str(command or ""))))
+
+
+def launchctl_acts(command: str) -> bool:
+    """A launchctl command the reader reads, with a verb that isn't a read (`_launchctl_words`)."""
+    return _reaches_outside(_launchctl_words(_command_words(str(command or ""))))
+
+
 def _reaches_outside(commands: tuple[tuple[str, ...], ...]) -> bool:
     for words in commands:
         if not words:
@@ -1590,7 +1613,8 @@ def _layer_two(texts: tuple[str, ...], commands: tuple[tuple[str, ...], ...], *,
     if _deletes_outside(texts) or moved_outside or "delete-outside" in named_rules:
         found.insert(0, _DELETE_OUTSIDE)
     # S2a-3 step 5: on the words themselves, never through `_named_rules` (its `_fully_accounted` fallback reads text)
-    if outside and not found and _reaches_outside(commands):
+    # v0.1.66 (the launchd gap): launchctl reads the same inside the sandbox as outside it (`_launchctl_words`).
+    if not found and _reaches_outside(commands if outside else _launchctl_words(commands)):
         found.append(OUTSIDE_REACH)
     seen: set[str] = set()
     return [(k, w) for k, w in found if not (k in seen or seen.add(k))]

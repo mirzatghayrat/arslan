@@ -58,6 +58,10 @@ NOT_PROGRAMS = [STAND_IN, f"{STAND_IN} --{STAND_IN}", "cat at", "ls open", "cat 
 def test_a_gap_asks_once_outside_and_runs_inside(command):
     assert tp.assess(command, outside=True) == tp.Assessment("ask", REACH, tp.OUTSIDE_REACH[1])
     assert tp.ask_rules(command, outside=True) == {REACH} and tp.risk_grade(command, outside=True) == "MEDIUM"
+    if tp.runs_launchctl(command):
+        # v0.1.66 (the launchd gap): launchctl reads the same inside the sandbox (test_launchctl_exec_deny_0166).
+        assert tp.assess(command) == tp.assess(command, outside=True)
+        return
     assert tp.assess(command) == tp.Assessment("run") and tp.ask_rules(command) == set()
     assert tp.risk_grade(command) == "LOW"
 

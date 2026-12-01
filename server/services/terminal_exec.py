@@ -18,6 +18,7 @@ import collections
 import contextlib
 import contextvars
 import os
+import re
 import signal
 from pathlib import Path
 
@@ -39,6 +40,9 @@ UNWRAPPED: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unwra
 # HR-1: set by the tool loop only, for one call let out of the sandbox by this conversation's grant with no click on
 # its own card: the outside floor keeps the files that make something run later unwritable (ruling 2).
 HOLD_RUN_LATER: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_hold_run_later", default=False)
+# v0.1.66 (the launchd gap, the user's decision of 2026-12-01): set by the tool loop only, for one call let out of the
+# sandbox with no click on its own card (a stored grant, or Full access's yes): the outside floor never starts launchctl.
+HOLD_LAUNCHCTL: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_hold_launchctl", default=False)
 
 # HR-1b: set by the tool loop only, for one call in the sandbox under this conversation's git_config grant.
 GIT_CONFIG: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_git_config", default=False)
@@ -201,7 +205,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
               offline: bool = False, sandbox: bool = False, closed: list[Path] = (),
               readable: list[Path] = (), copies: list[Path] = (), unwrapped: bool = False,
               hold_run_later: bool = False, git_config: bool = False, walk_root: Path | None = None,
-              open_once: Path | None = None) -> dict:
+              open_once: Path | None = None, hold_launchctl: bool = False) -> dict:
     """`sandbox`: run inside the workspace sandbox. Where seatbelt is missing or
     cannot start, the command runs as before and the result says
     sandbox="unavailable" (offline mode still refuses without isolation).
@@ -248,7 +252,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
         kw = dict(command=command, cwd=cwd, timeout_s=timeout_s, offline=offline, sandbox=sandbox, closed=closed,
                   readable=readable, copies=copies, unwrapped=unwrapped, tmp=tmp, temp_key=temp_key,
                   hold_run_later=hold_run_later, walk_root=walk_root, open_once=open_once if sandbox else None,
-                  pycache=pycache)
+                  pycache=pycache, hold_launchctl=hold_launchctl)
         viewed = (sandbox or hold_run_later) and command_sandbox.available()
         granted = git_config and sandbox
         result = await (_guarded(cwd, kw, granted=granted, viewed=viewed) if granted or viewed else _run(**kw))
@@ -362,7 +366,7 @@ async def trust_service_allowed() -> bool:
 async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbox: bool, closed: list[Path],
                readable: list[Path], copies: list[Path], unwrapped: bool, tmp: Path, temp_key: int,
                hold_run_later: bool = False, git_config_ok: bool = False, walk_root: Path | None = None,
-               open_once: Path | None = None, pycache: str | None = None) -> dict:
+               open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False) -> dict:
     # bash writes here-document temp files under TMPDIR and a nested zsh (`zsh -c`, a `#!/bin/zsh` script) under
     # TMPPREFIX: where /tmp is not writable a `python3 - <<'PY'` save would fail (0.1.49 bench). Both stay in the run's folder.
     # Off the event loop: before the supervisor's prewarm, the first call reads the login shell (#674 review).
@@ -409,7 +413,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         try:
             prefix = await command_sandbox.in_thread(
                 command_sandbox.outside_wrapper, offline=offline, copies=copies,
-                run_later_in=cwd if hold_run_later else None, closed=closed) or []
+                run_later_in=cwd if hold_run_later else None, closed=closed, no_launchctl=hold_launchctl) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "outside", command_sandbox.links_note(cwd))
         except root_pin.Swapped as exc:
@@ -434,6 +438,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                         "GIT_CONFIG_VALUE_0": ""})
         return await _execute(command, prefix=prefix, cwd=cwd, env=env, temp_key=temp_key, timeout_s=timeout_s,
                               offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
+                              hold_launchctl=hold_launchctl,
                               git_config_ok=git_config_ok, net_run=run)
     finally:
         net_policy.end_run(run)             # its connections too: none outlives it (Codex round 1, F2)
@@ -462,7 +467,7 @@ def _swapped(cwd: Path, mode: str, exc) -> dict:
 
 async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, temp_key: int, timeout_s: int,
                    offline: bool, closed: list[Path], mode: str, hold_run_later: bool,
-                   git_config_ok: bool = False, net_run=None) -> dict:
+                   git_config_ok: bool = False, net_run=None, hold_launchctl: bool = False) -> dict:
     from server.services import command_sandbox, net_policy, root_pin, run_temp
     if offline and not prefix:
         return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
@@ -532,18 +537,40 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     if left_running and not timed_out:
         result["git_config_stopped"] = True
     return explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
-                   hold=hold_run_later, git_config=git_config_ok,
+                   hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
                    net_refused=tuple(net_run.refused) if net_run is not None else ())
 
 
+def _launchctl_refused(command: str, result: dict) -> bool:
+    """v0.1.66: the kernel refused launchctl in this run. The reader's launchctl words (a read verb, which the gate lets
+    through), or the EPERM line of a spelling the reader doesn't read as launchctl (a path, a variable, an
+    interpreter's subprocess), which names it."""
+    from server.services import terminal_policy
+    return terminal_policy.runs_launchctl(command) or _launchctl_eperm(result)
+
+
+def _launchctl_eperm(result: dict, *, only: bool = False) -> bool:
+    """An EPERM line that names launchctl as the program it couldn't start; `only`: and no other EPERM line."""
+    lines = [line for line in str(result.get("stderr") or "").splitlines() if "operation not permitted" in line.lower()]
+    named = [line for line in lines if _LAUNCHCTL_EPERM.search(line)]
+    return bool(named) and (not only or len(named) == len(lines))
+
+
+#: launchctl as the program an EPERM line names (`/bin/sh: /bin/launchctl: …`, Python's `…: 'launchctl'`), not a
+#: folder or file whose name merely contains the word.
+_LAUNCHCTL_EPERM = re.compile(r"""(?:^|[\s/'"])launchctl(?=[:'"]|$)""", re.IGNORECASE)
+
+
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
-            hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = ()) -> dict:
+            hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
+            no_launchctl: bool = False) -> dict:
     """What the model reads beside a finished command's output: why the sandbox stopped it, if it did. Records the
     SBX-7 denial code through run_trace, never on the result, once per run. `hold`: the outside floor held the files
     that make something run later (HR-1). `git_config`: it ran under the git_config grant (HR-1b), so a refusal on the
     repository's config doesn't offer the grant again. `net_refused` (NET-a): the sites the proxy refused this run,
     named in its note (no `outside_sandbox` hint: leaving the sandbox is no way to reach them) and kept on the result
-    for the tool loop's card (`net_refused`, which it takes off)."""
+    for the tool loop's card (`net_refused`, which it takes off). `no_launchctl` (v0.1.66): the outside floor never
+    started launchctl, because no click on its own card let this run out; an EPERM line that names it says so."""
     from server.services import command_sandbox, net_policy
     net = net_policy.refusal_note(net_refused) if net_refused else ""
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds
@@ -580,6 +607,10 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             run_trace.note_denial("proxy" if proxy else "eperm")
         result["note"] = (command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer))
+        if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
+            from server.orchestrator import command_gate
+            result["note"] = (f"{result.get('note') or ''} {command_gate.LAUNCHCTL_RAN_NOTE} "
+                              f"{command_gate.LAUNCHCTL_NOTE}").strip()
         # SBX-5b: a command that reached another app's listed private data is told how to ask for it, once.
         named = None if git else command_sandbox.app_data_named(
             f"{command}\n{result.get('stderr') or ''}\n{result.get('stdout') or ''}")
@@ -605,7 +636,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             from server.orchestrator import run_trace
             run_trace.note_denial("eperm")
         result["note"] = command_sandbox.git_note(git_config=offer)
-    elif mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result):
+    elif (mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result)
+          and not (no_launchctl and _launchctl_eperm(result, only=True))):
         result["note"] = ("Even outside the sandbox a command cannot read or write Arslan's own data, keys or "
                           "Arslan Hands' folder"
                           + (", nor, without the user's click on its own card, change files that make something run "
@@ -613,6 +645,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                           + ". Tell the user what you needed.")
     elif mode == "unavailable":
         result["sandbox_note"] = "ran without the sandbox: it is not available on this system"
+    if mode == "outside" and not result["ok"] and no_launchctl and _launchctl_eperm(result):
+        from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
+        result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
     if net:
         result["net_refused"] = list(net_refused)
         if result.get("note") != net:               # its output showed no refusal a reader above knows

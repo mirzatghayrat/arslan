@@ -58,6 +58,9 @@ def test_readonly_exceptions_do_not_hide_reach(text, outside):
         assert_policy(Case("readonly-exceptions", "operand", text))
         assert tp.assess(text, outside=True) == tp.Assessment("ask", *tp.OUTSIDE_REACH)
         assert tp.ask_rules(text, outside=True) == {tp.OUTSIDE_REACH[0]}
+    elif tp.runs_launchctl(text):
+        # v0.1.66 (the launchd gap): launchctl reads inside as it does outside (test_launchctl_exec_deny_0166).
+        assert tp.assess(text, outside=False) == tp.Assessment("ask", *tp.OUTSIDE_REACH)
     else:
         assert tp.assess(text, outside=False) == tp.Assessment("run")
         assert tp.ask_rules(text, outside=False) == set()
@@ -75,6 +78,11 @@ def test_inside_is_byte_identical_to_main(case):
     assert expected["text"] == case.text
     actual = {"assessment": asdict(tp.assess(case.text, outside=False)),
               "rules": sorted(tp.ask_rules(case.text, outside=False))}
+    if tp.runs_launchctl(case.text) and json.dumps(actual, sort_keys=True).encode() != expected["verdict"].encode():
+        # v0.1.66 (the launchd gap): launchctl reads inside as it does outside, by design (test_launchctl_exec_deny_0166);
+        # every other case stays byte-identical to main.
+        assert tp.assess(case.text) == tp.assess(case.text, outside=True), case.text
+        return
     assert json.dumps(actual, sort_keys=True).encode() == expected["verdict"].encode()
 
 

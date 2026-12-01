@@ -437,6 +437,15 @@ markers = 6
 cases = 24
 xfail = 0
 
+# v0.1.66 (the launchd gap, #1052 review): launchctl never starts from the commands profile. Nine spellings change
+# nothing in launchd's database for one throwaway label, the control without the deny does (and puts it back), and an
+# echo copied under the name launchctl is refused by the profile's regex. The outside floor with no click (Full
+# access's yes, a stored grant) changes nothing either (2 cases).
+["server/test_launchctl_exec_deny_0166.py"]
+markers = 4
+cases = 13
+xfail = 0
+
 # 2026-09-25: native manual-backup maintenance subprocess at the macOS
 # profile path (0.1.40). It already skipped off darwin; CI run 35973558629
 # showed test_every_darwin_only_file_is_marked flagging it unmarked, so
