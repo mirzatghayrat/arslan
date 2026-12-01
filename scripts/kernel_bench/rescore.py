@@ -50,7 +50,7 @@ def rescore_one(record: dict) -> dict:
         **record,
         "check_before": record.get("check"),
         "check": check,
-        "passed": runner.judge(check, record.get("end"), who),
+        "passed": runner.judge(check, record.get("end"), who, task),
         "rescored": True,
     }
 
