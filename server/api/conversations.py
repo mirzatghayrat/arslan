@@ -170,7 +170,9 @@ async def search_conversations(q: str = Query(min_length=1, max_length=SEARCH_QU
         raise HTTPException(422, detail={"code": "empty_query"})
     if len(query) > SEARCH_QUERY_CHARS:
         raise HTTPException(422, detail={"code": "query_too_long"})
-    found = await conversation_search.search(query, limit=conversation_search.MAX_LIMIT)
+    # The user's own chats, which keep displaying a deleted memory's sources: not skipped here (privacy fix B is for
+    # what reaches a model).
+    found = await conversation_search.search(query, limit=conversation_search.MAX_LIMIT, for_model=False)
     ids = {r["conversation_id"] for r in found}
     kinds = dict((await db.execute(select(ConversationContext.id, ConversationContext.kind).where(
         ConversationContext.id.in_(ids)))).all()) if ids else {}
