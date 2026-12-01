@@ -52,6 +52,11 @@ OPEN_ONCE: contextvars.ContextVar[Path | None] = contextvars.ContextVar("termina
 # ASK1-b round 1 (G2): set by the tool loop only, from the gate's plan, for a scheduled fire's command: it runs in the
 # sandbox or not at all (`executors.RunCommand`).
 SANDBOX_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_sandbox_only", default=False)
+# B5 (v0.1.66): set by the tool loop only. READ_ONLY, from the gate's plan: a plan-mode command, run in the sandbox,
+# offline, writing only in its run's temp folder (`command_sandbox.commands_profile(read_only=True)`). CONVERSATION:
+# whose command it is, so the executor reads the mode again when the command starts (`executors.RunCommand`).
+READ_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_read_only", default=False)
+CONVERSATION: contextvars.ContextVar[str | None] = contextvars.ContextVar("terminal_conversation", default=None)
 # L7-5: set for a goal job (`background_jobs._run`), never by the model: each of its commands, the host's `check:` runs
 # and the worker's alike, keeps Python's bytecode in a fresh, empty folder of its own under Arslan's data folder
 # (`PYTHONPYCACHEPREFIX`), removed after it. So no `__pycache__` is written beside the protected tests, and none
@@ -205,7 +210,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
               offline: bool = False, sandbox: bool = False, closed: list[Path] = (),
               readable: list[Path] = (), copies: list[Path] = (), unwrapped: bool = False,
               hold_run_later: bool = False, git_config: bool = False, walk_root: Path | None = None,
-              open_once: Path | None = None, hold_launchctl: bool = False) -> dict:
+              open_once: Path | None = None, hold_launchctl: bool = False, read_only: bool = False) -> dict:
     """`sandbox`: run inside the workspace sandbox. Where seatbelt is missing or
     cannot start, the command runs as before and the result says
     sandbox="unavailable" (offline mode still refuses without isolation).
@@ -228,7 +233,10 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
 
     SBX-5b: `open_once`, in the sandbox only, one app's listed folder the profile reopens read-only for this command
     (its once-only card's click, `command_gate._app_data`); a folder the profile refuses means the command doesn't
-    start."""
+    start.
+
+    B5 (v0.1.66): `read_only`, a plan-mode command: in the sandbox, offline, writing only in the run's temp folder. The
+    caller passes `sandbox` and `offline` too; a write the kernel refused is told it was plan mode (`explain`)."""
     from server.services import command_sandbox, execution_context, git_config_guard, run_temp, tool_outputs
     note = ""
     if git_config_guard.WATCHED:
@@ -252,7 +260,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
         kw = dict(command=command, cwd=cwd, timeout_s=timeout_s, offline=offline, sandbox=sandbox, closed=closed,
                   readable=readable, copies=copies, unwrapped=unwrapped, tmp=tmp, temp_key=temp_key,
                   hold_run_later=hold_run_later, walk_root=walk_root, open_once=open_once if sandbox else None,
-                  pycache=pycache, hold_launchctl=hold_launchctl)
+                  pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox)
         viewed = (sandbox or hold_run_later) and command_sandbox.available()
         granted = git_config and sandbox
         result = await (_guarded(cwd, kw, granted=granted, viewed=viewed) if granted or viewed else _run(**kw))
@@ -366,7 +374,8 @@ async def trust_service_allowed() -> bool:
 async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbox: bool, closed: list[Path],
                readable: list[Path], copies: list[Path], unwrapped: bool, tmp: Path, temp_key: int,
                hold_run_later: bool = False, git_config_ok: bool = False, walk_root: Path | None = None,
-               open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False) -> dict:
+               open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False,
+               read_only: bool = False) -> dict:
     # bash writes here-document temp files under TMPDIR and a nested zsh (`zsh -c`, a `#!/bin/zsh` script) under
     # TMPPREFIX: where /tmp is not writable a `python3 - <<'PY'` save would fail (0.1.49 bench). Both stay in the run's folder.
     # Off the event loop: before the supervisor's prewarm, the first call reads the login shell (#674 review).
@@ -393,7 +402,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             prefix = await command_sandbox.in_thread(
                 command_sandbox.wrapper, cwd, temp=tmp, offline=offline, closed=closed, readable=readable,
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
-                walk_root=walk_root, open_once=open_once) or []
+                walk_root=walk_root, open_once=open_once, read_only=read_only) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen
@@ -438,7 +447,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                         "GIT_CONFIG_VALUE_0": ""})
         return await _execute(command, prefix=prefix, cwd=cwd, env=env, temp_key=temp_key, timeout_s=timeout_s,
                               offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
-                              hold_launchctl=hold_launchctl,
+                              hold_launchctl=hold_launchctl, read_only=read_only,
                               git_config_ok=git_config_ok, net_run=run)
     finally:
         net_policy.end_run(run)             # its connections too: none outlives it (Codex round 1, F2)
@@ -467,7 +476,8 @@ def _swapped(cwd: Path, mode: str, exc) -> dict:
 
 async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, temp_key: int, timeout_s: int,
                    offline: bool, closed: list[Path], mode: str, hold_run_later: bool,
-                   git_config_ok: bool = False, net_run=None, hold_launchctl: bool = False) -> dict:
+                   git_config_ok: bool = False, net_run=None, hold_launchctl: bool = False,
+                   read_only: bool = False) -> dict:
     from server.services import command_sandbox, net_policy, root_pin, run_temp
     if offline and not prefix:
         return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
@@ -538,7 +548,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["git_config_stopped"] = True
     return explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
                    hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
-                   net_refused=tuple(net_run.refused) if net_run is not None else ())
+                   net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only)
 
 
 def _launchctl_refused(command: str, result: dict) -> bool:
@@ -561,16 +571,31 @@ def _launchctl_eperm(result: dict, *, only: bool = False) -> bool:
 _LAUNCHCTL_EPERM = re.compile(r"""(?:^|[\s/'"])launchctl(?=[:'"]|$)""", re.IGNORECASE)
 
 
+#: B5: a failed run's output that reads as a network call with no network (as project_verify's `_NETWORK`). A reading of
+#: the output, so only whether the plan-mode note is added, never a verdict.
+_OFFLINE_FAILED = re.compile(r"ENOTFOUND|EAI_AGAIN|ECONNREFUSED|getaddrinfo|Could not resolve host|nodename nor servname|"
+                             r"Name or service not known|Temporary failure in name resolution|Network is unreachable|"
+                             r"No route to host|urlopen error|NewConnectionError", re.I)
+
+
+def _went_offline(result: dict) -> bool:
+    return not result.get("ok") and bool(_OFFLINE_FAILED.search(
+        f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
+
+
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
-            no_launchctl: bool = False) -> dict:
+            no_launchctl: bool = False, read_only: bool = False) -> dict:
     """What the model reads beside a finished command's output: why the sandbox stopped it, if it did. Records the
     SBX-7 denial code through run_trace, never on the result, once per run. `hold`: the outside floor held the files
     that make something run later (HR-1). `git_config`: it ran under the git_config grant (HR-1b), so a refusal on the
     repository's config doesn't offer the grant again. `net_refused` (NET-a): the sites the proxy refused this run,
     named in its note (no `outside_sandbox` hint: leaving the sandbox is no way to reach them) and kept on the result
     for the tool loop's card (`net_refused`, which it takes off). `no_launchctl` (v0.1.66): the outside floor never
-    started launchctl, because no click on its own card let this run out; an EPERM line that names it says so."""
+    started launchctl, because no click on its own card let this run out; an EPERM line that names it says so.
+    `read_only` (B5): a plan-mode command. When its output shows the sandbox refused something, or a network call
+    with no network, the note adds that plan mode may be why. Any other failure (`grep` with no match) gets no such
+    note, and every other note stays."""
     from server.services import command_sandbox, net_policy
     net = net_policy.refusal_note(net_refused) if net_refused else ""
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds
@@ -579,7 +604,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     # step that exited 0 with its upstream or setting unsaved.
     held = command_sandbox.git_refused_paths(result, command=command, cwd=cwd, hold=hold)
     git = bool(held) and not command_sandbox.git_setup_failed(result, held)
-    if git:                                     # HR-2b: this conversation's next `git add`/`commit` asks first
+    if git and not read_only:       # HR-2b: this conversation's next `git add`/`commit` asks first (B5: none changed)
         from server.services import tool_outputs
         command_sandbox.GIT_REFUSED_IN.add(tool_outputs.conversation.get() or "")
     # HR-1b: refused on the repository's config only, in the sandbox, without the grant: the note offers it.
@@ -648,6 +673,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     if mode == "outside" and not result["ok"] and no_launchctl and _launchctl_eperm(result):
         from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
+    if read_only and not timed_out and (command_sandbox.stopped_by_sandbox(result) or _went_offline(result)):
+        from server.orchestrator import command_gate        # B5: added to the other notes, which stay
+        result["note"] = f"{result.get('note') or ''} {command_gate.PLAN_RAN_NOTE}".strip()
     if net:
         result["net_refused"] = list(net_refused)
         if result.get("note") != net:               # its output showed no refusal a reader above knows

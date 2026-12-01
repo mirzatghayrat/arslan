@@ -24,7 +24,8 @@ SOURCE = {
     "note": "Read these on GitHub, not a folder on this Mac.",
 }
 #: S5a: the conversation's mode in effect (`permissions.mode_for`).
-APPROVALS = {"plan": "plan: it only reads until the user presses Start", "ask": "every command asks",
+APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands too: read-only and offline)",
+             "ask": "every command asks",
              "ask_risky": "harmless commands run, the rest ask",
              "full_access": "full access: only money, sending, the network and the hard rules ask"}
 

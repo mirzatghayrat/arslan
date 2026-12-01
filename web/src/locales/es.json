@@ -1523,7 +1523,7 @@
   "modes": {
     "pillAria": "Modo de permisos: {{label}}",
     "plan": "Planificar",
-    "planLine": "Lee y escribe un plan. No cambia nada hasta que pulses Empezar.",
+    "planLine": "Lee y escribe un plan. Los comandos se ejecutan sin preguntar, solo de lectura y sin conexión. No cambia nada hasta que pulses Empezar.",
     "ask": "Preguntar en cada paso",
     "askLine": "Te pregunta antes de cada comando y de cada cambio.",
     "askRisky": "Preguntar solo si hay riesgo",

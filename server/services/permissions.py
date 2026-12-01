@@ -814,12 +814,21 @@ PLAN_REFUSAL = ("Plan mode: this conversation only reads and plans for now, so {
                 "and tell the user what you would change; they press Start to carry it out.")
 
 
+async def in_plan_mode(conversation_id: str | None) -> bool:
+    """Whether this conversation is in plan mode now (`_chosen`, read along its chain; unreadable never widens one)."""
+    return (await _chosen(conversation_id)) == "plan"
+
+
 async def plan_refusal(tool_key: str, args: dict, conversation_id: str | None) -> dict | None:
-    """S5a: in plan mode a command or any tool that isn't a read is refused, with a message; None otherwise."""
-    if (await _chosen(conversation_id)) != "plan":
+    """S5a: in plan mode any tool that isn't a read is refused, with a message; None otherwise. B5 (v0.1.66): not
+    `run_command`, which the command gate decides in plan mode (`command_gate._plan_mode`: read-only, offline, in the
+    sandbox, or refused there). `run_python` is still refused here."""
+    if not await in_plan_mode(conversation_id):
         return None
     from server.services import task_service
-    if tool_key not in ("run_command", "run_python") and await task_service.effect_of(tool_key, args) == "read":
+    if tool_key == "run_command":
+        return None
+    if tool_key != "run_python" and await task_service.effect_of(tool_key, args) == "read":
         return None
     return {"ok": False, "external": False, "executed": False, "code": "plan_mode",
             "error": PLAN_REFUSAL.format(tool=tool_key)}

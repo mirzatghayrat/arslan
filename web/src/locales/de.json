@@ -1523,7 +1523,7 @@
   "modes": {
     "pillAria": "Berechtigungsmodus: {{label}}",
     "plan": "Planen",
-    "planLine": "Liest und schreibt einen Plan. Ändert nichts, bis du auf Starten drückst.",
+    "planLine": "Liest und schreibt einen Plan. Befehle laufen ohne Nachfrage, nur lesend und offline. Ändert nichts, bis du auf Starten drückst.",
     "ask": "Bei jedem Schritt fragen",
     "askLine": "Fragt dich vor jedem Befehl und jeder Änderung.",
     "askRisky": "Nur bei Risiko fragen",

@@ -87,6 +87,9 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             git_config = terminal_exec.GIT_CONFIG.set(not outside and plan.git_config)   # HR-1b: the sandbox only
             once = terminal_exec.OPEN_ONCE.set(None if outside else plan.open_once)       # SBX-5b: the sandbox only
             only = terminal_exec.SANDBOX_ONLY.set(plan.sandbox_only)                # ASK1-b G2: a fire's command
+            # B5: a plan-mode command runs read-only; the executor reads this conversation's mode again as it starts.
+            read_only = terminal_exec.READ_ONLY.set(plan.read_only)
+            whose = terminal_exec.CONVERSATION.set(conversation_id if tool_key == "run_command" else None)
             # SMART-8: allowed, outside the sandbox and read with certainty: its targets go to the Trash.
             trash = delete_to_trash.TRASH.set(tool_key == "run_command" and deletes_outside
                                               and (outside or not confined)
@@ -100,6 +103,8 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 if cut is not None:
                     terminal_exec.OFFLINE.reset(cut)
                 delete_to_trash.TRASH.reset(trash)
+                terminal_exec.CONVERSATION.reset(whose)
+                terminal_exec.READ_ONLY.reset(read_only)
                 terminal_exec.SANDBOX_ONLY.reset(only)
                 terminal_exec.OPEN_ONCE.reset(once)
                 terminal_exec.GIT_CONFIG.reset(git_config)
@@ -116,11 +121,14 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 raise
             finally:
                 found, grant_use["found"] = grant_use["found"], None
-                if found is not None and grant_use["invoked"]:
+                # B5: a run the executor made read-only (plan mode as it started) stayed in the sandbox: no grant used.
+                read_only = isinstance(result, dict) and bool(result.pop("read_only", False))
+                ran_outside = ran_outside and not read_only
+                if found is not None and grant_use["invoked"] and not read_only:
                     from server.services import background_jobs, permissions
                     await permissions.note_standing(command_gate._outside_request(command), permissions.Context(
                         conversation_id, job_id=background_jobs._inside_job.get()), found)
-            if by_grant and not ran_outside and isinstance(result, dict):
+            if by_grant and not ran_outside and not read_only and isinstance(result, dict):
                 result["grant_note"] = ("this conversation's permission to run commands outside the sandbox was "
                                         "taken back; it ran in the sandbox")
             if plan.git_config and isinstance(result, dict) and result.pop("git_config_held", False):
