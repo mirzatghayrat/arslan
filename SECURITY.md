@@ -50,7 +50,12 @@ Please read these before exposing Arslan beyond a trusted local machine:
     - An MCP server's folder is checked for such links when it starts, and the server doesn't start when one is found or the check can't read a folder or entry; but a link added while or after it checks isn't caught.
     - `run_python` closes the skill and plugin folders by name but not Arslan's data or your caches, so one whose parent something else turned into a link into its fresh workspace before it started is reachable.
     - A folder something else renames between the file tools' check and their write isn't caught.
-  - *macOS services*: it reaches only a short list of macOS services and sockets (file events always; DNS and certificate checks when online), so it can't ask launchd, LaunchServices, Shortcuts or the pasteboard to act for it outside the sandbox.
+  - *macOS services*: it reaches only a short list of macOS services and sockets (file events always; DNS and certificate checks when online), so it can't ask LaunchServices, Shortcuts or the pasteboard to act for it outside the sandbox.
+    - *launchd is the exception.* It answers a command on a channel of its own, which no service rule covers.
+      - In v0.1.65 a sandboxed `launchctl disable` or `enable` changed launchd's list of disabled services (measured on macOS 27.2.1). Such a change outlasts the command and changes what runs at the next login.
+      - Since v0.1.66 a sandboxed command can't start `launchctl` at all, under any spelling. A link to it is judged by its real path. A copy is killed by macOS code signing: that was measured on macOS 27.2.1 only, not on macOS 11–12.
+      - launchd itself refuses a sandboxed caller's start, stop, kill, setenv, submit, remove and bootout of your own jobs (measured).
+      - **Open, assumed reachable:** a program that talks to launchd directly through its library, without `launchctl`, isn't stopped by the sandbox. An interpreter macOS ships can do this, and injected text could carry such a program. A planned fix reads launchd's override list before and after each sandboxed command and puts back anything that changed.
     - It can't listen on a port, send Apple Events or use POSIX shared memory and semaphores (a stock Python multiprocessing pool fails inside it).
   - *The network, online* (v0.1.64, SBX-6):
     - It reaches the network only through Arslan's own local proxy, which serves only a command that is running (each gets its own token in its proxy address, NET-a).
