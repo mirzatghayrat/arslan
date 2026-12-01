@@ -181,7 +181,8 @@ async def test_a_background_job_with_no_card_callback_takes_the_offline_branch(u
 async def test_with_no_card_callback_and_home_it_is_refused_not_run(unread, monkeypatch):
     monkeypatch.setattr(command_gate, "_unattended", AsyncMock(return_value="refused (stand-in)"))
     ex, result, _ = await _gate(monkeypatch, {"command": STAND_IN}, None, asker=object(), home=True)
-    assert ex.ran == [] and result == {"ok": False, "error": "refused (stand-in)"}
+    # R5 (v0.1.66): a gate refusal says the command never started.
+    assert ex.ran == [] and result == {"ok": False, "error": "refused (stand-in)", "executed": False}
 
 
 async def test_forbid_is_unchanged(monkeypatch):
