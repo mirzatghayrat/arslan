@@ -38,7 +38,8 @@ export interface MemoryEntry extends Omit<MemoryWrite, "sensitivity" | "use_poli
   expires_at: string | null;
   created_at: string;
   updated_at: string;
-  sources: { id: string; revision_id: string; kind: string; author: string; reference: Record<string, unknown> }[];
+  /** B1 provenance: `reference` names the conversation, message, run, task and tool it came from; `observed_at` is when. */
+  sources: { id: string; revision_id: string; kind: string; author: string; reference: Record<string, unknown>; observed_at: string | null }[];
   /** How it became active: user_form, explicit_user_request, auto_noticed, arslan_note (null while proposed). */
   confirmation_kind?: string | null;
   /** 0.1.55 §13: turns this week whose context carried it (from the turn receipts). */

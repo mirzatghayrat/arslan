@@ -162,7 +162,7 @@ async def remember(args, caller):
         # C7c-4: an expert's own memory (scope `expert`) takes no new writes. Refused here, never redirected to
         # the project or global scope: that would widen what a worker may write. decide_write refuses the scope too.
         return {"ok": False, "code": "memory_scope_denied"}
-    actor = ctx.actor("host")
+    actor = replace(ctx.actor("host"), tool="remember")
     scope = MemoryScope(kind="project", id=ctx.project_id) if ctx.project_id else MemoryScope(kind="global")
     kind = "experience" if args.get("kind") == "learning" else "preference"
     if action == "append" and caller.actor == "host" and kind == "preference":
@@ -248,7 +248,7 @@ async def note(args, caller):
     text = " ".join(untrusted.clean_body(args.get("text"), shown_only=True).split())
     if action != "remove" and not text:
         return {"ok": False, "code": "memory_text_required"}
-    actor = ctx.actor("host")
+    actor = replace(ctx.actor("host"), tool="memory_note")
     if member == "notes":
         actor = replace(actor, auto_activate_own_notes=not untrusted.external_seen())
     elif action == "add":

@@ -153,7 +153,7 @@ class MemoryRepository:
             "task_id": actor.task_id, "project_id": actor.project_id,
             "expert_id": actor.expert_id, "message_id": actor.source_message_id,
             "run_id": actor.source_run_id, "explicit_save_ref": actor.explicit_save_ref,
-            "conversation_id": actor.conversation_id,
+            "conversation_id": actor.conversation_id, "tool": actor.tool,
         }.items() if value is not None}
         if merged is not None:
             ref["merged"] = merged or True                    # MEM1: seen again, and what that changed (history)
