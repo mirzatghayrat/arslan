@@ -821,31 +821,17 @@ def shown_words(text: str) -> str:
     return shown_label(_authority_off(shown_label(text)))
 
 
-#: Argument keys whose value is run: passed through as given (#1042's narrowing), so a record of what runs reads as on
-#: main; scrubbing it by a url heuristic let its writer pick the host it showed. From the tool schemas
-#: (server/registry/tool_defs): `command` and `argv` (run_command, terminal.py; ssh_run, network.py), `code`
-#: (run_python, __init__.py; executors.RunPython), `script` (mac_applescript, mac.py). Not covered: an MCP tool's own
-#: keys, which no schema here names.
-COMMAND_KEYS = frozenset({"command", "argv", "code", "script"})
-
-
 def args_summary(args, limit: int = 200) -> str:
-    """The `tool_call` event's `args_summary`: the call's arguments as JSON, cut to `limit`. It reaches the phone as a
-    progress line, the Mac's replay and the run log. v0.1.66 (#1012's follow-up): every text value outside a command
-    (a reason, a query, a name) passes `shown_words` before the cut, so a url's userinfo there comes off as far as
-    `shown_words` reaches. A value under `COMMAND_KEYS` (a command, its argv, code, a script) passes as given, as on main: credentials in a command's record
-    are a follow-up of their own. Keys aren't scrubbed. The JSON's shape is unchanged."""
-    def clean(value, raw=False):
-        if raw:
-            return value
-        if isinstance(value, str):
-            return shown_words(value)
-        if isinstance(value, dict):
-            return {key: clean(item, key in COMMAND_KEYS) for key, item in value.items()}
-        if isinstance(value, (list, tuple)):
-            return [clean(item) for item in value]
-        return value
-    return json.dumps(clean(args), ensure_ascii=False)[:limit]
+    """The `tool_call` event's `args_summary`: the call's arguments as JSON, cut to `limit`, byte for byte as before
+    v0.1.66 (`json.dumps(args, ensure_ascii=False)[:200]`). It reaches the phone as a progress line, the Mac's replay
+    and the run log.
+
+    Every value passes as given (the user's decision, 2026-12-01, after #1042): a list of the keys whose value runs
+    can't be complete (an MCP tool's own keys, a nested argument, a file's content), and scrubbing a value that runs
+    by a url heuristic let whoever wrote it pick the host the record showed. Not covered: credentials in a tool's
+    arguments show as typed, as before v0.1.66. Follow-up: over every value of a record, it never names a host the
+    command doesn't contact, and credentials in it are hidden."""
+    return json.dumps(args, ensure_ascii=False)[:limit]
 
 
 def shown_label_name(text, limit: int) -> str:
