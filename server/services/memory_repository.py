@@ -661,11 +661,47 @@ class MemoryRepository:
             await self.db.execute(delete(ArslanSummary).where(ArslanSummary.id.in_(stale)))
         # Run prompts are still all cleared, as the user decided (B7, 2026-12-01: keep wiping them all).
         await self.db.execute(update(Run).values(system_prompt=None, injected_kb=None))
+        await self._erase_v1_copy(entry_id)
         await self._sync_index(entry_id)
         await self.db.refresh(entry)
         self.deletions_changed = True
         return {"id": entry_id, "status": "deleted", "version": entry.version,
                 "deletion_epoch": state.deletion_epoch}
+
+    async def _erase_v1_copy(self, entry_id):
+        """An install 0104 held (some v1 row had no copy) still has memory v1 and its map: erase this entry's v1 row
+        too, or its text would stay there and go into the next upgrade backup (review of PR4, round 2). Nothing to do
+        once 0104 dropped v1."""
+        if not await self.db.scalar(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_legacy_map'")):
+            return
+        from server.services.memory_migration import MemoryLegacyMap
+        mapping = (await self.db.execute(select(MemoryLegacyMap).where(
+            MemoryLegacyMap.c.entry_id == entry_id))).mappings().first()
+        if not mapping or mapping["migration_note"] == "v2_alias":
+            return
+        state = await self.state()
+        previous_phase = state.phase
+        state.phase = "maintenance"                   # past the guard triggers on `legacy_` tables
+        await self.db.flush()
+        if mapping["source_table"] in {"user_facts", "learnings"}:
+            for table in ("legacy_" + mapping["source_table"], mapping["source_table"]):
+                if await self.db.scalar(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:name"),
+                                        {"name": table}):
+                    await self.db.execute(text(f"DELETE FROM {table} WHERE id=:id"),
+                                          {"id": int(mapping["source_key"])})
+                    break
+        elif mapping["source_table"] == "spawns" and "memory_facts" in {
+                row[1] for row in (await self.db.execute(text("PRAGMA table_info(spawns)"))).all()}:
+            # C7c-5c: 0103 drops `spawns` (an upgraded install may keep an empty `spawns(id)` stub, no memory_facts).
+            spawn_id, index = map(int, mapping["source_key"].split(":"))
+            raw = await self.db.scalar(text("SELECT memory_facts FROM spawns WHERE id=:id"), {"id": spawn_id})
+            values = json.loads(raw) if isinstance(raw, str) else list(raw or [])
+            if index < len(values):
+                values[index] = ""
+                await self.db.execute(text("UPDATE spawns SET memory_facts=:values WHERE id=:id"),
+                                      {"values": json.dumps(values), "id": spawn_id})
+        state.phase = previous_phase
+        await self.db.flush()
 
     async def turn_entries(self, conversation_id: str, message_ids: set[int], run_ids: set[int]):
         """S3b: what undone turns of `conversation_id` taught: entries every source of which is one of those

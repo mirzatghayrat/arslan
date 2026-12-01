@@ -12,11 +12,13 @@ In order, inside the boot's transaction:
    before their tables go (`memory_activation.activate_sync`; a new install passes through it with nothing to copy).
 2. Pending v1 proposals (`kind != 'memory_v2'`: the graph's curation cards, notes appends and deletions included)
    are dismissed. Nothing lists or answers them any more; the rows stay for audit.
-3. Every v1 row must have its v2 copy: a `memory_legacy_map` row whose entry is in `memory_entries` (the user's
-   condition for the drop). If any has none, nothing is dropped. v1 and the map stay, the count is logged, and a
+3. The `user_facts` / `learnings` views go: they hold no rows, and a view left in place breaks a later table rebuild.
+   Then every v1 row must have its v2 copy: a `memory_legacy_map` row whose entry is in `memory_entries` (the user's
+   condition for the drop). If any has none, nothing else is dropped. The v1 tables and the map stay (a delete on a
+   held install erases its entry's v1 row, `memory_repository._erase_v1_copy`), the count is logged, and a
    `memory_migration_reports` row (`source_version` '0104', counts only) records the hold, so the question goes back
    to the user. 0104 is recorded either way: a later migration decides what happens to a held install.
-4. Otherwise the two views (or the never-activated tables), `legacy_user_facts` and `legacy_learnings` (their guard
+4. Otherwise the never-activated tables `user_facts` / `learnings`, `legacy_user_facts` and `legacy_learnings` (their guard
    triggers go with them: SQLite drops a table's triggers with the table), `learnings_fts` (0025's index over
    learnings, never read), `memory_legacy_map` and `brain_usage_events` (the graph's usage log, only read by its
    timeline) are dropped.
@@ -73,6 +75,11 @@ def upgrade_sync(connection) -> None:
             "WHERE status='pending' AND kind != 'memory_v2'", (now,))
     objects = _objects(connection)
     uncopied = _uncopied(connection, objects)
+    for name in _V1:
+        if objects.get(name) == "view":
+            # The views hold no rows, and one left in place breaks a later table rebuild ("error in view"): they go
+            # even when the drop is held (review of PR4, round 2).
+            connection.exec_driver_sql(f"DROP VIEW {name}")
     if uncopied:
         logger.warning("memory v1 kept: %d row(s) have no v2 copy (%s); nothing dropped",
                        sum(uncopied.values()), ", ".join(f"{k}={v}" for k, v in sorted(uncopied.items())))
@@ -83,9 +90,7 @@ def upgrade_sync(connection) -> None:
                 (json.dumps({"v1_drop": "held", "uncopied_rows": uncopied}), now))
         return
     for name in _V1:
-        if objects.get(name) == "view":
-            connection.exec_driver_sql(f"DROP VIEW {name}")
-        elif objects.get(name) == "table":
+        if objects.get(name) == "table":
             connection.exec_driver_sql(f"DROP TABLE {name}")      # a never-activated install's, copied in step 1
     for name in ("legacy_user_facts", "legacy_learnings", "learnings_fts", "memory_legacy_map", "brain_usage_events"):
         connection.exec_driver_sql(f"DROP TABLE IF EXISTS {name}")

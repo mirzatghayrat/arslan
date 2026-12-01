@@ -53,7 +53,8 @@ def create_v1(connection) -> None:
 def activate_as_before_v0166(conn) -> None:
     """What activation did until v0.1.66 (memory_activation.py at v0.1.65): copy into v2, keep the v1 tables as
     read-only `legacy_` inputs behind guard triggers, put views of the same names over the copy, and build the index. The views are
-    trimmed to their id column; what matters here is that they depend on memory_legacy_map."""
+    trimmed to two columns; what matters here is that they read memory_legacy_map and memory_sources, as the real
+    ones did."""
     from server.services.memory_migration import migrate_legacy_sync
     migrate_legacy_sync(conn)
     for name in ("user_facts", "learnings"):
@@ -63,8 +64,9 @@ def activate_as_before_v0166(conn) -> None:
                 f"CREATE TRIGGER guard_legacy_{name}_{action.lower()} BEFORE {action} ON legacy_{name} "
                 "WHEN (SELECT phase FROM memory_store_state WHERE id=1) != 'maintenance' "
                 "BEGIN SELECT RAISE(ABORT, 'legacy_memory_is_read_only'); END")
-        conn.exec_driver_sql(f"CREATE VIEW {name} AS SELECT CAST(m.source_key AS INTEGER) AS id "
-                             f"FROM memory_legacy_map m WHERE m.source_table='{name}'")
+        conn.exec_driver_sql(f"CREATE VIEW {name} AS SELECT CAST(m.source_key AS INTEGER) AS id, "
+                             "(SELECT s.source_kind FROM memory_sources s WHERE s.entry_id = m.entry_id LIMIT 1) "
+                             f"AS source_kind FROM memory_legacy_map m WHERE m.source_table='{name}'")
     conn.exec_driver_sql(
         "CREATE VIRTUAL TABLE IF NOT EXISTS memory_entries_fts USING fts5(entry_id UNINDEXED, content)")
     conn.exec_driver_sql("DELETE FROM memory_entries_fts")

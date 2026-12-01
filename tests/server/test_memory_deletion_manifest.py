@@ -75,7 +75,7 @@ def test_size_and_entry_limits(monkeypatch):
 
 
 # "legacy" seeds a v1 row and migrates and activates it itself, so its database starts as an install from before
-# 0104 with memory on v1. Its v1 copy is not erased by the reconciliation; 0104 drops it whole on the next boot.
+# 0104 with memory on v1. The reconciliation erases its v1 copy too (review of PR4); 0104 drops the rest on the next boot.
 # Permanent: kept while migration from v1 exists (marker memory_v1 in pyproject.toml).
 @pytest.mark.parametrize("mode", ["entry_id", "fingerprint", pytest.param("legacy", marks=pytest.mark.memory_v1),
                                   "foreign_store", "malformed"])

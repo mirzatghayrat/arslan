@@ -156,7 +156,9 @@ def test_a_v1_row_without_a_v2_copy_holds_the_whole_drop(tmp_path, damage):
         with engine.begin() as conn:
             drop_v1(conn)
         after = _state(engine)
-        assert (after["v1"], after["guards"], after["contents"]) == (before["v1"], before["guards"], before["contents"])
+        # Only the two views go (they hold no rows, and would break a later table rebuild): round 2 of the review.
+        held = [n for n in before["v1"] if n not in ("user_facts", "learnings")]
+        assert (after["v1"], after["guards"], after["contents"]) == (held, before["guards"], before["contents"])
         assert after["proposals"] == AFTER["proposals"]
         assert _reports(engine) == [{"v1_drop": "held", "uncopied_rows": HELD[damage]}]
     engine.dispose()
@@ -181,5 +183,58 @@ async def test_a_held_install_still_boots(tmp_path):
         assert conn.exec_driver_sql("SELECT content FROM legacy_user_facts WHERE id=50").scalar() == (
             "Synthetic: never copied")
     assert _reports(engine) == [{"v1_drop": "held", "uncopied_rows": {"user_facts": 1}}]
-    assert V1 <= set(_state(engine)["v1"])
+    assert V1 - {"user_facts", "learnings"} <= set(_state(engine)["v1"])
+    engine.dispose()
+
+
+def _held(tmp_path):
+    engine = _engine(tmp_path)
+    with engine.begin() as conn:
+        activate_as_before_v0166(conn)
+        for statement in DAMAGE["an unmapped row"]:
+            conn.exec_driver_sql(statement)
+    with engine.begin() as conn:
+        drop_v1(conn)
+    return engine
+
+
+async def test_deleting_a_memory_on_a_held_install_erases_its_v1_row(tmp_path, monkeypatch):
+    """Round 2 of the review: a held install keeps v1, so a delete erases the entry's v1 row too, or its text would
+    go into the next upgrade backup."""
+    from arslan.companion.memory import MemoryActor
+    from server.db import session as db_session
+    from server.services.memory_repository import repository
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+    engine = _held(tmp_path)
+    with engine.connect() as conn:
+        entry_id, version = conn.exec_driver_sql(
+            "SELECT e.id, e.version FROM memory_legacy_map m JOIN memory_entries e ON e.id = m.entry_id "
+            "WHERE m.source_table = 'user_facts' AND m.source_key = '1'").one()
+    engine.dispose()
+    booted = build_engine(f"sqlite+aiosqlite:///{tmp_path / 'arslan.db'}")
+    monkeypatch.setattr(db_session, "AsyncSessionLocal",
+                        async_sessionmaker(booted, class_=AsyncSession, expire_on_commit=False))
+    try:
+        async with repository() as repo:
+            await repo.delete_entry(entry_id, version, MemoryActor(origin="user"))
+    finally:
+        await booted.dispose()
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'arslan.db'}")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT count(*) FROM legacy_user_facts WHERE id = 1").scalar() == 0
+        assert conn.exec_driver_sql("SELECT count(*) FROM legacy_user_facts WHERE id = 50").scalar() == 1
+        assert conn.exec_driver_sql("SELECT phase FROM memory_store_state").scalar() == "active"
+    engine.dispose()
+
+
+def test_a_held_install_can_still_rebuild_a_table(tmp_path):
+    """A view over the map left in place would fail a later rebuild of a memory table ("error in view")."""
+    engine = _held(tmp_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        sql = conn.exec_driver_sql("SELECT sql FROM sqlite_master WHERE name='memory_sources'").scalar()
+        conn.exec_driver_sql(sql.replace("memory_sources", "memory_sources_new", 1))
+        conn.exec_driver_sql("INSERT INTO memory_sources_new SELECT * FROM memory_sources")
+        conn.exec_driver_sql("DROP TABLE memory_sources")
+        conn.exec_driver_sql("ALTER TABLE memory_sources_new RENAME TO memory_sources")
     engine.dispose()
