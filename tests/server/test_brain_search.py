@@ -70,3 +70,51 @@ async def test_a_note_search_takes_the_words_literally(seeded):
     """% and _ are not wildcards: "_" alone matches only a note that has one."""
     body = await brain_api.brain_search(q="%", limit=20)
     assert [row for row in body["results"] if row["kind"] == "note"] == []
+
+
+async def _chunks(client, source, count, text_of):
+    async with client.db_maker() as s:
+        rows = [KnowledgeChunk(collection_id=3, source=source, chunk_index=i, text=text_of(i)) for i in range(count)]
+        s.add_all(rows)
+        await s.flush()
+        for row in rows:
+            await s.execute(text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
+                            {"r": row.id, "t": row.text})
+        await s.commit()
+
+
+async def test_many_chunks_of_one_material_do_not_crowd_another_out(seeded):
+    """The review's probe: 25 matching chunks of one material and 1 of another, grouped after the pool."""
+    await _chunks(seeded, "big.pdf", 25, lambda i: f"zebra zebra stripes {i}")
+    # One mention in a long chunk: FTS ranks it below all 25 of big.pdf's, so a 20-chunk pool left it out.
+    await _chunks(seeded, "other.md", 1, lambda i: "a long walk past the park and the river " * 20 + "zebra")
+    body = await brain_api.brain_search(q="zebra", limit=20)
+    assert {row["title"] for row in body["results"]} == {"big.pdf", "other.md"}
+    assert body["truncated"] is False
+
+
+async def test_a_full_chunk_pool_says_the_list_may_be_incomplete(seeded, monkeypatch):
+    monkeypatch.setattr(brain_api, "SEARCH_CHUNKS", 5)
+    await _chunks(seeded, "big.pdf", 25, lambda i: f"zebra notes part {i}")
+    body = await brain_api.brain_search(q="zebra", limit=20)
+    assert len(body["results"]) == 1 and body["truncated"] is True
+
+
+async def test_a_query_longer_than_500_characters_is_refused(seeded):
+    assert (await seeded.get("/api/v1/brain/search", params={"q": "x" * 501})).status_code == 422
+    assert (await seeded.get("/api/v1/brain/search", params={"q": "x" * 500})).status_code == 200
+
+
+async def test_without_a_task_context_no_cloud_embedding_provider_is_asked(seeded, monkeypatch):
+    """The query never leaves the machine: with no local embedding model installed, the vector route stops before it
+    would resolve the configured (possibly cloud) provider."""
+    from server.services import embedding_service, local_embedding
+    asked = []
+
+    async def cloud():
+        asked.append(True)
+        return object()
+    monkeypatch.setattr(embedding_service, "active_provider", cloud)
+    monkeypatch.setattr(local_embedding, "provider_if_ready", lambda: None)
+    body = await brain_api.brain_search(q="crypto_salt", limit=20)
+    assert asked == [] and body["ranking"] == "lexical"

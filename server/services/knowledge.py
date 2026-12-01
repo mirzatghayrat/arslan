@@ -74,7 +74,7 @@ def _bind(stmt, params: dict):
     return stmt
 
 
-async def _fts_route(db, query: str, where: str, params: dict) -> tuple[list[int], dict]:
+async def _fts_route(db, query: str, where: str, params: dict, cap: int = CANDIDATES) -> tuple[list[int], dict]:
     match = _safe_match_query(query)
     if not match:
         return [], {}
@@ -82,12 +82,12 @@ async def _fts_route(db, query: str, where: str, params: dict) -> tuple[list[int
         "SELECT kc.id, kc.source, kc.text, kc.collection_id, kc.spawn_id FROM knowledge_chunks_fts f "
         "JOIN knowledge_chunks kc ON kc.id = f.rowid "
         f"WHERE f.text MATCH :q AND {where} ORDER BY rank LIMIT :lim"), params)
-    rows = (await db.execute(stmt, {**params, "q": match, "lim": CANDIDATES})).all()
+    rows = (await db.execute(stmt, {**params, "q": match, "lim": cap})).all()
     return [r[0] for r in rows], {r[0]: (r[1], r[2], r[3], r[4]) for r in rows}
 
 
-async def _vector_route(db, query: str, where: str, params: dict) -> tuple[list[int], dict]:
-    """Cosine top-CANDIDATES over the scope's vectors (active model only).
+async def _vector_route(db, query: str, where: str, params: dict, cap: int = CANDIDATES) -> tuple[list[int], dict]:
+    """Cosine top-`cap` (CANDIDATES for retrieval) over the scope's vectors (active model only).
     Any failure or absence of provider/vectors → empty route (non-fatal)."""
     if not (query or "").strip():
         return [], {}
@@ -121,7 +121,7 @@ async def _vector_route(db, query: str, where: str, params: dict) -> tuple[list[
             if not rows:
                 return [], {}  # no embedding bill for an empty scope
             qvec = (await provider.embed([query]))[0]
-            top = CosineTopK(qvec, k=CANDIDATES, minimum=_MIN_COSINE)
+            top = CosineTopK(qvec, k=cap, minimum=_MIN_COSINE)
             while rows:
                 top.add(rows)
                 rows = await stream.fetchmany(BATCH_SIZE)
