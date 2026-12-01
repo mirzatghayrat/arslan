@@ -24,7 +24,9 @@ _KEY_LIMIT = re.compile(
     # therefore unreachable for the 403 one — a written answer that could never
     # be shown. Measured against a real key on 2026-08-24.
     r"openrouter_key_limit|api key's usage limit|key limit exceeded", re.I)
-_PAYMENT = re.compile(r"402|payment required|insufficient (credits|balance|funds)", re.I)
+# OpenAI says an account is out of credit with HTTP 429 and the code `insufficient_quota`: checked before the
+# rate limit, which the same 429 would otherwise read as ("wait and retry" for an empty account).
+_PAYMENT = re.compile(r"402|payment required|insufficient (credits|balance|funds)|\binsufficient_quota\b", re.I)
 # A model the account may not use FROM HERE. Not a key fault and not a money
 # fault, and it is the one that looks most like both: same 403, same wall of
 # JSON, and the remedy (change model, or change where the traffic leaves from)
