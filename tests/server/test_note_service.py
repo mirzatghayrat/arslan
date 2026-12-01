@@ -99,3 +99,35 @@ async def test_generate_fail_open(maker, monkeypatch):
         async def chat(self, *a, **k): raise RuntimeError("down")
     monkeypatch.setattr(note_service, "_get_adapter", lambda: _Boom())
     assert await note_service.generate_notes("x") == []
+
+
+@pytest.mark.asyncio
+async def test_link_suggestions_are_offered_notes_and_materials_never_memory(client, monkeypatch):
+    """v0.1.66 (memory merge, one API): POST /brain/notes/{id}/suggest handed every fact's text from the v1 views,
+    sensitive ones included, to the model that suggests links. Now only note titles and material names."""
+    from sqlalchemy import text as sa_text
+
+    from server.db import session as db_session
+    from server.db.models import Collection, KnowledgeChunk, Note
+    monkeypatch.setattr(db_session, "AsyncSessionLocal", client.db_maker)
+    async with client.db_maker() as db:
+        db.add(Note(id=1, title="Release checklist", content=""))
+        db.add(Collection(id=3, name="Docs"))
+        await db.flush()
+        db.add(KnowledgeChunk(collection_id=3, source="handbook.md", chunk_index=0, text="x"))
+        await db.commit()
+    from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
+    from server.services.memory_repository import repository
+    async with repository() as repo:
+        await repo.create(MemoryWrite(content="Takes blood pressure pills", scope=MemoryScope(kind="global"),
+                                      sensitivity="sensitive", sensitive_acknowledged=True), MemoryActor(origin="user"))
+    async with client.db_maker() as db:                  # the v1 view still shows it, as the old suggestions read it
+        assert "Takes blood pressure pills" in str((await db.execute(sa_text("SELECT content FROM user_facts"))).all())
+    offered = []
+
+    async def suggest(note_id, candidate_labels):
+        offered.extend(candidate_labels)
+        return {"suggestions": []}
+    monkeypatch.setattr(note_service, "suggest_links", suggest)
+    assert (await client.post("/api/v1/brain/notes/1/suggest")).status_code == 200
+    assert sorted(offered) == ["Release checklist", "handbook.md"]

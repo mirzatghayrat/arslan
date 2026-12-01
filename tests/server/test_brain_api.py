@@ -35,21 +35,14 @@ def _leaves(node):
 
 
 @pytest.mark.asyncio
-async def test_brain_tree_three_branches_with_fields(maker):
+async def test_brain_tree_lists_materials_and_notes_with_usage(maker):
     now = dt.datetime.utcnow()
     async with db_session.AsyncSessionLocal() as db:
-        await db.execute(sa_text(
-            "INSERT INTO user_facts (content, label, category, source, confidence) "
-            "VALUES ('用户在 Acme 当客户经理', 'Acme 客户经理', '身份背景', 'auto', 0.9)"))
         await db.execute(sa_text("INSERT INTO collections (id, name, created_at) VALUES (1,'c',:ts)"),
                          {"ts": now})
         await db.execute(sa_text(
             "INSERT INTO knowledge_chunks (collection_id, source, chunk_index, text, created_at) "
             "VALUES (1, 'okx.pdf', 0, '正文', :ts)"), {"ts": now})
-        await db.execute(sa_text(
-            "INSERT INTO learnings (content, label, source_kind, source_ref, confidence, created_at) "
-            "VALUES ('做deck先套暗色模板', 'deck心得', 'distill', '{\"conversation_id\":\"c\"}', 0.6, :ts)"),
-            {"ts": now})
         await db.execute(sa_text(
             "INSERT INTO notes (title, content, tags, created_at, updated_at) "
             "VALUES ('OKX 模板', '参见材料库', '[]', :ts, :ts)"), {"ts": now})
@@ -57,8 +50,7 @@ async def test_brain_tree_three_branches_with_fields(maker):
     await brain_usage.record("material", "material:coll:1:okx.pdf", used_ref="conv-x")
 
     body = await brain.brain_tree()
-    kinds = {b["kind"] for b in body["branches"]}
-    assert kinds == {"material", "learning", "profile", "note"}
+    assert [b["kind"] for b in body["branches"]] == ["material", "note"]
     for b in body["branches"]:
         for leaf in _leaves(b):
             assert "usage_count" in leaf and "provenance" in leaf
@@ -84,47 +76,15 @@ async def test_brain_entry_material_excerpt(maker):
     assert entry["provenance"] == "fed"
 
 
-# --- brain-P1 Task 5: temporal fields on /brain/entry (fact/learning) ------------
-# NOTE: this endpoint already had a "provenance" key before P1 — a human-readable
-# composite display string (category/source or source_kind/source_ref), asserted
-# above (test_brain_entry_material_excerpt) and consumed by the shipped frontend
-# (BrainEntryDetail.tsx renders `entry.provenance` as text; BrainNav.tsx groups by
-# it). The real temporal audit payload is therefore exposed under a NON-colliding
-# key, "provenance_record", so it doesn't silently turn that existing string field
-# into an object and break the live frontend read. See task-5-report.md for the
-# full rationale.
-
-
+@pytest.mark.parametrize(("kind", "ref"), [("profile", "fact:1"), ("learning", "learning:1"), ("note", "note:1"),
+                                       ("material", "material:coll:x:doc.pdf"), ("material", "material:other:1:a")])
 @pytest.mark.asyncio
-async def test_brain_entry_fact_has_temporal_fields(maker):
-    async with db_session.AsyncSessionLocal() as db:
-        await db.execute(sa_text(
-            "INSERT INTO user_facts (content, label, category, source, confidence, provenance) "
-            "VALUES ('在北京工作', '北京', '身份背景', 'auto', 0.9, '{\"source_kind\": \"test\"}')"))
-        await db.commit()
-        fid = (await db.execute(sa_text("SELECT id FROM user_facts"))).scalar()
-
-    entry = await brain.brain_entry("profile", f"fact:{fid}")
-    assert entry["provenance"] == "身份背景 · auto"          # unchanged display string
-    assert "valid_from" in entry
-    assert entry["superseded_by"] is None
-    assert entry["provenance_record"] == {"source_kind": "test"}
-
-
-@pytest.mark.asyncio
-async def test_brain_entry_learning_has_temporal_fields(maker):
-    async with db_session.AsyncSessionLocal() as db:
-        await db.execute(sa_text(
-            "INSERT INTO learnings (content, label, source_kind, source_ref, confidence) "
-            "VALUES ('心得', '标签', 'distill', '{\"conversation_id\": \"c\"}', 0.6)"))
-        await db.commit()
-        lid = (await db.execute(sa_text("SELECT id FROM learnings"))).scalar()
-
-    entry = await brain.brain_entry("learning", f"learning:{lid}")
-    assert "valid_from" in entry
-    assert "superseded_by" in entry
-    assert entry["provenance_record"] == {
-        "source_kind": "distill", "source_ref": {"conversation_id": "c"}}
+async def test_brain_entry_is_for_materials_only(maker, kind, ref):
+    """v0.1.66: a memory entry is read through /memory/entries/{id}; a note opens in /brain/notes/{id}."""
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as refused:
+        await brain.brain_entry(kind, ref)
+    assert refused.value.status_code == 404
 
 
 # --- auth gating (brain reads user profile/facts/notes structure) ----------

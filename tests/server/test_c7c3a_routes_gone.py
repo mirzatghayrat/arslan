@@ -19,10 +19,22 @@ GONE = {
     ("post", "/api/v1/facts"),
     ("put", "/api/v1/facts/{fact_id}"),
     ("delete", "/api/v1/facts/{fact_id}"),
+    # v0.1.66 memory merge, PR2 (one API): the graph's routes and the v1 curation inbox, with the graph view (#1055).
+    ("get", "/api/v1/brain/graph"),
+    ("get", "/api/v1/brain/usage-events"),
+    ("get", "/api/v1/brain/proposals"),
+    ("post", "/api/v1/brain/proposals/{pid}/accept"),
+    ("post", "/api/v1/brain/proposals/{pid}/dismiss"),
+    ("post", "/api/v1/brain/undo-supersede"),
 }
 # C7c-4 removed GET /spawns and PUT /spawns/{id}/equipment (test_c7c4_routes_gone.py).
 STAYS = {
     ("get", "/api/v1/memory/entries"),
+    # Materials (#1055): its list, its content search, a material's detail, and notes.
+    ("get", "/api/v1/brain/tree"),
+    ("get", "/api/v1/brain/search"),
+    ("get", "/api/v1/brain/entry/{kind}/{ref}"),
+    ("post", "/api/v1/brain/notes/{note_id}/suggest"),
 }
 
 

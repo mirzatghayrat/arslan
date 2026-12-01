@@ -15,9 +15,9 @@ from tests.server.conftest import build_ws_client
 
 TESTS = Path(__file__).resolve().parents[1]
 
-# Seeds the v1 tables directly (read-only views under v2) to test the brain page's payload shape; the
-# endpoints have no v1 branch. Goes with the brain page in v0.1.65 (U13).
-UNTIL_V0165 = {"server/test_brain_payload_shape.py"}
+# test_brain_payload_shape.py seeded the v1 tables to test the graph's payload shape; it went with the graph's
+# routes (v0.1.66, memory merge PR2), so no file asks for v1 for a while any more.
+UNTIL_V0165: set[str] = set()
 # Activation and migration from v1 are what these test: kept while that code exists.
 PERMANENT = {
     "server/test_memory_activation.py",

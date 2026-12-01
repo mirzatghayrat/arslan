@@ -6,7 +6,7 @@
 What it does (real process, no network LLM, no touching your real data/):
   1. boots the REAL server (uvicorn + main.py lifespan migration chain) against a
      throwaway ARSLAN_DATA_DIR, with the LLM adapter mocked via scripts/smoke_app.py
-  2. hits GET /api/v1/brain/graph until ready  → proves boot + migrations + REST
+  2. hits GET /api/v1/memory/entries until ready  → proves boot + migrations + REST (v0.1.66: /brain/graph is gone)
   3. opens ws://…/ws/arslan/main and sends one user message
   4. asserts the two main-link invariants (v0.1.64 C7c: the router's audit table is gone):
        [reply]    stream_start → non-empty stream_chunk(s) → stream_end came back
@@ -48,12 +48,12 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def wait_ready(port: int, log_path: Path) -> dict:
+def wait_ready(port: int, log_path: Path) -> list:
     deadline = time.time() + BOOT_TIMEOUT_S
     last_err: Exception | None = None
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/brain/graph", timeout=2) as r:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/memory/entries", timeout=2) as r:
                 return json.loads(r.read())
         except Exception as e:  # noqa: BLE001
             last_err = e
@@ -206,9 +206,9 @@ def main() -> int:
             cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT,
         )
         try:
-            graph = wait_ready(port, log_path)
+            entries = wait_ready(port, log_path)
             checks.append(("boot: uvicorn + migration chain + REST up", True,
-                           f"/brain/graph → {len(graph.get('nodes', []))} node(s)"))
+                           f"/memory/entries → {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}"))
 
             turn = asyncio.run(ws_turn(port))
             reply = "".join(turn["chunks"])
