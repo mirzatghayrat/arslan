@@ -21,6 +21,8 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select, text
 
+from arslan.aio import within
+
 logger = logging.getLogger(__name__)
 
 FACTS = ("failed_turn", "phone_steps", "mac_permissions")
@@ -142,8 +144,7 @@ _status: dict = {"at": None, "reply": None, "task": None}
 async def _refresh() -> None:
     try:
         from server.services import hands_client
-        reply = await asyncio.wait_for(
-            hands_client.call("status", {}, timeout=STATUS_TIMEOUT, start=False), STATUS_TIMEOUT)
+        reply = await within(hands_client.call("status", {}, timeout=STATUS_TIMEOUT, start=False), STATUS_TIMEOUT)
     except Exception:  # noqa: BLE001 — an unanswered status is no fact, never a failed turn
         logger.info("Hands status not read for the turn note", exc_info=True)
         reply = None
