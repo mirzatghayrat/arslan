@@ -1160,9 +1160,11 @@ def _closed_line(closed) -> str:
             "them either.")
 
 
-#: v0.1.66: a terminal the sandbox refused: another terminal's device, or a new pty (Python's `pty`, `expect`, which
-#: says so and may still exit 0).
-_PTY_REFUSED = re.compile(r"/dev/(?:ttys\d+|ptmx)\b|out of pty devices|no more ptys|openpty|forkpty", re.I)
+#: v0.1.66: a terminal the sandbox refused. A tool's own words for no new pty (Python's `pty`, `expect`, which may still
+#: exit 0), at any exit code; or, in a failed run's stderr, a terminal device named on an EPERM line. Never a mere
+#: mention of a pty in output (a `grep` that prints `openpty(`).
+_PTY_SAID = re.compile(r"out of pty devices|no more ptys", re.I)
+_PTY_DEVICE = re.compile(r"/dev/(?:ttys\d+|ptmx|(?:pty|tty)[p-w][0-9a-f])\b.*operation not permitted", re.I)
 TERMINAL_NOTE = ("Terminal devices are closed in the sandbox: a command can't read or write another terminal, and "
                  "can't open a terminal of its own (a pty: Python's pty module, expect, script).")
 #: What follows it outside plan mode (plan mode can't leave the sandbox).
@@ -1170,9 +1172,12 @@ TERMINAL_OUTSIDE = " A tool that needs a terminal has to run outside the sandbox
 
 
 def pty_refused(result: dict) -> bool:
-    """v0.1.66: a sandboxed run whose output shows a terminal refused (`_PTY_REFUSED`), at any exit code."""
-    return result.get("sandbox") == "workspace" and bool(_PTY_REFUSED.search(
-        f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
+    """v0.1.66: a sandboxed run whose output shows a terminal refused (`_PTY_SAID`, `_PTY_DEVICE`)."""
+    if result.get("sandbox") != "workspace":
+        return False
+    stderr = str(result.get("stderr") or "")
+    return bool(_PTY_SAID.search(f"{stderr}\n{result.get('stdout') or ''}")) or (
+        result.get("exit_code") not in (0, None) and bool(_PTY_DEVICE.search(stderr)))
 
 
 # ── "for the rest of this conversation" (memory only) ─────────────────────────

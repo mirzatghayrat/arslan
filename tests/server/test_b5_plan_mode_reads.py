@@ -79,8 +79,8 @@ def test_read_only_reaches_no_other_terminal(roots):
     only. Since v0.1.66 every sandboxed command is the same (tests/server/sbx/test_terminals_closed_0166.py)."""
     for text in (_profile(roots, read_only=True), _profile(roots, read_only=False)):
         assert "(allow pseudo-tty)" not in text and "(deny pseudo-tty)" in text
-        assert [line.strip() for line in text.splitlines() if TTYS in line or "/dev/ptmx" in line] == [
-            f'(deny file-read* file-read-data file-write* file-write-data file-ioctl (literal "/dev/ptmx") {TTYS})']     # reads are broad otherwise
+        assert [line.strip() for line in text.splitlines() if TTYS in line or "/dev/ptmx" in line] == [  # + BSD ptys
+            f'(deny file-read* file-read-data file-write* file-write-data file-ioctl (literal "/dev/ptmx") {TTYS} (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))']     # reads are broad otherwise
         assert [line.strip() for line in text.splitlines() if "(allow file-ioctl" in line] == [
             '(allow file-ioctl (literal "/dev/tty"))']
 

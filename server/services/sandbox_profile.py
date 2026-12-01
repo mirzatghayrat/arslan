@@ -126,6 +126,8 @@ def _rule(verb: str, operations: str, filters: tuple[str, ...]) -> str:
 #: The tty devices the base opens (reads, data writes and ioctls), for presets that run a terminal. SBX-4a: one
 #: definition, so computation and MCP, which run none, close exactly these after the base (#666 review, F2).
 TTY_DEVICES = (literal("/dev/tty"), literal("/dev/ptmx"), '(regex #"^/dev/ttys[0-9]+$")')
+#: v0.1.66: the old BSD pty pairs (/dev/ptyp0 … /dev/ttywf), readable by default; closed with the ptys.
+BSD_PTYS = '(regex #"^/dev/(pty|tty)[p-w][0-9a-f]$")'
 
 
 class NetworkMode(str, Enum):
@@ -238,7 +240,7 @@ def default_deny_profile(
         # Reads are broad (`readable=None`), so the ptys are closed to reads too, not only left out. The exact
         # operations are named as well: a wildcard deny doesn't override an explicit allow of `file-write-data` (#666,
         # measured again for v0.1.66), so a later allow of one can't reopen another terminal.
-        rules.deny("file-read* file-read-data file-write* file-write-data file-ioctl", ptmx, ttys)
+        rules.deny("file-read* file-read-data file-write* file-write-data file-ioctl", ptmx, ttys, BSD_PTYS)
         rules.deny("pseudo-tty")
     if network == NetworkMode.NONE:
         rules.deny("network*")
