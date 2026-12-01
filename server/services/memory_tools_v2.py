@@ -207,10 +207,11 @@ async def remember(args, caller):
             # The window's chat line reads the whole result (its words, sensitivity, proposal); the model's answer is
             # only what became of its write (`_answer`).
             out = await _answer(repo, ctx, result, write, actor)
-            if (result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"]):
-                # B7 (#1056): it landed on an existing entry this context may show: receipted by id. One it may not
-                # show is never cited, so no receipt holds a hidden entry at its stored version (review of #1064).
-                await pc.record_returned(ctx, [result])
+            # B7 (#1056): it landed on an existing entry this context may show: receipted by id. One it may not show is
+            # never cited, so no receipt holds a hidden entry at its stored version (review of #1064).
+            cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
+        if cite:            # after the write commits: the receipt's own session must not wait on this one's lock
+            await pc.record_returned(ctx, [result])
         window = {"ok": True, **result}
         # MEM1: a refresh is not a new memory; a proposal a merge made or joined is announced (②Main's L2).
         if action == "append" and kind == "preference" and caller.actor == "host" and (
@@ -338,8 +339,9 @@ async def note(args, caller):
             if action == "add" and used + len(text) > cap and not (match and await _shows(repo, ctx, match.id)):
                 # A merge into an entry the model can't see meets the check a fresh add meets (review of #1064): only
                 # one into an entry it sees, which takes no new room, goes past a full set.
-                return _full(listing, {"ok": False, "code": "core_set_full",
-                                       "next_action": "replace or remove an entry by id, then add"})
+                return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full",
+                                                                   "next_action": "replace or remove an entry by id, "
+                                                                                  "then add"}))
             merged = await repo.place(match, MemoryWrite(
                 content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                 sensitivity=_flagged(args)), actor) if match else None
