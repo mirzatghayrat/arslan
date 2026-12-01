@@ -52,7 +52,8 @@ async def test_the_listing_shows_only_what_the_memory_block_could(full_set, ctx,
     entries, withheld = await _listed(dataclasses.replace(_ctx(), **ctx))
     assert entries == shown
     memory_off = ctx.get("no_memory") or ctx.get("cloud_memory_default") is False
-    assert withheld == (None if memory_off else 4 - len(shown))   # memory off: nothing said of what is stored
+    # memory off: nothing said of what is stored; else the active entries not shown (the waiting one takes no room)
+    assert withheld == (None if memory_off else 3 - len(shown))
 
 
 async def test_the_probe_a_sensitive_waiting_entry_never_reaches_a_cloud_model_with_memory_off(full_set):
@@ -117,7 +118,8 @@ async def test_remember_landing_on_a_paused_entry_does_not_hand_back_its_text(me
         await repo.set_status(paused["id"], paused["version"], "paused", USER)
     judge.answers["memory.same"] = True
     out = await _write("remember", "User's sister lives in Lyon", ctx=_ctx())
-    assert out["id"] == paused["id"] and out["status"] == "paused"
+    # Not "paused": the user's no is not something to tell the model; it answers as a fresh write here would.
+    assert out["id"] == paused["id"] and out["status"] == "active" and out["version"] == 1
     assert "0601020304" not in str(out) and "Exemple" not in str(out)
     assert set(out) <= {"ok", "id", "status", "version", "saved", "requires_confirmation", "proposal_id"}
 
@@ -139,3 +141,66 @@ async def test_remember_repeating_a_stored_entry_says_nothing_of_it_with_memory_
     out = await _write("remember", "takes blood pressure pills",
                        ctx=dataclasses.replace(_ctx(), model_is_local=False, no_memory=True))
     assert not {"sensitivity", "use_policy", "content", "confirmation_kind", "sources", "deduplicated"} & set(out)
+
+
+# -- review of #1059, round 2 (follow-up PR) -----------------------------------------------------------
+
+CLOUD_OFF = {"model_is_local": False, "no_memory": True}
+
+
+def _shape(out):
+    return {key: out.get(key) for key in ("ok", "status", "version", "saved", "requires_confirmation")}, set(out)
+
+
+@pytest.mark.parametrize("present", [True, False], ids=["user-present", "user-not-present"])
+async def test_repeating_a_stored_entry_answers_as_a_fresh_write_would(memory, present):  # noqa: F811
+    """The existence oracle: on cloud with memory off, a repeat answered "active, saved" where a fresh write answered
+    "proposed" (the user not present). Now both answer with the write's own decision, field for field."""
+    await _plain("Takes blood pressure pills", sensitivity="sensitive", sensitive_acknowledged=True,
+                 use_policy="local_only")
+    ctx = dataclasses.replace(_ctx(), **CLOUD_OFF)
+    hit = await _write("remember", "takes blood pressure pills", ctx=ctx, present=present)
+    fresh = await _write("remember", "Collects stamps", ctx=ctx, present=present)
+    assert _shape(hit) == _shape(fresh)
+    assert "proposal_id" not in hit and "proposal_id" not in fresh
+
+
+@pytest.mark.parametrize("present", [True, False], ids=["user-present", "user-not-present"])
+async def test_a_repeat_through_memory_note_answers_as_a_fresh_note_would(memory, present):  # noqa: F811
+    await _about_you("Takes blood pressure pills daily", sensitivity="sensitive", sensitive_acknowledged=True,
+                     use_policy="local_only")
+    ctx = dataclasses.replace(_ctx(), **CLOUD_OFF)
+    hit = await _write("memory_note", "takes blood pressure pills daily", ctx=ctx, present=present)
+    fresh = await _write("memory_note", "Collects stamps", ctx=ctx, present=present)
+    assert _shape(hit) == _shape(fresh)
+
+
+@pytest.mark.parametrize("action", ["remove", "replace"])
+async def test_a_withheld_id_answers_exactly_like_an_unknown_one(memory, action):  # noqa: F811
+    hidden = await _about_you("Takes blood pressure pills daily", sensitivity="sensitive", sensitive_acknowledged=True,
+                              use_policy="local_only")
+    ctx = dataclasses.replace(_ctx(), **CLOUD_OFF)
+    text = "Takes no pills" if action == "replace" else ""
+    withheld = await _write("memory_note", text, ctx=ctx, action=action, entry={"id": hidden["id"]})
+    unknown = await _write("memory_note", text, ctx=ctx, action=action, entry={"id": "not-in-the-set"})
+    assert withheld == unknown and withheld["code"] == "memory_note_not_in_set"
+    async with repository() as repo:                                  # and nothing was proposed against it
+        assert (await repo.get(hidden["id"])).version == hidden["version"]
+
+
+async def test_a_proposal_answer_names_its_version(memory):  # noqa: F811
+    first = await _write("remember", "Prefers green tea")
+    async with repository() as repo:
+        legacy = await repo.compatibility_id(await repo.get(first["id"]), "user_facts")
+    out = await _write("remember", "Prefers coffee", action="supersede",
+                       entry={"target_id": legacy, "expected_version": first["version"]})
+    assert out["status"] == "proposed" and out["version"] == first["version"]
+
+
+async def test_waiting_entries_alone_do_not_send_the_model_to_the_user(memory, monkeypatch):  # noqa: F811
+    """A waiting entry takes no room, so a full set the model sees every active entry of asks it to make room."""
+    await _about_you("Short answers")
+    assert (await _about_you("Lives in Lyon", MemoryActor(origin="host")))["status"] == "proposed"
+    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 1))
+    out = await _write("memory_note", "Prefers tea", ctx=_ctx())
+    assert out["withheld"] == 0 and out["next_action"].startswith("replace or remove")
