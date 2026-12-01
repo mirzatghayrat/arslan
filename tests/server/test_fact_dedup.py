@@ -1,7 +1,7 @@
 """Exact-normalized fact dedup: the backfill keeps the earliest of each group.
 
 The write-time tests (memory.py's v1 dedup and its fail-open) went with that path in C2a: memory v2
-skips near-duplicates in memory_compat.save_facts. The backfill is v1 code that C2a-2 deletes."""
+skips near-duplicates in turn_facts.save_facts. The backfill is v1 code that C2a-2 deletes."""
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 

@@ -647,10 +647,6 @@ def create_app() -> FastAPI:
     from server.api import ssh_nodes as ssh_nodes_api
     app.include_router(ssh_nodes_api.router, prefix="/api/v1")
 
-    from server.api import facts as facts_api
-
-    app.include_router(facts_api.router, prefix="/api/v1")
-
     from server.api import registry as registry_api
 
     app.include_router(registry_api.router, prefix="/api/v1")

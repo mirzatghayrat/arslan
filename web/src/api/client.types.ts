@@ -456,15 +456,6 @@ export type ServerMessage =
   | { type: "error"; code: string; message: string; recoverable?: boolean; message_i18n?: Record<string, string>; call?: ModelCall }
   | { type: "ping"; ts: number };
 
-export interface UserFact {
-  id: number;
-  content: string;
-  source: "auto" | "manual";
-  sensitive: boolean;
-  category?: string | null;
-  label?: string | null;
-}
-
 export interface SuggestDraft {
   name: string;
   domain: string;

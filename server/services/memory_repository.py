@@ -308,7 +308,7 @@ class MemoryRepository:
             return None
         if (entry.scope_kind, entry.scope_id) != (write.scope.kind, write.scope.id):
             # C7c-5c guard (c): never fold a write into an entry of another scope, whoever matched them
-            # (memory_merge filters by scope; memory_tools_v2 and memory_compat build their own writes).
+            # (memory_merge filters by scope; memory_tools_v2 and turn_facts build their own writes).
             return None
         decision = decide_write(write, actor)
         if decision.confirmation_kind == "explicit_user_request":

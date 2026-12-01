@@ -4,6 +4,7 @@ from sqlalchemy import select
 from arslan.context_budget import clip, estimate_tokens
 from server.db.models import ArslanMessage, ArslanSummary
 from server.orchestrator import memory
+from tests.server.memory_seed import add_manual_fact
 from server.services import personal_context
 
 
@@ -42,8 +43,8 @@ async def test_failed_compaction_cannot_create_unbounded_working_context(executi
 async def test_an_oversized_top_ranked_fact_cannot_bypass_budget(execution_db):
     # C2a: rewritten for memory v2 (it inserted v1 user_facts rows): facts_text now reads the
     # entries the bound task context may see, ranked by relevance to its query.
-    await memory.add_manual_fact("prefers tea")
-    await memory.add_manual_fact("tea " + "中" * 1000)            # matches both query terms
+    await add_manual_fact("prefers tea")
+    await add_manual_fact("tea " + "中" * 1000)            # matches both query terms
     context = personal_context.TaskMemoryContext(task_id="budget", run_id="budget",
                                                  model_is_local=True, query="tea 中中")
     with personal_context.bind(context):

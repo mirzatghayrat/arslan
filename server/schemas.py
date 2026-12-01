@@ -245,32 +245,6 @@ class ProviderConfigOut(BaseModel):
     last_health_at: str | None = None    # naive-UTC ISO
 
 
-class FactIn(BaseModel):
-    content: str
-    sensitive: bool = False
-
-
-class FactUpdate(BaseModel):
-    content: str | None = None
-    sensitive: bool | None = None
-    expected_version: int | None = None
-
-
-class FactOut(BaseModel):
-    id: int
-    entry_id: str | None = None
-    version: int | None = None
-    status: str | None = None
-    content: str
-    source: str
-    sensitive: bool
-    category: str | None = None
-    label: str | None = None
-    valid_from: datetime | None = None
-    superseded_by: int | None = None
-    provenance: dict | None = None
-
-
 class ToolOut(BaseModel):
     key: str
     description: str

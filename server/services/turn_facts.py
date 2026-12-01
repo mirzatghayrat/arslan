@@ -16,6 +16,7 @@ import contextlib
 import contextvars
 import logging
 import re
+from types import SimpleNamespace
 from typing import Any
 
 from arslan.llm.cached_system import build_cached_system
@@ -230,8 +231,7 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
             _learn_practices(conversation_id, emit)
             if not facts:
                 return 0
-            created = await memory.save_facts(
-                facts, provenance={"source_kind": "conversation", "conversation_id": conversation_id})
+            created = await save_facts(facts)
     except Exception as exc:  # noqa: BLE001 — remembering is a bonus, never a failure of the turn
         logger.info("turn facts skipped: %s", type(exc).__name__)
         return 0
@@ -246,11 +246,78 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
     if created:
         try:
             from server.services import recap_service
-            summary = " · ".join((getattr(f, "label", None) or f.content or "")[:24] for f in created[:3])
+            summary = " · ".join(f.content[:24] for f in created[:3])
             await recap_service.log_event(conversation_id, "memory", None, summary)
         except Exception as exc:  # noqa: BLE001 — the recap line is a nicety; the facts are saved
             logger.debug("memory recap event failed: %s", type(exc).__name__)
     return len(created)
+
+
+async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
+    """Store the noticed facts as memory entries in the bound task context's scope; return what each became.
+
+    The source (conversation, message, run, task) is the bound context's, recorded by the repository on each
+    entry's revision (`memory_sources`). Nothing is stored without a trusted context, or when it says no learning
+    or temporary. A near-duplicate of something live in the same scope is skipped (fact_dedup); the same meaning
+    in other words updates the older entry (MEM1, memory_merge)."""
+    from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
+    from server.services import fact_dedup, memory_merge, personal_context
+    from server.services.memory_repository import repository
+
+    ctx = personal_context.current()
+    if ctx is None or ctx.no_learning or ctx.temporary:
+        return []
+    actor = ctx.actor("extractor")
+    scope = MemoryScope(kind="project", id=ctx.project_id) if ctx.project_id else MemoryScope(kind="global")
+    known = await _live_contents(scope)
+    result = []
+    for fact in facts:
+        content = (fact.get("content") or "").strip()
+        if not content or any(fact_dedup.similar(content, other) for other in known):
+            continue
+        known.append(content)
+        # A refresh is not a new memory, so it is not announced ("remembered … [Undo]" would undo the older entry);
+        # a proposal it makes or joins is, as INB2's memory_proposed, in the write's own words (#559 review, L2).
+        match = await memory_merge.same_meaning(content, ctx=ctx, kind="preference", scope=scope, core=None,
+                                                sensitive=bool(fact.get("sensitive")))
+        try:
+            async with repository() as repo:
+                write = MemoryWrite(content=content, scope=scope,
+                                    sensitivity="sensitive" if fact.get("sensitive") else "normal")
+                merged = await repo.merge_into(match.id, match.version, write, actor) if match else None
+                if merged is not None:
+                    if merged.get("proposal_id"):
+                        result.append(_saved(merged, content=content, status="proposed"))
+                    continue
+                result.append(_saved(await repo.create(write, actor), content=content))
+        except MemoryError as exc:
+            if exc.code not in {"credentials_not_memory", "memory_source_deleted", "memory_previously_deleted"}:
+                raise
+    return result
+
+
+def _saved(value: dict, *, content: str, status: str | None = None) -> SimpleNamespace:
+    """What capture() announces: the write's own words, and the proposal it waits as (INB2's two buttons)."""
+    return SimpleNamespace(content=content, sensitive=value["sensitivity"] != "normal",
+                           status=status or value["status"], entry_id=value["id"], version=value["version"],
+                           proposal_id=value.get("proposal_id"), reason=value.get("reason"))
+
+
+async def _live_contents(scope, limit: int = 500) -> list[str]:
+    """Current text of live entries (active, proposed, paused) in the same scope."""
+    from sqlalchemy import select
+
+    from server.db.models import MemoryEntry, MemoryRevision
+    from server.services.memory_repository import repository
+
+    async with repository() as repo:
+        statement = select(MemoryRevision.content).join(
+            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
+            MemoryEntry.owner_id == "local", MemoryEntry.status.in_(("active", "proposed", "paused")),
+            MemoryEntry.superseded_by.is_(None), MemoryEntry.scope_kind == scope.kind,
+            (MemoryEntry.scope_id.is_(None) if scope.id is None else MemoryEntry.scope_id == scope.id),
+        ).order_by(MemoryEntry.updated_at.desc()).limit(limit)
+        return [c for (c,) in (await repo.db.execute(statement)).all() if c]
 
 
 def _learn_practices(conversation_id: str, emit) -> None:

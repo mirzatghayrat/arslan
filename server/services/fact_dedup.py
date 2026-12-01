@@ -1,4 +1,4 @@
-"""Near-duplicate test for memory text (`similar`, used by memory_compat). 0.1.63 C2a-2 removed the v1
+"""Near-duplicate test for memory text (`similar`, used by turn_facts.save_facts). 0.1.63 C2a-2 removed the v1
 user_facts dedup (POST /facts/dedup's backfill and the rule-supersede direction check), which no boot reached
 once memory v2 was always active."""
 from __future__ import annotations

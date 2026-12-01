@@ -31,7 +31,6 @@ import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   ScheduledTaskRunDto,
   ScheduledTaskUpdateBody,
   UsageSummary,
-  UserFact,
   SshAuditEntry,
   SshNode,
 } from "./client.types";
@@ -100,8 +99,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
  * 🔴 `sensitive` is a RENDERING HINT (lock badge), NOT protection: the payload still
  * carries the fact's text in `label`, and `/brain/entry` still returns it in `excerpt`.
  * It is `boolean | null`-shaped on the wire because the DB column is nullable and the
- * backend coerces NULL to true (fail-closed) — never widen this to a bare `boolean` by
- * copying UserFact's over-narrow declaration. Profile leaves only; other kinds omit it
+ * backend coerces NULL to true (fail-closed) — never narrow this to a bare `boolean`. Profile leaves only; other kinds omit it
  * rather than claim a flag that was never checked. */
 export interface BrainLeaf {
   kind: "material" | "learning" | "profile" | "note";
@@ -396,12 +394,6 @@ export const api = {
    * server; never executes skill code). */
   checkSkillHealth: (key: string) =>
     request<SkillHealth>(`/registry/skills/${encodeURIComponent(key)}/health`, { method: "POST" }),
-  listFacts: () => request<UserFact[]>("/facts"),
-  addFact: (body: { content: string; sensitive?: boolean }) =>
-    request<UserFact>("/facts", { method: "POST", body: JSON.stringify(body) }),
-  updateFact: (id: number, body: { content?: string; sensitive?: boolean }) =>
-    request<UserFact>(`/facts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
-  deleteFact: (id: number) => request<void>(`/facts/${id}`, { method: "DELETE" }),
   /** Generate a concise thread title from the first user message alone (D8: the reply never
    *  goes to a title model). conversationId (S3-M3 fold-in) picks the conversation's own model
    *  and lets the usage ledger attribute the call — optional on the wire (TitleIn). */

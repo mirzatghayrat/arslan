@@ -84,7 +84,7 @@ def main():
                 assert len(migrated) == 1 and migrated[0][1:] == (1, "Synthetic legacy preference: concise reports")
                 assert db.execute("SELECT content FROM user_facts WHERE id=987654").fetchone() == (
                     "Synthetic legacy preference: concise reports",)
-                # DELETE-BY: v0.1.65, when C7c-6 removes the /facts routes and the memory v1 tables (Q3): legacy_user_facts is dropped with the table.
+                # DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051) (Q3): legacy_user_facts is dropped with the table.
                 assert db.execute("SELECT content FROM legacy_user_facts WHERE id=987654").fetchone() == (
                     "Synthetic legacy preference: concise reports",)
                 if attempt == 0:
@@ -94,25 +94,24 @@ def main():
         process, client, token = start(new, home)
         try:
             assert token == old_token
-            # DELETE-BY: v0.1.65, when C7c-6 removes the /facts routes and the memory v1 tables (Q3): the /facts calls and the legacy_user_facts asserts below go with the routes and tables.
-            listed = client.get("/api/v1/facts")
-            assert listed.status_code == 200
-            fact = next(item for item in listed.json() if item["id"] == 987654)
-            assert fact["entry_id"] == first_snapshot[0][0] and fact["version"] == 1
-            unversioned = client.put("/api/v1/facts/987654", json={"content": "Must not overwrite"})
-            assert unversioned.status_code == 428
-            edited = client.put("/api/v1/facts/987654", json={
-                "content": "Synthetic revised preference: concise tables", "expected_version": 1})
+            entry_id = first_snapshot[0][0]
+            fact = client.get(f"/api/v1/memory/entries/{entry_id}").json()
+            assert fact["version"] == 1 and fact["content"] == "Synthetic legacy preference: concise reports"
+            revised = {"content": "Synthetic revised preference: concise tables", "kind": fact["kind"],
+                       "scope": fact["scope"], "sensitivity": fact["sensitivity"], "use_policy": fact["use_policy"]}
+            unversioned = client.put(f"/api/v1/memory/entries/{entry_id}", json={"memory": revised})
+            assert unversioned.status_code == 422
+            edited = client.put(f"/api/v1/memory/entries/{entry_id}", json={"expected_version": 1, "memory": revised})
             assert edited.status_code == 200 and edited.json()["version"] == 2
-            current = client.get(f"/api/v1/memory/entries/{fact['entry_id']}").json()
-            assert current["version"] == 2 and current["content"] == edited.json()["content"]
+            assert edited.json()["content"] == revised["content"]
+            # DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051) (Q3): legacy_user_facts is dropped with the table.
             with sqlite3.connect(data / "arslan.db") as db:
                 assert db.execute("SELECT content FROM legacy_user_facts WHERE id=987654").fetchone() == (
                     "Synthetic legacy preference: concise reports",)
-            stale = client.delete("/api/v1/facts/987654", params={"expected_version": 1})
+            stale = client.delete(f"/api/v1/memory/entries/{entry_id}", params={"expected_version": 1})
             assert stale.status_code == 409
-            deleted = client.delete("/api/v1/facts/987654", params={"expected_version": 2})
-            assert deleted.status_code == 204
+            deleted = client.delete(f"/api/v1/memory/entries/{entry_id}", params={"expected_version": 2})
+            assert deleted.status_code == 200
         finally:
             client.close()
             assert stop(process) == 0
@@ -120,16 +119,15 @@ def main():
         # erase it as well as active/revision/index payloads, not resurrect it.
         with sqlite3.connect(data / "arslan.db") as db:
             assert db.execute("SELECT count(*) FROM legacy_user_facts WHERE id=987654").fetchone() == (0,)
-            assert db.execute("SELECT status,version FROM memory_entries WHERE id=?", (fact["entry_id"],)).fetchone() == ("deleted", 3)
-            assert db.execute("SELECT content FROM memory_revisions WHERE entry_id=?", (fact["entry_id"],)).fetchall() == [(None,)]
-            assert db.execute("SELECT count(*) FROM memory_entries_fts WHERE entry_id=?", (fact["entry_id"],)).fetchone() == (0,)
+            assert db.execute("SELECT status,version FROM memory_entries WHERE id=?", (entry_id,)).fetchone() == ("deleted", 3)
+            assert db.execute("SELECT content FROM memory_revisions WHERE entry_id=?", (entry_id,)).fetchall() == [(None,)]
+            assert db.execute("SELECT count(*) FROM memory_entries_fts WHERE entry_id=?", (entry_id,)).fetchone() == (0,)
         process, client, token = start(new, home)
         try:
             assert token == old_token
-            # DELETE-BY: v0.1.65, when C7c-6 removes the /facts routes and the memory v1 tables (Q3): /facts check below goes with the routes.
-            listed = client.get("/api/v1/facts")
-            assert listed.status_code == 200 and all(item["id"] != 987654 for item in listed.json())
-            deleted = client.get(f"/api/v1/memory/entries/{fact['entry_id']}")
+            listed = client.get("/api/v1/memory/entries")
+            assert listed.status_code == 200 and all(item["id"] != entry_id for item in listed.json())
+            deleted = client.get(f"/api/v1/memory/entries/{entry_id}")
             assert deleted.status_code == 200
             assert deleted.json()["status"] == "deleted" and deleted.json()["content"] is None
         finally:
