@@ -224,8 +224,9 @@ async def test_a_memory_that_reached_a_deleted_parent_clears_every_summary(store
     assert await _left(store) == []
 
 
-async def test_remember_landing_on_a_paused_entry_is_receipted(store):
-    """The same words as an entry the user paused: remember hands that entry back (not a new memory), receipted."""
+async def test_remember_landing_on_a_paused_entry_hands_nothing_back_and_cites_nothing(store):
+    """The same words as an entry the user paused: the model is answered as for a fresh write (#1064), so nothing of
+    that entry reached the conversation: no receipt cites it, and the conversation keeps its summary."""
     from server.orchestrator.tool_caller import ToolCaller, reset_caller, set_caller
     from server.registry.memory_executors import RememberExecutor
     from server.services import personal_context as pc
@@ -243,9 +244,9 @@ async def test_remember_landing_on_a_paused_entry_is_receipted(store):
             out = await RememberExecutor().execute({"kind": "fact", "action": "append", "content": "Prefers green tea"})
     finally:
         reset_caller(token)
-    assert out["id"] == paused["id"] and out["status"] == "paused"
+    assert out["id"] == paused["id"] and out["version"] == 1 and out["status"] != "paused"
     await _forget(paused)
-    assert await _left(store) == ["untouched"]
+    assert await _left(store) == ["remembered", "untouched"]
 
 
 # -- round 2 (max review) ------------------------------------------------------------------------------
@@ -296,3 +297,22 @@ async def test_memory_that_went_through_a_deleted_parent_to_a_sibling_clears_eve
         assert (await db.get(ConversationContext, "sub-1")).parent_id is None
     await _forget(entry)
     assert await _left(store) == []
+
+
+@pytest.mark.parametrize("ctxkw", [{"model_is_local": False, "no_memory": True},
+                                   {"model_is_local": False, "cloud_memory_default": False},
+                                   {"model_is_local": False, "cloud_memory_default": True}, {}],
+                         ids=["memory-off", "cloud-switch-off", "cloud-memory-on", "local"])
+async def test_a_landing_on_an_entry_the_context_cannot_show_is_never_cited(store, ctxkw):
+    """#1064 with #1056: a receipt never holds a hidden entry at its stored version (the review's probe)."""
+    import dataclasses
+    from tests.server.test_inb2_about_you_direct import _ctx, _write
+    async with repository() as repo:
+        stored = await repo.create(MemoryWrite(content="Takes blood pressure pills", kind="preference",
+                                               scope=MemoryScope(kind="global"), sensitivity="sensitive",
+                                               sensitive_acknowledged=True, use_policy="local_only"), USER)
+    await _write("remember", "takes blood pressure pills", ctx=dataclasses.replace(_ctx(), **ctxkw))
+    async with store() as db:
+        cited = [(ref["id"], ref.get("revision")) for row in (await db.scalars(select(ContextReceiptRecord))).all()
+                 for ref in row.receipt.get("used", []) if ref.get("kind") == "memory"]
+    assert (stored["id"], stored["version"]) not in cited

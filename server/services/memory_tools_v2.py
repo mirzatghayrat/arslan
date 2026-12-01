@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pydantic import ValidationError
 from sqlalchemy import or_, select
 
-from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
+from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite, decide_write
 from server.db.models import MemoryEntry, MemoryRevision
 from server.services import personal_context as pc
 from server.services.memory_repository import repository
@@ -170,6 +170,7 @@ async def remember(args, caller):
         actor = await _about_you(actor, ctx)                  # INB2: a new "about you" entry only
     content = untrusted.clean_body(args.get("content"), shown_only=True)     # here: a click, a paste, any client
     match = await _same_meaning(content, kind, scope, None, args, ctx) if action == "append" else None
+    write = None
     try:
         async with repository() as repo:
             if action == "append":
@@ -182,6 +183,10 @@ async def remember(args, caller):
                     return {"ok": False, "code": "memory_target_required"}
                 table = "learnings" if kind == "experience" else "user_facts"
                 entry = await repo.by_compatibility_id(table, target)
+                if not await _shows(repo, ctx, entry.id):
+                    # An id the model may not see answers exactly as an unknown one, before any scope or version
+                    # check, and nothing is proposed against it (review of #1064): the ids are sequential.
+                    raise MemoryError("memory_not_found")
                 if (entry.scope_kind, entry.scope_id) != (scope.kind, scope.id):
                     return {"ok": False, "code": "memory_scope_denied"}
                 expected = args.get("expected_version")
@@ -199,19 +204,15 @@ async def remember(args, caller):
                     review_at=entry.review_at.replace(tzinfo=UTC) if entry.review_at else None,
                     expires_at=entry.expires_at.replace(tzinfo=UTC) if entry.expires_at else None,
                 ), replace(actor, explicit_save_ref=None, allow_global_save=False))
-        # The window's chat line reads the whole result (its words, sensitivity, proposal); the model's answer is only
-        # what became of its write, as memory_note answers (v0.1.66 privacy fix A): landing on an existing entry
-        # (paused, waiting, or the same words) used to hand the model that entry's own text, sources and settings.
-        window = {"ok": True, **result}
-        out = {"ok": True, "id": result.get("id") or result.get("target_id"), "status": result.get("status"),
-               "version": result.get("version"), "saved": result.get("status") == "active",
-               "requires_confirmation": result.get("status") == "proposed",
-               # the user's pending decision, by id: no text
-               **({"proposal_id": result["proposal_id"]} if result.get("proposal_id") else {})}
-        if result.get("deduplicated") or result.get("merged"):
-            # B7: it landed on an existing entry (paused, refreshed, or the same words): receipted by id, as what the
-            # model could have been shown of it (its answer carries id, status and version only, privacy fix A).
+            # The window's chat line reads the whole result (its words, sensitivity, proposal); the model's answer is
+            # only what became of its write (`_answer`).
+            out = await _answer(repo, ctx, result, write, actor)
+            # B7 (#1056): it landed on an existing entry this context may show: receipted by id. One it may not show is
+            # never cited, so no receipt holds a hidden entry at its stored version (review of #1064).
+            cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
+        if cite:            # after the write commits: the receipt's own session must not wait on this one's lock
             await pc.record_returned(ctx, [result])
+        window = {"ok": True, **result}
         # MEM1: a refresh is not a new memory; a proposal a merge made or joined is announced (②Main's L2).
         if action == "append" and kind == "preference" and caller.actor == "host" and (
                 not result.get("merged") or result.get("proposal_id")):
@@ -253,8 +254,8 @@ async def _listing(repo, ctx, member: str, cap: int, used: int, current: list[di
     a cloud model in a conversation with memory off. Now the entries the memory block's own rule admits in this
     context (`personal_context._eligible_statement`: active and confirmed, not superseded, within its valid, expiry
     and review dates, of a sensitivity and use the context allows), and nothing where no memory may be shown
-    (`may_show_memory`). With memory shown, `withheld` says how many the model is not shown; with none, the answer
-    says nothing of what is stored (no count, no size)."""
+    (`may_show_memory`). With memory shown, `withheld` says how many active entries the model is not shown; with none,
+    the answer says nothing of what is stored (no count, no size)."""
     if not pc.may_show_memory(ctx):
         return {"set": member, "limit_chars": cap, "entries": []}
     eligible = await pc._eligible_statement(repo.db, ctx, datetime.utcnow())
@@ -262,8 +263,34 @@ async def _listing(repo, ctx, member: str, cap: int, used: int, current: list[di
     allowed = set((await repo.db.execute(eligible.with_only_columns(MemoryEntry.id).where(
         MemoryEntry.id.in_(ids)))).scalars()) if ids else set()
     shown = [{key: row[key] for key in ("id", "version", "status", "text")} for row in current if row["id"] in allowed]
+    # Only active entries take room, so `withheld` counts the active ones not shown (waiting ones are never shown).
     return {"set": member, "limit_chars": cap, "used_chars": used, "entries": shown,
-            "withheld": len(current) - len(shown)}
+            "withheld": sum(1 for row in current if row["status"] == "active") - len(shown)}
+
+
+async def _shows(repo, ctx, entry_id) -> bool:
+    """Whether this context's memory block could show that entry (`personal_context._eligible_statement`)."""
+    if not entry_id or not pc.may_show_memory(ctx):
+        return False
+    eligible = await pc._eligible_statement(repo.db, ctx, datetime.utcnow())
+    return await repo.db.scalar(eligible.with_only_columns(MemoryEntry.id).where(MemoryEntry.id == entry_id)) is not None
+
+
+async def _answer(repo, ctx, result: dict, write=None, actor=None) -> dict:
+    """What the model is told of its write: the entry's id, status and version, never its text (privacy fix A).
+    A write whose entry this context could not show answers exactly as a fresh write here would, with this write's own
+    decision at version 1, however it landed (the same words, the same meaning, an inactive or other-set duplicate):
+    the stored entry's status or version would tell the model it exists (v0.1.66, reviews of #1059 and #1064). A
+    proposal's id stays with the chat line."""
+    entry_id = result.get("id") or result.get("target_id")
+    status, version = result.get("status"), result.get("version") or result.get("target_version")
+    if write is not None and not await _shows(repo, ctx, entry_id):
+        # Any landing, not only a marked one: `create` also sends a repeat of an inactive entry, or one in another
+        # set, through `revise`, which marks nothing (review of #1064). A fresh entry the context can't show answers
+        # the same: its own decision, version 1.
+        status, version = decide_write(write, actor).status, 1
+    return {"ok": True, "id": entry_id, "status": status, "version": version, "saved": status == "active",
+            "requires_confirmation": status == "proposed"}
 
 
 def _full(listing: dict, answer: dict) -> dict:
@@ -309,6 +336,12 @@ async def note(args, caller):
             current = await _note_set(repo, ctx.owner_id, member)
             used = sum(len(row["text"]) for row in current if row["status"] == "active")
             listing = await _listing(repo, ctx, member, cap, used, current)
+            if action == "add" and used + len(text) > cap and not (match and await _shows(repo, ctx, match.id)):
+                # A merge into an entry the model can't see meets the check a fresh add meets (review of #1064): only
+                # one into an entry it sees, which takes no new room, goes past a full set.
+                return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full",
+                                                                   "next_action": "replace or remove an entry by id, "
+                                                                                  "then add"}))
             merged = await repo.place(match, MemoryWrite(
                 content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                 sensitivity=_flagged(args)), actor) if match else None
@@ -326,7 +359,10 @@ async def note(args, caller):
                 if member == "about_you":
                     _tell_the_window(ctx, {"ok": True, **result})
             else:
-                target = next((row for row in current if row["id"] == args.get("id")), None)
+                # An id the listing withholds answers exactly as an unknown one (review of #1059): the model may only
+                # change what it may see.
+                shown_ids = {row["id"] for row in listing["entries"]}
+                target = next((row for row in current if row["id"] == args.get("id") and row["id"] in shown_ids), None)
                 if target is None:
                     return await _listed(ctx, listing, {"ok": False, "code": "memory_note_not_in_set"})
                 freed = len(target["text"]) if target["status"] == "active" else 0
@@ -344,11 +380,11 @@ async def note(args, caller):
                     topic=(revision.structured_value or {}).get("topic"),
                     core=member if action == "replace" else None,
                 ), replace(actor, explicit_save_ref=None, allow_global_save=False))
-        return {"ok": True, "id": result.get("id") or result.get("target_id"), "status": result.get("status"),
-                "version": result.get("version"), "saved": result.get("status") == "active",
-                "requires_confirmation": result.get("status") == "proposed",
-                "note": "Takes effect from the next turn." if result.get("status") == "active" else
-                        "Proposed: the user confirms it in Brain."}
+            note_write = MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
+                                     sensitivity=_flagged(args)) if action == "add" else None
+            out = await _answer(repo, ctx, result, note_write, actor)
+        return {**out, "note": "Takes effect from the next turn." if out["status"] == "active" else
+                "Proposed: the user confirms it in Brain."}
     except MemoryError as exc:
         return {"ok": False, "code": exc.code}
     except ValidationError:

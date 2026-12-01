@@ -297,6 +297,14 @@ async def _entry(db, entry_id):
         return row.status, row.sensitivity, row.use_policy, revision.content
 
 
+async def _proposal_id(db, entry_id) -> int:
+    """The pending proposal a waiting write made: the model's answer names only id, status and version (review of
+    #1059: a proposal's id goes to the chat line, not the model)."""
+    async with db() as session:
+        return (await session.scalars(select(MemoryProposal.id).where(
+            MemoryProposal.target_entry_id == entry_id, MemoryProposal.status == "pending"))).one()
+
+
 async def _pending(db, entry_id) -> int:
     async with db() as session:
         return len((await session.scalars(select(MemoryProposal.id).where(
@@ -306,7 +314,7 @@ async def _pending(db, entry_id) -> int:
 async def test_a_no_is_not_undone_by_a_later_clean_write_of_the_same_words(memory):
     waiting = await _write("remember", "The user prefers short answers", present=False)
     async with repository() as repo:
-        await repo.resolve_proposal(waiting["proposal_id"], accept=False, actor=USER)
+        await repo.resolve_proposal((await _proposal_id(memory, waiting["id"])), accept=False, actor=USER)
     assert (await _entry(memory, waiting["id"]))[0] == "paused"
     memory.frames.clear()
     again = await _write("remember", "The user prefers short answers")
@@ -439,7 +447,7 @@ async def test_keeping_a_proposal_checks_its_own_version_as_well_as_the_one_show
             sensitive_acknowledged=True), USER)
     with pytest.raises(MemoryError, match="memory_version_conflict"):
         async with repository() as repo:
-            await repo.resolve_proposal(waiting["proposal_id"], accept=True, actor=USER, sensitive_acknowledged=True,
+            await repo.resolve_proposal((await _proposal_id(memory, waiting["id"])), accept=True, actor=USER, sensitive_acknowledged=True,
                                         expected_version=changed["version"])
 
 
@@ -453,11 +461,11 @@ async def test_the_chat_lines_no_is_refused_once_the_entry_changed(memory):
                                       scope=MemoryScope(kind="global"), sensitive_acknowledged=True), USER)
     with pytest.raises(MemoryError, match="memory_version_conflict"):
         async with repository() as repo:
-            await repo.resolve_proposal(waiting["proposal_id"], accept=False, actor=USER,
+            await repo.resolve_proposal((await _proposal_id(memory, waiting["id"])), accept=False, actor=USER,
                                         expected_version=waiting["version"])
     assert await _pending(memory, waiting["id"]) == 1
     async with repository() as repo:
-        await repo.resolve_proposal(waiting["proposal_id"], accept=False, actor=USER)
+        await repo.resolve_proposal((await _proposal_id(memory, waiting["id"])), accept=False, actor=USER)
     assert await _pending(memory, waiting["id"]) == 0
 
 

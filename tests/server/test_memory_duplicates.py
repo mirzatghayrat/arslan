@@ -64,9 +64,10 @@ async def test_dismissing_a_contradiction_keeps_the_older_entry(memory, judge): 
     judge.answers["memory.same"] = False
     judge.answers["memory.contradicts"] = _pair(FIRST, OPPOSITE)
     first = await _write("remember", FIRST)
-    out = await _write("remember", OPPOSITE)
+    await _write("remember", OPPOSITE)
+    [proposal] = await _pending(memory, first["id"])        # the model's answer carries no proposal id (#1064)
     async with repository() as repo:
-        await repo.resolve_proposal(out["proposal_id"], accept=False, actor=USER)
+        await repo.resolve_proposal(proposal.id, accept=False, actor=USER)
         assert (await repo.present(await repo.get(first["id"])))["content"] == FIRST
     assert len(await _live(memory)) == 1
 
