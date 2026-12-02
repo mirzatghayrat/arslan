@@ -418,6 +418,11 @@ markers = 2
 cases = 2
 xfail = 0
 
+["server/test_e16_tool_cache_0166.py"]
+markers = 7
+cases = 7
+xfail = 0
+
 ["server/test_extract_api.py"]
 markers = 1
 cases = 1

@@ -79,6 +79,20 @@ def test_an_empty_entry_that_is_not_a_regular_file_is_still_a_repository(ws):
     assert git_config_guard._walk(ws)[1] == [ws / "r" / ".git"]
 
 
+def test_an_empty_git_file_with_a_second_name_is_still_a_repository(ws, tmp_path):
+    """#1105 review: a hard link elsewhere could be written through after the check; one name only is skipped."""
+    marker = _uv_cache(ws)
+    os.link(marker, tmp_path / "zz-other-name")
+    assert git_config_guard._walk(ws)[1] == [marker]
+
+
+def test_an_entry_it_cant_stat_is_still_a_repository(ws, monkeypatch):
+    class Entry:
+        def stat(self, follow_symlinks=True):
+            raise PermissionError(1, "Operation not permitted")
+    assert git_config_guard._stopper(Entry()) is False
+
+
 def test_git_refuses_an_empty_git_file_there_and_below(ws):
     """The premise, measured with git itself: an empty `.git` file is "invalid gitfile format", not a repository."""
     marker = _uv_cache(ws)
@@ -155,3 +169,30 @@ def test_tool_environment_and_capability_servers_keep_their_own():
     # A capability server's own installed Python and home (capability_install, capability_sandbox) stay its own.
     assert not set(command_sandbox.TOOL_ENV) & set(command_sandbox.CACHE_ENV)
     assert "UV_PYTHON_INSTALL_DIR" not in command_sandbox.TOOL_ENV
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_a_command_outside_the_sandbox_gets_neither_the_tool_folders_nor_the_pip_default(ws):
+    """#1105 review: TOOL_ENV and the pip default are the commands sandbox's; the outside floor keeps the user's."""
+    shown = await terminal_exec.run('echo "[$UV_TOOL_DIR|$PIPX_HOME|$PIP_USE_DEPRECATED]"', cwd=ws,
+                                    sandbox=False, hold_run_later=True, timeout_s=60)
+    assert shown["stdout"].strip() == "[||]", shown
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_pip_uses_its_own_certificates_in_the_sandbox_unless_the_trust_service_is_on(ws, monkeypatch):
+    shown = await _run('printf "[%s]\\n" "$PIP_USE_DEPRECATED"; PIP_USE_DEPRECATED=x sh -c \'echo "$PIP_USE_DEPRECATED"\'', ws)
+    assert shown["stdout"].split() == ["[legacy-certs]", "x"], shown
+    from server.services import sandbox_proxy
+
+    async def port():
+        return 9
+
+    async def allowed():
+        return True
+    monkeypatch.setattr(sandbox_proxy, "port", port)
+    monkeypatch.setattr(terminal_exec, "trust_service_allowed", allowed)
+    trusted = await terminal_exec.run('printf "[%s]\\n" "$PIP_USE_DEPRECATED"', cwd=ws, sandbox=True, timeout_s=60)
+    assert trusted["stdout"].split() == ["[]"], trusted
