@@ -256,7 +256,7 @@ export default function OverviewTab({ conversationId, files, home, models, onOpe
                 <TieChip by={p.by} />
                 {dir &&<span className="min-w-0 flex-1 truncate text-[11px] text-subtle-foreground" dir="rtl">{isolate(dir)}</span>}
               </>;
-              const line = `flex w-full min-w-0 items-center gap-2 text-[12.5px]${isTurns(p) ? "" : " opacity-70"}`;
+              const line = `flex w-full min-w-0 items-center gap-2 text-[12.5px]${isTurns(p) ? "" : " opacity-70"}${p.undone ? " line-through opacity-50" : ""}`;
               // DIFF1: a text path of a turn that can still be undone opens its line diff (made and deleted too).
               return <Fragment key={`${p.folder}/${p.path}`}>{heading && <NotTiedHeading />}
                 <li title={isolate(`${p.folder}/${p.path}`)} data-tied={isTurns(p) || undefined}>

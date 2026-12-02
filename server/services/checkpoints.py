@@ -537,8 +537,9 @@ def _command_names(command: str) -> tuple[bool, list[str], list[str]]:
 
 async def note_command(run_id: int | None, cwd, started: float, ended: float, command: str) -> None:
     """A command of the run ran from `started` to `ended` (the process's own time, not a card's wait) in `cwd`:
-    the window `finish` reads changes against. Its words are kept only when it may write, in the manifest under
-    the data folder (closed to sandboxed commands); the command line itself is not kept."""
+    the window `finish` reads changes against. When it may write, up to _NAMES_MAX of its words are kept with it, in
+    the manifest under the data folder (closed to sandboxed commands); the run's own record already holds the whole
+    command, so this keeps nothing new."""
     if run_id is None or int(run_id) not in _live:
         return
     may_write, names, programs = _command_names(command)
@@ -836,7 +837,7 @@ def changes(run_id: int, not_before: float) -> dict | None:
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
         return None
-    out, legacy = [], _legacy(data)
+    out, legacy, done = [], _legacy(data), set(data.get("restored_paths", []))
     for entry in data["roots"]:
         by = entry.get("by") or {}
         for rel, state in sorted((entry.get("finished") or {}).items()):
@@ -845,6 +846,7 @@ def changes(run_id: int, not_before: float) -> dict | None:
             kind = "made" if state.get("saved") is None else "deleted" if state.get("now") is None else "edited"
             out.append({"folder": entry["path"], "path": rel, "kind": kind,
                         **({"by": by.get(rel, "unknown")} if not legacy else {}),
+                        **({"undone": True} if rel in done else {}),         # by an undo that left others
                         **({"ci": True} if run_later.is_ci_file(rel) else {})})
     out.sort(key=lambda one: one.get("by", "wrote") not in TURN_LABELS)      # stable: this turn's first
     return {"paths": out, "undone": bool(data.get("restored_at")), "legacy": legacy}
@@ -989,10 +991,13 @@ def summary(run_id: int, not_before: float) -> dict:
         return {"exists": False}
     roots, legacy = data["roots"], _legacy(data)
     # v0.1.66: the counts are "Undo this turn"'s; `other` is what it leaves unless picked (none for a legacy run).
-    left, other = [], []
+    # Paths an earlier undo of this run put back are neither (`partly`: such an undo left some).
+    left, other, done = [], [], set(data.get("restored_paths", []))
     for entry in roots:
         by = entry.get("by") or {}
         for rel, one in (entry["finished"] or {}).items():
+            if rel in done:
+                continue
             if legacy or by.get(rel, "unknown") in TURN_LABELS:
                 left.append(one)
             elif not _in_git(rel):
@@ -1002,6 +1007,7 @@ def summary(run_id: int, not_before: float) -> dict:
     return {
         "exists": True,
         "legacy": legacy,
+        "partly": bool(data.get("partly_restored_at")) and not data.get("restored_at"),
         "other": sorted(other, key=lambda one: (one["folder"], one["path"]))[:OTHER_SHOWN],
         "other_count": len(other),
         "changed": sum(1 for one in left if one["saved"] is not None),
@@ -1102,15 +1108,17 @@ def _restore_run(run_id: int, data: dict, scope: str = "turn", picked: list[tupl
     # `left`: changed while the run went, not tied to it, and not picked: left as they are (v0.1.66). `replaced`:
     # the versions a put-back replaced, now in the Trash.
     out = {"run_id": run_id, "restored": [], "trashed": [], "user_changed": [], "failed": [], "not_saved": [],
-           "left": [], "replaced": [], "git": None}
+           "left": [], "replaced": [], "in_trash": {}, "git": None}
     done = set(data.get("restored_paths", []))       # put back by an earlier try that had failures
     for entry in data["roots"]:
         if entry["skipped"] is None:
             _restore_root(run_id, entry, out, done, _selected(data, entry, scope, picked or []))
     done |= set(out["restored"]) | set(out["trashed"]) | ({".git"} if out["git"] in ("restored", "trashed") else set())
     data["restored_paths"], data["restore"] = sorted(done), out
-    # A try with failures can be tried again for what failed (⓪Plan's review); a whole one cannot.
-    data["restore_failed_at" if out["failed"] else "restored_at"] = time.time()
+    # A try with failures can be tried again for what failed (⓪Plan's review); a whole one cannot. v0.1.66 (audit P2):
+    # one that left paths (not the turn's and not picked) stays undoable for them, path by path, each still checked
+    # against how the run left it; it is undone (`restored_at`) once nothing is left.
+    data["restore_failed_at" if out["failed"] else "partly_restored_at" if out["left"] else "restored_at"] = time.time()
     _save(run_id, data)
     return out
 
@@ -1126,7 +1134,7 @@ def _root_ok(root: Path) -> bool:
 def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected: set[str] | None = None) -> None:
     root, finished = Path(entry["path"]), entry["finished"]
     if selected is not None:          # v0.1.66: what the run left that isn't its own, nor picked, stays
-        out["left"].extend(rel for rel in finished if rel not in selected and not _in_git(rel))
+        out["left"].extend(rel for rel in finished if rel not in selected and rel not in done and not _in_git(rel))
         finished = {rel: left for rel, left in finished.items() if rel in selected}
     out["not_saved"].extend(entry.get("not_saved", []))
     if not _CLONE_NAME.fullmatch(str(entry.get("clone"))) or not _root_ok(root):
@@ -1163,8 +1171,10 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
                 if _put_back(root, rel, clone / rel, left["saved"]):
                     out["replaced"].append(rel)
                 out["restored"].append(rel)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
             out["failed"].append(rel)
+            if isinstance(exc, _LeftInTrash):
+                out["in_trash"][rel] = exc.where
     for rel in sorted(entry["folders_made"], reverse=True):  # deepest first, and only when empty
         if not _contained(rel) or _left_out(Path(rel).parts, root, marked, clone):
             continue
@@ -1231,9 +1241,16 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> bool:
                     replaced = True
                 except FileNotFoundError:
                     replaced = False
-                if replaced:
-                    _trash_inside(root, rel)
-                os.replace(tmp, parts[-1], src_dir_fd=folder, dst_dir_fd=folder)
+                trashed = _trash_inside(root, rel) if replaced else None
+                try:
+                    os.replace(tmp, parts[-1], src_dir_fd=folder, dst_dir_fd=folder)
+                except OSError:
+                    if trashed is not None:     # the version it would have replaced goes back where it was
+                        try:
+                            shutil.move(str(trashed), str(root / rel))
+                        except OSError:
+                            raise _LeftInTrash(rel, str(trashed)) from None
+                    raise
                 return replaced
             except BaseException:
                 with contextlib.suppress(OSError):
@@ -1243,15 +1260,24 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> bool:
         os.close(folder)
 
 
-def _trash_inside(root: Path, rel: str) -> None:
-    """To the Trash (moved, never deleted), only when no folder of the path is a link."""
+class _LeftInTrash(OSError):
+    """A put-back's replace failed after the version it replaced went to the Trash, and that version could not be
+    moved back: `where` is where it is now (said on the undo's failure line)."""
+
+    def __init__(self, rel: str, where: str) -> None:
+        super().__init__(errno.EIO, "left in the Trash", rel)
+        self.where = where
+
+
+def _trash_inside(root: Path, rel: str) -> Path | None:
+    """To the Trash (moved, never deleted), only when no folder of the path is a link. Where it went."""
     from server.services import capability_install
     if not _contained(rel):
         raise ValueError(f"not a path inside the folder: {rel}")
     parent = (root / rel).parent
     if os.path.realpath(parent) != str(parent):
         raise OSError(errno.ELOOP, "a folder of the path is a link", rel)
-    capability_install.to_trash(root / rel, prefix="Arslan undo")
+    return capability_install.to_trash(root / rel, prefix="Arslan undo")
 
 
 def _git_hashes(git: Path) -> dict | None:

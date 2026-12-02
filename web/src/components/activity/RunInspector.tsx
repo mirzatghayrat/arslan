@@ -422,7 +422,7 @@ function RunChanges({ runId, changes }: { runId: number; changes: RunChangesView
             <TieChip by={p.by} />
             {dir &&<span className="min-w-0 flex-1 truncate text-[11px] text-subtle-foreground" dir="rtl">{isolate(dir)}</span>}
           </>;
-          const line = `flex w-full min-w-0 items-center gap-2 px-1.5 py-1 text-[12px]${isTurns(p) ? "" : " opacity-70"}`;
+          const line = `flex w-full min-w-0 items-center gap-2 px-1.5 py-1 text-[12px]${isTurns(p) ? "" : " opacity-70"}${p.undone ? " line-through opacity-50" : ""}`;
           return (<Fragment key={`${p.folder}/${p.path}`}>
             {heading && <NotTiedHeading />}
             <li data-testid="inspector-change" data-tied={isTurns(p) || undefined} title={isolate(`${p.folder}/${p.path}`)}>

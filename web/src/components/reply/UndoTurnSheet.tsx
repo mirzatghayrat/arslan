@@ -20,11 +20,14 @@ export function showUndone(detail: TurnUndoneDetail | undefined, openConversatio
 
 const KNOWN = new Set(["none", "job", "not_own_turn", "already", "summarised", "running", "finishing",
   "not_finished", "changed"]);
-type Failed = { failed?: string[]; git?: string | null };
+type Failed = { failed?: string[]; git?: string | null; in_trash?: Record<string, string> };
 
-/** What could not be put back, from a files result ("both" refused with files_failed). */
-function failedPaths(files: { runs?: Failed[] } | undefined): string[] {
-  return (files?.runs ?? []).flatMap((r) => [...(r.failed ?? []), ...(r.git === "failed" ? [".git"] : [])]);
+/** What could not be put back, from a files result ("both" refused with files_failed). v0.1.66: a path whose version
+ *  went to the Trash and couldn't come back says the name it has there. */
+function failedPaths(files: { runs?: Failed[] } | undefined, inTrash: (name: string) => string): string[] {
+  return (files?.runs ?? []).flatMap((r) => [
+    ...(r.failed ?? []).map((rel) => r.in_trash?.[rel] ? `${rel} (${inTrash(r.in_trash[rel].split("/").pop() ?? "")})` : rel),
+    ...(r.git === "failed" ? [".git"] : [])]);
 }
 
 /**
@@ -63,7 +66,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
       const detail = err instanceof ApiError ? err.detail as { code?: string; reason?: string; files?: { runs?: Failed[] } }
         | undefined : undefined;
       if (detail?.code === "files_failed") {
-        setNotBack(failedPaths(detail.files));             // the conversation stayed: files can be tried again
+        setNotBack(failedPaths(detail.files, (name) => t("process.undoInTrash", { name })));  // files can be tried again
       } else if (detail?.code === "conversation_failed") {
         toast(t("process.undoConversationFailed"));
         onClose();
@@ -92,6 +95,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}
           <p className={line} data-testid="undo-replaced-trash">{t("process.undoReplacedTrash")}</p>
           {info.legacy && <p className={line} data-testid="undo-legacy">{t("process.undoLegacy")}</p>}
+          {info.partly && <p className={line} data-testid="undo-partly">{t("process.undoPartly")}</p>}
           {others.length > 0 && <div className="flex flex-col gap-1" data-testid="undo-others">
             <div className="flex items-center gap-2">
               <p className="min-w-0 flex-1 text-[13.5px] font-medium text-foreground">

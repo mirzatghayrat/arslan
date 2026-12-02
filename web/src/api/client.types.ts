@@ -114,6 +114,8 @@ export interface RunCheckpoint {
   /** v0.1.66: `changed`/`created` are "Undo this turn"'s; `other` is what changed while the turn ran, not tied to it
    *  (left unless picked; at most 200 listed of `other_count`). `legacy`: recorded before v0.1.66 (undo takes all). */
   legacy?: boolean;
+  /** v0.1.66: an earlier undo of this turn left some paths; the counts and `other` are what's still undoable. */
+  partly?: boolean;
   other?: { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy }[];
   other_count?: number;
 }
@@ -132,7 +134,7 @@ export interface RunChangesOut {
   state: "running" | "finishing" | "interrupted" | "kept" | "none" | "expired" | "not_saved";
   undone: boolean;
   /** HR-2b: `ci`, a CI file (it runs on the CI service after a push). */
-  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean; by?: ChangeBy }[];
+  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean; by?: ChangeBy; undone?: boolean }[];
   /** v0.1.66: recorded before v0.1.66: `paths` is everything that changed in the folder while the run went. */
   legacy?: boolean;
   conversation_id: string;

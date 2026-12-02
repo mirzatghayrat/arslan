@@ -194,3 +194,69 @@ async def test_a_run_recorded_before_v0166_keeps_its_list_and_its_undo(ws):
 ])
 def test_what_reads_as_only_reading(command, may_write):
     assert checkpoints._command_names(command)[0] is may_write
+
+
+async def test_an_undo_that_left_paths_can_take_them_later(ws):
+    """Audit P2: a partial undo doesn't close the run. What it left (here a formatter's unnamed edit) can still be picked
+    by a later undo, path by path, each still checked against how the run left it; the run is undone once nothing is left."""
+    (ws / "style.css").write_text("a{}")
+    await checkpoints.ensure(20, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("mine")
+    (ws / "style.css").write_text("a { }")                       # a formatter run through a script, unnamed
+    await _finish(20)
+    first = await checkpoints.restore_files(20)
+    assert first["runs"][0]["restored"] == ["notes.md"] and first["runs"][0]["left"] == ["style.css"]
+    data = checkpoints.manifest(20)
+    assert data.get("partly_restored_at") and not data.get("restored_at")
+    summary = checkpoints.summary(20, 0)
+    assert summary["partly"] is True and (summary["changed"], summary["other_count"]) == (0, 1)
+    assert [(p["path"], p.get("undone")) for p in checkpoints.changes(20, 0)["paths"]] == [("notes.md", True),
+                                                                                         ("style.css", None)]
+    second = await checkpoints.restore_files(20, "turn", [(str(ws), "style.css")])
+    assert second["runs"][0]["restored"] == ["style.css"] and (ws / "style.css").read_text() == "a{}"
+    assert (ws / "notes.md").read_text() == "before"                       # not put back twice
+    assert checkpoints.manifest(20).get("restored_at")
+    with pytest.raises(checkpoints.Refused):
+        await checkpoints.restore_files(20)                                # now it is undone
+
+
+async def test_a_replace_that_fails_puts_the_replaced_version_back(ws, tmp_path, monkeypatch):
+    await checkpoints.ensure(21, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("the turn's")
+    await _finish(21)
+
+    real_replace = checkpoints.os.replace
+
+    def fails(src, dst, *args, **kwargs):          # only the undo's own temp file; the manifest's save still works
+        if str(src).endswith(".undo"):
+            raise OSError("disk said no")
+        return real_replace(src, dst, *args, **kwargs)
+    monkeypatch.setattr(checkpoints.os, "replace", fails)
+    out = await checkpoints.restore_files(21)
+    assert out["runs"][0]["failed"] == ["notes.md"] and out["runs"][0]["in_trash"] == {}
+    assert (ws / "notes.md").read_text() == "the turn's" and _trash(tmp_path) == []
+
+
+async def test_a_replace_that_fails_with_no_way_back_says_where_the_version_is(ws, tmp_path, monkeypatch):
+    await checkpoints.ensure(22, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("the turn's")
+    await _finish(22)
+    real_move = checkpoints.shutil.move
+
+    real_replace = checkpoints.os.replace
+
+    def fails(src, dst, *args, **kwargs):          # only the undo's own temp file; the manifest's save still works
+        if str(src).endswith(".undo"):
+            raise OSError("disk said no")
+        return real_replace(src, dst, *args, **kwargs)
+
+    def back_fails(src, dst, *a, **k):
+        if "Trash" in str(src):
+            raise OSError("no way back")
+        return real_move(src, dst, *a, **k)
+    monkeypatch.setattr(checkpoints.os, "replace", fails)
+    monkeypatch.setattr(checkpoints.shutil, "move", back_fails)
+    out = await checkpoints.restore_files(22)
+    where = out["runs"][0]["in_trash"]["notes.md"]
+    assert out["runs"][0]["failed"] == ["notes.md"] and where.endswith("Arslan undo notes.md")
+    assert open(where).read() == "the turn's"

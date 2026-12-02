@@ -30,7 +30,7 @@ export interface ConversationChangeTurn {
   run_id: number; at: string | null; undone: boolean;
   // HR-2b: `ci`, a CI file. v0.1.66: `by`, how the path is tied to the turn (components/changes/ChangeTie); none on a
   // run recorded before v0.1.66.
-  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean; by?: ChangeBy }[];
+  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean; by?: ChangeBy; undone?: boolean }[];
 }
 
 import type { ChangeBy } from "../components/changes/ChangeTie";

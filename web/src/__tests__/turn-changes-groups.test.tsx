@@ -15,6 +15,7 @@ const { undoTurn, toast } = vi.hoisted(() => ({ undoTurn: vi.fn(), toast: vi.fn(
 vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), api: { undoTurn } }));
 vi.mock("../components/kit", async (orig) => ({ ...(await orig<object>()), toast }));
 
+import { ApiError } from "../api/client";
 import type { RunCheckpoint } from "../api/client.types";
 import { isTurns, LegacyNote, NotTiedHeading, TieChip } from "../components/changes/ChangeTie";
 import UndoTurnSheet from "../components/reply/UndoTurnSheet";
@@ -55,6 +56,21 @@ describe("the undo sheet", () => {
       [{ folder: "/w", path: "logs/history.log" }, { folder: "/w", path: "snap.json" }]));
   });
 
+  it("a turn an earlier undo left paths of says so, and stays undoable", () => {
+    render(<UndoTurnSheet runId={7} info={{ ...OTHERS, partly: true, changed: 0, created: 0 }} onClose={() => {}} />);
+    expect(screen.getByTestId("undo-partly").textContent).toBe("process.undoPartly");
+    expect(screen.getByTestId("undo-files")).toBeTruthy();
+  });
+
+  it("a path whose replaced version couldn't come back names where it is in the Trash", async () => {
+    undoTurn.mockRejectedValue(new ApiError("refused", 409, { code: "files_failed", files: { runs: [{ failed: ["notes.md"],
+      in_trash: { "notes.md": "/synthetic/home/.Trash/Arslan undo notes.md" } }] } }));
+    render(<UndoTurnSheet runId={7} info={OTHERS} onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("undo-files"));
+    const line = await screen.findByTestId("undo-not-back");
+    expect(line.textContent).toContain('notes.md (process.undoInTrash:{\\"name\\":\\"Arslan undo notes.md\\"})');
+  });
+
   it("an old run says its undo takes everything, with nothing to pick", () => {
     render(<UndoTurnSheet runId={7} info={{ ...OTHERS, legacy: true }} onClose={() => {}} />);
     expect(screen.getByTestId("undo-legacy").textContent).toBe("process.undoLegacy");
@@ -81,7 +97,7 @@ describe("the changes lists' pieces", () => {
   it.each(Object.keys(processMessages))("%s has every new string", (lang) => {
     const p = (processMessages as Record<string, Record<string, string>>)[lang];
     const w = (workbenchMessages as Record<string, Record<string, string>>)[lang];
-    for (const key of ["undoLegacy", "undoOtherH", "undoOtherNote", "undoOtherAll", "undoOtherNone", "undoReplacedTrash"]) {
+    for (const key of ["undoLegacy", "undoOtherH", "undoOtherNote", "undoOtherAll", "undoOtherNone", "undoReplacedTrash", "undoPartly", "undoInTrash"]) {
       expect(p[key]).toBeTruthy();
     }
     expect(p.undoOtherH).toContain("{{count}}");
