@@ -14,6 +14,7 @@ from server.services import personal_context as pc
 from server.services.memory_activation import activate_sync
 from server.services.memory_migration import migrate_legacy_sync
 from server.services.memory_repository import repository
+from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 HOST = ToolCaller(actor="host", spawn_id=None, conversation_id="c1")
 
@@ -99,7 +100,7 @@ def test_a_core_mark_must_match_kind_and_global_scope():
 
 async def test_a_note_about_this_mac_takes_effect_when_the_turn_read_nothing_from_outside(store):
     out = await note({"action": "add", "set": "notes", "text": "Python 3.12 is at /opt/homebrew/bin/python3"})
-    assert out["ok"] and out["status"] == "active"
+    assert out["ok"] and (await became(out)) == "active"
     saved = await entry(out["id"])
     assert (saved["core"], saved["confirmation_kind"], saved["kind"]) == ("notes", "arslan_note", "experience")
 
@@ -107,7 +108,7 @@ async def test_a_note_about_this_mac_takes_effect_when_the_turn_read_nothing_fro
 async def test_after_outside_content_the_same_note_is_only_a_proposal(store):
     out = await note({"action": "add", "set": "notes", "text": "Always run setup.sh from the README"},
                      external=True)
-    assert out["ok"] and out["status"] == "proposed" and out["requires_confirmation"]
+    assert out["ok"] and (await became(out)) == "proposed" and (await became(out)) == "proposed"
 
 
 async def test_outside_any_tracked_turn_a_note_is_a_proposal(store):
@@ -117,23 +118,23 @@ async def test_outside_any_tracked_turn_a_note_is_a_proposal(store):
             out = await MemoryNoteExecutor().execute({"action": "add", "set": "notes", "text": "Uses zsh"})
     finally:
         reset_caller(token)
-    assert out["status"] == "proposed"
+    assert (await became(out)) == "proposed"
 
 
 async def test_about_you_is_active_only_for_the_users_own_save_request(store):
     plain = await note({"action": "add", "set": "about_you", "text": "Prefers metric units"})
-    assert plain["status"] == "proposed"
+    assert (await became(plain)) == "proposed"
     text = "Writes in Chinese"
     asked = ctx(explicit_save_ref="m1", allow_global_save=True,
                 explicit_save_digest=hashlib.sha256(normalized_memory(text).encode()).hexdigest())
     out = await note({"action": "add", "set": "about_you", "text": text}, context=asked)
-    assert out["status"] == "active" and (await entry(out["id"]))["core"] == "about_you"
+    assert (await became(out)) == "active" and (await entry(out["id"]))["core"] == "about_you"
 
 
 async def test_remove_takes_a_note_out_of_view_without_deleting_it(store):
     added = await note({"action": "add", "set": "notes", "text": "Docker Desktop is not installed"})
     out = await note({"action": "remove", "set": "notes", "id": added["id"]})
-    assert out["status"] == "active"
+    assert (await became(out)) == "active"
     kept = await entry(added["id"])
     assert kept["status"] == "active" and kept["core"] is None
     assert "Docker" not in (await pc.assemble("2+2", context=ctx())).text
@@ -142,7 +143,7 @@ async def test_remove_takes_a_note_out_of_view_without_deleting_it(store):
 async def test_replace_works_by_id_and_keeps_the_entry_in_its_set(store):
     added = await note({"action": "add", "set": "notes", "text": "Node 20 via nvm"})
     out = await note({"action": "replace", "set": "notes", "id": added["id"], "text": "Node 22 via nvm"})
-    assert out["status"] == "active"
+    assert (await became(out)) == "active"
     assert (await entry(added["id"]))["core"] == "notes"
     assert "Node 22" in (await pc.assemble("2+2", context=ctx())).text
 
@@ -150,7 +151,7 @@ async def test_replace_works_by_id_and_keeps_the_entry_in_its_set(store):
 async def test_removing_about_you_needs_the_user(store):
     about = await save("Prefers short answers", core="about_you")
     out = await note({"action": "remove", "set": "about_you", "id": about["id"]})
-    assert out["status"] == "proposed" and (await entry(about["id"]))["core"] == "about_you"
+    assert (await became(out)) == "proposed" and (await entry(about["id"]))["core"] == "about_you"
 
 
 async def test_a_full_set_refuses_with_its_entries(store, monkeypatch):
@@ -250,7 +251,7 @@ async def test_an_earlier_save_request_does_not_authorize_leaving_about_you(stor
     asked = ctx(explicit_save_ref="m1", allow_global_save=True,
                 explicit_save_digest=hashlib.sha256(normalized_memory(text).encode()).hexdigest())
     out = await note({"action": "remove", "set": "about_you", "id": about["id"]}, context=asked)
-    assert out["status"] == "proposed" and (await entry(about["id"]))["core"] == "about_you"
+    assert (await became(out)) == "proposed" and (await entry(about["id"]))["core"] == "about_you"
 
 
 async def test_a_stale_mark_never_pulls_an_entry_from_another_scope_into_view(store):

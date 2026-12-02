@@ -9,6 +9,7 @@ from server.registry.memory_executors import RecallExecutor, RememberExecutor
 from server.services import personal_context as pc
 from server.services.memory_activation import activate_sync
 from server.services.memory_migration import migrate_legacy_sync
+from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 
 @pytest.fixture
@@ -30,7 +31,7 @@ async def execute(args, *, actor="host", spawn_id=None, context=None, recall=Fal
 async def test_host_inference_is_proposed_and_not_recalled(active_memory):
     result = await execute({"kind": "fact", "action": "append", "content": "Use concise answers",
                             "origin": "user", "confirmed": True})
-    assert result["ok"] and result["requires_confirmation"] and not result["saved"]
+    assert result["ok"] and (await became(result)) == "proposed" and (await became(result)) != "active"
     assert (await execute({"kind": "fact"}, recall=True))["hits"] == []
 
 
@@ -40,9 +41,9 @@ async def test_explicit_save_is_bound_to_exact_user_content(active_memory):
         explicit_save_ref="message:1", allow_global_save=True,
         explicit_save_digest=hashlib.sha256(normalized_memory(content).encode()).hexdigest())
     altered = await execute({"kind": "fact", "action": "append", "content": "Use lengthy answers"}, context=ctx)
-    assert altered["status"] == "proposed"
+    assert (await became(altered)) == "proposed"
     result = await execute({"kind": "fact", "action": "append", "content": content}, context=ctx)
-    assert result["saved"] and result["status"] == "active"
+    assert (await became(result)) == "active" and (await became(result)) == "active"
 
 
 async def test_worker_cannot_reuse_host_confirmation(active_memory):
@@ -77,5 +78,5 @@ async def test_supersede_is_a_versioned_proposal(active_memory):
     args = {"kind": "fact", "action": "supersede", "target_id": fact.id, "content": "Use long replies"}
     assert (await execute(args))["code"] == "memory_version_required"
     result = await execute({**args, "expected_version": 1})
-    assert result["status"] == "proposed" and result["requires_confirmation"]
+    assert (await became(result)) == "proposed" and (await became(result)) == "proposed"
     assert (await active_contents())[0] == "Use short replies"

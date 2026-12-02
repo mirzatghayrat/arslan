@@ -21,6 +21,7 @@ from server.services import memory_tools_v2
 from server.services import personal_context as pc
 from server.services.memory_repository import repository
 from tests.server.test_inb2_about_you_direct import USER, _ctx, _write, memory  # noqa: F401  (the fixture)
+from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 TEXT = "Synthetic: the user takes the early train"
 OFF = {"no_memory": True}
@@ -214,7 +215,7 @@ async def test_i3_a_model_edit_onto_a_hidden_entrys_words_is_never_refused(memor
     mine = await _write("memory_note", "Synthetic: uses zsh", entry={"set": "notes"})
     hidden = await _hidden_twin(memory, "notes", "waiting", text="Synthetic: uses fish")
     out = await _write("memory_note", "Synthetic: uses fish", action="replace", entry={"set": "notes", "id": mine["id"]})
-    assert out.get("code") is None and out["status"] == "active", out
+    assert out.get("code") is None and (await became(out)) == "active", out
     async with memory() as session:
         assert (await session.get(MemoryEntry, mine["id"])).dedup_key is None
         assert (await session.get(MemoryEntry, hidden)).status == "proposed"
@@ -258,8 +259,8 @@ async def test_i5_the_block_shows_twins_once(memory):  # noqa: F811
 # -- the room (option B) -----------------------------------------------------------------------------------------------
 
 async def test_a_full_set_holds_the_add_and_answers_as_for_one_that_fits(memory, monkeypatch):  # noqa: F811
-    """The audit's three conditions: (1) the same answer as an add that fits, apart from the new entry's own id, `note`
-    included; (2) that id is always the new entry's; (3) the user's yes meets the same room check."""
+    """The audit's three conditions: (1) the same answer as an add that fits, apart from the new entry's own id (the
+    uniform `recorded` answer); (2) that id is always the new entry's; (3) the user's yes meets the same room check."""
     monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 100))
     monkeypatch.setattr(pc, "CORE_ABOUT_YOU_CHARS", 100)
     older = "Synthetic: hidden entry of forty chars.."
@@ -268,7 +269,7 @@ async def test_a_full_set_holds_the_add_and_answers_as_for_one_that_fits(memory,
     fits = await _write("memory_note", "y" * 50, ctx=off)                        # 40 + 50 fit in 100
     overflows = await _write("memory_note", "x" * 55, ctx=off)                   # 90 + 55 don't
     assert {k: v for k, v in fits.items() if k != "id"} == {k: v for k, v in overflows.items() if k != "id"}
-    assert fits["status"] == "active" and fits["note"] == "Takes effect from the next turn."
+    assert (await became(fits)) == "active" and (await became(overflows)) == "proposed"
     assert [(r.id, r.status) for r in await _rows(memory, "y" * 50)] == [(fits["id"], "active")]
     assert [(r.id, r.status) for r in await _rows(memory, "x" * 55)] == [(overflows["id"], "proposed")]
     assert kept["id"] not in (fits["id"], overflows["id"])
@@ -292,7 +293,7 @@ async def test_with_memory_on_hidden_entries_take_no_room_in_the_answer(memory, 
     monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 60))
     await _stored("s" * 50, kind="preference", core="about_you", sensitivity="sensitive", sensitive_acknowledged=True)
     out = await _write("memory_note", "Synthetic: prefers tea", ctx=_ctx())
-    assert (out["status"], out["saved"]) == ("active", True) and "used_chars" not in out
+    assert set(out) == {"ok", "id", "recorded"} and (await became(out)) == "proposed"     # held, answered as any write
     assert [r.status for r in await _rows(memory, "Synthetic: prefers tea")] == ["proposed"]
     listed = await _write("memory_note", "x", action="replace", entry={"id": "not-in-the-set"})
     assert listed["used_chars"] == 0 and listed["entries"] == []
@@ -350,3 +351,52 @@ async def test_a_noticed_repeat_never_revives_a_hidden_entry(memory):  # noqa: F
     with pc.bind(dataclasses.replace(_ctx(), auto_activate_noticed=True)):
         assert await turn_facts.save_facts([{"content": TEXT}]) == []
     assert [(row.id, row.status, row.version) for row in await _rows(memory, TEXT)] == [(hidden_id, "quarantined", 1)]
+
+
+# -- honest answers (the audit's property after #1071) -------------------------------------------------------------
+# A write the user didn't make is answered only with what is true in both worlds, the same fields either way: that it
+# was recorded, and its id. Never a status, a version, or "saved".
+
+@pytest.mark.parametrize("state", list(STATES))
+@pytest.mark.parametrize("writer", list(WRITERS))
+async def test_every_write_is_answered_recorded_and_nothing_else(memory, writer, state):  # noqa: F811
+    await _hidden_twin(memory, writer, state)
+    out = await _call(writer, TEXT, dataclasses.replace(_ctx(), **STATES[state][1]))
+    assert out == {"ok": True, "id": out["id"], "recorded": True}
+
+
+async def test_an_edit_held_for_the_room_is_answered_as_an_edit_that_fits(memory, monkeypatch):  # noqa: F811
+    """The rewrite that answered a room-held replace as saved, at its next version, is gone: both answers are the
+    uniform one, and what is stored says which took effect and which waits."""
+    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "notes", ("experience", 100))
+    monkeypatch.setattr(pc, "CORE_NOTES_CHARS", 100)
+    await _stored("s" * 40, kind="experience", core="notes", sensitivity="sensitive", sensitive_acknowledged=True)
+    mine = await _write("memory_note", "Synthetic: short", entry={"set": "notes"})
+    fits = await _write("memory_note", "Synthetic: still short", action="replace", entry={"set": "notes", "id": mine["id"]})
+    async with repository() as repo:
+        assert (await repo.get(mine["id"])).status == "active"
+    held = await _write("memory_note", "h" * 70, action="replace", entry={"set": "notes", "id": mine["id"]})
+    assert fits == held == {"ok": True, "id": mine["id"], "recorded": True}
+    async with memory() as session:
+        pending = (await session.scalars(select(MemoryProposal).where(
+            MemoryProposal.target_entry_id == mine["id"], MemoryProposal.status == "pending"))).all()
+    assert [proposal.candidate["content"] for proposal in pending] == ["h" * 70]
+
+
+@pytest.mark.parametrize("field,value", [("sensitivity", "sensitive"), ("use_policy", "local_only")])
+async def test_an_explicit_save_is_the_users_yes_for_status_only(memory, field, value):  # noqa: F811
+    """The user's explicit request to save these words lifts I1's status bind, never its sensitivity or use."""
+    import hashlib
+
+    from arslan.companion.memory import normalized_memory
+    hidden = await _stored(TEXT, kind="preference", core=None)
+    async with memory() as session:
+        await session.execute(update(MemoryEntry).where(MemoryEntry.id == hidden["id"]).values(**{field: value}))
+        await session.commit()
+    ctx = dataclasses.replace(_ctx(), **CLOUD, explicit_save_ref="m-1", allow_global_save=True,
+                              explicit_save_digest=hashlib.sha256(normalized_memory(TEXT).encode()).hexdigest())
+    out = await _write("remember", TEXT, ctx=ctx)
+    [made] = [row for row in await _rows(memory, TEXT) if row.id == out["id"]]
+    assert made.id != hidden["id"]
+    assert _SENS.index(made.sensitivity) >= _SENS.index("sensitive" if field == "sensitivity" else "normal")
+    assert _USE.index(made.use_policy) >= _USE.index("local_only" if field == "use_policy" else "cloud_allowed")
