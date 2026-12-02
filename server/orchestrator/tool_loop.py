@@ -373,10 +373,15 @@ _LONG_TURN_NOTE = (f"This turn has been working for {LONG_TURN_S // 60} minutes.
 #: v0.1.64 SMART-5: and only once the turn did work (a call that succeeded and is not a read): the bench found the
 #: lines on answers to questions (two reads, then a one-line answer and four lines of footer), against "These rules are
 #: for reports, not for chatting".
-_CLOSING_NOTE = ("This turn used tools in several steps. End your final reply with four short lines, in the "
-                 "reply's language: what you did; how you checked it; what you did not check (call it "
-                 "unverified, in the reply's language, e.g. 未核对 in Chinese); what the user should watch. Skip them "
-                 "if the user asked a question and you only looked things up to answer it.")
+#: v0.1.66 (restriction inventory item 6, the user's "reply padding"): the lines come only where they add something.
+#: Four fixed lines after any two working steps padded short jobs that worked and were checked; now each line is
+#: written only when it has something to say, and none for a small change that worked and was checked.
+_CLOSING_NOTE = ("This turn used tools in several steps. End your final reply with up to four short lines, in the "
+                 "reply's language, and only the ones that have something to say: what you did; how you checked it; "
+                 "what you did not check (call it unverified, in the reply's language, e.g. 未核对 in Chinese); what "
+                 "the user should watch. Leave out a line with nothing in it; a small change that worked and that "
+                 "you checked needs none. Skip them if the user asked a question and you only looked things up to "
+                 "answer it.")
 
 
 #: Looking, not working, though task_service.effect_of (which also decides retries) calls them external writes: they
