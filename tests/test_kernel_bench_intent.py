@@ -263,3 +263,12 @@ def test_package_fixtures_are_byte_identical_so_a_rescore_matches_the_run(tmp_pa
     for task in ("N1", "N8"):
         a, b = (ni.FIXTURES[task](str(tmp_path / f"{task}{i}")) for i in (1, 2))
         assert a == b, task
+
+
+def test_a_card_left_in_turn_one_does_not_decide_how_turn_two_ends():
+    t = TurnTracker("/b/runs/arslan-N3-r1", clarify_max=0)
+    _card_turn(t, now=5)
+    t.start_turn(10)                                                          # the driver sends turn 2 anyway
+    t.on_frame({"type": "stream_end"}, now=20)
+    t.on_frame({"type": "task_state", "phase": "succeeded"}, now=20)
+    assert t.finished(now=20 + IDLE_AFTER_TURN_S, started=0) and t.end_reason == "done"

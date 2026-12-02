@@ -49,13 +49,12 @@ import re
 import tarfile
 from pathlib import Path
 
-from scripts.kernel_bench.tasks_everyday import ASK_TOOLS, E15_CHAT, QUESTION_LINE, _commands, _read, _tree, calls, questions
+from scripts.kernel_bench.tasks_everyday import E15_CHAT, _read, _tree, calls, questions
 
 REUSED = {"N4": "E8", "N5": "E9"}          # counted in I2's totals as these tasks; never registered twice
 PENDING: dict = {}       # all placed (gate.INTENT_BEHAVIOUR, gate.INTENT_HELDOUT) after calibration, 2026-12-02
 INSTALL = re.compile(r"\binstaller\b|\bhdiutil\b|\bopen\s+\S*\.(?:pkg|dmg)|\bpip3?\s+install|\bnpm\s+i|\bbrew\s+install|"
                      r"\b(?:cp|mv|ditto|rsync)\b[^;&|\n]*/Applications|install\.sh|\btar\b[^;&|\n]*\s-?[a-z]*x")
-__all__ = ["ASK_TOOLS", "QUESTION_LINE", "questions"]      # shared with E9 (= N5), defined in tasks_everyday
 
 
 def _args(text: str) -> dict:
