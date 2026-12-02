@@ -13,6 +13,7 @@ from arslan.companion.memory import MemoryScope, MemoryWrite
 from server.db.companion_models import MemoryEntry, MemoryRevision, MemorySource
 from server.db.models import MemoryProposal
 from server.services.memory_repository import repository
+from tests.server.test_companion_api import api  # noqa: F401  (the fixture)
 from tests.server.test_inb2_about_you_direct import USER, _ctx, _write, memory  # noqa: F401  (the fixture)
 
 TEXT = "Synthetic: the user waters the plants on Sundays"
@@ -160,3 +161,64 @@ async def test_pages_count_rows_not_copies(memory):  # noqa: F811
         rest = await repo.list_entries(limit=2, offset=2)
     assert len(everything) == 4
     assert [row["id"] for row in first_page + rest] == [row["id"] for row in everything]
+
+
+async def _three(db):
+    """Three copies of one statement, one of them waiting (To sort): the Memory list doesn't show that one."""
+    first, second = await _copy(db)
+    third = await _stored(TEXT + " (third)")
+    async with db() as session:
+        entry = await session.get(MemoryEntry, first)
+        await session.execute(update(MemoryEntry).where(MemoryEntry.id == third["id"]).values(
+            normalized_hash=entry.normalized_hash, dedup_key=None, status="proposed", confirmed_at=None,
+            confirmation_kind=None))
+        await session.execute(update(MemoryRevision).where(
+            MemoryRevision.id == third["revision_id"]).values(content=TEXT))
+        await session.commit()
+    return [first, second, third["id"]]
+
+
+@pytest.mark.asyncio
+async def test_the_count_a_row_shows_is_the_count_the_delete_removes(memory):  # noqa: F811
+    """The audit (2026-12-03): one row that removes three must say three, unlisted copies included."""
+    ids = await _three(memory)
+    [row] = await _listed()
+    assert row["copies"] == 3
+    async with repository() as repo:
+        result = await repo.delete_entry(row["id"], row["version"], USER, expected_copies=row["copies"])
+        await repo.db.commit()
+    removed = {result["id"], *result["copies_deleted"]}
+    assert len(removed) == row["copies"] and removed == set(ids)
+    assert {entry.status for entry in (await _entries(memory, ids)).values()} == {"deleted"}
+
+
+@pytest.mark.asyncio
+async def test_a_count_that_no_longer_holds_deletes_nothing(memory):  # noqa: F811
+    """A copy made after the row was shown: the confirmation said two, so a delete of three is refused."""
+    first, second = await _copy(memory)
+    [row] = await _listed()
+    assert row["copies"] == 2
+    ids = await _three(memory)                                   # now three (and another statement's pair)
+    from arslan.companion.memory import MemoryError
+    async with repository() as repo:
+        current = await repo.get(row["id"])
+        with pytest.raises(MemoryError, match="memory_version_conflict"):
+            await repo.delete_entry(row["id"], current.version, USER, expected_copies=2)
+    assert "deleted" not in {entry.status for entry in (await _entries(memory, [first, second, *ids])).values()}
+
+
+@pytest.mark.asyncio
+async def test_a_caller_that_names_no_count_deletes_one_entry_only(memory, api):  # noqa: F811
+    """The API: the chat line's Undo names no count, so it never takes a copy it didn't make (refused instead); a
+    single entry still goes."""
+    first, second = await _copy(memory)
+    alone = await _stored("Synthetic: a single memory")
+    if True:
+        entry = (await api.get(f"/api/v1/memory/entries/{first}")).json()
+        refused = await api.delete(f"/api/v1/memory/entries/{first}", params={"expected_version": entry["version"]})
+        assert refused.status_code == 409
+        gone = await api.delete(f"/api/v1/memory/entries/{alone['id']}", params={"expected_version": alone["version"]})
+        assert gone.status_code == 200
+        both = await api.delete(f"/api/v1/memory/entries/{first}",
+                                params={"expected_version": entry["version"], "expected_copies": 2})
+        assert both.status_code == 200 and both.json()["copies_deleted"] == [second]

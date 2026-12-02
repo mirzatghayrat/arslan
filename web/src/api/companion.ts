@@ -38,6 +38,9 @@ export interface MemoryEntry extends Omit<MemoryWrite, "sensitivity" | "use_poli
   expires_at: string | null;
   created_at: string;
   updated_at: string;
+  /** I5: how many entries this Memory-list row stands for (copies of the same words, kind and scope); Delete takes
+   *  them all. Only the list sets it. */
+  copies?: number;
   /** B1 provenance: `reference` names the conversation, message, run, task and tool it came from; `observed_at` is when. */
   sources: { id: string; revision_id: string; kind: string; author: string; reference: Record<string, unknown>; observed_at: string | null }[];
   /** How it became active: user_form, explicit_user_request, auto_noticed, arslan_note (null while proposed). */
@@ -148,7 +151,8 @@ export const companionApi = {
     })),
   setMemoryStatus: (entry: MemoryEntry, status: "active" | "paused") => request<MemoryEntry>(
     `/memory/entries/${encodeURIComponent(entry.id)}/status`, json("POST", { expected_version: entry.version, status })),
-  deleteMemory: (entry: MemoryEntry) => request(`/memory/entries/${encodeURIComponent(entry.id)}?expected_version=${entry.version}`,
+  // I5: the row's copies all go, and the server refuses if that is no longer how many (the confirmation said it).
+  deleteMemory: (entry: MemoryEntry) => request(`/memory/entries/${encodeURIComponent(entry.id)}?expected_version=${entry.version}&expected_copies=${entry.copies ?? 1}`,
     { method: "DELETE" }),
   history: (entryId: string) => request<MemoryRevision[]>(`/memory/entries/${encodeURIComponent(entryId)}/history`),
   proposals: (offset = 0) => request<MemoryProposal[]>(`/memory/proposals?limit=100&offset=${offset}`),

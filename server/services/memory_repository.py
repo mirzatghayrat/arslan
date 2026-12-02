@@ -725,11 +725,15 @@ class MemoryRepository:
                                        **(merged if isinstance(merged, dict) else {})}})
         return sorted(out, key=lambda row: row["created_at"] or "", reverse=True)
 
-    async def delete_entry(self, entry_id: str, expected_version: int, actor: MemoryActor) -> dict:
+    async def delete_entry(self, entry_id: str, expected_version: int, actor: MemoryActor, *,
+                           expected_copies: int | None = None) -> dict:
         """Delete (Forget) an entry and, with it, every other copy of the same words of the same kind in the same
         scope: I5, the user's side (the user, 2026-12-03: delete them together). The Memory list shows those copies as
         one row (`list_entries`), so one Delete has to take them all, or the same sentence would stay in memory, maybe
-        still in view. Each copy is erased in full, as one entry is (`_erase`)."""
+        still in view. Each copy is erased in full, as one entry is (`_erase`).
+        `expected_copies`: how many entries the user was told go (the row's `copies`, its confirmation says the
+        number: the audit, 2026-12-03). Any other number now, a copy made or gone since, is a version conflict, so the
+        delete never removes more than it said. The API passes 1 when a caller names none (the chat line's Undo)."""
         if actor.origin != "user":
             raise MemoryError("user_confirmation_required")
         entry = await self.get(entry_id, owner_id=actor.owner_id)
@@ -742,6 +746,8 @@ class MemoryRepository:
             MemoryEntry.scope_kind == entry.scope_kind, MemoryEntry.scope_id == entry.scope_id,
             MemoryEntry.normalized_hash == entry.normalized_hash, MemoryEntry.status != "deleted",
         ).order_by(MemoryEntry.id))).scalars().all() if entry.normalized_hash else []
+        if expected_copies is not None and expected_copies != 1 + len(copies):
+            raise MemoryError("memory_version_conflict")
         state = await self.state()
         state.deletion_epoch += 1
         for row in (entry, *copies):

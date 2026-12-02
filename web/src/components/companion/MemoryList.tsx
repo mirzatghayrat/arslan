@@ -334,7 +334,9 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     announceProactiveChange();
   }
   async function remove(entry: MemoryEntry) {
-    if (await confirmSheet({ title: t("memoryPage.deleteTitle"), body: t("memoryPage.deleteBody"), action: t("companion.remove") }))
+    // I5: a row may stand for copies the list doesn't show; the confirmation says how many go (the audit, 2026-12-03).
+    const body = (entry.copies ?? 1) > 1 ? t("memoryPage.deleteBodyCopies", { count: entry.copies }) : t("memoryPage.deleteBody");
+    if (await confirmSheet({ title: t("memoryPage.deleteTitle"), body, action: t("companion.remove") }))
       await change(() => companionApi.deleteMemory(entry));
   }
 

@@ -106,6 +106,33 @@ describe("about you", () => {
     await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
     expect(del.mock.calls[0][0].id).toBe("a");
   });
+
+  it("I5: a row that stands for copies says how many go, and the request names that number", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "a", content: "Answers first", copies: 3 })]);
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetched);
+    render(<><MemoryList /><ConfirmHost /></>);
+    const row = await screen.findByTestId("memory-a");
+    fireEvent.click(within(row).getByText("companion.remove"));
+    expect((await screen.findAllByText("memoryPage.deleteBodyCopies:3")).length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByTestId("confirm-action"));
+    await waitFor(() => expect(fetched.mock.calls.some(([url]) => String(url).includes("/memory/entries/a?"))).toBe(true));
+    const url = String(fetched.mock.calls.find(([u]) => String(u).includes("/memory/entries/a?"))![0]);
+    expect(url).toContain("expected_copies=3");
+    vi.unstubAllGlobals();
+  });
+
+  it("a single entry keeps the plain confirmation and names one copy", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "b", content: "Answers first" })]);
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetched);
+    render(<><MemoryList /><ConfirmHost /></>);
+    fireEvent.click(within(await screen.findByTestId("memory-b")).getByText("companion.remove"));
+    expect((await screen.findAllByText("memoryPage.deleteBody")).length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByTestId("confirm-action"));
+    await waitFor(() => expect(fetched.mock.calls.some(([u]) => String(u).includes("expected_copies=1"))).toBe(true));
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("待整理 (to sort): what was not remembered directly (INB2)", () => {
