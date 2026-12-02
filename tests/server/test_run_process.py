@@ -169,3 +169,49 @@ def test_what_arslan_said_is_kept_whole_with_the_step():
     assert [s for s in steps if s["kind"] == "tool_call"][0]["detail"]["narration"] == long.strip()
     from server.orchestrator import tool_batch
     assert tool_batch.NOTE_CAP >= 4000
+
+
+# ── v0.1.66 (#1091 review): a note lands on the recorded step it introduced ──────────────────────────────────────────
+
+def test_a_refused_first_call_keeps_its_own_narration():
+    rec = _recorder([
+        {"type": "note", "text": "I'll try the command first."},
+        {"type": "tool_result", "tool": "run_command", "ok": False, "summary": "refused"},    # no tool_call: refused
+        {"type": "note", "text": "Now the file."},
+        {"type": "tool_call", "tool": "read_file", "args_summary": "{}"},
+        {"type": "tool_result", "tool": "read_file", "ok": True, "summary": "ok"},
+    ])
+    rec._event_calls = {1: 1, 3: 2, 4: 2}
+    calls = [s for s in rec._derive_steps("answer") if s["kind"] == "tool_call"]
+    assert [s["detail"].get("narration") for s in calls] == ["I'll try the command first.", "Now the file."]
+
+
+def test_narration_before_an_escalation_rides_on_it_and_reads_on_reload():
+    steps = _recorder([
+        {"type": "note", "text": "I need a key for this."},
+        {"type": "escalation", "kind": "data", "need": "API key"},
+        {"type": "escalation_resolved", "how": "given"},
+    ])._derive_steps("answer")
+    esc = [s for s in steps if s["kind"] == "escalation"][0]
+    assert esc["detail"]["narration"] == "I need a key for this."
+    rows = [RunStep(run_id=1, seq=i, kind=s["kind"], ref=s["ref"], detail=s["detail"]) for i, s in enumerate(steps)]
+    assert run_process.entries(rows, raw=False) == [{"kind": "note", "text": "I need a key for this."}]
+
+
+def test_narration_before_a_choice_card_is_kept_as_a_note_step():
+    steps = _recorder([
+        {"type": "tool_call", "tool": "read_file", "args_summary": "{}"},
+        {"type": "tool_result", "tool": "read_file", "ok": True, "summary": "ok"},
+        {"type": "note", "text": "Two drafts fit; which one?"},
+        {"type": "clarify_options", "question": "Which?", "options": [{"label": "A"}, {"label": "B"}]},
+    ])._derive_steps("answer")
+    assert [s["kind"] for s in steps if s["kind"] in ("tool_call", "note")] == ["tool_call", "note"]
+    rows = [RunStep(run_id=1, seq=i, kind=s["kind"], ref=s["ref"], detail=s["detail"]) for i, s in enumerate(steps)]
+    shown = run_process.entries(rows, raw=False)
+    assert shown[-1] == {"kind": "note", "text": "Two drafts fit; which one?"} and shown[0]["tool"] == "read_file"
+
+
+def test_a_legacy_argv_call_is_titled_and_shown_from_what_ran():
+    view = run_process.plain("run_command", {"command": "git", "argv": ["status", "--short"]}, {"exit_code": 1}, ok=False)
+    assert view["command"] == "git status --short"
+    assert view["purpose"] == {"key": "git", "params": {"sub": "status"}}

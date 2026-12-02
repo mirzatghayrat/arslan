@@ -16,6 +16,7 @@ The client draws the words (i18n); this module returns data, never sentences.
 """
 from __future__ import annotations
 
+import functools
 import json
 from datetime import datetime
 from typing import Any
@@ -113,7 +114,7 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         out = {"view": "find", "query": _short(args.get("query") or "", 200), "count": len(result.get("matches") or [])}
     elif tool in ("run_command", "ssh_run"):
         output = "\n".join(x for x in (result.get("stdout"), result.get("stderr"), result.get("output")) if x)
-        out = {"view": "command", "command": _short(args.get("command") or "", TEXT_CAP),
+        out = {"view": "command", "command": _short(_shell(args), TEXT_CAP),
                "exit_code": result.get("exit_code"), "head": _head(output), **_command_title(args)}
     elif tool == "run_python":
         out = {"view": "code", "head": _head(result.get("stdout") or result.get("output") or ""),
@@ -132,6 +133,30 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
     return out
 
 
+def _shell(args: dict) -> str:
+    """The line that ran, as the executor and the gate read it: a legacy {command, argv} call joined (as_shell)."""
+    from server.services.terminal_policy import as_shell
+    command = args.get("command")
+    if not isinstance(command, str):
+        return ""
+    try:
+        return as_shell(command, args.get("argv"))
+    except Exception:  # noqa: BLE001 — an argv that isn't a list of words: the command as given
+        return command
+
+
+@functools.lru_cache(maxsize=4096)
+def _reading(command: str) -> str:
+    """card_purpose's reading of one command line, once per line: GET /runs/{id}/process runs on the event loop and
+    a progress replay fetches the same run again (#1093 review: 300 command steps took about 120 ms uncached)."""
+    from server.services import card_purpose
+    return json.dumps(card_purpose.summarize(command)["purpose"])
+
+
+def _purpose(command: str) -> dict:
+    return json.loads(_reading(command))       # a fresh dict each time: the cached value is never shared
+
+
 def _command_title(args: dict) -> dict:
     """v0.1.66 step list: what a command step is titled by. `why` is Arslan's own one-sentence reason (the model's
     words, cleaned as a name is); the client uses it only for a step that finished, the exact command one click away.
@@ -142,10 +167,10 @@ def _command_title(args: dict) -> dict:
     why = args.get("why")
     if isinstance(why, str) and why.strip():
         out["why"] = card_purpose.shown_name(why, 200)
-    command = args.get("command")
-    if isinstance(command, str) and command.strip():
+    command = _shell(args)
+    if command.strip():
         try:
-            out["purpose"] = card_purpose.summarize(command)["purpose"]
+            out["purpose"] = _purpose(command)
         except Exception:  # noqa: BLE001 — a reading that fails leaves the client its own "Run <program>"
             pass
     return out
@@ -194,6 +219,10 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
     """The opened list: narration and steps in order (RunStep rows of kind tool_call)."""
     out: list[dict] = []
     for s in steps:
+        # v0.1.66: what Arslan said before an escalation, or before a choice card (a `note` step), reads where it was
+        if s.kind in ("note", "escalation") and (s.detail or {}).get("narration"):
+            out.append({"kind": "note", "text": s.detail["narration"]})
+            continue
         if s.kind != "tool_call":
             continue
         ref, detail = s.ref or {}, s.detail or {}

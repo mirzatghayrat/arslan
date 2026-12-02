@@ -94,10 +94,9 @@ function programOf(command: string): string {
 function commandWords(entry: Pick<ProcessEntry, "argsSummary" | "status" | "refused" | "detail">, t: T): string {
   const d = (entry.detail ?? {}) as Record<string, unknown>;
   const failed = entry.status === "error" || !!entry.refused;
-  if (!failed) {
-    const why = typeof d.why === "string" && d.why ? d.why : argValue(entry.argsSummary, "why");
-    if (why) return why.split("\n")[0];
-  }
+  // The reason only once the recorded step exists (`detail`, the server's cleaned `why`): then the exact command is
+  // one click away. A live step has no detail to open, so it reads as its command line, never the model's words.
+  if (!failed && entry.detail && typeof d.why === "string" && d.why) return d.why.split("\n")[0];
   const command = typeof d.command === "string" && d.command ? d.command : argValue(entry.argsSummary, "command");
   const reading = isPurpose(d.purpose) ? purposeText(t, d.purpose)
     : command ? purposeText(t, { key: "run", params: { program: programOf(command) } }) : "";
@@ -131,12 +130,16 @@ export function stepWords(entry: Pick<ProcessEntry, "tool" | "argsSummary" | "st
   if (entry.status === "error" && (tool === "web_search" || tool === "web_extract")) {
     return humanizeStep({ tool, argsSummary: entry.argsSummary ?? "", resultSummary: entry.summary, status: "error" }, t);
   }
-  if (tool.startsWith("mcp_")) return t("process.mcp", { x: mcpName(tool) });
   const word = WORDS[tool];
-  if (!word) return tool.replace(/_/g, " ");
-  let x = word.arg ? argValue(entry.argsSummary, word.arg) : "";
-  if (x && word.host) x = hostOf(x);
+  let x = word?.arg ? argValue(entry.argsSummary, word.arg) : "";
+  if (x && word?.host) x = hostOf(x);
   if (x.length > 60) x = `${x.slice(0, 57)}…`;
+  // v0.1.66 (#1093 review): a failed step never reads as done ("Read notes.md"): it says it didn't work, and what on.
+  if (entry.status === "error") {
+    return t("process.failed_x", { x: x || (tool.startsWith("mcp_") ? mcpName(tool) : tool.replace(/_/g, " ")) });
+  }
+  if (tool.startsWith("mcp_")) return t("process.mcp", { x: mcpName(tool) });
+  if (!word) return tool.replace(/_/g, " ");
   return x ? t(`process.t_${tool}_x`, { x }) : t(`process.t_${tool}`);
 }
 

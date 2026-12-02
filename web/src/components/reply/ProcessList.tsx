@@ -4,7 +4,7 @@ import { api } from "../../api/client";
 import type { RunProcessOut } from "../../api/client.types";
 import MarkdownLink from "../MarkdownLink";
 import MatrixSpinner from "../MatrixSpinner";
-import { familyOf, group, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
+import { familyOf, fmtDuration, group, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
 
 /** One fetch per run per window: a finished reply's steps do not change. */
 const cache = new Map<number, Promise<RunProcessOut>>();
@@ -156,10 +156,16 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
   );
 }
 
-/** Claude Code's mark: a dot, green when the step worked, red when it didn't; the spinner while it runs. */
-export function Mark({ status }: { status: ProcessEntry["status"] | "say" }) {
+/** Claude Code's mark: a green dot when the step worked; a red ✕ when it didn't (never colour alone, #1093 review),
+ * named for a screen reader; the spinner while it runs. */
+export function Mark({ status, refused }: { status: ProcessEntry["status"] | "say"; refused?: boolean }) {
+  const { t } = useTranslation();
   if (status === "running") return <MatrixSpinner size={12} className="shrink-0 text-primary-text" />;
-  const tone = status === "error" ? "text-danger" : status === "say" ? "text-foreground" : "text-success";
+  if (status === "error") {
+    return <span className="w-2.5 shrink-0 text-center text-[11px] font-semibold leading-none text-danger" data-mark="error"
+      role="img" aria-label={t(refused ? "process.stepRefused" : "process.stepFailed")}>✕</span>;
+  }
+  const tone = status === "say" ? "text-foreground" : "text-success";
   return <span className={`w-2.5 shrink-0 text-center text-[9px] leading-none ${tone}`} data-mark={status} aria-hidden>⏺</span>;
 }
 
@@ -188,8 +194,10 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
     <div data-testid="process-step" data-tool={entry.tool}>
       <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? !!open : undefined}
         className="flex w-full min-w-0 items-center gap-2 text-left text-[13px] disabled:cursor-default">
-        <Mark status={entry.status} />
+        <Mark status={entry.status} refused={!!entry.refused} />
         <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
+        {entry.ms != null && entry.status !== "running" && <span className="shrink-0 font-mono text-[10.5px] text-subtle-foreground"
+          data-testid="step-time">{fmtDuration(entry.ms)}</span>}
       </button>
       {open && <StepDetailView detail={entry.detail} raw={entry.raw} />}
     </div>

@@ -59,6 +59,11 @@ def shown_text(events) -> str:
     return "".join(parts)
 
 
+def _said(event: dict) -> dict:
+    """The narration an escalation took with it (v0.1.66), as its step's detail carries it."""
+    return {"narration": event["narration"]} if event.get("narration") else {}
+
+
 class RunRecorder:
     def __init__(self, run_id: int, started_at: datetime, route_ms: int | None,
                  spawn_name: str | None = None, continuation: bool = False,
@@ -241,8 +246,10 @@ class RunRecorder:
             elif t == "tool_result" and self._refused_before_its_call(idx, pending_tool):
                 # RL1: a call refused before it ran (cut off, arguments that aren't JSON or don't fit, a gate) has a
                 # result and no `tool_call`. It is its own failed step, labelled refused (`_merge_tool_trace`).
+                # v0.1.66 (#1091 review): the narration waiting for this call is its own, not the next step's.
                 add("tool_call", {"tool": ev.get("tool"), "ok": False},
-                    {"args_summary": "", "summary": ev.get("summary", "")}, ts, ts, idx, call=self._event_calls[idx])
+                    {"args_summary": "", "summary": ev.get("summary", ""), **narration()}, ts, ts, idx,
+                    call=self._event_calls[idx])
                 self._refused_steps.add(id(steps[-1]))
             elif t == "tool_result" and pending_tool is not None:
                 call_ts, call_ev, call_idx = pending_tool
@@ -257,13 +264,13 @@ class RunRecorder:
                     call=self._event_calls.get(call_idx))
                 pending_tool = None
             elif t == "escalation":
-                pending_esc = (ts, ev, idx)
+                pending_esc = (ts, {**ev, **narration()}, idx)
             elif t in ("escalation_resolved", "escalation_refused") and pending_esc is not None:
                 esc_ts, esc_ev, esc_idx = pending_esc
                 add("escalation",
                     {"kind": esc_ev.get("kind", "data"), "need": esc_ev.get("need", "")},
                     {"how": ev.get("how", ""), "detail": ev.get("detail", ""),
-                     "why": ev.get("why", "")},
+                     "why": ev.get("why", ""), **_said(esc_ev)},
                     esc_ts, ts, esc_idx)
                 pending_esc = None
             elif t == "spawn_meta" and dispatch_start is not None:
@@ -287,8 +294,15 @@ class RunRecorder:
             last_ts = self._events[-1][0] if self._events else esc_ts
             add("escalation",
                 {"kind": esc_ev.get("kind", "data"), "need": esc_ev.get("need", "")},
-                {"how": "no_resolution", "detail": "", "why": ""},
+                {"how": "no_resolution", "detail": "", "why": "", **_said(esc_ev)},
                 esc_ts, last_ts, esc_idx)
+
+        # v0.1.66 (#1091 review): what Arslan said before a step that isn't a recorded call (a choice card ends the
+        # turn with no tool step) is kept as a `note` step, so a reloaded reply reads what the live one showed.
+        if pending_notes:
+            last = len(self._events) - 1
+            last_ts = self._events[-1][0] if self._events else self.started_at
+            add("note", {}, narration(), last_ts, last_ts, last)
 
         # Normal path: finalize runs BEFORE spawn_meta is emitted, so spawn_meta is
         # usually absent here and the dispatch step is closed by the fallback below.

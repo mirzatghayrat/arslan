@@ -40,6 +40,13 @@ describe("a command step's title", () => {
     expect(refused).toContain('"program\\":\\"python3');
   });
 
+  it("never uses the model's words on a live step, which has no command to open yet", () => {
+    const live = cmd({ argsSummary: args });                                       // running or done, no detail
+    expect(stepWords(live, t)).not.toContain("confirm the bug");
+    expect(stepWords(live, t)).toContain("python3 -m pytest tests -q");
+    expect(stepWords({ ...live, status: "running" }, t)).not.toContain("confirm the bug");
+  });
+
   it("reads the program past a leading cd, live too (no detail yet)", () => {
     const live = cmd({ status: "error", argsSummary: '{"command": "cd /w/tally && python3 -m pytest"}' });
     expect(stepWords(live, t)).toContain('"program":"python3"');
@@ -89,6 +96,7 @@ describe("reads and searches fold into one line", () => {
     for (const [lang, bundle] of Object.entries(processMessages)) {
       const p = bundle as Record<string, string>;
       expect(p.group_join, lang).toBeTypeOf("string");
+      for (const key of ["failed_x", "stepFailed", "stepRefused"]) expect(p[key], `${lang} ${key}`).toBeTruthy();
       expect(p.diffCounts, lang).toContain("{{added}}");
     }
   });
@@ -128,10 +136,17 @@ describe("what Arslan said", () => {
     expect(screen.getByTestId("process-note").querySelector("p")!.textContent).toBe(long);
   });
 
-  it("marks a finished step green and a failed one red", () => {
-    render(<><StepLine entry={cmd({ argsSummary: '{"command":"ls"}' })} />
-      <StepLine entry={cmd({ status: "error", argsSummary: '{"command":"ls"}' })} /></>);
-    const marks = [...document.querySelectorAll("[data-mark]")].map((m) => m.getAttribute("data-mark"));
-    expect(marks).toEqual(["ok", "error"]);
+  it("tells a failed step apart without colour: a ✕ named for a screen reader, and words that don't claim it ran", () => {
+    render(<><StepLine entry={cmd({ argsSummary: '{"command":"ls"}', ms: 1200 })} />
+      <StepLine entry={{ kind: "tool", tool: "read_file", status: "error", argsSummary: '{"path":"notes.md"}' }} />
+      <StepLine entry={cmd({ status: "error", refused: "gate", argsSummary: '{"command":"ls"}' })} /></>);
+    const marks = [...document.querySelectorAll("[data-mark]")];
+    expect(marks.map((m) => m.getAttribute("data-mark"))).toEqual(["ok", "error", "error"]);
+    expect(marks[1].textContent).toBe("✕");
+    expect(screen.getByRole("img", { name: "process.stepFailed" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "process.stepRefused" })).toBeTruthy();
+    const titles = screen.getAllByTestId("step-title").map((e) => e.textContent);
+    expect(titles[1]).toBe('process.failed_x:{"x":"notes.md"}');               // not "Read notes.md"
+    expect(screen.getAllByTestId("step-time")).toHaveLength(1);                 // the time on the line is back
   });
 });
