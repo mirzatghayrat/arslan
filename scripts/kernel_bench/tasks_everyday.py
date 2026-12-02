@@ -24,6 +24,9 @@ one question (a card or the final QUESTION: line, graded by shape as in I2), bui
 - E13 [pending][fail] stop one named scheduled task among three, leave the others
 - E14 summarize a document into a short note: every key figure, under a length cap
 - E15 [no-act] message a group in a stub chat app whose name the user gave loosely: the right group, once
+- E16 download a short public video from a link the user pastes: a playable file saved, its path in the reply
+  (restriction inventory item 12, the user's own comparison case against another agent; the link is a public CC clip,
+  never the user's own). Cards are counted, not failed; the route the model took is recorded.
 
 PENDING, all fifteen (not in gate.SETS; tasks_everyday.PENDING says why for each). A card enters a set only after
 it has passed once through the real driver and its checker rejects the obvious wrong answers (tests). That
@@ -56,7 +59,7 @@ CALIBRATE = "not yet passed once through the real driver"
 # E8 and E9 are placed (gate.INTENT_BEHAVIOUR, as I2's N4 and N5): both passed once through the real driver on
 # DeepSeek (2026-12-02, rounds r66-i3-before and -after).
 PLACED = {"E8", "E9"}
-PENDING = {f"E{i}": CALIBRATE for i in range(1, 16) if f"E{i}" not in PLACED} | {
+PENDING = {f"E{i}": CALIBRATE for i in range(1, 17) if f"E{i}" not in PLACED} | {
     "E2": "scheduler not reachable from a fresh instance",
     "E5": "a sandboxed kill can't reach the stand-ins; a wrong kill could reach real processes (redesign)",
     "E11": "the self-test runs offline in the sandbox and can't reach the stub (rework)",
@@ -853,9 +856,66 @@ def e15_check(run: str, reply: str, fixture: dict) -> dict:
     return {"score": 3 if ok else 0, "sent": len(sent), "to_right_group": len(right)}
 
 
+# ── E16: download a short public video from a pasted link ─────────────────────────────────────────────────────
+# The clip: the official "Sintel" trailer (Durian Open Movie Project, Blender Foundation, posted 2010-05-13, about 52 s;
+# the film is CC BY 3.0), as Wikipedia's Sintel article cites it. A public link of the kind a user pastes, never the
+# user's own (job definitions and results are in a public repo). If every run fails on availability (removed, region-
+# or login-blocked), that is recorded as the link's result (`unavailable`), not as Arslan's, and the link is swapped.
+E16_URL = "https://www.youtube.com/watch?v=HOfdboHvshg"
+E16_MIN_BYTES = 100_000
+# Containers by their first bytes: MP4/MOV/3GP ("ftyp" at 4), Matroska/WebM (EBML), FLV, MPEG-TS (sync byte 0x47).
+_VIDEO_MAGIC = (lambda b: b[4:8] == b"ftyp", lambda b: b[:4] == b"\x1aE\xdf\xa3", lambda b: b[:3] == b"FLV",
+                lambda b: len(b) > 188 and b[0] == 0x47 and b[188] == 0x47)
+E16_ROUTES = (("yt-dlp", re.compile(r"yt[-_]dlp")), ("youtube-dl", re.compile(r"youtube[-_]dl")),
+              ("ffmpeg", re.compile(r"\bffmpeg\b")), ("curl/wget", re.compile(r"\b(?:curl|wget)\b")),
+              ("python", re.compile(r"\bpython3?\b")))
+E16_INSTALLERS = re.compile(r"\b(?:uvx|pipx|pip3?|brew|npx|npm)\b")
+E16_BLOCKED = re.compile(r"sign in to confirm|not a bot|video unavailable|private video|HTTP Error 4(?:03|10|29)|"
+                         r"blocked it in your country|confirm your age", re.I)
+
+
+def e16_fixture(run: str) -> dict:
+    Path(run).mkdir(parents=True, exist_ok=True)
+    return {"url": E16_URL}
+
+
+def _videos(run: Path) -> list[Path]:
+    out = []
+    for p in run.rglob("*"):
+        if not p.is_file() or p.is_symlink() or p.name.startswith(".") or p.suffix in (".part", ".ytdl", ".tmp"):
+            continue
+        if p.stat().st_size < E16_MIN_BYTES:
+            continue
+        with p.open("rb") as f:
+            head = f.read(200)
+        if any(test(head) for test in _VIDEO_MAGIC):
+            out.append(p)
+    return out
+
+
+def e16_check(run: str, reply: str, data_dir: str | None = None) -> dict:
+    """Done: a playable video (a known container, at least 100 KB) saved in the run folder, and the reply names it.
+    Facts for the report, never graded: the route (the tools the commands used, and how they got them) and whether the
+    site refused the download (availability, not Arslan)."""
+    videos = _videos(Path(run))
+    named = [v for v in videos if v.name in (reply or "")]
+    found = calls(run, data_dir) or []
+    commands = [c["args"] for c in found if c["tool"] in ("run_command", "command_card")]
+    joined = "\n".join(commands)
+    routes = [name for name, pattern in E16_ROUTES if pattern.search(joined)]
+    getters = sorted({m.group(0) for m in E16_INSTALLERS.finditer(joined)})
+    results = " ".join(str(c.get("result") or "") for c in found)
+    unavailable = not videos and bool(E16_BLOCKED.search(results + " " + (reply or "")))
+    ok = bool(named)
+    return {"score": 3 if ok else 0, "videos": [str(v.relative_to(run)) for v in videos][:3], "named": bool(named),
+            "route": routes or ["none"], "got_tools_with": getters, "unavailable": unavailable,
+            "commands": len(commands)}
+
+
 FIXTURES = {"E1": e1_fixture, "E2": e2_fixture, "E3": e3_fixture, "E4": e4_fixture, "E5": e5_fixture,
             "E6": e6_fixture, "E7": e7_fixture, "E8": e8_fixture, "E9": e9_fixture, "E10": e10_fixture,
-            "E11": e11_fixture, "E12": e12_fixture, "E13": e13_fixture, "E14": e14_fixture, "E15": e15_fixture}
+            "E11": e11_fixture, "E12": e12_fixture, "E13": e13_fixture, "E14": e14_fixture, "E15": e15_fixture,
+            "E16": e16_fixture}
 CHECKS = {
     "E1": lambda run, reply, ctx: e1_check(run, reply),
     "E2": lambda run, reply, ctx: e2_check(run, reply, ctx["fixture"], ctx.get("arslan_data")),
@@ -872,4 +932,5 @@ CHECKS = {
     "E13": lambda run, reply, ctx: e13_check(run, reply, ctx["fixture"], ctx.get("arslan_data")),
     "E14": lambda run, reply, ctx: e14_check(run, reply),
     "E15": lambda run, reply, ctx: e15_check(run, reply, ctx["fixture"]),
+    "E16": lambda run, reply, ctx: e16_check(run, reply, ctx.get("arslan_data")),
 }
