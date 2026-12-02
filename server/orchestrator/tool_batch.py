@@ -96,6 +96,11 @@ def _read_steers(steers: list, convo: list[dict], pending: list) -> None:
         pending.append(steer)
 
 
+#: v0.1.66 step list (user, 2026-12-02): what Arslan says before a step is shown whole, never cut mid-sentence at 400.
+#: This bounds a runaway reply only; run_recorder.NARRATION_CAP keeps the same with the step.
+NOTE_CAP = 4000
+
+
 async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: StepMode, reply: StepReply,
                     wrap_up: bool) -> dict | None:
     """The step's tool calls, each through its stages, then what follows the batch. Returns what the turn ends with
@@ -121,14 +126,14 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
     # K8b: Claude's progress updates, shown as notes before the calls they introduce; never part of the
     # answer, never spoken, not on the phone (the Bridge maps no `note`).
     for update in _progress_updates(a, resp):
-        emit({"type": "note", "text": update[:400]})
+        emit({"type": "note", "text": update[:NOTE_CAP]})
     # resp.content is narration — surface it as an ephemeral note ONLY, never final. K8a: unless it
     # passed the window and went out as the answer, where it stays (and in the stored answer).
     # v0.1.66: before the calls it introduces, not after the batch ran: "I'll check X first" reads before
     # "Ran X", live and in the run record (run_recorder._derive_steps puts a note on the next call).
     narration = agent_status.strip_echo((resp.content or "").strip())
     if narration and not (stream is not None and stream.released):
-        emit({"type": "note", "text": narration[:400]})
+        emit({"type": "note", "text": narration[:NOTE_CAP]})
     # A reply cut by the output limit may carry incomplete arguments in
     # ANY of its calls: execute none of them (0.1.49 S6).
     cut_off = getattr(resp, "finish_reason", None) == "length"

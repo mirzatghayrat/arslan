@@ -7,6 +7,7 @@
 import type { ProcessSummary, StreamUsage, ToolStep } from "../api/client.types";
 import toolWords from "./toolWords.json";
 import { humanizeStep } from "./toolHumanize";
+import { purposeText, type Purpose } from "./commandRisk";
 
 export type Family = "read" | "search" | "web" | "write" | "command" | "code" | "memory" | "hands" | "plan"
   | "capability" | "mcp" | "other";
@@ -37,8 +38,11 @@ export type ProcessItem = ProcessEntry | { kind: "group"; family: Family; entrie
 type Word = { family?: Family; arg?: string; host?: boolean };
 const WORDS = toolWords as unknown as Record<string, Word>;
 
-/** Families whose consecutive steps fold into one line ("看了 4 项"). */
+/** Families whose consecutive steps fold into one line ("看了 4 项"). v0.1.66: a web search and the pages it opened
+ * fold together, as Claude Code's transcript does ("搜了 1 次，看了 2 个网页"); local reads (files, folders, a file
+ * search) fold on their own. */
 const MERGED: Family[] = ["read", "search", "web"];
+const FOLD: Record<string, string> = { read: "local", search: "web", web: "web" };
 
 export function familyOf(tool: string | undefined): Family {
   if (!tool) return "other";
@@ -54,9 +58,55 @@ function argValue(argsSummary: string | undefined, key: string): string {
   } catch {
     // args_summary is cut at 200 characters: read the one value straight from the text.
     const m = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`).exec(argsSummary);
-    if (m) return m[1].replace(/\\"/g, '"');
+    if (m) return unescapeJson(m[1]);
   }
   return "";
+}
+
+/** A JSON string's body as text: `\n`, `\t`, `\"`, `\\` and `\uXXXX` become what they stand for (v0.1.66: a cut
+ * args_summary showed a literal "\n" in a step's title). A trailing half escape, where the cut fell, is dropped. */
+export function unescapeJson(body: string): string {
+  try { return JSON.parse(`"${body}"`) as string; } catch { /* cut mid-escape */ }
+  return body.replace(/\\(u[0-9a-fA-F]{4}|.)?$/, "").replace(/\\(u[0-9a-fA-F]{4}|["\\/bfnrt])/g, (_, e: string) =>
+    e[0] === "u" ? String.fromCharCode(parseInt(e.slice(1), 16))
+      : ({ b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" } as Record<string, string>)[e] ?? e);
+}
+
+function isPurpose(v: unknown): v is Purpose {
+  const p = v as Purpose | null;
+  return !!p && typeof p === "object" && typeof p.key === "string" && !!p.params && typeof p.params === "object";
+}
+
+/** The program a command line starts with ("python3" for "cd x && python3 -m pytest"), for a title with no reading. */
+function programOf(command: string): string {
+  const parts = command.split(/&&|\|\||;|\n/).map((part) => part.trim()).filter(Boolean);
+  const first = parts.find((part) => !/^cd(\s|$)/.test(part)) ?? parts[0] ?? "";
+  const word = first.split(/\s+/).find((w) => w && !/^[A-Z_]+=/.test(w)) ?? "";
+  return word.slice(word.lastIndexOf("/") + 1);
+}
+
+/**
+ * v0.1.66 (user, 2026-12-02): a command step reads as what it did, the exact command one click away. A finished step
+ * may be titled by Arslan's own `why` (the model's words, the command open under it); a failed or refused one is
+ * titled by the code's reading of the command (card_purpose's `purpose`, else "Run <program>"), never by what the
+ * model said it would do.
+ */
+function commandWords(entry: Pick<ProcessEntry, "argsSummary" | "status" | "refused" | "detail">, t: T): string {
+  const d = (entry.detail ?? {}) as Record<string, unknown>;
+  const failed = entry.status === "error" || !!entry.refused;
+  if (!failed) {
+    const why = typeof d.why === "string" && d.why ? d.why : argValue(entry.argsSummary, "why");
+    if (why) return why.split("\n")[0];
+  }
+  const command = typeof d.command === "string" && d.command ? d.command : argValue(entry.argsSummary, "command");
+  const reading = isPurpose(d.purpose) ? purposeText(t, d.purpose)
+    : command ? purposeText(t, { key: "run", params: { program: programOf(command) } }) : "";
+  if (!failed) {   // no reason given: the command itself, as before (one line, cut), its escapes undone
+    const line = command.split("\n")[0];
+    return line ? t("process.t_run_command_x", { x: line.length > 60 ? `${line.slice(0, 57)}…` : line }) : t("process.t_run_command");
+  }
+  if (entry.refused) return t("process.refused_x", { x: reading || "run_command" });
+  return typeof d.exit_code === "number" && d.exit_code !== 0 ? `${reading} · ${t("process.exit", { code: d.exit_code })}` : reading;
 }
 
 function hostOf(url: string): string {
@@ -71,9 +121,10 @@ export function mcpName(tool: string): string {
 type T = (k: string, o?: Record<string, unknown>) => string;
 
 /** One step in words: "读了 notes.md", "搜了「tide tables」", "用了外部能力 read_data". */
-export function stepWords(entry: Pick<ProcessEntry, "tool" | "argsSummary" | "status" | "summary" | "refused">,
-                          t: T): string {
+export function stepWords(entry: Pick<ProcessEntry, "tool" | "argsSummary" | "status" | "summary" | "refused">
+                            & Partial<Pick<ProcessEntry, "detail">>, t: T): string {
   const tool = entry.tool ?? "";
+  if (tool === "run_command") return commandWords(entry, t);
   if (entry.refused) return t("process.refused_x", { x: tool.startsWith("mcp_") ? mcpName(tool) : tool.replace(/_/g, " ") });
   // A failed search or page read keeps its calm, specific line (rate-limited, quota, a page
   // that would not open) rather than a past tense that did not happen.
@@ -112,8 +163,9 @@ export function group(entries: ProcessEntry[]): ProcessItem[] {
     run = [];
   };
   for (const e of entries) {
-    const fam = e.kind === "tool" && e.status !== "running" ? familyOf(e.tool) : null;
-    if (fam && MERGED.includes(fam) && (run.length === 0 || familyOf(run[0].tool) === fam)) { run.push(e); continue; }
+    // v0.1.66: a failed step never folds away; it stands on its own line, red.
+    const fam = e.kind === "tool" && e.status === "ok" ? familyOf(e.tool) : null;
+    if (fam && MERGED.includes(fam) && (run.length === 0 || FOLD[familyOf(run[0].tool)] === FOLD[fam])) { run.push(e); continue; }
     flush();
     if (fam && MERGED.includes(fam)) { run.push(e); continue; }
     out.push(e);

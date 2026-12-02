@@ -118,7 +118,8 @@ describe("the inspector shows the picked run's steps and follows the replay", ()
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(steps()).toHaveLength(3));
     expect(steps().map((step) => step.textContent)).toEqual([
-      expect.stringContaining("Read notes.md"), expect.stringContaining("Ran ls -la"), expect.stringContaining("Looked at Reports")]);
+      // v0.1.66: the failed command is titled by the code's reading of it, never by the command line or the model.
+      expect.stringContaining("Read notes.md"), expect.stringContaining("Run ls"), expect.stringContaining("Looked at Reports")]);
     expect(steps()[1].dataset.ok).toBe("false");
   });
 
@@ -129,7 +130,7 @@ describe("the inspector shows the picked run's steps and follows the replay", ()
     fireEvent.click(screen.getByRole("button", { name: "Replay" }));
     expect(steps()[0].getAttribute("aria-current")).toBe("step");
     expect(steps().map((step) => step.dataset.ahead)).toEqual(["false", "true", "true"]);
-    fireEvent.click(within(steps()[1]).getByRole("button", { name: /Ran ls -la/ }));
+    fireEvent.click(within(steps()[1]).getByRole("button", { name: /Run ls/ }));
     expect(screen.getByTestId("axis-position")).toHaveTextContent("2 / 3 steps");
     expect(useActivityStore.getState().replayPlaying).toBe(false);                // a click takes over from the player
     expect(steps()[1].getAttribute("aria-current")).toBe("step");

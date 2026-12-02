@@ -125,3 +125,47 @@ def test_the_job_tool_list_matches_the_client():
     store = (ROOT / "web/src/stores/arslanStore.ts").read_text()
     names = set(re.search(r"const JOB_TOOLS = new Set\(\[([^\]]*)\]\)", store).group(1).replace('"', "").replace(" ", "").split(","))
     assert names == set(run_process.JOB_TOOLS)
+
+
+# ── v0.1.66 step list (the user approved the mock on 2026-12-02) ────────────────────────────────────────────────────
+
+def test_a_command_step_carries_the_models_reason_and_the_codes_reading():
+    view = run_process.plain("run_command", {"command": "cd /w/tally && python3 -m pytest tests -q",
+                                             "why": "Run the tests‮ to confirm the bug."},
+                             {"exit_code": 1, "stdout": "F\n    indented line"}, ok=False)
+    assert view["why"] == "Run the tests to confirm the bug."            # cleaned as a name is: no bidi character
+    assert view["purpose"] == {"key": "run", "params": {"program": "python3"}}     # past the leading cd
+    assert view["head"]["lines"] == ["F", "    indented line"]          # output keeps its indentation (code as code)
+
+
+def test_a_command_with_no_reason_has_no_why_and_still_a_reading():
+    view = run_process.plain("run_command", {"command": "ls -la"}, {"exit_code": 0, "stdout": "a"}, ok=True)
+    assert "why" not in view and view["purpose"] == {"key": "run", "params": {"program": "ls"}}
+
+
+def test_an_edit_is_a_diff_numbered_from_the_files_line():
+    old = "    try:\n        return sum(rows[0:])\n    except ValueError:\n        return cached()"
+    new = "    return sum(rows[1:])"
+    view = run_process.plain("edit_file", {"path": "report.py", "old_string": old, "new_string": new},
+                             {"ok": True, "path": "report.py", "line": 13}, ok=True)
+    d = view["diff"]
+    assert d["numbered"] and d["added"] == 1 and d["removed"] == 4 and d["more"] == 0
+    assert d["lines"][0] == ["-", 13, None, "    try:"]                    # indentation kept
+    assert d["lines"][-1] == ["+", None, 13, "    return sum(rows[1:])"]
+    old_style = run_process.plain("edit_file", {"path": "a", "old_string": "x\ny", "new_string": "x\nz"}, {"ok": True}, ok=True)
+    assert not old_style["diff"]["numbered"] and [ln[0] for ln in old_style["diff"]["lines"]] == [" ", "-", "+"]
+
+
+def test_a_long_diff_shows_its_first_lines_and_counts_the_rest():
+    old = "\n".join(f"a{i}" for i in range(60))
+    d = run_process.diff(old, "", 1)
+    assert len(d["lines"]) == run_process.DIFF_LINES and d["more"] == 60 - run_process.DIFF_LINES and d["removed"] == 60
+
+
+def test_what_arslan_said_is_kept_whole_with_the_step():
+    long = "The total counted the header row. " * 40                    # about 1,360 characters, past the old 400 and 800
+    steps = _recorder([{"type": "note", "text": long}, {"type": "tool_call", "tool": "read_file", "args_summary": "{}"},
+                       {"type": "tool_result", "tool": "read_file", "ok": True, "summary": "ok"}])._derive_steps("answer")
+    assert [s for s in steps if s["kind"] == "tool_call"][0]["detail"]["narration"] == long.strip()
+    from server.orchestrator import tool_batch
+    assert tool_batch.NOTE_CAP >= 4000

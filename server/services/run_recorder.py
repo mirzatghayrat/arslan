@@ -22,7 +22,7 @@ from server.db.models import ArslanMessage, Run, RunStep
 from server.services import memory_snapshot_guard
 
 RUN_RAW_CAP = 2000   # per-tool args_full / result_raw truncation cap
-NARRATION_CAP = 800  # 0.1.58: what Arslan said before one tool call, as kept with the step
+NARRATION_CAP = 4000  # 0.1.58: what Arslan said before one tool call, as kept with the step; v0.1.66: whole
 RUN_ERR_CAP = 2000   # error_text truncation cap
 CHECKPOINT_INTERVAL = 0.5
 CHECKPOINT_CHARS = 262_144

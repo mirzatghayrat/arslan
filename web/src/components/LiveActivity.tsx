@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import WorkingPulse from './WorkingPulse';
 import MatrixSpinner from './MatrixSpinner';
-import { StepLine } from './reply/ProcessList';
+import { Mark, NoteLine, StepLine, groupWords } from './reply/ProcessList';
 import { fromSteps, group, type ProcessItem } from '../lib/process';
 import type { ToolStep } from '../api/client.types';
 
@@ -29,9 +29,9 @@ function fmtElapsed(startedAt: number | null, now: number): string {
 
 function GroupRow({ item }: { item: Extract<ProcessItem, { kind: 'group' }> }) {
   const { t } = useTranslation();
-  return <div className="flex items-center gap-2 text-[12px]" data-testid="live-group">
-    <span className="text-success" aria-hidden>✓</span>
-    <span className="truncate">{t(`process.group_${item.family}`, { count: item.entries.length })}</span>
+  return <div className="flex items-center gap-2 text-[13px]" data-testid="live-group">
+    <Mark status={item.entries.some((e) => e.status === 'error') ? 'error' : 'ok'} />
+    <span className="truncate">{groupWords(item.entries, t)}</span>
   </div>;
 }
 
@@ -64,7 +64,7 @@ export default function LiveActivity({
       {hidden > 0 && <span className="text-[11px] text-subtle-foreground" data-testid="live-older">
         {t('process.older', { count: hidden })}</span>}
       {shown.map((item, i) => item.kind === 'note'
-        ? <p key={i} className="text-[12px] leading-relaxed text-muted-foreground" data-testid="live-note">{item.text}</p>
+        ? <NoteLine key={i} text={item.text ?? ''} testid="live-note" />
         : item.kind === 'group' ? <GroupRow key={i} item={item} />
         : <StepLine key={i} entry={item} />)}
       <div className="flex items-center gap-2">

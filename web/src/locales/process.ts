@@ -184,6 +184,8 @@ export const processMessages = {
       "group_read": "Looked at {{count}} items",
       "group_search": "Searched {{count}} times",
       "group_web": "Looked at {{count}} pages",
+      "group_join": ", ",
+      "diffCounts": "+{{added}} lines, −{{removed}} lines",
       "working": "Working",
       "techTitle": "Show technical details",
       "techBody": "Show the raw data each tool received and returned under its step."
@@ -371,6 +373,8 @@ export const processMessages = {
       "group_read": "看了 {{count}} 项",
       "group_search": "搜了 {{count}} 次",
       "group_web": "看了 {{count}} 个网页",
+      "group_join": "，",
+      "diffCounts": "加了 {{added}} 行，删了 {{removed}} 行",
       "working": "正在干活",
       "techTitle": "显示技术细节",
       "techBody": "在每一步下面显示工具收到和返回的原始数据。"
@@ -558,6 +562,8 @@ export const processMessages = {
       "group_read": "{{count}} 件を見た",
       "group_search": "{{count}} 回検索した",
       "group_web": "{{count}} ページを見た",
+      "group_join": "、",
+      "diffCounts": "{{added}} 行追加、{{removed}} 行削除",
       "working": "作業中",
       "techTitle": "技術的な詳細を表示",
       "techBody": "各ステップの下に、ツールが受け取って返した生データを表示します。"
@@ -745,6 +751,8 @@ export const processMessages = {
       "group_read": "Miró {{count}} elementos",
       "group_search": "Buscó {{count}} veces",
       "group_web": "Miró {{count}} páginas",
+      "group_join": ", ",
+      "diffCounts": "+{{added}} líneas, −{{removed}} líneas",
       "working": "Trabajando",
       "techTitle": "Mostrar detalles técnicos",
       "techBody": "Muestra bajo cada paso los datos sin procesar que recibió y devolvió la herramienta."
@@ -932,6 +940,8 @@ export const processMessages = {
       "group_read": "{{count}} Einträge angesehen",
       "group_search": "{{count}}-mal gesucht",
       "group_web": "{{count}} Seiten angesehen",
+      "group_join": ", ",
+      "diffCounts": "+{{added}} Zeilen, −{{removed}} Zeilen",
       "working": "Arbeitet",
       "techTitle": "Technische Details zeigen",
       "techBody": "Zeigt unter jedem Schritt die Rohdaten, die das Werkzeug bekam und zurückgab."
@@ -1119,6 +1129,8 @@ export const processMessages = {
       "group_read": "A regardé {{count}} éléments",
       "group_search": "A cherché {{count}} fois",
       "group_web": "A regardé {{count}} pages",
+      "group_join": ", ",
+      "diffCounts": "+{{added}} lignes, −{{removed}} lignes",
       "working": "Au travail",
       "techTitle": "Afficher les détails techniques",
       "techBody": "Affiche sous chaque étape les données brutes reçues et renvoyées par l’outil."

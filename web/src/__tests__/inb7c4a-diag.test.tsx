@@ -95,7 +95,7 @@ describe("the 「诊断」 tab", () => {
     await openDiag();
     const problems = await within(panel()).findAllByTestId("diag-problem");
     expect(problems.map((p) => p.textContent)).toEqual([expect.stringContaining("the model took too long"),
-      expect.stringContaining("Ran make test")]);
+      expect.stringContaining("Run make")]);         // v0.1.66: a failed step by the code's reading
     expect(within(inspector()).getByRole("tab", { name: /Diagnosis/ })).toHaveTextContent("2");
   });
 
