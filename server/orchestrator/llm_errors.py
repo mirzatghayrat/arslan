@@ -35,6 +35,9 @@ _REGION = re.compile(
     r"not available in your region|unsupported[_ ]country|region[_ ]not[_ ]supported"
     r"|country[,.]? region[,.]? or territory", re.I)
 _AUTH = re.compile(r"401|unauthorized|invalid[_ ]api[_ ]key|authentication", re.I)
+# v0.1.66: Anthropic's 403 when the account may not make this request: a model it has no access to, once the newer
+# request options are already dropped (param_heal, model_step). Said with the model's name where the call is known.
+_ACCESS = re.compile(r"\b403\b.*\"type\"\s*:\s*\"(?:forbidden|permission_error)\"", re.I | re.S)
 _RATE = re.compile(r"429|too many requests|rate.?limit", re.I)
 _CONTEXT = re.compile(r"context[_ ]length|maximum context", re.I)
 # Connection failures, including interruptions after sending. These errors do
@@ -139,6 +142,10 @@ async def error_frame(exc: Exception, *, code="LLM_ERROR", had_images=False) -> 
         category = classify(raw)
         if category:
             messages = {locale: provider.render(category, locale) for locale in provider.MESSAGES}
+        elif _ACCESS.search(raw):
+            messages = {locale: runtime_messages.render("model_access_named", locale, model=call["model"],
+                                                        provider=call["provider"]) if call
+                        else runtime_messages.render("model_access", locale) for locale in provider.MESSAGES}
     attempts = getattr(exc, "attempts", 1)
     if messages and isinstance(attempts, int) and attempts > 1:
         # The friendly sentence must not hide that Arslan already retried.

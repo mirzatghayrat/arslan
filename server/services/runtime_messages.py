@@ -18,7 +18,9 @@ MESSAGES = {
         "limit_artifact_bytes": "file size",
         "limit_usd": "dollar limit",                          # K4a
         "turn_long": "This turn has been working for {minutes} minutes; if what is left is long, Arslan may continue it in the background.",  # K4b
-        "basic_mode": "Your Anthropic account refused some newer request options ({options}), so Arslan is using its basic mode with this model.",  # v0.1.66: a 403 on newer request options
+        "basic_mode": "Your Anthropic account refused some newer request options ({options}), so Arslan is using its basic mode with this model: old tool results aren't cleared on Anthropic's side, so the standard limits apply.",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} refused this request for {model} (403). Your account may not have access to this model: choose another model for this chat, or check the account's model access in the provider's console.",  # v0.1.66: a 403 that persists without them
+        "model_access": "The provider refused this request (403). Your account may not have access to this model: choose another model, or check the account's model access in the provider's console.",
         "basic_mode_block_binding": "keeping the model's reasoning across steps",
         "basic_mode_context_management": "clearing old tool results on Anthropic's side",
         "basic_mode_display": "progress updates between steps",
@@ -124,7 +126,9 @@ MESSAGES = {
         "limit_artifact_bytes": "文件大小",
         "limit_usd": "美元上限",                          # K4a
         "turn_long": "这一轮已经做了 {minutes} 分钟；剩下的如果很长，Arslan 可能转到后台继续。",  # K4b
-        "basic_mode": "你的 Anthropic 账号拒绝了一些较新的请求选项（{options}），所以 Arslan 对这个模型改用基础模式。",  # v0.1.66: a 403 on newer request options
+        "basic_mode": "你的 Anthropic 账号拒绝了一些较新的请求选项（{options}），所以 Arslan 对这个模型改用基础模式：旧的工具结果不再由 Anthropic 一侧清理，因此按标准上限处理。",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} 拒绝了对 {model} 的这次请求（403）。你的账号可能无权使用这个模型：请为这个对话换一个模型，或在服务商控制台检查账号的模型权限。",  # v0.1.66: a 403 that persists without them
+        "model_access": "服务商拒绝了这次请求（403）。你的账号可能无权使用这个模型：请换一个模型，或在服务商控制台检查账号的模型权限。",
         "basic_mode_block_binding": "跨步骤保留模型的推理",
         "basic_mode_context_management": "由 Anthropic 一侧清理旧的工具结果",
         "basic_mode_display": "步骤之间的进度说明",
@@ -224,7 +228,9 @@ MESSAGES = {
         "limit_artifact_bytes": "ファイルサイズ",
         "limit_usd": "ドル上限",                          # K4a
         "turn_long": "このターンは {minutes} 分続いています。残りが長ければ、Arslan はバックグラウンドで続けることがあります。",  # K4b
-        "basic_mode": "お使いの Anthropic アカウントが一部の新しいリクエストオプション（{options}）を拒否したため、Arslan はこのモデルで基本モードを使っています。",  # v0.1.66: a 403 on newer request options
+        "basic_mode": "お使いの Anthropic アカウントが一部の新しいリクエストオプション（{options}）を拒否したため、Arslan はこのモデルで基本モードを使っています。古いツール結果は Anthropic 側で消去されないため、標準の上限が適用されます。",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} が {model} へのこのリクエストを拒否しました（403）。お使いのアカウントにはこのモデルへのアクセス権がない可能性があります。この会話を別のモデルに切り替えるか、プロバイダーのコンソールでアカウントのモデルアクセスを確認してください。",  # v0.1.66: a 403 that persists without them
+        "model_access": "プロバイダーがこのリクエストを拒否しました（403）。お使いのアカウントにはこのモデルへのアクセス権がない可能性があります。別のモデルを選ぶか、プロバイダーのコンソールでアカウントのモデルアクセスを確認してください。",
         "basic_mode_block_binding": "ステップをまたいでモデルの推論を保持すること",
         "basic_mode_context_management": "古いツール結果を Anthropic 側で消去すること",
         "basic_mode_display": "ステップ間の進捗メモ",
@@ -324,7 +330,9 @@ MESSAGES = {
         "limit_artifact_bytes": "tamaño de archivo",
         "limit_usd": "límite en dólares",                          # K4a
         "turn_long": "Este turno lleva {minutes} minutos trabajando; si lo que queda es largo, Arslan puede continuarlo en segundo plano.",  # K4b
-        "basic_mode": "Tu cuenta de Anthropic rechazó algunas opciones de solicitud más nuevas ({options}), así que Arslan usa su modo básico con este modelo.",  # v0.1.66: a 403 on newer request options
+        "basic_mode": "Tu cuenta de Anthropic rechazó algunas opciones de solicitud más nuevas ({options}), así que Arslan usa su modo básico con este modelo: los resultados antiguos de herramientas no se borran del lado de Anthropic, así que se aplican los límites estándar.",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} rechazó esta solicitud para {model} (403). Puede que tu cuenta no tenga acceso a este modelo: cambia este chat a otro modelo o revisa el acceso a modelos de la cuenta en la consola del proveedor.",  # v0.1.66: a 403 that persists without them
+        "model_access": "El proveedor rechazó esta solicitud (403). Puede que tu cuenta no tenga acceso a este modelo: elige otro modelo o revisa el acceso a modelos de la cuenta en la consola del proveedor.",
         "basic_mode_block_binding": "conservar el razonamiento del modelo entre pasos",
         "basic_mode_context_management": "borrar los resultados antiguos de herramientas del lado de Anthropic",
         "basic_mode_display": "notas de progreso entre pasos",
@@ -424,7 +432,9 @@ MESSAGES = {
         "limit_artifact_bytes": "Dateigröße",
         "limit_usd": "Dollar-Limit",                          # K4a
         "turn_long": "Dieser Durchgang läuft seit {minutes} Minuten; wenn noch viel übrig ist, kann Arslan im Hintergrund weitermachen.",  # K4b
-        "basic_mode": "Dein Anthropic-Konto hat einige neuere Anfrageoptionen abgelehnt ({options}), daher nutzt Arslan mit diesem Modell den Basismodus.",  # v0.1.66: a 403 on newer request options
+        "basic_mode": "Dein Anthropic-Konto hat einige neuere Anfrageoptionen abgelehnt ({options}), daher nutzt Arslan mit diesem Modell den Basismodus: Alte Werkzeugergebnisse werden nicht auf Anthropics Seite gelöscht, daher gelten die Standardgrenzen.",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} hat diese Anfrage für {model} abgelehnt (403). Dein Konto hat möglicherweise keinen Zugriff auf dieses Modell: Stelle diesen Chat auf ein anderes Modell um oder prüfe den Modellzugriff des Kontos in der Konsole des Anbieters.",  # v0.1.66: a 403 that persists without them
+        "model_access": "Der Anbieter hat diese Anfrage abgelehnt (403). Dein Konto hat möglicherweise keinen Zugriff auf dieses Modell: Wähle ein anderes Modell oder prüfe den Modellzugriff des Kontos in der Konsole des Anbieters.",
         "basic_mode_block_binding": "das Denken des Modells über Schritte hinweg behalten",
         "basic_mode_context_management": "alte Werkzeugergebnisse auf Anthropics Seite löschen",
         "basic_mode_display": "Fortschrittsnotizen zwischen Schritten",
@@ -524,7 +534,9 @@ MESSAGES = {
         "limit_artifact_bytes": "taille de fichier",
         "limit_usd": "plafond en dollars",                          # K4a
         "turn_long": "Ce tour travaille depuis {minutes} minutes ; s'il reste beaucoup à faire, Arslan peut continuer en arrière-plan.",  # K4b
-        "basic_mode": "Votre compte Anthropic a refusé certaines options de requête récentes ({options}) ; Arslan utilise donc son mode de base avec ce modèle.",  # v0.1.66: a 403 on newer request options
+        "basic_mode": "Votre compte Anthropic a refusé certaines options de requête récentes ({options}) ; Arslan utilise donc son mode de base avec ce modèle : les anciens résultats d'outils ne sont pas effacés côté Anthropic, donc les limites standard s'appliquent.",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} a refusé cette requête pour {model} (403). Votre compte n'a peut-être pas accès à ce modèle : passez cette conversation à un autre modèle, ou vérifiez l'accès aux modèles du compte dans la console du fournisseur.",  # v0.1.66: a 403 that persists without them
+        "model_access": "Le fournisseur a refusé cette requête (403). Votre compte n'a peut-être pas accès à ce modèle : choisissez un autre modèle, ou vérifiez l'accès aux modèles du compte dans la console du fournisseur.",
         "basic_mode_block_binding": "conserver le raisonnement du modèle d'une étape à l'autre",
         "basic_mode_context_management": "effacer les anciens résultats d'outils côté Anthropic",
         "basic_mode_display": "les notes de progression entre les étapes",

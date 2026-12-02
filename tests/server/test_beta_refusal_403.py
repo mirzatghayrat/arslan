@@ -35,6 +35,7 @@ DONE = {"role": "assistant", "stop_reason": "end_turn", "usage": {"input_tokens"
 def _fresh(monkeypatch, tmp_path):
     param_heal.forget()
     model_step._REFUSES_NATIVE.clear()
+    model_step._TOLD_BASIC.clear()
     monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
     monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
     from server.services import runtime_messages
@@ -45,6 +46,7 @@ def _fresh(monkeypatch, tmp_path):
     yield
     param_heal.forget()
     model_step._REFUSES_NATIVE.clear()
+    model_step._TOLD_BASIC.clear()
 
 
 def _native(body: dict) -> bool:
@@ -120,7 +122,8 @@ async def test_a_403_on_the_betas_is_answered_without_them_and_remembered(error)
     assert _native(second["body"])                    # only the betas went: still the native request
     assert notes == ["Your Anthropic account refused some newer request options (keeping the model's reasoning "
                      "across steps, clearing old tool results on Anthropic's side, progress updates between steps), "
-                     "so Arslan is using its basic mode with this model."]
+                     "so Arslan is using its basic mode with this model: old tool results aren't cleared on "
+                     "Anthropic's side, so the standard limits apply."]
     # The next turn: no 403 round trip, no betas, no note again; and #1112's limits are today's (no server trimming).
     before = len(api.sent)
     result, notes = await _turn(adapter)
@@ -138,11 +141,20 @@ async def test_refused_natively_even_without_betas_it_goes_legacy_and_later_turn
     assert [_native(s["body"]) for s in api.sent] == [True, True, False]   # with betas, without, then legacy
     assert _betas(api.sent[1]) == [] and _betas(api.sent[2]) == []
     assert len(notes) == 1 and "the native step format" in notes[0]
+    # Refused without the betas too: that is not recorded as the betas' problem (the coordinator's guard).
+    assert not param_heal.refused(adapter._provider.endpoint_fingerprint(), "context_management")
     before = len(api.sent)
     result, notes = await _turn(adapter)
     assert result["final"] == "Done." and len(api.sent) == before + 1 and not _native(api.sent[-1]["body"])
     assert notes == []
     assert not _trims(adapter)
+
+
+async def test_the_note_is_said_once_per_model_this_process():
+    """Another key on the same model learns it again (its own endpoint), but the user isn't told twice."""
+    _result, first = await _turn(_adapter(_Api(_refuses_betas()), key="first"))
+    _result, second = await _turn(_adapter(_Api(_refuses_betas()), key="second"))
+    assert len(first) == 1 and second == []
 
 
 async def test_a_new_key_is_tried_natively_again():
@@ -169,6 +181,11 @@ async def test_what_isnt_an_options_refusal_fails_as_before_and_nothing_is_learn
     assert model_step._REFUSES_NATIVE == set()
     assert not param_heal.refused(adapter._provider.endpoint_fingerprint(), "context_management")
     assert adapter._provider.trims_context_server_side() and _trims(adapter)
+    from server.orchestrator import llm_errors
+    shown = (await llm_errors.error_frame(failed.value))["message"]
+    assert "basic mode" not in shown
+    if error is FORBIDDEN:      # refused all the way down: model access, said with the model's name
+        assert MODEL in shown and "may not have access to this model" in shown, shown
 
 
 async def test_a_request_with_no_betas_is_never_resent_by_the_heal():

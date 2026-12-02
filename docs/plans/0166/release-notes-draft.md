@@ -12,5 +12,6 @@ this into `docs/releases/v0.1.66.md`.
 - The card that asks to run a command outside the sandbox leads with what Arslan read from the command, and shows the
   whole command (#1080).
 - When your Anthropic account refuses some newer request options, Claude no longer fails every request: Arslan sends
-  them again without those options, says once which ones were refused, and keeps using the basic mode for that model
-  and key (#1120).
+  them again without those options and keeps using its basic mode for that model and key. It says once which ones were
+  refused, and that old tool results then aren't cleared on Anthropic's side, so the standard limits apply. When the
+  account can't use the model at all, the error says which model (#1120).

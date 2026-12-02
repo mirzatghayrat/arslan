@@ -41,6 +41,10 @@ _REFUSES_NATIVE: set[str] = set()
 _FORBIDDEN = re.compile(r'"type"\s*:\s*"(?:forbidden|permission_error)"')
 
 
+#: v0.1.66 (the coordinator): the models the user was told about (`_note_basic_mode`): one note per model, this process.
+_TOLD_BASIC: set[str] = set()
+
+
 def _endpoint(a) -> str:
     fingerprint = getattr(getattr(a, "_provider", None), "endpoint_fingerprint", None)
     return fingerprint() if callable(fingerprint) else repr(_model_key(a))
@@ -230,7 +234,10 @@ def _note_basic_mode(call: _Call) -> None:
     if call.native_refused:
         _REFUSES_NATIVE.add(_endpoint(a))
         refused.append("native")
-    state.basic_mode += [what for what in refused if what not in state.basic_mode]
+    model = str(getattr(getattr(a, "_provider", None), "model", "") or getattr(a, "model", ""))
+    if refused and model not in _TOLD_BASIC:
+        _TOLD_BASIC.add(model)
+        state.basic_mode += [what for what in refused if what not in state.basic_mode]
 
 
 @dataclass(slots=True)
