@@ -441,7 +441,9 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         if proxy_port is not None:
             # NET-a: its own token in its proxy address, registered until it exits (whatever ended it), so the proxy
             # judges each site it reaches for this conversation (net_policy); bound to its process as that starts.
-            run = await net_policy.start_run(command)
+            # #1100 MF1: judged as the gate read the switch (`GateReadings`), not read again here
+            readings = GATE_READINGS.get()
+            run = await net_policy.start_run(command, judged=getattr(readings, "judging", None))
             via = sandbox_proxy.proxy_url(proxy_port, run.token)
             env.update({name: via for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
                                                "http_proxy", "https_proxy", "all_proxy")})

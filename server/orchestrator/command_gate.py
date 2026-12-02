@@ -609,6 +609,22 @@ async def check(tool_key, args: dict, turn: ToolTurn) -> dict | CommandPlan:
 
 
 async def _check(args: dict, turn: ToolTurn) -> dict | CommandPlan:
+    """#1100 MF2: judge-each-site and the chosen mode are read once, here, and every stage decides by those readings
+    (`net_policy.GATE_JUDGING`, `permissions.GATE_MODE`), which `GateReadings` records: a card waiting meanwhile can't
+    make the decision and the record differ. The executor reads them again as the command starts (`changed`)."""
+    from server.services import net_policy, permissions
+    judging = await net_policy.judging()
+    mode = await permissions._chosen(turn.conversation_id)
+    judged = net_policy.GATE_JUDGING.set(judging)
+    chosen = permissions.GATE_MODE.set((turn.conversation_id, mode))
+    try:
+        return await _stages(args, turn, judging, mode)
+    finally:
+        permissions.GATE_MODE.reset(chosen)
+        net_policy.GATE_JUDGING.reset(judged)
+
+
+async def _stages(args: dict, turn: ToolTurn, judging: bool, mode: str) -> dict | CommandPlan:
     # 0.1.48: one shell string; a forbidden command is refused here, before any
     # card, so nobody is ever asked to approve wiping the disk.
     from server.services import terminal_policy
@@ -644,9 +660,8 @@ async def _check(args: dict, turn: ToolTurn) -> dict | CommandPlan:
     if refused is not None:
         return refused
     _own_folder_holds(draft)
-    from server.services import net_policy, permissions
     readings = GateReadings(sandbox_on=draft.sandbox_on, folder=str(draft.cwd) if draft.cwd is not None else None,
-                            judging=await net_policy.judging(), mode=await permissions._chosen(turn.conversation_id))
+                            judging=judging, mode=mode)
     return replace(draft.plan(), git_config=git_config, open_once=opened if draft.confined and not draft.run_outside
                    else None, sandbox_only=fire_runs_commands(turn.conversation_id), readings=readings)
 

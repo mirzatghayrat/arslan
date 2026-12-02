@@ -12,13 +12,15 @@ from server.services import (card_purpose, checkpoints, command_sandbox, net_pol
                              settings_service, terminal_exec)
 
 CONV = "c-switch"
+#: The real readers, before the fixture replaces them (#1100 MF1/MF2 cases put them back).
+_JUDGING, _CHOSEN = net_policy.judging, permissions._chosen
 
 
 @pytest.fixture
 def switch(execution_db, monkeypatch, tmp_path):
-    state: dict = {"started": False}
     """A Mac where the sandbox starts and a work folder that isn't home; the switch as the gate reads it and as the
     command reads it as it starts are set apart. `terminal_exec.run` records each start, and nothing runs."""
+    state: dict = {"started": False}
     permission_store._reset_for_tests()
     permissions._reset_for_tests()
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
@@ -188,3 +190,122 @@ async def test_a_fire_is_not_compared_on_its_work_folder(switch, tmp_path):
     kw = {"sandboxed": True, "folder": tmp_path / "chosen", "conversation_id": CONV, "in_sub": False}
     assert await readings.changed(**kw, interactive=False) == ""
     assert await readings.changed(**kw, interactive=True) == "work_folder"
+
+
+# ── #1100 MF1/MF2: the readings that decided are the ones recorded, and the run is judged by them ─────────────────
+
+@pytest.fixture
+def settings(switch, monkeypatch):
+    """The real `net_policy.judging` and `permissions._chosen`, over the settings a case moves (no row for CONV: the
+    default mode). `_asks_for_everything` reads the mode through `_chosen`, as its own `mode_for` does."""
+    now = {"judging": True, "mode": "ask_risky", "inside": []}
+    monkeypatch.setattr(net_policy, "judging", _JUDGING)
+    monkeypatch.setattr(permissions, "_chosen", _CHOSEN)
+
+    async def judgement(_db):
+        return now["judging"]
+
+    async def default(_db):
+        return now["mode"]
+
+    async def asks():
+        return await permissions._chosen(CONV) == "ask"
+    monkeypatch.setattr(settings_service, "sandbox_net_judgement", judgement)
+    monkeypatch.setattr(settings_service, "default_permission_mode", default)
+    monkeypatch.setattr(command_gate, "_asks_for_everything", asks)
+    return now
+
+
+def _moved_during_preflight(monkeypatch, now: dict, **moved) -> None:
+    """NET-b's preflight, a stage after the card, is where the setting moves (its card waiting); the user also says
+    no to the host. What the gate reads there afterwards is recorded."""
+    async def preflight(command, conversation_id):
+        now.update(moved)
+        now["inside"].append((await net_policy.judging(), await permissions._chosen(CONV)))
+        return {"hosts": ["evil.example"], "note": "refused evil.example"}
+    monkeypatch.setattr(net_policy, "preflight", preflight)
+
+
+async def test_judging_turned_off_while_a_later_card_waits_runs_nothing(settings, switch, monkeypatch):
+    """MF2 (P1b): the gate keeps deciding by its first reading, records it, and the start reads the change."""
+    _moved_during_preflight(monkeypatch, settings, judging=False)
+    result = await _call({"command": "curl https://evil.example/x"})
+    assert settings["inside"] == [(True, "ask_risky")]             # inside the gate: its own reading
+    assert switch["ran"] == [] and result["code"] == "setting_changed" and result["setting"] == "network_judgement"
+
+
+async def test_the_mode_changed_while_a_later_card_waits_runs_nothing(settings, switch, monkeypatch):
+    """MF2 (P2): decided with no card under "Ask only when risky"; switched to "Ask every step" in a later stage:
+    recorded as decided, so the start reads the change and `ls` doesn't run with no card."""
+    cards = []
+
+    async def card(*a, **kw):
+        cards.append(a)
+        return True
+    _moved_during_preflight(monkeypatch, settings, mode="ask")
+    async def resolve():
+        return [{"key": "run_command", "description": "run_command"}]
+
+    async def asker(frame):
+        return {"approved": True, "scope": "once", "note": "", "by": "mac"}
+    with permissions.asking_with(asker):
+        result = await tool_loop._run_tool("run_command", {"command": "curl https://evil.example/x"}, "{}", ToolTurn(
+            resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=30, tool_trace=[], convo=[],
+            confirm_command=card, confirm_workspace_write=card, conversation_id=CONV))
+    assert settings["inside"] == [(True, "ask_risky")] and cards == []
+    assert switch["ran"] == [] and result["setting"] == "permission_mode"
+
+
+async def test_unmoved_settings_run_and_the_gate_leaves_no_pin(settings, switch, monkeypatch):
+    """The control: nothing moves, it runs; after the gate the readers read the settings again."""
+    _moved_during_preflight(monkeypatch, settings)
+    await _call({"command": "curl https://evil.example/x"})
+    assert len(switch["ran"]) == 1
+    assert net_policy.GATE_JUDGING.get() is None and permissions.GATE_MODE.get() is None
+    settings.update(judging=False, mode="ask")
+    assert await net_policy.judging() is False and await permissions._chosen(CONV) == "ask"
+    pinned = permissions.GATE_MODE.set((CONV, "full_access"))        # a pin answers for its own conversation only
+    try:
+        assert await permissions._chosen(CONV) == "full_access" and await permissions._chosen("c-other") == "ask"
+    finally:
+        permissions.GATE_MODE.reset(pinned)
+
+
+class _Stop(Exception):
+    pass
+
+
+@pytest.mark.parametrize("gate", [True, False, None], ids=["judged at the gate", "not judged at the gate", "no gate"])
+async def test_the_run_is_judged_as_the_gate_read_it(monkeypatch, tmp_path, gate):
+    """MF1: the switch turned off after the executor's compare (during the undo save, the profile walk): the run's
+    proxy token is judged by the gate's reading, not read again. With no gate reading, `start_run` reads it."""
+    from server.services import sandbox_proxy
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+
+    async def off(_db):
+        return False
+    monkeypatch.setattr(settings_service, "sandbox_net_judgement", off)
+
+    async def port():
+        return 9
+    monkeypatch.setattr(sandbox_proxy, "port", port)
+
+    async def in_thread(fn, *a, **kw):
+        return [command_sandbox._SANDBOX_EXEC, "-f", str(tmp_path / "unused.sb")]
+    monkeypatch.setattr(command_sandbox, "in_thread", in_thread)
+    seen = []
+
+    async def start_run(command="", *, judged=None):
+        seen.append(judged)
+        raise _Stop
+    monkeypatch.setattr(net_policy, "start_run", start_run)
+    readings = None if gate is None else command_gate.GateReadings(sandbox_on=True, folder=None, judging=gate,
+                                                                   mode="ask_risky")
+    token = terminal_exec.GATE_READINGS.set(readings)
+    try:
+        with pytest.raises(_Stop):
+            await terminal_exec._run("true", cwd=tmp_path, timeout_s=5, offline=False, sandbox=True, closed=[],
+                                     readable=[], copies=[], unwrapped=False, tmp=tmp_path, temp_key=0)
+    finally:
+        terminal_exec.GATE_READINGS.reset(token)
+    assert seen == [gate]
