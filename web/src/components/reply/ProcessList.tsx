@@ -5,6 +5,8 @@ import type { RunProcessOut } from "../../api/client.types";
 import MarkdownLink from "../MarkdownLink";
 import MatrixSpinner from "../MatrixSpinner";
 import { familyOf, fmtDuration, group, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
+import { planView } from "../../lib/plan";
+import PlanCard from "./PlanCard";
 
 /** One fetch per run per window: a finished reply's steps do not change. */
 const cache = new Map<number, Promise<RunProcessOut>>();
@@ -23,7 +25,8 @@ export function toEntries(out: RunProcessOut): ProcessEntry[] {
   return out.entries.map((e) => e.kind === "note"
     ? { kind: "note", text: e.text ?? "", status: "ok" }
     : { kind: "tool", tool: e.tool, status: e.ok ? "ok" : "error", ms: e.ms ?? null, argsSummary: e.args_summary,
-        summary: e.summary, detail: e.detail, raw: e.raw, refused: e.refused });
+        summary: e.summary, detail: e.detail, raw: e.raw, refused: e.refused,
+        ...(typeof e.run_ms === "number" ? { runMs: e.run_ms } : {}), ...(typeof e.wait_ms === "number" ? { waitMs: e.wait_ms } : {}) });
 }
 
 const mono = "font-mono text-[11px] leading-relaxed";
@@ -116,6 +119,7 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
       }
       break;
     case "command":
+      if (d.outside && text(d.why)) rows.push(<div key="w" className="text-muted-foreground" data-testid="step-why">{text(d.why)}</div>);
       rows.push(<pre key="c" data-testid="step-command" className={`${mono} m-0 overflow-x-auto whitespace-pre-wrap break-words text-muted-foreground`}>$ {text(d.command)}</pre>);
       rows.push(<Lines key="h" head={d.head} />);    // a failed step's title already says its exit code
       break;
@@ -169,6 +173,17 @@ export function Mark({ status, refused }: { status: ProcessEntry["status"] | "sa
   return <span className={`w-2.5 shrink-0 text-center text-[9px] leading-none ${tone}`} data-mark={status} aria-hidden>⏺</span>;
 }
 
+/** A wait shorter than this is the card's own round trip, not the user deciding: the line keeps one time. */
+export const WAIT_SHOWN_MS = 1000;
+
+/** A step's time: split into the wait for a card the user answered and the command's own run, only where that wait
+ * was measured (a card was shown); never a span minus a run, which would call setup time a wait (#1096 audit). */
+function stepTime(entry: ProcessEntry, t: (k: string, o?: Record<string, unknown>) => string): string {
+  if (entry.waitMs == null || entry.waitMs < WAIT_SHOWN_MS) return fmtDuration(entry.ms ?? 0);
+  return entry.runMs != null ? t("process.waitRun", { wait: fmtDuration(entry.waitMs), run: fmtDuration(entry.runMs) })
+    : t("process.waitTotal", { wait: fmtDuration(entry.waitMs), total: fmtDuration(entry.ms ?? 0) });
+}
+
 /** What Arslan said, whole, as its own line before the steps it introduces (never cut, never a step's weight). */
 export function NoteLine({ text, testid = "process-note" }: { text: string; testid?: string }) {
   return (
@@ -197,7 +212,7 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
         <Mark status={entry.status} refused={!!entry.refused} />
         <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
         {entry.ms != null && entry.status !== "running" && <span className="shrink-0 font-mono text-[10.5px] text-subtle-foreground"
-          data-testid="step-time">{fmtDuration(entry.ms)}</span>}
+          data-testid="step-time">{stepTime(entry, t)}</span>}
       </button>
       {open && <StepDetailView detail={entry.detail} raw={entry.raw} />}
     </div>
@@ -223,6 +238,19 @@ function GroupLine({ item }: { item: Extract<ProcessItem, { kind: "group" }> }) 
   );
 }
 
+/** Steps and narration in order, reads folded, each finished step opening to its detail (one open at a time). */
+export function StepItems({ entries, openStep: shared, setOpenStep: setShared }: {
+  entries: ProcessEntry[]; openStep?: number | null; setOpenStep?: (i: number | null) => void;
+}) {
+  const [own, setOwn] = useState<number | null>(null);
+  const openStep = setShared ? shared ?? null : own;
+  const setOpenStep = setShared ?? setOwn;
+  return <>{group(entries).map((item, i) => item.kind === "note"
+    ? <NoteLine key={i} text={item.text ?? ""} />
+    : item.kind === "group" ? <GroupLine key={i} item={item} />
+    : <StepLine key={i} entry={item} open={openStep === i} onToggle={() => setOpenStep(openStep === i ? null : i)} />)}</>;
+}
+
 /**
  * The opened list under a reply's footer row: narration and steps in order, reads and
  * searches folded together, each step opening to plain details. A recorded reply always
@@ -233,23 +261,28 @@ export default function ProcessList({ runId, live, onReplay }: {
 }) {
   const { t } = useTranslation();
   const [entries, setEntries] = useState<ProcessEntry[] | null>(runId ? null : live);
+  const [ended, setEnded] = useState<RunProcessOut["ended"]>(undefined);
   const [openStep, setOpenStep] = useState<number | null>(null);
   useEffect(() => {
     if (!runId) { setEntries(live); return; }
     let alive = true;
-    fetchProcess(runId).then((out) => { if (alive) setEntries(toEntries(out)); })
+    fetchProcess(runId).then((out) => { if (alive) { setEntries(toEntries(out)); setEnded(out.ended); } })
       .catch(() => { if (alive) setEntries(live); });
     return () => { alive = false; };
   }, [runId, live]);
   const shown = entries ?? live;
-  const items = group(shown);
+  const plan = planView(shown);
+  const waited = shown.reduce((sum, e) => sum + (e.waitMs != null && e.waitMs >= WAIT_SHOWN_MS ? e.waitMs : 0), 0);
   return (
     <div className="ml-5 mt-1.5 flex max-w-2xl flex-col gap-2 py-1" data-testid="process-list">
       {entries == null && !live.length && <span className="text-[11.5px] text-subtle-foreground">{t("process.loading")}</span>}
-      {items.map((item, i) => item.kind === "note"
-        ? <NoteLine key={i} text={item.text ?? ""} />
-        : item.kind === "group" ? <GroupLine key={i} item={item} />
-        : <StepLine key={i} entry={item} open={openStep === i} onToggle={() => setOpenStep(openStep === i ? null : i)} />)}
+      {plan ? <>
+        <StepItems entries={plan.before} />
+        <PlanCard view={plan} ended={ended} />
+        <StepItems entries={plan.loose} />
+      </> : <StepItems entries={shown} openStep={openStep} setOpenStep={setOpenStep} />}
+      {waited > 0 && <span className="text-[11.5px] text-subtle-foreground" data-testid="process-waited">
+        {t("process.waitedTotal", { time: fmtDuration(waited) })}</span>}
       {runId && onReplay && <button type="button" onClick={() => onReplay(runId)} data-testid="process-replay"
         className="self-start text-[11.5px] text-subtle-foreground hover:text-foreground">{t("process.viewProcess")} ›</button>}
     </div>
