@@ -832,7 +832,8 @@ async def _grant(conversation_id: str | None, name: str):
 #: case, so the model reads which case happened instead of retrying blindly (`closed_note`).
 UNREAD_CLOSED: dict[str, str] = {
     "ech": "its TLS hello hid the site's name (Encrypted Client Hello or ESNI). Chromium-based browsers send ECH by "
-           "default, so a browser a script starts is refused on every site until ECH is off (for Chromium, "
+           "default (possibly other TLS stacks too), so a browser a script starts is refused on every site until ECH "
+           "is off (for Chromium, "
            "`--disable-features=EncryptedClientHello`)",
     "unreadable": "its TLS hello wasn't one whole ClientHello in the first record (split across records, or "
                   "malformed), which is all the proxy reads",
@@ -841,6 +842,8 @@ UNREAD_CLOSED: dict[str, str] = {
     "host header": "its plain-HTTP request didn't have exactly one Host header naming the site it asked for",
     "body": "its plain-HTTP request body was chunked, or framed so the proxy couldn't forward it whole",
 }
+#: #1118 review: a case missing from `UNREAD_CLOSED` still reads as a closed connection, never a KeyError in `explain`
+UNREAD_CLOSED_OTHER = "the proxy couldn't read where it was going"
 
 
 def note_closed(run: Run, host: str, case: str) -> None:
@@ -855,7 +858,7 @@ def closed_note(closed) -> str:
     """What a run's result says for each (host, case) the proxy closed (`note_closed`)."""
     if not closed:
         return ""
-    return " ".join(f"The connection to {host} was closed: {UNREAD_CLOSED[case]}." for host, case in closed) + (
+    return " ".join(f"The connection to {host} was closed: {UNREAD_CLOSED.get(case, UNREAD_CLOSED_OTHER)}." for host, case in closed) + (
         " Arslan couldn't read this command, so its connections must show the site they go to; retrying the same way "
         "is closed again.")
 

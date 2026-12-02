@@ -7,6 +7,8 @@ Host header and an unframeable body. A connection that passes, and a read comman
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -106,3 +108,99 @@ def test_the_note_carries_the_case_and_no_card(monkeypatch):
     assert both["net_refused"] == ["evil.example"]
     assert both["network_note"].index("evil.example was refused") < both["network_note"].index(
         net_policy.UNREAD_CLOSED["another host"])
+
+
+# ── #1118 review: the surviving mutants and the cases' map ───────────────────────────────────────────────────────────
+
+def test_the_closed_cases_kept_stop_at_the_cap():
+    """M8: as `refused`, at most `_REFUSED_KEPT` (host, case) pairs a run."""
+    run = net_policy.Run("t", None, None, "", lambda: False, True, True, unread=True)
+    for n in range(net_policy._REFUSED_KEPT + 3):
+        net_policy.note_closed(run, f"site{n}.example", "ech")
+    assert len(run.closed) == net_policy._REFUSED_KEPT
+    assert run.closed[-1] == (f"site{net_policy._REFUSED_KEPT - 1}.example", "ech")
+
+
+def _case_literals() -> set[str]:
+    """Every string literal the proxy hands `_Unread(...)` or `note_closed(..., case)`."""
+    import ast
+    import inspect
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(inspect.getsource(sandbox_proxy))):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+        args = node.args[:1] if name == "_Unread" else node.args[2:3] if name == "note_closed" else []
+        found |= {a.value for a in args if isinstance(a, ast.Constant) and isinstance(a.value, str)}
+    return found
+
+
+def test_every_case_the_proxy_names_has_its_sentence():
+    """A new case without a sentence would still read as closed (`UNREAD_CLOSED_OTHER`), but must not get that far."""
+    literals = _case_literals()
+    assert literals == set(net_policy.UNREAD_CLOSED)
+    note = net_policy.closed_note([(ALLOWED, "zz-new-case")])
+    assert net_policy.UNREAD_CLOSED_OTHER in note and f"The connection to {ALLOWED} was closed" in note
+
+
+async def _body_cut_short(proxy_port: int, token: str) -> bytes:
+    """A plain POST that promises 10 bytes, sends 3 and closes its side."""
+    from tests.server.test_unread_proxy_0166 import _auth
+    reader, writer = await asyncio.open_connection("127.0.0.1", proxy_port)
+    writer.write(f"POST http://{ALLOWED}/x HTTP/1.1\r\nHost: {ALLOWED}\r\nContent-Length: 10\r\n".encode()
+                 + _auth(token) + b"\r\nabc")
+    await writer.drain()
+    writer.write_eof()
+    answer = b""
+    with contextlib.suppress(asyncio.TimeoutError, ConnectionError):
+        answer = await asyncio.wait_for(reader.read(65536), 5)
+    writer.close()
+    return answer
+
+
+@pytest.mark.parametrize("how", ["short read", "time limit"])
+async def test_a_body_that_never_arrives_is_not_the_body_case(execution_db, proxy, origin, monkeypatch, how):  # noqa: F811
+    """M16: only a body the proxy refused to frame is "body"; a client that stops sending, or the time limit, isn't."""
+    port, got = origin
+    _pin_to(monkeypatch, port)
+    if how == "time limit":
+        async def late(_reader, _headers):
+            raise TimeoutError
+        monkeypatch.setattr(sandbox_proxy, "_one_body", late)
+    async with _unread_run() as run:
+        await _body_cut_short(proxy.port, run.token)
+    assert run.closed == [] and got == []
+
+
+async def test_a_run_command_result_carries_the_closed_note(execution_db, monkeypatch, tmp_path):
+    """M15: the run's closed cases reach `run`'s own result (`net_closed=` from `_execute`), with no card."""
+    from server.services import command_sandbox
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+
+    async def off(_db):
+        return False
+    from server.services import settings_service
+    monkeypatch.setattr(settings_service, "sandbox_net_judgement", off)
+
+    async def port():
+        return 9
+    monkeypatch.setattr(sandbox_proxy, "port", port)
+
+    async def in_thread(fn, *a, **kw):
+        return ["/usr/bin/env"]                # no sandbox-exec here: the run itself is what's tested
+    monkeypatch.setattr(command_sandbox, "in_thread", in_thread)
+    real_start = net_policy.start_run
+
+    async def start_run(command="", **kw):
+        run = await real_start(command, **kw)
+        net_policy.note_closed(run, ALLOWED, "ech")
+        return run
+    monkeypatch.setattr(net_policy, "start_run", start_run)
+    marked = terminal_exec.UNREAD.set(True)
+    try:
+        result = await terminal_exec._run("exit 35", cwd=tmp_path, timeout_s=5, offline=False, sandbox=True,
+                                          closed=[], readable=[], copies=[], unwrapped=False, tmp=tmp_path,
+                                          temp_key=0)
+    finally:
+        terminal_exec.UNREAD.reset(marked)
+    assert net_policy.UNREAD_CLOSED["ech"] in result.get("network_note", "") and "net_refused" not in result
