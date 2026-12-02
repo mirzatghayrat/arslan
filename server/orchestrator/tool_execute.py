@@ -74,8 +74,10 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                            if budget else float(own))
             else:
                 # v0.1.66 (7): a tool's own limit wins over the user's setting, as Settings says; the setting is for the
-                # rest. The built-in default stays its floor (a tool's own limit under it gets the default, as before).
-                timeout = max(TOOL_TIMEOUT_S, float(own)) if isinstance(own, (int, float)) else tool_timeout_s
+                # rest. Its floor is the loop's limit capped at the built-in default: a tool's own limit under it gets
+                # that, as before, and a raised setting doesn't stretch a tool that declares less.
+                timeout = (max(min(tool_timeout_s, TOOL_TIMEOUT_S), float(own)) if isinstance(own, (int, float))
+                           else tool_timeout_s)
             return await within(executor.execute(admitted_args), timeout=timeout)
         runtime = current_task()
 

@@ -17,7 +17,9 @@ from tests.server.tool_json import rendered_tool_json_chars
 # attach_file resident again (v0.1.64 fix; on demand, a model found it with find_tools and stopped before use_tool):
 # measured 12,662 with its description shortened and find_tools no longer naming it (12,111 before; 13,140 with
 # the old text). For review to confirm.
-BUDGET = 12_670
+# v0.1.66 (7): web_search's `num_results` (integer, 1-10) adds 16 net, with no description: measured 12,686. For
+# review to confirm.
+BUDGET = 12_686
 
 
 async def test_the_fixture_is_the_size_the_card_describes(mac_with_mcp):  # noqa: F811
