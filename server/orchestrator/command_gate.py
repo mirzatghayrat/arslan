@@ -820,7 +820,6 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
                   "note": "Run it without outside_sandbox, or say in your report what the commander should run."}
         return result
     d.sandbox_on = d.own or await _sandbox_enabled()
-    d.deletes_outside = "delete-outside" in terminal_policy.ask_rules(command, cwd=d.cwd)
     d.confined = d.sandbox_on and command_sandbox.available()   # where it runs unless something lets it out
     from server.services import task_service as _task_service
     # S2a-2: a plain osascript that U11 runs bare takes its own card, the one way it works; asking to run it
@@ -840,6 +839,10 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     d.outside = d.outside_grant is not None or not d.confined
     if d.outside:
         d.verdict = terminal_policy.assess(command, cwd=d.cwd, outside=True)
+    # #1109 round 3: read where it runs (outside: S1-R1's let-out, or the outside card asked for), as the card's rules
+    # are, so an allowed delete outside the sandbox the card asked `delete-outside` for goes to the Trash where it can.
+    d.deletes_outside = "delete-outside" in terminal_policy.ask_rules(command, cwd=d.cwd,
+                                                                      outside=d.outside or d.wants_out)
     d.out_kw = {"outside": True} if d.verdict.rule == terminal_policy.OUTSIDE_REACH[0] else {}
     # HR-3 part 1, the click-lift rule: in the sandbox the kernel holds the files that run later (HR-1). Wherever this
     # command would run outside it (a grant, the setting off, seatbelt unable to start), a write into one, by a direct

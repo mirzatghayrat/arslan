@@ -15,6 +15,14 @@ this into `docs/releases/v0.1.66.md`.
   had kept apart could stay after you deleted the one you saw (#1116).
 - After you edit a memory, an older copy with the old wording may appear as its own row; delete it if it's wrong
   (#1116).
+- In the sandbox, a delete after a `cd` to the working folder written as its full path (`cd <work folder> && rm -rf x`)
+  no longer asks "deletes outside the working folder"; it reads like `cd sub` does. Not when the working folder is your
+  home folder or holds it (#1109).
+- Outside the sandbox, a delete reads as possibly outside the working folder whenever the same line could have changed
+  where it lands: a link made earlier in the line, a `..` in a `cd`, a folder that isn't there, or any other command
+  that isn't read-only. The cost: `npm run build && rm -rf dist` asks every time in a conversation holding the outside
+  grant. That card says the delete is permanent: only a command that is one plain `rm` goes to the Trash when you
+  allow it (#1109).
 - When Anthropic refuses requests carrying newer options (HTTP 403) but answers without them, Claude no longer fails
   every request. Arslan sends them again without those options. If that happens in two separate turns, it keeps using
   its basic mode for that model and key, and says so once: old tool results then aren't cleared on Anthropic's side,
