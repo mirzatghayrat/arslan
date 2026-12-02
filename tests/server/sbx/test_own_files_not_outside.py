@@ -9,6 +9,7 @@ Synthetic folders and hosts only.
 """
 import ctypes
 import os
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +24,10 @@ from server.services import net_policy, own_files, personal_context
 from tests.server.test_file_tools import ws  # noqa: F401 — the workspace fixture
 
 CONV = "c-own-files"
+#: "Own" reads macOS's own facts (a folder's date added through getattrlist, the file system through statfs). Elsewhere
+#: they can't be read, so nothing is own (fail closed, test_off_macos_nothing_is_own); the tests that need an own file
+#: run on a Mac. CI's backend job runs on Linux.
+macos = pytest.mark.skipif(sys.platform != "darwin", reason="'own' reads macOS's date added and file system")
 HOST, OTHER_HOST = "api.project.example", "collect.elsewhere.example"
 
 
@@ -71,6 +76,7 @@ async def _host_is(host=HOST):
     return await net_policy.judge(host, CONV)
 
 
+@macos
 async def test_reading_the_users_own_script_leaves_its_host_reachable(turn):
     out = await _read("deploy.sh")
     assert out["own"] is True
@@ -79,6 +85,7 @@ async def test_reading_the_users_own_script_leaves_its_host_reachable(turn):
     assert untrusted.external_seen(network=True) is False and untrusted.turn_so_far(network=True)() is False
 
 
+@macos
 async def test_arslans_own_edit_keeps_the_file_the_users(turn):
     """The audit's MUST: read, edit_file, read again; the project's script still reaches its host."""
     await _read("deploy.sh")
@@ -90,6 +97,7 @@ async def test_arslans_own_edit_keeps_the_file_the_users(turn):
     assert await _host_is() == "unknown" and not net_policy.outside_seen(CONV)
 
 
+@macos
 async def test_a_file_the_file_tools_made_reads_back_as_own(turn):
     made = await file_tools.WriteFileExecutor().execute({"path": "config/app.env.example", "content": f"URL={HOST}\n"})
     assert made["ok"] is True
@@ -116,6 +124,7 @@ async def test_a_file_newer_than_the_conversation_stays_outside_even_after_an_ed
     assert await _host_is(OTHER_HOST) == "outside_only"
 
 
+@macos
 async def test_a_mixed_search_records_only_the_other_files_text(turn):
     """The audit's SHOULD: one match in a file that isn't own makes the result outside, but only that file's text is
     recorded, so the own script's host stays reachable."""
@@ -128,6 +137,7 @@ async def test_a_mixed_search_records_only_the_other_files_text(turn):
     assert await _host_is() == "unknown"
 
 
+@macos
 async def test_a_search_of_own_files_only_is_own(turn):
     out = await file_tools.SearchFilesExecutor().execute({"query": "curl"})
     _record("search_files", {"query": "curl"}, out)
@@ -135,6 +145,16 @@ async def test_a_search_of_own_files_only_is_own(turn):
     assert await _host_is() == "unknown" and not net_policy.outside_seen(CONV)
 
 
+@macos
+@macos
+@macos
+@macos
+@macos
+@macos
+@macos
+@macos
+@macos
+@macos
 @pytest.mark.parametrize("key", ["recall", "mcp_1__read_file"])
 async def test_only_the_file_tools_can_say_own(turn, key):
     _record(key, {"q": "x"}, {"ok": True, "own": True, "content": f"https://{HOST}/"})
@@ -525,3 +545,13 @@ async def test_i5_a_trash_in_any_case_is_not_own(ws):
     with _ctx(CONV):
         where = await own_files.scope()
     assert not own_files.is_own(ws / ".trash" / "old.md", where)
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="the other side of `macos`: off macOS")
+async def test_off_macos_nothing_is_own(ws):
+    """Without getattrlist and statfs, a folder's date added and the file system can't be read: nothing is own."""
+    (ws / "deploy.sh").write_text(f"curl https://{HOST}/v1/push\n")
+    await _message(CONV)
+    with _ctx(CONV):
+        where = await own_files.scope()
+    assert where is None or not own_files.is_own(ws / "deploy.sh", where)
