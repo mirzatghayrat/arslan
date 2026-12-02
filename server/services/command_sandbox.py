@@ -42,8 +42,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.services import root_pin, run_later
-from server.services.sandbox_profile import (NetworkMode, Profile, default_deny_profile, file_or_folder, literal,
-                                             real as _real, regex, subpath)
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, default_deny_profile,
+                                             file_or_folder, literal, real as _real, regex, subpath)
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's setting
@@ -855,6 +855,10 @@ def _pin_all(names, *, extra=()) -> list[root_pin.Pin]:
     return pins
 
 
+#: Every operation on a terminal device, by name: a deny must name the exact operation an allow names (S1 table, note 8).
+_TERMINAL_OPS = "file-read* file-read-data file-write* file-write-data file-ioctl"
+
+
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
                     run_later_in: Path | None = None, closed: list[Path] = (), no_launchctl: bool = False) -> str:
     """S2a-1 piece 4 (decision U11): what a command the user let out of the sandbox, or one run with
@@ -872,7 +876,13 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     v0.1.66 (the launchd gap, the user's decision of 2026-12-01): launchctl never starts here unless the user clicked
     this command's own card: under a stored grant (`run_later_in`) and under Full access's yes with no click
     (`no_launchctl`), as in the sandbox (`LAUNCHCTL`). A launchd override changes what runs later, as a LaunchAgent
-    file does, and a build tool that runs launchctl itself isn't read as launchctl."""
+    file does, and a build tool that runs launchctl itself isn't read as launchctl.
+
+    v0.1.66 (the user's decision of 2026-12-02): under the same condition, no other terminal either. Another terminal's
+    /dev/ttysN and the BSD ptys are denied by their exact operations (their metadata stays readable); a pty the command
+    opens is its own, through the `com.apple.sandbox.pty` extension, as in the sandbox. Measured before: such a run read
+    and wrote another terminal, and `stty -f` took it as its own terminal and revoked it when it exited. After the
+    user's click nothing here changes."""
     rules = Profile("allow")
     rules.deny("appleevent-send")
     if offline:
@@ -898,6 +908,10 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
             rules.deny("file-write*", *hold.at_targets)
     if hold is not None or no_launchctl:    # v0.1.66: a yes that wasn't the user's click on this card (`LAUNCHCTL`)
         rules.deny("process-exec", *_no_launchctl())
+        ttys = TTY_DEVICES[2]               # 2026-12-02: nor another terminal; a pty it opens is its own
+        rules.deny(_TERMINAL_OPS, ttys, BSD_PTYS)
+        rules.allow("file-read-metadata", ttys, BSD_PTYS)
+        rules.allow(_TERMINAL_OPS, f'(require-all {ttys} (extension "com.apple.sandbox.pty"))')
     held = held_ancestors([Path("/")], arslan_protected(), planted=cap6b_spellings(plugin_folder),
                           kept=hold.kept if hold is not None else ())
     if held:
