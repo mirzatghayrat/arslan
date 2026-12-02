@@ -7,7 +7,6 @@ file, a destination it can't read, a url rewrite that could apply (the repositor
 config; an include there), anything else on the line. With nobody to ask, no rule answers (S1)."""
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock
