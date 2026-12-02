@@ -59,6 +59,31 @@ The user approved the loosening on 2026-12-02. Nothing merges before Exec's ever
 - **Residual, stated plainly** (here and in SECURITY.md): a file anyone, Arslan included, brought into the work folder in an earlier conversation counts as the user's own in the next one. A repository cloned yesterday reads as own today. What's given up is only the proxy's refusal for the hosts such text names. Lessons, notes, the skill-save flag and the sub-session marks still treat it as outside content. The audit will tell the user.
 - **Off this PR, for the restriction list:** `cat README.md` through `run_command` never set the mark, so the file tools were stricter than a shell read all along. This change levels them for own files only. The same gap for files that aren't own (a downloaded page read with `cat`) stays on the restriction list.
 
+## Max review round 1 (2ff5c4b), folded in
+The reviewer found four ways outside text could count as own, each probed through the real file tools. All four are
+fixed, each with a test:
+1. **Sub-session and commander.** The write record is now kept per conversation, as the host record is (`net_policy`).
+   The start stays per root. A sub-session's write isn't its commander's own, nor the reverse; only the writer's own
+   conversation reads its write as own.
+2. **A folder moved in during the conversation** (`mv ~/Downloads/repo .`, a Finder drag, an earlier Safari unzip). On
+   APFS a moved folder's files keep their ctime, but the folder gets a new date added. Every folder between the work
+   folder and the file must now have a date added (`ATTR_CMN_ADDEDTIME`, `getattrlist`) before the start. If it can't
+   be read, the file isn't own. Measured on this Mac: the moved folder's date added is the move's time; the folders and
+   files inside keep theirs. A file whose write record matches stays own.
+3. **FAT or exFAT.** ctime equals mtime there, which `touch -t`, `curl -R`, `unzip`, `tar -xp` and `cp -p` set back.
+   Files are own only where `statfs` reports `apfs` or `hfs`, write records included (an identity can be forged where
+   ctime can be set).
+4. **A wide work folder.** Nothing is own when the work folder is the home folder, or is, holds or is inside Downloads,
+   Desktop or Documents, or is in `~/Library` or a Trash. No file in `~/Library` or a Trash is own.
+
+The reviewer's surviving mutants are now caught:
+- `func.min` → `max` (a two-message test);
+- dropping `root_of` (a sub-session test);
+- dropping the before/after identity check (a test that changes the file during the read-back);
+- dropping `outer["network"] = True` (nested carried runs).
+
+A start read as naive local time is caught by a test that sets `TZ` west of UTC, so it fails on a UTC machine too.
+
 ## Tests
 - A work-folder file older than the conversation, naming `api.example.invalid`: after `read_file`, `judge` gives `unknown`, not `outside_only`; `outside_seen` stays false; `external_seen()` (the any mark) is still true; lessons still treat the turn as having read outside.
 - `read_file`, `edit_file`, `read_file` again: still own, the host still not refused. A file `write_file` created reads back as own.
