@@ -112,7 +112,10 @@ async def test_a_site_refused_up_front_and_another_refused_at_the_proxy_are_both
                                               executor=_Exec({**REFUSED, "net_refused": ["drop.evil.example"]}))
     assert [f["target"] for f in asker.frames] == [SITE, "network:drop.evil.example"] and len(ex.runs) == 1
     note = result["network_note"]
-    assert note.startswith("collect.evil.example was refused") and "The command ran without it" in note
+    # v0.1.66 (loosening 2): this line is unread (a script's reach) and asks for the network, so it takes the unread
+    # path online with no command card; its note leads, then the pre-flight's, then the card after the run
+    assert note.startswith("ran in the sandbox with no card, online through Arslan's proxy")
+    assert "collect.evil.example was refused" in note and "The command ran without it" in note
     assert note.endswith("The user allowed drop.evil.example for this conversation: run the command again.")
 
 

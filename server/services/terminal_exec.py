@@ -28,6 +28,9 @@ from server.mcp.spawn_env import child_environment, merged_path
 # commands still run — processing files already fetched is how a deliverable gets
 # made — but without network, so wrap-up cannot become more research.
 OFFLINE: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_offline", default=False)
+# v0.1.66 (loosening 2): set by the tool loop only, from the gate's plan: a command Arslan can't read, run online; its
+# proxy run reaches only approved sites (`net_policy.Run.unread`).
+UNREAD: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unread", default=False)
 
 # 0.1.51 P3: set by the tool loop (never by the model), and only after the user
 # clicked: this command runs outside the workspace sandbox.
@@ -441,7 +444,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         if proxy_port is not None:
             # NET-a: its own token in its proxy address, registered until it exits (whatever ended it), so the proxy
             # judges each site it reaches for this conversation (net_policy); bound to its process as that starts.
-            run = await net_policy.start_run(command)
+            run = await net_policy.start_run(command, unread=UNREAD.get())
             via = sandbox_proxy.proxy_url(proxy_port, run.token)
             env.update({name: via for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
                                                "http_proxy", "https_proxy", "all_proxy")})
