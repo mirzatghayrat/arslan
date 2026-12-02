@@ -21,9 +21,12 @@ xfail = 0
 
 # v0.1.66 (the user's decision of 2026-12-02): a run let out of the sandbox with no click reaches no other terminal
 # (read, write, stty: 3 cases, each with the clicked floor as the control), and a pty it opens is its own.
+# #1079 review: read, write, stty and revoke, refused by EPERM naming the terminal, on both no-click floors (8 cases);
+# the clicked floor as the control (4 cases); no minting the extension on the floor, with the clicked floor minting as
+# the control, nor in the commands profile; own ptys on both no-click floors (2 cases); a reused pty number.
 ["server/sbx/test_floor_terminals_0166.py"]
-markers = 2
-cases = 4
+markers = 6
+cases = 17
 xfail = 0
 
 # 0.1.64 L-991-r2-7: no hard link from the commands profile to a protected or write-denied file (a key in ~/.ssh,

@@ -856,7 +856,8 @@ def _pin_all(names, *, extra=()) -> list[root_pin.Pin]:
 
 
 #: Every operation on a terminal device, by name: a deny must name the exact operation an allow names (S1 table, note 8).
-_TERMINAL_OPS = "file-read* file-read-data file-write* file-write-data file-ioctl"
+#: #1079 review: `file-revoke` too, since revoke() on a tty the user owns hangs that terminal up.
+_TERMINAL_OPS = "file-read* file-read-data file-write* file-write-data file-ioctl file-revoke"
 
 
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
@@ -880,9 +881,13 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
 
     v0.1.66 (the user's decision of 2026-12-02): under the same condition, no other terminal either. Another terminal's
     /dev/ttysN and the BSD ptys are denied by their exact operations (their metadata stays readable); a pty the command
-    opens is its own, through the `com.apple.sandbox.pty` extension, as in the sandbox. Measured before: such a run read
-    and wrote another terminal, and `stty -f` took it as its own terminal and revoked it when it exited. After the
-    user's click nothing here changes."""
+    opens is its own, through the `com.apple.sandbox.pty` extension (as in the sandbox once #1072 lands). It can't mint
+    that extension or any other (`file-issue-extension`, `generic-issue-extension` denied: measured, a no-click run
+    could otherwise issue one for the user's terminal, consume it and open it), nor revoke another terminal. Measured
+    before: such a run read and wrote another terminal, and `stty -f` took it as its own terminal and revoked it when it
+    exited. Not held here: a token minted outside and handed in (consumed, it opens that terminal); `open x.command`
+    (Terminal runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket).
+    After the user's click nothing here changes."""
     rules = Profile("allow")
     rules.deny("appleevent-send")
     if offline:
@@ -912,6 +917,7 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
         rules.deny(_TERMINAL_OPS, ttys, BSD_PTYS)
         rules.allow("file-read-metadata", ttys, BSD_PTYS)
         rules.allow(_TERMINAL_OPS, f'(require-all {ttys} (extension "com.apple.sandbox.pty"))')
+        rules.deny("file-issue-extension generic-issue-extension")    # #1079 review: no minting it (nor any other)
     held = held_ancestors([Path("/")], arslan_protected(), planted=cap6b_spellings(plugin_folder),
                           kept=hold.kept if hold is not None else ())
     if held:
@@ -1183,6 +1189,21 @@ TERMINAL_NOTE = ("Terminal devices are closed in the sandbox: a command can't re
                  "can't open a terminal of its own (a pty: Python's pty module, expect, script).")
 #: What follows it outside plan mode (plan mode can't leave the sandbox).
 TERMINAL_OUTSIDE = " A tool that needs a terminal has to run outside the sandbox."
+
+
+#: #1079 review: another terminal refused on the outside floor (a run let out with no click): an EPERM line naming one,
+#: with the path before or after the text, in a failed run's stderr. It is outside already, so no way out is offered.
+_FLOOR_TERMINAL = re.compile(r"/dev/(?:ttys\d+|(?:pty|tty)[p-w][0-9a-f])\b.*operation not permitted"
+                             r"|operation not permitted.*/dev/(?:ttys\d+|(?:pty|tty)[p-w][0-9a-f])\b", re.I)
+FLOOR_TERMINAL_NOTE = ("Without the user's click on this command's own card, a command outside the sandbox can't read, "
+                       "write or set another terminal (a pty it opens itself works). Tell the user what you needed, or "
+                       "that this step needs their click.")
+
+
+def floor_terminal_refused(result: dict) -> bool:
+    """#1079 review: a failed run on the outside floor whose stderr shows another terminal refused."""
+    return (result.get("sandbox") == "outside" and result.get("exit_code") not in (0, None)
+            and bool(_FLOOR_TERMINAL.search(str(result.get("stderr") or ""))))
 
 
 def pty_refused(result: dict) -> bool:
