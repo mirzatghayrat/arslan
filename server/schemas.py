@@ -44,8 +44,6 @@ class SettingsIn(BaseModel):
     memory_in_conversations: bool | None = None
     learned_practices_take_effect: bool | None = None
     phone_bridge_enabled: bool | None = None
-    brain_usage_event_retention_days: int | None = None
-    brain_usage_event_max_rows: int | None = None
     orchestrator_shell_enabled: str | None = None
     default_permission_mode: Literal["plan", "ask", "ask_risky", "full_access"] | None = None   # S5a
     shell_policy_switch_notice: str | None = None   # v0.1.64 ASK1-a: "pending" / "seen" (migration 0095's note)
@@ -135,8 +133,6 @@ class SettingsOut(BaseModel):
     memory_in_conversations: bool = True
     learned_practices_take_effect: bool = True
     phone_bridge_enabled: bool = False
-    brain_usage_event_retention_days: int = 30
-    brain_usage_event_max_rows: int = 200_000
     orchestrator_shell_enabled: str = ""
     default_permission_mode: str = "ask_risky"      # S5a: as read (settings_service.default_permission_mode)
     shell_policy_switch_notice: str = ""            # v0.1.64 ASK1-a: "pending" after 0095, then "seen"

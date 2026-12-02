@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 import server.db.session as db_session
 from server.db.companion_models import ConversationContext
-from server.db.models import UserFact
+from server.db.models import MemoryEntry
 from server.orchestrator import arslan, memory, tool_loop
 from server.services import turn_facts
 from tests.server.test_arslan_loop import _events, _LLMResp, _NativeAdapter, maker, settle_after_turn  # noqa: F401
@@ -71,7 +71,7 @@ async def test_the_job_reads_the_conversation_switches_again(maker, monkeypatch)
     assert called == []
     assert not any(e["type"] == "fact_saved" for e in events)
     async with db_session.AsyncSessionLocal() as db:
-        assert (await db.execute(select(UserFact))).scalars().all() == []
+        assert (await db.execute(select(MemoryEntry))).scalars().all() == []
 
 
 async def test_a_closed_window_never_stops_the_job(maker, monkeypatch):  # noqa: F811
@@ -175,7 +175,7 @@ async def test_a_switch_turned_off_while_facts_are_looked_for_saves_nothing(make
     await settle_after_turn()
     assert not any(e["type"] in {"fact_saved", "memory_proposed"} for e in events)
     async with db_session.AsyncSessionLocal() as db:
-        assert (await db.execute(select(UserFact))).scalars().all() == []
+        assert (await db.execute(select(MemoryEntry))).scalars().all() == []
 
 
 async def test_a_row_landing_after_the_reply_does_not_take_its_place(maker, monkeypatch):  # noqa: F811

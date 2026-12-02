@@ -2,8 +2,7 @@
 
 The loop ran every 15 minutes and never made a model call (C8 card, source). Its one
 piece of real maintenance, the brain_usage_events prune, moved to usage_retention
-first (test_usage_retention.py, which also boots the real lifespan and checks that
-no curation loop runs).
+first; both went with the event table in v0.1.66 (migration 0104).
 """
 import importlib.util
 

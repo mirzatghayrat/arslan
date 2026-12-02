@@ -1,7 +1,8 @@
 """Transactional, idempotent legacy-memory snapshot into versioned storage.
 
 No model calls, credential reads, index requests, or legacy row modifications.
-The later repository activation makes legacy writes read-only in one transition.
+Since v0.1.66 its callers are history: migrations 0047 and 0103, and activation (which 0104 runs on an install never
+activated). 0104 then drops the v1 tables and `memory_legacy_map`, once every v1 row has its copy here.
 """
 from __future__ import annotations
 
@@ -14,12 +15,26 @@ import uuid
 from collections import Counter
 from datetime import datetime
 
-from sqlalchemy import insert, select, text, update
+from sqlalchemy import Column, MetaData, String, Table, insert, select, text, update
 
 from arslan.companion.content_policy import contains_credential, normalized_memory
 from server.db.models import (
-    MemoryEntry, MemoryLegacyMap, MemoryMigrationReport, MemoryRevision,
+    MemoryEntry, MemoryMigrationReport, MemoryRevision,
     MemorySource, MemoryStoreState, MemorySuppression, Project,
+)
+
+#: The v1 -> v2 map (which legacy row became which entry). Only the historical steps that copy a pre-v2 install into
+#: memory v2 use it (migrations 0047 and 0103, and activation of an install never activated); migration 0104 drops it
+#: once the copy is done (v0.1.66 memory merge). It is not on the models' metadata, so a new install never makes it.
+#: An install from before 0104 has it with a foreign key to memory_entries; this definition omits that (SQLite does not
+#: enforce it here, and a separate metadata cannot name memory_entries).
+MemoryLegacyMap = Table(
+    "memory_legacy_map", MetaData(),
+    Column("source_table", String(30), primary_key=True),
+    Column("source_key", String(100), primary_key=True),
+    Column("entry_id", String(36), nullable=False, unique=True),
+    Column("source_sha256", String(64), nullable=False),
+    Column("migration_note", String(100), nullable=False, default=""),
 )
 
 
@@ -54,9 +69,10 @@ def _time(value):
 
 def migrate_legacy_sync(connection, *, fault_after: int | None = None) -> dict:
     """Run inside the caller's transaction; fault_after is for crash-injection tests."""
-    for model in (Project, MemoryEntry, MemoryRevision, MemorySource, MemoryLegacyMap,
+    for model in (Project, MemoryEntry, MemoryRevision, MemorySource,
                   MemoryStoreState, MemoryMigrationReport, MemorySuppression):
         model.__table__.create(connection, checkfirst=True)
+    MemoryLegacyMap.create(connection, checkfirst=True)
     state = connection.execute(select(MemoryStoreState.__table__)).mappings().first()
     if state is None:
         connection.execute(insert(MemoryStoreState).values(
@@ -72,7 +88,7 @@ def migrate_legacy_sync(connection, *, fault_after: int | None = None) -> dict:
         return {"new_entries": 0, "phase": "active", "already_active": True}
     existing = {
         (row["source_table"], row["source_key"]): row
-        for row in connection.execute(select(MemoryLegacyMap.__table__)).mappings()
+        for row in connection.execute(select(MemoryLegacyMap)).mappings()
     }
     counts, notes, relationships, migrated = Counter(), Counter(), [], 0
     now = datetime.utcnow()
@@ -160,7 +176,9 @@ def migrate_legacy_sync(connection, *, fault_after: int | None = None) -> dict:
         if fault_after is not None and migrated >= fault_after:
             raise RuntimeError("synthetic migration interruption")
 
-    for raw in connection.execute(text("SELECT * FROM user_facts ORDER BY id")).mappings():
+    # A v1 table is only on an install from before memory v2 (v0.1.66: the models are gone, so a new install has none).
+    for raw in (connection.execute(text("SELECT * FROM user_facts ORDER BY id")).mappings()
+                if "id" in _columns(connection, "user_facts") else ()):
         raw = dict(raw)
         provenance = _json(raw.get("provenance"), {})
         edited = _time(provenance.get("edited_by_user_at"))
@@ -180,7 +198,8 @@ def migrate_legacy_sync(connection, *, fault_after: int | None = None) -> dict:
             confirmed_at=confirmed, confirmation_kind="legacy_user_edit" if edited else ("legacy_manual" if manual else None),
             valid_from=_time(raw.get("valid_from")), superseded_key=raw.get("superseded_by"))
 
-    for raw in connection.execute(text("SELECT * FROM learnings ORDER BY id")).mappings():
+    for raw in (connection.execute(text("SELECT * FROM learnings ORDER BY id")).mappings()
+                if "id" in _columns(connection, "learnings") else ()):
         raw = dict(raw)
         provenance = _json(raw.get("source_ref"), {})
         has_source = bool(provenance)

@@ -17,6 +17,9 @@ The sibling key run_debug_retention_days had a test, but it only exercised the
 ACCESSOR, never PUT -> GET through the API, which is exactly why it did not generalize.
 These tests go through the API, and the completeness test makes the omission structural
 rather than something the next person must remember.
+
+v0.1.66: the two brain_usage_event_* keys went with the event table (migration 0104), so
+run_debug_retention_days is the int key these tests now drive.
 """
 from __future__ import annotations
 
@@ -44,8 +47,6 @@ def test_int_keys_are_declared_on_both_schemas():
 
 
 @pytest.mark.parametrize("key,value", [
-    ("brain_usage_event_retention_days", 365),
-    ("brain_usage_event_max_rows", 1_000_000),
     ("run_debug_retention_days", 7),
 ])
 async def test_int_key_survives_a_put_then_get(client, key, value):
@@ -61,28 +62,15 @@ async def test_int_key_survives_a_put_then_get(client, key, value):
 async def test_the_settings_form_round_trip_does_not_revert_retention(client):
     """🔴 The actual harm. A client that GETs the settings body and PUTs it back — the
     standard form round-trip — must not silently rewrite a deliberate value with the
-    default and delete the difference on the next prune tick."""
-    await client.put("/api/v1/settings",
-                     json={"brain_usage_event_retention_days": 365}, headers=AUTH)
+    default."""
+    await client.put("/api/v1/settings", json={"run_debug_retention_days": 7}, headers=AUTH)
 
     body = (await client.get("/api/v1/settings", headers=AUTH)).json()
     await client.put("/api/v1/settings",
-                     json={"brain_usage_event_retention_days":
-                           body["brain_usage_event_retention_days"]}, headers=AUTH)
+                     json={"run_debug_retention_days": body["run_debug_retention_days"]}, headers=AUTH)
 
     from server.services import settings_service
 
     async with client.db_maker() as s:
-        # what the PRUNER actually reads — the only value that matters
-        assert await settings_service.brain_usage_event_retention_days(s) == 365
-
-
-async def test_disabling_the_gates_is_reported_truthfully(client):
-    """Setting 0 disables a gate. That is allowed — but GET must SAY 0, so an operator
-    can see that the event table is currently unbounded."""
-    await client.put("/api/v1/settings",
-                     json={"brain_usage_event_retention_days": 0,
-                           "brain_usage_event_max_rows": 0}, headers=AUTH)
-    body = (await client.get("/api/v1/settings", headers=AUTH)).json()
-    assert body["brain_usage_event_retention_days"] == 0
-    assert body["brain_usage_event_max_rows"] == 0
+        # what the consumer actually reads — the only value that matters
+        assert await settings_service.run_debug_retention_days(s) == 7
