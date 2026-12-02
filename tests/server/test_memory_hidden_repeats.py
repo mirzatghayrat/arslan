@@ -403,12 +403,11 @@ async def test_an_explicit_save_is_the_users_yes_for_status_only(memory, field, 
 
 
 # -- repeats with a reason to wait (#1117) ----------------------------------------------------------------------------
-# The cross-writer differential (every writer pair x reason x state x twin kind) is test_memory_cross_writer.py, a
-# file of its own so CI's per-file workers run it beside this one.
+# The cross-writer differential (the audit's spec) is test_memory_cross_writer.py, a file of its own so CI's per-file
+# workers run it beside this one.
 
 REASONS = {"none": {}, "sensitive": {"entry": {"sensitive": True}}, "away": {"present": False},
            "outside": {"outside": True}}
-PLACEHOLDER = "Synthetic: a placeholder line"
 
 
 async def _own(writer, reason, ctx, text=TEXT):
@@ -454,3 +453,27 @@ async def test_a_repeat_landing_on_an_entry_the_model_sees_answers_with_its_id(m
     seen = await _stored(TEXT, kind=kind, core=core)
     out = await _own(writer, "outside", _ctx())
     assert out == {"ok": True, "id": seen["id"], "recorded": True} and await became(out) == "active"
+
+
+@pytest.mark.parametrize("state", list(STATES))
+async def test_a_replace_onto_the_models_own_words_is_refused_the_same_in_both_worlds(memory, state):  # noqa: F811
+    """#1117 round 4: the model's own entry made beside a hidden one has no key, so a replace of another entry onto its
+    words found no key holder and went through, while without the hidden entry it was refused
+    (`memory_already_stored`). A visible entry with those words now refuses as the holder would."""
+    ctx = dataclasses.replace(_ctx(), **STATES[state][1])
+
+    async def calls():
+        other = await _write("memory_note", "Synthetic: another line", ctx=ctx, entry={"set": "notes"})
+        mine = await _write("memory_note", TEXT, ctx=ctx, entry={"set": "notes"})
+        edit = await _write("memory_note", TEXT, ctx=ctx, action="replace", entry={"set": "notes", "id": other["id"]})
+        return [other, mine, edit]
+    without = _normalized(await calls())
+    await _reset(memory)
+    hidden_id = await _hidden_twin(memory, "notes", state)
+    with_twin = _normalized(await calls(), hidden_id)
+    if state not in UNBOUND:
+        # I1 binds the model's own entry (the accepted difference, I1 over I2): it is not in effect, so the replace
+        # reads that; everything before it is the same.
+        assert with_twin[:-1] == without[:-1]
+        return
+    assert with_twin == without
