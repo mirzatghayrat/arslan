@@ -31,10 +31,10 @@ function failedPaths(files: { runs?: Failed[] } | undefined, inTrash: (name: str
 }
 
 type Other = NonNullable<RunCheckpoint["other"]>[number];
-type Row = { key: string; unit: "repository" | "move" | null; paths: Other[]; text: string };
+type Row = { key: string; unit: "repository" | "move" | "unsorted" | null; paths: Other[]; text: string };
 
 /** The box's ticks: one per path, one per change of several paths (`unit`): "a → b" for a move, the repository's
- *  files (`.git` shown once) for the repository. */
+ *  files (`.git` shown once) for the repository or a folder that couldn't be sorted. */
 export function groupRows(others: Other[]): Row[] {
   const rows: Row[] = [];
   const units = new Map<string, Row>();
@@ -54,11 +54,44 @@ export function groupRows(others: Other[]): Row[] {
   for (const row of units.values()) {
     const gone = row.paths.find((p) => p.kind === "deleted")?.path ?? "";
     const made = row.paths.find((p) => p.kind === "made")?.path ?? "";
+    const git = row.paths.some((p) => p.path === ".git" || p.path.startsWith(".git/")) ? [".git"] : [];
     row.text = row.unit === "move" ? `${gone} → ${made}`
-      : [".git", ...row.paths.filter((p) => !p.path.startsWith(".git")).map((p) => p.path)].join(", ");
+      : [...git, ...row.paths.filter((p) => p.path !== ".git" && !p.path.startsWith(".git/")).map((p) => p.path)].join(", ");
   }
   return rows;
 }
+
+/** v0.1.66 (the user's condition 1): before the click, the box says how many files this turn certainly wrote and names
+ *  each file it includes because it changed where the turn's commands worked, with its reason (folded when long). */
+function IncludedList({ info }: { info: RunCheckpoint }) {
+  const { t } = useTranslation();
+  const included = info.included ?? [];
+  const count = info.included_count ?? included.length;
+  const line = "text-[13.5px] leading-normal text-muted-foreground";
+  if (count === 0) {
+    return <p className={line} data-testid="undo-split">{t("process.undoSplitCertain", { certain: info.certain ?? 0 })}</p>;
+  }
+  const rows = <ul className="max-h-40 overflow-y-auto rounded-md border border-border px-2 py-1" data-testid="undo-included">
+    {included.map((p) => <li key={`${p.folder}\u0000${p.path}`} className="flex min-w-0 items-center gap-2 py-0.5 text-[12.5px]"
+      title={isolate(`${p.folder}/${p.path}`)}>
+      <span className="min-w-0 truncate">{isolate(p.path)}</span>
+      <span className="min-w-0 shrink truncate text-[11px] text-subtle-foreground" data-testid="undo-included-by"
+        data-by={p.by}>{t(`workbench.by_${p.by}`)}</span>
+    </li>)}
+    {count > included.length && <li className="py-0.5 text-[11.5px] text-subtle-foreground">
+      {t("workbench.morePaths", { count: count - included.length })}</li>}
+  </ul>;
+  return <div className="flex flex-col gap-1">
+    <p className={line} data-testid="undo-split">{t("process.undoSplit", { certain: info.certain ?? 0, count })}</p>
+    {count <= INCLUDED_OPEN ? rows : <details data-testid="undo-included-fold">
+      <summary className="cursor-pointer text-[12.5px] text-primary-text">{t("process.undoIncludedShow", { count })}</summary>
+      {rows}
+    </details>}
+  </div>;
+}
+
+/** Up to this many included files are listed open; more are folded, always openable. */
+const INCLUDED_OPEN = 8;
 
 /**
  * 0.1.63 S3b: what undoing a turn covers, before anything changes. Only the choices that can happen are
@@ -123,6 +156,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
         </> : <p className={line} data-testid="undo-why">{why(info.reason)}</p>}
         {files ? <>
           <p className={line}>{t("process.undoFiles", { changed: info.changed ?? 0, created: info.created ?? 0 })}</p>
+          {!info.legacy && info.certain !== undefined && <IncludedList info={info} />}
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}
           <p className={line} data-testid="undo-replaced-trash">{t("process.undoReplacedTrash")}</p>
           {info.legacy && <p className={line} data-testid="undo-legacy">{t("process.undoLegacy")}</p>}
@@ -143,7 +177,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
                     data-unit={row.unit ?? undefined} />
                   <span className="shrink-0 text-[11px] text-muted-foreground">
                     {t(row.unit === "repository" ? "process.undoRepository" : row.unit === "move" ? "process.undoMove"
-                      : `workbench.${row.paths[0].kind}`)}</span>
+                      : row.unit === "unsorted" ? "process.undoUnsorted" : `workbench.${row.paths[0].kind}`)}</span>
                   <span className="min-w-0 truncate" title={isolate(row.text)}>{isolate(row.text)}</span>
                 </label></li>)}
             </ul>

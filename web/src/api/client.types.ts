@@ -111,15 +111,20 @@ export interface RunCheckpoint {
   messages_after?: number;
   later_turns?: number;
   facts?: number;
-  /** v0.1.66: `changed`/`created` are "Undo this turn"'s; `other` is what changed while the turn ran, not tied to it
-   *  (left unless picked; at most 200 listed of `other_count`). `legacy`: recorded before v0.1.66 (undo takes all). */
+  /** v0.1.66: `changed`/`created` are exactly what "Undo this turn" puts back: `certain` of them this turn certainly
+   *  wrote, and the `included` ones (at most 200 listed of `included_count`) changed where its commands worked, named in
+   *  the box before the click. `other` is what changed while the turn ran, not tied to it (left unless picked; at most
+   *  200 listed of `other_count`). `legacy`: recorded before v0.1.66 (undo takes all). */
   legacy?: boolean;
   /** v0.1.66: an earlier undo of this turn left some paths; the counts and `other` are what's still undoable. */
   partly?: boolean;
   other?: { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
     /** A change of several paths (a move, the repository): one tick, back whole or not at all. */
-    unit?: string; unit_kind?: "repository" | "move" }[];
+    unit?: string; unit_kind?: "repository" | "move" | "unsorted" }[];
   other_count?: number;
+  certain?: number;
+  included?: { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy }[];
+  included_count?: number;
 }
 
 /** POST /runs/{id}/checkpoint/restore {what: "conversation" | "both"}: `history` is the conversation now. */

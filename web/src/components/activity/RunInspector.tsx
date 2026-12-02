@@ -10,7 +10,7 @@ import { fmtMs, fmtTok, fmtUsd } from "../../lib/usageFormat";
 import type { UiRun } from "../../types";
 import { useActivityStore } from "../../stores/activityStore";
 import { isolate } from "../CapabilitySwitches";
-import { isTurns, LegacyNote, NotTiedHeading, TieChip } from "../changes/ChangeTie";
+import { GroupHeading, groupOf, isTurns, LegacyNote, startsGroup, TieChip } from "../changes/ChangeTie";
 import { confirmSheet } from "../kit";
 import { triggerDownload } from "../MessageBody";
 import { buildRunMarkdown } from "../RunReplay";
@@ -410,8 +410,8 @@ function RunChanges({ runId, changes }: { runId: number; changes: RunChangesView
       {data.legacy && <LegacyNote />}
       <ul className="mt-1 space-y-0.5">
         {data.paths.map((p, i) => {
-          // v0.1.66: the turn's own first (the server sorts them so), then what changed while it ran, not tied to it.
-          const heading = !isTurns(p) && (i === 0 || isTurns(data.paths[i - 1]));
+          // v0.1.66: certain, included, then not tied (the server sorts them so), each under its heading.
+          const heading = startsGroup(data.paths, i);
           const name = baseName(p.path);
           const dir = p.path.slice(0, Math.max(0, p.path.length - name.length - 1));
           const parts = <>
@@ -424,7 +424,7 @@ function RunChanges({ runId, changes }: { runId: number; changes: RunChangesView
           </>;
           const line = `flex w-full min-w-0 items-center gap-2 px-1.5 py-1 text-[12px]${isTurns(p) ? "" : " opacity-70"}${p.undone ? " line-through opacity-50" : ""}`;
           return (<Fragment key={`${p.folder}/${p.path}`}>
-            {heading && <NotTiedHeading />}
+            {heading && <GroupHeading group={groupOf(p)} />}
             <li data-testid="inspector-change" data-tied={isTurns(p) || undefined} title={isolate(`${p.folder}/${p.path}`)}>
               {!data.undone && opensDiff(p.path)
                 ? <button type="button" onClick={() => setOpen({ folder: p.folder, path: p.path })}

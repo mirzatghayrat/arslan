@@ -100,18 +100,30 @@ _touching: dict[str, set[int]] = {}
 #: here is an earlier run's (a database made anew gives ids out again): never taken for this run's.
 _live: set[int] = set()
 
-#: v0.1.66 (the user's decision of 2026-12-02): which changes are this turn's. `finish` labels each path it lists
-#: (`by`); "Undo this turn" puts back only TURN_LABELS, and the rest only when the user picks them.
-#: - `wrote`: write_file or edit_file wrote it (their `ensure(written=…)` claims it): certain.
-#: - `named`: a command of the run that may write named it (its words or a redirection), and the path changed during
-#:   that command's run (ctime, ±WINDOW_SLACK_S; a deletion by its folder's ctime); or attach_file sent it and it was
-#:   made by the run. A command reads as may-write unless the policy reads it as only reading (`_command_names`).
-#: - `made_here`: made by the run, in the folder of a may-write command of the run, during that command's run.
-#: - `other_run`: another Arslan run on the folder at the same time wrote it (its own claim).
-#: - `unknown`: anything else that changed in the folder while the run went: never undone unless picked. A file
-#:   that existed at the save, changed, and that no step of the run wrote or named is always this.
-#: ctime, not mtime: a read changes neither, a rename moves ctime only, and no writer can set ctime back.
-TURN_LABELS = frozenset({"wrote", "named", "made_here"})
+#: v0.1.66 (the user's rule of 2026-12-02; design v5.1 at the top of #1094): which changes an undo takes back.
+#: Each path `finish` lists gets a reason (`by`), in one of three groups the user reads apart:
+#: - CERTAIN, "certainly written by this turn": `wrote` (write_file/edit_file claimed it), `named` (an output of a
+#:   command by the reads table, `_read_command`, while the path changed in that command's run), `sent` (attach_file
+#:   sent a file the run made).
+#: - INCLUDED, "included because it changed where this turn's commands worked", always within the covering command's
+#:   own run: `in_command_folder` (directly in its folder, or in the folder of one of its outputs),
+#:   `in_named_folder` (under a folder given to a program the table doesn't read), `named_maybe` (a word of such a
+#:   program), `extracted` (under what an unzip or `tar -x` unpacked into), `made_during` (made while a command ran),
+#:   `move` (half of a move whose other half is the turn's), `repository` (git tracks it and a git command moved it).
+#: - Not tied: `unknown`, `other_run` (another Arslan run claimed it), `unsorted` (its folder couldn't be labelled).
+#: The default undo takes CERTAIN and INCLUDED; the rest only when picked. Changes of several paths (`units`) go back
+#: whole or stay whole. ctime, not mtime: a read changes neither, a rename moves ctime only, no writer sets it back.
+CERTAIN = frozenset({"wrote", "named", "sent"})
+INCLUDED = frozenset({"in_command_folder", "in_named_folder", "named_maybe", "extracted", "made_during", "move",
+                      "repository"})
+TURN_LABELS = CERTAIN | INCLUDED
+
+
+def group(reason: str | None) -> str:
+    """"certain", "included" or "unrelated", for the list and the undo box."""
+    return "certain" if reason in CERTAIN else "included" if reason in INCLUDED else "unrelated"
+
+
 #: The most "other" paths the undo box lists to pick from (the rest stay; "everything" takes them all).
 OTHER_SHOWN = 200
 WINDOW_SLACK_S = 2.0
@@ -506,11 +518,12 @@ def _claim(data: dict, path: Path) -> bool:
 #: Programs that only read their operands (their output goes to the terminal, or a redirection the reading lists).
 _READERS = frozenset({"jq", "diff", "cmp", "md5", "md5sum", "shasum", "sha1sum", "sha256sum", "open", "cat", "less",
                       "more", "head", "tail", "wc"})
-#: git verbs that change the working tree: what changes during one, `.git` and the files together, is one unit.
+#: git verbs that change the working tree: `.git` and the tracked files they moved are one unit.
 _GIT_TREE = frozenset({"stash", "reset", "checkout", "switch", "restore", "merge", "pull", "rebase", "cherry-pick",
                        "revert", "apply", "am", "clean"})
-#: Options whose value is a folder a command writes into.
-_OUT_DIR_OPTS = frozenset({"-C", "--directory", "--output-dir", "--target-directory", "-t", "-P", "--directory-prefix"})
+#: Options whose value is a file a program writes, whatever the program (curl -o, a compiler's -o).
+_OUT_OPTS = frozenset({"-o", "--output", "--out", "--output-file", "--output-document"})
+_EXTRACTORS = frozenset({"unzip", "7z", "7za", "7zz", "ditto"})
 
 
 def _operands(args: list[str]) -> list[str]:
@@ -529,17 +542,17 @@ def _after(args: list[str], options: frozenset[str] | set[str]) -> list[str]:
 
 
 def _read_command(command: str) -> dict:
-    """What a command line may write, read from the policy's own reading (`terminal_policy.reading`):
-    `may_write`; `names`, the words that name what it writes (globs kept as patterns); `removes`, what it removes with
-    everything under it (`rm -r`, `rmdir`, `mv`'s sources); `dirs`, folders it names as its output (`-C`, a copy's
-    destination); `git`, a git verb that writes; `git_tree`, one that changes the working tree (`_GIT_TREE`).
-    A line that only reads names nothing, so a listing never makes a file the run's. Readers name only their outputs
-    (`sort -o`, `tar -cf`, a copy's destination), never what they read. Anything the reading can't place may write,
-    and all its words name."""
+    """What a command line may write, from the policy's own reading (`terminal_policy.reading`). `outputs`: words that
+    are its outputs by this table (redirections, `-o`, `sed -i`'s files, `tar -c`'s archive, a copy's or move's
+    destination, `rm`'s targets: CERTAIN); `removes`: what it removes with everything under it; `out_dirs`: folders it
+    copies or moves into (CERTAIN under them); `maybe`: the words of a program the table doesn't read, folders included
+    (INCLUDED); `extract_dirs`: where it unpacks; `git`, `git_tree`. A line that only reads names nothing. Anything the
+    reading can't place may write, and all its words are `maybe`."""
     import shlex
 
     from server.services import command_policy, terminal_policy
-    out = {"may_write": False, "names": [], "removes": [], "dirs": [], "git": False, "git_tree": False}
+    out = {"may_write": False, "outputs": [], "removes": [], "out_dirs": [], "maybe": [], "extract_dirs": [],
+           "git": False, "git_tree": False}
     try:
         reading = terminal_policy.reading(command)
     except Exception:  # noqa: BLE001 — an unreadable line may write
@@ -550,76 +563,82 @@ def _read_command(command: str) -> dict:
         except ValueError:
             words = command.split()
         git = bool(words) and os.path.basename(words[0]) == "git"
-        out.update(may_write=True, names=words[:_NAMES_MAX], git=git, git_tree=git and bool(_GIT_TREE & set(words)))
+        out.update(may_write=True, outputs=_after(words, _OUT_OPTS), maybe=words[:_NAMES_MAX], git=git,
+                   git_tree=git and bool(_GIT_TREE & set(words)))
         return out
     if reading.writes:
         out["may_write"] = True
-        out["names"].extend(file for file, _ in reading.writes)
+        out["outputs"].extend(file for file, _ in reading.writes)
     for argv in reading.commands:
         if not argv:
             continue
         program, args = os.path.basename(argv[0]), list(argv[1:])
-        ops, names, writes = _operands(args), out["names"], True
+        ops, outputs, writes = _operands(args), out["outputs"], True
         if program in ("sed", "gsed"):
             if writes := any(a == "-i" or a.startswith("-i") or a.startswith("--in-place") for a in args):
-                names.extend(ops)
-        elif program in ("awk", "gawk"):
-            if writes := any(">" in a for a in args):
-                names.extend(ops)
+                outputs.extend(ops[1:] if not _after(args, {"-e", "--expression", "-f", "--file"}) else ops)
         elif program == "sort":
             if writes := bool(_after(args, {"-o", "--output"})):
-                names.extend(_after(args, {"-o", "--output"}))
+                outputs.extend(_after(args, {"-o", "--output"}))
         elif program == "xxd":
             if writes := len(ops) >= 2:
-                names.append(ops[1])
+                outputs.append(ops[1])
         elif program == "tar":
             mode = (args[0].lstrip("-") if args and not args[0].startswith("--") else "") + "".join(
                 a[1:] for a in args[1:] if a.startswith("-") and not a.startswith("--"))
             # `tar -cf a.tar src`: the archive follows the option bundle; `tar cf a.tar src`: the bundle is an operand.
             archive = _after(args, {"-f", "--file"}) or (
                 (ops[:1] if args and args[0].startswith("-") else ops[1:2]) if "f" in mode else [])
-            if "c" in mode or "r" in mode or "u" in mode:
-                names.extend(archive)
+            if set(mode) & set("cru"):
+                outputs.extend(archive)
             if "x" in mode:
-                out["dirs"].extend(_after(args, {"-C", "--directory"}))
+                out["extract_dirs"].extend(_after(args, {"-C", "--directory"}) or ["."])
             writes = bool(set(mode) & set("cruxd"))
-        elif program in ("cp", "rsync", "ditto"):
-            if ops:
-                names.append(ops[-1])
-                out["dirs"].append(ops[-1])
+        elif program in _EXTRACTORS:
+            if program == "ditto" and "-x" not in args:
+                outputs.extend(ops[-1:])
+                out["out_dirs"].extend(ops[-1:])
+            else:
+                dest = _after(args, {"-d"}) or [a[2:] for a in args if a.startswith("-o") and len(a) > 2] or (
+                    ops[-1:] if program == "ditto" else ["."])
+                out["extract_dirs"].extend(dest)
+        elif program in ("cp", "rsync"):
+            outputs.extend(ops[-1:])
+            out["out_dirs"].extend(ops[-1:])
         elif program == "mv":
-            names.extend(ops)
+            outputs.extend(ops)
             out["removes"].extend(ops[:-1])
-            out["dirs"].extend(ops[-1:])
+            out["out_dirs"].extend(ops[-1:])
         elif program in ("rm", "unlink", "trash"):
-            names.extend(ops)
+            outputs.extend(ops)
             if any(a in ("-r", "-R", "--recursive") or (a.startswith("-") and not a.startswith("--")
                                                          and set(a[1:]) & {"r", "R"}) for a in args):
                 out["removes"].extend(ops)
         elif program == "rmdir":
-            names.extend(ops)
+            outputs.extend(ops)
             out["removes"].extend(ops)
+        elif program == "tee":
+            outputs.extend(ops)
         elif program in _READERS:
             writes = False
         elif program == "find":
             if writes := bool(_FIND_WRITES & set(args)):
-                names.extend(args)
+                out["maybe"].extend(args)
         elif program == "git":
-            writes = command_policy.classify(program, args) != "LOW"
-            if writes:
-                names.extend(args)
+            if writes := command_policy.classify(program, args) != "LOW":
+                out["maybe"].extend(args)
                 out["git"] = True
                 out["git_tree"] = out["git_tree"] or bool(ops) and ops[0] in _GIT_TREE
         elif command_policy.classify(program, args) == "LOW":
             writes = False
         else:
-            names.extend(args)
+            outputs.extend(_after(args, _OUT_OPTS))
+            out["maybe"].extend(args)
         if writes:
             out["may_write"] = True
-            out["dirs"].extend(_after(args, _OUT_DIR_OPTS) if program not in ("cp", "rsync", "ditto", "mv", "tar") else [])
     if not out["may_write"]:
-        out.update(names=[], removes=[], dirs=[])
-    for key in ("names", "removes", "dirs"):
+        out.update(outputs=[], removes=[], out_dirs=[], maybe=[], extract_dirs=[])
+    for key in ("outputs", "removes", "out_dirs", "maybe", "extract_dirs"):
         out[key] = out[key][:_NAMES_MAX]
     return out
 
@@ -838,60 +857,120 @@ def _is(word: str, cwd: Path, target: Path, *, by_name: bool = True) -> bool:
     return by_name and name == target.name and (len(name) >= 4 or "." in name)
 
 
-def _names(command: dict, target: Path) -> bool:
-    """The command names `target` as something it writes, or `target` is in a folder it names as its output."""
-    cwd = Path(command["cwd"])
-    if any(_is(w, cwd, target) for w in command.get("names") or ()):
-        return True
-    # A folder it names (`prettier --write src/`, `-C out`, a copy's destination) holds what it wrote there.
-    for word in [*(command.get("names") or ()), *(command.get("dirs") or ())]:
+def _in_word_folder(words, cwd: Path, target: Path, *, own_folder: bool) -> bool:
+    """`target` is under a folder one of `words` names (with `own_folder`, `.` counts: `ruff format .`)."""
+    for word in words or ():
         folder = _word_path(word, cwd) if isinstance(word, str) else None
-        # Its own folder is never "an output folder": that would take in everything written there meanwhile.
-        if folder is not None and Path(folder) != cwd and Path(folder) in target.parents:
+        if folder is not None and Path(folder) in target.parents and (own_folder or Path(folder) != cwd):
             return True
     return False
 
 
+def _reason(c: dict, target: Path) -> str | None:
+    """How a command that ran while `target` changed covers it, strongest first; None when it doesn't."""
+    cwd = Path(c["cwd"])
+    if any(_is(w, cwd, target) for w in c.get("outputs") or ()) \
+            or _in_word_folder(c.get("out_dirs"), cwd, target, own_folder=False):
+        return "named"
+    if _in_word_folder(c.get("extract_dirs"), cwd, target, own_folder=True):
+        return "extracted"
+    if any(_is(w, cwd, target) for w in c.get("maybe") or ()):
+        return "named_maybe"
+    if _in_word_folder(c.get("maybe"), cwd, target, own_folder=True):
+        return "in_named_folder"
+    folders = {cwd} | {Path(p).parent for w in c.get("outputs") or () if (p := _word_path(w, cwd))}
+    if target.parent in folders:
+        return "in_command_folder"
+    return None
+
+
 def _removes(command: dict, target: Path) -> bool:
-    """The command removes `target` with a folder above it (`rm -r`, `rmdir`, `mv`'s source)."""
+    """The command removes `target`, or a folder above it (`rm -r`, `rmdir`, `mv`'s source)."""
     cwd = Path(command["cwd"])
-    return any(_is(w, cwd, folder, by_name=False) for w in command.get("removes") or () for folder in target.parents)
+    return any(_is(w, cwd, folder, by_name=False) for w in command.get("removes") or ()
+               for folder in (target, *target.parents))
 
 
-def _tracked(folder: Path) -> set[str] | None:
-    """The files git tracks in `folder` (its index), as paths relative to it: an empty set when it isn't a repository,
-    None when git can't say (no git, a timeout, an error), which the caller treats as "can't tell" and fails closed.
-    Through `git_changes._git` (#1094 max review 2): `--git-dir`/`--work-tree` pinned, `core.fsmonitor=false`, no
-    hooks, the environment's redirections dropped, so nothing the repository names runs (`git_changes`'s module doc)."""
-    from server.services import git_changes
-    if not (folder / ".git").exists():
-        return set()
+def _index_paths(git_dir: Path) -> set[str] | None:
+    """The paths a git index lists (versions 2 to 4), read from the file itself: no git process, so nothing the
+    repository names runs (#1094 max review 2). An empty set for a repository with no index yet; None for an index
+    this can't read: another version, a split index (`link`), a sparse one (a folder entry), or anything malformed.
+    The caller fails closed on None."""
+    import struct
+    index = git_dir / "index"
     try:
-        out = git_changes._git(folder, "ls-files", "-z")
-    except git_changes.GitError:
+        if not index.exists():
+            return set() if git_dir.is_dir() else None
+        data = index.read_bytes()
+        if data[:4] != b"DIRC":
+            return None
+        version, count = struct.unpack(">II", data[4:12])
+        if version not in (2, 3, 4):
+            return None
+        at, paths, previous = 12, set(), b""
+        for _ in range(count):
+            start = at
+            flags = struct.unpack(">H", data[at + 60:at + 62])[0]
+            at += 62 + (2 if version >= 3 and flags & 0x4000 else 0)       # extended flags
+            if version == 4:          # the previous name less its last `cut` bytes, plus this suffix; no padding
+                byte = data[at]
+                at += 1
+                cut = byte & 0x7F
+                while byte & 0x80:
+                    byte = data[at]
+                    at += 1
+                    cut = ((cut + 1) << 7) | (byte & 0x7F)
+                if cut > len(previous):
+                    return None
+                end = data.index(b"\0", at)
+                name = previous[:len(previous) - cut] + data[at:end]
+                at = end + 1
+            else:                     # NUL-padded so the entry's length is a multiple of 8
+                end = data.index(b"\0", at)
+                name = data[at:end]
+                at = start + ((end - start) // 8 + 1) * 8
+            if not name or name.endswith(b"/"):
+                return None           # a sparse index's folder entry: what it holds isn't listed
+            paths.add(name.decode("utf-8", errors="surrogateescape"))
+            previous = name
+        while at + 8 <= len(data) - 20:       # extensions, then the checksum
+            signature, size = data[at:at + 4], struct.unpack(">I", data[at + 4:at + 8])[0]
+            if signature == b"link":
+                return None           # a split index: the rest of the list is in another file
+            at += 8 + size
+        return paths
+    except (OSError, ValueError, IndexError, struct.error):
         return None
-    return {p for p in out.decode(errors="replace").split("\0") if p}
 
 
 def _moves(finished: dict) -> list[tuple[str, str]]:
-    """(made, gone) pairs: a path the run made whose content is the saved content of a path that is now gone. A move
-    or a rename, read from the hashes `finish` already keeps; only one-to-one matches pair (two empty files don't)."""
-    made, gone = {}, {}
-    for rel, state in finished.items():
+    """(target, gone) pairs: a path whose content now is the saved content of a path that is now gone. A move or a
+    rename, onto an existing file too, read from the hashes `finish` keeps. Files with the same content pair one each."""
+    targets, gone = {}, {}
+    for rel, state in sorted(finished.items()):
         if _in_git(rel):
             continue
-        if state.get("saved") is None and isinstance(state.get("now"), dict) and state["now"].get("sha256"):
-            made.setdefault(state["now"]["sha256"], []).append(rel)
+        if isinstance(state.get("now"), dict) and state["now"].get("sha256") and state["now"]["sha256"] != state.get("saved"):
+            targets.setdefault(state["now"]["sha256"], []).append(rel)
         elif state.get("now") is None and state.get("saved"):
             gone.setdefault(state["saved"], []).append(rel)
-    return [(m[0], g[0]) for sha, m in made.items() if len(m) == 1 and len(gone.get(sha, ())) == 1
-            for g in [gone[sha]]]
+    return [pair for sha, ts in targets.items() for pair in zip(ts, gone.get(sha, ()))]
 
 
 def _label(data: dict, entry: dict, attached: list[str]) -> None:
-    """`by` for every path `finish` listed (TURN_LABELS's comment), and `units`: changes of several paths, which an undo
-    takes whole or leaves (a move: the new path and the gone one; the repository: `.git` and the files git tracks that
-    a working-tree git command changed)."""
+    """`by` for every path `finish` listed (CERTAIN/INCLUDED's comment) and `units` ({kind, paths}: a move, the
+    repository, or an unsorted folder), which an undo takes whole or leaves whole. Fails closed: if labelling raises,
+    the folder's changes are one `unsorted` unit, not undone unless picked."""
+    finished = entry.get("finished") or {}
+    try:
+        entry["by"], entry["units"] = _labels(data, entry, finished, attached)
+    except Exception:  # noqa: BLE001 — never a half-labelled folder
+        logger.warning("checkpoints: labelling a folder of run %s failed", data.get("run_id"), exc_info=True)
+        entry["by"] = {rel: "unsorted" for rel in finished}
+        entry["units"] = [{"kind": "unsorted", "paths": sorted(finished)}] if finished else []
+
+
+def _labels(data: dict, entry: dict, finished: dict, attached: list[str]) -> tuple[dict, list]:
     root = Path(entry["path"])
     claimed = set(entry.get("claimed", []))
     others: set[str] = set()
@@ -899,53 +978,72 @@ def _label(data: dict, entry: dict, attached: list[str]) -> None:
         mine = _entry(manifest(other) or {"roots": []}, root)
         others |= set(mine.get("claimed", [])) if mine else set()
     commands = [c for c in data.get("commands", []) if c.get("may_write")]
-    sent = set()
-    for raw in attached:
-        given = Path(os.path.expanduser(raw))
-        sent.add(os.path.normpath(given if given.is_absolute() else root / given))
-    finished = entry.get("finished") or {}
-    clone = _run_dir(data["run_id"]) / entry["clone"]
+    sent = {os.path.normpath(Path(os.path.expanduser(raw)) if os.path.isabs(os.path.expanduser(raw)) else root / raw)
+            for raw in attached}
     tracked: set[str] | None = set()
-    if any(c.get("git_tree") for c in commands):
-        now, before = _tracked(root), _tracked(clone)
-        # Fail closed: when git can't say which files it tracks, every change in a working-tree git command's window
-        # joins the repository's unit, so `.git` never goes back without the files it moved.
+    if any(c.get("git_tree") for c in commands):     # the saved index and the one now: tracked before or after
+        now, before = _index_paths(root / ".git"), _index_paths(_run_dir(data["run_id"]) / entry["clone"] / ".git")
         tracked = None if now is None or before is None else now | before
-    by, git_unit = {}, []
+    by: dict[str, str] = {}
+    repository: list[str] = []        # the repository unit: `.git` and the tracked paths a git command moved
     for rel, state in finished.items():
         target, made, deleted = root / rel, state.get("saved") is None, state.get("now") is None
-        if _in_git(rel):              # `.git` goes back whole: one label, from whether the run ran git
-            by[rel] = "named" if any(c.get("git") for c in commands) else "unknown"
-            if by[rel] == "named":
-                git_unit.append(rel)
+        if _in_git(rel):
+            by[rel] = "repository" if any(c.get("git") for c in commands) else "unknown"
+            if by[rel] == "repository":
+                repository.append(rel)
             continue
         when = _changed_at(root, rel, state)
         during = [c for c in commands if when is not None and _in_window(when, c)]
+        reasons = [r for c in during if (r := _reason(c, target))]
         if rel in claimed:
             by[rel] = "wrote"
         elif rel in others:
             by[rel] = "other_run"
         elif made and os.path.normpath(target) in sent:
-            by[rel] = "named"
-        elif deleted and any(_names(c, target) or _removes(c, target) for c in commands):
-            by[rel] = "named"         # timed by the command that names it (a folder's ctime moves on with later writes)
-        elif not deleted and any(_names(c, target) for c in during):
-            by[rel] = "named"
-        elif (tracked is None or rel in tracked) and any(c.get("git_tree") for c in during):
-            by[rel] = "named"         # a file git tracks, changed by a working-tree git command: with `.git` (`units`)
-            git_unit.append(rel)
-        elif made and any(target.is_relative_to(c["cwd"]) for c in during):
-            by[rel] = "made_here"     # made in the command's folder during its own run (not a card's wait)
+            by[rel] = "sent"
+        elif "named" in reasons or deleted and any(
+                _removes(c, target) or any(_is(w, Path(c["cwd"]), target, by_name=False) for w in c.get("outputs") or ())
+                for c in commands):
+            by[rel] = "named"         # a deletion is timed by the command that names it, not by its folder's ctime
+        elif any(c.get("git_tree") for c in during):
+            by[rel] = "repository"    # changed while git moved the tree: tracked ones go back with `.git`
+            if tracked is None or rel in tracked:
+                repository.append(rel)
+        elif reasons:
+            by[rel] = min(reasons, key=["extracted", "named_maybe", "in_named_folder", "in_command_folder"].index)
+        elif made and during:
+            by[rel] = "made_during"
         else:
             by[rel] = "unknown"
-    units = []
-    for made_rel, gone_rel in _moves(finished):
-        label = next((by[r] for r in (made_rel, gone_rel) if by.get(r) in TURN_LABELS), "unknown")
-        by[made_rel] = by[gone_rel] = label
-        units.append([made_rel, gone_rel])
-    if any(_in_git(rel) for rel in git_unit):
-        units.append(sorted(git_unit))
-    entry["by"], entry["units"] = by, units
+    units = [{"kind": "move", "paths": sorted(pair)} for pair in _moves(finished)]
+    for unit in units:                # the other half of a move that is the turn's goes with it
+        if any(by.get(r) in TURN_LABELS for r in unit["paths"]):
+            for r in unit["paths"]:
+                if by.get(r) not in TURN_LABELS:
+                    by[r] = "move"
+    if repository and tracked is None:
+        # git's index couldn't be read: which paths git moved is unknown, so the repository fails closed (C).
+        for rel in repository:
+            by[rel] = "unsorted"
+        units.append({"kind": "unsorted", "paths": sorted(repository)})
+    elif repository:
+        units.append({"kind": "repository", "paths": sorted(repository)})
+    return by, _joined(units)
+
+
+def _joined(units: list[dict]) -> list[dict]:
+    """Units that share a path are one (a move inside the repository): still whole or not at all. The kind is the
+    first of unsorted, repository, move that any of them has."""
+    out: list[dict] = []
+    for unit in units:
+        paths, kinds = set(unit["paths"]), {unit["kind"]}
+        for other in [o for o in out if paths & set(o["paths"])]:
+            paths |= set(other["paths"])
+            kinds.add(other["kind"])
+            out.remove(other)
+        out.append({"kind": next(k for k in ("unsorted", "repository", "move") if k in kinds), "paths": sorted(paths)})
+    return out
 
 
 def _own_bytes(run_id: int, data: dict) -> int:
@@ -1004,7 +1102,8 @@ def changes(run_id: int, not_before: float) -> dict | None:
     review of #545: no separate age rule). Only what an undo can put back is listed: changes it could not save
     (`not_saved`) are not. `.git` is left out (it goes back whole); paths are relative to their folder, with
     the folder alongside. HR-2b: a CI file (`run_later.is_ci_file`, run by the CI service after a push) is marked
-    `ci: true`. v0.1.66: each path says how it is the run's (`by`, TURN_LABELS's comment), this turn's first; a run
+    `ci: true`. v0.1.66: each path says how it is the run's (`by`, and its `group`: CERTAIN's comment), in
+    group order; a run
     recorded before has none and is `legacy` (its list is everything that changed in the folder while it ran). One
     manifest read; a caller runs it off the event loop."""
     from server.services import run_later
@@ -1019,10 +1118,11 @@ def changes(run_id: int, not_before: float) -> dict | None:
                 continue
             kind = "made" if state.get("saved") is None else "deleted" if state.get("now") is None else "edited"
             out.append({"folder": entry["path"], "path": rel, "kind": kind,
-                        **({"by": by.get(rel, "unknown")} if not legacy else {}),
+                        **({"by": by.get(rel, "unknown"), "group": group(by.get(rel))} if not legacy else {}),
                         **({"undone": True} if rel in done else {}),         # by an undo that left others
                         **({"ci": True} if run_later.is_ci_file(rel) else {})})
-    out.sort(key=lambda one: one.get("by", "wrote") not in TURN_LABELS)      # stable: this turn's first
+    order = ["certain", "included", "unrelated"]
+    out.sort(key=lambda one: order.index(one.get("group", "certain")))      # stable: certain, included, the rest
     return {"paths": out, "undone": bool(data.get("restored_at")), "legacy": legacy}
 
 
@@ -1159,32 +1259,43 @@ def line_diff(before: bytes | None, after: bytes | None) -> dict:
 
 def summary(run_id: int, not_before: float) -> dict:
     """What GET /runs/{id}/checkpoint answers. A copy made before `not_before` (the run's start) is an
-    earlier run's under the same id, so it is not this run's."""
+    earlier run's under the same id, so it is not this run's.
+    v0.1.66: `changed`/`created` count exactly what "Undo this turn" puts back by default (an older client's box
+    reads them, so the scope it gets is never wider than it says); `certain` of them are CERTAIN, and `included`
+    lists the rest by name (INCLUDED: the box names them before the click); `other` is what it leaves unless picked
+    (none for a legacy run). Paths an earlier undo of this run put back are none of these (`partly`)."""
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
         return {"exists": False}
     roots, legacy = data["roots"], _legacy(data)
-    # v0.1.66: the counts are "Undo this turn"'s; `other` is what it leaves unless picked (none for a legacy run).
-    # Paths an earlier undo of this run put back are neither (`partly`: such an undo left some).
-    left, other, done = [], [], set(data.get("restored_paths", []))
+    left, certain, included, other, done = [], 0, [], [], set(data.get("restored_paths", []))
     for index, entry in enumerate(roots):
         by = entry.get("by") or {}
-        # A change of several paths is one tick in the box (`unit`: "repository" or "move"), never half of it.
-        unit_of = {rel: (f"{index}:{n}", "repository" if any(_in_git(r) for r in unit) else "move")
-                   for n, unit in enumerate(entry.get("units") or ()) for rel in unit}
+        # A change of several paths is one tick in the box (`unit`), never half of it.
+        unit_of = {rel: (f"{index}:{n}", _unit_kind(unit))
+                   for n, unit in enumerate(entry.get("units") or ()) for rel in _unit_paths(unit)}
         mine = _selected(data, entry, "turn", []) if not legacy else None
         shown_git: set[str] = set()       # `.git` is one row per unit: a tick of any part takes the whole unit
         for rel, one in sorted((entry["finished"] or {}).items()):
             if rel in done:
                 continue
+            kind = "made" if one["saved"] is None else "deleted" if one["now"] is None else "edited"
             if legacy or rel in mine:
                 left.append(one)
+                if legacy:
+                    continue
+                if by.get(rel) in CERTAIN:
+                    certain += 1
+                elif not _in_git(rel) or entry["path"] not in shown_git:
+                    if _in_git(rel):
+                        shown_git.add(entry["path"])
+                    included.append({"folder": entry["path"], "path": ".git" if _in_git(rel) else rel, "kind": kind,
+                                     "by": by.get(rel, "unknown")})
             elif _in_git(rel) and (rel not in unit_of or unit_of[rel][0] in shown_git):
                 continue
             else:
                 if _in_git(rel):
                     shown_git.add(unit_of[rel][0])
-                kind = "made" if one["saved"] is None else "deleted" if one["now"] is None else "edited"
                 other.append({"folder": entry["path"], "path": rel, "kind": kind, "by": by.get(rel, "unknown"),
                               **({"unit": unit_of[rel][0], "unit_kind": unit_of[rel][1]} if rel in unit_of else {})})
     saved = {entry["path"] for entry in roots if entry["skipped"] is None}
@@ -1192,6 +1303,9 @@ def summary(run_id: int, not_before: float) -> dict:
         "exists": True,
         "legacy": legacy,
         "partly": bool(data.get("partly_restored_at")) and not data.get("restored_at"),
+        "certain": certain,
+        "included": sorted(included, key=lambda one: (one["folder"], one["path"]))[:OTHER_SHOWN],
+        "included_count": len(included),
         "other": sorted(other, key=lambda one: (one["folder"], one["path"]))[:OTHER_SHOWN],
         "other_count": len(other),
         "changed": sum(1 for one in left if one["saved"] is not None),
@@ -1269,21 +1383,33 @@ def _restore_sync(run_id: int, scope: str = "turn", picked: list[tuple[str, str]
 
 
 def _selected(data: dict, entry: dict, scope: str, picked: list[tuple[str, str]]) -> set[str] | None:
-    """The paths of this folder to put back; None for all of them (scope "all", or a run from before v0.1.66)."""
+    """The paths of this folder to put back; None for all of them (scope "all", or a run from before v0.1.66).
+    "turn": every path whose `by` is CERTAIN or INCLUDED, and the `picked` (folder, path) pairs. A unit goes back
+    whole or stays whole: whole when any member is the turn's (a unit's group is its strongest member's) or any is
+    picked; an `unsorted` one only when picked."""
     if scope == "all" or _legacy(data):
         return None
     finished, by = entry.get("finished") or {}, entry.get("by") or {}
     mine = {rel for rel in finished if by.get(rel, "unknown") in TURN_LABELS}
     ticked = {rel for folder, rel in picked if folder == entry["path"] and rel in finished}
     chosen = mine | ticked
-    # A change of several paths (a move, the repository) goes back whole or stays: the default takes it only when all
-    # of it is the turn's; a tick of any part takes all of it; otherwise none of it goes (said in `left`).
-    for unit in (set(u) & set(finished) for u in entry.get("units") or ()):
-        if unit <= mine or unit & ticked:
-            chosen |= unit
+    for unit in entry.get("units") or ():
+        paths = set(_unit_paths(unit)) & set(finished)
+        if paths & ticked or _unit_kind(unit) != "unsorted" and paths & mine:
+            chosen |= paths
         else:
-            chosen -= unit
+            chosen -= paths
     return chosen
+
+
+def _unit_paths(unit) -> list[str]:
+    return list(unit.get("paths") or ()) if isinstance(unit, dict) else list(unit)
+
+
+def _unit_kind(unit) -> str:
+    if isinstance(unit, dict):
+        return str(unit.get("kind"))
+    return "repository" if any(_in_git(rel) for rel in unit) else "move"
 
 
 def _later(run_id: int, roots: set[str]) -> list[tuple[int, dict]]:
@@ -1336,14 +1462,18 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
     clone = _run_dir(run_id) / entry["clone"]
     marked = frozenset(entry.get("marked", []))
     for unit in entry.get("units") or ():
-        members = [rel for rel in unit if rel in finished and rel not in done]
+        members = [rel for rel in _unit_paths(unit) if rel in finished and rel not in done]
         if not members:
             continue
+        # Both sides, before any member is touched: each live file still as the run left it, each saved copy still
+        # what `finish` hashed, `.git` still as the run left it. Any miss: none of it goes back, never half a change.
         moved_on = [rel for rel in members if not _in_git(rel) and _fingerprint(root / rel) != finished[rel]["now"]]
+        copy_changed = [rel for rel in members if not _in_git(rel) and not _copy_as_saved(clone, rel, finished[rel])]
         if any(_in_git(rel) for rel in members) and not _git_as_left(root, clone, entry["finished"]):
             moved_on.append(".git")
-        if moved_on:                  # part of it changed since: none of it goes back, never half a change
-            out["kept_whole"].append(sorted(members))
+        if moved_on or copy_changed:
+            out["kept_whole"].append({"paths": sorted(members), "changed_since": sorted(moved_on),
+                                      "copy_changed": sorted(copy_changed)})
             out["user_changed"].extend(rel for rel in moved_on if rel != ".git")
             finished = {rel: left for rel, left in finished.items() if rel not in members}
     for rel in entry["folders_removed"]:
@@ -1395,6 +1525,16 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             out["git"] = _restore_git(root, clone, entry)
         except OSError:
             out["git"] = "failed"
+
+
+def _copy_as_saved(clone: Path, rel: str, left: dict) -> bool:
+    """The saved copy of `rel` still has the hash `finish` recorded (or there is none to have)."""
+    if left.get("saved") is None:
+        return True
+    try:
+        return _contained(rel) and _sha256(clone / rel) == left["saved"]
+    except OSError:
+        return False
 
 
 def _open_folder(root: Path, parts: tuple[str, ...], create: bool = True) -> int:
