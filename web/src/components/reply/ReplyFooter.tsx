@@ -78,7 +78,9 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay }: {
   text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  // v0.1.66 (the approved plan-card mock): a turn that kept a plan opens with its card showing; a click still folds it.
+  const [toggled, setOpen] = useState<boolean | null>(null);
+  const open = toggled ?? !!process.summary.plan;
   const [menu, setMenu] = useState(false);
   const [menuUp, setMenuUp] = useState(true);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -104,7 +106,7 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay }: {
     <div className="pl-5" data-testid="reply-footer">
       <div ref={rowRef} className="flex min-h-[26px] items-center gap-2">
         {summary.steps > 0 && (
-          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-testid="reply-steps"
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="reply-steps"
             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-foreground/[0.05] px-2.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-foreground/[0.08]">
             <span className={summary.failed ? "text-warning" : "text-success"}>{summary.failed ? "⚠" : "✓"}</span>
             {t("process.steps", { count: summary.steps })}

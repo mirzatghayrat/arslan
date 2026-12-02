@@ -55,3 +55,10 @@ class Plan:
     def render(self) -> str:
         """One line for the status bar; empty when no plan was made."""
         return "  ".join(f"{_MARK[i['status']]} {i['text']}" for i in self.items)
+
+
+def items_of(args: dict) -> list[dict]:
+    """v0.1.66 plan card: an update_plan's items as the window draws them ({text, status}), cleaned as Plan keeps
+    them; [] for one Plan would refuse."""
+    plan = Plan()
+    return [dict(i) for i in plan.items] if plan.update(args).get("ok") else []

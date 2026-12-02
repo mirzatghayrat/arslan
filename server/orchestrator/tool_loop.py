@@ -184,12 +184,16 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
             except OSError:
                 saved = None
             raw_payload = tool_outputs.excerpt(raw_payload, saved)
+    from server.orchestrator import turn_plan
     from server.services import tool_review
     emit({"type": "tool_result", "tool": tool_key, "ok": bool(result.get("ok")),
           "summary": _summarize_result(result), "artifact": result.get("artifact"),
           "artifacts": result.get("artifacts") or [],
           # The phone's quick review (mobile bridge): recorded with the step, never framed.
-          "review": tool_review.capture(tool_key, args, result)})
+          "review": tool_review.capture(tool_key, args, result),
+          # v0.1.66 plan card: an accepted plan, whole, for the window's live list (args_summary is cut at 200).
+          # The Bridge reads only `tool` and `args_summary` from these frames, so the phone is unchanged.
+          **({"plan": turn_plan.items_of(args)} if tool_key == "update_plan" and result.get("ok") else {})})
     tool_trace.append({"tool": tool_key, "args": args, "result": result})
     run_trace.record(tool=tool_key, args=args, result=result,
                       ok=bool(result.get("ok")), error=result.get("error"), ms=None)

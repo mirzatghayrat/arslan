@@ -82,3 +82,21 @@ async def test_where_a_turn_came_from_is_still_its_own_message_when_many_turns_a
         await db.commit()
     origin = {row["user_message"]: row["origin"] for row in (await client.get("/api/v1/runs?limit=10")).json()}
     assert origin == {"p1": "phone", "p2": "chat", "p3": "phone", "q1": "chat"}
+
+
+async def test_process_says_how_a_run_ended_and_whether_it_kept_a_plan(client):
+    """v0.1.66 plan card: a stopped run's card shows its unfinished items as not done; a planned turn opens with it."""
+    async with client.db_maker() as db:
+        stopped = _run("c", "cancelled")
+        done = _run("c", "recorded")
+        db.add_all([stopped, done])
+        await db.flush()
+        db.add(RunStep(run_id=done.id, seq=0, kind="tool_call", ref={"tool": "update_plan", "ok": True},
+                       detail={"plan": [{"text": "a", "status": "done"}]}))
+        await db.commit()
+        stopped_id, done_id = stopped.id, done.id
+    stopped_body = (await client.get(f"/api/v1/runs/{stopped_id}/process")).json()
+    done_body = (await client.get(f"/api/v1/runs/{done_id}/process")).json()
+    assert (stopped_body["ended"], done_body["ended"]) == ("stopped", "done")
+    assert done_body["plan"] is True and stopped_body["plan"] is False
+    assert done_body["entries"][0]["detail"]["items"] == [{"text": "a", "status": "done"}]
