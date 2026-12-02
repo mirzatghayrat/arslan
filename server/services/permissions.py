@@ -78,14 +78,21 @@ _TASK_FIRST = frozenset({"app", "shortcut", "site"})
 # time or for this conversation, never "Always": outside content can steer what it sends.
 # S4a: "outside" (every command of a conversation out of the sandbox) is this time or this conversation,
 # never "Always": no rule, however it was stored, lets every command out for good.
+# v0.1.66 (the restriction review's loosening 1, remembered sites): "network" left this set. NET-a's site card offers
+# "Always" for one listable host (`net_policy.request`), from a Mac window only (`_WINDOW_ALWAYS_ONLY`); the whole-network
+# card (`network:*`) still never does, since no request for it carries an `always_label`.
 _NEVER_ALWAYS = (_ONCE_ONLY
-                 | frozenset({"destructive", "screen", "workspace_write", "schedule", "site", "shortcut", "network",
+                 | frozenset({"destructive", "screen", "workspace_write", "schedule", "site", "shortcut",
                               "mcp_tool", "outside", "git_config",  # S1: no "Always" for an MCP tool in this release
                               "git_include"}))   # HR-1c: its card is this time only (`once_only`, command_gate)
 # S4a (⓪Plan review, fix 1): kinds whose "In this conversation" only a Mac window may give. The Inbox lists every
 # conversation's cards, a background job's too: a click there must not let every later command of a conversation
 # the user is not looking at out of the sandbox, past a restart. Elsewhere such a yes is this time.
 _WINDOW_SCOPE_ONLY = frozenset({"outside"})
+# v0.1.66 (remembered sites): kinds whose "Always" only a Mac window may give. It covers every conversation, so it is
+# given only where the whole card is in front of the user: the island and the phone give their first choice, and the
+# Inbox's "Always allow" refuses it (`always_from`).
+_WINDOW_ALWAYS_ONLY = frozenset({"network"})
 # S4a (⓪Plan review, fix 3 and follow-up C): kinds that `decide` and `decide_many` always ask with a card, even where a
 # stored grant would answer: the caller reads the grant itself (`standing`) and writes its row when its step runs (the
 # tool loop's outside grant). Keyed on the kind, so no caller can forget it. The card's own choices are unchanged.
@@ -248,7 +255,8 @@ def options_for(req: Request) -> list[str]:
     if req.once_only:
         return ["once"]
     if req.conversation_only or req.kind in _CONVERSATION_ONLY:
-        return ["conversation"]
+        # v0.1.66: a conversation-only card may also offer "Always" (NET-a's site card), after its first choice
+        return ["conversation", *(["always"] if req.always_label and req.kind not in _NEVER_ALWAYS else [])]
     opts = ["task" if req.kind in _TASK_FIRST else "once"]
     if req.conversation_ok and req.kind not in _ONCE_ONLY:
         opts.append("conversation")
@@ -556,6 +564,8 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
             scope = opts[0]                    # the phone and the island answer once only (§A4)
         elif req.kind in _WINDOW_SCOPE_ONLY and answer.get("by") != "mac":
             scope = opts[0]                    # only a Mac window gives this kind more than this time
+        elif scope == "always" and req.kind in _WINDOW_ALWAYS_ONLY and answer.get("by") != "mac":
+            scope = opts[0]                    # v0.1.66: only a Mac window gives this kind "Always"
         decision = Decision(True, "user", scope)
     else:
         decision = Decision(False, "user", note=note, model_text=_declined_text(req.title_for_model, note))
@@ -564,7 +574,7 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
         if decision.allowed and decision.scope == "always":
             for kind, target, label in _always_set(req):
                 rule = await permission_store.add_rule(db, kind, target, label=label,
-                                                       created_from=card_id)
+                                                       created_from=card_id, conversation_id=ctx.conversation_id)
                 rule_id = rule_id or rule.id
         elif decision.allowed and decision.scope in ("task", "conversation"):
             task = (ctx.task_id or "") if decision.scope == "task" else ""
@@ -606,7 +616,8 @@ def always_from(extra) -> list[tuple[str, str, str]]:
     for entry in entries:
         if (not isinstance(entry, list) or len(entry) != 3
                 or not all(isinstance(x, str) for x in entry)
-                or not entry[0] or not entry[1] or entry[0] not in KINDS or entry[0] in _NEVER_ALWAYS):
+                or not entry[0] or not entry[1] or entry[0] not in KINDS or entry[0] in _NEVER_ALWAYS
+                or entry[0] in _WINDOW_ALWAYS_ONLY):           # v0.1.66: a Mac window's card only, never the Inbox
             return []
         out.setdefault((entry[0], entry[1]), entry[2])
     return [(kind, target, label) for (kind, target), label in out.items()]

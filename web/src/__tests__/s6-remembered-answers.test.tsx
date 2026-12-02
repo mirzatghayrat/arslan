@@ -274,3 +274,23 @@ describe("S4a follow-up 1: a card nobody answered expired", () => {
     expect(screen.getByTestId("inbox-refused").getAttribute("aria-label")).toBe("过期了、没做的");
   });
 });
+
+describe("a remembered site (v0.1.66)", () => {
+  it("names its host, covers every conversation, and says which conversation it was given in", async () => {
+    serve([rule({ id: 7, kind: "network", target: "network:evil.example", label: "Always allow evil.example, …",
+                  conversation_id: "c-given", conversation_title: "下载这个视频" })], []);
+    page();
+    const [site] = await screen.findAllByTestId("remembered-row");
+    expect(site.dataset.what).toBe("network");
+    expect(sentence(site)).toBe("命令在所有对话里都可以访问“evil.example”，直到你撤回。");
+    expect(site.textContent).toContain("所有对话");
+    expect(site.textContent).toContain("在“下载这个视频”里允许的");
+  });
+
+  it("a rule from before 0106 names no conversation", async () => {
+    serve([rule({ id: 8, kind: "network", target: "network:ok.example", label: "" })], []);
+    page();
+    const [site] = await screen.findAllByTestId("remembered-row");
+    expect(site.textContent).not.toContain("里允许的");
+  });
+});

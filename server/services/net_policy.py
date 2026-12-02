@@ -485,6 +485,22 @@ def outside_hosts(conversation_id: str | None) -> frozenset[str]:
 
 # ── the settings: the switch and the sites list ──────────────────────────────
 
+async def remembered_sites() -> list[str]:
+    """v0.1.66 (remembered sites): the hosts the user said "Always" to on a site card (`network:<host>` rules), each
+    as `normalize` writes it, read as the Sites list is (`_covers`), in every conversation, and with nobody to ask too
+    (as Settings › Sites already counts there: the design note). A rule that isn't a listable host counts for nothing.
+    Unreadable means none: the host is then judged without them."""
+    from server.db import session as db_session
+    from server.services import permission_store
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            rules = await permission_store.list_rules(db, "network")
+    except Exception:  # noqa: BLE001 — unreadable: nothing remembered counts
+        return []
+    hosts = (normalize(r.target.removeprefix("network:")) for r in rules if r.target.startswith("network:"))
+    return [h for h in hosts if h is not None and listable(h)]
+
+
 async def judging() -> bool:
     """The user's `sandbox_net_judgement` (default on): the proxy judges each site, instead of S2a-1's whole-network
     rule after outside content. DELETE-BY: v0.1.65, with that old path (command_gate)."""
@@ -604,7 +620,7 @@ async def judge(host: str, conversation_id: str | None, *, turn_seen: bool = Fal
     if ip is not None and ip.is_loopback:
         return "allow"                          # ⓪Plan's carve-out (a): the proxy's own check refuses it, as today
     if name is not None and (_covers(PACKAGE_HOSTS, name) or _covers(await _sites(), name)
-                             or _covers(await _named(conversation_id), name)):
+                             or _covers(await remembered_sites(), name) or _covers(await _named(conversation_id), name)):
         return "allow"
     if not _address_like(name):
         if not (_covers(_outside.get(conversation_id or "", ()), name)
@@ -769,11 +785,33 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en"):
     ran = f"`{command[:300]}`" if command else "A command"
     tried = "wants to send to" if before else "tried to send to"
     return permissions.Request(
-        kind="network", target=f"network:{host}", conversation_only=True,
+        kind="network", target=f"network:{host}", conversation_only=True, always_label=always_label(host),
         title=card_purpose.heading("netConnect", lang, host=host),
         model_title=card_purpose.heading("netConnect", "en", host=host),
         detail=f"{ran} {tried} {why}. Your answer decides whether commands in this conversation may send data to "
                f"{host}. {SITES_HINT}")
+
+
+def always_label(host: str) -> str:
+    """v0.1.66 (remembered sites): what the site card's "Always" says it grants, in plain words, or "" where it isn't
+    offered: only for a host a list can name (`listable`: never a public suffix, a bare TLD or an address). The card
+    shows exactly when a host only outside content named, the injection case, so the label names its whole reach:
+    every conversation, until taken back. A non-ASCII name shows its punycode form too, the name the proxy matches."""
+    name = normalize(host)
+    if name is None or not listable(name):
+        return ""
+    shown = _unicode_name(name)
+    return (f"Always allow {shown}" + (f" ({name})" if shown != name else "")
+            + ", in every conversation, until you take it back in Settings")
+
+
+def _unicode_name(name: str) -> str:
+    """`name` as people read it: each punycode label decoded (UTS 46), else `name` itself."""
+    try:
+        return ".".join(label.encode("ascii").decode("idna") if label.startswith("xn--") else label
+                        for label in name.split("."))
+    except (UnicodeError, ValueError):
+        return name
 
 
 def command_hosts(command: str) -> set[str]:

@@ -74,7 +74,9 @@ async def test_a_command_that_names_a_site_only_outside_content_named_asks_befor
     ex, result = await _after_outside_content(monkeypatch, command, asker=asker, executor=_Ordered(log))
     assert log == [target, "run"] and result["ok"]                  # the card first, then the run, as usual
     [frame] = asker.frames
-    assert frame["perm_kind"] == "network" and frame["options"] == ["conversation"]
+    # v0.1.66: "Always" too for a listable host, never for an address
+    assert frame["perm_kind"] == "network" and frame["options"] == (
+        ["conversation", "always"] if net_policy.listable(target.removeprefix("network:")) else ["conversation"])
     assert f"`{command}` wants to send to" in frame["detail"] and HINT in frame["detail"]
     async with execution_db() as db:
         assert await permission_store.find_grant(db, "c1", None, "network", target)

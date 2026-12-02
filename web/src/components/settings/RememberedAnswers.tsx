@@ -9,6 +9,8 @@ import { Escaped, isolate } from '../../lib/outsideText';
 export interface RememberedRule {
   id: number; kind: string; target: string; label: string;
   created_at: string | null; last_used_at: string | null; use_count: number;
+  /** v0.1.66: the conversation the "Always" was given in (none for a rule from before), by its title. */
+  conversation_id?: string | null; conversation_title?: string;
 }
 
 /** One row of GET /permissions/grants (S4a, S6): an "In this conversation" yes, and the block it is listed under. */
@@ -166,10 +168,13 @@ export default function RememberedAnswers({ titles = {}, onOpenConversation, onL
   };
 
   const ruleRow = (r: RememberedRule) => {
-    const name = r.label || r.target;
-    return row(`rule:${r.id}`, r.kind === 'app' ? AppWindow : KeyRound,
-      t(r.kind === 'app' ? 'remembered.rule.app' : 'remembered.rule.other', { name }),
+    // v0.1.66 (remembered sites): a site rule names its host (the target), not its card's label
+    const site = r.kind === 'network';
+    const name = site ? r.target.replace(/^network:/, '') : r.label || r.target;
+    return row(`rule:${r.id}`, r.kind === 'app' ? AppWindow : site ? Globe : KeyRound,
+      t(r.kind === 'app' ? 'remembered.rule.app' : site ? 'remembered.rule.network' : 'remembered.rule.other', { name }),
       [t('remembered.allConversations'), r.created_at ? t('remembered.given', { when: when(r.created_at, lang) }) : '',
+        r.conversation_title ? t('remembered.givenIn', { title: r.conversation_title }) : '',
         r.last_used_at ? t('remembered.lastUsed', { when: when(r.last_used_at, lang), count: r.use_count })
           : t('remembered.neverUsed')],
       { type: 'rule', id: r.id, what: r.kind });

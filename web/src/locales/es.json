@@ -1404,6 +1404,7 @@
     "none": "Ninguna",
     "empty": "Aún no hay respuestas recordadas. Elige «En esta conversación» o «Siempre» en una tarjeta y aparecerá aquí, para retirarla cuando quieras.",
     "unavailable": "No se puede mostrar ahora",
+    "givenIn": "Dado en «{{title}}»",
     "allConversations": "Todas las conversaciones",
     "subOnly": "Solo en esta subsesión",
     "given": "Dada {{when}}",
@@ -1419,7 +1420,8 @@
     "pointer": "Comandos permitidos en una conversación → Respuestas recordadas",
     "rule": {
       "app": "Puede ver y usar «{{name}}» sin volver a preguntar. Borrar, enviar y pagar se siguen preguntando cada vez.",
-      "other": "Siempre: {{name}}"
+      "other": "Siempre: {{name}}",
+      "network": "Los comandos pueden acceder a «{{name}}» en todas las conversaciones, hasta que lo retires."
     },
     "grant": {
       "outside": "Los comandos de esta conversación (también en tareas en segundo plano) pueden ejecutarse fuera del entorno aislado",
