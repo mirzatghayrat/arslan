@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from arslan.llm.providers import errors as provider_errors
-from arslan.llm import output_fallback, request_evidence, tool_schema
+from arslan.llm import http_pool, output_fallback, request_evidence, tool_schema
 from arslan.llm.locality import loopback_endpoint
 
 from arslan.llm.providers.base import BaseLLMProvider
@@ -59,12 +59,10 @@ class OpenAIProvider(BaseLLMProvider):
         self.output_ceiling = max(self.max_tokens, budget.ceiling)
         self._transport = transport
 
-    def _client(self) -> httpx.AsyncClient:
-        kwargs: dict[str, Any] = {"trust_env": not loopback_endpoint(self.base_url),
-                                  "follow_redirects": False}
-        if self._transport is not None:
-            kwargs["transport"] = self._transport
-        return httpx.AsyncClient(**kwargs)
+    def _client(self):
+        """`async with`: the endpoint's shared client (http_pool), or with a transport (tests) one of its own."""
+        return http_pool.borrowed("openai", self.base_url, trust_env=not loopback_endpoint(self.base_url),
+                                  transport=self._transport)
 
     def streams_tool_calls(self) -> bool:
         """Endpoints whose streamed tool calls are known to be complete. Others
