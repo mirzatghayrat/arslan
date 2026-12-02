@@ -552,7 +552,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      cache: Path | None = None, peer_cache: Path | None = None,
                      plugin_folder: Path | None = None, plugin_read: Path | None = None,
                      git_config_ok: bool = False, walk_root: Path | None = None,
-                     open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False) -> str:
+                     open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
+                     fenced: Sequence[Path] = ()) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, no listening (the user's D1, 2026-11-01), and writes only to the writable roots.
@@ -608,7 +609,12 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
 
     B5 (v0.1.66): `read_only`, a command run in plan mode. The only writable root is `temp` (none without it), plus the
     base's devices: the work folder, the allowed folders and the commands cache are read, never written. Everything else is as above, so it
-    denies more, never less; the caller makes it offline."""
+    denies more, never less; the caller makes it offline.
+
+    v0.1.66 P1: `fenced`, what git_config_guard couldn't check (`git_config_guard.fences`, real paths), is written
+    under by nothing, removal included: one more deny, so it never widens what the profile allows (#1106 review: an
+    unlink allow there beat later denies and reached past the writable roots and plan mode's read-only). The command
+    runs; removing a fenced folder takes the card that leaves the sandbox, or the user."""
     root = PLUGIN_FOLDER if plugin_folder is None else plugin_folder
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
                                     or _real(root) not in plugin_read.parents):
@@ -660,6 +666,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.allow("file-read*", subpath(plugin_read))
     if open_once is not None:               # SBX-5b: after every closed and protected deny, reads only, this command
         after.allow("file-read*", subpath(open_once))
+    if fenced:                              # v0.1.66 P1: nothing at all written where git couldn't be checked
+        after.deny("file-write*", *map(subpath, sorted(set(map(_real, fenced)))))
     # SBX-5 §1c: the user's caches stay readable and are never written, even inside a writable work folder (~).
     after.deny("file-write*", *(file_or_folder(p) for p in shared_caches()))
     # SBX-5a (#772 review): nor are the folders above them moved or replaced, when a writable root holds them.
@@ -692,8 +700,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.deny("file-link file-write-flags file-write-acl", *run_later.git_config_filters())
     if hold.at_targets:                     # #813 review 10: the held names at a link's real path
         after.deny("file-write*", *hold.at_targets)
-    held = held_ancestors(writable, [*protected, *shut, *shared_caches()], planted=cap6b_spellings(plugin_folder),
-                          kept=hold.kept)
+    # #1106 round 3: a fence's folders above it are held too, so renaming one away, writing, and renaming it back
+    # can't go round the fence (measured: `mv sub sub2 && echo zz >> sub2/r/.git && mv sub2 sub` before this)
+    held = held_ancestors(writable, [*protected, *shut, *shared_caches(), *map(_real, fenced)],
+                          planted=cap6b_spellings(plugin_folder), kept=hold.kept)
     if held:
         after.deny("file-write*", *map(literal, held))
     if hold.by_name:
@@ -816,7 +826,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             readable: list[Path] = (), copies: list[Path] = (), proxy_port: int | None = None,
             trust_service: bool = False, git_config_ok: bool = False,
             walk_root: Path | None = None, open_once: Path | None = None,
-            allowed: Sequence[Path] = (), read_only: bool = False) -> list[str] | None:
+            allowed: Sequence[Path] = (), read_only: bool = False, fenced: Sequence[Path] = ()) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -850,7 +860,8 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             text = commands_profile(pins[0].path, temp=pins[1].path if temp is not None else None, offline=offline,
                                     closed=closed, readable=readable, copies=copies, proxy_port=proxy_port,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
-                                    open_once=open_once, allowed=[p.path for p in extra], read_only=read_only)
+                                    open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
+                                    fenced=fenced)
     except BaseException:
         root_pin.release(pins)
         raise

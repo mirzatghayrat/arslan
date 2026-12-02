@@ -133,26 +133,35 @@ def config_files(folder: Path, closed=()) -> list[Path]:
 _GIT_FOLDER = frozenset({"head", "objects", "refs"})
 
 
-def _walk(folder: Path, closed=()) -> tuple[list[Path], list[Path]]:
+def _walk(folder: Path, closed=(), unwalked: dict[Path, str] | None = None) -> tuple[list[Path], list[Path]]:
     """The configs the grant lifts, and (D) each repository by the entry git is pointed at: a `.git` folder, file or
     link, a bare repository (a folder holding HEAD, objects and refs, not walked into), and a submodule's git folder
     under `modules/` at any depth, `/` in its name included. No link, node_modules, private folder or `.git` folder
-    past its configs and modules is opened. Too many folders, or an error, raises."""
+    past its configs and modules is opened. Too many folders, or an error, raises; with `unwalked` (v0.1.66, P1) each
+    is recorded there instead (a real path and why: the folder it couldn't read, the repository whose `.git` folder it
+    couldn't read, or `folder` itself past the cap) and the walk goes on without it, for `fences`."""
     found: list[Path] = []
     repos: list[Path] = []
     private = _private(folder, closed)
     stack, opened = [(Path(folder), False)], 0          # (folder, inside a git folder's `modules`)
+
+    def skip(path: Path, why: str) -> None:
+        if unwalked is None:
+            raise GuardError(why)
+        unwalked[Path(os.path.realpath(path))] = why
     while stack:
         current, modules = stack.pop()
         opened += 1
         if opened > MAX_FOLDERS:
-            raise GuardError(f"more than {MAX_FOLDERS} folders to check")
+            skip(folder, f"more than {MAX_FOLDERS} folders to check")
+            break
         try:
             entries = _entries(current)
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError as exc:
-            raise GuardError(f"a folder could not be read: {exc.strerror or exc}") from None
+            skip(current, f"a folder could not be read: {exc.strerror or exc}")
+            continue
         if _GIT_FOLDER <= {entry.name.casefold() for entry in entries}:
             repos.append(current)
             stack.append((current / "modules", True))
@@ -167,13 +176,16 @@ def _walk(folder: Path, closed=()) -> tuple[list[Path], list[Path]]:
                 if private and (entry.stat(follow_symlinks=False).st_dev, entry.inode()) in private:
                     continue
             except OSError as exc:
-                raise GuardError(f"a folder could not be read: {exc.strerror or exc}") from None
+                skip(Path(entry.path), f"a folder could not be read: {exc.strerror or exc}")
+                continue
             if name == ".git" and not modules:
                 try:
                     found.extend(_git_dir_configs(Path(entry.path)))
                 except OSError as exc:
-                    raise GuardError(f"a .git folder could not be read: {exc.strerror or exc}") from None
-                repos.append(Path(entry.path))
+                    skip(current, f"a .git folder could not be read: {exc.strerror or exc}")
+                    continue
+                if not _headless(Path(entry.path)):
+                    repos.append(Path(entry.path))
                 stack.append((Path(entry.path) / "modules", True))
             else:
                 stack.append((Path(entry.path), modules))
@@ -192,6 +204,13 @@ def _stopper(entry: os.DirEntry) -> bool:
     except OSError:
         return False
     return stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1     # #1105 review: one name only
+
+
+def _headless(git: Path) -> bool:
+    """v0.1.66 P1: a `.git` folder with no HEAD, as a `git init` the sandbox stopped at `.git/hooks` leaves it. git
+    passes it by (measured: the repository above it answers, or none) and nothing runs through it, so it isn't a
+    repository to check; one a command completes is new after it and checked as such. Its configs are still walked."""
+    return not os.path.lexists(git / "HEAD")
 
 
 def _read(path: Path) -> bytes | None:
@@ -253,6 +272,7 @@ class Snapshot:
     hooks: dict[Path, dict[str, Hook]] = field(default_factory=dict)
     included: dict[Path, Included] = field(default_factory=dict)
     git: bool = True                # a git binary was found (`_GITS`): without one nothing runs hooks, so a note only
+    unwalked: dict[Path, str] = field(default_factory=dict)    # v0.1.66 P1: what the walk couldn't read (`_walk`)
 
 
 def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False) -> Snapshot:
@@ -261,7 +281,8 @@ def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False)
     under the grant when a config isn't a regular file with one name (without it such a file is left alone)."""
     folder = Path(os.path.abspath(folder))
     closed = tuple(closed)
-    walked, repos = _walk(folder, closed)
+    unwalked: dict[Path, str] = {}
+    walked, repos = _walk(folder, closed, None if grant else unwalked)     # under the grant: raises, as before
     seen = _survey(repos) if view else _Survey({}, {}, [], {})
     files, modes = {}, {}
     for path in _merged(walked, seen.configs):
@@ -275,7 +296,7 @@ def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False)
             continue                                      # gone, or a new repository's whose put-back failed
         files[path], modes[path] = (grant and _BASELINES.get(path)) or (data, stat.S_IMODE(st.st_mode))
     return Snapshot(folder, files, closed, modes, grant, view, seen.answers, seen.hooks, seen.included,
-                    any(os.access(path, os.X_OK) for path in _GITS))
+                    any(os.access(path, os.X_OK) for path in _GITS), unwalked)
 
 
 def incomplete(saved: Snapshot) -> dict[Path, str]:
@@ -285,6 +306,59 @@ def incomplete(saved: Snapshot) -> dict[Path, str]:
         return {}
     return {_top_real(entry): ("git couldn't answer for it" if answer is None else "git couldn't list its settings")
             for entry, answer in saved.repos.items() if answer is None or saved.included.get(entry, {}) is None}
+
+
+# #1106 review (d), not fixed here, for beta.2: where HR-1's own walk of the run-later folders is past its cap, its
+# holds don't stand (its documented fail-open), so `mv R R2`, a write to R2/.git/commondir and `mv R2 R` aren't held by
+# it; this module fences only what its own walk couldn't check. And under the git_config grant, a walk past the cap
+# still stops every command (HR-1b's `recheck`).
+def fences(saved: Snapshot) -> dict[Path, str]:
+    """v0.1.66 P1: what the command may not write into because it couldn't be checked, by real path, and why: each
+    folder the walk couldn't read (the work folder itself past the cap), and each repository of `incomplete`, by its
+    top and, inside the work folder, the folder its `.git` link resolves to. The sandbox fences each
+    (`command_sandbox.commands_profile`, `fenced`) instead of the command not starting."""
+    out = dict(saved.unwalked)
+    why = incomplete(saved)
+    for entry in saved.repos:
+        if _top_real(entry) in why:
+            out.update(dict.fromkeys(_entry_fences(entry), why[_top_real(entry)]))
+    return out
+
+
+def _entry_fences(entry: Path) -> list[Path]:
+    """What git reads for the repository `entry` names (a `.git` folder, file or link, a bare repository): the entry
+    by its own name (a link or file can't be replaced), the folder it resolves to, and for a `.git` file the git
+    folder its `gitdir:` line names (#1106 round 3: a separate git folder; read as text, never run). Not its working
+    tree."""
+    out = [Path(os.path.realpath(entry.parent)) / entry.name, Path(os.path.realpath(entry))]
+    named = _gitdir_line(entry)
+    if named is not None:
+        out.append(named)
+    return list(dict.fromkeys(out))
+
+
+def _gitdir_line(entry: Path) -> Path | None:
+    """The folder a `.git` file's `gitdir:` line names, by its real path, when it is one; else None."""
+    try:
+        if not stat.S_ISREG(os.lstat(entry).st_mode):
+            return None
+        with open(entry, "rb") as handle:
+            line = handle.read(4096).split(b"\n", 1)[0].decode("utf-8", errors="surrogateescape").strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    folder = Path(os.path.realpath(entry.parent / line[len("gitdir:"):].strip()))
+    return folder if folder.is_dir() else None
+
+
+def fence_note(fenced: dict[Path, str]) -> str:
+    """v0.1.66 P1: what the model and the step read for a fenced command: each folder by path and why, never content,
+    and what clears it."""
+    return (f"Arslan couldn't fully check git in {_unresolved_names(fenced)}, so this command ran but couldn't write "
+            "there, not even to remove something. It clears once a check there finishes: work outside it, or past the "
+            "folder limit run commands in a smaller subfolder. Removing it needs the user, or a command that leaves "
+            "the sandbox (its card). Otherwise tell the user.")
 
 
 def _top_real(entry: Path) -> Path:
@@ -853,17 +927,23 @@ def restore(saved: Snapshot, outcome: Outcome | None = None) -> Outcome:
     config is left as becomes its baseline (`_BASELINES`)."""
     outcome, unchecked, seen = Outcome() if outcome is None else outcome, False, None
     real = Path(os.path.realpath(saved.folder))
+    inside = real
+    unwalked: dict[Path, str] = {}
     try:
-        now, repos = _walk(saved.folder, saved.closed)
+        now, repos = _walk(saved.folder, saved.closed, unwalked if saved.viewed else None)
+        if real in unwalked:                          # past the cap: the whole folder, as an error was before
+            raise GuardError(unwalked.pop(real))
+        # v0.1.66 P1: a folder it couldn't read is unresolved alone, and its configs are left as they are
+        outcome.unresolved.update(unwalked)
         if saved.viewed:      # D: a new config git reads outside the work folder is left alone (its `.git` set aside)
             seen = _survey(repos)
-            now = _merged(now, seen.configs, lambda path: path in saved.files or _inside(path, real))
+            now = _merged(now, seen.configs, lambda path: path in saved.files or _inside(path, inside))
     except GuardError:
         outcome.unchecked = unchecked = True
         if saved.viewed:
             outcome.unresolved[real] = "the working folder couldn't be looked through after a command"
         now = []
-    paths = sorted(set(now) | set(saved.files))
+    paths = sorted(p for p in set(now) | set(saved.files) if not any(_inside(p, where) for where in unwalked))
     with tempfile.TemporaryDirectory(prefix="arslan-git-config-") as scratch_name:
         scratch = Path(scratch_name) / "home"
         scratch.mkdir()
@@ -904,7 +984,7 @@ def restore(saved: Snapshot, outcome: Outcome | None = None) -> Outcome:
             except GuardError:
                 _every(outcome, seen, real, "git couldn't be asked again after a setting was put back")
         try:
-            _check_includes(saved, seen, outcome, _check_hooks(saved, seen, outcome, real), real)
+            _check_includes(saved, seen, outcome, _check_hooks(saved, seen, outcome, inside), inside)
         except (OSError, GuardError):
             outcome.unfinished = True
             _every(outcome, seen, real, "the check after a command couldn't finish")
@@ -1069,7 +1149,12 @@ UNWALKED = ("Arslan couldn't look through a folder a git_config permission cover
 
 
 class Refused(GuardError):
-    """`recheck`: the command must not start; the text is the note."""
+    """`recheck`: the command must not start; the text is the note. From `resolve`, `left` (v0.1.66 P1): the
+    repositories still unresolved, by top and why, which a sandboxed command is fenced from instead."""
+
+    def __init__(self, message: str, left: dict[Path, str] | None = None):
+        super().__init__(message)
+        self.left = left or {}
 
 
 def watch(folder: Path, closed=()) -> None:
@@ -1128,12 +1213,31 @@ def runs_git(command: str) -> bool:
 UNRESOLVED: dict[Path, tuple[str, Snapshot]] = {}
 
 
-def keep_unresolved(unresolved: dict[Path, str], saved: Snapshot) -> None:
+def keep_unresolved(unresolved: dict[Path, str], saved: Snapshot | None) -> None:
     """Each key with the last complete snapshot; a repository's also under what shares its git metadata
-    (`_sharing`), so a command through another worktree meets the same mark (review delta 2)."""
+    (`_sharing`), so a command through another worktree meets the same mark (review delta 2). #1106 review (b): a
+    snapshot that isn't complete (`complete`) is never kept as the point to recover to: a key keeps the complete one
+    it already had, or else nothing: a repository compared as new (`_as_new`)."""
+    whole = saved if saved is not None and complete(saved) else None
     for top, why in unresolved.items():
-        for key in {top} | _sharing(top, saved):
-            UNRESOLVED[key] = (why, saved)
+        for key in {top} | (_sharing(top, saved) if saved is not None else set()):
+            kept = whole if whole is not None else UNRESOLVED.get(key, (why, None))[1]
+            UNRESOLVED[key] = (why, kept if kept is not None else _as_new(key))
+
+
+def complete(saved: Snapshot) -> bool:
+    """#1106 review (b): D's snapshot saw everything: every folder walked and every repository answered for. An
+    "as new" one (`_as_new`) is complete by construction: it holds nothing to be missing."""
+    return saved.viewed and not saved.unwalked and not incomplete(saved)
+
+
+def _as_new(top: Path) -> Snapshot:
+    """#1106 round 3 (P3): what a mark with no complete snapshot is compared against: nothing, as a new repository
+    is, walked from its own top (a shared common folder from its own, `_sharing`). Every key off the allowlist in its
+    configs is put back (`include.path`, `includeIf`, `core.hooksPath`, `core.fsmonitor` among them, so nothing an
+    include brings is read any more) and every hook is new, quarantined: never adopted. The cost: a setting off the
+    allowlist the user had made there goes too. Other repositories in the work folder aren't touched."""
+    return Snapshot(Path(top), {}, grant=False, viewed=True)
 
 
 def _sharing(top: Path, saved: Snapshot) -> set[Path]:
@@ -1202,10 +1306,17 @@ def resolve(command: str, cwd: Path) -> Outcome | None:
     # Review delta 2: every unresolved key now, old or new (a failed recheck can turn a repository's mark into its
     # folder's, or the folder's into its repositories'), each still holding the last complete snapshot.
     left = {top: why for top, (why, _) in UNRESOLVED.items() if touches(top, command, cwd)}
+    fenced: dict[Path, str] = {}
+    for top, why in left.items():         # v0.1.66 P1: what a sandboxed command is fenced from instead
+        kept = UNRESOLVED[top][1]
+        # kept "as new" (no repositories): the ones found there now, so a separate git folder is fenced too (round 3)
+        found = kept.repos or (_walk(top, (), {})[1] if os.path.isdir(top) else [])
+        entries = [entry for entry in found if _top_real(entry) == top]
+        fenced.update(dict.fromkeys([f for e in entries for f in _entry_fences(e)] or [top], why))
     if left:
         raise Refused(f"Arslan couldn't fully check git in {_unresolved_names(left)}, so it didn't run this command, "
                       "which reaches it: a hook or setting left there could run later. Tell the user; commands there "
-                      "run again once a full check of that repository succeeds.")
+                      "run again once a full check of that repository succeeds.", fenced)
     return outcome
 
 

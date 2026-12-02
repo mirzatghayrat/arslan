@@ -253,11 +253,14 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
                     "sandbox": "workspace" if sandbox else "outside", "git_config_held": True,
                     "error": "not started: git settings couldn't be checked", "git_config_note": str(exc)
                     if isinstance(exc, git_config_guard.Refused) else git_config_guard.REFUSED}
+    fenced: dict[Path, str] = {}
     if git_config_guard.UNRESOLVED:       # HR-1c review delta 1 (G2): a repository whose last check didn't finish
         try:
             found = await asyncio.to_thread(git_config_guard.resolve, command, cwd)
         except git_config_guard.Refused as exc:
-            return _unchecked(cwd, sandbox, str(exc))
+            if not (sandbox and exc.left and command_sandbox.available()):
+                return _unchecked(cwd, sandbox, str(exc))
+            fenced, found = dict(exc.left), None      # v0.1.66 P1: in the sandbox, fenced from them instead
         if found is not None:
             git_config_guard.mark(tool_outputs.conversation.get(), found.marks)
             note = f"{note} {found.message()}".strip()
@@ -265,7 +268,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
         kw = dict(command=command, cwd=cwd, timeout_s=timeout_s, offline=offline, sandbox=sandbox, closed=closed,
                   readable=readable, copies=copies, unwrapped=unwrapped, tmp=tmp, temp_key=temp_key,
                   hold_run_later=hold_run_later, walk_root=walk_root, open_once=open_once if sandbox else None,
-                  pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox)
+                  pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox, fenced=fenced)
         viewed = (sandbox or hold_run_later) and command_sandbox.available()
         granted = git_config and sandbox
         result = await (_guarded(cwd, kw, granted=granted, viewed=viewed) if granted or viewed else _run(**kw))
@@ -313,13 +316,22 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
             if not viewed or not isinstance(exc, git_config_guard.Linked):
                 break
     missing = git_config_guard.incomplete(saved) if saved is not None else {}
-    if viewed and (saved is None or missing):
+    # v0.1.66 P1: what the walk couldn't read and the repositories git couldn't answer for are fenced in the sandbox.
+    # Still not started: on the outside floor (no profile to fence with), and where the snapshot itself failed (a
+    # config or hooks folder it couldn't read; the profile's own read of that config fails closed too, HR-1).
+    fences = git_config_guard.fences(saved) if viewed and saved is not None else {}
+    if viewed and (saved is None or (fences and not kw["sandbox"])):
         why = (git_config_guard._unresolved_names(missing) if missing
-               else f"the working folder ({failed or 'it could not be read'})")
+               else f"the working folder ({failed or 'it could not be read'})" if saved is None
+               else git_config_guard._unresolved_names(fences))
         return _unchecked(kw["cwd"], kw["sandbox"], f"{note} Arslan couldn't fully check git in {why} before this "
                           "command, so it didn't run it: what git will run or load there couldn't be compared "
                           "afterwards. Tell the user.".strip())
-    if saved is None:
+    merged = {**kw["fenced"], **fences}         # `resolve`'s and this snapshot's, named once (#1106 round 3)
+    if merged:                                  # v0.1.66 P1: in the sandbox it runs, writing nothing at all there
+        kw = {**kw, "fenced": merged}
+        note = f"{note} {git_config_guard.fence_note(merged)}".strip()
+    if saved is None:                           # no lift (the grant's snapshot failed), not viewed
         result = await _run(**kw)
         result["git_config_note"] = note
         return result
@@ -380,7 +392,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                readable: list[Path], copies: list[Path], unwrapped: bool, tmp: Path, temp_key: int,
                hold_run_later: bool = False, git_config_ok: bool = False, walk_root: Path | None = None,
                open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False,
-               read_only: bool = False) -> dict:
+               read_only: bool = False, fenced: dict[Path, str] | None = None) -> dict:
     # bash writes here-document temp files under TMPDIR and a nested zsh (`zsh -c`, a `#!/bin/zsh` script) under
     # TMPPREFIX: where /tmp is not writable a `python3 - <<'PY'` save would fail (0.1.49 bench). Both stay in the run's folder.
     # Off the event loop: before the supervisor's prewarm, the first call reads the login shell (#674 review).
@@ -413,7 +425,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             prefix = await command_sandbox.in_thread(
                 command_sandbox.wrapper, cwd, temp=tmp, offline=offline, closed=closed, readable=readable,
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
-                walk_root=walk_root, open_once=open_once, read_only=read_only) or []
+                walk_root=walk_root, open_once=open_once, read_only=read_only, fenced=list(fenced or ())) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen

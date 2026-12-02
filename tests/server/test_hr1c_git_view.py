@@ -138,7 +138,7 @@ async def test_git_failing_or_timing_out_refuses_the_command(ws, monkeypatch, ho
     assert saved.repos == {git: None} and git_config_guard.incomplete(saved) == {ws / "r": "git couldn't answer for it"}
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
     ran = _fake_run(monkeypatch)
-    result = await terminal_exec.run("true", cwd=ws, sandbox=True)
+    result = await terminal_exec.run("true", cwd=ws, sandbox=False, hold_run_later=True)
     assert ran == [] and result["code"] == "git_unchecked" and not result["ok"]
     assert "git couldn't answer for it" in result["git_config_note"] and str(ws / "r") in result["git_config_note"]
 
@@ -242,8 +242,9 @@ def test_past_the_walks_cap_the_snapshot_fails_closed(ws, monkeypatch):
     for name in ("a", "b", "c"):
         (ws / name).mkdir()
     monkeypatch.setattr(git_config_guard, "MAX_FOLDERS", 3)
-    with pytest.raises(git_config_guard.GuardError):
-        _snap(ws)
+    with pytest.raises(git_config_guard.GuardError):         # under the grant, as before
+        git_config_guard.snapshot(ws, grant=True, view=True)
+    assert _snap(ws).unwalked == {ws: "more than 3 folders to check"}     # v0.1.66 P1: recorded, for the fence
 
 
 def _git_folder(path: Path) -> Path:
@@ -426,13 +427,18 @@ async def test_a_folder_that_cant_be_walked_is_refused_and_says_so(ws, monkeypat
         raise git_config_guard.GuardError("more than 3 folders to check")
     monkeypatch.setattr(git_config_guard, "snapshot", failing)
     ran = _fake_run(monkeypatch)
-    result = await terminal_exec.run("true", cwd=ws, sandbox=True)
+    result = await terminal_exec.run("true", cwd=ws, sandbox=False, hold_run_later=True)
     assert ran == [] and result["code"] == "git_unchecked"
     assert "more than 3 folders" in result["git_config_note"] and "didn't run it" in result["git_config_note"]
     assert "git_config permission" not in result["git_config_note"]
 
 
 # ── review delta 1 (G2): an incomplete check fails closed, per repository ────
+#
+# v0.1.66 P1: on the outside floor (no profile to fence with) a command still doesn't start; in the sandbox it runs
+# fenced from what couldn't be checked (tests/server/test_guard_fence_0166.py). These cases run on the floor.
+
+FLOOR = {"sandbox": False, "hold_run_later": True}
 
 def _fake_run(monkeypatch, effect=None) -> list:
     """terminal_exec._run replaced: each call's cwd; the first call also runs `effect` (the command's own doing)."""
@@ -514,11 +520,11 @@ GIT_FAILURES = ["launch", "nonzero", "timeout", "malformed", "include-error"]
 async def test_g2_git_failing_before_the_command_refuses_it_and_only_there(ws, g2, monkeypatch, mode):
     ran = _fake_run(monkeypatch)
     g2.mode = mode
-    result = await terminal_exec.run("true", cwd=ws / "r1", sandbox=True)
+    result = await terminal_exec.run("true", cwd=ws / "r1", **FLOOR)
     assert ran == [] and result["code"] == "git_unchecked" and str(ws / "r1") in result["git_config_note"]
     assert git_config_guard.UNRESOLVED == {}                     # nothing ran: the next command checks afresh
     g2.mode = "ok"
-    assert (await terminal_exec.run("true", cwd=ws / "r1", sandbox=True))["ok"] and ran == [ws / "r1"]
+    assert (await terminal_exec.run("true", cwd=ws / "r1", **FLOOR))["ok"] and ran == [ws / "r1"]
 
 
 def _commondir_outside(ws: Path) -> None:
@@ -558,7 +564,7 @@ async def test_g2_a_check_after_the_command_that_cant_finish_refuses_the_next_co
         else:
             _in_r1(monkeypatch, r1, "restore", lambda saved, *a: saved.folder, OSError(5, "Input/output error"))
     ran = _fake_run(monkeypatch, effect)
-    result = await terminal_exec.run("true", cwd=ws / "r1", sandbox=True)
+    result = await terminal_exec.run("true", cwd=ws / "r1", **FLOOR)
     # Review delta 2: a repository's mark is also kept under its git common folder (the work folder here is r1's top,
     # so a folder mark from the walk or the whole check gets it too).
     common = {ws / "r1" / ".git"}
@@ -567,12 +573,12 @@ async def test_g2_a_check_after_the_command_that_cant_finish_refuses_the_next_co
         assert "refuses the next command" in result["git_config_note"]
     ran.clear()
     for command, cwd in (("git status", ws / "r1"), ("git -C ../r1 status", ws / "r2"), (f"ls {ws}", ws.parent)):
-        refused = await terminal_exec.run(command, cwd=cwd, sandbox=True)
+        refused = await terminal_exec.run(command, cwd=cwd, **FLOOR)
         assert refused["code"] == "git_unchecked" and str(ws / "r1") in refused["git_config_note"], command
     assert ran == []
     for cwd in (ws / "r2", ws.parent / f"{STAND_IN}-elsewhere"):
         cwd.mkdir(exist_ok=True)
-        assert (await terminal_exec.run("true", cwd=cwd, sandbox=True))["ok"]
+        assert (await terminal_exec.run("true", cwd=cwd, **FLOOR))["ok"]
     assert ran == [ws / "r2", ws.parent / f"{STAND_IN}-elsewhere"]
     assert set(git_config_guard.UNRESOLVED) == {ws / "r1"} | common
 
@@ -606,14 +612,14 @@ async def test_g2_the_repository_stays_refused_until_a_full_check_succeeds_again
         _hook(ws / "r1" / ".git" / "hooks")
         monkeypatch.setattr(git_config_guard, "restore", _refused)               # the check after it fails
     ran = _fake_run(monkeypatch, effect)
-    await terminal_exec.run("true", cwd=ws / "r1", sandbox=True)
+    await terminal_exec.run("true", cwd=ws / "r1", **FLOOR)
     _fake_run(monkeypatch)
     for _ in range(3):
-        assert (await terminal_exec.run("true", cwd=ws / "r1", sandbox=True))["code"] == "git_unchecked"
+        assert (await terminal_exec.run("true", cwd=ws / "r1", **FLOOR))["code"] == "git_unchecked"
     assert (ws / "r1" / ".git" / "hooks" / "pre-commit").exists()
     assert set(git_config_guard.UNRESOLVED) == {ws / "r1", ws / "r1" / ".git"}
     monkeypatch.setattr(git_config_guard, "restore", _RESTORE)                    # a full check can succeed now
-    result = await terminal_exec.run("true", cwd=ws / "r1", sandbox=True)
+    result = await terminal_exec.run("true", cwd=ws / "r1", **FLOOR)
     assert result["ok"] and "pre-commit" in result["git_config_note"] and git_config_guard.UNRESOLVED == {}
     assert not (ws / "r1" / ".git" / "hooks" / "pre-commit").exists() and _quarantined(tmp_path) == ["pre-commit"]
     assert ran == [ws / "r1"]
@@ -630,20 +636,20 @@ async def test_g2_a_repository_mark_that_becomes_its_folders_mark_on_a_failed_re
     def effect():
         g2.mode, g2.only = "timeout", ws / "r1"
     _fake_run(monkeypatch, effect)
-    await terminal_exec.run("true", cwd=ws, sandbox=True)
+    await terminal_exec.run("true", cwd=ws, **FLOOR)
     assert set(git_config_guard.UNRESOLVED) == {ws / "r1", ws / "r1" / ".git"}
     saved = git_config_guard.UNRESOLVED[ws / "r1"][1]
     _in_r1(monkeypatch, ws, "_walk", lambda folder, *a: folder,
            git_config_guard.GuardError("more than 30000 folders to check"))
     ran = _fake_run(monkeypatch)
     for cwd in (ws / "r1", ws / "r2"):
-        refused = await terminal_exec.run("git status", cwd=cwd, sandbox=True)
+        refused = await terminal_exec.run("git status", cwd=cwd, **FLOOR)
         assert refused["code"] == "git_unchecked" and "looked through" in refused["git_config_note"], cwd
     assert ran == [] and set(git_config_guard.UNRESOLVED) == {ws}
     assert git_config_guard.UNRESOLVED[ws][1] is saved
     monkeypatch.setattr(git_config_guard, "_walk", _WALK)
     g2.mode = "ok"
-    assert (await terminal_exec.run("git status", cwd=ws / "r1", sandbox=True))["ok"] and ran == [ws / "r1"]
+    assert (await terminal_exec.run("git status", cwd=ws / "r1", **FLOOR))["ok"] and ran == [ws / "r1"]
     assert git_config_guard.UNRESOLVED == {}
 
 
@@ -654,16 +660,16 @@ async def test_g2_a_folder_mark_that_becomes_repository_marks_on_a_failed_rechec
     mark, though its own folder checks fine; then r1's own command runs, and r2's is refused."""
     _fake_run(monkeypatch, lambda: _in_r1(monkeypatch, ws, "_walk", lambda folder, *a: folder,
                                           git_config_guard.GuardError("more than 30000 folders to check")))
-    await terminal_exec.run("true", cwd=ws, sandbox=True)
+    await terminal_exec.run("true", cwd=ws, **FLOOR)
     assert set(git_config_guard.UNRESOLVED) == {ws}
     monkeypatch.setattr(git_config_guard, "_walk", _WALK)
     g2.mode, g2.only = "timeout", ws / "r2"
     ran = _fake_run(monkeypatch)
-    refused = await terminal_exec.run("git -C ../r2 status", cwd=ws / "r1", sandbox=True)
+    refused = await terminal_exec.run("git -C ../r2 status", cwd=ws / "r1", **FLOOR)
     assert refused["code"] == "git_unchecked" and "answer" in refused["git_config_note"] and ran == []
     assert set(git_config_guard.UNRESOLVED) == {ws / "r2", ws / "r2" / ".git"}
-    assert (await terminal_exec.run("true", cwd=ws / "r1", sandbox=True))["ok"] and ran == [ws / "r1"]
-    assert (await terminal_exec.run("git status", cwd=ws / "r2", sandbox=True))["code"] == "git_unchecked"
+    assert (await terminal_exec.run("true", cwd=ws / "r1", **FLOOR))["ok"] and ran == [ws / "r1"]
+    assert (await terminal_exec.run("git status", cwd=ws / "r2", **FLOOR))["code"] == "git_unchecked"
 
 
 async def test_g2_a_worktree_sharing_an_unresolved_repositorys_git_metadata_is_refused_too(ws, g2, monkeypatch):
@@ -679,12 +685,12 @@ async def test_g2_a_worktree_sharing_an_unresolved_repositorys_git_metadata_is_r
     def effect():
         g2.mode, g2.only = "timeout", main
     _fake_run(monkeypatch, effect)
-    await terminal_exec.run("true", cwd=ws / "main", sandbox=True)
+    await terminal_exec.run("true", cwd=ws / "main", **FLOOR)
     assert set(git_config_guard.UNRESOLVED) == {ws / "main", main, ws / "wt"}
     ran = _fake_run(monkeypatch)
-    refused = await terminal_exec.run("git status", cwd=ws / "wt", sandbox=True)
+    refused = await terminal_exec.run("git status", cwd=ws / "wt", **FLOOR)
     assert refused["code"] == "git_unchecked" and ran == []
-    assert (await terminal_exec.run("true", cwd=ws / "r2", sandbox=True))["ok"] and ran == [ws / "r2"]
+    assert (await terminal_exec.run("true", cwd=ws / "r2", **FLOOR))["ok"] and ran == [ws / "r2"]
 
 
 async def test_g2_with_no_git_binary_it_is_a_note_not_a_refusal(ws, g2, monkeypatch):

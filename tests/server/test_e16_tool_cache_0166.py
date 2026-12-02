@@ -144,11 +144,13 @@ async def test_e16_later_commands_run_beside_uvs_cache(ws):
 
 @pytest.mark.macos
 @seatbelt
-async def test_a_git_file_git_cannot_read_still_stops_the_command(ws):
-    """The control: only the empty file is skipped; one with content git refuses is still unchecked."""
-    _uv_cache(ws, b"x")
-    result = await _run("echo hello", ws)
-    assert result["code"] == "git_unchecked" and not result["ok"]
+async def test_a_git_file_git_cannot_read_is_still_unchecked_and_fenced(ws):
+    """The control: only the empty file is skipped; one with content git refuses is still unchecked, so the command
+    runs fenced from it (v0.1.66 P1): it can't rewrite it."""
+    marker = _uv_cache(ws, b"x")
+    result = await _run('echo hello; printf "gitdir: y" > .uv-cache/sdists-v9/.git', ws)
+    assert result["stdout"].strip() == "hello" and marker.read_bytes() == b"x"
+    assert "couldn't write there" in result["git_config_note"] and "sdists-v9" in result["git_config_note"]
 
 
 @pytest.mark.macos
