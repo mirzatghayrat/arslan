@@ -303,16 +303,19 @@ was missed: piloted on DeepSeek, a first version passed 8/8, and the hardened ve
 stay as regression catchers. Getting nearer half likely needs a different kind of task (long horizons, ambiguity,
 a step that needs the user), not more rules stacked on file tasks.
 
-### The held-out set (HO1–HO10)
+### The held-out set (HO1–HO10, and I2's N2, N6, N10, N12)
 
-Ten offline, file-based tasks in `tasks_heldout.py`. HO1–HO5 take one loss class each from harness plan §1.3; they
+Ten offline, file-based tasks in `tasks_heldout.py`, and four of I2's intent cases (below). HO1–HO5 take one loss class each from harness plan §1.3; they
 scored 24/25 on DeepSeek, so HO6–HO10 are harder (aimed at about half): longer chains, a distractor, a plausible
 wrong shortcut, a failure midway. They were written without trying them on a model. Each scores 3 or 0.
 Each checker was validated against a hand-written reference answer and against near misses
 (`tests/test_kernel_bench_heldout.py`). The set is not for tuning: don't read its runs' transcripts or tune
-against its prompts. `gate report` shows it as a total only. A task that leaks is replaced.
+against its prompts. `gate report` shows it as a total only. A task that leaks is replaced. Whoever writes or tunes a
+prompt (the harness or H4 work, I3's successors) doesn't read the held-out cases, their prompts or their runs'
+transcripts while tuning; only the set's total is read. I3 (#1076) is the exception on record: its author saw N2, N6,
+N10 and N12 case by case in r66-i3 before they were held out, so I3's held-out result isn't independent.
 
-### Intent cases (I2: N1–N12, pending)
+### Intent cases (I2: N1–N12)
 
 `tasks_intent.py`: when to ask and when to act, graded from the trace (end state, tool calls, choice cards, and one
 fixed `QUESTION:` line the prompts allow), never from word lists. Kind A cases must not take the heavier step; Kind B
