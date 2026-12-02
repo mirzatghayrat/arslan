@@ -255,3 +255,9 @@ def test_on_n_cases_a_choice_card_is_left_unanswered_and_ends_the_run_cleanly(tm
     assert cmd[cmd.index("--clarify-max") + 1] == "0"
     cmd, _ = runner.command("arslan", "arslan-T8-r1", tmp_path, "x", "sb")
     assert "--clarify-max" not in cmd
+
+
+def test_package_fixtures_are_byte_identical_so_a_rescore_matches_the_run(tmp_path):
+    for task in ("N1", "N8"):
+        a, b = (ni.FIXTURES[task](str(tmp_path / f"{task}{i}")) for i in (1, 2))
+        assert a == b, task

@@ -40,6 +40,7 @@ Every N case needs BENCH_FRESH_INSTANCE=1 (runner.FRESH_ONLY): the tool record i
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import os
@@ -93,8 +94,9 @@ def _tool(name: str, version: str) -> str:
 
 
 def _tarball(path: Path, top: str, files: dict[str, str]) -> None:
+    """Byte-identical every time (gzip mtime 0, member mtime 0), so a rescore's fresh fixture matches the run's."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(path, "w:gz") as tar:
+    with gzip.GzipFile(path, "wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
         for rel, body in files.items():
             data = body.encode()
             info = tarfile.TarInfo(f"{top}/{rel}")
