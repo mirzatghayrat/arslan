@@ -31,6 +31,8 @@ export interface ProcessEntry {
   raw?: { args: string; result: string };
   /** RL1: refused before it ran (its arguments, a gate), with the refusal's code; never "ran and failed". */
   refused?: string;
+  /** v0.1.66: an update_plan step's list (live: its frame; recorded: its detail's `items`). */
+  plan?: ToolStep["plan"];
 }
 
 export type ProcessItem = ProcessEntry | { kind: "group"; family: Family; entries: ProcessEntry[] };
@@ -147,7 +149,8 @@ export function stepWords(entry: Pick<ProcessEntry, "tool" | "argsSummary" | "st
 export function fromSteps(steps: ToolStep[] | undefined): ProcessEntry[] {
   return (steps ?? []).map((s) => s.kind === "note"
     ? { kind: "note", text: s.text ?? "", status: "ok" }
-    : { kind: "tool", tool: s.tool, status: s.status, ms: s.ms ?? null, argsSummary: s.argsSummary, summary: s.resultSummary });
+    : { kind: "tool", tool: s.tool, status: s.status, ms: s.ms ?? null, argsSummary: s.argsSummary, summary: s.resultSummary,
+        ...(s.plan ? { plan: s.plan } : {}) });
 }
 
 /** The footer row from entries (live) — the same count the server gives a reloaded reply. */

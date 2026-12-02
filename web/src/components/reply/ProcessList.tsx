@@ -5,6 +5,8 @@ import type { RunProcessOut } from "../../api/client.types";
 import MarkdownLink from "../MarkdownLink";
 import MatrixSpinner from "../MatrixSpinner";
 import { familyOf, fmtDuration, group, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
+import { planView } from "../../lib/plan";
+import PlanCard from "./PlanCard";
 
 /** One fetch per run per window: a finished reply's steps do not change. */
 const cache = new Map<number, Promise<RunProcessOut>>();
@@ -223,6 +225,19 @@ function GroupLine({ item }: { item: Extract<ProcessItem, { kind: "group" }> }) 
   );
 }
 
+/** Steps and narration in order, reads folded, each finished step opening to its detail (one open at a time). */
+export function StepItems({ entries, openStep: shared, setOpenStep: setShared }: {
+  entries: ProcessEntry[]; openStep?: number | null; setOpenStep?: (i: number | null) => void;
+}) {
+  const [own, setOwn] = useState<number | null>(null);
+  const openStep = setShared ? shared ?? null : own;
+  const setOpenStep = setShared ?? setOwn;
+  return <>{group(entries).map((item, i) => item.kind === "note"
+    ? <NoteLine key={i} text={item.text ?? ""} />
+    : item.kind === "group" ? <GroupLine key={i} item={item} />
+    : <StepLine key={i} entry={item} open={openStep === i} onToggle={() => setOpenStep(openStep === i ? null : i)} />)}</>;
+}
+
 /**
  * The opened list under a reply's footer row: narration and steps in order, reads and
  * searches folded together, each step opening to plain details. A recorded reply always
@@ -242,14 +257,15 @@ export default function ProcessList({ runId, live, onReplay }: {
     return () => { alive = false; };
   }, [runId, live]);
   const shown = entries ?? live;
-  const items = group(shown);
+  const plan = planView(shown);
   return (
     <div className="ml-5 mt-1.5 flex max-w-2xl flex-col gap-2 py-1" data-testid="process-list">
       {entries == null && !live.length && <span className="text-[11.5px] text-subtle-foreground">{t("process.loading")}</span>}
-      {items.map((item, i) => item.kind === "note"
-        ? <NoteLine key={i} text={item.text ?? ""} />
-        : item.kind === "group" ? <GroupLine key={i} item={item} />
-        : <StepLine key={i} entry={item} open={openStep === i} onToggle={() => setOpenStep(openStep === i ? null : i)} />)}
+      {plan ? <>
+        <StepItems entries={plan.before} />
+        <PlanCard view={plan} />
+        <StepItems entries={plan.loose} />
+      </> : <StepItems entries={shown} openStep={openStep} setOpenStep={setOpenStep} />}
       {runId && onReplay && <button type="button" onClick={() => onReplay(runId)} data-testid="process-replay"
         className="self-start text-[11.5px] text-subtle-foreground hover:text-foreground">{t("process.viewProcess")} ›</button>}
     </div>

@@ -125,6 +125,9 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
     elif tool in ("recall", "conversation_search"):
         out = {"view": "recall", "query": _short(args.get("query") or "", 200),
                "count": result.get("count") if isinstance(result.get("count"), int) else len(result.get("hits") or result.get("results") or [])}
+    elif tool == "update_plan":
+        from server.orchestrator.turn_plan import items_of
+        out = {"view": "plan", "items": items_of(args)}
     elif tool.startswith("mcp_"):
         out = {"view": "mcp", "args": _kv(args), "head": _head(_mcp_text(result))}
     else:

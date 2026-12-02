@@ -301,6 +301,8 @@ export interface ToolStep {
   argsSummary: string;
   status: "running" | "ok" | "error";
   resultSummary?: string;
+  /** v0.1.66 plan card: an accepted update_plan's whole list, from its tool_result frame. */
+  plan?: { text: string; status: "pending" | "in_progress" | "done" }[];
   /** SVG markup from a backend render_chart tool_result artifact. NEVER from LLM message text. */
   artifactSvg?: string;
   /** ECharts option object from a backend render_chart tool_result artifact (kind: "echarts"). NEVER from LLM message text. */
@@ -869,6 +871,8 @@ export type ArslanServerMessage =
       ok: boolean;
       summary: string;
       artifacts?: StoredArtifact[];
+      /** v0.1.66 plan card: an accepted update_plan's whole list. */
+      plan?: ToolStep["plan"];
       // Legacy SVG artifact carries `content`; the ECharts artifact carries `spec`
       // (a plain-JSON ECharts option object); the pptx artifact carries base64 file bytes.
       // All come ONLY from the backend.
