@@ -159,7 +159,8 @@ def _now_line() -> str:
 
 async def _status_route_named() -> bool:
     """H1-c: whether the prompt says how to reach my_status (the `status_route_in_prompt` switch; OFF = the old wording).
-    A setting that can't be read means the default. DELETE-BY: v0.1.65, with the switch."""
+    A setting that can't be read means the default. DELETE-BY: v0.1.67, with the switch
+    (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet)."""
     from server.services import settings_service
     try:
         async with db_session.AsyncSessionLocal() as db:
@@ -176,7 +177,8 @@ def _build_answer_system(*, route: str = "", status_route: bool = True):
     rides at the start of the turn's request (`_turn_context`). CachedSystem keeps its two parts until
     v0.1.64 (K3 card §5: merge them into one then); the provider marks the system's last block.
     """
-    # H1-c: status_route=False is the old my_status wording. DELETE-BY: v0.1.65, with the switch.
+    # H1-c: status_route=False is the old my_status wording. DELETE-BY: v0.1.67, with the switch
+    # (v0.1.66: no bench result yet).
     return build_cached_system(_ANSWER_STABLE_PREFIX if status_route else _LEGACY_ANSWER_STABLE_PREFIX, route)
 
 

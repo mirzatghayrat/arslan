@@ -194,8 +194,8 @@ def scripts_dir(key: str) -> Path:
     After the export (`export_imported`) the data-folder branch here and in `references_dir` serves only what it did
     not move: a skill switched off at the time, or one it kept (a folder another tool has under its key, a failure;
     `export_state()["kept"]`). An exported skill's copy is removed once its folder is checked.
-    DELETE-BY: v0.1.64 (CAP6a). The release check lists it; what then still reads from the data folder (the skills
-    above) needs the user's decision before the branch goes."""
+    DELETE-BY: v0.1.67 (CAP6a). The release check lists it; what then still reads from the data folder (the skills
+    above) needs the user's decision before the branch goes. v0.1.66: that decision isn't made yet."""
     from server import config
     return folder(key) / "scripts" if is_folder_skill(key) else Path(config.data_dir()) / "skill_scripts" / key
 
