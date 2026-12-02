@@ -196,13 +196,14 @@ def _stopper(entry: os.DirEntry) -> bool:
     """v0.1.66 (E16): an empty regular `.git` file, which a tool cache leaves to stop git looking further up (uv puts
     one in its `sdists` folder). git refuses it ("invalid gitfile format") in that folder and everywhere below, so
     nothing runs through it and it isn't a repository to check. One a command writes into isn't empty after it: the
-    check then finds it as a new `.git` (`_check_hooks`). Read with the walk's own `lstat`; an error reads as a
-    repository (checked as before)."""
+    check then finds it as a new `.git` (`_check_hooks`). One with a second name (a hard link) is checked as before:
+    a write through the other name isn't seen here. Read with the walk's own `lstat`; an error reads as a repository
+    (checked as before)."""
     try:
         st = entry.stat(follow_symlinks=False)
     except OSError:
         return False
-    return stat.S_ISREG(st.st_mode) and st.st_size == 0
+    return stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1     # #1105 review: one name only
 
 
 def _headless(git: Path) -> bool:

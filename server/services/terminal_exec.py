@@ -415,6 +415,11 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         # it (below, with its token); dev servers on loopback are reached directly. No proxy means the profile is offline.
         proxy_port = None if offline else await sandbox_proxy.port()
         trust = proxy_port is not None and await trust_service_allowed()
+        if not trust:
+            # v0.1.66 (E16 routes): pip 26 checks certificates through macOS's trust service (truststore), which the
+            # profile closes unless the user's setting opens it; its own bundled certifi then, as pip did before
+            # truststore. Only where unset, and a command's own assignment wins.
+            env.setdefault("PIP_USE_DEPRECATED", "legacy-certs")
         # Off the event loop: a large work folder's walk takes a while (#813 review 11: about a second for 1,000 links
         # at held names). Past the link cap no profile is built and the command doesn't start.
         try:
