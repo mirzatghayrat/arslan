@@ -1179,6 +1179,7 @@
     "step_route": "{{spawn}} ausgewählt",
     "step_dispatch": "An {{spawn}} übergeben",
     "step_tool": "Werkzeug {{tool}} verwendet",
+    "step_refused": "Vor dem Ausführen abgelehnt: {{tool}}",
     "step_escalation": "Um Hilfe gebeten: {{need}}",
     "tool_web_search": "Recherche",
     "tool_fetch_url": "Webseite lesen",
