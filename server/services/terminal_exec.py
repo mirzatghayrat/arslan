@@ -272,8 +272,6 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
         viewed = (sandbox or hold_run_later) and command_sandbox.available()
         granted = git_config and sandbox
         result = await (_guarded(cwd, kw, granted=granted, viewed=viewed) if granted or viewed else _run(**kw))
-    if fenced:
-        note = f"{note} {git_config_guard.fence_note(fenced)}".strip()
     if note:
         result["git_config_note"] = f"{note} {result.get('git_config_note', '')}".strip()
     return result
@@ -329,9 +327,10 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
         return _unchecked(kw["cwd"], kw["sandbox"], f"{note} Arslan couldn't fully check git in {why} before this "
                           "command, so it didn't run it: what git will run or load there couldn't be compared "
                           "afterwards. Tell the user.".strip())
-    if fences:                                  # v0.1.66 P1: in the sandbox it runs, writing nothing there but removal
-        kw = {**kw, "fenced": {**kw["fenced"], **fences}}
-        note = f"{note} {git_config_guard.fence_note(fences)}".strip()
+    merged = {**kw["fenced"], **fences}         # `resolve`'s and this snapshot's, named once (#1106 round 3)
+    if merged:                                  # v0.1.66 P1: in the sandbox it runs, writing nothing at all there
+        kw = {**kw, "fenced": merged}
+        note = f"{note} {git_config_guard.fence_note(merged)}".strip()
     if saved is None:                           # no lift (the grant's snapshot failed), not viewed
         result = await _run(**kw)
         result["git_config_note"] = note

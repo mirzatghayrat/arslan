@@ -428,16 +428,16 @@ markers = 1
 cases = 1
 xfail = 0
 
+["server/test_guard_fence_0166.py"]
+markers = 15
+cases = 19
+xfail = 0
+
 # 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec
 # forms), the input on stdin with the work folder readable, the time limit asking and killing the process group, a crash
 # or bad output asking (4 cases, deep JSON among them), no network, no write outside the hook's temp folder, and the
 # output cap. #848 review: a child left running after a normal exit killed, an unreadable parse asking, the commands
 # cache unwritable, a work folder inside a closed folder readable, and a dash-led exec form passing no options.
-["server/test_guard_fence_0166.py"]
-markers = 11
-cases = 13
-xfail = 0
-
 ["server/test_hook2_runner.py"]
 markers = 13
 cases = 16

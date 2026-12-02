@@ -700,8 +700,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.deny("file-link file-write-flags file-write-acl", *run_later.git_config_filters())
     if hold.at_targets:                     # #813 review 10: the held names at a link's real path
         after.deny("file-write*", *hold.at_targets)
-    held = held_ancestors(writable, [*protected, *shut, *shared_caches()], planted=cap6b_spellings(plugin_folder),
-                          kept=hold.kept)
+    # #1106 round 3: a fence's folders above it are held too, so renaming one away, writing, and renaming it back
+    # can't go round the fence (measured: `mv sub sub2 && echo zz >> sub2/r/.git && mv sub2 sub` before this)
+    held = held_ancestors(writable, [*protected, *shut, *shared_caches(), *map(_real, fenced)],
+                          planted=cap6b_spellings(plugin_folder), kept=hold.kept)
     if held:
         after.deny("file-write*", *map(literal, held))
     if hold.by_name:

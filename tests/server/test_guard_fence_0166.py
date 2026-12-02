@@ -3,8 +3,9 @@
 Before, `terminal_exec._unchecked` refused every command (`echo hello` included) once the guard couldn't finish: past
 the folder cap, a folder it couldn't read, a repository git couldn't answer for (bench E16 lost 2 of 3 runs to it).
 
-- in the sandbox the command runs; nothing is written in what couldn't be checked but removal (`fences`,
-  `commands_profile(fenced=)`), and the note names each folder and what clears it;
+- in the sandbox the command runs; nothing at all is written in what couldn't be checked, nor is a folder above it
+  renamed (`fences`, `commands_profile(fenced=)`), and the note names each folder and what clears it;
+- a mark is checked against the last complete snapshot, or, with none, against nothing (`_as_new`): never adopted;
 - a `.git` folder with no HEAD (a `git init` the sandbox stopped at `.git/hooks`) isn't a repository: git passes it
   by; one a command completes is new after it, its hooks quarantined;
 - on the outside floor, with no profile to fence with, it still doesn't start (tests/server/test_hr1c_git_view.py).
@@ -161,7 +162,8 @@ def test_an_incomplete_snapshot_never_replaces_the_last_complete_one(ws):
     git_config_guard.keep_unresolved({ws / "r": "again"}, broken)
     assert git_config_guard.UNRESOLVED[ws / "r"] == ("again", whole)
     git_config_guard.keep_unresolved({ws / "n": "new"}, broken)
-    assert git_config_guard.UNRESOLVED[ws / "n"] == ("new", None)
+    kept = git_config_guard.UNRESOLVED[ws / "n"]
+    assert kept[0] == "new" and kept[1].files == {} and kept[1].repos == {}                 # compared as new
 
 
 @pytest.mark.macos
@@ -173,7 +175,7 @@ def test_a_mark_with_nothing_to_recover_to_clears_once_the_user_fixes_the_reposi
     (repo / ".git").write_text("x")                                   # git can't answer for it
     saved = git_config_guard.snapshot(ws, grant=False, view=True)
     git_config_guard.keep_unresolved(git_config_guard.incomplete(saved), saved)
-    assert git_config_guard.UNRESOLVED[repo][1] is None
+    assert git_config_guard.UNRESOLVED[repo][1].files == {}                                 # kept: nothing
     with pytest.raises(git_config_guard.Refused):
         git_config_guard.resolve("ls", repo)
     (repo / ".git").unlink()
@@ -181,23 +183,26 @@ def test_a_mark_with_nothing_to_recover_to_clears_once_the_user_fixes_the_reposi
     assert git_config_guard.resolve("ls", repo) is not None and repo not in git_config_guard.UNRESOLVED
 
 
-def test_the_profile_fences_with_one_deny_and_allows_nothing_new(ws):
-    """#1106 review (a): a fence is one more deny, so it can't widen what the profile allows."""
-    folder = ws / "f"
-    folder.mkdir()
-    fenced = command_sandbox.commands_profile(ws, fenced=[folder])
-    plain = command_sandbox.commands_profile(ws)
-    rule = f"(deny file-write* {subpath(folder)})"
-    assert rule in fenced and fenced.replace(rule + "\n", "", 1) == plain
-    assert command_sandbox.commands_profile(ws, fenced=[]) == plain
+def test_the_profile_fences_with_denies_only(ws):
+    """#1106 review (a), round 3: a fence adds denies and nothing else (the fence, and its folders above it held), so
+    it can't widen what the profile allows."""
+    folder = ws / "sub" / "f"
+    folder.mkdir(parents=True)
+    fenced = command_sandbox.commands_profile(ws, fenced=[folder]).splitlines()
+    plain = command_sandbox.commands_profile(ws).splitlines()
+    added = [line for line in fenced if line not in plain]
+    assert added and all(line.startswith("(deny file-write*") for line in added), added
+    assert all(line in fenced for line in plain)
+    assert f"(deny file-write* {subpath(folder)})" in fenced
+    assert command_sandbox.commands_profile(ws, fenced=[]).splitlines() == plain
 
 
-def _sandboxed(profile: str, folder: Path, command: str):
+def _sandboxed(profile: str, folder: Path, command: str, cwd: Path | None = None):
     import subprocess
     path = folder / "zz-profile.sb"
     path.write_text(profile)
     try:
-        return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(path), "/bin/sh", "-c", command], cwd=folder,
+        return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(path), "/bin/sh", "-c", command], cwd=cwd or folder,
                               capture_output=True, text=True, timeout=30)
     finally:
         path.unlink()
@@ -360,3 +365,116 @@ def test_a_setting_written_through_an_include_while_fenced_is_caught_against_the
     outcome = git_config_guard.resolve("git status", repo)
     assert outcome is not None and repo not in git_config_guard.UNRESOLVED
     assert not team.exists() and outcome.includes_moved, outcome
+
+
+# ── round 3 (P3): nothing kept is compared with nothing; no rename round a fence ────────────────────────────────────
+
+async def _sandbox_run(cmd: str, ws: Path) -> dict:
+    return await terminal_exec.run(cmd, cwd=ws, sandbox=True, offline=True, timeout_s=60)
+
+
+def _reads_the_setting(repo: Path) -> bool:
+    """Whether git, as it runs in `repo` (includes followed, no user or system config), reads core.fsmonitor."""
+    import subprocess
+    ran = subprocess.run(["git", "-C", str(repo), "config", "--includes", "--get", "core.fsmonitor"],
+                         env={"PATH": "/usr/bin:/bin", "HOME": str(repo), "GIT_CONFIG_NOSYSTEM": "1",
+                              "GIT_CONFIG_GLOBAL": os.devnull}, capture_output=True, text=True, timeout=60)
+    return STAND_IN in ran.stdout
+
+
+def _team(ws: Path, git: Path) -> Path:
+    team = ws / "team.gitconfig"
+    team.write_text("[user]\n\tname = zz\n")
+    with (git / "config").open("a") as config:
+        config.write("[include]\n\tpath = ../../team.gitconfig\n")
+    return team
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_with_an_uncheckable_tool_cache_beside_it_a_setting_written_while_fenced_is_still_caught(ws):
+    """#1106 round 2, chain (i): a tool cache git can't answer for makes no snapshot complete, so the mark keeps
+    nothing. Then the repository is compared with nothing (as new): the included file the fenced command wrote into
+    is quarantined, not adopted, once the user fixes the repository."""
+    (ws / ".tool-cache" / "git" / "db").mkdir(parents=True)
+    (ws / ".tool-cache" / "git" / "db" / ".git").write_text("x")
+    repo = ws / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    team = _team(ws, repo / ".git")
+    head = (repo / ".git" / "HEAD").read_text()
+    await _sandbox_run("printf 'zz-not-a-ref\\n' > r/.git/HEAD", ws)                      # command 1 breaks it
+    assert git_config_guard.UNRESOLVED[repo][1].files == {}                                 # kept: nothing
+    await _sandbox_run(f"printf '[core]\\n\\tfsmonitor = {STAND_IN}\\n' >> team.gitconfig", ws)
+    assert STAND_IN in team.read_text()                                                     # outside the fence
+    (repo / ".git" / "HEAD").write_text(head)                                               # the user fixes it
+    await _sandbox_run("echo ok", ws)
+    assert not _reads_the_setting(repo)            # compared as new: the include put back (or the file quarantined)
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_a_repository_the_model_breaks_and_repairs_itself_is_still_caught(ws):
+    """#1106 round 2, chain (ii), no user step: a separate git folder, broken by command 1; command 2 writes the
+    include and tries to repair the repository by renaming its git folder's parent away and back."""
+    (ws / ".tool-cache" / "git" / "db").mkdir(parents=True)
+    (ws / ".tool-cache" / "git" / "db" / ".git").write_text("x")
+    (ws / "gd").mkdir()
+    _git(ws, "init", "-q", f"--separate-git-dir={ws}/gd/r", "r")
+    team = _team(ws, ws / "gd" / "r")
+    await _sandbox_run("printf 'zz-not-a-ref\\n' > gd/r/HEAD", ws)
+    await _sandbox_run(f"printf '[core]\\n\\tfsmonitor = {STAND_IN}\\n' >> team.gitconfig; mv gd gd2; "
+                       "printf 'ref: refs/heads/main\\n' > gd2/r/HEAD; mv gd2 gd", ws)
+    assert (ws / "gd" / "r" / "HEAD").read_text().startswith("zz-not-a-ref")              # the repair was refused
+    (ws / "gd" / "r" / "HEAD").write_text("ref: refs/heads/main\n")                        # the user repairs it
+    assert STAND_IN in team.read_text()                                                     # it was written
+    await _sandbox_run("echo ok", ws)
+    assert not _reads_the_setting(ws / "r")
+
+
+@pytest.mark.macos
+@seatbelt
+@pytest.mark.parametrize("fence", ["a .git file", "a separate git folder", "a folder it couldn't read"])
+def test_no_rename_above_a_fence_gets_round_it(tmp_path, fence):
+    """#1106 round 2, finding 2: `mv sub sub2 && <write into the fence by its new path> && mv sub2 sub`."""
+    work, temp = tmp_path / "work", tmp_path / "temp"
+    work.mkdir()
+    temp.mkdir()
+    real = Path(os.path.realpath(work))
+    target = {"a .git file": real / "sub" / "r" / ".git", "a separate git folder": real / "sub" / "gd" / "config",
+              "a folder it couldn't read": real / "sub" / "locked" / "x"}[fence]
+    target.parent.mkdir(parents=True)
+    target.write_text("orig\n")
+    fenced = target if fence == "a .git file" else target.parent
+    profile = command_sandbox.commands_profile(real, temp=temp, fenced=[fenced])
+    moved = str(target.relative_to(real)).replace("sub/", "sub2/", 1)
+    ran = _sandboxed(profile, temp, f"cd {real} && mv sub sub2 && echo zz >> {moved} && mv sub2 sub")
+    assert ran.returncode != 0 and target.read_text() == "orig\n" and (real / "sub").is_dir()
+
+
+@pytest.mark.macos
+@seatbelt
+def test_the_fence_holds_inside_a_reopened_closed_folder(tmp_path):
+    """The fence's deny comes after the reopen of a work folder inside a closed one (its order pinned by behaviour):
+    the rest of the work folder is written, the fenced part isn't."""
+    closed = Path(os.path.realpath(tmp_path)) / "closed"
+    work, temp = closed / "work", tmp_path / "temp"
+    (work / "f").mkdir(parents=True)
+    temp.mkdir()
+    profile = command_sandbox.commands_profile(work, temp=temp, closed=[closed], fenced=[work / "f"])
+    assert _sandboxed(profile, temp, "echo ok > other.txt", cwd=work).returncode == 0    # started there, as commands are
+    assert _sandboxed(profile, temp, "echo zz > f/x", cwd=work).returncode != 0 and not (work / "f" / "x").exists()
+
+
+def test_a_mark_kept_as_new_fences_the_git_folder_found_there_now(ws, monkeypatch):
+    """Kept "as new" holds no repositories: the fence is the git folders found there now, a separate one included,
+    not the top only (whose own fence wouldn't cover a git folder elsewhere)."""
+    (ws / "gd" / "r").mkdir(parents=True)
+    (ws / "r").mkdir()
+    (ws / "r" / ".git").write_text(f"gitdir: {ws / 'gd' / 'r'}\n")
+    git_config_guard.keep_unresolved({ws / "r": "git couldn't answer for it"}, _incomplete(ws, ws / "r" / ".git"))
+    monkeypatch.setattr(git_config_guard, "restore", lambda s, o=None: git_config_guard.Outcome(
+        unresolved={ws / "r": "git couldn't answer for it"}))
+    with pytest.raises(git_config_guard.Refused) as refused:
+        git_config_guard.resolve("ls", ws)
+    assert set(refused.value.left) == {ws / "r" / ".git", ws / "gd" / "r"}
