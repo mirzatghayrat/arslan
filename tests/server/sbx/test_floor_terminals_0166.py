@@ -64,27 +64,68 @@ def test_only_the_pty_class_is_denied(tmp_path):
         assert issue == [ISSUE], how
 
 
-@pytest.mark.parametrize("compiles, expected", [
-    ({"": 0, "generic": 0, "file": 0}, "file-issue-extension generic-issue-extension"),
-    ({"": 0, "generic": 1, "file": 0}, "file-issue-extension"),
-    ({"": 0, "generic": 1, "file": 1}, ""),
-    ({"": 1, "generic": 1, "file": 1}, "file-issue-extension generic-issue-extension"),
-], ids=["both compile", "only the file form", "neither (an unknown filter)", "no seatbelt"])
-def test_the_floor_that_ships_is_one_this_macos_compiled(monkeypatch, compiles, expected):
-    """#1079 audit P1: not confirmed back to macOS 11. The generic form, else the file form alone, else no issue deny
-    (minting stays open there, SECURITY.md) rather than a floor that fails every outside run. A probe that can't start
-    seatbelt at all keeps both (no floor runs there)."""
+def _probe(monkeypatch, outcomes):
+    """`_pty_issue_ops` with sandbox-exec answering from `outcomes`: {"", "generic", "file"} → an exit code, or an
+    exception to raise; a list is used up in order. Returns the calls made."""
     import subprocess as sp
     monkeypatch.setattr(command_sandbox.sys, "platform", "darwin")
     monkeypatch.setattr(command_sandbox, "_SANDBOX_EXEC", sys.executable)
+    monkeypatch.setattr(command_sandbox, "_pty_issue", None)
+    calls = []
 
     def run(argv, **kw):
         line = argv[2]
         key = "generic" if "generic-issue-extension" in line else "file" if "file-issue-extension" in line else ""
-        return sp.CompletedProcess(argv, compiles[key])
+        calls.append(key)
+        got = outcomes[key]
+        got = got.pop(0) if isinstance(got, list) else got
+        if isinstance(got, BaseException):
+            raise got
+        return sp.CompletedProcess(argv, got)
     monkeypatch.setattr(command_sandbox.subprocess, "run", run)
-    monkeypatch.setattr(command_sandbox, "_pty_issue", None)
+    return calls
+
+
+@pytest.mark.parametrize("outcomes, expected", [
+    ({"": 0, "generic": 0, "file": 0}, "file-issue-extension generic-issue-extension"),
+    ({"": 0, "generic": 65, "file": 0}, "file-issue-extension"),
+    ({"": 0, "generic": 65, "file": 65}, ""),
+    ({"": 1, "generic": 65, "file": 65}, "file-issue-extension generic-issue-extension"),
+], ids=["both compile", "only the file form", "neither (an unknown filter)", "seatbelt won't start"])
+def test_the_floor_that_ships_is_one_this_macos_compiled(monkeypatch, outcomes, expected):
+    """#1079 audit P1: not confirmed back to macOS 11. The generic form, else the file form alone, else no issue deny
+    (minting stays open there, SECURITY.md) rather than a floor that fails every outside run. Only sandbox-exec's
+    compile error (exit 65) downgrades."""
+    _probe(monkeypatch, outcomes)
     assert command_sandbox._pty_issue_ops() == expected
+
+
+@pytest.mark.parametrize("trouble", ["timeout", "oserror", "another exit"])
+def test_a_probe_that_cant_tell_keeps_both_and_probes_again(monkeypatch, trouble):
+    """The probe-timeout follow-up: a timeout, an OSError or an exit other than 65 is not a compile failure. That run
+    keeps both operations and nothing is cached, so the next floor probes again (here: and downgrades for real)."""
+    import subprocess as sp
+    first = {"timeout": sp.TimeoutExpired("sandbox-exec", 10), "oserror": OSError("busy"), "another exit": 1}[trouble]
+    calls = _probe(monkeypatch, {"": 0, "generic": [first, 65], "file": 0})
+    assert command_sandbox._pty_issue_ops() == "file-issue-extension generic-issue-extension"
+    assert command_sandbox._pty_issue is None
+    assert command_sandbox._pty_issue_ops() == "file-issue-extension"
+    assert calls.count("generic") == 2
+
+
+def test_a_downgrade_leaves_one_log_line_naming_the_form(monkeypatch, caplog):
+    import logging
+    _probe(monkeypatch, {"": 0, "generic": 65, "file": 65})
+    with caplog.at_level(logging.WARNING, logger=command_sandbox.__name__):
+        command_sandbox._pty_issue_ops()
+        command_sandbox._pty_issue_ops()                     # cached: no second line
+    lines = [r.getMessage() for r in caplog.records if "pty issue deny" in r.getMessage()]
+    assert lines == ["the outside floor's pty issue deny on this macOS: neither form compiles; pty minting stays open"]
+    caplog.clear()
+    _probe(monkeypatch, {"": 0, "generic": 0, "file": 0})
+    with caplog.at_level(logging.WARNING, logger=command_sandbox.__name__):
+        command_sandbox._pty_issue_ops()
+    assert not [r for r in caplog.records if "pty issue deny" in r.getMessage()]      # both forms: nothing to say
 
 
 def test_with_no_form_compiled_the_floor_has_no_issue_line(tmp_path, monkeypatch):

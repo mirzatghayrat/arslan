@@ -956,6 +956,8 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
 
 
 _PTY_CLASS = '(extension-class "com.apple.sandbox.pty")'
+#: sandbox-exec's exit for a profile it can't compile (an unknown operation or filter: measured on 27.2.1).
+_PROFILE_ERROR = 65
 _pty_issue: str | None = None
 
 
@@ -969,18 +971,41 @@ def _pty_issue_ops() -> str:
     stays open (SECURITY.md). Where seatbelt can't start at all, both (no floor runs there). Its only caller in the
     product, `outside_wrapper`, runs in a thread (`in_thread`), so the probe's two starts never block the loop."""
     global _pty_issue
-    if _pty_issue is None:
-        both, file_only = "file-issue-extension generic-issue-extension", "file-issue-extension"
+    if _pty_issue is not None:
+        return _pty_issue
+    both, file_only = "file-issue-extension generic-issue-extension", "file-issue-extension"
+    if not (sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists()):
         _pty_issue = both
-        if sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists():
-            def starts(line: str) -> bool:
-                try:
-                    return subprocess.run([_SANDBOX_EXEC, "-p", f"(version 1)(allow default){line}", "/usr/bin/true"],
-                                          capture_output=True, timeout=10).returncode == 0
-                except (OSError, subprocess.SubprocessError):
-                    return False
-            if starts(""):
-                _pty_issue = next((ops for ops in (both, file_only) if starts(f"(deny {ops} {_PTY_CLASS})")), "")
+        return both
+
+    def compiles(line: str) -> bool | None:
+        """True, False on a definite compile failure (sandbox-exec exits 65 for an unknown operation or filter,
+        measured), None when it can't tell (a timeout, an OSError, any other exit)."""
+        try:
+            done = subprocess.run([_SANDBOX_EXEC, "-p", f"(version 1)(allow default){line}", "/usr/bin/true"],
+                                  capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return True if done.returncode == 0 else False if done.returncode == _PROFILE_ERROR else None
+    # Probe-timeout follow-up (#1079 audit): only a definite compile failure downgrades. A probe that can't tell keeps
+    # both operations for this run and isn't cached, so the next floor probes again.
+    control = compiles("")
+    if control is not True:
+        if control is False:
+            _pty_issue = both                       # seatbelt can't start here at all: no floor runs
+        return both
+    for ops in (both, file_only):
+        verdict = compiles(f"(deny {ops} {_PTY_CLASS})")
+        if verdict is None:
+            return both
+        if verdict:
+            _pty_issue = ops
+            break
+    else:
+        _pty_issue = ""
+    if _pty_issue != both:      # one line, so a report can tell an older macOS from a probe that timed out
+        _log.warning("the outside floor's pty issue deny on this macOS: %s",
+                     _pty_issue or "neither form compiles; pty minting stays open")
     return _pty_issue
 
 
