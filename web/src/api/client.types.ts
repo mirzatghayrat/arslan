@@ -116,7 +116,9 @@ export interface RunCheckpoint {
   legacy?: boolean;
   /** v0.1.66: an earlier undo of this turn left some paths; the counts and `other` are what's still undoable. */
   partly?: boolean;
-  other?: { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy }[];
+  other?: { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
+    /** A change of several paths (a move, the repository): one tick, back whole or not at all. */
+    unit?: string; unit_kind?: "repository" | "move" }[];
   other_count?: number;
 }
 

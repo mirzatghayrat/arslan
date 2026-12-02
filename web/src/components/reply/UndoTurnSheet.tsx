@@ -30,6 +30,36 @@ function failedPaths(files: { runs?: Failed[] } | undefined, inTrash: (name: str
     ...(r.git === "failed" ? [".git"] : [])]);
 }
 
+type Other = NonNullable<RunCheckpoint["other"]>[number];
+type Row = { key: string; unit: "repository" | "move" | null; paths: Other[]; text: string };
+
+/** The box's ticks: one per path, one per change of several paths (`unit`): "a → b" for a move, the repository's
+ *  files (`.git` shown once) for the repository. */
+export function groupRows(others: Other[]): Row[] {
+  const rows: Row[] = [];
+  const units = new Map<string, Row>();
+  for (const p of others) {
+    if (!p.unit) {
+      rows.push({ key: `${p.folder}\u0000${p.path}`, unit: null, paths: [p], text: p.path });
+      continue;
+    }
+    let row = units.get(p.unit);
+    if (!row) {
+      row = { key: `unit\u0000${p.unit}`, unit: p.unit_kind ?? "move", paths: [], text: "" };
+      units.set(p.unit, row);
+      rows.push(row);
+    }
+    row.paths.push(p);
+  }
+  for (const row of units.values()) {
+    const gone = row.paths.find((p) => p.kind === "deleted")?.path ?? "";
+    const made = row.paths.find((p) => p.kind === "made")?.path ?? "";
+    row.text = row.unit === "move" ? `${gone} → ${made}`
+      : [".git", ...row.paths.filter((p) => !p.path.startsWith(".git")).map((p) => p.path)].join(", ");
+  }
+  return rows;
+}
+
 /**
  * 0.1.63 S3b: what undoing a turn covers, before anything changes. Only the choices that can happen are
  * offered: its files (S3a), its conversation (this turn, every later one, the facts they taught), or both.
@@ -46,16 +76,17 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const files = info.exists && !info.restored_at && !info.running;
   // v0.1.66: what changed while the turn ran but isn't tied to it stays unless the user picks it, path by path.
   const others = files && !info.legacy ? info.other ?? [] : [];
+  // A change of several paths (a move, the repository) is one tick: it goes back whole or not at all (server: units).
+  const rows = groupRows(others);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const key = (p: { folder: string; path: string }) => `${p.folder}\u0000${p.path}`;
   const pick = (k: string) => setPicked((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
   const conversation = info.conversation;
   const why = (code: string | null | undefined) => (code && KNOWN.has(code) ? t(`process.undoWhy_${code}`) : null);
   const undo = async (what: "files" | "conversation" | "both") => {
     setBusy(true);
     try {
-      const paths = what === "conversation" ? [] : others.filter((p) => picked.has(key(p)))
-        .map(({ folder, path }) => ({ folder, path }));
+      const paths = what === "conversation" ? [] : rows.filter((row) => picked.has(row.key))
+        .flatMap((row) => row.paths.map(({ folder, path }) => ({ folder, path })));
       const out = await api.undoTurn(runId, what, info.last_message_id, paths);
       if (out.conversation) {
         window.dispatchEvent(new CustomEvent<TurnUndoneDetail>(TURN_UNDONE_EVENT, { detail: out.conversation }));
@@ -101,16 +132,19 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
               <p className="min-w-0 flex-1 text-[13.5px] font-medium text-foreground">
                 {t("process.undoOtherH", { count: info.other_count ?? others.length })}</p>
               <button type="button" className="shrink-0 text-[12.5px] text-primary-text hover:underline" data-testid="undo-others-all"
-                onClick={() => setPicked(picked.size === others.length ? new Set() : new Set(others.map(key)))}>
-                {t(picked.size === others.length ? "process.undoOtherNone" : "process.undoOtherAll")}</button>
+                onClick={() => setPicked(picked.size === rows.length ? new Set() : new Set(rows.map((row) => row.key)))}>
+                {t(picked.size === rows.length ? "process.undoOtherNone" : "process.undoOtherAll")}</button>
             </div>
             <p className="text-[12.5px] leading-normal text-warning" data-testid="undo-others-risk">{t("process.undoOtherNote")}</p>
             <ul className="max-h-40 overflow-y-auto rounded-md border border-border px-2 py-1">
-              {others.map((p) => <li key={key(p)}>
+              {rows.map((row) => <li key={row.key}>
                 <label className="flex min-w-0 items-center gap-2 py-0.5 text-[12.5px]">
-                  <input type="checkbox" checked={picked.has(key(p))} onChange={() => pick(key(p))} data-testid="undo-other" />
-                  <span className="shrink-0 text-[11px] text-muted-foreground">{t(`workbench.${p.kind}`)}</span>
-                  <span className="min-w-0 truncate" title={isolate(`${p.folder}/${p.path}`)}>{isolate(p.path)}</span>
+                  <input type="checkbox" checked={picked.has(row.key)} onChange={() => pick(row.key)} data-testid="undo-other"
+                    data-unit={row.unit ?? undefined} />
+                  <span className="shrink-0 text-[11px] text-muted-foreground">
+                    {t(row.unit === "repository" ? "process.undoRepository" : row.unit === "move" ? "process.undoMove"
+                      : `workbench.${row.paths[0].kind}`)}</span>
+                  <span className="min-w-0 truncate" title={isolate(row.text)}>{isolate(row.text)}</span>
                 </label></li>)}
             </ul>
           </div>}

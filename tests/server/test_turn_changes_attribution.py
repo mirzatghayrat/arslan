@@ -105,19 +105,25 @@ async def test_a_rename_inside_the_window_names_both_paths(ws):
     assert _by(5) == {"a.txt": "named", "b.txt": "named"}
 
 
-async def test_made_here_is_under_a_folder_the_command_made_never_its_whole_folder(ws):
-    """#1094 review: a PDF the user saves in the folder during a long `python3 train.py` is not the command's; what it
-    writes into a folder it made during its run is."""
+async def test_made_here_is_a_new_file_in_the_commands_folder_during_its_own_run(ws, tmp_path):
+    """The audit's rule: only the process's own time, nothing cleverer. A file saved in the folder before the command
+    started (a card's wait) or after it ended stays unknown. One saved by someone else during the run is taken for the
+    command's: the residual, recoverable, since Undo moves made files to the Trash, never deletes them."""
+    (ws / "before.pdf").write_bytes(b"saved while the card waited")
+    _pause()
+
     def build():
-        (ws / "export").mkdir()                    # (not `dist`: a rebuildable folder the save leaves out)
+        (ws / "export").mkdir()
         (ws / "export" / "report.html").write_text("r")
-        (ws / "paper.pdf").write_bytes(b"the user's, saved meanwhile")
+        (ws / "paper.pdf").write_bytes(b"the user's, saved during the run")
     await checkpoints.ensure(6, [ws])
     await _command(6, ws, "python3 build.py", during=build)
     _pause()
     (ws / "later.tmp").write_text("someone else's")
     await _finish(6)
-    assert _by(6) == {"export/report.html": "made_here", "paper.pdf": "unknown", "later.tmp": "unknown"}
+    assert _by(6) == {"export/report.html": "made_here", "paper.pdf": "made_here", "later.tmp": "unknown"}
+    await checkpoints.restore_files(6)
+    assert "Arslan undo paper.pdf" in _trash(tmp_path) and (ws / "later.tmp").exists()
 
 
 async def test_an_attached_file_the_run_made_is_named(ws):
@@ -344,3 +350,126 @@ async def test_a_long_name_still_goes_to_the_trash(ws, tmp_path):
     assert out["runs"][0]["trashed"] == [name] and out["runs"][0]["failed"] == []
     (kept,) = _trash(tmp_path)
     assert len(kept.encode()) <= 255 and kept.startswith("Arslan undo nnn")
+
+
+# ── the audit's ordinary cases ───────────────────────────────────────────────────────────────────────────────────
+
+def _git(ws, *args):
+    import subprocess
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "gc.auto=0",
+                    "-c", "maintenance.auto=false", *args], cwd=ws, check=True, capture_output=True)
+
+
+async def test_a_loop_of_moves_goes_back_as_moves(ws):
+    """A loop the policy doesn't read: each move pairs by hash (the new path holds the gone path's saved content)."""
+    for name in ("one.txt", "two.txt"):
+        (ws / name).write_text(f"content of {name}")
+
+    def loop():
+        (ws / "done").mkdir()
+        for name in ("one.txt", "two.txt"):
+            (ws / name).rename(ws / "done" / name)
+    await checkpoints.ensure(40, [ws])
+    await _command(40, ws, 'for f in *.txt; do mv "$f" done/; done', during=loop)
+    await _finish(40)
+    assert set(_by(40).values()) == {"named"}
+    assert sorted(map(sorted, checkpoints.manifest(40)["roots"][0]["units"])) == [
+        ["done/one.txt", "one.txt"], ["done/two.txt", "two.txt"]]
+    await checkpoints.restore_files(40)
+    assert (ws / "one.txt").read_text() == "content of one.txt" and not (ws / "done").exists()
+
+
+async def test_sed_in_place_is_the_turns(ws):
+    await checkpoints.ensure(41, [ws])
+    await _command(41, ws, "sed -i '' s/before/after/ notes.md", during=lambda: (ws / "notes.md").write_text("after"))
+    await _finish(41)
+    assert _by(41) == {"notes.md": "named"}
+    await checkpoints.restore_files(41)
+    assert (ws / "notes.md").read_text() == "before"
+
+
+async def test_a_formatter_over_a_folder_names_what_it_rewrote_there(ws):
+    (ws / "src").mkdir()
+    for name in ("a.js", "b.js"):
+        (ws / "src" / name).write_text("x=1")
+    (ws / "elsewhere.log").write_text("v1")
+
+    def fmt():
+        for name in ("a.js", "b.js"):
+            (ws / "src" / name).write_text("x = 1;\n")
+        (ws / "elsewhere.log").write_text("v2 from another program")
+    await checkpoints.ensure(42, [ws])
+    await _command(42, ws, "npx prettier --write src/", during=fmt)
+    await _finish(42)
+    assert _by(42) == {"src/a.js": "named", "src/b.js": "named", "elsewhere.log": "unknown"}
+    await checkpoints.restore_files(42)
+    assert (ws / "src" / "a.js").read_text() == "x=1" and (ws / "elsewhere.log").read_text() == "v2 from another program"
+
+
+async def test_git_reset_hard_goes_back_with_the_work_it_dropped(ws):
+    _git(ws, "init", "-q")
+    _git(ws, "add", "notes.md")
+    _git(ws, "commit", "-qm", "base")
+    (ws / "notes.md").write_text("uncommitted work")
+    (ws / "untracked.log").write_text("v1")
+    await checkpoints.ensure(43, [ws])
+
+    def reset():
+        _git(ws, "reset", "-q", "--hard")
+        (ws / "untracked.log").write_text("v2 from another program")     # not git's: git doesn't track it
+    await _command(43, ws, "git reset --hard", during=reset)
+    await _finish(43)
+    by = _by(43)
+    assert by["notes.md"] == "named" and by["untracked.log"] == "unknown"
+    out = await checkpoints.restore_files(43)
+    assert (ws / "notes.md").read_text() == "uncommitted work" and out["runs"][0]["git"] == "restored"
+    assert (ws / "untracked.log").read_text() == "v2 from another program"
+
+
+async def test_a_repository_changed_since_stays_whole(ws):
+    """If the tree can't go back (the user changed a file git moved since), `.git` doesn't go back either."""
+    _git(ws, "init", "-q")
+    _git(ws, "add", "notes.md")
+    _git(ws, "commit", "-qm", "base")
+    (ws / "notes.md").write_text("uncommitted work")
+    await checkpoints.ensure(44, [ws])
+    await _command(44, ws, "git stash", during=lambda: _git(ws, "stash", "-q"))
+    await _finish(44)
+    (ws / "notes.md").write_text("the user's later edit")
+    out = await checkpoints.restore_files(44)
+    run = out["runs"][0]
+    assert run["git"] is None and run["kept_whole"] and "notes.md" in run["user_changed"]
+    assert (ws / "notes.md").read_text() == "the user's later edit"
+
+
+async def test_an_unzip_is_undone(ws, tmp_path):
+    import zipfile
+    with zipfile.ZipFile(ws / "pkg.zip", "w") as z:
+        z.writestr("readme.txt", "r")
+        z.writestr("lib/code.py", "c")
+
+    def unzip():
+        with zipfile.ZipFile(ws / "pkg.zip") as z:
+            z.extractall(ws)
+    await checkpoints.ensure(45, [ws])
+    await _command(45, ws, "unzip pkg.zip", during=unzip)
+    await _finish(45)
+    assert _by(45) == {"readme.txt": "made_here", "lib/code.py": "made_here"}
+    await checkpoints.restore_files(45)
+    assert not (ws / "readme.txt").exists() and not (ws / "lib").exists() and (ws / "pkg.zip").exists()
+
+
+async def test_a_move_not_tied_to_the_turn_is_one_tick_and_goes_back_whole(ws):
+    """Another program renamed a file while the turn ran: listed once as a unit; ticking either path takes both."""
+    (ws / "draft.txt").write_text("draft")
+    await checkpoints.ensure(46, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("mine")
+    (ws / "draft.txt").rename(ws / "final.txt")
+    await _finish(46)
+    other = checkpoints.summary(46, 0)["other"]
+    assert {(o["path"], o["unit_kind"]) for o in other} == {("draft.txt", "move"), ("final.txt", "move")}
+    assert len({o["unit"] for o in other}) == 1
+    first = await checkpoints.restore_files(46)                       # the turn's own only: the move stays, whole
+    assert (ws / "final.txt").exists() and not (ws / "draft.txt").exists() and "draft.txt" in first["runs"][0]["left"]
+    await checkpoints.restore_files(46, "turn", [(str(ws), "final.txt")])
+    assert (ws / "draft.txt").read_text() == "draft" and not (ws / "final.txt").exists()

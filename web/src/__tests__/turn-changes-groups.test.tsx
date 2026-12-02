@@ -71,6 +71,21 @@ describe("the undo sheet", () => {
     expect(line.textContent).toContain('notes.md (process.undoInTrash:{\\"name\\":\\"Arslan undo notes.md\\"})');
   });
 
+  it("a change of several paths is one tick and sends all of them", async () => {
+    undoTurn.mockResolvedValue({});
+    const moved: RunCheckpoint = { ...OTHERS, other_count: 2, other: [
+      { folder: "/w", path: "draft.txt", kind: "deleted", by: "unknown", unit: "0:0", unit_kind: "move" },
+      { folder: "/w", path: "final.txt", kind: "made", by: "unknown", unit: "0:0", unit_kind: "move" }] };
+    render(<UndoTurnSheet runId={7} info={moved} onClose={() => {}} />);
+    const [box] = screen.getAllByTestId("undo-other");
+    expect(screen.getAllByTestId("undo-other")).toHaveLength(1);
+    expect(box.closest("label")!.textContent).toContain("draft.txt → final.txt");
+    fireEvent.click(box);
+    fireEvent.click(screen.getByTestId("undo-files"));
+    await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "files", undefined,
+      [{ folder: "/w", path: "draft.txt" }, { folder: "/w", path: "final.txt" }]));
+  });
+
   it("an old run says its undo takes everything, with nothing to pick", () => {
     render(<UndoTurnSheet runId={7} info={{ ...OTHERS, legacy: true }} onClose={() => {}} />);
     expect(screen.getByTestId("undo-legacy").textContent).toBe("process.undoLegacy");
@@ -97,7 +112,8 @@ describe("the changes lists' pieces", () => {
   it.each(Object.keys(processMessages))("%s has every new string", (lang) => {
     const p = (processMessages as Record<string, Record<string, string>>)[lang];
     const w = (workbenchMessages as Record<string, Record<string, string>>)[lang];
-    for (const key of ["undoLegacy", "undoOtherH", "undoOtherNote", "undoOtherAll", "undoOtherNone", "undoReplacedTrash", "undoPartly", "undoInTrash"]) {
+    for (const key of ["undoLegacy", "undoOtherH", "undoOtherNote", "undoOtherAll", "undoOtherNone", "undoReplacedTrash", "undoPartly", "undoInTrash",
+      "undoRepository", "undoMove"]) {
       expect(p[key]).toBeTruthy();
     }
     expect(p.undoOtherH).toContain("{{count}}");
