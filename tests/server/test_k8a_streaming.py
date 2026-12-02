@@ -143,6 +143,19 @@ async def test_narration_before_a_tool_call_stays_a_note(turn):
     assert "Let me check" not in "".join(chunks) and result["final"].strip() == PROSE.strip()
 
 
+async def test_narration_reads_before_the_call_it_introduces(turn):
+    """v0.1.66: the note went out after the whole batch ran, so "Let me check" arrived after the search, and the
+    run record put it on the next step's call. It goes out before the step's calls now."""
+    _, _, events, _ = await turn([_reply("Let me check that.", tool=("web_search", {"query": "q"})),
+                                  _reply("Now the second source.", tool=("web_search", {"query": "r"})),
+                                  _reply(PROSE)], tools=("web_search",), executors={"web_search": _Search()})
+    order = [(e["type"], e.get("text") or e.get("tool")) for e in events if e.get("type") in ("note", "tool_call")]
+    first = order.index(("note", "Let me check that."))
+    second = order.index(("note", "Now the second source."))
+    calls = [i for i, (kind, _) in enumerate(order) if kind == "tool_call"]
+    assert first < calls[0] < second < calls[1]
+
+
 async def test_a_short_promise_is_sent_back_with_nothing_shown(turn):
     result, chunks, _, bodies = await turn([_reply("让我搜索一下。"), _reply(PROSE)], tools=("web_search",))
     assert "".join(chunks).strip() == PROSE.strip() == result["final"].strip() and len(bodies) == 2
