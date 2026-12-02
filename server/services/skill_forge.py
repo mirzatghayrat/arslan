@@ -150,8 +150,8 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
     """The model's `create_skill`. Returns the tool result (and `refresh: True` once the skill is saved, so
     the loop re-reads its tools and read_skill lists it).
 
-    DELETE-BY: v0.1.65, when "for you to look at" lands (CAP card): a skill Arslan writes then waits there for
-    the user's review instead of this card's direct save."""
+    DELETE-BY: v0.1.67, when "for you to look at" lands (CAP card): a skill Arslan writes then waits there for
+    the user's review instead of this card's direct save. v0.1.66: it holds only a job's glance checks so far."""
     key = str(args.get("key") or "").strip()
     name = untrusted.clean_name(args.get("name"), _NAME_MAX)          # UNI1: one cleaner for names
     description = untrusted.clean_name(args.get("description"), _LINE_MAX)

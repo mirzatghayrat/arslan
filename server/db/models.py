@@ -50,7 +50,8 @@ class DistilledSession(Base):
     # Nothing writes either any more: distill_service stopped writing markers with the
     # memory v2 path (C2a-2a), and the sweep was deleted in C8-3 (v0.1.63). Old rows
     # stay; deleting a conversation still purges them.
-    # DELETE-BY: v0.1.65, with this table (the "review every N turns" card retires it).
+    # DELETE-BY: v0.1.67, with this table (the "review every N turns" card retires it; v0.1.66: that card hasn't
+    # landed).
     reason = Column(String(30), nullable=True)
 
 
@@ -359,7 +360,8 @@ class Run(Base):
     id = Column(Integer, primary_key=True)
     conversation_id = Column(String(50), nullable=False, index=True)
     # History only: the expert a run was routed to (spawn_name kept below). No foreign key in the model since
-    # C7c-5b; an upgraded install keeps the old REFERENCES in its table text. DELETE-BY: v0.1.65.
+    # C7c-5b; an upgraded install keeps the old REFERENCES in its table text. DELETE-BY: v0.1.67, with the run-score
+    # display (v0.1.66: server/api/runs.py's run views still filter and group by it).
     spawn_id = Column(Integer, nullable=True)
     spawn_name = Column(String(100), nullable=True)
     user_message = Column(Text, nullable=False, default="")
@@ -374,7 +376,8 @@ class Run(Base):
     status = Column(String(20), nullable=False, default="recording")
     # "recording" | "recorded" | "scored" | "score_failed" | "replayed" | "cancelled" | "interrupted"
     # "scored"/"score_failed" and the two score columns below are historic only: nothing
-    # writes them since C7c-5a. DELETE-BY: v0.1.65, with the run-score display.
+    # writes them since C7c-5a. DELETE-BY: v0.1.67, with the run-score display (v0.1.66: server/api/runs.py
+    # still shows them).
     overall_score = Column(Float, nullable=True)   # /10
     overall_badge = Column(String(10), nullable=True)  # "good" | "ok" | "bad"
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -429,7 +432,7 @@ class RunEvaluation(Base):
     """One judge dimension verdict for a Run (the 'how well it did' rows).
 
     Historic only: nothing writes these rows since C7c-5a.
-    DELETE-BY: v0.1.65, with the run-score display.
+    DELETE-BY: v0.1.67, with the run-score display (v0.1.66: server/api/runs.py still shows them).
     """
 
     __tablename__ = "run_evaluations"

@@ -3,7 +3,8 @@
 (1) edit_file's errors named `old`, but the schema's parameter is `old_string` (a plain bug fix, no switch).
 (2) The system prompt said "call my_status" / "whats_new", but neither is in the tool table (K7: on demand). Switch
     `status_route_in_prompt`: ON (default) the prompt says to call them with use_tool; OFF the old words, byte for byte.
-The switch: DELETE-BY: v0.1.65.
+The switch: DELETE-BY: v0.1.67, once the bench shows no regression (v0.1.66: no H1-c bench result, switch off vs
+on, is recorded yet).
 """
 import inspect
 import re

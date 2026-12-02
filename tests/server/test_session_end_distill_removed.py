@@ -47,8 +47,8 @@ async def test_the_complete_chat_route_is_gone(client):
 
 
 async def test_old_distill_rows_still_read_back_and_delete_cleanly(client, monkeypatch):
-    """The tables stay (DELETE-BY v0.1.65). Rows written before C8-3/C8-4 (a `distill`
-    or `distill_failed` or `curation_failed` timeline event, a `DistilledSession` marker
+    """The tables stay (DELETE-BY: v0.1.67, with the "review every N turns" card). Rows written before C8-3/C8-4
+    (a `distill` or `distill_failed` or `curation_failed` timeline event, a `DistilledSession` marker
     with the sweep's give-up reason) must still display on the recap and still go when
     their conversation is deleted. Nothing may special-case them into a crash."""
     from sqlalchemy import func, select

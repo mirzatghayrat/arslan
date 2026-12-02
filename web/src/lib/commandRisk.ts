@@ -29,8 +29,8 @@ export function summaryOf(raw: unknown): CommandSummary | undefined {
 }
 
 /** A card whose frame has no `summary` names the command's first word and reads nothing else from it; the card then
- *  shows the whole command unfolded. DELETE-BY: v0.1.65, when no caller or test builds a command card without the
- *  server's `summary` (the prop is then required). */
+ *  shows the whole command unfolded. DELETE-BY: v0.1.67, when no caller or test builds a command card without the
+ *  server's `summary` (the prop is then required). v0.1.66: a dozen card tests still build one without it. */
 export function unread(text: string): CommandSummary {
   const first = text.trim().split(/\s+/)[0] ?? "";
   return { purpose: { key: "run", params: { program: first.slice(first.lastIndexOf("/") + 1) } }, touches: [], more: 0,
