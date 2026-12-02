@@ -132,6 +132,8 @@ export interface RunChangesOut {
 export interface RunProcessOut extends Partial<ProcessSummary> {
   run_id: number;
   status: string;
+  /** v0.1.66: how the run ended (phone_reads.run_state). Older backends omit it. */
+  ended?: "working" | "done" | "stopped" | "failed";
   /** INB7-b: when the run started and ended (UTC, "Z"); ended_at is null while it runs. Older backends omit both. */
   started_at?: string | null;
   ended_at?: string | null;
@@ -149,6 +151,9 @@ export interface RunProcessOut extends Partial<ProcessSummary> {
     summary?: string;
     /** RL1: refused before it ran, with the refusal's code. Older backends omit it. */
     refused?: string;
+    /** v0.1.66: a command's own run time and the time its step waited for a click (only with its `ran` window). */
+    run_ms?: number;
+    wait_ms?: number;
     detail?: { view: string; error?: string | null; [key: string]: unknown };
     raw?: { args: string; result: string };
   }[];

@@ -57,10 +57,18 @@ describe("planView", () => {
     expect(planOf({ kind: "tool", tool: "update_plan", status: "error" })).toBeNull();
   });
 
-  it("keeps the steps of an item a later list dropped, and those run with nothing in progress", () => {
+  it("keeps an item a later list dropped, in place, with its steps; and shows steps run with nothing in progress", () => {
     const view = planView([plan(["Old item", "in_progress"]), read("a"), plan(["New item", "pending"]), read("b")])!;
-    expect(view.items.map((i) => i.text)).toEqual(["New item"]);
-    expect(view.loose).toHaveLength(2);
+    expect(view.items.map((i) => [i.text, i.dropped, i.added, i.entries.length])).toEqual([
+      ["Old item", true, false, 1], ["New item", false, true, 0]]);
+    expect(view.loose).toHaveLength(1);                                                 // never hidden
+  });
+
+  it("tags an item added mid-turn where it was added, and never drops a done one", () => {
+    const view = planView([plan(["A", "in_progress"], ["C", "pending"]), read("x"),
+      plan(["A", "done"], ["B", "in_progress"], ["C", "pending"]), plan(["B", "done"])])!;
+    expect(view.items.map((i) => [i.text, i.status, i.added, i.dropped])).toEqual([
+      ["A", "done", false, false], ["B", "done", true, false], ["C", "pending", false, true]]);
   });
 });
 
@@ -100,5 +108,67 @@ describe("the live store", () => {
       plan: [{ text: "First", status: "in_progress" }, { text: "Second", status: "pending" }] } as never);
     const step = useArslanStore.getState().activitySteps.at(-1)!;
     expect(step.plan).toEqual([{ text: "First", status: "in_progress" }, { text: "Second", status: "pending" }]);
+  });
+});
+
+
+const FAILED_DONE: ProcessEntry[] = [
+  plan(["Run the tests", "in_progress"], ["Fix it", "pending"]),
+  run("python3 -m pytest", "error"),
+  plan(["Run the tests", "done"], ["Fix it", "in_progress"]),
+  { kind: "tool", tool: "write_file", status: "ok", argsSummary: '{"path": "tally/report.py"}' },
+];
+
+describe("the audit's points", () => {
+  it("never lets a tick cover a failed step", () => {
+    render(<ProcessList live={FAILED_DONE} />);
+    const first = screen.getAllByTestId("plan-item")[0];
+    expect(first.dataset.status).toBe("done");
+    expect(within(first).getByTestId("plan-failed")).toHaveTextContent('process.failedSteps:{"count":1}');
+  });
+
+  it("shows a turn that stopped early as not done, never spinning, with one line on what changed", async () => {
+    const view = planView(FAILED_DONE)!;
+    const { default: PlanCard } = await import("../components/reply/PlanCard");
+    render(<PlanCard view={view} live ended="stopped" />);
+    expect(document.querySelector(".animate-spin")).toBeNull();
+    const fix = screen.getAllByTestId("plan-item")[1];
+    expect(within(fix).getByTestId("plan-unfinished")).toBeTruthy();
+    expect(screen.getByTestId("plan-stopped")).toHaveTextContent('process.stoppedChanged:{"files":"tally/report.py","count":1}');
+  });
+
+  it("strikes a dropped item through and tags an added one", async () => {
+    const { default: PlanCard } = await import("../components/reply/PlanCard");
+    render(<PlanCard view={planView([plan(["Old", "in_progress"]), read("a"), plan(["New", "in_progress"])])!} />);
+    const [old, added] = screen.getAllByTestId("plan-item");
+    expect(within(old).getByTestId("plan-dropped")).toBeTruthy();
+    expect(old.querySelector(".line-through")).not.toBeNull();
+    expect(within(added).getByTestId("plan-added")).toBeTruthy();
+  });
+
+  it("shows the wait for a click apart from the run, on the step and in the total", () => {
+    render(<ProcessList live={[{ ...run("rm -rf build"), ms: 9000, runMs: 1200, waitMs: 7800 },
+      { ...run("ls"), ms: 300, runMs: 250, waitMs: 50 }]} />);
+    const times = screen.getAllByTestId("step-time").map((e) => e.textContent ?? "");
+    expect(times[0]).toContain("process.waitRun");
+    expect(times[1]).not.toContain("process.waitRun");                             // a 50 ms round trip isn't a wait
+    expect(screen.getByTestId("process-waited")).toHaveTextContent("process.waitedTotal");
+  });
+});
+
+describe("live and reloaded agree", () => {
+  it("builds the same card from the frame's list and from the recorded detail", () => {
+    const toRecorded = (e: ProcessEntry): ProcessEntry => e.plan
+      ? { kind: "tool", tool: "update_plan", status: e.status, detail: { view: "plan", items: e.plan } } : e;
+    const strip = (v: ReturnType<typeof planView>) => v!.items.map((i) => [i.text, i.status, i.added, i.dropped, i.entries.length]);
+    expect(strip(planView(TURN.map(toRecorded)))).toEqual(strip(planView(TURN)));
+    expect(strip(planView(FAILED_DONE.map(toRecorded)))).toEqual(strip(planView(FAILED_DONE)));
+  });
+
+  it("never takes more than 12 items or a status it doesn't know", () => {
+    const many = { kind: "tool" as const, tool: "update_plan", status: "ok" as const,
+      plan: [...Array.from({ length: 15 }, (_, i) => ({ text: `item ${i}`, status: "pending" as const })),
+        { text: "odd", status: "maybe" as never }] };
+    expect(planOf(many)).toHaveLength(12);
   });
 });

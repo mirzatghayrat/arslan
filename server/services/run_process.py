@@ -115,7 +115,9 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
     elif tool in ("run_command", "ssh_run"):
         output = "\n".join(x for x in (result.get("stdout"), result.get("stderr"), result.get("output")) if x)
         out = {"view": "command", "command": _short(_shell(args), TEXT_CAP),
-               "exit_code": result.get("exit_code"), "head": _head(output), **_command_title(args)}
+               "exit_code": result.get("exit_code"), "head": _head(output), **_command_title(args),
+               # v0.1.66: it ran outside the sandbox, through the leave-sandbox card; the list reads it as that card did
+               **({"outside": True} if result.get("sandbox") == "outside" else {})}
     elif tool == "run_python":
         out = {"view": "code", "head": _head(result.get("stdout") or result.get("output") or ""),
                "files": [a.get("title") or a.get("filename") for a in (result.get("artifacts") or []) if isinstance(a, dict)]}
@@ -158,6 +160,21 @@ def _reading(command: str) -> str:
 
 def _purpose(command: str) -> dict:
     return json.loads(_reading(command))       # a fresh dict each time: the cached value is never shared
+
+
+def _wait_and_run(span_ms: int | None, result: dict) -> dict:
+    """v0.1.66 (user, 2026-12-02): the time a step waited for the user's click apart from the time it ran. The run
+    window is the command's own (`ran`: {started, ended} in epoch seconds, set around the process by the executor,
+    #1094, the one field the Changes attribution reads too); the wait is the rest of the step's span. {} when the
+    step carries no window (other tools, runs recorded before it)."""
+    ran = result.get("ran")
+    if not isinstance(ran, dict) or not isinstance(span_ms, int):
+        return {}
+    started, ended = ran.get("started"), ran.get("ended")
+    if not isinstance(started, (int, float)) or not isinstance(ended, (int, float)) or ended < started:
+        return {}
+    run_ms = int((ended - started) * 1000)
+    return {"run_ms": run_ms, "wait_ms": max(0, span_ms - run_ms)}
 
 
 def _command_title(args: dict) -> dict:
@@ -235,6 +252,7 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
         if detail.get("narration"):
             out.append({"kind": "note", "text": detail["narration"]})
         entry = {"kind": "tool", "tool": tool, "ok": ok, "ms": s.duration_ms, "at": utc(s.started_at),
+                 **_wait_and_run(s.duration_ms, _result(detail)),
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
                  "detail": plain(tool, _args(detail), _result(detail), ok=ok, summary=detail.get("summary") or "")}
         if ref.get("refused"):

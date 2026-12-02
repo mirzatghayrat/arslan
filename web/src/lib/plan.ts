@@ -2,59 +2,99 @@
  * v0.1.66 plan card (the user chose it on 2026-12-02, "Yes, both", over the step list they approved): when Arslan
  * keeps a checklist (update_plan, 0.1.50 S2), the reply shows that list first, like Claude Code's task list, and
  * each step under the item that was in progress when it ran. Only a reply that made a plan gets a card; a reply with
- * no update_plan reads as the plain step list. Built from data already there: each update_plan step's whole list
- * (live: its tool_result frame's `plan`; recorded: its detail's `items`).
+ * no plan reads as the plain step list. Built from data already there: each update_plan step's whole list (live: its
+ * tool_result frame's `plan`; recorded: its detail's `items`, from args_full).
+ *
+ * The cloud audit's points (user, 2026-12-02): a tick is the model's word, so a done item whose steps failed says
+ * so; nothing ties a step to an item, so steps group by order and none is ever hidden; each list replaces the last,
+ * so lists are compared: an item added mid-turn is tagged, one dropped before it was done stays, struck through.
  */
 import type { ProcessEntry } from "./process";
 
 export type PlanStatus = "pending" | "in_progress" | "done";
 export interface PlanItem { text: string; status: PlanStatus }
-export interface PlanRow extends PlanItem { entries: ProcessEntry[] }
+export interface PlanRow extends PlanItem {
+  entries: ProcessEntry[];
+  /** Not in the first list: added while the turn ran. */
+  added: boolean;
+  /** In an earlier list and gone from a later one before it was done. */
+  dropped: boolean;
+}
 export interface PlanView {
   /** What came before the first plan (narration, a first look). */
   before: ProcessEntry[];
-  /** The latest plan's items, each with the steps (and narration) that ran while it was the one in progress. */
+  /** Every item any list had, in the order they appeared, each with the steps that ran while it was in progress. */
   items: PlanRow[];
   /** Steps that ran while no item was in progress (between items, or after the last one finished). */
   loose: ProcessEntry[];
 }
 
 const STATUSES = new Set<PlanStatus>(["pending", "in_progress", "done"]);
+const MAX_ITEMS = 12;            // turn_plan.MAX_ITEMS: the frame never carries more
 
 /** The list an update_plan step carries, or null for any other step (or a plan that was refused). */
 export function planOf(entry: ProcessEntry): PlanItem[] | null {
   if (entry.kind !== "tool" || entry.tool !== "update_plan" || entry.status === "error") return null;
   const raw = entry.plan ?? (entry.detail as { items?: unknown } | undefined)?.items;
   if (!Array.isArray(raw)) return null;
-  const items = raw.filter((i): i is PlanItem => !!i && typeof i.text === "string" && STATUSES.has(i.status));
+  const items = raw.filter((i): i is PlanItem => !!i && typeof i.text === "string" && STATUSES.has(i.status))
+    .slice(0, MAX_ITEMS);
   return items.length ? items : null;
 }
 
 export function planView(entries: ProcessEntry[]): PlanView | null {
   const first = entries.findIndex((e) => planOf(e) !== null);
   if (first < 0) return null;
-  let current: PlanItem[] = [];
-  let latest: PlanItem[] = [];
-  const byText = new Map<string, ProcessEntry[]>();
+  const rows: PlanRow[] = [];
   const loose: ProcessEntry[] = [];
+  let active: PlanRow | undefined;
+  let seenFirst = false;
   for (const entry of entries.slice(first)) {
     const plan = planOf(entry);
-    if (plan) { current = plan; latest = plan; continue; }
+    if (plan) {
+      const named = new Set(plan.map((i) => i.text));
+      for (const row of rows) if (!named.has(row.text) && row.status !== "done") row.dropped = true;
+      // A new item goes after the last item this list kept; with none kept before it, before the next one kept; with
+      // none kept at all, at the end (after what was dropped).
+      let after = -1;
+      plan.forEach((item, k) => {
+        const at = rows.findIndex((r) => r.text === item.text);
+        if (at >= 0) { Object.assign(rows[at], { status: item.status, dropped: false }); after = at; return; }
+        const next = plan.slice(k + 1).map((p) => rows.findIndex((r) => r.text === p.text)).find((i) => i >= 0);
+        const where = after >= 0 ? after + 1 : next ?? rows.length;
+        rows.splice(where, 0, { ...item, entries: [], added: seenFirst, dropped: false });
+        after = where;
+      });
+      seenFirst = true;
+      active = rows.find((r) => r.status === "in_progress" && !r.dropped);
+      continue;
+    }
     if (entry.kind === "tool" && entry.tool === "update_plan") continue;     // a refused plan: not a step to show
-    const active = current.find((i) => i.status === "in_progress");
-    if (!active) { loose.push(entry); continue; }
-    const list = byText.get(active.text) ?? [];
-    list.push(entry);
-    byText.set(active.text, list);
+    if (active) active.entries.push(entry);
+    else loose.push(entry);
   }
-  const items = latest.map((i) => ({ ...i, entries: byText.get(i.text) ?? [] }));
-  // An item renamed or dropped in a later plan keeps its steps visible, under the loose ones.
-  const named = new Set(latest.map((i) => i.text));
-  for (const [text, list] of byText) if (!named.has(text)) loose.push(...list);
-  return { before: entries.slice(0, first), items, loose };
+  return { before: entries.slice(0, first), items: rows, loose };
 }
 
 /** Tool steps under one item (narration is not a step): the "N 步" a finished item shows. */
 export function stepCount(row: PlanRow): number {
   return row.entries.filter((e) => e.kind === "tool").length;
+}
+
+/** Steps under one item that failed: a done item with any says so beside its tick. */
+export function failedCount(row: PlanRow): number {
+  return row.entries.filter((e) => e.kind === "tool" && e.status === "error").length;
+}
+
+/** Files a turn changed (a write or an edit that worked), for the stopped-early line. */
+export function changedFiles(entries: ProcessEntry[]): string[] {
+  const out: string[] = [];
+  for (const e of entries) {
+    if (e.kind !== "tool" || e.status !== "ok" || (e.tool !== "write_file" && e.tool !== "edit_file")) continue;
+    const shownPath = (e.detail as { path?: unknown } | undefined)?.path;
+    let path = typeof shownPath === "string" ? shownPath : "";
+    if (!path) { try { path = String(JSON.parse(e.argsSummary ?? "{}").path ?? ""); } catch { /* cut summary */ } }
+    if (path && !out.includes(path)) out.push(path);
+  }
+  return out;
 }

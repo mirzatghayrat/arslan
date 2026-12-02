@@ -33,6 +33,9 @@ export interface ProcessEntry {
   refused?: string;
   /** v0.1.66: an update_plan step's list (live: its frame; recorded: its detail's `items`). */
   plan?: ToolStep["plan"];
+  /** v0.1.66: the command's own run time, and the rest of the step's span (waiting for the user's click). */
+  runMs?: number;
+  waitMs?: number;
 }
 
 export type ProcessItem = ProcessEntry | { kind: "group"; family: Family; entries: ProcessEntry[] };
@@ -98,10 +101,12 @@ function commandWords(entry: Pick<ProcessEntry, "argsSummary" | "status" | "refu
   const failed = entry.status === "error" || !!entry.refused;
   // The reason only once the recorded step exists (`detail`, the server's cleaned `why`): then the exact command is
   // one click away. A live step has no detail to open, so it reads as its command line, never the model's words.
-  if (!failed && entry.detail && typeof d.why === "string" && d.why) return d.why.split("\n")[0];
+  // A step that left the sandbox reads as its card did: the code's reading leads, Arslan's reason sits under it.
+  if (!failed && entry.detail && !d.outside && typeof d.why === "string" && d.why) return d.why.split("\n")[0];
   const command = typeof d.command === "string" && d.command ? d.command : argValue(entry.argsSummary, "command");
   const reading = isPurpose(d.purpose) ? purposeText(t, d.purpose)
     : command ? purposeText(t, { key: "run", params: { program: programOf(command) } }) : "";
+  if (!failed && d.outside && reading) return reading;
   if (!failed) {   // no reason given: the command itself, as before (one line, cut), its escapes undone
     const line = command.split("\n")[0];
     return line ? t("process.t_run_command_x", { x: line.length > 60 ? `${line.slice(0, 57)}…` : line }) : t("process.t_run_command");
