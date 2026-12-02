@@ -159,7 +159,7 @@ def _walk(folder: Path, closed=()) -> tuple[list[Path], list[Path]]:
             continue
         for entry in entries:
             name = entry.name.casefold()
-            if name == ".git" and not modules and not entry.is_dir(follow_symlinks=False):
+            if name == ".git" and not modules and not entry.is_dir(follow_symlinks=False) and not _stopper(entry):
                 repos.append(Path(entry.path))
             if not entry.is_dir(follow_symlinks=False) or (name == "node_modules" and not modules):
                 continue
@@ -178,6 +178,19 @@ def _walk(folder: Path, closed=()) -> tuple[list[Path], list[Path]]:
             else:
                 stack.append((Path(entry.path), modules))
     return sorted(found), repos
+
+
+def _stopper(entry: os.DirEntry) -> bool:
+    """v0.1.66 (E16): an empty regular `.git` file, which a tool cache leaves to stop git looking further up (uv puts
+    one in its `sdists` folder). git refuses it ("invalid gitfile format") in that folder and everywhere below, so
+    nothing runs through it and it isn't a repository to check. One a command writes into isn't empty after it: the
+    check then finds it as a new `.git` (`_check_hooks`). Read with the walk's own `lstat`; an error reads as a
+    repository (checked as before)."""
+    try:
+        st = entry.stat(follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_size == 0
 
 
 def _read(path: Path) -> bytes | None:

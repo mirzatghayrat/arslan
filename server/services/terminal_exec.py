@@ -397,6 +397,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
     proxy_port = None
     if sandbox:
         env.update(command_sandbox.cache_environment(run_temp.cache("commands")))   # SBX-5 §1c: its own cache
+        env.update(command_sandbox.tool_environment(run_temp.cache("commands")))    # E16: uv's and pipx's tool folders
         # SBX-6: online, the sandbox lets TCP out only to Arslan's local proxy, and the child is told to use
         # it (below, with its token); dev servers on loopback are reached directly. No proxy means the profile is offline.
         proxy_port = None if offline else await sandbox_proxy.port()
