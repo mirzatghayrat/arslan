@@ -566,7 +566,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     return explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
                    hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
                    net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only,
-                   temp=env.get("TMPDIR"))
+                   temp=env.get("TMPDIR"), net_closed=tuple(net_run.closed) if net_run is not None else ())
 
 
 def _launchctl_refused(command: str, result: dict) -> bool:
@@ -603,7 +603,8 @@ def _went_offline(result: dict) -> bool:
 
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
-            no_launchctl: bool = False, read_only: bool = False, temp: str | None = None) -> dict:
+            no_launchctl: bool = False, read_only: bool = False, temp: str | None = None,
+            net_closed: tuple[tuple[str, str], ...] = ()) -> dict:
     """What the model reads beside a finished command's output: why the sandbox stopped it, if it did. Records the
     SBX-7 denial code through run_trace, never on the result, once per run. `hold`: the outside floor held the files
     that make something run later (HR-1). `git_config`: it ran under the git_config grant (HR-1b), so a refusal on the
@@ -613,9 +614,11 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     started launchctl, because no click on its own card let this run out; an EPERM line that names it says so.
     `read_only` (B5): a plan-mode command. When its output shows the sandbox refused something, or a network call
     with no network, the note adds that plan mode may be why. Any other failure (`grep` with no match) gets no such
-    note, and every other note stays."""
+    note, and every other note stays. `net_closed` (#1104 audit follow-up): the allowed sites whose connections the
+    proxy closed for what an unread command sent, by case; named after the refused ones, with no card."""
     from server.services import command_sandbox, net_policy
-    net = net_policy.refusal_note(net_refused, unread=UNREAD.get()) if net_refused else ""
+    net = " ".join(filter(None, (net_policy.refusal_note(net_refused, unread=UNREAD.get()) if net_refused else "",
+                                 net_policy.closed_note(net_closed))))
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds
     # them). A step that failed outright on the repository's own config or hooks (clone, init, remote add, a config
     # write) gets the stop note or the floor's instead: the git note is for a tree that may be partly updated, or a
@@ -704,7 +707,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         from server.orchestrator import command_gate        # B5: added to the other notes, which stay
         result["note"] = f"{result.get('note') or ''} {command_gate.PLAN_RAN_NOTE}".strip()
     if net:
-        result["net_refused"] = list(net_refused)
+        if net_refused:
+            result["net_refused"] = list(net_refused)
         if result.get("note") != net:               # its output showed no refusal a reader above knows
             result["network_note"] = net
     return result
