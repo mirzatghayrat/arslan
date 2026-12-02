@@ -242,9 +242,7 @@ def test_ask_risky_auto_runs_low_no_card(app_client, monkeypatch):
 def test_ask_risky_still_cards_medium(app_client, monkeypatch):
     _enable_shell(app_client, policy="ask_risky")
     _stub_answer_route(monkeypatch)
-    # S1-R1: deleting outside the work folder no longer asks inside the sandbox (the kernel holds it, where no
-    # writable root holds home: tests/server/test_s1r1_go_and_routers.py); a send-out rule still does.
-    _stub_tool_loop_adapter(monkeypatch, "git", ["push", "origin", "main"])
+    _stub_tool_loop_adapter(monkeypatch, "rm", ["~/old.txt"])  # S2a-2: deleting outside the folder asks
     fake_exec = _stub_run_command_executor(monkeypatch)
 
     with app_client.websocket_connect("/ws/arslan/main") as ws:
@@ -380,23 +378,22 @@ def test_a_rule_card_is_this_time_only_and_a_stored_always_no_longer_answers(app
 
     async def remembered_before():
         async with app_client.db_maker() as db:
-            await permission_store.add_rule(db, "legacy_rule", "git-push", created_from="card")
+            await permission_store.add_rule(db, "legacy_rule", "delete-outside", created_from="card")
             await db.commit()
     app_client.portal.call(remembered_before)
-    # S1-R1: a send-out rule (delete-outside shows no card inside the sandbox now where home isn't a writable root).
-    _stub_tool_loop_adapter(monkeypatch, "git", ["push", "origin", "main"])
+    _stub_tool_loop_adapter(monkeypatch, "rm", ["~/old.txt"])
     fake_exec = _stub_run_command_executor(monkeypatch)
     with app_client.websocket_connect("/ws/arslan/main") as ws:
         ws.receive_json()
-        ws.send_json({"type": "user_message", "content": "push it"})
+        ws.send_json({"type": "user_message", "content": "delete old.txt"})
         card = _collect_until(ws, "propose_run_command")[-1]
-        assert card["rule"] == "git-push" and card["options"] == ["once"]
+        assert card["rule"] == "delete-outside" and card["options"] == ["once"]
         ws.send_json({"type": "confirm_run_command", "call_id": card["call_id"], "scope": "always"})
         _collect_until(ws, "stream_end")
-    _stub_tool_loop_adapter(monkeypatch, "git", ["push", "origin", "dev"])
+    _stub_tool_loop_adapter(monkeypatch, "rm", ["~/other.txt"])
     with app_client.websocket_connect("/ws/arslan/main") as ws:     # a new session
         ws.receive_json()
-        ws.send_json({"type": "user_message", "content": "push dev"})
+        ws.send_json({"type": "user_message", "content": "delete other.txt"})
         again = _collect_until(ws, "propose_run_command")[-1]
         ws.send_json({"type": "cancel_run_command", "call_id": again["call_id"]})
         _collect_until(ws, "stream_end")

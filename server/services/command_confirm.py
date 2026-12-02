@@ -79,7 +79,7 @@ class Confirmations:
     async def command(self, command: str, argv: list, *, remote_host: str | None = None,
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
-                      run_later=()) -> bool:
+                      run_later=(), once: bool = False) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -87,7 +87,8 @@ class Confirmations:
         for a delete outside the working folder, how allow deletes (`delete_to_trash.card_mode`); the card says it.
         `run_later` (HR-3 part 1): what it writes that runs later, where the kernel's hold doesn't stand (the gate's
         click-lift rule): the outside card names it, and the command's own card is this time only
-        (`approvals._command_request`)."""
+        (`approvals._command_request`). `once` (S1-R1): the gate routed a rule to the card that leaves the sandbox, so
+        it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant)."""
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
@@ -133,7 +134,7 @@ class Confirmations:
                     reading=card_purpose.frame_reading(frame, shell),     # the frame's reading, not a second one
                     run_later=run_later),
                 model_title=f"Run `{shell[:80]}` outside the sandbox?{net}", detail=shell,
-                why=why, frame=frame)
+                why=why, frame=frame, **({"conversation_ok": False, "once_only": True} if once else {}))
         elif remote_host:
             # A remote command takes none of the shortcuts: the local risk grade describes a binary on THIS
             # machine, and `git` over there is not the same program (P3b 裁决③). `remote` is answered this

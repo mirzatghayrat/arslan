@@ -809,8 +809,7 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
             # carries every rule the command matched and no reason of the model's. v0.1.66: this replaces #1052's
             # refusal of a launchctl verb that acts; only that click still starts launchctl.
             return await _outside_card(d, args, confirm_command, conversation_id, routed=routed)
-        if (rules and rules <= GO_RULES and rules <= await _go_rules() and not d.lift
-                and not await _asks_for_everything()):
+        if _is_go(d.command, rules, d.cwd) and not d.lift and not await _asks_for_everything():
             # S1-R1: the kernel holds what these rules guard inside the sandbox (the S1 table's "go"), so no card.
             return None
     if (d.verdict.level == "run" and not d.lift and not await _asks_for_everything()
@@ -826,7 +825,10 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
 
 
 #: S1-R1 (the S1 table, the user's decision of 2026-11-30, #1041): inside the sandbox these rules only repeat what the
-#: kernel holds, so they show no card there. `delete-outside` only where no writable root holds home (`_go_rules`).
+#: kernel holds, so they show no card there. `delete-outside` only for a delete whose every target is in the run's own
+#: temp folder or the commands cache (`_deletes_only_in_run_temp`): the user's allowed folders are writable roots too
+#: (S4b-0), real folders where a delete is permanent, so a delete the kernel would let through anywhere else keeps its
+#: card (the audit's narrowing of S1-R1).
 GO_RULES = frozenset({"force-kill", "delete-outside"})
 #: S1-R1: the kernel holds these inside, so the command can't work there and goes straight to the card that leaves the
 #: sandbox. `outside-reach` is read inside only for launchctl (#1052). `login-items` routes for launchd and `defaults`,
@@ -838,10 +840,35 @@ ROUTED_NOTE = ("This command can't work inside the sandbox ({rules}); only the u
                "outside. Tell the user what you needed, or do it another way.")
 
 
-async def _go_rules() -> frozenset[str]:
-    """The go rules for this run: `delete-outside` only where no writable root holds home (`_work_folder_holds_home`:
-    the work folder, its temp and the commands cache are the writable roots, and only the first can hold home)."""
-    return GO_RULES if not await _work_folder_holds_home() else GO_RULES - {"delete-outside"}
+#: A stand-in for the run's temp folder inside the work folder, for the policy's second reading
+#: (`_deletes_only_in_run_temp`).
+_RUN_TEMP_STAND_IN = "./.arslan-run-temp"
+_TMPDIR_EXPANSION = re.compile(r"\$\{TMPDIR\}|\$TMPDIR(?![A-Za-z0-9_])")
+
+
+def _deletes_only_in_run_temp(command: str, cwd) -> bool:
+    """S1-R1: every delete `delete-outside` saw in `command` is in the run's own temp folder or the commands cache. The
+    command is read again with `$TMPDIR` (only as an expansion: a command that sets TMPDIR itself, or reads it any
+    other way, fails), the run's temp folder and the commands cache written as a folder inside the work folder; if
+    `delete-outside` still fires (a `..`, a `find -delete`, any other target), it isn't. Fails closed."""
+    from server.services import execution_context, run_temp, terminal_policy
+    text = str(command or "")
+    if text.count("TMPDIR") != len(_TMPDIR_EXPANSION.findall(text)):
+        return False
+    stand_in = _TMPDIR_EXPANSION.sub(_RUN_TEMP_STAND_IN, text)
+    folders = [str(run_temp.cache("commands"))]
+    run_id = execution_context.current_run_id()
+    if run_id is not None:
+        folders.append(str(run_temp.folder(run_id)))
+    for folder in sorted({f for f in folders if f}, key=len, reverse=True):
+        stand_in = stand_in.replace(folder, _RUN_TEMP_STAND_IN)
+    return stand_in != text and "delete-outside" not in terminal_policy.ask_rules(stand_in, cwd=cwd)
+
+
+def _is_go(command: str, rules: set[str], cwd) -> bool:
+    """S1-R1: every rule is a go rule, and a `delete-outside` deletes only in the run's temp folder or the cache."""
+    return bool(rules) and rules <= GO_RULES and (
+        "delete-outside" not in rules or _deletes_only_in_run_temp(command, cwd))
 
 
 def _routers(command: str, rules: set[str]) -> list[str]:
@@ -892,7 +919,8 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     _approvals.LAST_ANSWERED_BY.set(None)
     from server.services import permissions
     permissions.LAST_DECISION.set(None)        # v0.1.66: nor an earlier decision, for `clicked` below
-    if not await confirm_command(command, argv, sandbox="outside", why=why, **d.net_kw, **_delete_kw(d, True),
+    once = {"once": True} if routed else {}           # S1-R1: a routed card is this time only
+    if not await confirm_command(command, argv, sandbox="outside", why=why, **once, **d.net_kw, **_delete_kw(d, True),
                                  **({"run_later": d.later_line} if d.later_line else {})):
         result = {"ok": False, "error": _declined("user declined running this command outside the sandbox", "running this command outside the sandbox")}
         return result

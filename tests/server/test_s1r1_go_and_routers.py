@@ -1,9 +1,10 @@
 """S1-R1 (the S1 table §6; the user's decision S1 of 2026-11-30, applied by the rule table, #1041): inside the sandbox,
 where the sandbox is the boundary,
 
-- the **go** rules show no card: `force-kill` (signals reach only the same sandbox) and `delete-outside` where no
-  writable root holds home (the kernel refuses a delete outside the work folder). Where the work folder is home or
-  holds it, `delete-outside` keeps its card, and so does every rule outside the sandbox;
+- the **go** rules show no card: `force-kill` (signals reach only the same sandbox) and `delete-outside` only for a
+  delete whose every target is in the run's own temp folder or the commands cache (the audit's narrowing: the user's
+  allowed folders are writable roots too, and a delete there is permanent). Every other delete keeps its card, and so
+  does every rule wherever the command isn't confined for this run;
 - the **router** rules go straight to the card that leaves the sandbox, raised by the gate with no reason of the
   model's on it, instead of a card that runs the command inside where it can't work: `keychain-write`,
   `system-settings`, `open-app`, `screen-clipboard`, `login-items` (launchd and `defaults`, not crontab) and
@@ -63,16 +64,10 @@ async def _check(command, cards, **args):
     return await command_gate.check("run_command", {"command": command, **args}, _turn(cards))
 
 
-def _home(gate, holds: bool):
-    async def answer():
-        return holds
-    gate.setattr(command_gate, "_work_folder_holds_home", answer)
-
-
 # ── go ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-GO = {"force-kill": "kill -9 4242", "delete-outside": "rm -rf ~/old-build",
-      "run 766's delete in its own temp": 'WORKDIR="$TMPDIR/review"; rm -rf "$WORKDIR" && mkdir -p "$WORKDIR"'}
+GO = {"force-kill": "kill -9 4242", "a delete in the run's temp": 'rm -rf "$TMPDIR/review" && mkdir -p "$TMPDIR/review"',
+      "the whole temp folder": 'rm -rf "${TMPDIR}"'}
 
 
 @pytest.mark.parametrize("name", list(GO))
@@ -82,20 +77,41 @@ async def test_a_go_rule_inside_the_sandbox_shows_no_card(gate, name):
     assert isinstance(plan, command_gate.CommandPlan) and not plan.run_outside and cards == []
 
 
-@pytest.mark.parametrize("command", [GO["delete-outside"], GO["run 766's delete in its own temp"]])
-async def test_where_the_work_folder_is_home_a_delete_still_asks(gate, command):
-    """The decision's condition, kept exactly: no card only where no writable root holds home."""
-    _home(gate, True)
+#: Deletes that keep their card: anywhere the kernel would let them through but the run's temp and cache (an allowed
+#: folder is a writable root: the user's own, where a delete is permanent), and every form the reading can't pin.
+KEEPS_ITS_CARD = {
+    "an allowed folder": "rm -rf ~/zz-allowed/build",
+    "home": "rm -rf ~/old-build",
+    "a variable the reading can't follow (run 766's own line)":
+        'WORKDIR="$TMPDIR/review"; rm -rf "$WORKDIR" && mkdir -p "$WORKDIR"',
+    "a command that sets TMPDIR": 'TMPDIR=~/zz-allowed rm -rf "$TMPDIR/x"',
+    "a default it falls back to": 'rm -rf "${TMPDIR:-/tmp}/x"',
+    "out of temp by ..": 'rm -rf "$TMPDIR/../x"',
+    "a second target elsewhere": 'rm -rf "$TMPDIR/x" ~/zz-allowed/y',
+    "another delete beside it": 'rm -rf "$TMPDIR/x"; find ~ -name zz -delete',
+}
+
+
+@pytest.mark.parametrize("name", list(KEEPS_ITS_CARD))
+async def test_a_delete_outside_the_runs_temp_keeps_its_card(gate, name):
     cards = []
-    await _check(command, cards)
+    await _check(KEEPS_ITS_CARD[name], cards)
     assert len(cards) == 1 and cards[0].get("sandbox") != "outside"
 
 
-async def test_force_kill_needs_no_home_condition(gate):
-    _home(gate, True)
-    cards = []
-    await _check(GO["force-kill"], cards)
-    assert cards == []
+async def test_a_delete_in_the_runs_own_temp_folder_by_its_path(gate, monkeypatch, tmp_path):
+    """The run's temp folder and the commands cache, written as paths, count as the temp itself."""
+    from server.services import execution_context, run_temp
+    monkeypatch.setattr(run_temp, "folder", lambda key: tmp_path / "run-temp")
+    monkeypatch.setattr(run_temp, "cache", lambda preset: tmp_path / "commands-cache")
+    with execution_context.bind_run(7):
+        for command in (f"rm -rf {tmp_path}/run-temp/x", f"rm -rf {tmp_path}/commands-cache/npm"):
+            cards = []
+            await _check(command, cards)
+            assert cards == [], command
+        cards = []
+        await _check(f"rm -rf {tmp_path}/elsewhere", cards)
+        assert len(cards) == 1
 
 
 async def test_ask_every_step_still_asks_for_a_go_rule(gate):
@@ -103,23 +119,49 @@ async def test_ask_every_step_still_asks_for_a_go_rule(gate):
         return True
     gate.setattr(command_gate, "_asks_for_everything", yes)
     cards = []
-    await _check(GO["delete-outside"], cards)
+    await _check(GO["a delete in the run's temp"], cards)
     assert len(cards) == 1
 
 
-async def test_outside_the_sandbox_a_go_rule_keeps_its_card(gate):
-    """Until S1-R6: with the sandbox off the command runs outside, where nothing but this card holds it."""
-    async def no():
-        return False
-    gate.setattr(command_gate, "_sandbox_enabled", no)
+# ── "go" means confined for this run (the launchctl hold's matrix) ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("command", [GO["force-kill"], GO["a delete in the run's temp"]])
+@pytest.mark.parametrize("where", ["confined", "let out with a click", "a stored grant", "sandbox off",
+                                   "seatbelt unavailable"])
+async def test_a_go_rule_shows_no_card_only_where_the_run_is_confined(gate, command, where):
+    """Until S1-R6, a command that runs outside keeps its card for a go rule, however it got out: a click on its
+    outside card (which names the rule), a stored grant (no click: the command's own card), the sandbox switched off or
+    unable to start. Full access's no-click yes on that card is `test_full_access_never_answers_a_go_rule_outside`."""
+    args = {}
+    if where == "let out with a click":
+        args = {"outside_sandbox": True, "why": "stand-in reason"}
+    elif where == "a stored grant":
+        async def grant(*_a, **_kw):
+            return object()
+        gate.setattr(command_gate, "_outside_grant", grant)
+    elif where == "sandbox off":
+        async def no():
+            return False
+        gate.setattr(command_gate, "_sandbox_enabled", no)
+    elif where == "seatbelt unavailable":
+        gate.setattr(command_sandbox, "available", lambda: False)
     cards = []
-    await _check(GO["delete-outside"], cards)
-    assert len(cards) == 1
+    await _check(command, cards, **args)
+    assert (cards == []) is (where == "confined"), cards
+    if where == "let out with a click":
+        assert [c.get("sandbox") for c in cards] == ["outside"]
+
+
+def test_full_access_never_answers_a_go_rule_outside():
+    for rules in (["force-kill"], ["delete-outside"]):
+        request = permissions.Request(kind="outside", target="*", title="t", detail="kill -9 4242",
+                                      frame={"rules": rules})
+        assert not permissions._widened(request, "full_access"), rules
 
 
 async def test_a_go_rule_with_another_rule_keeps_the_card(gate):
     cards = []
-    await _check("rm -rf ~/old-build && git push origin main", cards)
+    await _check('rm -rf "$TMPDIR/x" && git push origin main', cards)
     assert len(cards) == 1 and cards[0].get("sandbox") != "outside"
 
 
@@ -138,6 +180,7 @@ async def test_a_router_goes_straight_to_the_card_that_leaves_the_sandbox(gate, 
     assert isinstance(plan, command_gate.CommandPlan) and plan.run_outside
     [card] = cards
     assert card.get("sandbox") == "outside" and not card.get("why")          # never the model's reason
+    assert card.get("once") is True                # this time only: the routed card offers no wider scope
     assert plan.holds_launchctl                    # the stub's yes isn't the user's click: the floor still holds it
 
 
@@ -172,6 +215,28 @@ async def test_crontab_and_apple_events_keep_their_own_card(gate, command):
     cards = []
     await _check(command, cards)
     assert len(cards) == 1 and cards[0].get("sandbox") != "outside"
+
+
+class _Asker:
+    def __init__(self):
+        self.frames: list[dict] = []
+
+    async def __call__(self, frame):
+        self.frames.append(frame)
+        return {"approved": False, "scope": None, "note": "", "by": "mac"}
+
+
+@pytest.mark.parametrize("routed", [True, False])
+async def test_a_routed_card_offers_this_time_only(execution_db, gate, routed):
+    """The audit's property: a card reached by routing a rule offers no scope wider than that rule's own card (once-only
+    for keychain-write and system-settings): no "In this conversation", which would store S4a's grant for every later
+    command. The model's own outside card keeps it (the control)."""
+    from server.services import command_confirm
+    asker = _Asker()
+    with permissions.asking_with(asker):
+        await command_confirm.Confirmations("c-s1r1").command(ROUTERS["keychain-write"], [], sandbox="outside",
+                                                             once=routed)
+    assert asker.frames[0]["options"] == (["once"] if routed else ["once", "conversation"])
 
 
 def test_full_access_still_asks_on_a_routed_card():

@@ -307,19 +307,10 @@ def test_a_relative_delete_after_cd_is_judged_where_it_runs(tmp_path, text, verd
     assert (result.level, result.rule) == verdict
 
 
-async def test_by_default_a_relative_delete_outside_the_folder_runs_in_the_sandbox_unless_home_is_the_folder(
-        execution_db, monkeypatch, tmp_path):
-    """S1-R1 (the S1 decision, #1041): in the sandbox, where no writable root holds home, the kernel holds a delete
-    outside the work folder, so it shows no card; where the work folder is home or holds it, it keeps its card."""
-    from server.orchestrator import command_gate
+async def test_by_default_a_relative_delete_outside_the_folder_gets_its_card(execution_db, monkeypatch, tmp_path):
     work = tmp_path / "zz-work"
     work.mkdir()
     async with execution_db() as session:
         await settings_service.update_settings(session, {"workspace_dir": str(work)})
-    assert await _run(monkeypatch, "cd .. && rm zz-file") == ([], ["cd .. && rm zz-file"])
-    assert await _run(monkeypatch, "rm zz-file") == ([], ["rm zz-file"])
-
-    async def holds_home():
-        return True
-    monkeypatch.setattr(command_gate, "_work_folder_holds_home", holds_home)
     assert await _run(monkeypatch, "cd .. && rm zz-file") == (["cd .. && rm zz-file"], [])
+    assert await _run(monkeypatch, "rm zz-file") == ([], ["rm zz-file"])
