@@ -38,7 +38,7 @@ def test_the_commands_profile_never_starts_launchctl(tmp_path):
     (Xcode's simulator runtimes ship their own, #1052 review)."""
     text = _commands_profile(tmp_path)
     assert DENY in text
-    assert text.index(DENY) > text.index("(allow process-exec process-fork)")
+    assert text.index(DENY) > text.rindex("(allow process-exec")      # after the last allow, not just the first
 
 
 def test_the_outside_floor_holds_it_only_where_it_holds_the_run_later_files(tmp_path):
@@ -525,7 +525,12 @@ def _spellings(label: str) -> dict[str, str]:
             "a variable": f"X=launchctl; $X disable {target}",
             "a python subprocess": f"python3 -c \"import subprocess; subprocess.run(['launchctl', 'disable', "
                                    f"'{target}'])\"",
-            "a link in the work folder": f"ln -s /bin/launchctl ./lc && ./lc disable {target}"}
+            "a link in the work folder": f"ln -s /bin/launchctl ./lc && ./lc disable {target}",
+            # #1075 follow-up: a link named after nothing launchd-like (the real-path rule), and a script whose
+            # interpreter is launchctl (run by its relative path, as `_shebang` below)
+            "a link under another name": f"ln -s /bin/launchctl ./svc && ./svc disable {target}",
+            "a script whose interpreter is launchctl": f"mkdir -p gui/{os.getuid()} && printf '#!/bin/launchctl "
+                                                       f"disable\\n' > {target} && chmod +x {target} && {target}"}
 
 
 @pytest.mark.macos
@@ -543,14 +548,15 @@ def test_no_spelling_of_launchctl_changes_launchds_state_from_the_sandbox(scratc
 
 @pytest.mark.macos
 @macos
-def test_control_the_same_call_changes_launchds_state_without_the_deny(scratch):
-    """K2's pattern: without the deny the call goes through, so the refusals above are the deny's. It changes the fixed
-    throwaway label and puts it back as it was."""
+@pytest.mark.parametrize("spelling", ["plain", "a link under another name", "a script whose interpreter is launchctl"])
+def test_control_the_same_call_changes_launchds_state_without_the_deny(scratch, spelling):
+    """K2's pattern: without the deny the call goes through, so the refusals above are the deny's (#1075 follow-up:
+    the renamed link and the script too). It changes the fixed throwaway label and puts it back as it was."""
     prior = _state(LABEL)
     profile = _commands_profile(scratch).replace(DENY, "")
     assert DENY not in profile
     try:
-        result = _sandboxed(profile, f"launchctl disable gui/{os.getuid()}/{LABEL}", scratch)
+        result = _sandboxed(profile, _spellings(LABEL)[spelling], scratch)
         assert result.returncode == 0 and _state(LABEL) == "disabled", result.stderr
     finally:
         _put_back(LABEL, prior)
@@ -623,7 +629,7 @@ def test_an_mcp_servers_profile_never_starts_launchctl(tmp_path):
     `process-exec` allow."""
     (tmp_path / "granted").mkdir()
     text = _mcp_profile(tmp_path, tmp_path / "granted")
-    assert DENY in text and text.index("(allow process-exec") < text.index(DENY)
+    assert DENY in text and text.rindex("(allow process-exec") < text.index(DENY)    # after the last allow
 
 
 def test_computation_runs_only_its_own_interpreter(tmp_path):
@@ -634,51 +640,74 @@ def test_computation_runs_only_its_own_interpreter(tmp_path):
     assert "(deny process-exec)" in text and "launchctl" not in text.lower()
 
 
-def _run(profile: str, argv: list[str], folder: Path) -> subprocess.CompletedProcess:
+def _run(profile: str, argv: list[str], folder: Path, cwd: Path | None = None) -> subprocess.CompletedProcess:
     """`argv` itself under `profile` (an MCP server is started as its program, not through a shell: /bin isn't in
     its profile's reads)."""
     path = folder / "profile.sb"
     path.write_text(profile)
-    return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(path), *argv], cwd=folder, capture_output=True,
+    return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(path), *argv], cwd=cwd or folder, capture_output=True,
                           text=True, timeout=20, stdin=subprocess.DEVNULL)
+
+
+def _shebang(folder: Path, label: str) -> str:
+    """#1075 follow-up: a script whose interpreter is launchctl. Run as `gui/<uid>/<label>` from `folder`, the kernel
+    hands launchctl that relative path as its last argument, so `#!/bin/launchctl disable` disables the label."""
+    target = f"gui/{os.getuid()}/{label}"
+    script = folder / target
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("#!/bin/launchctl disable\n")
+    script.chmod(0o755)
+    return target
 
 
 def _mcp_spellings(granted: Path, label: str) -> dict[str, list[str]]:
     target = f"gui/{os.getuid()}/{label}"
-    link = granted / "launchctl"
-    if not link.is_symlink():
-        link.symlink_to("/bin/launchctl")
+    link, renamed = granted / "launchctl", granted / "svc"
+    for each in (link, renamed):
+        if not each.is_symlink():
+            each.symlink_to("/bin/launchctl")
+    _shebang(granted, label)
     return {"the program": ["/bin/launchctl", "disable", target],
             "through env": ["/usr/bin/env", "/bin/launchctl", "disable", target],
-            "a link in a granted folder": [str(link), "disable", target]}
+            "a link in a granted folder": [str(link), "disable", target],
+            # #1075 follow-up: judged by its real path, whatever the link is called
+            "a link under another name": [str(renamed), "disable", target],
+            "a script whose interpreter is launchctl": [target]}
+
+
+MCP_SPELLINGS = ["the program", "through env", "a link in a granted folder", "a link under another name",
+                 "a script whose interpreter is launchctl"]
 
 
 @pytest.mark.macos
 @macos
-@pytest.mark.parametrize("spelling", ["the program", "through env", "a link in a granted folder"])
+@pytest.mark.parametrize("spelling", MCP_SPELLINGS)
 def test_an_mcp_server_doesnt_change_launchds_state(scratch, spelling):
     granted = scratch / "granted"
     granted.mkdir(exist_ok=True)
     prior = _state(LABEL)
     try:
-        result = _run(_mcp_profile(scratch, granted), _mcp_spellings(granted, LABEL)[spelling], scratch)
-        assert result.returncode != 0 and _state(LABEL) == prior, result.stderr
+        result = _run(_mcp_profile(scratch, granted), _mcp_spellings(granted, LABEL)[spelling], scratch, cwd=granted)
+        # #1075 follow-up: refused by the profile (EPERM), not failing some other way
+        assert result.returncode != 0 and REFUSED in result.stderr and _state(LABEL) == prior, result.stderr
     finally:
         _put_back(LABEL, prior)
 
 
 @pytest.mark.macos
 @macos
-def test_control_an_mcp_profile_without_the_deny_lets_launchd_change(scratch):
-    """The measurement before this follow-up, kept as the control: without the deny the server's call goes through.
-    It changes the throwaway label and puts it back as it was."""
+@pytest.mark.parametrize("spelling", MCP_SPELLINGS)
+def test_control_an_mcp_profile_without_the_deny_lets_launchd_change(scratch, spelling):
+    """The measurement before this follow-up, kept as the control: without the deny the server's call goes through,
+    for every spelling above (#1075 follow-up: not only the direct one), so each refusal is the deny's. It changes the
+    throwaway label and puts it back as it was."""
     granted = scratch / "granted"
     granted.mkdir(exist_ok=True)
     profile = _mcp_profile(scratch, granted).replace(DENY, "")
     assert DENY not in profile
     prior = _state(LABEL)
     try:
-        result = _run(profile, _mcp_spellings(granted, LABEL)["the program"], scratch)
+        result = _run(profile, _mcp_spellings(granted, LABEL)[spelling], scratch, cwd=granted)
         assert result.returncode == 0 and _state(LABEL) == "disabled", result.stderr
     finally:
         _put_back(LABEL, prior)
@@ -697,3 +726,37 @@ def test_computation_cant_start_launchctl(scratch):
         assert result.returncode != 0 and REFUSED in result.stderr and _state(LABEL) == prior, result.stderr
     finally:
         _put_back(LABEL, prior)
+
+
+# ── `open` from an MCP server (#1075 follow-up, the audit's case) ──────────────────────────────────────────────────
+
+def _probe_app(folder: Path) -> tuple[Path, Path]:
+    """A throwaway app bundle named after the probe's label, whose executable only writes a marker into the test's
+    folder; it is never registered with LaunchServices (no `lsregister`)."""
+    marker = folder / "launched"
+    app = folder / "granted" / f"{LABEL}.app"
+    (app / "Contents" / "MacOS").mkdir(parents=True, exist_ok=True)
+    (app / "Contents" / "Info.plist").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
+        f"<key>CFBundleExecutable</key><string>{LABEL}</string><key>CFBundleIdentifier</key><string>{LABEL}</string>"
+        "<key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n")
+    executable = app / "Contents" / "MacOS" / LABEL
+    executable.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+    executable.chmod(0o755)
+    return app, marker
+
+
+@pytest.mark.macos
+@macos
+def test_an_mcp_server_cant_open_an_app(scratch):
+    """The MCP preset allows no Mach lookup, so `open` never reaches LaunchServices: the app isn't launched (and isn't
+    registered). Its executable, started directly, writes the marker (the control: the app works). Not measured: a
+    control through `open` itself, which would register the app with LaunchServices, a write the user hasn't allowed;
+    so this shows `open` fails here, not which rule stops it."""
+    granted = scratch / "granted"
+    granted.mkdir(exist_ok=True)
+    app, marker = _probe_app(scratch)
+    result = _run(_mcp_profile(scratch, granted), ["/usr/bin/open", str(app)], scratch, cwd=granted)
+    assert result.returncode != 0 and not marker.exists(), (result.returncode, result.stderr)
+    control = subprocess.run([str(app / "Contents" / "MacOS" / LABEL)], capture_output=True, timeout=10)
+    assert control.returncode == 0 and marker.exists()
