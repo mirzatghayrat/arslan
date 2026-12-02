@@ -46,15 +46,14 @@ def _shape(db_path) -> tuple[set[str], set[str]]:
 
 
 async def _before_0076(db_path) -> None:
-    """An install as main left it before this PR. A real first launch, so the views and triggers a
-    real install has are there (SQLite checks them all again after DROP COLUMN). Then the old model's
+    """An install as main left it before this PR. A real first launch, so the triggers a real install
+    has are there (SQLite checks them all again after DROP COLUMN; the v1 views went with 0104). Then the old model's
     `project_levels`, 0063's `project_habits`, 0076 forgotten, and a project with a level, a
     checkpoint and a rule."""
     await _boot(db_path)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:
-            assert conn.execute(sa.text("SELECT count(*) FROM sqlite_master WHERE type = 'view'")).scalar()
             assert conn.execute(sa.text("SELECT count(*) FROM sqlite_master WHERE type = 'trigger'")).scalar()
             conn.exec_driver_sql("DROP TABLE project_levels")
             conn.exec_driver_sql(OLD_LEVELS)

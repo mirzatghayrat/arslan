@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 
 from arslan.llm import trajectory
 
-from server.orchestrator import on_demand, parallel_reads
+from server.orchestrator import on_demand, parallel_reads, run_trace
 from server.orchestrator.command_gate import refuses_commands
 from server.orchestrator.model_step import _SENT_IS_FINAL
 from server.orchestrator.tool_loop import (  # tool_loop imports this module when a batch runs, not at its own import
@@ -149,12 +149,14 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
         if not steered and index and steerable and steer_box and not cut_off \
                 and steering.waiting(steer_box):
             steered = True
-        if steered and not (reads is not None and reads.has(index)):
-            _record_tool_result(name, {}, {"ok": False, "external": False, "code": "skipped_for_message",
-                                           "error": SKIPPED_FOR_MESSAGE},
-                                emit, tool_trace, json.dumps({"tool": name, "args": {}}), convo)
-            continue
-        verdict = await _one_call(request, state, batch, index, name, fn, neutral_call)
+        # RL1: everything this call emits and records carries its serial (`run_trace.handling_call`), a refusal too.
+        with run_trace.handling_call():
+            if steered and not (reads is not None and reads.has(index)):
+                _record_tool_result(name, {}, {"ok": False, "external": False, "code": "skipped_for_message",
+                                               "error": SKIPPED_FOR_MESSAGE},
+                                    emit, tool_trace, json.dumps({"tool": name, "args": {}}), convo)
+                continue
+            verdict = await _one_call(request, state, batch, index, name, fn, neutral_call)
         if isinstance(verdict, Ends):
             return verdict.result
     # Each handled call appended one record; bind them to the call ids. The
@@ -337,7 +339,8 @@ async def _capability_card(request: TurnRequest, state: TurnState, call: Call,
     if name in ("propose_capability", "create_skill", "import_memories") and (name in state.wired_keys
                                                                                or on_demand_call):
         # 0.1.57 §3: the install-and-retry card; v0.1.64 CAP2a: the save-a-skill card, on the
-        # same channel (DELETE-BY: v0.1.65, when "for you to look at" takes a written skill); CAP8b: the
+        # same channel (DELETE-BY: v0.1.67, when "for you to look at" takes a written skill; v0.1.66: it
+        # holds only a job's glance checks so far); CAP8b: the
         # memory import card. A blocking ask in THIS window (confirm_command carries it); a job or a
         # turn nobody watches adds nothing. On success the tools are read again, so the new
         # capability (or read_skill's list) is there for the rest of this turn.

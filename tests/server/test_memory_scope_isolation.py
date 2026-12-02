@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 import server.db.session as db_session
-from server.db.models import Base, Learning, MemoryProposal, UserFact
+from server.db.models import Base, MemoryEntry
 from server.orchestrator.tool_caller import ToolCaller, reset_caller, set_caller
 from server.registry.memory_executors import RememberExecutor
 from tests.server import pre_0103
@@ -84,74 +84,5 @@ async def test_unknown_actor_is_refused_not_treated_as_host(maker):
     assert "unknown caller actor" in out["error"]
     # and nothing was written
     async with maker() as db:
-        facts = (await db.execute(select(UserFact))).scalars().all()
+        facts = (await db.execute(select(MemoryEntry))).scalars().all()
     assert facts == []
-
-
-# ---------------------------------------------------------------------------
-# spawn writes its own well directly (Tier1, no scope violation)
-# ---------------------------------------------------------------------------
-
-
-
-# ---------------------------------------------------------------------------
-# spawn writing a GLOBAL table (fact/note) always downgrades to a Tier2 proposal
-# ---------------------------------------------------------------------------
-
-
-
-# ---------------------------------------------------------------------------
-# host writing a spawn's preference always proposes (needs an explicit target)
-# ---------------------------------------------------------------------------
-
-
-
-# ---------------------------------------------------------------------------
-# preference delete — ownership guard (Task 5 self-check, Minor #3): a spawn
-# may only ever propose deleting its OWN preferences; host always needs an
-# explicit target (mirrors the append/overwrite case above). Task 5's accept
-# endpoint reads provenance["target_spawn_id"] to materialize the delete, so
-# it must always be present and correct on the proposal row.
-# ---------------------------------------------------------------------------
-
-
-
-# ---------------------------------------------------------------------------
-# cross-well supersede rejection
-# ---------------------------------------------------------------------------
-
-
-
-# ---------------------------------------------------------------------------
-# Fix 2 (whole-branch review, cross-well ownership symmetry): a spawn
-# proposing to delete a learning must be scoped to its OWN well, exactly
-# like supersede above and preference-delete's ownership guard -- otherwise
-# the human accepting the proposal is blind to it being another spawn's
-# memory. Note-delete has no per-spawn ownership concept (notes are global)
-# so it stays an unrestricted Tier2 proposal, but the reason is annotated
-# so the cross-scope nature is visible to the human. Host is unrestricted.
-# ---------------------------------------------------------------------------
-
-
-
-async def test_spawn_delete_orphan_learning_with_no_spawn_id_is_refused(maker):
-    """spawn_id is nullable on Learning -- an orphaned/legacy row with no
-    owner at all is exactly as out-of-scope for a spawn as another spawn's
-    row (never silently treated as "fair game" just because it's unowned)."""
-    await _seed_spawn(maker, 28, "分身28")
-    async with maker() as db:
-        orphan = Learning(content="没有主人的心得", source_kind="distill",
-                          source_ref={}, spawn_id=None)
-        db.add(orphan)
-        await db.commit()
-        orphan_id = orphan.id
-
-    out = await _remember(
-        {"kind": "learning", "action": "delete", "target_id": orphan_id},
-        ToolCaller(actor="spawn", spawn_id=28, conversation_id="c1"))
-    assert out["ok"] is False
-
-    async with maker() as db:
-        proposals = (await db.execute(select(MemoryProposal))).scalars().all()
-    assert proposals == []
-

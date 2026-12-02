@@ -94,14 +94,14 @@ export default function Materials({ mode = "browse" }: { mode?: "browse" | "feed
         </p>
         <ul className="space-y-2">{found.results.map(hit => <li key={hit.ref}>
           <button data-testid="materials-hit" className="w-full rounded-xl border border-border p-4 text-left hover:bg-foreground/5" onClick={() => openHit(hit)}>
-            <span className="flex items-center gap-3"><FileText size={18} className="shrink-0 text-primary" /><span className="min-w-0 flex-1 break-words text-sm">{hit.title}</span><span className="text-xs text-muted-foreground">{t(`brain.kind_${hit.kind}`)}</span></span>
+            <span className="flex items-center gap-3"><FileText size={18} className="shrink-0 text-primary-text" /><span className="min-w-0 flex-1 break-words text-sm">{hit.title}</span><span className="text-xs text-muted-foreground">{t(`brain.kind_${hit.kind}`)}</span></span>
             {hit.snippet && <span className="mt-1 line-clamp-2 block text-xs text-muted-foreground">{hit.snippet}</span>}
           </button></li>)}</ul>
         {found.truncated && <p className="text-xs text-muted-foreground">{t("brain.materials_search_truncated")}</p>}
       </section>
       : <ul className="space-y-2">{leaves.filter(leaf => leaf.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map(leaf => <li key={leaf.ref}>
         <button className="flex w-full items-center gap-3 rounded-xl border border-border p-4 text-left hover:bg-foreground/5" onClick={() => setPicked(leaf)}>
-          <FileText size={18} className="shrink-0 text-primary" /><span className="min-w-0 flex-1 break-words text-sm">{leaf.label}</span><span className="text-xs text-muted-foreground">{t(`brain.kind_${leaf.kind}`)}</span></button>
+          <FileText size={18} className="shrink-0 text-primary-text" /><span className="min-w-0 flex-1 break-words text-sm">{leaf.label}</span><span className="text-xs text-muted-foreground">{t(`brain.kind_${leaf.kind}`)}</span></button>
       </li>)}</ul>}
     </div></div>
     {picked?.kind === "note" ? <NoteEditor noteId={Number(picked.ref.split(":")[1])} onClose={() => setPicked(null)} onChanged={() => void refresh()} allLabels={leaves.map(leaf => leaf.label)} onOpenNote={pickNote} />

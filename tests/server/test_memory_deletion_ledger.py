@@ -193,13 +193,11 @@ async def test_status_detects_ahead_and_corrupt_records(execution_db):
         assert target.read_bytes() == b"corrupt synthetic file"
 
 
-async def test_legacy_expert_preference_commit_also_updates_ledger(execution_db, monkeypatch):
-    # C7c-3b removed the spawn preferences route; an entry mapped from an expert's preferences is deleted through
-    # the companion route, whose repository dependency syncs the ledger after the commit. Since C7c-5c (0103) the
-    # entry is global and `spawns` is at most an empty stub with no memory_facts: the legacy erase is a no-op.
+async def test_a_delete_through_the_companion_route_also_updates_ledger(execution_db, monkeypatch):
+    # The companion route's repository dependency syncs the ledger after the commit. (This test used to map the entry
+    # from an expert's preferences; that mapping went with memory_legacy_map in 0104, v0.1.66.)
     import httpx
     from fastapi import FastAPI
-    from sqlalchemy import text
 
     from server import auth
     from server.api.companion import router
@@ -207,11 +205,6 @@ async def test_legacy_expert_preference_commit_also_updates_ledger(execution_db,
     content = "Synthetic expert preference"
     async with repository() as repo:
         entry = await repo.create(MemoryWrite(content=content, scope=MemoryScope(kind="global")), MemoryActor(origin="user"))
-    async with execution_db() as db:
-        await db.execute(text("CREATE TABLE spawns (id INTEGER PRIMARY KEY)"))        # what 0103 may leave
-        await db.execute(text("UPDATE memory_legacy_map SET source_table='spawns', source_key='3:0', "
-                              "migration_note='needs_review' WHERE entry_id=:id"), {"id": entry["id"]})
-        await db.commit()
     monkeypatch.setattr(auth, "active_token", lambda: "synthetic-ledger-token")
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")

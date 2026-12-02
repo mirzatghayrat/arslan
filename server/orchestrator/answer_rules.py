@@ -299,7 +299,7 @@ WORK_ASK_ONLY_WHEN_NEEDED = (
 WORK_WHAT_CAN_YOU_DO = "\n- To answer 'what can you do', call list_my_capabilities and summarize it in plain words."
 # v0.1.64 SMART-2: questions about itself, and about its own code and plans, from live sources.
 #: The old wording, byte for byte, kept for the `status_route_in_prompt` switch (OFF = this).
-#: DELETE-BY: v0.1.65, with the switch.
+#: DELETE-BY: v0.1.67, with the switch (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet).
 LEGACY_WORK_SELF_FROM_LIVE_SOURCES = (
     "\n- Questions about yourself (your version, model, sandbox, approvals, phones, SSH hosts, what failed "
     "lately) are answered from my_status and whats_new, never from memory. Questions about your own plans or "
@@ -335,7 +335,8 @@ LEGACY_CAPABILITY_SELF = "".join((*_WORK_PIECES, LEGACY_WORK_SELF_FROM_LIVE_SOUR
 # v0.1.64 SMART-5: the line used to say "use this line", and the bench's version question was answered from it with
 # no my_status call (SMART-2's self-state rule asks for the live source).
 
-#: The old wording, byte for byte, for the `status_route_in_prompt` switch. DELETE-BY: v0.1.65, with the switch.
+#: The old wording, byte for byte, for the `status_route_in_prompt` switch. DELETE-BY: v0.1.67, with the switch
+#: (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet).
 LEGACY_VERSION_LINE = (f"\n\nYou are Arslan {_settings.app_version}. When asked which version you are, your model or your "
                 "state, call my_status and answer from what it returns, and whats_new for what changed; never answer "
                 "them from this line or from memory. Only when my_status isn't offered, say this line's version.")
@@ -351,7 +352,8 @@ ANSWER_STABLE_PREFIX = "".join((
     ARSLAN_SYSTEM, ANTI_FABRICATION, NO_BACKGROUND_EXEC, CLARIFY_CHOICE_NUDGE, NO_REPASTE, OUTPUT_RULES,
     WEB_TOOL_GUIDANCE, CAPABILITY_SELF, VERSION_LINE,
 ))
-#: The prefix with the old my_status wording (`status_route_in_prompt` OFF). DELETE-BY: v0.1.65, with the switch.
+#: The prefix with the old my_status wording (`status_route_in_prompt` OFF). DELETE-BY: v0.1.67, with the switch
+#: (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet).
 LEGACY_ANSWER_STABLE_PREFIX = "".join((
     ARSLAN_SYSTEM, ANTI_FABRICATION, NO_BACKGROUND_EXEC, CLARIFY_CHOICE_NUDGE, NO_REPASTE, OUTPUT_RULES,
     WEB_TOOL_GUIDANCE, LEGACY_CAPABILITY_SELF, LEGACY_VERSION_LINE,

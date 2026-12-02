@@ -73,6 +73,11 @@ class RunRecorder:
         self.kind = kind
         self.memory_snapshot_token = memory_snapshot_token
         self._events: list[tuple[datetime, dict]] = []
+        # RL1: the call serial (`run_trace.current_call`) each tool event arrived under, by its index in _events; and
+        # each derived tool step's, by the step's id (steps are dicts written as RunStep rows, so no extra key).
+        self._event_calls: dict[int, int] = {}
+        self._step_calls: dict[int, int] = {}
+        self._refused_steps: set[int] = set()
         # Two-flag finalize latch (review I1 + residual): _finalizing blocks true
         # re-entrancy from entry; _finalized flips only AFTER the commit landed, so a
         # pre-commit cancel (write rolled back) clears the latch and lets the cancel
@@ -140,6 +145,11 @@ class RunRecorder:
     def tee(self, emit: Callable[[dict], None]) -> Callable[[dict], None]:
         def _emit(ev: dict) -> None:
             self._events.append((datetime.utcnow(), ev))
+            if ev.get("type") in ("tool_call", "tool_result"):
+                from server.orchestrator import run_trace
+                call = run_trace.current_call()
+                if call is not None:
+                    self._event_calls[len(self._events) - 1] = call
             if (ev.get("type") == "stream_chunk" and not self._finalizing
                     and not self._finalized
                     and (self._checkpoint_task is None or self._checkpoint_task.done())):
@@ -201,7 +211,9 @@ class RunRecorder:
             pending_notes.clear()
             return {"narration": text}
 
-        def add(kind, ref, detail, start, end, order, duration_ms=None):
+        self._step_calls, self._refused_steps = {}, set()
+
+        def add(kind, ref, detail, start, end, order, duration_ms=None, call=None):
             ms = duration_ms
             if ms is None:
                 ms = int((end - start).total_seconds() * 1000) if start and end else None
@@ -209,6 +221,8 @@ class RunRecorder:
                 "seq": len(steps), "order": order, "kind": kind, "ref": ref, "detail": detail,
                 "started_at": start, "ended_at": end, "duration_ms": ms,
             })
+            if call is not None:
+                self._step_calls[id(steps[-1])] = call
 
         for idx, (ts, ev) in enumerate(self._events):
             t = ev.get("type")
@@ -224,6 +238,12 @@ class RunRecorder:
                     pending_notes.append(text)
             elif t == "tool_call":
                 pending_tool = (ts, {**ev, **narration()}, idx)
+            elif t == "tool_result" and self._refused_before_its_call(idx, pending_tool):
+                # RL1: a call refused before it ran (cut off, arguments that aren't JSON or don't fit, a gate) has a
+                # result and no `tool_call`. It is its own failed step, labelled refused (`_merge_tool_trace`).
+                add("tool_call", {"tool": ev.get("tool"), "ok": False},
+                    {"args_summary": "", "summary": ev.get("summary", "")}, ts, ts, idx, call=self._event_calls[idx])
+                self._refused_steps.add(id(steps[-1]))
             elif t == "tool_result" and pending_tool is not None:
                 call_ts, call_ev, call_idx = pending_tool
                 detail = {"args_summary": call_ev.get("args_summary", ""), "summary": ev.get("summary", "")}
@@ -233,7 +253,8 @@ class RunRecorder:
                     detail["review"] = ev["review"]        # the phone's quick review (tool_review)
                 if call_ev.get("narration"):
                     detail["narration"] = call_ev["narration"]
-                add("tool_call", {"tool": ev.get("tool"), "ok": bool(ev.get("ok"))}, detail, call_ts, ts, call_idx)
+                add("tool_call", {"tool": ev.get("tool"), "ok": bool(ev.get("ok"))}, detail, call_ts, ts, call_idx,
+                    call=self._event_calls.get(call_idx))
                 pending_tool = None
             elif t == "escalation":
                 pending_esc = (ts, ev, idx)
@@ -259,7 +280,7 @@ class RunRecorder:
                 {"tool": call_ev.get("tool"), "ok": False},
                 {"args_summary": call_ev.get("args_summary", ""), "summary": "",
                  **({"narration": call_ev["narration"]} if call_ev.get("narration") else {})},
-                call_ts, last_ts, call_idx)
+                call_ts, last_ts, call_idx, call=self._event_calls.get(call_idx))
 
         if pending_esc is not None:
             esc_ts, esc_ev, esc_idx = pending_esc
@@ -435,26 +456,50 @@ class RunRecorder:
             current_task().record_run_output(self.run_id)
         return self.run_id
 
+    def _refused_before_its_call(self, idx: int, pending_tool) -> bool:
+        """RL1: a `tool_result` whose call emitted no `tool_call`: it has a serial, and no open call has it."""
+        call = self._event_calls.get(idx)
+        if call is None:
+            return False                       # recorded without serials (another loop): paired as before
+        return pending_tool is None or self._event_calls.get(pending_tool[2], call) != call
+
     def _merge_tool_trace(self, steps: list[dict]) -> None:
-        """Fold the per-turn full tool trace (run_trace) into the derived tool_call steps,
-        pairing in order. Best-effort: extra/mismatched entries are ignored."""
+        """Fold the per-turn full tool trace (run_trace) into the derived tool_call steps. RL1: a step and an entry
+        pair by their call serial; a step without one takes the next entry without one (the order, as before RL1).
+        Best-effort: extra/mismatched entries are ignored."""
         from server.orchestrator import run_trace
 
         trace = run_trace.snapshot()
-        it = iter(trace)
+        calls = getattr(self, "_step_calls", {})
+        refused_steps = getattr(self, "_refused_steps", set())
+        by_call: dict[int, int] = {}
+        for i, entry in enumerate(trace):
+            if entry.get("call") is not None:
+                by_call.setdefault(entry["call"], i)
+        taken: set[int] = set()
+        unpaired = iter([i for i, entry in enumerate(trace) if entry.get("call") is None])
         for s in steps:
             if s["kind"] != "tool_call":
                 continue
-            entry = next(it, None)
-            if entry is None:
+            call = calls.get(id(s))
+            if call is not None:
+                at = by_call.get(call)
+            else:
+                at = next((i for i in unpaired if i not in taken), None)
+            if at is None or at in taken:
                 continue
+            taken.add(at)
+            entry = trace[at]
             s["detail"] = {**s["detail"], "args_full": entry["args_full"],
                             "result_raw": entry["result_raw"], "error": entry.get("error")}
             if entry.get("paths"):
                 s["detail"]["paths"] = entry["paths"]      # INB6: run_trace.record
-            # SBX-7: steps and entries pair by order, so the denial code only lands on a step of the same tool.
+            # SBX-7: the denial code only lands on a step of the same tool (a guard from pairing by order).
             same = entry.get("tool") == s["ref"].get("tool")
             denial = entry.get("denial") if same else None
             offline = entry.get("offline") if same else None       # S2a-3 step 3, for SBX-8 (run_trace.note_offline)
+            # RL1: a call that never ran says so, with the refusal's code: no `tool_call` before its result, or R5's
+            # `executed: False` on it.
+            refused = (entry.get("code") or "refused") if id(s) in refused_steps or entry.get("not_run") else None
             s["ref"] = {**s["ref"], "ok": entry["ok"], **({"denial": denial} if denial else {}),
-                        **({"offline": offline} if offline else {})}
+                        **({"offline": offline} if offline else {}), **({"refused": refused} if refused else {})}

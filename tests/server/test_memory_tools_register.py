@@ -21,8 +21,7 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 import server.db.session as db_session
-from server.db.models import Base, UserFact
-from server.orchestrator.tool_caller import ToolCaller, reset_caller, set_caller
+from server.db.models import Base
 
 
 @pytest_asyncio.fixture
@@ -132,66 +131,6 @@ def test_native_param_schemas_cover_recall_and_remember():
     assert "target_id" in props
     required = set(remember.get("required", []))
     assert {"kind", "action", "content"} <= required
-
-
-# ---------------------------------------------------------------------------
-# RecallExecutor — 🔴 BLOCKER: sensitive-fact fail-closed isolation
-# ---------------------------------------------------------------------------
-
-async def _seed_facts(maker):
-    from sqlalchemy import text as sa_text
-    async with maker() as db:
-        db.add(UserFact(content="user's dog is named Rex", source="manual",
-                        sensitive=False, provenance={"source_kind": "manual"}))
-        db.add(UserFact(content="user's SSN is 123-45-6789", source="manual",
-                        sensitive=True, provenance={"source_kind": "manual"}))
-        await db.commit()
-        # A raw/legacy row with NULL sensitive must be treated as sensitive (fail-closed),
-        # exactly like memory.facts_text's discipline. Inserted via raw SQL because the ORM
-        # column's Python-side default=False fires even for an EXPLICIT sensitive=None
-        # (verified: UserFact(..., sensitive=None) persists as 0, not NULL) — a real NULL
-        # only occurs via a raw insert bypassing the ORM default, which is exactly the
-        # "raw insert 可产生 NULL sensitive" scenario memory.py's facts_text docstring warns about.
-        await db.execute(sa_text(
-            "INSERT INTO user_facts (content, source, sensitive, provenance) "
-            "VALUES (:c, :s, NULL, :p)"),
-            {"c": "unclassified legacy fact", "s": "auto", "p": "{}"})
-        await db.commit()
-
-
-async def _recall(monkeypatch, query="fact"):
-    """Runs RecallExecutor with the material/learning/note route (knowledge.retrieve_scoped)
-    stubbed to empty — these tests are about the fact-sensitivity throat, not FTS/vector
-    retrieval (covered separately by tests/server/test_knowledge.py)."""
-    from server.services import knowledge
-
-    async def _no_material(*a, **kw):
-        return []
-
-    monkeypatch.setattr(knowledge, "retrieve_scoped", _no_material)
-
-    from server.registry.memory_executors import RecallExecutor
-    return await RecallExecutor().execute({"query": query, "kind": "fact"})
-
-
-async def test_recall_only_returns_active_facts(maker, monkeypatch):
-    """list_facts() defaults to active-only (superseded_by IS NULL) — a superseded
-    fact must not resurface via recall."""
-    async with maker() as db:
-        old = UserFact(content="old address", source="manual", sensitive=False,
-                       provenance={"source_kind": "manual"})
-        db.add(old)
-        await db.flush()
-        old.superseded_by = 999  # pretend something replaced it
-        await db.commit()
-
-    token = set_caller(ToolCaller(actor="host", spawn_id=None, conversation_id="c1"))
-    try:
-        out = await _recall(monkeypatch, query="address")
-    finally:
-        reset_caller(token)
-    contents = {h["content"] for h in out["hits"]}
-    assert "old address" not in contents
 
 
 # ---------------------------------------------------------------------------

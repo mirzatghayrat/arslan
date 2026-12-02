@@ -36,6 +36,14 @@ describe("toUiRun", () => {
     expect(ui.steps[2].label).toBe("replay.tool_web_search"); // web_search → its label key
   });
 
+  it("RL1: a call refused before it ran says so, not that the tool was used", () => {
+    const refused = { ...base, steps: [{ seq: 0, kind: "tool_call", detail: {}, duration_ms: 0,
+      ref: { tool: "list_dir", ok: false, refused: "invalid_arguments_json" } }] };
+    const [step] = toUiRun(refused, t).steps;
+    expect(step.label).toBe("replay.step_refused list_dir");
+    expect(step.ok).toBe(false);
+  });
+
   it("marks the slowest step", () => {
     const ui = toUiRun(base, t);
     expect(ui.steps.find((s) => s.isSlowest)?.kind).toBe("dispatch");

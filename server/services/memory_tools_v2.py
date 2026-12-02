@@ -178,14 +178,16 @@ async def remember(args, caller):
                 result = (await repo.place(match, write, actor) if match else None) \
                     or await repo.create(write, actor)
             else:
+                # v0.1.66 (memory merge, 0104): the entry id the memory block shows (`[<id> vN]`), as memory_note takes
+                # it. The numeric v1 alias it used to take went with memory_legacy_map, and the model never saw one.
                 target = args.get("target_id")
-                if not isinstance(target, int) or isinstance(target, bool):
+                if not isinstance(target, str) or not target.strip():
                     return {"ok": False, "code": "memory_target_required"}
-                table = "learnings" if kind == "experience" else "user_facts"
-                entry = await repo.by_compatibility_id(table, target)
-                if not await _shows(repo, ctx, entry.id):
+                entry = await repo.get(target.strip(), owner_id=ctx.owner_id)
+                if not await _shows(repo, ctx, entry.id) or entry.kind != kind:
                     # An id the model may not see answers exactly as an unknown one, before any scope or version
-                    # check, and nothing is proposed against it (review of #1064): the ids are sequential.
+                    # check, and nothing is proposed against it (review of #1064); so does a learning by a fact's id,
+                    # or the reverse.
                     raise MemoryError("memory_not_found")
                 if (entry.scope_kind, entry.scope_id) != (scope.kind, scope.id):
                     return {"ok": False, "code": "memory_scope_denied"}

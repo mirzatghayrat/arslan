@@ -68,7 +68,7 @@ export default function LiveActivity({
         : item.kind === 'group' ? <GroupRow key={i} item={item} />
         : <StepLine key={i} entry={item} />)}
       <div className="flex items-center gap-2">
-        <MatrixSpinner size={14} className="text-primary shrink-0" />
+        <MatrixSpinner size={14} className="text-primary-text shrink-0" />
         <WorkingPulse className="text-[11px] text-muted-foreground" phrases={[label]} />
         <span className="text-[10px] font-mono text-subtle-foreground shrink-0">
           · {fmtElapsed(startedAt, now)}

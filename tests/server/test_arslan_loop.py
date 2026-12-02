@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 import server.db.session as db_session
-from server.db.models import ArslanMessage, UserFact
+from server.db.models import ArslanMessage, MemoryEntry
 from tests.server.conftest import boot_schema
 
 
@@ -103,7 +103,7 @@ async def test_answer_path_streams_and_persists(maker, monkeypatch):
 
     async with db_session.AsyncSessionLocal() as s:
         ams = (await s.execute(select(ArslanMessage).order_by(ArslanMessage.id))).scalars().all()
-        facts = (await s.execute(select(UserFact))).scalars().all()
+        facts = (await s.execute(select(MemoryEntry))).scalars().all()
     assert [a.role for a in ams] == ["user", "arslan"]
     assert ams[1].content == "Hi there"
     assert len(facts) == 1

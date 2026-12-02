@@ -76,17 +76,14 @@ def main():
                 assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
                 phase = db.execute("SELECT phase FROM memory_store_state WHERE id=1").fetchone()
                 assert phase == ("active",)
-                assert db.execute("SELECT type FROM sqlite_master WHERE name='user_facts'").fetchone() == ("view",)
-                migrated = db.execute("""SELECT e.id,e.version,r.content FROM memory_legacy_map m
-                    JOIN memory_entries e ON e.id=m.entry_id
+                # Migration 0104 (v0.1.66) copies the v1 row into v2, then drops every v1 table and view.
+                v1 = db.execute("""SELECT name FROM sqlite_master WHERE name IN
+                    ('user_facts','learnings','legacy_user_facts','legacy_learnings','memory_legacy_map')""").fetchall()
+                assert v1 == [], v1
+                migrated = db.execute("""SELECT e.id,e.version,r.content FROM memory_entries e
                     JOIN memory_revisions r ON r.id=e.current_revision_id
-                    WHERE m.source_table='user_facts' AND m.source_key='987654'""").fetchall()
+                    WHERE r.content='Synthetic legacy preference: concise reports'""").fetchall()
                 assert len(migrated) == 1 and migrated[0][1:] == (1, "Synthetic legacy preference: concise reports")
-                assert db.execute("SELECT content FROM user_facts WHERE id=987654").fetchone() == (
-                    "Synthetic legacy preference: concise reports",)
-                # DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051) (Q3): legacy_user_facts is dropped with the table.
-                assert db.execute("SELECT content FROM legacy_user_facts WHERE id=987654").fetchone() == (
-                    "Synthetic legacy preference: concise reports",)
                 if attempt == 0:
                     first_snapshot = migrated
                 else:
@@ -104,10 +101,6 @@ def main():
             edited = client.put(f"/api/v1/memory/entries/{entry_id}", json={"expected_version": 1, "memory": revised})
             assert edited.status_code == 200 and edited.json()["version"] == 2
             assert edited.json()["content"] == revised["content"]
-            # DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051) (Q3): legacy_user_facts is dropped with the table.
-            with sqlite3.connect(data / "arslan.db") as db:
-                assert db.execute("SELECT content FROM legacy_user_facts WHERE id=987654").fetchone() == (
-                    "Synthetic legacy preference: concise reports",)
             stale = client.delete(f"/api/v1/memory/entries/{entry_id}", params={"expected_version": 1})
             assert stale.status_code == 409
             deleted = client.delete(f"/api/v1/memory/entries/{entry_id}", params={"expected_version": 2})
@@ -115,10 +108,8 @@ def main():
         finally:
             client.close()
             assert stop(process) == 0
-        # Editing retains the immutable recovery row; explicit deletion must
-        # erase it as well as active/revision/index payloads, not resurrect it.
+        # Explicit deletion erases the active, revision and index payloads, and a restart doesn't resurrect them.
         with sqlite3.connect(data / "arslan.db") as db:
-            assert db.execute("SELECT count(*) FROM legacy_user_facts WHERE id=987654").fetchone() == (0,)
             assert db.execute("SELECT status,version FROM memory_entries WHERE id=?", (entry_id,)).fetchone() == ("deleted", 3)
             assert db.execute("SELECT content FROM memory_revisions WHERE entry_id=?", (entry_id,)).fetchall() == [(None,)]
             assert db.execute("SELECT count(*) FROM memory_entries_fts WHERE entry_id=?", (entry_id,)).fetchone() == (0,)
@@ -136,8 +127,8 @@ def main():
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive_hash
     print(json.dumps({"frozen_upgrade_storage": "passed", "pre_v2_schema": True, "candidate_boots": 4,
                       "legacy_api_edit_delete_and_stale_version_guards": True,
-                      "deletion_erases_recovery_revision_index_and_survives_restart": True,
-                      "legacy_snapshot_retained_and_idempotent": True, "memory_v2_activation": "active",
+                      "deletion_erases_revision_index_and_survives_restart": True,
+                      "legacy_copied_v1_dropped_and_idempotent": True, "memory_v2_activation": "active",
                       "provider_ciphertext_and_salt_retained": True, "provider_key_decryptable": True,
                       "language_token_artifact_retained": True, "pre_upgrade_backup_unchanged": True,
                       "old_binary_sha256": hashlib.sha256(old.read_bytes()).hexdigest(),

@@ -437,13 +437,6 @@ async def lifespan(app: FastAPI):
         await judgment.prune()
     except Exception as exc:  # noqa: BLE001
         logger.warning("judgment ledger prune failed (non-fatal): %s", exc)
-    # JUDGE1 (the user, 2026-10-31): drop ledger rows holding memory text from before digests. After the prune, in
-    # its own try, so a failure here neither skips the prune nor reads as a prune failure (#582 review, L3).
-    try:
-        from server.services import judgment
-        await judgment.drop_unredacted()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("judgment ledger clean failed (non-fatal): %s", exc)
 
     # S3-M1: sweep orphaned 'recording' rows to 'interrupted' — a run never
     # survives a process restart (the run registry is process-local). Best-effort.
@@ -497,16 +490,6 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 — scheduler start must never block boot
         logger.warning("scheduler start failed (non-fatal): %s", exc)
 
-    # D5 retention for brain_usage_events (first pass after 5 min, then every 15 min).
-    # Not opt-in: brain_usage.record appends on every retrieval, so the log needs its
-    # bound on a default install. It rode on the curation loop (整理层) until C8-3
-    # (v0.1.63) deleted that loop.
-    try:
-        from server.services import usage_retention
-
-        usage_retention.start()
-    except Exception as exc:  # noqa: BLE001 — retention start must never block boot
-        logger.warning("usage retention start failed (non-fatal): %s", exc)
 
     # 0.1.47 proactivity: a fourth supervised loop (10 min pass, first pass after 60 s).
     # Detectors are deterministic and free; it only stores inbox items, and never
@@ -553,13 +536,6 @@ async def _shutdown_services(app: FastAPI) -> None:
         cleanup_complete = False
         logger.warning("scheduler stop failed (non-fatal): %s", exc)
 
-    try:
-        from server.services import usage_retention as _retention
-
-        await _retention.stop()
-    except Exception as exc:  # noqa: BLE001 — retention stop must never block shutdown
-        cleanup_complete = False
-        logger.warning("usage retention stop failed (non-fatal): %s", exc)
 
     try:
         from server.services import proactive_service as _proactive
@@ -583,6 +559,11 @@ async def _shutdown_services(app: FastAPI) -> None:
     await _sandbox_proxy.shutdown()          # SBX-6: the commands' local proxy
     from server.mcp.session import manager as _mcp_manager
     await _mcp_manager.aclose_all()
+    try:
+        from arslan.llm import http_pool
+        await http_pool.aclose_all()        # the model providers' kept-alive connections
+    except Exception as exc:  # noqa: BLE001 — closing them must never block shutdown
+        logger.warning("model provider clients not closed: %s", exc)
     await engine.dispose()
     app.state.shutdown_complete = cleanup_complete
 

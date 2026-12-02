@@ -19,7 +19,7 @@ export default function ProgressTab({ jobs, reload }: { jobs: Job[]; reload: () 
           <h3 className={HEADING}>{t("workbench.working")}</h3>
           <ul className="mt-2 space-y-2">{jobs.map((job) => <li key={job.job_id} className="rounded-lg border border-border p-2.5">
             <div className="flex items-start gap-2">
-              <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin text-primary" aria-hidden />
+              <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin text-primary-text" aria-hidden />
               <div className="min-w-0 flex-1"><p className="break-words text-[12.5px] font-medium">{job.goal}</p>
                 {job.step && <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">{job.step}</p>}</div>
               <button type="button" onClick={() => void backgroundJobsApi.stop(job.job_id).then(reload)}

@@ -223,15 +223,6 @@ class MemorySource(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
-class MemoryLegacyMap(Base):
-    __tablename__ = "memory_legacy_map"
-    source_table = Column(String(30), primary_key=True)
-    source_key = Column(String(100), primary_key=True)
-    entry_id = Column(String(36), ForeignKey("memory_entries.id"), nullable=False, unique=True)
-    source_sha256 = Column(String(64), nullable=False)
-    migration_note = Column(String(100), nullable=False, default="")
-
-
 class MemoryStoreState(Base):
     __tablename__ = "memory_store_state"
     id = Column(Integer, primary_key=True)

@@ -275,11 +275,8 @@ async def test_a_remember_supersede_in_a_present_clean_turn_stays_a_proposal(mem
     """F6: only a new entry takes effect directly; Arslan's edit of one waits, present and clean or not."""
     first = await _write("remember", "The user prefers short answers")
     assert first["status"] == "active"
-    async with repository() as repo:
-        row = await repo.db.get(MemoryEntry, first["id"])
-        alias = await repo.compatibility_id(row, "user_facts")
     out = await _write("remember", "The user prefers very short answers", action="supersede",
-                       entry={"target_id": alias, "expected_version": first["version"]})
+                       entry={"target_id": first["id"], "expected_version": first["version"]})
     assert out["status"] == "proposed"
     assert await _entry(memory, first["id"]) == ("active", "normal", "local_only", "The user prefers short answers")
 
@@ -643,10 +640,8 @@ async def test_the_flag_on_an_edit_makes_the_proposal_sensitive_and_the_users_ye
 
 async def test_the_flag_on_a_remember_supersede_makes_the_proposal_sensitive(memory):
     first = await _write("remember", "The user is seeing someone")
-    async with repository() as repo:
-        alias = await repo.compatibility_id(await repo.db.get(MemoryEntry, first["id"]), "user_facts")
     await _write("remember", "The user is seeing someone new", action="supersede",
-                 entry={"target_id": alias, "expected_version": first["version"], "sensitive": True})
+                 entry={"target_id": first["id"], "expected_version": first["version"], "sensitive": True})
     async with memory() as session:
         proposal = (await session.scalars(select(MemoryProposal).where(
             MemoryProposal.target_entry_id == first["id"], MemoryProposal.status == "pending"))).one()

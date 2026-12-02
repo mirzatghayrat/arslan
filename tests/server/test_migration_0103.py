@@ -27,6 +27,7 @@ from server.services import memory_deletion_manifest as manifest
 from server.services import storage_boot
 from server.services.memory_repository import repository
 from tests.server import pre_0103
+from tests.server.conftest import _legacy_schema
 
 SECRET = "SyntheticOnlyValue42"
 LONG = "Compare the options side by side, cite each source, and end with one recommendation. " * 2
@@ -605,14 +606,11 @@ async def test_guard_b_an_unactivated_install_maps_expert_memory_to_global_quara
     """An install whose memory v2 never activated. With `spawns` still there, 0103's step 0 maps the experts'
     preferences before the table goes; with only the stub left, activation runs after 0103 (whose trigger
     refuses the expert scope). Either way the expert learning, and the preference, land in global, quarantined, with no proposal."""
-    from server.db import models
     db = tmp_path / "arslan.db"
     engine = sa.create_engine(f"sqlite:///{db}")
     try:
         with engine.begin() as conn:
-            runner.prepare_upgrade_backup(conn)
-            models.Base.metadata.create_all(conn)
-            runner.apply_pending(conn)
+            _legacy_schema(conn)          # memory still in v1 tables, every migration before 0104
     finally:
         engine.dispose()
     pre_0103.restore_child_tables(db)
@@ -624,8 +622,10 @@ async def test_guard_b_an_unactivated_install_maps_expert_memory_to_global_quara
                  "VALUES (5, 'Check units first', 'distill', '{}', 3)", ())])
     assert _rows(db, "SELECT phase FROM memory_store_state") != [("active",)]
     await _boot(db)
-    rows = _rows(db, "SELECT m.source_table, e.scope_kind, e.scope_id, e.status FROM memory_legacy_map m "
-                     "JOIN memory_entries e ON e.id = m.entry_id ORDER BY m.source_table")
+    # memory_legacy_map went with 0104; the copy's source still names the v1 table it came from.
+    rows = _rows(db, "SELECT json_extract(s.source_ref, '$.legacy_table'), e.scope_kind, e.scope_id, e.status "
+                     "FROM memory_sources s JOIN memory_entries e ON e.id = s.entry_id WHERE s.source_kind = 'legacy' "
+                     "ORDER BY 1")
     assert rows == [("learnings", "global", None, "quarantined")] + (
         [("spawns", "global", None, "quarantined")] if with_spawns else [])
     assert _rows(db, "SELECT count(*) FROM memory_proposals") == [(0,)]

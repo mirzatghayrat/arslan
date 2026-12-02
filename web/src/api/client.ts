@@ -94,54 +94,37 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   return (await resp.json()) as T;
 }
 
-/** One leaf of GET /brain/tree.
- *
- * 🔴 `sensitive` is a RENDERING HINT (lock badge), NOT protection: the payload still
- * carries the fact's text in `label`, and `/brain/entry` still returns it in `excerpt`.
- * It is `boolean | null`-shaped on the wire because the DB column is nullable and the
- * backend coerces NULL to true (fail-closed) — never narrow this to a bare `boolean`. Profile leaves only; other kinds omit it
- * rather than claim a flag that was never checked. */
+/** One leaf of GET /brain/tree: a material or a note. Memory entries are not in the tree; they are read through
+ * /memory/* (v0.1.66). */
 export interface BrainLeaf {
-  kind: "material" | "learning" | "profile" | "note";
+  kind: "material" | "note";
   ref: string;
   label: string;
-  /** legacy DISPLAY string (e.g. "auto" / "投喂"), NOT the audit record */
+  /** DISPLAY string: "fed" / "spawn" for a material, null for a note */
   provenance: string | null;
-  confidence: number | null;
+  /** always null; kept on the wire for older clients */
+  confidence: null;
   usage_count: number;
   last_used_at: string | null;
   last_used_ref: string | null;
   value: number;
   children?: BrainLeaf[];
-  category?: string | null;
   tags?: string[];
-  /** P1 temporal fields — emitted for profile/learning leaves since the P1 round. */
-  valid_from?: string | null;
-  superseded_by?: number | null;
-  /** D2 — profile leaves only. See the type-level note above. */
-  sensitive?: boolean;
 }
 export interface BrainBranch { kind: BrainLeaf["kind"]; label: string; children: BrainLeaf[]; }
+/** GET /brain/entry/material/{ref}: a material's first chunks. Only materials have an entry here (a note opens in
+ * the note editor), so nothing sensitive comes back through it. */
 export interface BrainEntry {
-  kind: string;
+  kind: "material";
   ref: string;
   label: string;
-  /** legacy DISPLAY string; the audit payload is `provenance_record` */
   provenance: string | null;
-  confidence: number | null;
-  /** 🔴 the entry's full text — returned for sensitive facts too (see BrainLeaf) */
+  confidence: null;
+  /** the material's first chunks */
   excerpt: string;
   usage_count: number;
   last_used_at: string | null;
   last_used_ref: string | null;
-  /** P1 fields the backend has emitted since that round */
-  valid_from?: string | null;
-  superseded_by?: number | null;
-  /** shape differs per kind: the raw fact JSON for profile, a synthesized
-   *  {source_kind, source_ref} for learning, null for material */
-  provenance_record?: Record<string, unknown> | null;
-  /** D2 — profile entries only */
-  sensitive?: boolean;
 }
 
 /** The evolve spend gate's 409 payload (批1 P5). Every field is supplied by the BACKEND

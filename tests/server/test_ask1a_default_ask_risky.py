@@ -4,7 +4,8 @@
 - migration 0095 writes nothing to the policy: on an existing install whose stored policy isn't ask_risky it sets
   the one-time note (replacing a pending 0070 notice), for a stored ask_risky it clears a pending notice and sets
   none, and a new install gets none;
-- the settings API sends the policy as the server reads it, which is what the window's note picks its text by;
+- the settings API sends the policy as the server reads it (v0.1.66: and no note; the window's is gone, 0095 stays
+  in the chain);
 - the gate reads the default: a harmless command in the sandbox runs with no card, a card without a sandbox, and a
   stored ask_all asks for every command;
 - #406's gap (`cd <dir> && rm <relative name>` with no card) is closed by S2a-3 step 4's folder tracking (#789).
@@ -218,37 +219,18 @@ async def test_an_install_from_v0162_gets_one_note(tmp_path, stored, policy):
     assert _rows(db).get(NOTE) == "pending" and await _policy(db) == policy
 
 
-async def test_the_note_once_seen_stays_seen_across_restarts(tmp_path):
-    db = tmp_path / "seen.db"
-    _before_0095(db)
-    await _boot(db)
-    engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
-    try:
-        async with async_sessionmaker(engine, class_=AsyncSession)() as session:
-            await settings_service.update_settings(session, {NOTE: "seen"})
-    finally:
-        await engine.dispose()
-    await _boot(db)
-    await _boot(db)
-    assert _rows(db).get(NOTE) == "seen"
-
-
 # ── what the window reads ────────────────────────────────────────────────────
 
-async def test_the_settings_api_sends_the_policy_as_read_and_the_note(client):
+async def test_the_settings_api_sends_the_policy_as_read_and_no_note(client):
     from server.db import session as db_session
     body = (await client.get("/api/v1/settings")).json()
-    assert (body["default_permission_mode"], body[NOTE]) == ("ask_risky", "")       # a new database: unset
+    assert body["default_permission_mode"] == "ask_risky"                           # a new database: unset
+    assert NOTE not in body and "scheduled_commands_note" not in body               # v0.1.66: the notes are gone
     assert "shell_confirm_policy" not in body                                       # S5a-2: the old field is gone
     for stored, reads in (("garbage", "ask"), ("ask", "ask"), ("ask_risky", "ask_risky")):
         async with db_session.AsyncSessionLocal() as session:
             await settings_service.update_settings(session, {"default_permission_mode": stored})
         assert (await client.get("/api/v1/settings")).json()["default_permission_mode"] == reads
-    async with db_session.AsyncSessionLocal() as session:
-        await settings_service.update_settings(session, {NOTE: "pending"})
-    assert (await client.get("/api/v1/settings")).json()[NOTE] == "pending"
-    assert (await client.put("/api/v1/settings", json={NOTE: "seen"})).status_code == 200
-    assert (await client.get("/api/v1/settings")).json()[NOTE] == "seen"
 
 
 # ── the gate reads the default ───────────────────────────────────────────────

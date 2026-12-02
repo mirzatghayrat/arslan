@@ -6,10 +6,10 @@ from server import main
 from server.api import browser
 from server.mcp.session import manager
 from server.mcp.supervisor import supervisor
-from server.services import scheduler, usage_retention
+from server.services import scheduler
 
 
-@pytest.mark.parametrize("failure", [None, "scheduler", "retention", "supervisor", "browser", "mcp", "database"])
+@pytest.mark.parametrize("failure", [None, "scheduler", "supervisor", "browser", "mcp", "database"])
 async def test_recovery_shutdown_confirmation_requires_every_cleanup(monkeypatch, failure):
     events = []
     def cleanup(name):
@@ -19,7 +19,6 @@ async def test_recovery_shutdown_confirmation_requires_every_cleanup(monkeypatch
                 raise RuntimeError("synthetic cleanup failure")
         return call
     monkeypatch.setattr(scheduler, "stop", cleanup("scheduler"))
-    monkeypatch.setattr(usage_retention, "stop", cleanup("retention"))
     monkeypatch.setattr(supervisor, "stop", cleanup("supervisor"))
     monkeypatch.setattr(browser, "shutdown", cleanup("browser"))
     monkeypatch.setattr(manager, "aclose_all", cleanup("mcp"))
@@ -30,5 +29,5 @@ async def test_recovery_shutdown_confirmation_requires_every_cleanup(monkeypatch
             await main._shutdown_services(app)
     else:
         await main._shutdown_services(app)
-        assert events == ["scheduler", "retention", "supervisor", "browser", "mcp", "database"]
+        assert events == ["scheduler", "supervisor", "browser", "mcp", "database"]
     assert app.state.shutdown_complete is (failure is None)

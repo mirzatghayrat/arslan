@@ -375,14 +375,15 @@ def test_the_boot_sweep_drops_leftover_caches_and_the_old_shared_ones(tmp_path, 
     (keep / "file").write_text("kept")
     (caps / "def").mkdir()
     (caps / "def" / ".cache").symlink_to(keep, target_is_directory=True)
-    for name in ("uv-cache", "npm-cache", "python"):
+    for name in ("npm-cache", "python"):
         (rt / name).mkdir(parents=True)
         (rt / name / "f").write_text("x")
     capability_install.sweep_leftover_caches()
     assert not (left / ".cache").exists() and (left / "package-lock.json").is_file()
     assert staged.is_dir()
     assert not os.path.lexists(caps / "def" / ".cache") and (keep / "file").read_text() == "kept"
-    assert not (rt / "uv-cache").exists() and not (rt / "npm-cache").exists() and (rt / "python" / "f").is_file()
+    # v0.1.66: the runtimes folder is not the sweep's; the pre-CAP5b shared caches' cleanup went after two releases.
+    assert (rt / "npm-cache" / "f").is_file() and (rt / "python" / "f").is_file()
     capability_install.sweep_leftover_caches()                    # nothing left: a second boot changes nothing
 
 

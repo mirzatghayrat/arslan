@@ -118,6 +118,8 @@ from .versions._0098_permission_modes import upgrade_sync as _m0098
 from .versions._0100_drop_task_workers import upgrade_sync as _m0100
 from .versions._0101_side_chats import upgrade_sync as _m0101
 from .versions._0103_retire_experts import upgrade_sync as _m0103
+from .versions._0104_drop_v1_memory import upgrade_sync as _m0104
+from .versions._0105_judgment_ledger_clean import upgrade_sync as _m0105
 
 # VERBATIM order from the old main.py boot chain — do NOT reorder/add/drop.
 MIGRATIONS: list[tuple[str, Callable]] = [
@@ -214,6 +216,8 @@ MIGRATIONS: list[tuple[str, Callable]] = [
     ("0101", _m0101),
     # 0102 is another lane's: the runner applies ids not recorded, as a set (0073), so either merge order works.
     ("0103", _m0103),
+    ("0104", _m0104),
+    ("0105", _m0105),
 ]
 
 

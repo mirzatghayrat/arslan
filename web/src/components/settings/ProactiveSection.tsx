@@ -64,7 +64,7 @@ export default function ProactiveSection({ only, bare = false }: { only?: Proact
           <legend className="mb-2 text-[12px] text-muted-foreground">{t('proactive.settings.sources')}</legend>
           {sources.map(([key, label]) => <label key={key} className="flex items-center gap-2 text-xs">
             <input type="checkbox" data-testid={`proactive-source-${key}`} checked={Boolean(config[key])} onChange={(e) => void save({ [key]: e.target.checked } as Partial<ProactiveConfig>)}
-              className="w-4 h-4 text-primary bg-background border-border rounded focus:ring-0" />{t(`proactive.settings.${label}`)}</label>)}
+              className="w-4 h-4 text-primary-text bg-background border-border rounded focus:ring-0" />{t(`proactive.settings.${label}`)}</label>)}
         </fieldset>
         <p className="text-[11px] text-muted-foreground max-w-xl">{t('proactive.settings.diagnosisPointer')}</p>
     </>}

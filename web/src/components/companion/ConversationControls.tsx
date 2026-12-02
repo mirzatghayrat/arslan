@@ -71,7 +71,7 @@ export default function ConversationControls({ conversationId, running, empty, o
         aria-label={[settingsLabel, projectName, ...flags.map(([text]) => text)].filter(Boolean).join(" · ")}
         disabled={!context} onClick={() => { setError(null); setDraft(context); }}>
         {headerChip(projectName ?? settingsLabel, Settings2)}
-        {flags.map(([text, Icon]) => headerChip(text, Icon, Icon === Shield ? "text-primary" : "text-muted-foreground"))}
+        {flags.map(([text, Icon]) => headerChip(text, Icon, Icon === Shield ? "text-primary-text" : "text-muted-foreground"))}
       </button>
       {!draft && error && <span role="alert" className="whitespace-nowrap text-destructive">{t(error)}</span>}
     </div> :
@@ -79,8 +79,8 @@ export default function ConversationControls({ conversationId, running, empty, o
       aria-label={t("companion.conversationSettings")} title={t("companion.conversationSettings")}
       disabled={!context} onClick={() => { setError(null); setDraft(context); }}><Settings2 size={14} className="shrink-0" />
       <span className="truncate">{t("companion.conversationSettings")}</span></button>
-      {context?.project_id && <span className="text-primary">{projectName ?? t("companion.project")}</span>}
-      {context?.temporary ? <span className="inline-flex items-center gap-1 text-primary"><Shield size={13} />{t("companion.temporary")}</span> : <>
+      {context?.project_id && <span className="text-primary-text">{projectName ?? t("companion.project")}</span>}
+      {context?.temporary ? <span className="inline-flex items-center gap-1 text-primary-text"><Shield size={13} />{t("companion.temporary")}</span> : <>
         {context?.no_memory && <span>{t("companion.noMemory")}</span>}{context?.no_learning && <span>{t("companion.noLearning")}</span>}
       </>}
       {!draft && error && <span role="alert" className="text-destructive">{t(error)}</span>}
