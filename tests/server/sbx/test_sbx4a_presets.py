@@ -193,10 +193,11 @@ def test_no_allow_in_the_computation_presets_reaches_a_bsd_pty(home):
     import re as _re
     bsd = ["/dev/ptyp0", "/dev/ttyp0", "/dev/ptywf", "/dev/ttywf"]
     for name in ("run-python", "artifact"):
-        for line in _presets(home)[name].splitlines():
+        for line in (raw.strip() for raw in _presets(home)[name].splitlines()):
             if not line.startswith("(allow"):
                 continue
-            assert '(subpath "/dev")' not in line, (name, line)
+            subpaths = _re.findall(r'\(subpath "([^"]+)"\)', line)
+            assert not any(sub in ("/", "/dev") for sub in subpaths), (name, line)
             literals = _re.findall(r'\(literal "([^"]+)"\)', line)
             regexes = _re.findall(r'\(regex #"([^"]+)"\)', line)
             for path in bsd:

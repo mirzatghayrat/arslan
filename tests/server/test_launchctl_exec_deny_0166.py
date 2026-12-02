@@ -758,5 +758,7 @@ def test_an_mcp_server_cant_open_an_app(scratch):
     app, marker = _probe_app(scratch)
     result = _run(_mcp_profile(scratch, granted), ["/usr/bin/open", str(app)], scratch, cwd=granted)
     assert result.returncode != 0 and not marker.exists(), (result.returncode, result.stderr)
+    # `open` itself ran and LaunchServices refused it (measured: -10827, kLSNoExecutableErr), not a start that failed
+    assert any(word in result.stderr for word in ("-10827", "kLSNoExecutableErr", "LSOpen")), result.stderr
     control = subprocess.run([str(app / "Contents" / "MacOS" / LABEL)], capture_output=True, timeout=10)
     assert control.returncode == 0 and marker.exists()
