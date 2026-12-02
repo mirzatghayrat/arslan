@@ -29,7 +29,7 @@ from typing import Any
 
 import httpx
 
-from arslan.llm import stream_assembly
+from arslan.llm import param_heal, stream_assembly
 
 #: Set on a reply whose blocks may not be as the API produced them: never replayed verbatim.
 NOT_VERBATIM = "_not_verbatim"
@@ -116,7 +116,8 @@ def _error(frame: dict[str, Any], request: httpx.Request) -> httpx.HTTPStatusErr
     error = frame.get("error") or {}
     kind = str(error.get("type") or "error")
     status = _STATUS.get(kind, 500)
-    response = httpx.Response(status, json=frame, request=request)
+    # Marked: sent after the reply started, so param_heal never reads it as a refusal of what was sent (#1120 review).
+    response = httpx.Response(status, json=frame, request=request, extensions={param_heal.IN_STREAM: True})
     return httpx.HTTPStatusError(f"{status} {kind} in the stream: {error.get('message') or ''}".strip(),
                                  request=request, response=response)
 

@@ -36,6 +36,7 @@ def _fresh(monkeypatch, tmp_path):
     param_heal.forget()
     model_step._REFUSES_NATIVE.clear()
     model_step._TOLD_BASIC.clear()
+    model_step._UNTOLD.clear()
     monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
     monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
     from server.services import runtime_messages
@@ -47,6 +48,7 @@ def _fresh(monkeypatch, tmp_path):
     param_heal.forget()
     model_step._REFUSES_NATIVE.clear()
     model_step._TOLD_BASIC.clear()
+    model_step._UNTOLD.clear()
 
 
 def _native(body: dict) -> bool:
@@ -203,3 +205,102 @@ def test_the_note_reads_in_every_language():
         note = runtime_messages.basic_mode_note(["context_management", "native"], locale)
         assert "Anthropic" in note and "{" not in note
         assert runtime_messages.render("basic_mode_native", locale) in note
+
+
+# ── #1120 high review ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _sse(frames) -> str:
+    return "".join(f"event: {kind}\ndata: {json.dumps(data)}\n\n" for kind, data in frames)
+
+
+_START = ("message_start", {"type": "message_start", "message": {
+    "id": "m", "type": "message", "role": "assistant", "content": [], "model": MODEL, "stop_reason": None,
+    "usage": {"input_tokens": 1, "output_tokens": 0}}})
+_REFUSED_FRAME = ("error", {"type": "error", "error": {"type": "permission_error", "message": "Not allowed"}})
+_PARTIAL_THEN_REFUSED = _sse([
+    _START,
+    ("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+    ("content_block_delta", {"type": "content_block_delta", "index": 0,
+                             "delta": {"type": "text_delta", "text": "PARTIAL "}}),
+    _REFUSED_FRAME])
+_STARTED_THEN_REFUSED = _sse([_START, _REFUSED_FRAME])          # accepted, then refused before any text
+
+
+def _streams_then_refuses(request, body=_PARTIAL_THEN_REFUSED):
+    """The reviewer's sequence: the API accepted the request (and its betas), wrote, then sent an error frame."""
+    return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+
+async def test_an_error_inside_a_stream_is_never_healed_or_learned():
+    from arslan.llm.providers.anthropic_provider import AnthropicProvider
+    sent = []
+
+    def api(request):
+        sent.append(request)
+        return _streams_then_refuses(request)
+    provider = AnthropicProvider(MODEL, api_key="k", transport=httpx.MockTransport(api))
+    payload_betas = {"_betas": ["context-management-2025-06-27"], "context_management": {"edits": []},
+                     "model": MODEL, "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]}
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        await param_heal.send(provider.endpoint_fingerprint(), payload_betas,
+                              lambda p: provider._chat_streamed(p, None))
+    assert raised.value.response.status_code == 403 and param_heal.in_stream(raised.value)
+    assert len(sent) == 1
+    assert not param_heal.refused(provider.endpoint_fingerprint(), "context_management")
+    assert param_heal.take_notice(provider.endpoint_fingerprint()) == []
+
+
+@pytest.mark.parametrize("body", [_PARTIAL_THEN_REFUSED, _STARTED_THEN_REFUSED], ids=["after text", "before text"])
+async def test_a_turn_whose_stream_is_refused_midway_doesnt_go_legacy_or_learn_anything(body):
+    """Through a real turn: one request, nothing remembered, no note owed (model_step reads the mark too: before any
+    text is shown, nothing else stops the turn from going legacy)."""
+    sent = []
+
+    def api(request):
+        sent.append(request)
+        return _streams_then_refuses(request, body)
+    adapter = _adapter(api)
+    try:
+        await _turn(adapter)
+    except Exception:  # noqa: BLE001 — the refusal may surface as the turn's error; what matters is below
+        pass
+    assert len(sent) == 1
+    assert model_step._REFUSES_NATIVE == set() and model_step.basic_mode_owed(adapter) is None
+    assert not param_heal.refused(adapter._provider.endpoint_fingerprint(), "context_management")
+
+
+async def test_a_turn_that_fails_after_learning_still_tells_the_next_one(monkeypatch):
+    """The note is marked told only once emitted: a raise after the answer (`_recover_truncation`) can't swallow it."""
+    original = model_step._recover_truncation
+    failures = iter([RuntimeError("after the answer")])
+
+    async def once_failing(*args, **kwargs):
+        error = next(failures, None)
+        if error is not None:
+            raise error
+        return await original(*args, **kwargs)
+    monkeypatch.setattr(model_step, "_recover_truncation", once_failing)
+    adapter = _adapter(_Api(_refuses_betas()))
+    with pytest.raises(RuntimeError):
+        await _turn(adapter)
+    _result, notes = await _turn(adapter)
+    assert len(notes) == 1 and "basic mode" in notes[0]
+
+
+def test_a_model_with_no_id_is_told_per_endpoint():
+    from arslan.llm.adapter import LLMAdapter
+    from arslan.llm.providers.anthropic_provider import AnthropicProvider
+    keys = set()
+    for key in ("one", "two"):
+        adapter = LLMAdapter("anthropic", MODEL)
+        adapter._provider = AnthropicProvider("", api_key=key)
+        adapter.model = ""
+        keys.add(model_step._note_key(adapter))
+    assert len(keys) == 2 and "" not in keys
+
+
+def test_the_note_names_the_calls_provider():
+    from server.services import runtime_messages
+    note = runtime_messages.basic_mode_note(["native"], "en", provider="openrouter")
+    assert note.startswith("Your OpenRouter account") and "OpenRouter's side" in note and "Anthropic" not in note
+    assert "Your some-gateway account" in runtime_messages.basic_mode_note(["native"], "en", provider="some-gateway")

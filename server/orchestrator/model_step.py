@@ -37,12 +37,35 @@ def _server_trims(a, state) -> bool:
 # with a 403 even without its betas (param_heal drops those first), and then answered the legacy one. Their later turns
 # start legacy, this process; a new key or model is tried natively again.
 _REFUSES_NATIVE: set[str] = set()
-#: The 403 types an account's refusal of a request option comes as (param_heal's `_FORBIDDEN`); a key's isn't one.
+#: The 403 types an account's refusal of a request option comes as (param_heal's `_FORBIDDEN`); a key's isn't one. Read
+#: from the error body, so an error frame inside a stream (anthropic_stream: "403 permission_error in the stream: …",
+#: no body) never matches: the request was accepted, and a resend could repeat what was shown (#1120 review).
 _FORBIDDEN = re.compile(r'"type"\s*:\s*"(?:forbidden|permission_error)"')
 
 
-#: v0.1.66 (the coordinator): the models the user was told about (`_note_basic_mode`): one note per model, this process.
+#: v0.1.66 (the coordinator): the models the user was told about: one note per model, this process. A note is owed
+#: (`_UNTOLD`, its provider and what was refused) until the turn loop has emitted it, so a turn that fails after the
+#: refusal was learned still tells the next one.
 _TOLD_BASIC: set[str] = set()
+_UNTOLD: dict[str, tuple[str, list[str]]] = {}
+
+
+def _note_key(a) -> str:
+    """One note per model; a model with no id is told about per endpoint (#1120 review)."""
+    model = str(getattr(getattr(a, "_provider", None), "model", "") or getattr(a, "model", "") or "")
+    return model or _endpoint(a)
+
+
+def basic_mode_owed(a) -> tuple[str, list[str]] | None:
+    """(provider, what was refused) for the note still owed for this adapter's model, or None."""
+    return _UNTOLD.get(_note_key(a))
+
+
+def basic_mode_told(a) -> None:
+    """The note was emitted: owed no longer, and never again for this model this process."""
+    key = _note_key(a)
+    _UNTOLD.pop(key, None)
+    _TOLD_BASIC.add(key)
 
 
 def _endpoint(a) -> str:
@@ -227,17 +250,18 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
 
 def _note_basic_mode(call: _Call) -> None:
     """v0.1.66: after an answered request, what the account refused on the way (param_heal's betas, the native request),
-    remembered, and handed to the turn for one note to the user."""
+    remembered, and owed to the user as one note for the model (`basic_mode_owed`)."""
     from arslan.llm import param_heal
-    a, state = call.a, call.state
+    a = call.a
     refused = param_heal.take_notice(_endpoint(a))
     if call.native_refused:
         _REFUSES_NATIVE.add(_endpoint(a))
         refused.append("native")
-    model = str(getattr(getattr(a, "_provider", None), "model", "") or getattr(a, "model", ""))
-    if refused and model not in _TOLD_BASIC:
-        _TOLD_BASIC.add(model)
-        state.basic_mode += [what for what in refused if what not in state.basic_mode]
+    key = _note_key(a)
+    if refused and key not in _TOLD_BASIC:
+        provider = str(getattr(a, "report_provider", None) or getattr(a, "provider_name", None) or "")
+        _, owed = _UNTOLD.get(key, (provider, []))
+        _UNTOLD[key] = (provider, owed + [what for what in refused if what not in owed])
 
 
 @dataclass(slots=True)

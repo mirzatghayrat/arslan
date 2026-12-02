@@ -63,6 +63,10 @@ _REFUSED = re.compile(
     r"not allowed|not permitted|only the default|unknown (?:parameter|field|argument|name)|"
     r"unrecognized|extra (?:inputs|fields) are not permitted|cannot find field|unexpected value", re.I)
 
+#: v0.1.66 (#1120 review): an error a streamed reply sent after it started (anthropic_stream's `error` frame), marked
+#: on its stand-in response. The request was accepted and output may be out already: never healed, never resent.
+IN_STREAM = "arslan_in_stream"
+
 _learned: dict[str, dict[str, str | None]] = {}
 #: v0.1.66: per endpoint+model, the betas a 403 took away, until the turn that learned it tells the user (`take_notice`).
 _notices: dict[str, list[str]] = {}
@@ -72,6 +76,18 @@ def forget() -> None:
     """Tests only: drop everything learned in this process."""
     _learned.clear()
     _notices.clear()
+
+
+def in_stream(exc: BaseException | None) -> bool:
+    """Whether `exc`, or an error it was raised from, came inside a streamed reply (`IN_STREAM`)."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        response = getattr(exc, "response", None)
+        if isinstance(response, httpx.Response) and response.extensions.get(IN_STREAM):
+            return True
+        exc = exc.__cause__
+    return False
 
 
 def take_notice(fingerprint: str) -> list[str]:
@@ -193,6 +209,9 @@ class Heals:
 
 def recover(exc: httpx.HTTPStatusError, payload: dict[str, Any], heals: Heals) -> bool:
     """True when `payload` was changed and should be sent again."""
+    if in_stream(exc):
+        heals.judge("")
+        return False
     status = exc.response.status_code
     if status == 403:
         heals.judge("")

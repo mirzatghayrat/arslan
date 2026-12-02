@@ -60,8 +60,6 @@ class TurnRecovery:
     capability_bounced: bool = False   # 0.1.50: one capability-truth correction per turn
     unverified_bounces: int = 0        # K8a: unverified-answer corrections this turn (capped)
     images_read_locally: bool = False  # Hands v2 §4.4: one retry with screenshots read as text
-    # v0.1.66: what the provider's account refused this turn (param_heal's beta fields, "native"), for the user's note
-    basic_mode: list[str] = field(default_factory=list)
 
     @property
     def exhausted(self) -> bool:
