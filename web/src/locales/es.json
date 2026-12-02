@@ -408,11 +408,6 @@
     "labelDefaultPermissionMode": "Modo para conversaciones nuevas",
     "defaultPermissionModeDesc": "Cada conversación puede cambiarlo con el botón junto a su campo de texto. El teléfono y la Island no pueden cambiarlo.",
     "shellPolicyUndoPointer": "Si un comando cambió o eliminó en la carpeta de trabajo algo que no querías, abre ⋯ debajo de esa respuesta, elige «Deshacer este turno…» y luego «Deshacer archivos»: esos archivos vuelven a como estaban antes del turno. Funciona cuando la carpeta de trabajo tiene como máximo 20.000 archivos y 5 GB, sin contar los entornos de Python, node_modules, los archivos de compilación ni las cachés de Python, que nunca se recuperan.",
-    "policyNoticeRiskyTitle": "Arslan ahora solo pregunta en comandos arriesgados",
-    "policyNoticeRiskyBody": "Ahora los comandos se ejecutan en el entorno aislado sin preguntar. Sigue apareciendo una tarjeta cuando un comando necesita salir del entorno aislado, podría causar un daño real o una regla pide preguntar. Para que vuelva a preguntar en cada paso: Ajustes › Lo que Arslan puede hacer › Modo para conversaciones nuevas › «Preguntar en cada paso». Cada conversación también puede cambiarlo con el botón junto a su campo de texto.",
-    "policyNoticeAllTitle": "Arslan pregunta antes de cada comando",
-    "policyNoticeAllBody": "Desde la 0.1.64, una instalación nueva solo pregunta en comandos arriesgados: los comandos se ejecutan en el entorno aislado sin preguntar, y aparece una tarjeta cuando un comando necesita salir del entorno aislado, podría causar un daño real o una regla pide preguntar. Aquí Arslan pregunta antes de cada comando, y así seguirá hasta que lo cambies: Ajustes › Lo que Arslan puede hacer › Modo para conversaciones nuevas › «Preguntar solo si hay riesgo». Cada conversación también puede cambiarlo con el botón junto a su campo de texto.",
-    "policyNoticeOk": "Entendido",
     "labelMcpServer": "Servidor MCP (entrante)",
     "mcpServerDesc": "Permite que clientes MCP externos (Claude Code, Codex) llamen a herramientas de solo lectura. Desactivado por defecto; requiere un token MCP generado. Solo localhost.",
     "mcpToken": {
@@ -1397,10 +1392,7 @@
     "seenNote": "Abrir una tarea marca como visto lo que sus ejecuciones no pudieron hacer. Lo que caducó sin hacerse en su propia conversación se borra al abrir esa conversación; una tarjeta allí, solo cuando la respondes.",
     "attention": "Necesita tu atención",
     "changed": "Ha cambiado",
-    "failing": "Falló o se pausó sola",
-    "commandsNoteTitle": "Las tareas programadas pueden volver a ejecutar comandos",
-    "commandsNoteBody": "La ejecución de una tarea programada ahora ejecuta los comandos que no necesitarían tu confirmación, en el entorno aislado, en la carpeta de trabajo propia de Arslan. Lo que necesitaría tu confirmación se rechaza y aparece aquí bajo su tarea. Las tareas creadas antes de esta actualización, o después de leer contenido externo, ejecutan sus comandos sin red. Si elegiste «Preguntar en cada paso», las ejecuciones programadas no ejecutan ningún comando.",
-    "commandsNoteOk": "Entendido"
+    "failing": "Falló o se pausó sola"
   },
   "remembered": {
     "title": "Respuestas recordadas",
