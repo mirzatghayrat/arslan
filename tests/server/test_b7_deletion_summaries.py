@@ -71,10 +71,10 @@ async def _run(db, conversation, *, status="completed", tools=()):
     return run
 
 
-async def _forget(entry):
+async def _forget(entry, copies=1):
     async with repository() as repo:
         current = await repo.get(entry["id"])
-        await repo.delete_entry(current.id, current.version, USER)
+        await repo.delete_entry(current.id, current.version, USER, expected_copies=copies)
 
 
 async def _left(db):
@@ -226,7 +226,7 @@ async def test_a_memory_that_reached_a_deleted_parent_clears_every_summary(store
 
 async def test_remember_landing_on_a_paused_entry_hands_nothing_back_and_cites_nothing(store):
     """The same words as an entry the user paused: the model is answered as for a fresh write (#1064), so nothing of
-    that entry reached the conversation: no receipt cites it, and the conversation keeps its summary."""
+    that entry reached the conversation: no receipt cites it. Its repeat is a copy beside it, deleted with it."""
     from server.orchestrator.tool_caller import ToolCaller, reset_caller, set_caller
     from server.registry.memory_executors import RememberExecutor
     from server.services import personal_context as pc
@@ -245,8 +245,10 @@ async def test_remember_landing_on_a_paused_entry_hands_nothing_back_and_cites_n
     finally:
         reset_caller(token)
     assert out["id"] != paused["id"] and out["version"] == 1 and out["status"] != "paused"      # #1071, I2
-    await _forget(paused)
-    assert await _left(store) == ["remembered", "untouched"]
+    await _forget(paused, copies=2)
+    # Deleting the paused entry also deletes the copy the model's repeat made beside it (I5, the user, 2026-12-03:
+    # one row, deleted together), and that copy came from "remembered": its summary may hold it, so it goes.
+    assert await _left(store) == ["untouched"]
 
 
 # -- round 2 (max review) ------------------------------------------------------------------------------
