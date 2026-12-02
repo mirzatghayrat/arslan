@@ -631,14 +631,14 @@ async def judge(host: str, conversation_id: str | None, *, turn_seen: bool = Fal
 
 
 async def _judged(host: str, conversation_id: str | None, *, turn_seen: bool = False,
-                  unread: bool = False) -> tuple[str, int | None]:
+                  unread: bool = False, sites: dict[str, int] | None = None) -> tuple[str, int | None]:
     """`judge`, and the remembered site's rule when that rule is what let it through (#1103 review P2: its use is
     counted): judged without the remembered sites first; one that covers it turns any other verdict into `allow`, and
     is named only when that verdict was `outside_only`, the one the proxy refuses (`admits`)."""
     verdict = await _judged_without_rules(host, conversation_id, turn_seen=turn_seen)
     name = normalize(host)
     if verdict != "allow" and name is not None:
-        for remembered, rule_id in (await _remembered_rules()).items():
+        for remembered, rule_id in (sites if sites is not None else await _remembered_rules()).items():
             if _covers([remembered], name):
                 return "allow", rule_id if verdict == "outside_only" or (unread and verdict == "unknown") else None
     return verdict, None
@@ -688,6 +688,9 @@ class Run:
     refused: list[str] = field(default_factory=list)       # what the proxy refused it, for its note and card
     granted: set[str] = field(default_factory=set)         # what a grant let through (one ledger row each)
     remembered: set[int] = field(default_factory=set)      # remembered sites' rules that let it through (one row each)
+    #: the remembered sites as `start_run` read them, for every connection of this run (the #1103 audit: the proxy
+    #: doesn't open the database per connection); None: read each time (a run not judged)
+    sites: dict[str, int] | None = None
     root: int | None = None                 # its process, once started (`bind`): the token works for its run only
     started: asyncio.Event = field(default_factory=asyncio.Event)       # set with `root`
     connections: set = field(default_factory=set)          # the proxy's connections of it (their tasks): `end_run`
@@ -707,6 +710,8 @@ async def start_run(command: str = "", *, judged: bool | None = None, unread: bo
     run = Run(secrets.token_hex(16), tool_outputs.conversation.get(), background_jobs._inside_job.get(),
               command[:300], untrusted.turn_so_far(), permissions.current_asker() is not None,
               await judging() if judged is None else judged, unread=unread)
+    if run.judged:
+        run.sites = await _remembered_rules()      # once a run: a rule given or taken back meanwhile counts next run
     _runs[run.token] = run
     return run
 
@@ -753,7 +758,8 @@ async def admits(run: Run, host: str) -> bool:
     remembered site's use is counted where its rule decided (#1103 P2): for an unread run, an `unknown` it allowed too."""
     if not run.judged:
         return True
-    verdict, rule_id = await _judged(host, run.conversation_id, turn_seen=run.seen(), unread=run.unread)
+    verdict, rule_id = await _judged(host, run.conversation_id, turn_seen=run.seen(), unread=run.unread,
+                                     sites=run.sites)
     if run.unread and verdict == "allow" and _covers(UNREAD_RELAYS, normalize(host) or host.lower()):
         verdict, rule_id = "unknown", None   # #1104 review: a relay to any host a module path names, not for unread
     if rule_id is not None:
