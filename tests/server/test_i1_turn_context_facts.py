@@ -28,11 +28,12 @@ RAW_402 = ('Error code: 402 {"error":{"message":"This request requires more cred
 PAYMENT = provider_error_messages.MESSAGES["en"]["payment"]
 
 
-async def _run(db, conversation_id, status, error_kind=None, error_text=None, kind="host", age=None):
+async def _run(db, conversation_id, status, error_kind=None, error_text=None, kind="host", age=None, ended_ago=None):
     async with db() as session:
         run = Run(conversation_id=conversation_id, user_message="x", status=status, kind=kind,
                   error_kind=error_kind, error_text=error_text,
-                  **({"started_at": datetime.utcnow() - age} if age else {}))
+                  **({"started_at": datetime.utcnow() - age} if age else {}),
+                  **({"ended_at": datetime.utcnow() - ended_ago} if ended_ago is not None else {}))
         session.add(run)
         await session.commit()
         return run.id
@@ -159,33 +160,53 @@ async def _fire(db, conversation_id, *, started_ago, finished=False, run_id=None
         return task.id
 
 
-async def test_a_fire_still_being_recorded_is_not_the_users_turn(execution_db):
-    """The window before `record_outcome` writes the fire's run id: its row is open, and a run of its conversation that
-    started after the fire did is the fire's."""
+async def test_a_fire_still_being_recorded_says_nothing(execution_db):
+    """The moment before `record_outcome` writes the fire's run id: its row is open, and the run of its conversation
+    that started after the fire did, and just ended, may be the fire's. Nothing is said: no older turn instead."""
     await _run(execution_db, "c-1", "failed", "HostError", PAYMENT, age=timedelta(minutes=10))
     await _fire(execution_db, "c-1", started_ago=timedelta(minutes=5))
-    await _run(execution_db, "c-1", "cancelled", age=timedelta(minutes=4))         # the fire's run, just recorded
+    await _run(execution_db, "c-1", "cancelled", age=timedelta(minutes=4), ended_ago=timedelta(seconds=5))
     current = await _run(execution_db, "c-1", "recording")
-    assert "no credit left" in await facts.failed_turn("c-1", current)
+    assert await facts.failed_turn("c-1", current) is None
 
 
 async def test_a_fire_in_its_own_chat_is_matched_by_that_chats_id(execution_db):
     task_id = await _fire(execution_db, None, started_ago=timedelta(minutes=5))
     cid = f"scheduled-{task_id}"
-    await _run(execution_db, cid, "completed", age=timedelta(minutes=10))
-    await _run(execution_db, cid, "cancelled", age=timedelta(minutes=4))
+    await _run(execution_db, cid, "failed", "HostError", PAYMENT, age=timedelta(minutes=10))
+    await _run(execution_db, cid, "cancelled", age=timedelta(minutes=4), ended_ago=timedelta(seconds=5))
     current = await _run(execution_db, cid, "recording")
     assert await facts.failed_turn(cid, current) is None
 
 
 @pytest.mark.parametrize("where, started_ago, finished", [
-    ("c-2", timedelta(minutes=5), False),        # another chat's fire
-    ("c-1", timedelta(minutes=1), False),        # a fire that began after the user's turn
-    ("c-1", timedelta(minutes=5), True),         # a fire already recorded (its run id written)
+    ("c-2", timedelta(minutes=5), False),                       # another chat's fire
+    ("c-1", timedelta(minutes=1), False),                       # a fire that began after the user's turn
+    ("c-1", timedelta(minutes=5), True),                        # a fire already recorded (its run id written)
+    ("c-1", facts.MAX_AGE + timedelta(minutes=5), False),       # a row left open longer than MAX_AGE
 ])
 async def test_a_fire_never_hides_the_users_own_turn(execution_db, where, started_ago, finished):
     await _fire(execution_db, where, started_ago=started_ago, finished=finished)
-    await _run(execution_db, "c-1", "cancelled", age=timedelta(minutes=4))
+    await _run(execution_db, "c-1", "cancelled", age=timedelta(minutes=4), ended_ago=timedelta(seconds=5))
+    current = await _run(execution_db, "c-1", "recording")
+    assert "the user stopped it" in await facts.failed_turn("c-1", current)
+
+
+async def test_a_fire_row_left_open_never_resurrects_an_old_failure(execution_db):
+    """Review of #1081: a fire whose row stayed open (record_outcome raised, or the startup sweep failed) once made every
+    later turn look like the fire's, so the walk reached a failure the user's later answers had cleared."""
+    await _run(execution_db, "c-1", "failed", "HostError", PAYMENT, age=timedelta(hours=3),
+               ended_ago=timedelta(hours=3))
+    await _fire(execution_db, "c-1", started_ago=timedelta(hours=2))
+    await _run(execution_db, "c-1", "completed", age=timedelta(minutes=90), ended_ago=timedelta(minutes=89))
+    await _run(execution_db, "c-1", "completed", age=timedelta(minutes=30), ended_ago=timedelta(minutes=29))
+    current = await _run(execution_db, "c-1", "recording")
+    assert await facts.failed_turn("c-1", current) is None
+
+
+async def test_a_fire_row_left_open_never_swallows_a_later_failure(execution_db):
+    await _fire(execution_db, "c-1", started_ago=timedelta(hours=2))
+    await _run(execution_db, "c-1", "cancelled", age=timedelta(minutes=12), ended_ago=timedelta(minutes=10))
     current = await _run(execution_db, "c-1", "recording")
     assert "the user stopped it" in await facts.failed_turn("c-1", current)
 
