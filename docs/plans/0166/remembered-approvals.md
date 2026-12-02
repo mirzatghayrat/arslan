@@ -21,28 +21,47 @@ Two cards gain an "Always" choice. Each "Always" is a stored rule that the Setti
   in *Remembered answers* with "taken back" there. The Sites list shows them too, marked "remembered from a card", so
   there is one place to see every site and nothing is stored twice. (Alternative: write "Always" straight into
   `sandbox_allowed_sites`. Rejected, because a rule keeps who gave it, when, and its use count, which the page shows.)
+- **When the card shows "Always":** exactly when it shows today, which is when the request looks like injection: a host
+  that only outside content named (`outside_only`). So the label says in plain words what it grants: "Always allow
+  <host>, in every conversation, until you take it back in Settings". The host is shown in full so it can't be
+  mistaken, and a non-ASCII name also shows its punycode form (`xn--…`), the name the proxy actually matches.
+- **Which surfaces can give "Always" (beta.1):**
+  - **a Mac window:** yes;
+  - **the island and the phone:** no, as today. They give only a card's first choice (`approvals.FIRST_CHOICE_ONLY`),
+    which stays "In this conversation";
+  - **the Inbox:** no. Its entry keeps "In this conversation" (`allow_from_inbox`). A remembered answer that covers
+    every conversation is given only where the whole card is in front of the user.
 - **Code:** `network` leaves `_NEVER_ALWAYS` (its comment says "Always" waits for a page that lists it, and that page
-  exists); `request()` gets an `always_label` and drops `conversation_only`. The Inbox's "Always allow" follows
-  `always_from` as for apps.
+  exists). `request()` gets an `always_label` and keeps "In this conversation" as its first choice.
 
-### 2. Then commands
+### 2. Then commands (revised after the audit, 2026-12-02; built after this note is approved again)
 
-- **Which cards:** a layer-2 rule card (`approvals._command_request` with rules) offers "Always" only when **all** of
-  these hold:
-  - the reader reads the whole line (`reading(cmd)` understood: no `unreadable`, no hidden code);
-  - every command in the line that matched a rule has a program and a verb the reader gives (`git push`,
-    `npm publish`, `gh pr`);
-  - none of its rules is `send-mail` or `send-message` (never offered for those, as the user asked);
-  - the card isn't once-only for another reason (outside, remote, run_later, app_data, unsandboxed).
-- **What "Always" stores:** one rule per (project, program, verb, rule) the line matched. The kind is `command`; the
-  target is `cmd:<project root>|<program> <verb>|<rule>`, and the project root is the work folder's repository root,
-  else the work folder. Never the command's text and never its arguments: `git push origin main` and
-  `git push --force` are the same rule (`git-push` in this project). The page shows it as "git push · git-push in
-  ~/code/arslan".
-- **What it answers:** a later card in the same project is answered by the rules only when every (program, verb, rule)
-  the new line matches has one. One unremembered part, and the card shows as today. An unread line never matches.
-- **Never remembered:** `delete-outside` (an irreversible delete outside the work folder), as for send-mail and
-  send-message (agreed with the coordinator, 2026-12-02).
+- **An allow-list, not a deny-list.** A rule is rememberable only when its effect is bounded by the project **and** a
+  destination. For beta.1 that's two rules:
+  - `git-push`: to the destination the card reads (`git_config_guard.push_destination`: the remote URL's host and
+    path, as the card already shows them);
+  - `publish`: to its registry (the registry host the command publishes to, the default one when it names none).
+
+  Every other rule is never remembered: `protected-write` (`git config --global`: `core.sshCommand`,
+  `credential.helper`, `core.hooksPath`), `secret-write` (`gh secret set`), `shortcuts`, `login-items`/crontab,
+  `delete-outside`, `send-mail`, `send-message`, `upload`, and any rule added later until it's listed here with a reason.
+- **A remembered send covers only the destination it was given for.** The target is
+  `cmd:<project root>|<rule>|<destination>`. `git push origin main` and `git push` to the same remote URL are covered.
+  These show the card:
+  - `git push https://elsewhere/x.git`, a different destination;
+  - a force push (`--force`, `-f`, `--force-with-lease`, a `+` refspec);
+  - a delete (`--delete`, `:branch`);
+  - `--mirror` or `--all`;
+  - a push whose destination the card can't read.
+
+  `npm publish --registry https://other` shows the card too.
+- **Which cards:** only when the reader reads the whole line, and every rule the line matched is on the allow-list and
+  remembered for this project and destination. One part that isn't, and the card shows as today. Never for an unread
+  line, and never for a once-only card (outside, remote, run_later, app_data, unsandboxed).
+- **"This project"** is the work folder's repository root, else the work folder. With the default work folder, which
+  isn't a repository, "this project" is the whole work folder, so a rule made there is close to global. The page says
+  so ("in your default folder: every project in it").
+- **Surfaces:** as for sites (a Mac window only).
 
 ### Both: what the page shows, and what a remembered site never answers
 

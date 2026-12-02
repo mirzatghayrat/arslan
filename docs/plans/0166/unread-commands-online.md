@@ -45,8 +45,10 @@ for want of the network, and the model is told to ask again with `network: true`
   - a scheduled run with nobody to ask (no card can follow, and S1 holds);
   - a sub-session;
   - and while the "judge each site" switch is off, since there would be no per-host judgment.
-- **Unchanged:** the working folder must not be home (ruling 7), "Ask every step" still asks, and `network: true` still
-  shows today's card.
+- **`network: true` takes the same path** (the audit, 2026-12-02): an unread command with it runs online through the
+  proxy as above, with no card, instead of today's card. Otherwise the flag would make things worse than leaving it out,
+  and models set it out of habit. Tested.
+- **Unchanged:** the working folder must not be home (ruling 7), and "Ask every step" still asks.
 - **SECURITY.md:** U1 (unread commands run offline) is rewritten to the property above. The note to the model says what
   was refused and that the user is being asked.
 
@@ -74,6 +76,10 @@ for want of the network, and the model is told to ask again with `network: true`
 
 ## Risks named
 
-- Something the reader can't read can still reach any `allow` host, a package registry included (an upload to a
-  registry is the same as for a read `npm publish` without its rule). Kept, as for read commands.
+- **What the change really allows, and what the new U1 in SECURITY.md says:** an unread command can send to any
+  `allow` host with no card, because a read send meets its send rule and card, while an unread one meets none. The
+  built-in `allow` list includes hosts that accept writes from whoever holds a token: GitHub's API, the npm registry,
+  crates.io and RubyGems. So an unread command holding such a token could publish or push there with no card. That's
+  narrower than what a read command can already do to an `unknown` host (reach it with no card), so it's accepted, and
+  U1 states it in these words.
 - A first contact costs one card and one rerun; remembered sites make it once per site.
