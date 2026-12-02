@@ -9,7 +9,7 @@ how often that happens.
 """
 from __future__ import annotations
 
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from ipaddress import ip_address
 from urllib.parse import urlsplit
@@ -50,9 +50,14 @@ _FAMILIES: dict[str, int] = {
 
 def window_for(model: str | None, *, provider: str | None = None, base_url: str = "") -> tuple[int, str]:
     """(window, "table" | "default" | "local") for a model id, provider prefixes and case ignored."""
-    if (provider or "").casefold() == "ollama" or _self_hosted(base_url):
-        return LOCAL_WINDOW, "local"
     name = (model or "").lower()
+    # v0.1.66 (7), Exec's after-run: a "claude" id at a self-hosted address is a proxy to Anthropic in practice (LiteLLM,
+    # a company gateway, a usage meter), so it keeps Claude's window. Only "claude": a self-hosted "gpt-…" id is often a
+    # local model aliased as gpt-4 or gpt-3.5-turbo (LM Studio, LiteLLM), so gpt and gemini ids there keep the local
+    # guess, a known limit for those proxies (the coordinator, 2026-12-02). Ollama is always local, whatever the id.
+    proxied_claude = "claude" in name
+    if (provider or "").casefold() == "ollama" or (_self_hosted(base_url) and not proxied_claude):
+        return LOCAL_WINDOW, "local"
     matches = [family for family in _FAMILIES if family in name]
     if not matches:
         return DEFAULT_WINDOW, "default"
@@ -142,3 +147,13 @@ def current() -> Limits:
 def use(limits: Limits) -> None:
     """The turn's limits from here on (its own task, and the tasks it starts)."""
     _TURN.set(limits)
+
+
+def enter() -> Token:
+    """A run's own scope for its limits: what it sets with `use` ends at `leave`, so a run started inside a turn
+    (awaited in the same task) never changes the outer turn's limits."""
+    return _TURN.set(_TURN.get())
+
+
+def leave(token: Token) -> None:
+    _TURN.reset(token)

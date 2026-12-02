@@ -795,6 +795,9 @@ async def run_native(**kwargs) -> dict:
         # summary's are recorded by the caller that has its text, `untrusted.outside_summary`, Codex round 1 F5)
         _untrusted.mark_external("\n".join(framed))
     sent_is_final = _SENT_IS_FINAL.set(False)
+    # v0.1.66 (7): this run's limits are its own (set in _open_turn by its model); the run around it keeps its own.
+    from server.orchestrator import context_window
+    outer_limits = context_window.enter()
     # S2a-1 piece 5: the saved outputs of this turn belong to its conversation (a command may read them).
     copies_of = tool_outputs.conversation.set(request.conversation_id)
     try:
@@ -851,6 +854,7 @@ async def run_native(**kwargs) -> dict:
         run_trace.record_outside(not known_local)   # INB2: the run's own record (runs.read_outside), the allowlist
         _SENT_IS_FINAL.reset(sent_is_final)
         tool_outputs.conversation.reset(copies_of)
+        context_window.leave(outer_limits)
 
 
 def _learn_after(request: TurnRequest, state: TurnState, result: dict) -> None:
@@ -922,6 +926,9 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     # than something guessed further down.
     a = adapter_override if adapter_override is not None else await _adapter_for_turn(
         has_images=has_images, conversation_id=conversation_id)
+    # v0.1.66 (7): the limits follow the model that answers, whatever an outer turn or `turn_budget` set (the audit).
+    from server.orchestrator import context_window, memory
+    context_window.use(memory.limits_for_adapter(a))
     from arslan.execution_budget import current as current_budget
     from server.services.task_service import current as current_task
     budget = current_budget()

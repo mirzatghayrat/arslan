@@ -263,3 +263,114 @@ def test_nothing_that_varies_by_model_is_in_the_cached_prefix_or_a_tools_schema(
     systems, _ = rendered[0]
     for number in ("8,000", "8000", "32,000", "32000", "48,000", "24,000", "30720"):
         assert all(number not in system for system in systems)
+
+
+# ── the audit: the limits follow the model that answers; the page note at every size ───────────────────────────────
+
+ANTHROPIC_REPLIES = [
+    {"role": "assistant", "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 5},
+     "content": [{"type": "tool_use", "id": "toolu_01", "name": "web_search", "input": {"query": "big"}}]},
+    {"role": "assistant", "stop_reason": "end_turn", "usage": {"input_tokens": 20, "output_tokens": 5},
+     "content": [{"type": "text", "text": "Done."}]},
+]
+
+
+class _Big:
+    async def execute(self, args):
+        return {"ok": True, "external": False, "summary": "x" * 20_000 + "THE-END"}
+
+
+async def _answer_on(monkeypatch, provider_name, model):
+    """One real turn (run_native) on `provider_name`/`model`, a tool returning 20,000 chars; what its second request
+    carried as that tool's result."""
+    import httpx
+
+    from arslan.llm.adapter import LLMAdapter
+    from arslan.llm.providers.anthropic_provider import AnthropicProvider
+    from server.registry import executors
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=ANTHROPIC_REPLIES[len(sent) - 1])
+    adapter = LLMAdapter(provider_name, model)
+    adapter._provider = AnthropicProvider(model, api_key="k", transport=httpx.MockTransport(handler))
+    monkeypatch.setitem(executors.EXECUTORS, "web_search", _Big())
+
+    async def resolve():
+        return [{"key": "web_search", "description": "Search the web"}]
+    result = await tool_loop.run_native(system="S", user_content="Look it up", history=[], emit=lambda e: None,
+                                        on_chunk=lambda c: None, resolve_tools=resolve, adapter_override=adapter)
+    assert result["final"] == "Done."
+    return json.dumps(sent[-1], ensure_ascii=False)
+
+
+async def test_a_run_on_a_smaller_model_inside_a_bigger_turn_cuts_at_its_own_limit(monkeypatch, tmp_path):
+    """A turn sized for Claude (turn_budget, or an outer run) whose answering model is a local 8k one: the result is
+    cut at 8,000, not 32,000, and the outer turn gets its own limits back."""
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
+    monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
+    outer = limits_for(200_000)
+    context_window.use(outer)
+    carried = await _answer_on(monkeypatch, "ollama", "llama3:8b")
+    assert "THE-END" in carried and "x" * 9_000 not in carried and "read it with read_file" in carried
+    assert context_window.current() == outer
+
+
+async def test_a_run_on_a_bigger_model_inside_a_smaller_turn_doesnt_widen_the_outer_turn(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
+    monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
+    carried = await _answer_on(monkeypatch, "anthropic", "claude-sonnet-5")
+    assert context_window.current() == Limits()           # the fixture's: today's, as the outer turn had
+    assert "x" * 20_000 + "THE-END" in carried            # its own limit, 32,000: whole
+
+
+def test_the_limits_for_an_adapter_follow_its_window_and_its_provider(monkeypatch):
+    from server.orchestrator import memory
+    monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
+    assert memory.limits_for_adapter(_Adapter("claude-sonnet-5")) == limits_for(200_000)
+    assert memory.limits_for_adapter(_Adapter("claude-sonnet-5", trims=False)) == Limits()
+    assert memory.limits_for_adapter(_Adapter("llama3:8b", "ollama")) == Limits()
+    assert memory.limits_for_adapter(object()) == Limits()                 # nothing to read: today's
+    monkeypatch.setenv("ARSLAN_WORKING_TOKEN_BUDGET", "3000")
+    assert memory.limits_for_adapter(_Adapter("claude-sonnet-5")) == Limits()
+
+
+@pytest.mark.parametrize("limits", [Limits(), limits_for(1_048_576)], ids=["the floor", "the cap"])
+@pytest.mark.parametrize("over", [1, 50_000])
+def test_whatever_is_cut_says_where_the_whole_is_and_how_to_page_it(monkeypatch, tmp_path, limits, over):
+    """The audit: the note appears whenever anything was cut, at any size, and names the saved copy, which is whole."""
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
+    context_window.use(limits)
+    payload_overhead = len(json.dumps({"ok": True, "exit_code": 0, "stdout": ""}))
+    big = {"ok": True, "exit_code": 0, "stdout": "y" * (limits.result_chars - payload_overhead + over)}
+    shown = _record(big)
+    assert "characters omitted" in shown and "read it with read_file" in shown
+    (saved,) = (tmp_path / "tool_outputs").iterdir()
+    assert saved.read_text() == json.dumps(big, ensure_ascii=False)
+    assert str(saved) in shown
+    exact = {"ok": True, "exit_code": 0, "stdout": "y" * (limits.result_chars - payload_overhead)}
+    assert "characters omitted" not in _record(exact)                    # at the limit: whole, no note
+
+
+# ── a "claude" id behind a self-hosted proxy (Exec's after-run; the coordinator: claude ids only) ────────────────────
+
+@pytest.mark.parametrize("model, provider, base_url, window", [
+    ("claude-sonnet-5", "anthropic", "http://127.0.0.1:8921", 200_000),      # a usage meter or LiteLLM in front
+    ("claude-sonnet-5", "anthropic", "http://gateway:4000", 200_000),        # a gateway name without a dot
+    ("anthropic/claude-sonnet-5", "openai", "http://localhost:4000/v1", 200_000),
+    ("gpt-4", "openai", "http://localhost:1234/v1", context_window.LOCAL_WINDOW),         # often a local alias
+    ("gpt-5", "openai", "http://127.0.0.1:4000/v1", context_window.LOCAL_WINDOW),         # the known limit
+    ("gemini-2.5-pro", "openai", "http://192.168.1.5:8080", context_window.LOCAL_WINDOW),
+    ("claude-sonnet-5", "ollama", "", context_window.LOCAL_WINDOW),                      # Ollama: always local
+    ("llama3:8b", "openai", "http://localhost:1234/v1", context_window.LOCAL_WINDOW),
+])
+def test_only_a_claude_id_keeps_its_window_behind_a_self_hosted_address(model, provider, base_url, window):
+    assert context_window.window_for(model, provider=provider, base_url=base_url)[0] == window
+
+
+def test_claude_behind_a_local_proxy_gets_the_raises_on_the_native_path(monkeypatch):
+    from server.orchestrator import memory
+    monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
+    proxied = _Adapter("claude-sonnet-5", "anthropic", "http://127.0.0.1:8921")
+    assert memory.limits_for_adapter(proxied) == limits_for(200_000)

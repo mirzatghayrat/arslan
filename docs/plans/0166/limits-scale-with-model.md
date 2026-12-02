@@ -13,7 +13,11 @@ lane after #1071).
 | A tool's time limit | `turn_state.TOOL_TIMEOUT_S` | 20 s, for tools that don't declare their own; nothing passes another value |
 
 The window comes from `context_window.window_for`: the static family table, local servers at 8,192, unknown models at
-32,000. It never comes from the model catalog (plan correction E26). (7) reuses it as is.
+32,000. It never comes from the model catalog (plan correction E26). (7) reuses it with one change, found by Exec's
+after-run: a `claude` id at a self-hosted address (a usage meter, LiteLLM, a company gateway) keeps Claude's window,
+because that is a proxy to Anthropic in practice. Before, it got 8,192 on main too (a 3,276 history budget). Only
+`claude` (the coordinator): a self-hosted `gpt-…` id is often a local model aliased as gpt-4, so **gpt and gemini ids
+behind a self-hosted proxy keep the local guess, a known limit**. Ollama is always local.
 
 ## Proposal: one `Limits` per turn, from the window
 `context_window.limits_for(window)` returns one frozen `Limits`. It is set for the turn in a context variable where
@@ -36,13 +40,22 @@ in-turn window: a beta.2 item.
 | Tool result | 6 % of the window's tokens, at 4 chars a token (0.24 × window, in chars); floor 8,000, cap 32,000; head:tail stays 80:20 | 8,000 | 8,000 | 30,720 | 32,000 | 32,000 |
 | History budget | 40 % of the window; floor 3,000; cap **48,000** | 3,276 | 12,800 | 48,000 | 48,000 | 48,000 |
 | `turn_tools` block | scales with the history budget ÷ 24,000: lines 20→40, tokens 800→1,600, result text 500→1,000 | today | today | ×2 | ×2 | ×2 |
-| `web_search` | the model may ask for `num_results` 1–10; default stays 5 | – | – | – | – | – |
+| `web_search` | the model may ask for `num_results` 1–10; default stays 5. The "1–2 broad searches" sentence now says `num_results` widens one: fewer, wider searches, not more of them (the audit) | – | – | – | – | – |
 | Tool time limit | a setting, 20 s by default, 10–120 s; a tool's own declared limit wins over it (20 s stays its floor) | – | – | – | – | – |
 
 - **Settable.** Only the tool time limit (Settings › Terminal, 10–120 s). There is no "fixed" switch (the
   coordinator's P1 question): every limit is at or above today's, I couldn't name a user who needs the old values back,
   and one setting less is one less thing to test and explain. The existing `ARSLAN_WORKING_TOKEN_BUDGET` still pins
   the history budget, and with it all of the turn's limits, to today's.
+- **The model that answers (the audit).** No turn switches models partway today: `tool_loop._open_turn` picks the
+  model once, and the only mid-turn change is the provider refusing context editing, after which `_fit_history` puts
+  today's limits back. But `memory.turn_budget` resolves the model on its own, and a run started inside a turn would
+  inherit the outer turn's limits. So the tool loop sets the limits again from the model it actually calls
+  (`memory.limits_for_adapter`), and each run's limits end with the run (`context_window.enter`/`leave`): a run on an
+  8k model inside a turn sized for Claude cuts at 8,000, and the outer turn keeps its own.
+- **The page note (the audit).** Whatever is cut says how much was left out, where the whole is saved and how to page
+  it with `read_file`, at every size: tested one character over the limit and far over it, at the floor (8,000) and at
+  the cap (32,000). A result at the limit is whole, with no note.
 - **What doesn't change.** Outside content is still never carried into later turns' history (`turn_tools`'
   allowlist). The full copy of a long result is still saved and readable. An unknown model still gets the
   conservative 32k window.
@@ -50,8 +63,9 @@ in-turn window: a beta.2 item.
 ## The prompt cache
 - None of these numbers is in `ANSWER_STABLE_PREFIX` or in a tool's description. I checked `answer_rules.py` and
   `tool_defs/*`.
-- `web_search`'s schema gains `num_results` once, the same for every model: one cache change at the upgrade, then
-  stable.
+- `web_search`'s schema gains `num_results`, and its description one clause pointing the broad search at it, once and
+  the same for every model: one cache change at the upgrade, then stable. The tool table grows by 50 characters
+  (K7's budget, 12,670 → 12,720, for review to confirm).
 - Within a model, `Limits` is constant (the window is per model), so the prefix and the cached history stay byte-stable
   turn to turn. Switching models already starts a new cache. A test pins that `ANSWER_STABLE_PREFIX` and the tool
   schemas are the same for every model.
@@ -67,6 +81,7 @@ in-turn window: a beta.2 item.
     mostly as cached reads.
   - My guess is +0 to +15 % per job, concentrated in E4, E11 and E12, with fewer `read_file` paging steps where the
     head and tail used to cut the needed part.
+  - The before/after is cost and steps per job (the audit), not pass rate.
 - **Not covered by the bench: long conversations.** There the history budget rises from 24k to 48k, on Claude's
   native path only, so up to **+24,000 input tokens per request** once a conversation's history is that long.
   - Prices: Claude Sonnet 5, $2 per million input tokens; cache reads about 0.1× ($0.20); 5-minute cache writes about
@@ -91,6 +106,9 @@ in-turn window: a beta.2 item.
 - The tool loop's cut at the model's cap, the head:tail ratio, and the full copy still saved.
 - The history budget and `turn_tools` bounds from `Limits`, and outside content still never carried.
 - `web_search` with `num_results`: 1–10, the default 5, out-of-range clamped.
+- A run on a smaller model inside a turn sized for a bigger one cuts at its own limit, and the outer turn keeps its
+  limits (both directions, through a real `run_native`).
+- The page note at the floor and at the cap, one character over and far over; none at the limit.
 - The timeout setting reaches the tool loop; a tool's own declared limit wins over it, 20 s its floor.
 - The cache: the prefix and the tool schemas are byte-identical across models.
 
