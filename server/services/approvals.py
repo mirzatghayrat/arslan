@@ -540,9 +540,22 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
     def plain(old: str, **where) -> str:
         # #689 review 2: a card that also asks for the network says so in its title.
         # #817 review: the frame's reading of the same text, when it has one, so the command is read once.
-        return card_purpose.phrase(shell, why, rules, lang=lang, network=network, delete_mode=delete_mode,
+        # v0.1.66 (the user's decision of 2026-12-02): a command with no sandbox around it leads with the code's reading
+        # on the phone too; Arslan's reason goes in the frame's `phone.said`, its own row there.
+        said = "" if where.get("unsandboxed") else why
+        return card_purpose.phrase(shell, said, rules, lang=lang, network=network, delete_mode=delete_mode,
                                    reading=card_purpose.frame_reading(frame, shell), run_later=run_later,
                                    **where) if lang else old
+
+    def marked(unsandboxed: bool) -> dict | None:
+        """The frame as it goes out: `unsandboxed` set, and then the reason as the phone's own row."""
+        if not frame:
+            return frame
+        if not unsandboxed:
+            return frame
+        out = {**frame, "unsandboxed": True}
+        card_purpose.said_on_phone(out, why)
+        return out
     if rules:
         # 0.1.62 F4a, S2a-2. S2a-1 (U11): an approved plain osascript or Shortcut runs outside the sandbox,
         # and the card says so; a Shortcut cannot be inspected, so its card says it runs as the user.
@@ -561,19 +574,19 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
                                                unsandboxed=unsandboxed),
                                    model_title=old if lang else "", detail=shell,
                                    conversation_ok=False, once_only=True, never_joined=bool(run_later),
-                                   frame={**frame, "unsandboxed": True} if frame and unsandboxed else frame)
+                                   frame=marked(unsandboxed))
     if ask_all:
         old = f"Run `{shell[:80]}`?{net}"
         return permissions.Request(kind="command", target="text:" + shell, title=plain(old, unsandboxed=unsandboxed),
                                    model_title=old if lang else "",
                                    detail=shell,
-                                   frame={**frame, "unsandboxed": True} if frame and unsandboxed else frame, **later)
+                                   frame=marked(unsandboxed), **later)
     # Marked on the card (a key the web and the phone ignore), so the island never approves a command
     # that would run with no sandbox around it: `rm notes.txt` there is a real delete.
     return permissions.Request(kind="command", target="unsandboxed:*",
                                title=plain(f"Run `{shell[:80]}` outside the sandbox?{net}", unsandboxed=True),
                                model_title=f"Run `{shell[:80]}` outside the sandbox?{net}" if lang else "", detail=shell,
-                               frame={**frame, "unsandboxed": True} if frame else None, **later)
+                               frame=marked(True), **later)
 
 
 def _paused_clock():

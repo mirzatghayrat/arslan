@@ -2047,6 +2047,54 @@
         "ts": "2026-10-03T00:00:00Z",
         "from": "mac-vector",
         "to": "iphone-vector",
+        "type": "approval.request",
+        "body": {
+          "approval_id": "said-1",
+          "action": "Outside the sandbox: Push main to origin",
+          "target": "git push origin main",
+          "risk": "install",
+          "task_id": "c1",
+          "task_title": "Release",
+          "expires_at": "2026-10-03T00:30:00Z",
+          "perm_kind": "outside",
+          "said": "Ship the fix the user asked for"
+        }
+      },
+      "kind": "msg",
+      "notify": true
+    },
+    {
+      "envelope": {
+        "v": 1,
+        "id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+        "seq": 42,
+        "ts": "2026-10-03T00:00:00Z",
+        "from": "mac-vector",
+        "to": "iphone-vector",
+        "type": "approval.request",
+        "body": {
+          "approval_id": "said-2",
+          "action": "Outside the sandbox: Push main to origin",
+          "target": "git push origin main",
+          "risk": "install",
+          "task_id": "c1",
+          "task_title": "Release",
+          "expires_at": "2026-10-03T00:30:00Z",
+          "perm_kind": "outside",
+          "said": ""
+        }
+      },
+      "kind": "msg",
+      "notify": true
+    },
+    {
+      "envelope": {
+        "v": 1,
+        "id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+        "seq": 42,
+        "ts": "2026-10-03T00:00:00Z",
+        "from": "mac-vector",
+        "to": "iphone-vector",
         "type": "conversations.result",
         "body": {
           "conversations": [

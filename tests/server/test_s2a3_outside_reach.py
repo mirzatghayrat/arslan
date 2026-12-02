@@ -168,7 +168,8 @@ async def test_the_outside_sandbox_card_lists_it(gate, monkeypatch):
     [card] = shown
     assert card.kind == "outside" and card.frame["rules"] == [REACH]
     # its own mark, as on main: the frame says outside, and the title says so first
-    assert card.title == f"Outside the sandbox · Open notes.txt · {STAND_IN}" and card.frame["sandbox"] == "outside"
+    assert card.title == "Outside the sandbox · Open notes.txt" and card.frame["sandbox"] == "outside"
+    assert card.frame["phone"]["said"] == STAND_IN          # v0.1.66: the reason is the phone's own row
     assert approvals.island_may_answer(card.frame) is False
 
 

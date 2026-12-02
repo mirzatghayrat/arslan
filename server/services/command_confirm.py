@@ -127,9 +127,10 @@ class Confirmations:
                 **_delete_keys(delete, shell)}
             _with_ci(frame, pushed)
             with_consequence(frame, outcome)
+            card_purpose.said_on_phone(frame, why)   # v0.1.66: the reason is its own row there, not in the heading
             request = permissions.Request(
                 kind="outside", target="*", title=card_purpose.phrase(
-                    shell, why, rules, lang=lang, outside=True, network=network, delete_mode=delete,
+                    shell, "", rules, lang=lang, outside=True, network=network, delete_mode=delete,
                     reading=card_purpose.frame_reading(frame, shell),     # the frame's reading, not a second one
                     run_later=run_later),
                 model_title=f"Run `{shell[:80]}` outside the sandbox?{net}", detail=shell,

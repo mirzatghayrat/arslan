@@ -349,7 +349,9 @@ def test_a_command_card_that_asks_for_the_network_says_so(kw, lead):
     shell = "curl https://example.org/sync"
     rules = ["upload"] if not kw["ask_all"] else []
     request = approvals._command_request(shell, rules, None, network=True, lang="en", why="Check the weather", **kw)
-    assert request.title == lead + "Uses the network (curl): may send or receive data · Check the weather"
+    # v0.1.66: with no sandbox around it the heading is the code's reading; the reason goes to the phone's own row
+    reason = "" if kw.get("unsandboxed") else " · Check the weather"
+    assert request.title == lead + "Uses the network (curl): may send or receive data" + reason
 
 
 def test_a_card_with_no_sandbox_says_so_not_this_time(monkeypatch):

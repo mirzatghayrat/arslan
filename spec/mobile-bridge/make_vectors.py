@@ -229,6 +229,11 @@ CAPPED = [{"conversation_id": f"task-{k:04d}", "title": f"Task {k}", "state": "d
            "spent_usd": 0.01, "needed_you": False} for k in range(TASK_CAP)]
 
 
+SAID_CARD = {"approval_id": "said-1", "action": "Outside the sandbox: Push main to origin", "target": "git push origin main",
+             "risk": "install", "task_id": "c1", "task_title": "Release", "expires_at": "2026-10-03T00:30:00Z",
+             "perm_kind": "outside"}
+
+
 CAPABILITY_CARD = {"approval_id": "cap-1", "action": "Add “excel-mcp-server”",
                    "target": "https://github.com/example/excel-mcp-server", "risk": "install", "task_id": "c1",
                    "task_title": "Budget", "expires_at": "2026-10-03T00:30:00Z", "perm_kind": "capability",
@@ -378,6 +383,10 @@ def messages() -> dict:
                                             if k not in ("source", "abilities", "checks")}),
         envelope(s, m, "approval.answer", {"approval_id": CAPABILITY_CARD["approval_id"], "decision": "deny",
                                            "auth": "none", "ts": TS}),
+        # §5.13 (v0.1.66): a card whose heading is the code's reading carries Arslan's reason as `said`, its own row.
+        # (a) present; (b) empty, which a receiver drops (the Mac leaves it out; a phone treats empty as absent).
+        envelope(m, s, "approval.request", {**SAID_CARD, "said": "Ship the fix the user asked for"}),
+        envelope(m, s, "approval.request", {**SAID_CARD, "approval_id": "said-2", "said": ""}),
         # §5.13 (SUB5f): the counts on the list, the tree in a conversation's details, one sub-session read
         # view-only (and one the envelope budget cut), and the Mac's hello that says it does.
         envelope(m, s, "conversations.result", {"conversations": [
