@@ -42,8 +42,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.services import root_pin, run_later
-from server.services.sandbox_profile import (NetworkMode, Profile, default_deny_profile, file_or_folder, literal,
-                                             real as _real, regex, subpath)
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, default_deny_profile,
+                                             file_or_folder, literal, real as _real, regex, subpath)
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's setting
@@ -855,6 +855,11 @@ def _pin_all(names, *, extra=()) -> list[root_pin.Pin]:
     return pins
 
 
+#: Every operation on a terminal device, by name: a deny must name the exact operation an allow names (S1 table, note 8).
+#: #1079 review: `file-revoke` too, since revoke() on a tty the user owns hangs that terminal up.
+_TERMINAL_OPS = "file-read* file-read-data file-write* file-write-data file-ioctl file-revoke"
+
+
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
                     run_later_in: Path | None = None, closed: list[Path] = (), no_launchctl: bool = False) -> str:
     """S2a-1 piece 4 (decision U11): what a command the user let out of the sandbox, or one run with
@@ -872,7 +877,19 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     v0.1.66 (the launchd gap, the user's decision of 2026-12-01): launchctl never starts here unless the user clicked
     this command's own card: under a stored grant (`run_later_in`) and under Full access's yes with no click
     (`no_launchctl`), as in the sandbox (`LAUNCHCTL`). A launchd override changes what runs later, as a LaunchAgent
-    file does, and a build tool that runs launchctl itself isn't read as launchctl."""
+    file does, and a build tool that runs launchctl itself isn't read as launchctl.
+
+    v0.1.66 (the user's decision of 2026-12-02): under the same condition, no other terminal either. Another terminal's
+    /dev/ttysN and the BSD ptys are denied by their exact operations (their metadata stays readable); a pty the command
+    opens is its own, through the `com.apple.sandbox.pty` extension (as in the sandbox); nor revoke
+    another terminal. Measured before: such a run read and wrote another terminal, and `stty -f` took it as its own
+    terminal and revoked it when it exited. After the user's click the terminals stay open as before.
+
+    No floor, the clicked one included, mints the pty extension (`_pty_issue_ops`, pty class only: measured, a run
+    could otherwise issue one for the user's terminal, consume it and open it, and a token saved by a clicked run would
+    reach later runs nobody clicked). Other classes, Mach and IOKit issuing stay open. Not held here: a token minted by
+    the user's own unsandboxed software and handed in (consumed, it opens that terminal); `open x.command` (Terminal
+    runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket)."""
     rules = Profile("allow")
     rules.deny("appleevent-send")
     if offline:
@@ -898,6 +915,16 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
             rules.deny("file-write*", *hold.at_targets)
     if hold is not None or no_launchctl:    # v0.1.66: a yes that wasn't the user's click on this card (`LAUNCHCTL`)
         rules.deny("process-exec", *_no_launchctl())
+        ttys = TTY_DEVICES[2]               # 2026-12-02: nor another terminal; a pty it opens is its own
+        rules.deny(_TERMINAL_OPS, ttys, BSD_PTYS)
+        rules.allow("file-read-metadata", ttys, BSD_PTYS)
+        rules.allow(_TERMINAL_OPS, f'(require-all {ttys} (extension "com.apple.sandbox.pty"))')
+    # #1079 review round 2: no floor mints the pty extension, the clicked one included (a token is path-bound and
+    # lasts until restart, so one click could otherwise save tokens that later runs nobody clicked consume). Only the
+    # pty class: macOS frameworks issue other classes to hand a file to an app (`open`, Quick Look, Shortcuts).
+    issuing = _pty_issue_ops()
+    if issuing:                        # "" where this macOS compiles neither form: minting stays open there
+        rules.deny(issuing, _PTY_CLASS)
     held = held_ancestors([Path("/")], arslan_protected(), planted=cap6b_spellings(plugin_folder),
                           kept=hold.kept if hold is not None else ())
     if held:
@@ -926,6 +953,35 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
         root_pin.release(pins)
         raise
     return [_SANDBOX_EXEC, "-f", str(write_pinned(text, pins))]
+
+
+_PTY_CLASS = '(extension-class "com.apple.sandbox.pty")'
+_pty_issue: str | None = None
+
+
+def _pty_issue_ops() -> str:
+    """The operations the floor's pty-class issue deny names (#1079 review round 2), or "" for no deny. The floor that
+    ships is one this macOS compiled (#1079 audit, P1): probed once per process, the deny with both operations, then
+    with `file-issue-extension` alone, then none. Both by default: measured, `file-issue-extension` alone leaves
+    `sandbox_extension_issue_generic`, and a generic pty token opens the user's terminal. Neither form is confirmed
+    back to the oldest release Arslan supports (macOS 11): where `generic-issue-extension` doesn't compile, generic
+    minting stays open; where the `extension-class` filter or `file-issue-extension` doesn't either, all pty minting
+    stays open (SECURITY.md). Where seatbelt can't start at all, both (no floor runs there). Its only caller in the
+    product, `outside_wrapper`, runs in a thread (`in_thread`), so the probe's two starts never block the loop."""
+    global _pty_issue
+    if _pty_issue is None:
+        both, file_only = "file-issue-extension generic-issue-extension", "file-issue-extension"
+        _pty_issue = both
+        if sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists():
+            def starts(line: str) -> bool:
+                try:
+                    return subprocess.run([_SANDBOX_EXEC, "-p", f"(version 1)(allow default){line}", "/usr/bin/true"],
+                                          capture_output=True, timeout=10).returncode == 0
+                except (OSError, subprocess.SubprocessError):
+                    return False
+            if starts(""):
+                _pty_issue = next((ops for ops in (both, file_only) if starts(f"(deny {ops} {_PTY_CLASS})")), "")
+    return _pty_issue
 
 
 def available() -> bool:
@@ -1115,10 +1171,14 @@ def refused_outside(result: dict) -> bool:
 
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
-         git_config: bool = False, read_only: bool = False, terminal: bool = False) -> str:
+         git_config: bool = False, read_only: bool = False, terminal: bool = False, refused: str = "",
+         temp: str | None = None) -> str:
     """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
-    note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`)."""
+    note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`).
+    S1-R1 (run 766's note): `refused`, the run's output, names what the sandbox refused when it can: a write to /tmp
+    (and the run's own temp folder, `temp`, to write in instead), or a credential folder from `_SECRETS` (and the tool
+    whose sign-in it holds, `SECRET_TOOLS`)."""
     if read_only:
         return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder, and "
                 "cannot read ~/.ssh, the keychain or Arslan's data." + _closed_line(closed)
@@ -1144,7 +1204,8 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
             names = ", ".join(os.path.relpath(p, _real(workspace)) for p in aliased[:5])
             head += (f" Here some of them link out of their folder ({names}), so they are held inside dependency "
                      "folders (node_modules) too in this run.")
-    return (head + (" This looks like a certificate check through macOS's trust service, which the sandbox "
+    return (head + _what_was_refused(refused, temp)
+            + (" This looks like a certificate check through macOS's trust service, which the sandbox "
                       "closes: the user can allow it in Settings (\"Allow system certificate checks in the "
                       "sandbox\")." if trust else "")
             + " Find a way that works inside it if there is one."
@@ -1153,6 +1214,36 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
                "short why, which the user reads before deciding. That starts it over from the beginning, and whatever "
                "it already did stays.")
             + " Otherwise tell the user what you needed.")
+
+
+#: S1-R1 (run 766): whose sign-in each credential folder of `_SECRETS` holds, for the note. Keyed by `_SECRETS`' own
+#: entries (a test holds every key to it), so there is one list of what is closed; an entry with no tool here is named
+#: as a sign-in or a secret.
+SECRET_TOOLS = {".ssh": "ssh", ".aws": "aws", ".config/gcloud": "gcloud", ".kube": "kubectl",
+                ".docker/config.json": "docker", ".netrc": "curl, git and others", ".npmrc": "npm", ".pypirc": "twine",
+                ".config/gh": "gh", ".git-credentials": "git", ".azure": "az", ".config/rclone": "rclone",
+                ".rclone.conf": "rclone", ".s3cfg": "s3cmd", ".boto": "gsutil", ".gsutil": "gsutil"}
+_TMP_REFUSED = re.compile(r"(?:^|[\s'\"(=])(?:/private)?/tmp(?:/|\b)")
+
+
+def _what_was_refused(refused: str, temp: str | None) -> str:
+    """S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
+    of these."""
+    lines = [line for line in str(refused or "").splitlines() if _DENIED.search(line)]
+    said = ""
+    if any(_TMP_REFUSED.search(line) for line in lines):
+        said += (" /tmp is closed in the sandbox: this run's own temp folder is "
+                 + (f"{temp} ($TMPDIR)" if temp else "$TMPDIR") + "; write there, or make one with `mktemp -d`.")
+    home = str(Path.home())
+    for entry in _SECRETS:
+        spellings = (f"{home}/{entry}", f"~/{entry}")
+        if any(any(f"{s}/" in line or line.rstrip("'\" :").endswith(s) or f"{s}'" in line or f"{s}:" in line
+                   for s in spellings) for line in lines):
+            whose = f"{SECRET_TOOLS[entry]}'s sign-in" if entry in SECRET_TOOLS else "a sign-in or a secret"
+            said += (f" ~/{entry} holds {whose}, which stays closed to sandboxed commands: a command that needs it "
+                     "has to run outside the sandbox, which the user is asked about.")
+            break
+    return said
 
 
 def _closed_line(closed) -> str:
@@ -1170,6 +1261,25 @@ _TERMINAL = r"/dev/(?:ttys\d+|(?:pty|tty)[p-w][0-9a-f])\b"
 _PTY_DEVICE = re.compile(rf"{_TERMINAL}.*operation not permitted|operation not permitted.*{_TERMINAL}", re.I)
 TERMINAL_NOTE = ("Other terminals are closed in the sandbox: a command can't read, write or set a terminal it didn't "
                  "open itself. In the sandbox, a pty it opens (Python's pty module, expect) is its own and works.")
+
+
+#: #1079 review: another terminal refused on the outside floor (a run let out with no click): an EPERM line naming one,
+#: with the path before or after the text, in a failed run's stderr. It is outside already, so no way out is offered.
+_FLOOR_TERMINAL = re.compile(r"/dev/(?:ttys\d+|(?:pty|tty)[p-w][0-9a-f])\b.*operation not permitted"
+                             r"|operation not permitted.*/dev/(?:ttys\d+|(?:pty|tty)[p-w][0-9a-f])\b", re.I)
+FLOOR_TERMINAL_NOTE = ("Without the user's click on this command's own card, a command outside the sandbox can't read, "
+                       "write or set another terminal (a pty it opens itself works). Tell the user what you needed, or "
+                       "that this step needs their click.")
+
+
+def floor_terminal_refused(result: dict, *, only: bool = False) -> bool:
+    """#1079 review: a failed run on the outside floor whose stderr shows another terminal refused; `only`: and no other
+    EPERM line (as the launchctl check)."""
+    if result.get("sandbox") != "outside" or result.get("exit_code") in (0, None):
+        return False
+    lines = [line for line in str(result.get("stderr") or "").splitlines() if "operation not permitted" in line.lower()]
+    named = [line for line in lines if _FLOOR_TERMINAL.search(line)]
+    return bool(named) and (not only or len(named) == len(lines))
 
 
 def pty_refused(result: dict) -> bool:

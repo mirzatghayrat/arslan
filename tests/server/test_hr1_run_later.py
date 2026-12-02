@@ -299,7 +299,11 @@ def test_the_outside_floor_holds_them_only_when_given_the_work_folder(home):
     first = text.index(_lines()[0])
     cap6b = next(i for i, line in enumerate(text) if ".agents/skills" in line and line.startswith("(deny file-read*"))
     assert cap6b < first and text[first:first + len(_lines())] == _lines()
-    assert all(not line.startswith("(allow") or "file-write" not in line for line in text)
+    # v0.1.66 (2026-12-02): the one write allow is a pty the command opened itself (the extension seatbelt grants for
+    # it), which no held file matches; nothing else reopens a write.
+    own_pty = ('(allow file-read* file-read-data file-write* file-write-data file-ioctl file-revoke (require-all '
+               '(regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))')
+    assert [line for line in text if line.startswith("(allow") and "file-write" in line] == [own_pty]
 
 
 # ── the ancestor hold (#813 review 6, option B) ─────────────────────────────

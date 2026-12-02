@@ -11,7 +11,8 @@ import re
 
 from server.orchestrator import arslan
 
-DEEPER = "Go deeper, not bigger"
+# v0.1.66 I3 folded "Go deeper, not bigger" into the intent line (WORK_INTENT): the extras-as-suggestions point stays.
+DEEPER = "Do it well, not big"
 RAW = "work from the raw material (the real file, the data, the original page), not from memory, a summary or someone's retelling"
 CITE = "each citation points back to the source itself"
 RUN = "run what can be run (the tests, the command, opening the file you produced) instead of reasoning that it should work"
@@ -43,16 +44,15 @@ def test_three_points_extend_k5s_lines_and_one_is_new():
     assert CITE in _bullet_with(text, "cite only sources you actually read in this turn")
     check = _bullet_with(text, "Check after you change: read back what you wrote, or run it, before you say it is done")
     assert RUN in check and EVIDENCE in check
-    assert _bullet_with(text, DEEPER).startswith(DEEPER)
+    assert _bullet_with(text, DEEPER).startswith("Before a task of several steps")
     assert _bullet_with(text, "Questions about yourself")     # SMART-2's self-state line (#677), merged in from main
-    assert len(_bullets(text)) == 15            # K5 and STY's 13 lines, "Go deeper, not bigger", and SMART-2's line
+    assert len(_bullets(text)) == 15            # K5 and STY's 13 lines, I3's intent line, and SMART-2's line
 
 
 def test_extras_are_suggested_at_the_end_not_built():
     line = _bullet_with(arslan._CAPABILITY_SELF, DEEPER)
-    assert "what a top professional would do" in line
-    assert "list anything beyond what was asked at the end, as suggestions" in line
-    assert "don't widen the scope yourself" in line
+    assert "list anything beyond the ask at the end as suggestions" in line
+    assert "a step the request names, on what it names, is just done" in line      # no widening by naming a step
 
 
 def test_the_evidence_line_names_what_counts_and_asks_for_what_was_not_checked():

@@ -548,7 +548,8 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["git_config_stopped"] = True
     return explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
                    hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
-                   net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only)
+                   net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only,
+                   temp=env.get("TMPDIR"))
 
 
 def _launchctl_refused(command: str, result: dict) -> bool:
@@ -585,7 +586,7 @@ def _went_offline(result: dict) -> bool:
 
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
-            no_launchctl: bool = False, read_only: bool = False) -> dict:
+            no_launchctl: bool = False, read_only: bool = False, temp: str | None = None) -> dict:
     """What the model reads beside a finished command's output: why the sandbox stopped it, if it did. Records the
     SBX-7 denial code through run_trace, never on the result, once per run. `hold`: the outside floor held the files
     that make something run later (HR-1). `git_config`: it ran under the git_config grant (HR-1b), so a refusal on the
@@ -632,8 +633,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             run_trace.note_denial("proxy" if proxy else "eperm")
         result["note"] = (command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer,
-                                                    read_only=read_only,
-                                                    terminal=command_sandbox.pty_refused(result)))
+                                                    read_only=read_only, temp=temp,
+                                                    terminal=command_sandbox.pty_refused(result),
+                                                    refused=f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
         if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
             from server.orchestrator import command_gate      # B5: plan mode can't leave the sandbox, so no way out
             result["note"] = (f"{result.get('note') or ''} {command_gate.LAUNCHCTL_RAN_NOTE} "
@@ -665,7 +667,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             run_trace.note_denial("eperm")
         result["note"] = command_sandbox.git_note(git_config=offer)
     elif (mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result)
-          and not (no_launchctl and _launchctl_eperm(result, only=True))):
+          and not (no_launchctl and _launchctl_eperm(result, only=True))
+          and not (no_launchctl and command_sandbox.floor_terminal_refused(result, only=True))):
         result["note"] = ("Even outside the sandbox a command cannot read or write Arslan's own data, keys or "
                           "Arslan Hands' folder"
                           + (", nor, without the user's click on its own card, change files that make something run "
@@ -673,6 +676,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                           + ". Tell the user what you needed.")
     elif mode == "unavailable":
         result["sandbox_note"] = "ran without the sandbox: it is not available on this system"
+    if mode == "outside" and no_launchctl and command_sandbox.floor_terminal_refused(result):   # #1079 review
+        result["note"] = f"{result.get('note') or ''} {command_sandbox.FLOOR_TERMINAL_NOTE}".strip()
     if mode == "outside" and not result["ok"] and no_launchctl and _launchctl_eperm(result):
         from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
