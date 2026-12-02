@@ -21,7 +21,7 @@ GUIDE = (
 ANSWER_FIRST = "answer the question that was asked first: a short question gets one to three sentences"
 CORRECTED = "When the user corrects you or asks whether you really checked, admit it in a few words"
 NO_OFFER = "Don't end with an offer ('let me know if…', 'want me to…') unless there is a real next step"
-AMBIGUOUS = "When what the user refers to could mean two things"
+AMBIGUOUS = "When what the user means could be two things"      # v0.1.66 I3: in the intent line now
 PRIVATE = "Don't open other apps' private settings or data"
 UNREAD = "never list a link you didn't read as a source"
 POINTS = (BLOCKED, *GUIDE, ANSWER_FIRST, CORRECTED, NO_OFFER, AMBIGUOUS, PRIVATE, UNREAD)
@@ -51,7 +51,8 @@ def test_each_point_extends_an_existing_line():
     assert report.index("These rules are for reports, not for chatting.") < report.index(ANSWER_FIRST)  # for every reply
     assert NO_OFFER in _bullet_with("Act in this reply: when something needs doing, call the tool now")
     ask = _bullet_with("Ask the user only when a choice really needs them")
-    assert AMBIGUOUS in ask and PRIVATE in ask
+    assert PRIVATE in ask and AMBIGUOUS not in ask
+    assert AMBIGUOUS in _bullet_with("Before a task of several steps")
     assert UNREAD in _bullet_with("cite only sources you actually read in this turn")
 
 
@@ -63,7 +64,6 @@ def test_the_examples_name_the_cases_the_card_lists():
     assert "sandbox" not in failing
     # Settings first: the command fails in Terminal without Full Disk Access (#673 review).
     assert failing.index("System Settings ›") < failing.index("sudo systemsetup")
-    assert "Claude Code: the CLI or the desktop app?" in _bullet_with(AMBIGUOUS)
     assert "~/Library/Application Support" in _bullet_with(PRIVATE) and "unless the user asks" in _bullet_with(PRIVATE)
 
 
