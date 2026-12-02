@@ -237,3 +237,36 @@ def test_0106_leaves_a_database_without_the_table_alone(tmp_path):
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'empty.sqlite'}")
     with engine.begin() as connection:
         m0106.upgrade_sync(connection)
+
+
+# ── a sub-session's card (#1103 CI, beta.1) ─────────────────────────────────────────────────────────────────────────
+
+def test_a_sub_sessions_site_card_offers_no_always():
+    request = net_policy.request(HOST, "curl x", sub=True)
+    assert request.always_label == "" and permissions.options_for(request) == ["conversation"]
+    assert "with Always" not in request.detail
+
+
+async def test_no_rule_is_stored_from_a_sub_session_answer_even_if_it_says_always(execution_db, monkeypatch):
+    """The card's own frame offers no "Always"; an answer that names it anyway stores this sub-session's grant."""
+    from server.services import approvals, settings_service
+    monkeypatch.setattr(settings_service, "run_sub_folder", lambda: ("zz-sub",))
+    asker = _Asker("always")
+    with permissions.asking_with(asker):
+        await net_policy.offer([HOST], "curl https://evil.example/x", "c-sub")
+    assert asker.frames[0]["options"] == ["conversation"] and await _rules() == []
+    assert isinstance(approvals.SubSessionAsker("c-parent", "c-sub"), approvals.BroadcastAsker)
+
+
+async def test_a_card_asked_through_a_sub_sessions_asker_offers_no_always(execution_db):
+    """The parent's window asking for a sub-session (`SubSessionAsker`), with no sub-session folder in this context."""
+    from server.services import approvals
+    frames: list = []
+
+    class Asker(approvals.SubSessionAsker):
+        async def __call__(self, frame):
+            frames.append(frame)
+            return {"approved": False, "scope": None, "by": "mac", "call_id": frame["call_id"]}
+    with permissions.asking_with(Asker("c-parent", "c-sub")):
+        await net_policy.offer([HOST], "curl https://evil.example/x", "c-sub")
+    assert frames[0]["options"] == ["conversation"]

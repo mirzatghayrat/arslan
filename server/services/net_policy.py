@@ -816,7 +816,14 @@ def refusal_note(hosts, *, asks: bool | None = None) -> str:
 SITES_HINT = "You can also add it in Settings › Sandbox › Sites."
 
 
-def request(host: str, command: str, *, before: bool = False, lang: str = "en"):
+def _in_sub_session() -> bool:
+    """#1103 CI (the coordinator's call for beta.1): the card is a sub-session's, asked in its parent's window
+    (`approvals.SubSessionAsker`), or the run is one (`settings_service.run_sub_folder`)."""
+    from server.services import approvals, permissions, settings_service
+    return isinstance(permissions.current_asker(), approvals.SubSessionAsker) or settings_service.run_sub_folder() != ()
+
+
+def request(host: str, command: str, *, before: bool = False, lang: str = "en", sub: bool = False):
     """The card for one site (`offer` after a refused run, `preflight` before one: `before`), and what a grant's use
     records: only what is known, the site and the command (none, for the Inbox's answer: `allow_from_inbox`), never
     what it would send (the proxy doesn't see it). NET-b (net-design §4, §12): what was blocked, why, what to do.
@@ -830,11 +837,14 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en"):
     ran = f"`{command[:300]}`" if command else "A command"
     tried = "wants to send to" if before else "tried to send to"
     return permissions.Request(
-        kind="network", target=f"network:{host}", conversation_only=True, always_label=always_label(host, lang),
+        # #1103 CI: a sub-session's card stays in-this-conversation only (beta.1): it works from a brief the model
+        # wrote, and a site remembered for every conversation is the widest scope with the least context
+        kind="network", target=f"network:{host}", conversation_only=True,
+        always_label="" if sub else always_label(host, lang),
         title=card_purpose.heading("netConnect", lang, host=host),
         model_title=card_purpose.heading("netConnect", "en", host=host),
         detail=f"{ran} {tried} {why}. Your answer decides whether commands may send data to {host}: in this "
-               "conversation" + (", or with Always in every conversation" if always_label(host) else "")
+               "conversation" + (", or with Always in every conversation" if always_label(host) and not sub else "")
                + f". {SITES_HINT}")
 
 
@@ -935,7 +945,8 @@ async def _card(sites: list[str], command: str, context, *, before: bool = False
     (`allow_from_inbox`)."""
     from server.services import card_purpose, permissions
     lang, names = await card_purpose.language(), ", ".join(sites)
-    return await permissions.decide_many([request(site, command, before=before, lang=lang) for site in sites],
+    sub = _in_sub_session()
+    return await permissions.decide_many([request(site, command, before=before, lang=lang, sub=sub) for site in sites],
                                          context, title=card_purpose.heading("netConnect", lang, host=names),
                                          model_title=card_purpose.heading("netConnect", "en", host=names))
 
