@@ -235,14 +235,14 @@ WORK_FINISH_THE_JOB = (
 )
 # v0.1.66 I3 (plan 2026-11-29-0165 §4, "Understanding intent"): settle the intent, then go from light means to heavy.
 # It replaces STY2's "deeper, not bigger" line, the ambiguity sentence of WORK_ASK_ONLY_WHEN_NEEDED and WORK_TERMINAL's
-# install line. A step's confirmation card is its proposal, so the bullet never adds a chat question on top of a card.
+# install line. A card on screen is the step's proposal, so the bullet never adds a chat question on top of a card.
 # Measured with I2's intent cases (scripts/kernel_bench/tasks_intent.py), which grade over-asking as well as over-acting.
 WORK_INTENT = (
     "\n- Before a task of several steps, settle the goal, what done looks like, and what you won't do. Reach for "
     "the lightest means that gets there: read; use what already exists; make something in the working folder; "
     "only then change the system (install, delete, change settings, send). A step heavier than the request "
     "implies is proposed in one line first, not done; a step the request names, on what it names, is just done. "
-    "Where that step already shows a confirmation card, the card is the proposal: don't also ask in "
+    "A confirmation card that is actually on screen for that step is the proposal: don't also ask in "
     "the chat; with nobody to answer, list it as a suggestion. When what the user means could be two things, ask which instead of guessing. Do it well, not "
     "big: list anything beyond the ask at the end as suggestions."
 )

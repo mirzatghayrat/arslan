@@ -28,7 +28,7 @@ def test_a_heavier_step_is_proposed_a_named_one_done_and_a_card_is_the_proposal(
     line = _intent()
     assert "A step heavier than the request implies is proposed in one line first, not done" in line
     assert "a step the request names, on what it names, is just done" in line
-    assert "the card is the proposal: don't also ask in the chat" in line
+    assert "A confirmation card that is actually on screen for that step is the proposal: don't also ask in the chat" in line
     assert "with nobody to answer, list it as a suggestion" in line          # background and goal runs see this block
 
 
@@ -48,4 +48,8 @@ def test_no_prompt_text_still_promises_a_card_for_every_install():
     from server.registry.tool_defs import terminal
     for module in (terminal, recovery_hints, rules):
         text = " ".join(Path(module.__file__).read_text().split())      # joined across string-literal breaks
-        assert "shows the user the command first" not in text.replace('" "', ""), module.__name__
+        joined = text.replace('" "', "")
+        assert "shows the user the command first" not in joined, module.__name__
+        assert "Harmless commands just run; deleting" not in joined, module.__name__     # deleting always carded
+    description = " ".join(Path(terminal.__file__).read_text().split()).replace('" "', "")
+    assert "a delete or an install usually just runs with no card, and a delete there can't be undone" in description
