@@ -11,7 +11,7 @@ import zh from "../locales/zh.json";
  * anything that would is refused and listed (tests/server/test_ask1b_scheduled_commands.py). Only the heartbeat and
  * a sub-session's turn with nobody to ask still run no command (tests/server/test_scheduled_run_no_command.py), and
  * neither has a schedule card. The card's line about what an unattended run may do says what runs, in every language,
- * and no longer says that nothing does; the Scheduled page's one-time note says the same.
+ * and no longer says that nothing does. v0.1.66: the Scheduled page's one-time note that said the same is gone.
  */
 const said: Record<string, [string, string, string, string]> = {
   en: [en.schedgrant.unattended, "run commands that wouldn't need your OK", "refused and listed", "don't run commands"],
@@ -29,8 +29,9 @@ describe("the schedule card says a scheduled run runs commands that need no OK, 
     expect(text).not.toContain(none);
   });
 
-  // S5a-2: the mode that turns it off is "Ask every step" (modes.ask), which replaced v0.1.63's "When to ask" option.
-  it.each(Object.entries({ en, zh, ja, de, fr, es }))("%s: the Scheduled page's note names the mode that turns it off", (_lang, d) => {
-    expect(d.scheduledPage.commandsNoteBody).toContain(d.modes.ask);
+  // v0.1.66: the Scheduled page's one-time note (ASK1-b, `DELETE-BY: v0.1.65`) is gone, with its strings.
+  it.each(Object.entries({ en, zh, ja, de, fr, es }))("%s: the Scheduled page's one-time note is gone", (_lang, d) => {
+    const page = d.scheduledPage as unknown as Record<string, string>;
+    for (const key of ["commandsNoteTitle", "commandsNoteBody", "commandsNoteOk"]) expect(page[key]).toBeUndefined();
   });
 });

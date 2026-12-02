@@ -295,10 +295,8 @@ async def test_hidden_characters_cant_split_a_keyword(memory, monkeypatch):
 async def test_an_edit_proposal_is_cleaned_too(memory, monkeypatch):
     await _turn(monkeypatch, ASK, *_remember())
     entry = (await _stored(memory))[WORDS]
-    async with repository() as repo:
-        alias = await repo.compatibility_id(await repo.get(entry.id), "user_facts")
     other = "I want short worked examples"
-    await _turn(monkeypatch, "Change that", *_remember(other + HIDDEN, action="supersede", target_id=alias,
+    await _turn(monkeypatch, "Change that", *_remember(other + HIDDEN, action="supersede", target_id=entry.id,
                                                        expected_version=entry.version))
     async with memory() as session:
         proposal = await session.scalar(select(MemoryProposal).where(MemoryProposal.target_entry_id == entry.id))

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { OPEN_SECTION_EVENT, readOpenSection, type Section } from "./lib/sections";
 import { ConfirmHost, ToastHost, toast as showToast } from "./components/kit";
-import ShellPolicySwitchNotice from "./components/ShellPolicySwitchNotice";
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_SETTINGS } from './data';
 import { Message, MessageAttachment, AppSettings } from './types';
@@ -879,7 +878,6 @@ export default function App() {
         setSubDelete(null);
         removeThreads(choice === 'delete' ? [id, ...descendants(id, buildForest(threads.map((th) => th.id), conversationIndex.meta))] : [id]);
       }} />
-      <ShellPolicySwitchNotice />
 
     </div>
   );

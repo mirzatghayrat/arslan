@@ -26,12 +26,6 @@ _PLAIN_KEYS = (
                "default_permission_mode", "background_job_budget", "task_usd_cap",
                # K4a (v0.1.64): the dollar cap's off switch ("true" | "false"; default on).
                "task_usd_cap_enabled",
-               # v0.1.64 ASK1-a: "pending" when migration 0095 found an existing install whose stored policy isn't
-               # ask_risky; the window shows a one-time note and writes "seen". DELETE-BY: v0.1.65, with the note.
-               "shell_policy_switch_notice",
-               # v0.1.64 ASK1-b: "pending" when migration 0097 found an existing install; the Scheduled page says
-               # once that scheduled tasks run commands in the sandbox, and writes "seen". DELETE-BY: v0.1.65.
-               "scheduled_commands_note",
                # v0.1.64 ROUTE1: "pending" when migration 0086 cleared the old model roles; Settings says so once, then
                # writes "seen".
                "model_roles_reset_notice",
@@ -52,14 +46,16 @@ _PLAIN_KEYS = (
                # K10-1: a folder's rules in each turn ("true" | "false"; default on). The UI comes with L11-0.
                "folder_rules_enabled",
                # L7 (v0.1.64): goal mode, `/goal` in chat ("true" | "false"; default off). Read only by `/goal` parsing
-               # (L7-3). DELETE-BY: v0.1.65, the default goes to the user after the bench (L7 card, Q6).
+               # (L7-3). DELETE-BY: v0.1.67, the default goes to the user after the bench (L7 card, Q6; v0.1.66:
+               # plan B10 keeps it off until G4 and G5 land and G1 has data).
                "goal_mode",
                # SBX-6a (the user's decision, 2026-11-02: off by default, as Anthropic's, with a switch): sandboxed commands may ask
                # macOS's certificate trust service ("true" | "false"; default off). Its switch is in Settings › What
                # Arslan can do › Terminal (SBX settings), written by PUT /settings only.
                "sandbox_system_certificates",
                # H1-c: a plain contradiction fixed by default ("true" | "false"; only "false" brings the old behaviour
-               # back). No UI. DELETE-BY: v0.1.65, once the bench shows no regression.
+               # back). No UI. DELETE-BY: v0.1.67, once the bench shows no regression (v0.1.66: no H1-c bench
+               # result is recorded yet).
                "status_route_in_prompt",
                # SBX-6a (the user's decision, 2026-11-02): the LAN devices sandboxed commands may reach through the proxy,
                # a JSON list of {"host"?: name, "address": IP} (default empty: the LAN stays refused). Read here; written
@@ -71,8 +67,7 @@ _PLAIN_KEYS = (
                "sandbox_net_judgement", "sandbox_allowed_sites",
                "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms")
 # Integer keys, handled like _PLAIN_KEYS but round-tripped through int() on read.
-_INT_KEYS = ("run_debug_retention_days",
-             "brain_usage_event_retention_days", "brain_usage_event_max_rows")
+_INT_KEYS = ("run_debug_retention_days",)
 # Secret keys stored encrypted, returned masked.
 _SECRET_KEYS = ("llm_api_key", "search_api_key", "github_token")
 #: Read-only companions emitted for each secret: "unset" | "set" | "undecryptable".
@@ -310,15 +305,17 @@ async def folder_rules_enabled(session: AsyncSession) -> bool:
 
 async def goal_mode(session: AsyncSession) -> bool:
     """L7: whether `/goal` sets a goal (Settings → Advanced). Default OFF until the bench decides, and with it off
-    `/goal` is plain text. Only an explicit 'true' turns it on. DELETE-BY: v0.1.65, once the user decides the
-    default after the bench (the switch may stay; the default is what is decided)."""
+    `/goal` is plain text. Only an explicit 'true' turns it on. DELETE-BY: v0.1.67, once the user decides the
+    default after the bench (the switch may stay; the default is what is decided). v0.1.66: plan B10 keeps it off
+    until G4 and G5 land and G1 has reliability data."""
     raw = await _get_raw(session, "goal_mode")
     return str(raw).strip().lower() == "true" if raw is not None else False
 
 
 async def status_route_in_prompt(session: AsyncSession) -> bool:
     """H1-c: whether the system prompt says how to reach my_status and whats_new (through use_tool: neither is in the
-    tool table). Default ON; only an explicit 'false' brings the old wording back. DELETE-BY: v0.1.65."""
+    tool table). Default ON; only an explicit 'false' brings the old wording back. DELETE-BY: v0.1.67, once the
+    bench shows no regression (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet)."""
     raw = await _get_raw(session, "status_route_in_prompt")
     return raw is None or str(raw).strip().lower() != "false"
 
@@ -550,46 +547,12 @@ async def run_debug_retention_days(session: AsyncSession) -> int:
         return DEFAULT_RUN_DEBUG_RETENTION_DAYS
 
 
-# D5 — the two gates that bound brain_usage_events. Both are settable so an install
-# that wants a longer timeline can pay for it explicitly; neither may be silently
-# unbounded, which is why an unparsable value falls back to the DEFAULT rather than to
-# "no limit". 0 disables that one gate (the other still applies), matching
-# run_debug_retention_days' meaning of 0.
-DEFAULT_BRAIN_USAGE_EVENT_RETENTION_DAYS = 30
-DEFAULT_BRAIN_USAGE_EVENT_MAX_ROWS = 200_000
-
-
-async def brain_usage_event_retention_days(session: AsyncSession) -> int:
-    """Age gate for the per-use event log. Default 30 days; 0 disables the age gate."""
-    raw = await _get_raw(session, "brain_usage_event_retention_days")
-    if raw is None:
-        return DEFAULT_BRAIN_USAGE_EVENT_RETENTION_DAYS
-    try:
-        return int(str(raw).strip())
-    except ValueError:
-        return DEFAULT_BRAIN_USAGE_EVENT_RETENTION_DAYS
-
-
-async def brain_usage_event_max_rows(session: AsyncSession) -> int:
-    """Row-count gate for the per-use event log — the gate that actually bounds a
-    burst, since age alone cannot. Default 200k; 0 disables the count gate."""
-    raw = await _get_raw(session, "brain_usage_event_max_rows")
-    if raw is None:
-        return DEFAULT_BRAIN_USAGE_EVENT_MAX_ROWS
-    try:
-        return int(str(raw).strip())
-    except ValueError:
-        return DEFAULT_BRAIN_USAGE_EVENT_MAX_ROWS
-
-
 #: Read-path registry for _INT_KEYS. Defined at module bottom because it references the
 #: accessors above; resolved at call time by get_settings. Every key in _INT_KEYS MUST
 #: appear here — a key that is writable but not readable is a silent one-way setting
 #: (see the comment in get_settings). test_settings_int_keys pins the equality.
 _INT_ACCESSORS = {
     "run_debug_retention_days": run_debug_retention_days,
-    "brain_usage_event_retention_days": brain_usage_event_retention_days,
-    "brain_usage_event_max_rows": brain_usage_event_max_rows,
 }
 
 

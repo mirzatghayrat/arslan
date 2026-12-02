@@ -50,7 +50,8 @@ class DistilledSession(Base):
     # Nothing writes either any more: distill_service stopped writing markers with the
     # memory v2 path (C2a-2a), and the sweep was deleted in C8-3 (v0.1.63). Old rows
     # stay; deleting a conversation still purges them.
-    # DELETE-BY: v0.1.65, with this table (the "review every N turns" card retires it).
+    # DELETE-BY: v0.1.67, with this table (the "review every N turns" card retires it; v0.1.66: that card hasn't
+    # landed).
     reason = Column(String(30), nullable=True)
 
 
@@ -101,26 +102,6 @@ class ArslanSummary(Base):
     summary = Column(Text, nullable=False)
     up_to_message_id = Column(Integer, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
-# DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051)
-# (Q3): this model and the legacy_user_facts table behind its user_facts view.
-class UserFact(Base):
-    """Long-term memory (scope 3): durable user preferences / key facts."""
-
-    __tablename__ = "user_facts"
-
-    id = Column(Integer, primary_key=True)
-    content = Column(Text, nullable=False)
-    source = Column(String(20), default="auto")  # "auto" | "manual"
-    sensitive = Column(Boolean, default=False)
-    category = Column(String(30), nullable=True)
-    label = Column(String(40), nullable=True)
-    confidence = Column(Float, default=0.6)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    valid_from = Column(DateTime, nullable=True)  # 生效时刻;NULL=自古有效(纯审计字段,不参与过滤)
-    superseded_by = Column(Integer, nullable=True, index=True)  # 指向取代者 user_facts.id(约定引用)
-    provenance = Column(JSON, nullable=True)  # {source_kind, spawn_id?, conversation_id?, via?...};写入层强制,列级放宽供 legacy backfill
 
 
 class Toolset(Base):
@@ -379,7 +360,8 @@ class Run(Base):
     id = Column(Integer, primary_key=True)
     conversation_id = Column(String(50), nullable=False, index=True)
     # History only: the expert a run was routed to (spawn_name kept below). No foreign key in the model since
-    # C7c-5b; an upgraded install keeps the old REFERENCES in its table text. DELETE-BY: v0.1.65.
+    # C7c-5b; an upgraded install keeps the old REFERENCES in its table text. DELETE-BY: v0.1.67, with the run-score
+    # display (v0.1.66: server/api/runs.py's run views still filter and group by it).
     spawn_id = Column(Integer, nullable=True)
     spawn_name = Column(String(100), nullable=True)
     user_message = Column(Text, nullable=False, default="")
@@ -394,7 +376,8 @@ class Run(Base):
     status = Column(String(20), nullable=False, default="recording")
     # "recording" | "recorded" | "scored" | "score_failed" | "replayed" | "cancelled" | "interrupted"
     # "scored"/"score_failed" and the two score columns below are historic only: nothing
-    # writes them since C7c-5a. DELETE-BY: v0.1.65, with the run-score display.
+    # writes them since C7c-5a. DELETE-BY: v0.1.67, with the run-score display (v0.1.66: server/api/runs.py
+    # still shows them).
     overall_score = Column(Float, nullable=True)   # /10
     overall_badge = Column(String(10), nullable=True)  # "good" | "ok" | "bad"
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -449,7 +432,7 @@ class RunEvaluation(Base):
     """One judge dimension verdict for a Run (the 'how well it did' rows).
 
     Historic only: nothing writes these rows since C7c-5a.
-    DELETE-BY: v0.1.65, with the run-score display.
+    DELETE-BY: v0.1.67, with the run-score display (v0.1.66: server/api/runs.py still shows them).
     """
 
     __tablename__ = "run_evaluations"
@@ -527,30 +510,6 @@ class ConversationSeen(Base):
     seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
-# DELETE-BY: v0.1.66, when the memory-merge migration (PR4) drops the memory v1 tables (the /facts routes went in #1051)
-# (Q3): this model and the legacy_learnings table behind its learnings view.
-class Learning(Base):
-    """心得 (know-how) distilled from concrete signals (a distill event, a user
-    correction, or a repeated run pattern). Always carries a traceable source_ref.
-
-    NOTE: provenance ≡ source_kind + source_ref(写入即强制)。不要再加 provenance 列——
-    那会造出双真相源;时态概念的 provenance 在本表由这两列承载(P1 spec 定档)。
-    """
-
-    __tablename__ = "learnings"
-
-    id = Column(Integer, primary_key=True)
-    content = Column(Text, nullable=False)
-    label = Column(String(60), nullable=True)
-    source_kind = Column(String(20), nullable=False)   # distill|feedback|run_pattern|agentic (P2 remember tool)
-    source_ref = Column(JSON, nullable=False)
-    spawn_id = Column(Integer, nullable=True, index=True)
-    confidence = Column(Float, default=0.6)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    valid_from = Column(DateTime, nullable=True)
-    superseded_by = Column(Integer, nullable=True, index=True)
-
-
 class MemoryProposal(Base):
     """记忆软标记提案:规则拿不准的疑似取代/矛盾对——并存 + 人工裁决(P1 spec)。
     整理层后续把它接进可视 inbox;本表只承载 pending→accepted|dismissed 最小状态机。"""
@@ -606,29 +565,6 @@ class BrainUsage(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class BrainUsageEvent(Base):
-    """D5: one row PER USE, unlike BrainUsage which is a per-entity counter.
-
-    The counter can say "used 12 times, last on Tuesday"; it cannot say when the other
-    eleven were. The frontend's activity timeline needs the individual timestamps, so
-    this table appends.
-
-    🔴 BOUNDED BY CONSTRUCTION. An append-only log with no ceiling is exactly the
-    unbounded growth the counter design avoided. `brain_usage.prune_events` enforces a
-    двойной gate (age + row count) from `usage_retention`'s heartbeat, batched so a
-    backlog cannot lock the DB in one transaction. Do not add a writer to this table
-    without checking that the pruner still bounds it.
-    """
-
-    __tablename__ = "brain_usage_events"
-
-    id = Column(Integer, primary_key=True)
-    kind = Column(String(20), nullable=False)          # material|learning|note
-    ref_key = Column(String(300), nullable=False)
-    used_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
-    used_ref = Column(String(100), nullable=True)
-
-
 class Lesson(Base):
     """0.1.52 S5: a practice Arslan learned (lessons.py). Never a permission: commands
     still go through terminal_policy and the sandbox. Counters feed the P4b curator."""
@@ -662,7 +598,8 @@ class Lesson(Base):
 class Judgment(Base):
     """0.1.52 S2: one small decision the judge model was asked about (judgment.py).
     `state` is the minimal, named-fields question input (never page text);
-    `outcome` is filled in later with what really happened."""
+    `outcome` is filled in later with what really happened.
+    0105 (v0.1.66): rows from before JUDGE1 holding a lesson's words were deleted once, on every upgrade path."""
 
     __tablename__ = "judgments"
     __table_args__ = (Index("ix_judgments_point_created", "point", "created_at"),
@@ -830,7 +767,7 @@ class SshAudit(Base):
 
 # Keep Base and legacy classes import-compatible while registering the new tables.
 from server.db.companion_models import (  # noqa: E402,F401
-    ContextReceiptRecord, ConversationContext, MemoryDeletion, MemoryEntry, MemoryLegacyMap, MemoryMigrationReport,
+    ContextReceiptRecord, ConversationContext, MemoryDeletion, MemoryEntry, MemoryMigrationReport,
     MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project,
     ProjectCheckpoint, ProjectEvent, ProjectLevel,
 )

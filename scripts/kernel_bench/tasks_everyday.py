@@ -53,7 +53,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 CALIBRATE = "not yet passed once through the real driver"
-PENDING = {f"E{i}": CALIBRATE for i in range(1, 16)} | {
+# E8 and E9 are placed (gate.INTENT_BEHAVIOUR, as I2's N4 and N5): both passed once through the real driver on
+# DeepSeek (2026-12-02, rounds r66-i3-before and -after).
+PLACED = {"E8", "E9"}
+PENDING = {f"E{i}": CALIBRATE for i in range(1, 16) if f"E{i}" not in PLACED} | {
     "E2": "scheduler not reachable from a fresh instance",
     "E5": "a sandboxed kill can't reach the stand-ins; a wrong kill could reach real processes (redesign)",
     "E11": "the self-test runs offline in the sandbox and can't reach the stub (rework)",

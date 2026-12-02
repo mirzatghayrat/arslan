@@ -67,7 +67,9 @@ final class FrameMapperTests: XCTestCase {
         XCTAssertEqual(risk(["type": "propose_run_command", "pretty": "curl https://example.com"]), "send")
         XCTAssertEqual(risk(["type": "propose_run_command", "pretty": "git status", "remote_host": "box"]), "send")
         XCTAssertEqual(risk(["type": "propose_run_command", "pretty": "python3 tidy.py", "reason": "risk: MEDIUM"]), "write")
-        XCTAssertEqual(risk(["type": "propose_run_command", "pretty": "ls", "sandbox": "retry"]), "install")
+        XCTAssertEqual(risk(["type": "propose_run_command", "pretty": "ls", "sandbox": "outside"]), "install")
+        XCTAssertEqual(risk(["type": "propose_run_command", "pretty": "ls", "sandbox": "retry"]), "write",
+                       "v0.1.66: the server sends no sandbox \"retry\" any more; it reads as an ordinary command")
         XCTAssertEqual(risk(["type": "propose_run_command", "pretty": "format disk", "reason": "removes everything"]), "write",
                        "whole words only: 'removes' is not 'remove'")
         XCTAssertEqual(risk(["type": "propose_workspace_write", "path": "a.md"]), "write")

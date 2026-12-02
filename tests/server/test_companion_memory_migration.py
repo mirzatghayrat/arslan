@@ -5,11 +5,11 @@ from sqlalchemy import create_engine, event, insert, select, text
 from sqlalchemy.exc import IntegrityError
 
 from server.db.models import (
-    Base, Learning, MemoryEntry, MemoryLegacyMap, MemoryMigrationReport,
-    MemoryRevision, MemorySource, MemoryStoreState, UserFact,
+    Base, MemoryEntry, MemoryMigrationReport, MemoryRevision, MemorySource, MemoryStoreState,
 )
-from server.services.memory_migration import migrate_legacy_sync
+from server.services.memory_migration import MemoryLegacyMap, migrate_legacy_sync
 from tests.server import pre_0103
+from tests.server.v1_memory_tables import Learning, UserFact, create_v1
 
 
 @pytest.fixture
@@ -21,13 +21,14 @@ def store(tmp_path):
         connection.execute("PRAGMA journal_mode=WAL")
     with engine.begin() as db:
         Base.metadata.create_all(db)
+        create_v1(db)            # an install from before 0104, with its memory still in v1 tables
         pre_0103.load(db)        # an upgraded install's expert tables (no Spawn model since C7c-5b)
     yield engine
     engine.dispose()
 
 
 def rows(db, model):
-    return list(db.execute(select(model.__table__)).mappings())
+    return list(db.execute(select(getattr(model, "__table__", model))).mappings())
 
 
 def seed(db):

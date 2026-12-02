@@ -37,7 +37,7 @@ from urllib.parse import urlparse
 import httpx
 
 from arslan.llm.providers import errors as provider_errors
-from arslan.llm import anthropic_stream, param_heal, request_evidence, tool_schema, trajectory
+from arslan.llm import anthropic_stream, http_pool, param_heal, request_evidence, tool_schema, trajectory
 
 from arslan.llm.cached_system import CachedSystem
 from arslan.llm.providers.base import BaseLLMProvider
@@ -331,10 +331,9 @@ class AnthropicProvider(BaseLLMProvider):
                 out.append({"role": role, "content": content})
         return out
 
-    def _client(self) -> httpx.AsyncClient:
-        if self._transport is not None:
-            return httpx.AsyncClient(transport=self._transport)
-        return httpx.AsyncClient()
+    def _client(self):
+        """`async with`: the endpoint's shared client (http_pool), or with a transport (tests) one of its own."""
+        return http_pool.borrowed("anthropic", self.base_url, transport=self._transport)
 
     def _headers(self, betas: list[str] | None = None) -> dict[str, str]:
         headers = {

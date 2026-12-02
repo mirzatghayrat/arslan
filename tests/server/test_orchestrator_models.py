@@ -8,7 +8,6 @@ from server.db.models import (
     ArslanMessage,
     ArslanSummary,
     Base,
-    UserFact,
 )
 
 
@@ -37,16 +36,6 @@ async def test_arslan_message_display_vs_content(session):
     fetched = (await session.execute(select(ArslanMessage))).scalar_one()
     assert fetched.content.startswith("[beauty-guru]")
     assert "Vitamin C" in fetched.display_content
-
-
-@pytest.mark.asyncio
-async def test_user_fact_defaults(session):
-    f = UserFact(content="prefers metric units")
-    session.add(f)
-    await session.commit()
-    got = (await session.execute(select(UserFact))).scalar_one()
-    assert got.source == "auto"
-    assert got.sensitive is False
 
 
 @pytest.mark.asyncio

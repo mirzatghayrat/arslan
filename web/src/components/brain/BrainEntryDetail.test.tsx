@@ -22,8 +22,7 @@ const LEAF = (kind: string, ref: string) => ({
 const ENTRY = (over: Record<string, unknown> = {}) => ({
   kind: "material", ref: "material:coll:1:notes.md", label: "notes.md", provenance: "fed",
   confidence: null, excerpt: "住在北京", usage_count: 3, last_used_at: null,
-  last_used_ref: null, valid_from: null, superseded_by: null,
-  provenance_record: null, ...over,
+  last_used_ref: null, ...over,
 });
 
 beforeEach(() => { vi.clearAllMocks(); m.getBrainEntry.mockResolvedValue(ENTRY()); });
