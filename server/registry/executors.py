@@ -935,7 +935,7 @@ class RunCommandExecutor:
         # always runs in the sandbox, whatever the switch says.
         gate_switch = terminal_exec.GATE_SANDBOX_ON.get()
         if gate_switch is not None and not in_sub and gate_switch != sandboxed:
-            return {"ok": False, "executed": False, "code": "switch_changed",
+            return {"ok": False, "executed": False, "code": "switch_changed", "not_started": True,   # no grant used
                     "error": "not started: the sandbox setting changed after this command was checked, so what it was "
                              "allowed to do no longer holds; nothing ran",
                     "note": "Run it again if it's still needed: it is checked against the setting as it is now."}

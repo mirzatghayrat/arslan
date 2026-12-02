@@ -127,12 +127,16 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 found, grant_use["found"] = grant_use["found"], None
                 # B5: a run the executor made read-only (plan mode as it started) stayed in the sandbox: no grant used.
                 read_only = isinstance(result, dict) and bool(result.pop("read_only", False))
-                ran_outside = ran_outside and not read_only
-                if found is not None and grant_use["invoked"] and not read_only:
+                # v0.1.66 (#1095 review): a command the executor refused before it started (`switch_changed`) ran
+                # nowhere: no grant used, no ledger row, not run outside (the rule above: no row for a command that
+                # did not run).
+                not_started = isinstance(result, dict) and bool(result.pop("not_started", False))
+                ran_outside = ran_outside and not read_only and not not_started
+                if found is not None and grant_use["invoked"] and not read_only and not not_started:
                     from server.services import background_jobs, permissions
                     await permissions.note_standing(command_gate._outside_request(command), permissions.Context(
                         conversation_id, job_id=background_jobs._inside_job.get()), found)
-            if by_grant and not ran_outside and not read_only and isinstance(result, dict):
+            if by_grant and not ran_outside and not read_only and not not_started and isinstance(result, dict):
                 result["grant_note"] = ("this conversation's permission to run commands outside the sandbox was "
                                         "taken back; it ran in the sandbox")
             if plan.git_config and isinstance(result, dict) and result.pop("git_config_held", False):

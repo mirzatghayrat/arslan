@@ -94,3 +94,28 @@ async def test_no_gate_reading_compares_nothing(switch):
     assert terminal_exec.GATE_SANDBOX_ON.get() is None
     await executors.EXECUTORS["run_command"].execute({"command": "ls"})
     assert len(switch["ran"]) == 1
+
+
+async def test_a_command_let_out_by_a_grant_and_refused_writes_no_row(switch, monkeypatch):
+    """#1095 review: refused before it started, it used no grant: no ledger row, not marked as run outside."""
+    from server.orchestrator import command_gate as gate
+
+    async def grant(*_a, **_kw):
+        return object()
+    rows = []
+
+    async def note_standing(*a, **kw):
+        rows.append(a)
+    monkeypatch.setattr(gate, "_outside_grant", grant)
+    monkeypatch.setattr(permissions, "note_standing", note_standing)
+    switch.update(gate=True, start=False)
+    result = await _call({"command": "ls"})
+    assert result["code"] == "switch_changed" and switch["ran"] == []
+    assert rows == [] and "ran_outside_sandbox" not in result and "grant_note" not in result
+    assert "not_started" not in result                     # an internal mark, never shown to the model
+
+
+async def test_the_gates_reading_is_reset_after_the_call(switch):
+    switch.update(gate=True, start=True)
+    await _call({"command": "ls"})
+    assert terminal_exec.GATE_SANDBOX_ON.get() is None
