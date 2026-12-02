@@ -161,6 +161,7 @@ def test_a_phone_turns_install_card_reaches_the_bridge_and_only_its_no_counts(wi
         assert card["phone_can_approve"] is False
         assert card["phone"]["source"] == CAND["source_url"]
         assert {c["name"] for c in card["phone"]["checks"]} >= {"osv", "lock"}
+        assert card["phone"]["said"] == "read the formulas"       # v0.1.66: the why as the phone's own row
         bridge.send_json({"type": "confirm_capability", "call_id": card["call_id"], "source": "phone",
                           "phone_can_approve": True})
         bridge.send_json({"type": "cancel_capability", "call_id": card["call_id"], "source": "phone"})

@@ -140,7 +140,7 @@ def _context():
 
 
 def _request(kind: str, target: str, title: str, detail: str, frame_kind: str, frame_target: str, *,
-             always_label: str = "", extra: dict | None = None, model_title: str = ""):
+             always_label: str = "", extra: dict | None = None, model_title: str = "", why: str = ""):
     """A `permissions.Request` whose card keeps Hands' own frame kinds (desktop_app, desktop_risky,
     desktop_takeover, mac_shortcut, mac_script, browser_site), which the island and the phone
     already know; `perm_kind` on the card is the request's kind."""
@@ -149,7 +149,7 @@ def _request(kind: str, target: str, title: str, detail: str, frame_kind: str, f
     return permissions.Request(
         kind=kind, target=target, title=title[:300], detail=detail, always_label=always_label,
         frame=protocol.propose_action(uuid.uuid4().hex, frame_kind, frame_target[:300], detail),
-        extra=extra or {}, model_title=model_title[:300])
+        extra=extra or {}, model_title=model_title[:300], why=why[:300])
 
 
 async def _decide(kind: str, target: str, title: str, detail: str, frame_kind: str, frame_target: str, *,
@@ -1086,10 +1086,13 @@ class DesktopTakeoverExecutor:
         away = await _user_away()
         request = _request(
             "takeover", "screen", f"Take over the screen for about {minutes} minutes?",
-            f"Arslan wants to take over the screen for about {minutes} minutes: {why}. Please keep off the "
+            f"Arslan wants to take over the screen for about {minutes} minutes. Please keep off the "
             "keyboard and mouse meanwhile — touching either pauses it at once, and Esc stops it. Deleting, "
             "sending and the like still ask you each time.",
-            "desktop_takeover", f"{minutes} min · {why}", extra={"minutes": minutes, **({"away_mode": True} if away else {})})
+            # v0.1.66 (#1089 review): the why is the card's own labelled row ("Arslan says", the phone's `said`),
+            # never part of its target or detail, which every surface shows unlabelled
+            "desktop_takeover", f"{minutes} min", extra={"minutes": minutes, **({"away_mode": True} if away else {})},
+            why=why)
         if away:
             # "While I'm away" (§6.5) lets it start without a card; it is still a ledger row, decided by
             # the mode (0.1.61 §A8). `away_mode` tells it apart: the row's `mode` is the permission mode.
