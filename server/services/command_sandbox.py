@@ -81,9 +81,9 @@ class Root:
 # the descriptors (/dev/stdout and /dev/stderr point into /dev/fd); until v0.1.66 also ptys for tools that open one
 # (the master /dev/ptmx and the /dev/ttysNNN it hands out). SBX-M (#592) ran the corpus on SBX-2's base, which has this
 # list, and none of the rows that fail there alone is put down to a device, so /dev/dtracehelper stays out.
-# v0.1.66: no ptys (`default_deny_profile(terminals=False)`): /dev/ptmx and /dev/ttysNNN are closed, reads included,
-# so a command reads, writes or sets no other terminal. The cost: nothing in the sandbox gets a pty of its own either
-# (Python's `pty`, `expect`), since a path rule can't tell a new pty from the user's open terminal.
+# v0.1.66: no terminal but its own (`default_deny_profile(terminals=False)`): another terminal's /dev/ttysNNN is closed,
+# reads included, so a command reads, writes or sets no other terminal; a pty it opens through /dev/ptmx is its own (the
+# `com.apple.sandbox.pty` extension), so Python's `pty` and `expect` work.
 _DEVICES = (Root("/dev/null", DEVICE, "literal"), Root("/dev/zero", DEVICE, "literal"),
             Root("/dev/tty", DEVICE, "literal"), Root("/dev/fd", DEVICE, "subpath"))
 
@@ -589,8 +589,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     a folder inside one. Unsafe ones raise ValueError (`_check_allowed`; one in a closed folder is refused, not
     reopened): no profile is built. None leaves the profile byte for byte as it was.
 
-    v0.1.66: no ptys, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or
-    set, and no new pty opens.
+    v0.1.66, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or set; a pty
+    the command opens itself is its own.
 
     B5 (v0.1.66): `read_only`, a command run in plan mode. The only writable root is `temp` (none without it), plus the
     base's devices: the work folder, the allowed folders and the commands cache are read, never written. Everything else is as above, so it
@@ -1160,24 +1160,19 @@ def _closed_line(closed) -> str:
             "them either.")
 
 
-#: v0.1.66: a terminal the sandbox refused. A tool's own words for no new pty (Python's `pty`, `expect`, which may still
-#: exit 0), at any exit code; or, in a failed run's stderr, a terminal device named on an EPERM line. Never a mere
-#: mention of a pty in output (a `grep` that prints `openpty(`).
-_PTY_SAID = re.compile(r"out of pty devices|no more ptys", re.I)
-_PTY_DEVICE = re.compile(r"/dev/(?:ttys\d+|ptmx|(?:pty|tty)[p-w][0-9a-f])\b.*operation not permitted", re.I)
-TERMINAL_NOTE = ("Terminal devices are closed in the sandbox: a command can't read or write another terminal, and "
-                 "can't open a terminal of its own (a pty: Python's pty module, expect, script).")
-#: What follows it outside plan mode (plan mode can't leave the sandbox).
-TERMINAL_OUTSIDE = " A tool that needs a terminal has to run outside the sandbox."
+#: v0.1.66: another terminal the sandbox refused: in a failed run's stderr, an EPERM line naming one (`/dev/ttysN`, a BSD
+#: pty), with the path before the text (sh, coreutils) or after it (Python's and Node's `…: '/dev/ttys003'`). Never a
+#: mere mention (a `grep` that prints one), stdout, or a run that succeeded. A pty the command opens itself works.
+_TERMINAL = r"/dev/(?:ttys\d+|(?:pty|tty)[p-w][0-9a-f])\b"
+_PTY_DEVICE = re.compile(rf"{_TERMINAL}.*operation not permitted|operation not permitted.*{_TERMINAL}", re.I)
+TERMINAL_NOTE = ("Other terminals are closed in the sandbox: a command can't read, write or set a terminal it didn't "
+                 "open itself. A pty it opens (Python's pty module, expect) works.")
 
 
 def pty_refused(result: dict) -> bool:
-    """v0.1.66: a sandboxed run whose output shows a terminal refused (`_PTY_SAID`, `_PTY_DEVICE`)."""
-    if result.get("sandbox") != "workspace":
-        return False
-    stderr = str(result.get("stderr") or "")
-    return bool(_PTY_SAID.search(f"{stderr}\n{result.get('stdout') or ''}")) or (
-        result.get("exit_code") not in (0, None) and bool(_PTY_DEVICE.search(stderr)))
+    """v0.1.66: a failed sandboxed run whose stderr shows another terminal refused (`_PTY_DEVICE`)."""
+    return (result.get("sandbox") == "workspace" and result.get("exit_code") not in (0, None)
+            and bool(_PTY_DEVICE.search(str(result.get("stderr") or ""))))
 
 
 # ── "for the rest of this conversation" (memory only) ─────────────────────────

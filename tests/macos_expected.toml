@@ -327,13 +327,14 @@ markers = 4
 cases = 12
 xfail = 0
 
-# v0.1.66: no sandboxed command reaches a terminal it wasn't given. On a pty of the test's own: read, write and stty
-# reach it on the old base and not now (3 cases); a wildcard deny lets a write through where the exact operation
-# holds it; Python's pty and expect worked before and fail now (2 cases). #1067 round 1: a readable tty opened by
-# the command's session leader becomes its terminal outside the sandbox (the control) and not inside it.
+# v0.1.66: no sandboxed command reaches a terminal but its own. On a pty of the test's own: read, write and stty reach
+# it on the old base and not now (3 cases); a wildcard deny lets a write through where the exact operation holds it;
+# a pty the command opens works (pty.spawn, openpty, expect: 3 cases) and fails without the extension line; a pty
+# another sandboxed command holds stays closed; another terminal's metadata reads and its content doesn't; a readable
+# tty doesn't become the command's terminal (it does outside the sandbox: the control).
 ["server/sbx/test_terminals_closed_0166.py"]
-markers = 4
-cases = 7
+markers = 6
+cases = 10
 xfail = 0
 
 ["server/test_artifact_store.py"]
@@ -352,7 +353,7 @@ xfail = 0
 # allowed folder, the cache and a home dotfile, and through links, a held descriptor and a rename) change nothing,
 # the control writes the run's temp folder (and today's profile the work folder), 7 reads run, and nothing changes
 # through a macOS service (preferences, keychain, a signal, the clipboard) or reaches loopback or a unix socket.
-# Round 1: another terminal (a pty of the test's own) is neither read nor written, and no new pty opens.
+# Round 1: another terminal (a pty of the test's own) is neither read nor written.
 ["server/test_b5_plan_mode_reads.py"]
 markers = 6
 cases = 30

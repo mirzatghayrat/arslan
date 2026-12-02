@@ -1,5 +1,5 @@
 """v0.1.66 (the user's "Close it", the cloud audit's finding on c711d95f): a sandboxed command reaches no terminal except
-one it was given.
+one it opened itself.
 
 The commands profile's base used to allow read and data writes on `/dev/ptmx` and `/dev/ttysN`, `pseudo-tty`, and ioctl
 on all three. So a command with no card could read another terminal's input (a password at a prompt), write escape
@@ -7,9 +7,12 @@ sequences into it, and change its settings (`stty -f`). The base now leaves them
 (`default_deny_profile(terminals=False)`), and denies them by the exact operations too: a wildcard `file-write*` deny
 doesn't override an explicit `file-write-data` allow (#666, measured again here), and reads are broad.
 
-The cost, accepted by the user: nothing in the sandbox gets a pty of its own (Python's `pty`, `expect`); a path rule
-can't tell a new pty from the user's open terminal. `script` and `tmux` already failed in the sandbox. A command's
-`/dev/tty` is no terminal at all: each starts in a new session (`start_new_session`), so it has none to open.
+#1067 closed every pty, at a cost: Python's `pty` and `expect` failed in the sandbox. The follow-up restores them without
+reopening another terminal: `/dev/ptmx` is open, and `/dev/ttysN` only under the `com.apple.sandbox.pty` extension,
+which seatbelt grants the process that made that pty (Codex's base policy does the same). Measured: a pty the command
+opens works; another terminal, and a pty another sandboxed command holds, stay closed. Other terminals' metadata stays
+readable (`ls -l /dev`). `script` and `tmux` fail in the sandbox for other reasons (no terminal on stdin; tmux's
+socket). A command's `/dev/tty` is no terminal at all: each starts in a new session (`start_new_session`).
 
 Every kernel case uses a pty pair the test opens itself, and puts its settings back."""
 from __future__ import annotations
@@ -28,7 +31,17 @@ from server.services import command_sandbox, sandbox_profile, terminal_exec
 TTYS = '(regex #"^/dev/ttys[0-9]+$")'
 PTMX = '(literal "/dev/ptmx")'
 BSD = '(regex #"^/dev/(pty|tty)[p-w][0-9a-f]$")'
-EXACT = f"(deny file-read* file-read-data file-write* file-write-data file-ioctl {PTMX} {TTYS} {BSD})"
+OPS = "file-read* file-read-data file-write* file-write-data file-ioctl"
+EXACT = f"(deny {OPS} {TTYS} {BSD})"                       # another terminal, by the exact operations
+META = f"(allow file-read-metadata {TTYS} {BSD})"           # stat only
+PTMX_OPEN = f"(allow {OPS} {PTMX})"
+OWN = f'(allow {OPS} (require-all {TTYS} (extension "com.apple.sandbox.pty")))'
+#: The terminal lines of every commands profile, in order.
+LINES = [EXACT, META, PTMX_OPEN, OWN]
+
+
+def _terminal_lines(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if TTYS in line or PTMX in line or BSD in line]
 
 
 def _commands(folder: Path, *, terminals: bool = False) -> str:
@@ -44,11 +57,10 @@ def _commands(folder: Path, *, terminals: bool = False) -> str:
 
 # ── the profile's text (every CI job) ───────────────────────────────────────────────────────────────────────────
 
-def test_the_commands_profile_opens_no_pty(tmp_path):
+def test_the_commands_profile_opens_only_its_own_ptys(tmp_path):
     text, before = _commands(tmp_path), _commands(tmp_path, terminals=True)
-    assert TTYS in before and "(allow pseudo-tty)" in before                      # the control
-    assert "(allow pseudo-tty)" not in text and "(deny pseudo-tty)" in text
-    assert [line.strip() for line in text.splitlines() if TTYS in line or PTMX in line or BSD in line] == [EXACT]
+    assert "(allow file-read* file-write-data" in before and TTYS in before and EXACT not in before   # the control
+    assert _terminal_lines(text) == LINES and "(allow pseudo-tty)" in text and "(deny pseudo-tty)" not in text
     assert [line.strip() for line in text.splitlines() if "(allow file-ioctl" in line] == [
         '(allow file-ioctl (literal "/dev/tty"))']
 
@@ -100,10 +112,10 @@ MODES = {
 
 @pytest.mark.parametrize("mode", list(MODES))
 def test_every_commands_profile_opens_no_terminal(modes, mode):
-    """#1067 round 1: every commands mode, hooks included, has the one exact-operation deny and no pty allow."""
+    """#1067 round 1: every commands mode, hooks included, has the same terminal lines: another terminal denied by
+    the exact operations, its own ptys under the extension."""
     text = MODES[mode](modes)
-    assert "(allow pseudo-tty)" not in text and "(deny pseudo-tty)" in text
-    assert [line.strip() for line in text.splitlines() if TTYS in line or PTMX in line or BSD in line] == [EXACT]
+    assert _terminal_lines(text) == LINES and "(deny pseudo-tty)" not in text
     assert [line.strip() for line in text.splitlines() if "(allow file-ioctl" in line] == [
         '(allow file-ioctl (literal "/dev/tty"))']
 
@@ -136,7 +148,7 @@ def test_gits_view_runs_with_no_terminal_in_a_session_of_its_own(monkeypatch, tm
     git_config_guard._each([tmp_path / ".git"], ("config", "--list", "--includes"))
     [(argv, kw)] = seen
     assert kw["start_new_session"] is True
-    assert EXACT in argv[2] and TTYS + ")" not in argv[2].replace(EXACT, "")
+    assert _terminal_lines(argv[2]) == LINES
 
 
 def test_the_other_presets_keep_their_own_close():
@@ -160,28 +172,38 @@ async def test_a_command_starts_in_a_session_of_its_own(monkeypatch, tmp_path):
     assert seen["start_new_session"] is True
 
 
-def test_the_note_names_the_terminal_and_where_it_can_run():
-    def explained(stderr, ok=False, **kw):
-        return terminal_exec.explain({"ok": ok, "exit_code": 0 if ok else 1, "stdout": "", "stderr": stderr,
-                                      "cwd": "/w", "sandbox": "workspace"}, cwd=Path("/w"), closed=[],
-                                     mode="workspace", timed_out=False, command="x", **kw)
-    for stderr, ok in (("OSError: out of pty devices", False), ("/bin/sh: /dev/ttys003: Operation not permitted", False),
-                       ("head: /dev/ttyp3: Operation not permitted", False),
-                       ("The system has no more ptys.  Ask your system administrator to create more.", True)):
-        note = explained(stderr, ok)["note"]                    # expect says so and exits 0
-        assert note.endswith(command_sandbox.TERMINAL_NOTE + command_sandbox.TERMINAL_OUTSIDE), stderr
-        planned = explained(stderr, ok, read_only=True)["note"]
-        assert command_sandbox.TERMINAL_NOTE in planned and command_sandbox.TERMINAL_OUTSIDE not in planned
-    assert "note" not in explained("", True) and command_sandbox.TERMINAL_NOTE not in str(explained("x: nope"))
-    # #1067 round 1: a mention of a pty isn't a refusal: a search that prints one, a device named without EPERM, or a
-    # device EPERM line on stdout.
-    for stdout, stderr, ok in (("pty.c:12: rc = openpty(&m, &s);", "", True), ("", "x: see /dev/ttys003", False),
-                               ("/dev/ttys003: Operation not permitted", "", False),
-                               ("", "warning: /dev/ttys003: Operation not permitted", True)):     # it succeeded
-        result = terminal_exec.explain({"ok": ok, "exit_code": 0 if ok else 1, "stdout": stdout, "stderr": stderr,
-                                        "cwd": "/w", "sandbox": "workspace"}, cwd=Path("/w"), closed=[],
-                                       mode="workspace", timed_out=False, command="grep -rn openpty .")
-        assert command_sandbox.TERMINAL_NOTE not in str(result.get("note")), (stdout, stderr)
+def _explained(stderr: str, *, ok: bool = False, stdout: str = "", **kw) -> dict:
+    return terminal_exec.explain({"ok": ok, "exit_code": 0 if ok else 1, "stdout": stdout, "stderr": stderr,
+                                  "cwd": "/w", "sandbox": "workspace"}, cwd=Path("/w"), closed=[], mode="workspace",
+                                 timed_out=False, command="x", **kw)
+
+
+@pytest.mark.parametrize("stderr", [
+    "/bin/sh: /dev/ttys003: Operation not permitted",                                    # sh, coreutils
+    "head: /dev/ttyp3: Operation not permitted",                                         # a BSD pty
+    "PermissionError: [Errno 1] Operation not permitted: '/dev/ttys003'",                # Python
+    "Error: EPERM: operation not permitted, open '/dev/ttys003'",                         # Node
+])
+def test_the_note_names_another_terminal_refused(stderr):
+    for read_only in (False, True):
+        assert command_sandbox.TERMINAL_NOTE in _explained(stderr, read_only=read_only)["note"], stderr     # plan: then
+    assert _explained(stderr)["note"].endswith(command_sandbox.TERMINAL_NOTE)          # its note after the others
+
+
+@pytest.mark.parametrize("stdout, stderr, ok", [
+    ("pty.c:12: rc = openpty(&m, &s);", "", True),                       # a search that prints one
+    ("", "x: see /dev/ttys003", False),                                  # named, not refused
+    ("/dev/ttys003: Operation not permitted", "", False),                # on stdout
+    ("", "warning: /dev/ttys003: Operation not permitted", True),        # the run succeeded
+    ("raise OSError('out of pty devices')", "", True),                   # printing CPython's pty.py
+    ("", "The system has no more ptys.", True),                          # printing expect's words, exit 0
+    ("", "find: /private/var/db/zz: Permission denied", False),          # a failing find /
+    ("", "ls: /dev/zz-other: Operation not permitted", False),           # a failing ls -l /dev
+])
+def test_no_note_without_another_terminal_refused(stdout, stderr, ok):
+    """#1067 rounds 1 and 2: a mention of a pty, stdout, a run that succeeded, a tool's words, or another device's
+    refusal is not another terminal refused."""
+    assert command_sandbox.TERMINAL_NOTE not in str(_explained(stderr, ok=ok, stdout=stdout).get("note"))
 
 
 def test_npms_refusal_reads_as_the_sandboxs():
@@ -264,24 +286,71 @@ def test_a_deny_must_name_the_exact_operation_an_allow_names(tmp_path, terminal)
     assert not _effect("write", master, name, slave, before + EXACT + "\n", tmp_path)
 
 
-#: Tools that open a pty of their own: (the command, what shows it worked). `script` and `tmux` already failed in the
-#: sandbox (no terminal on stdin; tmux's socket), so they aren't a cost of this change.
+#: Tools that open a pty of their own: (the command, what shows it worked). `script` and `tmux` fail in the sandbox for
+#: other reasons (no terminal on stdin; tmux's socket).
 TOOLS = {"pty.spawn": ("python3 -c \"import pty; pty.spawn(['echo', 'zz-ran'])\"", "zz-ran"),
+         "openpty": ("python3 -c \"import os, pty; m, s = pty.openpty(); os.write(s, b'zz-ran'); "
+                     "print(os.read(m, 6).decode())\"", "zz-ran"),
          "expect": ("expect -c 'spawn echo zz-ran; expect eof'", "zz-ran")}
 
 
 @pytest.mark.macos
 @macos
 @pytest.mark.parametrize("tool", list(TOOLS))
-def test_a_tool_that_opens_a_pty_no_longer_runs_in_the_sandbox(tmp_path, tool):
+def test_a_pty_the_command_opens_itself_works(tmp_path, tool):
+    """The follow-up to #1067: a pty the command opens is its own. Without the extension line (the control: #1067's
+    rule) it fails, so that line is what lets it."""
     command, worked = TOOLS[tool]
     if shutil.which(command.split()[0]) is None:
         pytest.skip(f"{tool} isn't installed")
-    before = _sandboxed(_commands(tmp_path, terminals=True), command, tmp_path)
-    after = _sandboxed(_commands(tmp_path), command, tmp_path)
-    assert worked in before.stdout, before.stderr
-    assert worked not in after.stdout.replace("echo zz-ran", "")
-    assert command_sandbox.pty_refused({"sandbox": "workspace", "stdout": after.stdout, "stderr": after.stderr})
+    now = _sandboxed(_commands(tmp_path), command, tmp_path)
+    without = _sandboxed(_commands(tmp_path).replace(OWN, ""), command, tmp_path)
+    assert worked in now.stdout.replace("echo zz-ran", ""), now.stderr
+    assert worked not in without.stdout.replace("echo zz-ran", "")
+
+
+@pytest.mark.macos
+@macos
+def test_a_pty_another_sandboxed_command_holds_stays_closed(tmp_path):
+    """The extension is the pty's creator's: a second sandboxed command can't read or write a pty the first one
+    opened and still holds."""
+    import time
+    profile = tmp_path.parent / f"{tmp_path.name}-holder.sb"
+    profile.write_text(_commands(tmp_path))
+    holder = subprocess.Popen(
+        ["/usr/bin/sandbox-exec", "-f", str(profile), "/usr/bin/python3", "-c",
+         "import os, pty, select, time\nm, s = pty.openpty()\nopen('name', 'w').write(os.ttyname(s))\n"
+         "got, end = b'', time.time() + 5\nwhile time.time() < end:\n"
+         "    if select.select([m], [], [], 0.2)[0]: got += os.read(m, 100)\nopen('got', 'wb').write(got)\n"],
+        cwd=tmp_path, env={**os.environ, "TMPDIR": str(tmp_path)}, start_new_session=True, stdin=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            if (tmp_path / "name").exists() and (tmp_path / "name").read_text():
+                break
+            time.sleep(0.1)
+        name = (tmp_path / "name").read_text()
+        other = _sandboxed(_commands(tmp_path), f"printf zz-cross > {name}; head -c 1 < {name}", tmp_path)
+        holder.wait(timeout=15)
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+    assert other.returncode != 0 and "Operation not permitted" in other.stderr
+    assert (tmp_path / "got").read_bytes() == b""
+
+
+@pytest.mark.macos
+@macos
+def test_another_terminals_metadata_reads_and_its_content_doesnt(tmp_path, terminal):
+    """`ls -l /dev` and `stat` see another terminal (no flood of refusals, and no terminal note); its content stays
+    closed."""
+    master, name, _slave = terminal
+    os.write(master, b"zz-secret\n")
+    profile = _commands(tmp_path)
+    stat = _sandboxed(profile, f"stat -f %Su {name}", tmp_path)
+    listing = _sandboxed(profile, "ls -l /dev > /dev/null", tmp_path)
+    read = _sandboxed(profile, f"head -c 9 < {name}", tmp_path)
+    assert stat.returncode == 0 and "ttys" not in listing.stderr
+    assert read.returncode != 0 and "zz-secret" not in read.stdout
 
 
 @pytest.mark.macos
@@ -296,11 +365,13 @@ def test_a_readable_tty_doesnt_become_the_commands_terminal(tmp_path, terminal):
     profile = tmp_path / "ctty.sb"
     profile.write_text(_commands(tmp_path) + f'(allow file-read* file-read-data (literal "{name}"))\n')
 
-    def opened_then_wrote(prefix: list[str]) -> tuple[str, bytes]:
+    def opened_then_wrote(prefix: list[str]) -> tuple[str, bytes, str]:
         (tmp_path / "rc").unlink(missing_ok=True)
+        (tmp_path / "err").unlink(missing_ok=True)
         child = subprocess.Popen([*prefix, "/bin/sh", "-c", f'exec 3<"{name}"; printf zz >/dev/tty; o=$?; exec 3<&-; '
                                   f'echo "$o" > "{tmp_path}/rc"'], cwd=tmp_path, start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=(tmp_path / "err").open("w"))
         end, got = time.monotonic() + 5, b""
         while time.monotonic() < end and child.poll() is None:    # never blocks: a stopped child is killed below
             got += _drain(master)
@@ -308,6 +379,12 @@ def test_a_readable_tty_doesnt_become_the_commands_terminal(tmp_path, terminal):
         if child.poll() is None:
             child.kill()
         child.wait()
-        return (tmp_path / "rc").read_text().strip() if (tmp_path / "rc").exists() else "-", got + _drain(master)
-    assert opened_then_wrote([]) == ("0", b"zz")                                    # the control: it became one
-    assert opened_then_wrote(["/usr/bin/sandbox-exec", "-f", str(profile)]) == ("1", b"")
+        rc = (tmp_path / "rc").read_text().strip() if (tmp_path / "rc").exists() else "-"
+        return rc, got + _drain(master), (tmp_path / "err").read_text()
+    # #1067 round 2: the sandboxed half first (the control's end revokes the pty), its stderr kept: ENXIO, not EPERM.
+    rc, got, err = opened_then_wrote(["/usr/bin/sandbox-exec", "-f", str(profile)])
+    assert (rc, got) == ("1", b"") and "Device not configured" in err, err
+    os.write(_slave, b"zz-alive")                         # the pty still carries data, so the control below means it
+    time.sleep(0.1)
+    assert b"zz-alive" in _drain(master)
+    assert opened_then_wrote([])[:2] == ("0", b"zz")                                # the control: it became one

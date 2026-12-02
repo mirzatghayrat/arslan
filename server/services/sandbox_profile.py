@@ -171,11 +171,15 @@ def default_deny_profile(
     card decision before SBX-3 wiring. Offline also denies Unix sockets.
 
     ``terminals=False`` (B5, plan mode's read-only commands; v0.1.66, every
-    sandboxed command): no pty devices.
-    `/dev/ptmx` and `/dev/ttysN` are left out and denied (reads included), and
-    so are new ptys, so a
-    command can't read another open terminal's input or write escape
-    sequences into it. It keeps its own output: `/dev/null`, `/dev/zero`,
+    sandboxed command): no terminal but the ptys it opens itself. `/dev/ttysN`
+    and the BSD ptys are denied (reads included; their metadata stays
+    readable, as `ls -l /dev` stats them), so a command can't read another
+    open terminal's input, write escape sequences into it or set it. A pty it
+    opens (`/dev/ptmx`) is its own: seatbelt grants the process that made it
+    the `com.apple.sandbox.pty` extension for that pty only, and the allow
+    requires it (Codex's base policy does the same). Measured: Python's `pty`
+    and `expect` work; another terminal, and a pty another sandboxed command
+    holds, stay closed. It keeps its own output: `/dev/null`, `/dev/zero`,
     `/dev/tty`, `/dev/stdout`, `/dev/stderr` and `/dev/fd`. The generated-Python
     and MCP presets close the ptys after the base instead (#666).
     """
@@ -240,8 +244,13 @@ def default_deny_profile(
         # Reads are broad (`readable=None`), so the ptys are closed to reads too, not only left out. The exact
         # operations are named as well: a wildcard deny doesn't override an explicit allow of `file-write-data` (#666,
         # measured again for v0.1.66), so a later allow of one can't reopen another terminal.
-        rules.deny("file-read* file-read-data file-write* file-write-data file-ioctl", ptmx, ttys, BSD_PTYS)
-        rules.deny("pseudo-tty")
+        ops = "file-read* file-read-data file-write* file-write-data file-ioctl"
+        rules.deny(ops, ttys, BSD_PTYS)
+        rules.allow("file-read-metadata", ttys, BSD_PTYS)        # stat only: no content, no settings
+        # v0.1.66: the ptys it opens itself (the extension seatbelt grants their creator), never another's.
+        rules.allow("pseudo-tty")
+        rules.allow(ops, ptmx)
+        rules.allow(ops, f'(require-all {ttys} (extension "com.apple.sandbox.pty"))')
     if network == NetworkMode.NONE:
         rules.deny("network*")
     for paths in (closed, protected):

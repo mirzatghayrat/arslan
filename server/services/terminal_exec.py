@@ -676,8 +676,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
     if command_sandbox.pty_refused(result):         # v0.1.66: a terminal refused; any other note stays
-        said = command_sandbox.TERMINAL_NOTE + ("" if read_only else command_sandbox.TERMINAL_OUTSIDE)
-        result["note"] = f"{result.get('note') or ''} {said}".strip()
+        result["note"] = f"{result.get('note') or ''} {command_sandbox.TERMINAL_NOTE}".strip()
     if read_only and not timed_out and (command_sandbox.stopped_by_sandbox(result) or _went_offline(result)):
         from server.orchestrator import command_gate        # B5: added to the other notes, which stay
         result["note"] = f"{result.get('note') or ''} {command_gate.PLAN_RAN_NOTE}".strip()
