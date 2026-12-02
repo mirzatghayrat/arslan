@@ -333,10 +333,11 @@ xfail = 0
 # another sandboxed command holds stays closed; another terminal's metadata reads and its content doesn't; a readable
 # tty doesn't become the command's terminal (it does outside the sandbox: the control).
 # #1072 audit: holding a pty of its own opens no other terminal (read, write, stty, O_EVTONLY: 4 cases, with the old base as the
-# control), and a pty number it held, reused by another terminal, stays closed.
+# control), and a pty number it held, reused by another terminal, stays closed. The named residual: a token minted
+# outside and handed in opens that terminal (pinned as today's behaviour), with no token as the control.
 ["server/sbx/test_terminals_closed_0166.py"]
-markers = 8
-cases = 15
+markers = 9
+cases = 16
 xfail = 0
 
 ["server/test_artifact_store.py"]

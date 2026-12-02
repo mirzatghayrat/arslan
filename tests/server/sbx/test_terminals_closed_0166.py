@@ -482,3 +482,47 @@ def test_a_readable_tty_doesnt_become_the_commands_terminal(tmp_path, terminal):
     time.sleep(0.1)
     assert b"zz-alive" in _drain(master)
     assert opened_then_wrote([])[:2] == ("0", b"zz")                                # the control: it became one
+
+
+#: Consuming a pty token handed in from outside, then writing to that terminal (the named residual below).
+CONSUME = ("import ctypes, os, sys\nlib = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)\n"
+           "lib.sandbox_extension_consume.restype = ctypes.c_int64\n"
+           "lib.sandbox_extension_consume.argtypes = [ctypes.c_char_p]\n"
+           "token = os.environ.get('ZZ_TOKEN', '')\n"
+           "if token:\n    print('consumed' if lib.sandbox_extension_consume(token.encode()) >= 0 else 'refused')\n"
+           "os.write(os.open(sys.argv[1], os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK), b'zz-handed')\n")
+
+
+@pytest.mark.macos
+@macos
+def test_the_named_residual_a_token_minted_outside_opens_that_terminal(tmp_path, terminal):
+    """THE NAMED RESIDUAL (the user's decision of 2026-12-02, "own ptys only"; SECURITY.md): a pty token minted by a
+    process outside any profile (here the test itself) and handed in is consumed, and opens that terminal. This pins
+    today's behaviour: if macOS stops honouring a handed-in token, this fails and the residual can be dropped from
+    SECURITY.md. No Arslan run mints one (#1079: every floor denies issuing the pty class; the commands profile has no
+    issue allow). The control: with no token the same command can't open it."""
+    import ctypes
+    import time
+    master, name, _slave = terminal
+    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    lib.sandbox_extension_issue_file.restype = ctypes.c_void_p
+    lib.sandbox_extension_issue_file.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+    raw = lib.sandbox_extension_issue_file(b"com.apple.sandbox.pty", name.encode(), 0)
+    assert raw, "the test, outside any profile, couldn't mint a token"
+    token = ctypes.string_at(raw).decode()
+    path = tmp_path.parent / f"{tmp_path.name}.sb"
+    path.write_text(_commands(tmp_path))
+
+    def run(handed: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(path), sys.executable, "-c", CONSUME, name],
+                              cwd=tmp_path, env={**os.environ, "TMPDIR": str(tmp_path), "ZZ_TOKEN": handed},
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+                              start_new_session=True)
+    _drain(master)
+    control = run("")
+    assert "Operation not permitted" in control.stderr and name in control.stderr, control.stderr
+    assert b"zz-handed" not in _drain(master)
+    handed = run(token)
+    assert handed.returncode == 0 and "consumed" in handed.stdout, handed.stderr
+    time.sleep(0.05)
+    assert b"zz-handed" in _drain(master)
