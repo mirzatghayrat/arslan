@@ -92,7 +92,7 @@ async def test_restore_leaves_the_environment_exactly_as_the_run_left_it(ws, tmp
     out = await checkpoints.restore_files(3)
     assert (ws / "notes.md").read_text() == "before"
     assert (site / "m0.py").read_text() == "changed by the run" and (site / "made.py").exists()
-    assert not (site / "m1.py").exists() and _trash(tmp_path) == []
+    assert not (site / "m1.py").exists() and _trash(tmp_path) == ["Arslan undo notes.md"]
     assert out["runs"][0]["restored"] == ["notes.md"] and out["runs"][0]["failed"] == []
 
 
@@ -104,7 +104,7 @@ async def test_a_run_that_deletes_the_marker_does_not_make_the_environment_its_o
     finished = checkpoints.manifest(4)["roots"][0]["finished"]
     assert not any(rel.startswith("tools-env/") for rel in finished)
     await checkpoints.restore_files(4)
-    assert len(list((ws / "tools-env" / "lib" / "site").iterdir())) == 6 and _trash(tmp_path) == []
+    assert len(list((ws / "tools-env" / "lib" / "site").iterdir())) == 6 and _trash(tmp_path) == ["Arslan undo notes.md"]
 
 
 async def test_an_environment_the_run_makes_is_left_out_and_never_trashed(ws, tmp_path):
@@ -237,7 +237,7 @@ async def test_a_file_written_in_an_environment_the_run_made_keeps_the_rest_of_i
     assert "made-env" in root["marked"] and root["written"] == ["made-env/lib/edit.py"]
     await checkpoints.restore_files(15)
     assert (new / "lib" / "edit.py").read_text() == "before the edit"
-    assert (new / "lib" / "keep.py").exists() and (new / "pyvenv.cfg").exists() and _trash(tmp_path) == []
+    assert (new / "lib" / "keep.py").exists() and (new / "pyvenv.cfg").exists() and _trash(tmp_path) == ["Arslan undo edit.py"]
 
 
 def test_what_a_plain_copy_holds_counts_a_file_saved_on_its_own_once(ws):
@@ -263,7 +263,7 @@ async def test_a_restore_never_writes_into_an_environment_a_manifest_names(ws, t
                                                                 "saved": None}
     checkpoints._save(10, data)
     out = await checkpoints.restore_files(10)
-    assert target.read_text() == "m2" and _trash(tmp_path) == []
+    assert target.read_text() == "m2" and _trash(tmp_path) == ["Arslan undo notes.md"]
     assert "tools-env/lib/site/m2.py" in out["runs"][0]["not_saved"]
 
 

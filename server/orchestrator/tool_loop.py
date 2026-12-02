@@ -173,8 +173,8 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     if web_feedback is not None:
         result, raw_payload = web_feedback
     else:
-        # v0.1.66 (3): whether a file read was the user's own (`own`, `outside_text`) is the tool loop's, not the model's.
-        feedback = {k: v for k, v in result.items() if k not in ("artifact", "own", "outside_text")}
+        # v0.1.66: kept from the model: `ran` (run_command's own window) and (3)'s `own`/`outside_text` (the tool loop's).
+        feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran", "own", "outside_text")}
         raw_payload = json.dumps(feedback, ensure_ascii=False)
         if len(raw_payload) > 8000:
             # 0.1.49 S9: never a silent cut. Keep head and tail in context and

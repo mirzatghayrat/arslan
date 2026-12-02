@@ -1011,19 +1011,31 @@ class RunCommandExecutor:
         from server.services import command_sandbox
         denied = [*closed, *command_sandbox.default_protected(), *command_sandbox.app_data()]
         before = await asyncio.to_thread(move_report.snapshot, command, cwd, denied) if "mv" in command else {}
-        result = await terminal_exec.run(command, cwd=cwd, timeout_s=limit,
-                                         offline=terminal_exec.OFFLINE.get() or read_only,
-                                         sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
-                                         or (sandboxed and not terminal_exec.OUTSIDE_SANDBOX.get()),
-                                         closed=closed, readable=readable,
-                                         copies=tool_outputs.given(tool_outputs.conversation.get()),
-                                         unwrapped=terminal_exec.UNWRAPPED.get() and not in_sub and not read_only,
-                                         hold_run_later=terminal_exec.HOLD_RUN_LATER.get(),
-                                         hold_launchctl=terminal_exec.HOLD_LAUNCHCTL.get(),
-                                         git_config=terminal_exec.GIT_CONFIG.get() and not read_only,
-                                         walk_root=workspace if in_sub else None,
-                                         open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
-                                         read_only=read_only)
+        import time as _time
+        started = _time.time()       # v0.1.66: the process's own window (any card was answered before this)
+        run_id = execution_context.current_run_id()
+        try:
+            result = await terminal_exec.run(command, cwd=cwd, timeout_s=limit,
+                                             offline=terminal_exec.OFFLINE.get() or read_only,
+                                             sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
+                                             or (sandboxed and not terminal_exec.OUTSIDE_SANDBOX.get()),
+                                             closed=closed, readable=readable,
+                                             copies=tool_outputs.given(tool_outputs.conversation.get()),
+                                             unwrapped=terminal_exec.UNWRAPPED.get() and not in_sub and not read_only,
+                                             hold_run_later=terminal_exec.HOLD_RUN_LATER.get(),
+                                             hold_launchctl=terminal_exec.HOLD_LAUNCHCTL.get(),
+                                             git_config=terminal_exec.GIT_CONFIG.get() and not read_only,
+                                             walk_root=workspace if in_sub else None,
+                                             open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
+                                             read_only=read_only)
+        finally:
+            # v0.1.66: the process's own window, one record for both readers (agreed with Exec): the step's run time
+            # against its wait for a click, and which of the folder's changes it may have made (checkpoints.note_command).
+            # Recorded however it ended: a command the user stopped changed what it changed (#1094 review).
+            ended = _time.time()
+            if not read_only:
+                await asyncio.shield(checkpoints.note_command(run_id, cwd, started, ended, command))
+        result["ran"] = {"started": started, "ended": ended}     # kept out of what the model reads (tool_loop)
         if read_only:           # B5: for the tool loop (no outside grant used, not out of the sandbox); taken off there
             result["read_only"] = True
         head = command if len(command) <= 80 else command[:77] + "…"
