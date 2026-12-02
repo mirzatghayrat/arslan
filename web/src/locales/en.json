@@ -1184,6 +1184,7 @@
     "step_route": "Picked {{spawn}}",
     "step_dispatch": "Handed to {{spawn}}",
     "step_tool": "Used tool {{tool}}",
+    "step_refused": "Refused before it ran: {{tool}}",
     "step_escalation": "Asked for help: {{need}}",
     "tool_web_search": "Research",
     "tool_fetch_url": "Read a web page",

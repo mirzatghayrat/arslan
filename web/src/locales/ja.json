@@ -1184,6 +1184,7 @@
     "step_route": "{{spawn}} を選択",
     "step_dispatch": "{{spawn}} に依頼",
     "step_tool": "ツール {{tool}} を使用",
+    "step_refused": "実行前に拒否：{{tool}}",
     "step_escalation": "ヘルプ要請:{{need}}",
     "tool_web_search": "調べ物",
     "tool_fetch_url": "ウェブページを読む",
