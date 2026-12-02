@@ -86,7 +86,9 @@
    "mcpTool": "Use {{server}}’s {{tool}}?",
    "mcpDestructive": "Use {{server}}’s {{tool}}? It can delete or overwrite data there",
    "netConnect": "Let commands in this conversation connect to {{host}}?",
-   "netAlways": "{{host}} and its subdomains, in every conversation, until you take it back in Settings"
+   "netAlways": "{{host}} and its subdomains, in every conversation, until you take it back in Settings",
+   "pushAlwaysDefault": "pushes to {{destination}} from {{project}}, to its default branch, until you take it back in Settings",
+   "pushAlwaysOther": "pushes to {{destination}} from {{project}}, to branches other than its default, until you take it back in Settings"
   }
  },
  "zh": {
@@ -175,7 +177,9 @@
    "mcpTool": "使用 {{server}} 的 {{tool}}？",
    "mcpDestructive": "使用 {{server}} 的 {{tool}}？它可能删除或覆盖其中的数据",
    "netConnect": "允许本对话中的命令连接 {{host}}？",
-   "netAlways": "{{host}} 及其子域名，在所有对话里，直到你在设置中撤回"
+   "netAlways": "{{host}} 及其子域名，在所有对话里，直到你在设置中撤回",
+   "pushAlwaysDefault": "从 {{project}} 推送到 {{destination}} 的默认分支，直到你在设置中撤回",
+   "pushAlwaysOther": "从 {{project}} 推送到 {{destination}} 的非默认分支，直到你在设置中撤回"
   }
  },
  "ja": {
@@ -264,7 +268,9 @@
    "mcpTool": "{{server}} の {{tool}} を使いますか？",
    "mcpDestructive": "{{server}} の {{tool}} を使いますか？そこのデータを削除または上書きする可能性があります",
    "netConnect": "この会話のコマンドが {{host}} に接続することを許可しますか？",
-   "netAlways": "{{host}} とそのサブドメイン（すべての会話で、設定で取り消すまで）"
+   "netAlways": "{{host}} とそのサブドメイン（すべての会話で、設定で取り消すまで）",
+   "pushAlwaysDefault": "{{project}} から {{destination}} の既定ブランチへのプッシュ（設定で取り消すまで）",
+   "pushAlwaysOther": "{{project}} から {{destination}} の既定以外のブランチへのプッシュ（設定で取り消すまで）"
   }
  },
  "es": {
@@ -353,7 +359,9 @@
    "mcpTool": "¿Usar {{tool}} de {{server}}?",
    "mcpDestructive": "¿Usar {{tool}} de {{server}}? Puede borrar o sobrescribir datos ahí",
    "netConnect": "¿Dejar que los comandos de esta conversación se conecten a {{host}}?",
-   "netAlways": "{{host}} y sus subdominios, en todas las conversaciones, hasta que lo retires en Ajustes"
+   "netAlways": "{{host}} y sus subdominios, en todas las conversaciones, hasta que lo retires en Ajustes",
+   "pushAlwaysDefault": "envíos de {{project}} a {{destination}}, a su rama predeterminada, hasta que lo retires en Ajustes",
+   "pushAlwaysOther": "envíos de {{project}} a {{destination}}, a ramas que no son la predeterminada, hasta que lo retires en Ajustes"
   }
  },
  "de": {
@@ -442,7 +450,9 @@
    "mcpTool": "{{tool}} von {{server}} verwenden?",
    "mcpDestructive": "{{tool}} von {{server}} verwenden? Es kann dort Daten löschen oder überschreiben",
    "netConnect": "Befehlen in dieser Unterhaltung erlauben, sich mit {{host}} zu verbinden?",
-   "netAlways": "{{host}} und seine Subdomains, in jedem Gespräch, bis du es in den Einstellungen zurücknimmst"
+   "netAlways": "{{host}} und seine Subdomains, in jedem Gespräch, bis du es in den Einstellungen zurücknimmst",
+   "pushAlwaysDefault": "Pushes von {{project}} nach {{destination}}, auf den Standard-Branch, bis du es in den Einstellungen zurücknimmst",
+   "pushAlwaysOther": "Pushes von {{project}} nach {{destination}}, auf andere Branches als den Standard-Branch, bis du es in den Einstellungen zurücknimmst"
   }
  },
  "fr": {
@@ -531,7 +541,9 @@
    "mcpTool": "Utiliser {{tool}} de {{server}} ?",
    "mcpDestructive": "Utiliser {{tool}} de {{server}} ? Il peut supprimer ou écraser des données là-bas",
    "netConnect": "Autoriser les commandes de cette conversation à se connecter à {{host}} ?",
-   "netAlways": "{{host}} et ses sous-domaines, dans toutes les conversations, jusqu’à ce que tu le retires dans les Paramètres"
+   "netAlways": "{{host}} et ses sous-domaines, dans toutes les conversations, jusqu’à ce que tu le retires dans les Paramètres",
+   "pushAlwaysDefault": "les push de {{project}} vers {{destination}}, sur sa branche par défaut, jusqu’à ce que tu le retires dans les Paramètres",
+   "pushAlwaysOther": "les push de {{project}} vers {{destination}}, sur les autres branches que celle par défaut, jusqu’à ce que tu le retires dans les Paramètres"
   }
  }
 }

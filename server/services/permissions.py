@@ -92,7 +92,7 @@ _WINDOW_SCOPE_ONLY = frozenset({"outside"})
 # v0.1.66 (remembered sites): kinds whose "Always" only a Mac window may give. It covers every conversation, so it is
 # given only where the whole card is in front of the user: the island and the phone give their first choice, and the
 # Inbox's "Always allow" refuses it (`always_from`).
-_WINDOW_ALWAYS_ONLY = frozenset({"network"})
+_WINDOW_ALWAYS_ONLY = frozenset({"network", "command"})     # v0.1.66: a remembered `git push` too
 # S4a (⓪Plan review, fix 3 and follow-up C): kinds that `decide` and `decide_many` always ask with a card, even where a
 # stored grant would answer: the caller reads the grant itself (`standing`) and writes its row when its step runs (the
 # tool loop's outside grant). Keyed on the kind, so no caller can forget it. The card's own choices are unchanged.
@@ -488,9 +488,11 @@ async def _find_standing(db, req: Request, ctx: Context):
         return None, None, None
     # Only a kind whose card offers "Always" has rules: a stray row for any other is not one. A `network` rule is a
     # remembered site, one listable host (#1103 review P3): a stray `network:*` row never answers S2a-1's whole-network
-    # card, nor one for an address or a public suffix.
+    # card, nor one for an address or a public suffix. A `command` rule is a remembered push (`cmd:` targets only):
+    # never a "ask for every command" card's `text:` nor a let-out command's `unsandboxed:*`.
     rule = (await permission_store.find_rule(db, req.kind, req.target)
-            if req.kind not in _NEVER_ALWAYS and (req.kind != "network" or _a_site(req.target)) else None)
+            if req.kind not in _NEVER_ALWAYS and (req.kind != "network" or _a_site(req.target))
+            and (req.kind != "command" or req.target.startswith("cmd:")) else None)
     if rule is not None:
         return Decision(True, "rule", "always"), rule, None
     grant = await permission_store.find_grant(db, ctx.conversation_id, ctx.task_id, req.kind, req.target)

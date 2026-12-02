@@ -172,9 +172,11 @@ class Confirmations:
         # S2a-3 step 5 (#798 review 1): a card the gate says runs outside (`outside`) is marked so in either policy,
         # its rules card too; otherwise as before, "ask for every command" asks where it would run.
         unsandboxed = outside or (ask_all and not rules and await approvals.runs_unsandboxed(self.conversation_id))
+        remembered = (await _remembered_push(shell, cwd) if rules == ["git-push"] and not (
+            unsandboxed or run_later or network or permissions.current_asker() is None) else "")
         request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
-                                             delete_mode=delete, run_later=run_later)
+                                             delete_mode=delete, run_later=run_later, remembered=remembered)
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
         # S2a-3 step 4b: the card keeps this folder while it waits (`approvals.open_card`), so the island reads it from
@@ -192,6 +194,23 @@ class Confirmations:
 PUSH_UNLISTED = "Arslan couldn't list the files this push sends"
 #: HR-3: what it says when where the push goes couldn't be read (the card still shows).
 PUSH_UNKNOWN = "Push destination unknown"
+
+
+async def _remembered_push(shell: str, cwd) -> str:
+    """v0.1.66 (remembered git push): `<project>|git-push|<destination>|<default or other>` for a push in the sandbox
+    that `git_config_guard.remembered_push` can key (off the event loop), the project being the work folder (that
+    reader asks for a repository's top), else "": the card stays this time only. An error reads as ""."""
+    import asyncio
+    import os
+    from pathlib import Path
+    from server.services import git_config_guard
+    if cwd is None:
+        return ""
+    try:
+        key = await asyncio.to_thread(git_config_guard.remembered_push, Path(cwd), shell)
+    except Exception:  # noqa: BLE001 — unreadable: this time only, as before
+        return ""
+    return f"{os.path.realpath(cwd)}|git-push|{key}" if key else ""
 
 
 async def _pushed_ci(shell: str, cwd) -> list[str]:
