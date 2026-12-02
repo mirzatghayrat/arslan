@@ -96,8 +96,10 @@ V0162_SHA256 = "2ce79afa9d5bc4e5a6603a4f6f8c21859409a6d9b39ee4bfab34f13d915a8960
 
 
 def test_the_golden_differs_from_v0162_by_the_k3_guard_sentence_k4as_wrap_up_point_and_k5s_research_rules_only():
+    """And, since v0.1.66, by web_search's `num_results` parameter."""
     import hashlib
     import json
+    import re
 
     from server.orchestrator.untrusted import GUARD_NOTE
     assert GUARD_NOTE.endswith(K3_GUARD_SENTENCE)
@@ -111,6 +113,10 @@ def test_the_golden_differs_from_v0162_by_the_k3_guard_sentence_k4as_wrap_up_poi
     assert text.count(now) == 4
     # v0.1.64: Gemini's unknown test model declares 32,768 output tokens (output_budget.for_model), was 8192.
     assert text.count('"maxOutputTokens": 32768') == 2 and '"maxOutputTokens": 8192' not in text
+    # v0.1.66 (7): web_search's schema offers `num_results` (1-10), in every request that carries the tool.
+    num_results = re.compile(r'\n *"num_results": \{\n *"maximum": 10,\n *"minimum": 1,\n *"type": "integer"\n *\},')
+    assert len(num_results.findall(text)) == 4
+    text = num_results.sub("", text)
     before = (text.replace(now, then).replace(K3_GUARD_SENTENCE, "")
               .replace("(wrap-up at 80)", "(wrap-up at 24)")
               .replace('"maxOutputTokens": 32768', '"maxOutputTokens": 8192'))

@@ -555,6 +555,8 @@
     "voiceModeConversation": "Gespräch",
     "labelVoiceEndpointSilence": "Satzende (ms)",
     "voiceEndpointSilenceDesc": "Wie lange du pausierst, bevor das Gesagte gesendet wird. 900 ms sind ein normaler Atemzug; kürzer schneidet dich ab, länger wirkt träge.",
+    "labelToolTimeout": "Zeitlimit für Werkzeuge (s)",
+    "toolTimeoutDesc": "Wie lange ein Werkzeug ohne eigenes Limit laufen darf, bevor es gestoppt wird. Befehle behalten ihres. Standard 20 s; 10–120.",
     "navGeneral": "Allgemein",
     "navAbilities": "Was Arslan darf",
     "navBackground": "Hintergrund",

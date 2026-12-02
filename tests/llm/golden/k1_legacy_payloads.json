@@ -15,6 +15,11 @@
      "description": "Search the web",
      "input_schema": {
       "properties": {
+       "num_results": {
+        "maximum": 10,
+        "minimum": 1,
+        "type": "integer"
+       },
        "query": {
         "type": "string"
        }
@@ -84,6 +89,11 @@
      "description": "Search the web",
      "input_schema": {
       "properties": {
+       "num_results": {
+        "maximum": 10,
+        "minimum": 1,
+        "type": "integer"
+       },
        "query": {
         "type": "string"
        }
@@ -154,6 +164,11 @@
        "name": "web_search",
        "parametersJsonSchema": {
         "properties": {
+         "num_results": {
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+         },
          "query": {
           "type": "string"
          }
@@ -270,6 +285,11 @@
        "name": "web_search",
        "parametersJsonSchema": {
         "properties": {
+         "num_results": {
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+         },
          "query": {
           "type": "string"
          }

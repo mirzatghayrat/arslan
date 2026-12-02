@@ -22,7 +22,8 @@ _RESULT_CHARS = 500
 _ARG_CHARS = 160
 _COMMAND_CHARS = 80
 # Bounds one turn's block (about 3.5k estimated tokens at most): a long tool run must not eat the
-# next turns' history budget. The rest is counted, not listed.
+# next turns' history budget. The rest is counted, not listed. v0.1.66 (7): these and _RESULT_CHARS are today's, the
+# floor; the turn's limits scale them with its history budget (context_window.Limits).
 MAX_LINES = 20
 BLOCK_TOKENS = 800             # and by estimated tokens: CJK lines are dense (③Hands' review)
 # Result TEXT is kept only for these: their output is the user's own file names. Every other tool is
@@ -42,6 +43,11 @@ def enabled() -> bool:
     """The switch back for v0.1.63. Deleted in v0.1.64 if v0.1.63 has been installed 7 days
     without needing it and M3 #3 and #11 pass (K2 card)."""
     return os.environ.get("ARSLAN_TURN_TOOL_SUMMARY", "").lower() not in {"off", "0", "false"}
+
+
+def _limits():
+    from server.orchestrator import context_window
+    return context_window.current()
 
 
 def _clip(text: str, limit: int) -> str:
@@ -104,7 +110,8 @@ def _outcome(tool: str, result: dict) -> str:
     if tool in _RESULT_TOOLS:
         for key in ("entries", "results", "matches", "files"):
             if result.get(key):
-                return _clip(json.dumps(result[key], ensure_ascii=False, default=str), _RESULT_CHARS)
+                return _clip(json.dumps(result[key], ensure_ascii=False, default=str),
+                             max(_RESULT_CHARS, _limits().tool_result_chars))
     return f"ok{exit_code}"
 
 
@@ -130,10 +137,11 @@ def block(tool_trace: list[dict] | None, *, outside: bool = False) -> str:
     if not (calls or outside) or not enabled():
         return ""
     from arslan.context_budget import estimate_tokens
+    limits = _limits()
     lines: list[str] = []
-    for call in calls[:MAX_LINES]:
+    for call in calls[:max(MAX_LINES, limits.tool_lines)]:
         line = _line(call)
-        if lines and estimate_tokens("\n".join([*lines, line])) > BLOCK_TOKENS:
+        if lines and estimate_tokens("\n".join([*lines, line])) > max(BLOCK_TOKENS, limits.tool_tokens):
             break
         lines.append(line)
     if len(calls) > len(lines):

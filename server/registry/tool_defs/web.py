@@ -6,13 +6,16 @@ WEB = (
     Tool("web_search",
          "Search the web for fresh/factual info; returns titles, urls and short snippets, not "
          "full data: use it to locate the best source, not to collect facts one query at a time. "
-         "Do at most 1–2 broad searches, then web_extract the most authoritative page; don't run "
+         "Do at most 1–2 broad searches (num_results up to 10 widens one), then web_extract the most "
+         "authoritative page; don't run "
          "several similar searches or chase each data point with its own search, and answer as "
          "soon as you can. If it returns code search_blocked, nothing was searched: tell the user "
          "the search was blocked (not that the web has nothing) and that a fallback search "
          "service can be set in Settings, and never answer from memory as if you had searched.",
          {"type": "object",
-          "properties": {"query": {"type": "string"}},
+          "properties": {"query": {"type": "string"},
+                         # v0.1.66 (7): the same for every model, so the cached prefix doesn't vary by model.
+                         "num_results": {"type": "integer", "minimum": 1, "maximum": 10}},
           "required": ["query"]},
          traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
     Tool("web_extract",
