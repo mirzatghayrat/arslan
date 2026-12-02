@@ -327,6 +327,15 @@ markers = 4
 cases = 12
 xfail = 0
 
+# v0.1.66: no sandboxed command reaches a terminal it wasn't given. On a pty of the test's own: read, write and stty
+# reach it on the old base and not now (3 cases); a wildcard deny lets a write through where the exact operation
+# holds it; Python's pty and expect worked before and fail now (2 cases). #1067 round 1: a readable tty opened by
+# the command's session leader becomes its terminal outside the sandbox (the control) and not inside it.
+["server/sbx/test_terminals_closed_0166.py"]
+markers = 4
+cases = 7
+xfail = 0
+
 ["server/test_artifact_store.py"]
 markers = 1
 cases = 1

@@ -87,8 +87,8 @@ def test_the_writable_roots_are_tagged(tmp_path):
     assert {path for path, tag in tags.items() if tag == "shared_cache"} == {
         str(command_sandbox._real(run_temp.cache("commands")))}
     assert not {str(command_sandbox._real(home / n)) for n in ("Library/Caches", ".cache", ".npm")} & set(tags)
-    assert {r.path for r in roots if r.tag == "device"} == {
-        "/dev/null", "/dev/zero", "/dev/tty", "/dev/ptmx", "/dev/fd", r"^/dev/ttys[0-9]+$"}
+    assert {r.path for r in roots if r.tag == "device"} == {      # v0.1.66: no ptys
+        "/dev/null", "/dev/zero", "/dev/tty", "/dev/fd"}
     assert "/dev" not in tags                                        # no longer all of /dev
 
 
@@ -132,7 +132,7 @@ def _base_for(home, network, **kw):
     return sandbox_profile.default_deny_profile(
         [Path(r.path) for r in roots if r.tag != "device"],
         [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders()],
-        closed=command_sandbox.app_data(), network=network, **kw)
+        closed=command_sandbox.app_data(), network=network, terminals=False, **kw)
 
 
 def _shared_caches_read_only() -> str:
@@ -209,7 +209,7 @@ def test_a_closed_folder_with_nothing_inside_to_reopen_stays_closed(home):
     expected = sandbox_profile.default_deny_profile(
         [Path(r.path) for r in roots if r.tag != "device"],
         [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders()],
-        closed=shut, network=NetworkMode.NONE) + _shared_caches_read_only()
+        closed=shut, network=NetworkMode.NONE, terminals=False) + _shared_caches_read_only()
     assert command_sandbox.commands_profile(home / "ws", offline=True, closed=[desk]) == expected
     assert command_sandbox.commands_profile(home / "ws", offline=True, closed=[desk], readable=[other]) == expected
 
@@ -258,14 +258,16 @@ def test_the_sbx_harness_registers_the_product_preset():
 
 @pytest.mark.macos
 @macos
-async def test_the_work_folder_the_devices_and_a_pty_still_work(tmp_path):
-    result = await terminal_exec.run(
-        "echo hi > made.txt && echo x > /dev/null && head -c 4 /dev/zero | wc -c && "
-        "python3 -c 'import os, pty; m, s = pty.openpty(); os.write(s, b\"ok\"); print(os.read(m, 2).decode())'",
-        cwd=tmp_path, sandbox=True)
+async def test_the_work_folder_and_the_devices_still_work_and_no_pty_opens(tmp_path):
+    """v0.1.66: a pty no longer opens in the sandbox (no command reaches a terminal it wasn't given), and the note
+    says so (`command_sandbox.TERMINAL_NOTE`)."""
+    result = await terminal_exec.run("echo hi > made.txt && echo x > /dev/null && head -c 4 /dev/zero | wc -c",
+                                     cwd=tmp_path, sandbox=True)
     assert result["sandbox"] == "workspace" and result["ok"], result
     assert (tmp_path / "made.txt").read_text() == "hi\n"
-    assert result["stdout"].split() == ["4", "ok"]
+    assert result["stdout"].split() == ["4"]
+    pty = await terminal_exec.run("python3 -c 'import pty; pty.openpty()'", cwd=tmp_path, sandbox=True)
+    assert not pty["ok"] and command_sandbox.TERMINAL_NOTE in pty["note"], pty
 
 
 

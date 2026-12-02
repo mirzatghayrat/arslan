@@ -575,7 +575,7 @@ _LAUNCHCTL_EPERM = re.compile(r"""(?:^|[\s/'"])launchctl(?=[:'"]|$)""", re.IGNOR
 #: the output, so only whether the plan-mode note is added, never a verdict.
 _OFFLINE_FAILED = re.compile(r"ENOTFOUND|EAI_AGAIN|ECONNREFUSED|getaddrinfo|Could not resolve host|nodename nor servname|"
                              r"Name or service not known|Temporary failure in name resolution|Network is unreachable|"
-                             r"No route to host|urlopen error|NewConnectionError", re.I)
+                             r"No route to host|urlopen error|NewConnectionError|connect EPERM|no such host", re.I)
 
 
 def _went_offline(result: dict) -> bool:
@@ -608,7 +608,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         from server.services import tool_outputs
         command_sandbox.GIT_REFUSED_IN.add(tool_outputs.conversation.get() or "")
     # HR-1b: refused on the repository's config only, in the sandbox, without the grant: the note offers it.
-    offer = (result.get("sandbox") == "workspace" and not git_config
+    offer = (result.get("sandbox") == "workspace" and not git_config and not read_only
              and command_sandbox.git_config_only(held, cwd))
     if command_sandbox.stopped_by_sandbox(result) and _reads_a_saved_output(result):
         # S2a-1 piece 5: a saved tool output this conversation was not given. read_file reads it;
@@ -631,13 +631,15 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             from server.orchestrator import run_trace
             run_trace.note_denial("proxy" if proxy else "eperm")
         result["note"] = (command_sandbox.git_note(git_config=offer) if git else net if net and proxy
-                          else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer))
+                          else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer,
+                                                    read_only=read_only))
         if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
-            from server.orchestrator import command_gate
+            from server.orchestrator import command_gate      # B5: plan mode can't leave the sandbox, so no way out
             result["note"] = (f"{result.get('note') or ''} {command_gate.LAUNCHCTL_RAN_NOTE} "
-                              f"{command_gate.LAUNCHCTL_NOTE}").strip()
-        # SBX-5b: a command that reached another app's listed private data is told how to ask for it, once.
-        named = None if git else command_sandbox.app_data_named(
+                              f"{'' if read_only else command_gate.LAUNCHCTL_NOTE}").strip()
+        # SBX-5b: a command that reached another app's listed private data is told how to ask for it, once (not in
+        # plan mode, which refuses app_data_once).
+        named = None if git or read_only else command_sandbox.app_data_named(
             f"{command}\n{result.get('stderr') or ''}\n{result.get('stdout') or ''}")
         if named is not None:
             app, folder = named
@@ -673,6 +675,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     if mode == "outside" and not result["ok"] and no_launchctl and _launchctl_eperm(result):
         from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
+    if command_sandbox.pty_refused(result):         # v0.1.66: a terminal refused; any other note stays
+        said = command_sandbox.TERMINAL_NOTE + ("" if read_only else command_sandbox.TERMINAL_OUTSIDE)
+        result["note"] = f"{result.get('note') or ''} {said}".strip()
     if read_only and not timed_out and (command_sandbox.stopped_by_sandbox(result) or _went_offline(result)):
         from server.orchestrator import command_gate        # B5: added to the other notes, which stay
         result["note"] = f"{result.get('note') or ''} {command_gate.PLAN_RAN_NOTE}".strip()

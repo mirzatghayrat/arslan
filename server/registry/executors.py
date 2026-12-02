@@ -937,7 +937,7 @@ class RunCommandExecutor:
                                                       and await permissions.in_plan_mode(conversation))
         if read_only and not ((sandboxed or in_sub) and command_sandbox.available()):
             from server.orchestrator import command_gate
-            return {"ok": False, "executed": False, "code": "plan_mode",
+            return {"ok": False, "executed": False, "code": "plan_mode", "read_only": True,     # no grant used
                     "error": command_gate.PLAN_NO_SANDBOX.format(why="the sandbox is switched off or can't start now")}
         if in_sub and (cwd is None or not command_sandbox.available()):
             return {"ok": False, "executed": False,

@@ -331,11 +331,13 @@ def _each(entries: list[Path], args: tuple[str, ...]) -> dict[Path, bytes | None
         for start in range(0, len(entries), _AT_ONCE):
             running, deadline = [], time.monotonic() + VIEW_TIMEOUT_S
             try:
-                argv = [_SANDBOX_EXEC, "-p", default_deny_profile(writable=[scratch]), _git_binary()]
+                # v0.1.66: no terminal (an include naming /dev/ttysN can't read one), in a session of its own.
+                argv = [_SANDBOX_EXEC, "-p", default_deny_profile(writable=[scratch], terminals=False), _git_binary()]
                 for entry in entries[start:start + _AT_ONCE]:
                     running.append((entry, subprocess.Popen(
                         [*argv, f"--git-dir={entry}", *args], cwd=_top(entry), env=_env(scratch),
-                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)))
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        start_new_session=True)))
             except (OSError, GuardError):
                 pass                                      # those not started stay unanswered
             for entry, process in running:

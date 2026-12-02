@@ -184,8 +184,10 @@ def test_the_listing_runs_git_through_the_pinned_launcher(repo_dir, monkeypatch)
     assert asked[:3] == [list(git_config_guard._TOP), list(git_config_guard._LIST), list(git_config_guard._UPSTREAM)]
     [*_, (argv, kw)] = fake.launched
     scratch = Path(kw["env"]["HOME"])
-    assert argv[:4] == ["/usr/bin/sandbox-exec", "-p", default_deny_profile(writable=[scratch]), "/usr/bin/git"]
-    assert kw["env"] == git_config_guard._env(scratch) and kw["cwd"] == repo_dir
+    # v0.1.66 (#1067): git's view reaches no terminal (`terminals=False`) and starts in a session of its own.
+    assert argv[:4] == ["/usr/bin/sandbox-exec", "-p", default_deny_profile(writable=[scratch], terminals=False),
+                        "/usr/bin/git"]
+    assert kw["env"] == git_config_guard._env(scratch) and kw["cwd"] == repo_dir and kw["start_new_session"] is True
     assert f"--git-dir={repo_dir / '.git'}" in argv and "--no-ext-diff" in argv and "@{upstream}..HEAD" in argv
     assert kw["stdin"] == subprocess.DEVNULL
 
@@ -274,9 +276,11 @@ def test_the_destination_is_read_through_the_pinned_launcher(repo_dir, monkeypat
     assert asked == [top, listed, top, listed, ask, top, listed] and "--format=%(HEAD)%(push:remotename)" in ask
     for argv, kw in fake.launched:
         scratch = Path(kw["env"]["HOME"])
-        assert argv[:5] == ["/usr/bin/sandbox-exec", "-p", default_deny_profile(writable=[scratch]), "/usr/bin/git",
-                            f"--git-dir={repo_dir / '.git'}"]
+        # v0.1.66 (#1067): no terminal, and a session of its own, as `outgoing_ci`'s.
+        assert argv[:5] == ["/usr/bin/sandbox-exec", "-p", default_deny_profile(writable=[scratch], terminals=False),
+                            "/usr/bin/git", f"--git-dir={repo_dir / '.git'}"]
         assert kw["env"] == git_config_guard._env(scratch) and kw["cwd"] == repo_dir
+        assert kw["start_new_session"] is True
         assert kw["stdin"] == subprocess.DEVNULL
 
 
