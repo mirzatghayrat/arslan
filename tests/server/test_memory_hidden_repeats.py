@@ -224,3 +224,138 @@ async def test_after_the_hidden_entry_comes_back_a_repeat_still_answers_with_the
         await session.commit()
     again = await _write("memory_note", NOTE, ctx=off, entry={"set": "notes"})
     assert again["id"] == first["id"] and len(await _rows(memory, NOTE)) == 2
+
+
+# -- #1071 round 2: the invariants (I1 restrictions, I2 the answer, I3 edits) -------------------------------------------
+
+async def _entry_row(db, entry_id):
+    async with db() as session:
+        row = await session.get(MemoryEntry, entry_id)
+        return row.status, row.sensitivity, row.use_policy, row.version, row.dedup_key
+
+
+@pytest.mark.parametrize("tool", ["memory_note", "remember"])
+async def test_i1_a_repeat_never_loosens_a_hidden_sensitive_twin(memory, tool):  # noqa: F811
+    """N1: a sensitive preference, hidden where sensitive memory isn't allowed. The repeat made a normal, active entry
+    (cloud-allowed under "Remember me"), shown in every memory block. It now keeps the twin's sensitivity, so it waits."""
+    text = "Synthetic: the user sees a physiotherapist on Mondays"
+    twin = await _stored(text, kind="preference", core=None, sensitivity="sensitive", sensitive_acknowledged=True)
+    out = await _write(tool, text, ctx=dataclasses.replace(_ctx(), cloud_memory_allowed=True))
+    # memory_note puts the words "in view": a new entry beside the twin, waiting and as restricted. remember's write
+    # waits as sensitive too, so it lands on the twin and leaves it as it is. Either way nothing says these words
+    # less restrictedly than the twin.
+    for entry_id, _, _ in await _rows(memory, text):
+        status, sensitivity, use, _, _ = await _entry_row(memory, entry_id)
+        assert sensitivity == "sensitive" and use == "local_only" and (entry_id == twin["id"] or status == "proposed")
+    assert (await _entry_row(memory, twin["id"]))[:4] == ("active", "sensitive", twin["use_policy"], twin["version"])
+    assert (out["status"], out["version"]) == ("active", 1)            # answered as for a fresh write (I2)
+
+
+async def test_i1_a_repeat_never_widens_a_hidden_twins_use(memory):  # noqa: F811
+    """A local-only note is hidden from a cloud model; the cloud conversation's repeat (cloud memory on) made the same
+    words cloud-allowed."""
+    text = "Synthetic: the build machine is called ferry"
+    twin = await _stored(text, use_policy="local_only")
+    cloud = dataclasses.replace(_ctx(), model_is_local=False, cloud_memory_default=True, cloud_memory_allowed=True)
+    async with memory() as session:
+        await session.execute(update(MemoryEntry).where(MemoryEntry.id == twin["id"]).values(**HIDDEN["quarantined"]))
+        await session.commit()
+    out = await _write("memory_note", text, ctx=cloud, entry={"set": "notes"})
+    assert out["id"] != twin["id"] and (await _entry_row(memory, out["id"]))[2] == "local_only"
+
+
+async def test_i1_a_noticed_repeat_of_a_restricted_entry_changes_nothing_and_says_nothing(memory):  # noqa: F811
+    """N1, new in round 1: a noticed fact repeating a quarantined secret entry became active, normal and cloud-allowed."""
+    from server.services import personal_context as pc
+    from server.services import turn_facts
+    text = "Synthetic: the user prefers metric units"
+    twin = await _stored(text, kind="preference", core=None)
+    async with memory() as session:
+        await session.execute(update(MemoryEntry).where(MemoryEntry.id == twin["id"]).values(
+            status="quarantined", sensitivity="secret", use_policy="never"))
+        await session.commit()
+    with pc.bind(dataclasses.replace(_ctx(), auto_activate_noticed=True, cloud_memory_allowed=True)):
+        assert await turn_facts.save_facts([{"content": text}]) == []
+    assert await _rows(memory, text) == [(twin["id"], "quarantined", twin["version"])]
+
+
+@pytest.mark.parametrize("room", [100, 60], ids=["fits", "held"])
+async def test_i2_a_held_add_lands_as_one_that_fits_beside_a_hidden_twin(memory, monkeypatch, room):  # noqa: F811
+    """N2: `wait` changed where the write landed. Held, it returned a waiting twin's id; fitting, a new one. So a new id
+    told the model room had freed up. Now both are a new entry, answered alike."""
+    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "notes", ("experience", room))
+    twin = await _stored(NOTE)
+    async with memory() as session:
+        await session.execute(update(MemoryEntry).where(MemoryEntry.id == twin["id"]).values(**HIDDEN["waiting"]))
+        await session.commit()
+    await _stored("Synthetic: twenty-five chars long", core="notes")      # takes 33: with 38 more, held under 60
+    out = await _write("memory_note", NOTE, ctx=dataclasses.replace(_ctx(), no_memory=True), entry={"set": "notes"})
+    assert out["id"] != twin["id"] and (out["status"], out["version"], out["saved"]) == ("active", 1, True)
+    assert (await _entry_row(memory, out["id"]))[0] == ("active" if room == 100 else "proposed")
+
+
+async def test_i3_a_model_edit_onto_a_hidden_entrys_words_is_never_refused(memory):  # noqa: F811
+    """N3 and F4: a replace (or an add after a remove) onto words a hidden entry holds answered memory_already_stored,
+    which told the model those words are stored. Now it goes through, and the edited entry takes no key."""
+    mine = await _write("memory_note", "Synthetic: uses zsh", entry={"set": "notes"})
+    hidden = await _stored("Synthetic: uses fish")
+    async with memory() as session:
+        await session.execute(update(MemoryEntry).where(MemoryEntry.id == hidden["id"]).values(**HIDDEN["waiting"]))
+        await session.commit()
+    out = await _write("memory_note", "Synthetic: uses fish", action="replace", entry={"set": "notes", "id": mine["id"]})
+    assert out.get("code") is None and out["status"] == "active", out
+    assert (await _entry_row(memory, mine["id"]))[4] is None
+    assert (await _entry_row(memory, hidden["id"]))[0] == "proposed"
+
+
+async def test_n4_with_memory_off_an_add_longer_than_the_set_is_refused(memory, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 20))
+    out = await _write("memory_note", "z" * 21, ctx=dataclasses.replace(_ctx(), no_memory=True))
+    assert out == {"ok": False, "code": "memory_note_too_long", "limit_chars": 20}
+    assert await _rows(memory, "z" * 21) == []
+
+
+async def test_n5_the_users_own_edit_into_a_full_set_meets_the_room_check(memory, monkeypatch):  # noqa: F811
+    """"Keep in view" and the user's edit go through `revise` as the yes does: one that puts an entry into a full set, or
+    grows it there, is refused; one that shortens an entry in an over-full set goes through."""
+    from arslan.companion.memory import MemoryError
+    from server.services import personal_context as pc
+    monkeypatch.setattr(pc, "CORE_ABOUT_YOU_CHARS", 60)
+    big = await _stored("a" * 50, kind="preference", core="about_you")
+    other = await _stored("Synthetic: twenty chars", kind="preference", core=None)
+    async with repository() as repo:
+        with pytest.raises(MemoryError, match="core_set_full"):                  # keep in view: 50 + 23 > 60
+            await repo.revise(other["id"], other["version"], MemoryWrite(
+                content="Synthetic: twenty chars", kind="preference", scope=MemoryScope(kind="global"),
+                core="about_you"), USER)
+    async with repository() as repo:
+        with pytest.raises(MemoryError, match="core_set_full"):                  # growing past the room
+            await repo.revise(big["id"], big["version"], MemoryWrite(
+                content="a" * 61, kind="preference", scope=MemoryScope(kind="global"), core="about_you"), USER)
+    async with memory() as session:                                             # over full by an older rule
+        await session.execute(update(MemoryEntry).where(MemoryEntry.id == other["id"]).values(status="active"))
+        from server.db.companion_models import MemoryRevision
+        revision = await session.get(MemoryRevision, (await session.get(MemoryEntry, other["id"])).current_revision_id)
+        revision.structured_value = {**(revision.structured_value or {}), "core": "about_you"}
+        await session.commit()
+    async with repository() as repo:                                             # shortening still goes through
+        assert (await repo.revise(big["id"], big["version"], MemoryWrite(
+            content="a" * 45, kind="preference", scope=MemoryScope(kind="global"), core="about_you"),
+            USER))["version"] == 2
+
+
+async def test_n6_an_entry_past_its_review_date_takes_no_room_in_the_users_yes(memory, monkeypatch):  # noqa: F811
+    from datetime import timedelta
+
+    from server.services import personal_context as pc
+    monkeypatch.setattr(pc, "CORE_ABOUT_YOU_CHARS", 60)
+    due = await _stored("a" * 50, kind="preference", core="about_you")
+    async with memory() as session:
+        await session.execute(update(MemoryEntry).where(MemoryEntry.id == due["id"]).values(
+            review_at=datetime.utcnow() - timedelta(days=1)))
+        await session.commit()
+    other = await _stored("Synthetic: twenty chars", kind="preference", core=None)
+    async with repository() as repo:
+        assert (await repo.revise(other["id"], other["version"], MemoryWrite(
+            content="Synthetic: twenty chars", kind="preference", scope=MemoryScope(kind="global"),
+            core="about_you"), USER))["version"] == 2

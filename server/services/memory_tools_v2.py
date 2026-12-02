@@ -205,7 +205,8 @@ async def remember(args, caller):
                     valid_from=entry.valid_from.replace(tzinfo=UTC) if entry.valid_from else None,
                     review_at=entry.review_at.replace(tzinfo=UTC) if entry.review_at else None,
                     expires_at=entry.expires_at.replace(tzinfo=UTC) if entry.expires_at else None,
-                ), replace(actor, explicit_save_ref=None, allow_global_save=False))
+                ), replace(actor, explicit_save_ref=None, allow_global_save=False),
+                    shows=lambda entry_id: _shows(repo, ctx, entry_id))
             # The window's chat line reads the whole result (its words, sensitivity, proposal); the model's answer is
             # only what became of its write (`_answer`).
             out = await _answer(repo, ctx, result, write, actor)
@@ -345,6 +346,10 @@ async def note(args, caller):
             # answered as for an add that fits (`_answer`: a write its context can't show answers as a fresh one).
             full = action == "add" and used + len(text) > cap
             hold = full and not pc.may_show_memory(ctx)
+            if hold and len(text) > cap:
+                # Longer than the whole set: it could never fit, whatever is stored, so refusing tells nothing of the
+                # set; held, it would wait for a yes that could never come (review of #1071, N4).
+                return {"ok": False, "code": "memory_note_too_long", "limit_chars": cap}
             if full and not hold and not (match and await _shows(repo, ctx, match.id)):
                 # A merge into an entry the model can't see meets the check a fresh add meets (review of #1064): only
                 # one into an entry it sees, which takes no new room, goes past a full set.
@@ -389,7 +394,8 @@ async def note(args, caller):
                     use_policy=entry.use_policy if entry.use_policy != "never" else "local_only",
                     topic=(revision.structured_value or {}).get("topic"),
                     core=member if action == "replace" else None,
-                ), replace(actor, explicit_save_ref=None, allow_global_save=False))
+                ), replace(actor, explicit_save_ref=None, allow_global_save=False),
+                    shows=lambda entry_id: _shows(repo, ctx, entry_id))
             note_write = MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                                      sensitivity=_flagged(args)) if action == "add" else None
             out = await _answer(repo, ctx, result, note_write, actor)

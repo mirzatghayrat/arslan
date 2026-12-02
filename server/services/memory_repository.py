@@ -206,21 +206,20 @@ class MemoryRepository:
                                          write.scope.id, digest]).encode()).hexdigest()
 
     async def create(self, write: MemoryWrite, actor: MemoryActor, *, shows=None, wait: bool = False) -> dict:
-        """`shows` (a model's write: whether its context may see an entry id) keeps a repeat from changing an entry the
-        model can't see (review of #1064: a revived entry came back at version 2 in the model's next listing, where a
-        fresh write is at version 1). It lands on a duplicate the model may see. Failing that, on the newest duplicate
-        the write leaves as it is (same set, nothing to revive), or else the newest that refuses it (paused, or waiting
-        under INB2); with neither, it is a fresh entry beside them, with no `dedup_key` (the hidden one keeps its own).
-        So a repeat answers with the entry an earlier repeat made, never a hidden one's id, and a v1-migrated row with
-        the same words (no `dedup_key`) never swallows a write (review of #1071).
-        `wait`: an entry that would take effect waits for the user instead ("To sort"), as for any other reason."""
+        """`shows` marks a model's write (whether its context may see an entry id). Its invariants (review of #1071):
+        I1, it never makes or loosens an entry to be less restricted, in sensitivity or use, than a same-words entry;
+        I2, what the model is answered (`memory_tools_v2._answer`) and which id it gets never depend on an entry it can't
+        see; I3 (`revise`), such an entry never refuses its edit. So: it lands on a same-words entry it may see. With
+        none, a hidden one that is restricted (secret, or never used) takes it unchanged; otherwise the hidden ones'
+        sensitivity and use bind the write (I1), and it lands on the newest it leaves unchanged (same set, nothing to
+        revive), else the newest that refuses it (paused, or waiting under INB2), else it is a fresh entry beside them
+        with no `dedup_key` (the hidden ones keep theirs). The landing is chosen as if the write took effect: `wait`
+        (an entry that would take effect waits for the user, "To sort") sets only a fresh entry's status, so a held
+        add and one that fits land alike (I2)."""
         if (write.kind == "experience" and actor.origin != "user" and write.review_at is None
                 and _NAMES_A_VERSION.search(write.content)):
             write = write.model_copy(update={"review_at": datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)})
         decision = decide_write(write, actor)
-        if wait and decision.status == "active":
-            decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
-                                           reason="confirmation_required")
         await self._scope_exists(write.scope, actor)
         digest = await self._not_suppressed(write, actor)
         duplicates = (await self.db.scalars(select(MemoryEntry).where(
@@ -228,6 +227,23 @@ class MemoryRepository:
             MemoryEntry.scope_kind == write.scope.kind, MemoryEntry.scope_id == write.scope.id,
             MemoryEntry.normalized_hash == digest, MemoryEntry.status != "deleted",
         ).order_by(MemoryEntry.created_at))).all()
+        duplicate, beside, use = (duplicates[0] if duplicates else None), False, None
+        hidden = []
+        if duplicates and shows is not None:
+            visible = [row for row in duplicates if await shows(row.id)]
+            hidden = [] if visible else list(reversed(duplicates))                       # newest first
+            duplicate = visible[0] if visible else None
+        if hidden:
+            restricted = next((row for row in hidden if row.sensitivity == "secret" or row.use_policy == "never"), None)
+            if restricted is not None:
+                return await self.present(restricted, deduplicated=True)
+            sensitivity = write.sensitivity
+            for row in hidden:
+                sensitivity = _stricter(_SENSITIVITY, row.sensitivity, sensitivity)
+                use = _stricter(_USE, row.use_policy, use or row.use_policy)
+            if sensitivity != write.sensitivity:
+                write = MemoryWrite.model_validate({**write.model_dump(exclude_unset=True), "sensitivity": sensitivity})
+                decision = decide_write(write, actor)
         # #475 review, F3: the same words again are never a way round the user's answer or a wait. A paused entry (the
         # user said no) comes back only with the user's own confirmation, and "about you" taking effect directly (INB2)
         # is for a new entry only: a waiting one keeps waiting for its own proposal.
@@ -241,24 +257,24 @@ class MemoryRepository:
             core_changed = "core" in write.model_fields_set and (previous.structured_value or {}).get("core") != write.core
             return "revives" if (decision.status == "active" and row.status != "active") or core_changed else "same"
 
-        duplicate, beside = (duplicates[0] if duplicates else None), False
-        if duplicates and shows is not None:
-            visible = [row for row in duplicates if await shows(row.id)]
-            if visible:
-                duplicate = visible[0]
-            else:
-                fates = [(row, await fate(row)) for row in reversed(duplicates)]          # newest first
-                duplicate = (next((row for row, f in fates if f == "same"), None)
-                             or next((row for row, f in fates if f == "refuses"), None))
-                beside = duplicate is None
+        if hidden:
+            fates = [(row, await fate(row)) for row in hidden]
+            duplicate = (next((row for row, f in fates if f == "same"), None)
+                         or next((row for row, f in fates if f == "refuses"), None))
+            beside = duplicate is None
         if duplicate is not None:
             if write.style_reference:
                 previous = await self.db.get(MemoryRevision, duplicate.current_revision_id)
                 if (previous.structured_value or {}).get("style_reference") != reference_data(write.style_reference):
                     raise MemoryError("style_reference_conflict")
             if await fate(duplicate) == "revives":
-                return await self.revise(duplicate.id, duplicate.version, write, actor)
+                return await self.revise(duplicate.id, duplicate.version, write, actor, shows=shows)
             return await self.present(duplicate, deduplicated=True)
+        if wait and decision.status == "active":
+            decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
+                                           reason="confirmation_required")
+        if use is not None:
+            decision = dataclasses.replace(decision, use_policy=_stricter(_USE, use, decision.use_policy))
         status = decision.status
         if write.topic and status == "active":
             # Same-scope conflicts never silently replace an existing confirmed rule.
@@ -405,7 +421,9 @@ class MemoryRepository:
                                                          if pending is not None else {}))
 
     async def revise(self, entry_id: str, expected_version: int, write: MemoryWrite,
-                     actor: MemoryActor, *, confirm_scope_change: bool = False) -> dict:
+                     actor: MemoryActor, *, confirm_scope_change: bool = False, shows=None) -> dict:
+        """`shows` marks a model's edit (as for `create`). I3 (review of #1071): an entry the model can't see never
+        refuses its edit; where one holds the words' key, the edited entry takes none."""
         entry = await self.get(entry_id, owner_id=actor.owner_id)
         if entry.status == "deleted":
             raise MemoryError("memory_deleted")
@@ -443,9 +461,13 @@ class MemoryRepository:
             proposal_id = await self._proposal(entry, actor, write.model_dump(mode="json"))
             return {"proposal_id": proposal_id, "status": "proposed", "target_id": entry.id,
                     "target_version": entry.version}
+        if actor.origin == "user":
+            await self._fits_its_set(entry, write, actor)
         dedup_key = self._dedup_key(write, actor.owner_id, digest)
         holder = await self.db.scalar(select(MemoryEntry).where(
             MemoryEntry.dedup_key == dedup_key, MemoryEntry.id != entry_id).limit(1))
+        if holder is not None and shows is not None and not await shows(holder.id):
+            dedup_key, holder = None, None                                               # I3
         if holder is not None and digest == entry.normalized_hash and (write.kind, write.scope.kind, write.scope.id) == (
                 entry.kind, entry.scope_kind, entry.scope_id):
             # An edit that keeps the entry's own words, kind and scope while another entry holds their key (one made
@@ -528,8 +550,7 @@ class MemoryRepository:
             write = MemoryWrite.model_validate(data)
             if decide_write(write, actor).status != "active":
                 raise MemoryError("sensitive_confirmation_required")
-            await self._fits_its_set(entry.id, write, actor)
-            result = await self.revise(entry.id, entry.version, write, actor)
+            result = await self.revise(entry.id, entry.version, write, actor)    # meets the set's room check
         else:
             result = {"id": entry.id, "status": "dismissed"}
             if entry.status == "proposed" and proposal.candidate is None and entry.version == proposal.target_version:
@@ -541,23 +562,31 @@ class MemoryRepository:
         await self.db.flush()
         return result
 
-    async def _fits_its_set(self, entry_id: str, write: MemoryWrite, actor: MemoryActor) -> None:
-        """The user's yes that puts an entry into an always-in-view set meets the room check memory_note's add meets
-        (`core_set_full`), so the user decides what gives way and sees that the set is full. An add held because the set
-        was full where memory was off waits for this (review of #1071); before, a yes overfilled the set and the memory
-        block, which keeps each set newest first within its budget, dropped the user's older entries."""
+    async def _fits_its_set(self, entry, write: MemoryWrite, actor: MemoryActor) -> None:
+        """The user's yes, edit or "keep in view" that puts an entry into an always-in-view set, or grows it there, meets
+        the room check memory_note's add meets (`core_set_full`): the user decides what gives way and sees that the set
+        is full. An add held because the set was full where memory was off waits for this (review of #1071); before, a
+        yes overfilled the set and the memory block, which keeps each set newest first within its budget, dropped the
+        user's older entries. An edit that doesn't grow an entry already in the set is never refused, so a set that is
+        over its budget can still be shortened. Entries past their review date take no room, as in memory_note."""
         from server.services import personal_context as pc
         caps = {"about_you": pc.CORE_ABOUT_YOU_CHARS, "notes": pc.CORE_NOTES_CHARS}
         if write.core not in caps or write.scope.kind != "global":
             return
-        rows = (await self.db.execute(select(MemoryRevision.content, MemoryRevision.structured_value).join(
-            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
-            MemoryEntry.owner_id == actor.owner_id, MemoryEntry.status == "active", MemoryEntry.id != entry_id,
-            MemoryEntry.scope_kind == "global", MemoryEntry.kind == pc.CORE_KIND[write.core]))).all()
-        used = sum(len(" ".join((content or "").split())) for content, structured in rows
-                   if (structured or {}).get("core") == write.core)
-        if used + len(" ".join(write.content.split())) > caps[write.core]:
-            raise MemoryError("core_set_full")
+        now = datetime.utcnow()
+        rows = (await self.db.execute(select(MemoryEntry.id, MemoryRevision.content, MemoryRevision.structured_value)
+                                      .join(MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
+            MemoryEntry.owner_id == actor.owner_id, MemoryEntry.status == "active",
+            MemoryEntry.scope_kind == "global", MemoryEntry.kind == pc.CORE_KIND[write.core],
+            or_(MemoryEntry.review_at.is_(None), MemoryEntry.review_at > now)))).all()
+        size = {row_id: len(" ".join((content or "").split())) for row_id, content, structured in rows
+                if (structured or {}).get("core") == write.core}
+        new = len(" ".join(write.content.split()))
+        if sum(n for row_id, n in size.items() if row_id != entry.id) + new <= caps[write.core]:
+            return
+        if entry.id in size and new <= size[entry.id]:
+            return
+        raise MemoryError("core_set_full")
 
     async def set_status(self, entry_id: str, expected_version: int, status: str, actor: MemoryActor) -> dict:
         if actor.origin != "user" or status not in {"active", "paused"}:
