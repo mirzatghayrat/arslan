@@ -134,6 +134,31 @@ describe("about you", () => {
     expect(edit.mock.calls[0][1]).toMatchObject({ sensitivity: "normal", use_policy: "cloud_allowed", core: "about_you" });
   });
 
+  it("I5 round 3: the tags say what the copies have in effect, not the lead's own values", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "d", content: "Answers first", copies: 2,
+      core: null, use_policy: "local_only", in_view: "about_you", loosest_use: "cloud_allowed", copies_differ: true,
+      in_view_copies: [entry({ id: "d2", version: 4, content: "Answers first", core: "about_you", use_policy: "local_only" })] })]);
+    render(<MemoryList />);
+    const row = await screen.findByTestId("memory-d");
+    expect(within(row).getByText("memoryPage.inViewTag")).toBeInTheDocument();
+    expect(within(row).queryByText("memoryPage.localOnly")).toBeNull();
+    expect(within(row).getByText("memoryPage.copiesDiffer")).toBeInTheDocument();
+    expect(within(row).getByText("companion.takeOutOfView")).toBeInTheDocument();
+  });
+
+  it("I5 round 3: Take out of view sends every in-view copy back with its own values", async () => {
+    const one = entry({ id: "e1", version: 2, content: "Answers first", core: "about_you", sensitivity: "sensitive", use_policy: "local_only" });
+    const two = entry({ id: "e2", version: 5, content: "Answers first", core: "about_you", sensitivity: "normal", use_policy: "cloud_allowed" });
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ ...two, copies: 2, in_view: "about_you",
+      loosest_use: "cloud_allowed", in_view_copies: [one, two] })]);
+    const edit = vi.spyOn(companionApi, "editMemory").mockResolvedValue({} as never);
+    render(<MemoryList />);
+    fireEvent.click(within(await screen.findByTestId("memory-e2")).getByText("companion.takeOutOfView"));
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
+    expect(edit.mock.calls.map(([copy, write]) => [copy.id, copy.version, write.sensitivity, write.use_policy, write.core]))
+      .toEqual([["e1", 2, "sensitive", "local_only", null], ["e2", 5, "normal", "cloud_allowed", null]]);
+  });
+
   it("a single entry keeps the plain confirmation and names one copy", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "b", content: "Answers first" })]);
     const fetched = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({}) }));

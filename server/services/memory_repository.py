@@ -673,12 +673,11 @@ class MemoryRepository:
         if scope:
             query = query.where(MemoryEntry.scope_kind == scope.kind, MemoryEntry.scope_id == scope.id)
         # I5, the user's side (the user, 2026-12-03): one row per statement. Copies of the same words of the same kind
-        # in the same scope are one row, newest first by their newest copy; `delete_entry` takes them all. The row is
-        # its MOST EXPOSED copy (`_exposure`; review of #1116, M1): the most live status, then in view, then the loosest
-        # use, then the newest. It shows that copy's own use and membership, so a row never claims more protection than
-        # the statement has, and its actions (edit, keep in view, pause) reach the copy that goes out. Sensitivity is
-        # a warning, so `strictest_sensitivity` adds the strictest among the copies; `sensitivity` stays the lead's own,
-        # which an edit sends back.
+        # in the same scope are one row, newest first by their newest copy; `delete_entry` takes them all.
+        # #1116 round 3 (P3 redesign; design note in the PR): no single copy can stand for a row, so its tags are
+        # aggregates over its copies (`_aggregate`), and the copy it shows (the lead, `_exposure`) is only what Edit,
+        # Keep in view and Pause act on: that copy's own `sensitivity`, `use_policy` and `core` stay on the row for
+        # them, and the tags never read those three on a collapsed row.
         rows = (await self.db.execute(query.order_by(MemoryEntry.updated_at.desc(), MemoryEntry.id))).scalars().all()
         groups: dict = {}
         for entry in rows:
@@ -691,23 +690,44 @@ class MemoryRepository:
         used, _totals = await usage(self.db, owner_id=owner_id)
         out = []
         for copies in page:
-            lead = min(copies, key=await self._exposure(copies)) if len(copies) > 1 else copies[0]
-            sensitivity = lead.sensitivity
-            for row in copies:
-                sensitivity = _stricter(_SENSITIVITY, sensitivity, row.sensitivity)
+            core = await self._cores(copies)
+            lead = min(copies, key=self._exposure(core))
             out.append({**await self.present(lead, **self._usage(used.get(lead.id))),
-                        "strictest_sensitivity": sensitivity, "copies": len(copies)})
+                        **await self._aggregate(copies, lead, core)})
         return out
 
-    async def _exposure(self, copies):
-        """`list_entries`' lead order, least first: status (`_LEAD`), in view before not, the loosest use, then the
-        newest (`copies` come newest first and `min` keeps the first of a tie)."""
+    async def _cores(self, copies) -> dict:
+        """Each copy's always-in-view set ("about_you", "notes") or None, by id."""
         core = {}
         for row in copies:
             revision = await self.db.get(MemoryRevision, row.current_revision_id)
-            core[row.id] = bool((revision.structured_value or {}).get("core")) if revision else False
+            core[row.id] = (revision.structured_value or {}).get("core") if revision else None
+        return core
+
+    @staticmethod
+    def _exposure(core):
+        """The lead order, least first: status (`_LEAD`), in view before not, the loosest use, then the newest (`copies`
+        come newest first and `min` keeps the first of a tie)."""
         use = {value: rank for rank, value in enumerate(_USE)}
         return lambda row: (_LEAD.get(row.status, len(_LEAD)), not core[row.id], use.get(row.use_policy, len(_USE)))
+
+    async def _aggregate(self, copies, lead, core) -> dict:
+        """A Memory-list row's tags, from its copies (#1116 round 3). Over the effective copies (the active ones, or the
+        lead alone when none is): `in_view`, the set when ANY is in view; `loosest_use`, the loosest use, what is in
+        effect, so "Local only" only when every one is local only or never. Over all copies: `strictest_sensitivity`, a
+        warning; `copies_differ`, when they differ in use or in view. `in_view_copies`: each effective in-view copy as
+        presented (its own values, id and version), which "Take out of view" sends back one by one."""
+        effective = [row for row in copies if row.status == "active"] or [lead]
+        sensitivity, use = lead.sensitivity, None
+        for row in copies:
+            sensitivity = _stricter(_SENSITIVITY, sensitivity, row.sensitivity)
+        for row in effective:
+            use = row.use_policy if use is None else min(use, row.use_policy, key=lambda v: _USE.index(v) if v in _USE else len(_USE))
+        in_view = [row for row in effective if core[row.id]]
+        return {"copies": len(copies), "strictest_sensitivity": sensitivity, "loosest_use": use,
+                "in_view": core[in_view[0].id] if in_view else None,
+                "in_view_copies": [await self.present(row) for row in in_view] if len(copies) > 1 else [],
+                "copies_differ": len({(row.use_policy, core[row.id]) for row in copies}) > 1}
 
     @staticmethod
     def _usage(seen: dict | None) -> dict:

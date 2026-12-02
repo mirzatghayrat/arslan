@@ -319,3 +319,81 @@ async def test_a_copy_gone_since_the_row_was_shown_refuses_the_delete(memory):  
         with pytest.raises(MemoryError, match="memory_version_conflict"):
             await repo.delete_entry(row["id"], current.version, USER, expected_copies=3)
     assert {entry.status for entry in (await _entries(memory, ids[:2])).values()} == {"active"}
+
+
+# -- #1116 round 3 (P3 redesign): the row's tags are aggregates over its copies -----------------------------------
+
+@pytest.mark.asyncio
+async def test_the_reviewers_memory_note_probe_shows_what_is_in_effect(memory):  # noqa: F811
+    """#1071's memory_note path: the user's A, cloud-allowed and not in view; the model's "about you" add of the same
+    words in a context that can't show A makes B beside it, local only and in view. The row says what is in effect:
+    in view (B) and cloud-allowed (A), and that its copies differ."""
+    user = await _stored(use_policy="cloud_allowed")
+    hidden = dataclasses.replace(_ctx(), model_is_local=False, cloud_memory_default=False, cloud_memory_allowed=False)
+    out = await _write("memory_note", TEXT, ctx=hidden)
+    assert out["id"] != user["id"]
+    model = (await _entries(memory, [out["id"]]))[out["id"]]
+    assert (model.status, model.use_policy) == ("active", "local_only")
+    [row] = await _listed()
+    assert (row["in_view"], row["loosest_use"], row["copies_differ"], row["copies"]) == (
+        "about_you", "cloud_allowed", True, 2)
+    assert [copy["id"] for copy in row["in_view_copies"]] == [out["id"]]
+
+
+@pytest.mark.asyncio
+async def test_only_active_copies_say_what_is_in_effect(memory):  # noqa: F811
+    """A paused copy, in view and cloud-allowed, neither puts the row in view nor lifts "Local only"; the active copy
+    leads; sensitivity still warns with the strictest of all."""
+    first, second = await _copy(memory)
+    await _set(memory, first, use_policy="local_only")
+    await _set(memory, second, status="paused", use_policy="cloud_allowed", sensitivity="sensitive")
+    await _core(memory, second, "about_you")
+    [row] = await _listed()
+    assert (row["id"], row["status"]) == (first, "active")
+    assert (row["in_view"], row["loosest_use"], row["in_view_copies"]) == (None, "local_only", [])
+    assert (row["strictest_sensitivity"], row["copies_differ"]) == ("sensitive", True)
+
+
+@pytest.mark.asyncio
+async def test_every_active_in_view_copy_is_listed_for_take_out(memory):  # noqa: F811
+    first, second = await _copy(memory)
+    await _set(memory, first, use_policy="local_only", sensitivity="sensitive")
+    await _set(memory, second, use_policy="local_only")
+    await _core(memory, first, "about_you")
+    await _core(memory, second, "about_you")
+    [row] = await _listed()
+    assert sorted((c["id"], c["sensitivity"]) for c in row["in_view_copies"]) == sorted(
+        [(first, "sensitive"), (second, "normal")])
+    assert (row["in_view"], row["copies_differ"]) == ("about_you", False)
+
+
+@pytest.mark.asyncio
+async def test_a_single_entry_reads_as_itself(memory):  # noqa: F811
+    alone = await _stored("Synthetic: a single memory", use_policy="local_only")
+    [row] = [r for r in (await _listed("Synthetic: a single memory"))]
+    assert row["id"] == alone["id"]
+    assert (row["copies"], row["loosest_use"], row["in_view"], row["in_view_copies"], row["copies_differ"]) == (
+        1, "local_only", None, [], False)
+
+
+@pytest.mark.asyncio
+async def test_the_repository_default_never_deletes_a_twin(memory):  # noqa: F811
+    first, second = await _copy(memory)
+    from arslan.companion.memory import MemoryError
+    async with repository() as repo:
+        entry = await repo.get(first)
+        with pytest.raises(MemoryError, match="memory_version_conflict"):
+            await repo.delete_entry(first, entry.version, USER)
+    assert {e.status for e in (await _entries(memory, [first, second])).values()} == {"active"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("axis", ["use", "view"])
+async def test_copies_differ_on_either_axis_alone(memory, axis):  # noqa: F811
+    first, second = await _copy(memory)
+    await _set(memory, first, use_policy="local_only")
+    await _set(memory, second, use_policy="cloud_allowed" if axis == "use" else "local_only")
+    if axis == "view":
+        await _core(memory, first, "about_you")
+    [row] = await _listed()
+    assert row["copies_differ"] is True

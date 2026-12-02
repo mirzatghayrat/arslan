@@ -81,6 +81,8 @@ const CORE_SETS = [
 ] as const;
 const coreSetFor = (entry: MemoryEntry) => entry.scope.kind === "global"
   ? CORE_SETS.find(set => set.kind === entry.kind) : undefined;
+/** I5 (#1116 round 3): a row's tags come from its copies; the row's own `core`/`use_policy` are its lead's. */
+const inViewOf = (entry: MemoryEntry) => entry.in_view !== undefined ? entry.in_view : entry.core;
 /** Same entry, with only its always-in-view membership changed. */
 export function withCore(entry: MemoryEntry, core: MemoryWrite["core"]): MemoryWrite {
   return { content: entry.content ?? "", kind: entry.kind, scope: entry.scope,
@@ -319,6 +321,12 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     : `${t(`companion.${entry.scope.kind}`)}${entry.scope.id ? ` · ${entry.scope.id}` : ""}`;
   const sourceName = (kind: string) => t(`companion.${["manual", "user_message", "host", "worker", "extractor", "legacy"].includes(kind) ? kind : "unknownSource"}`);
 
+  // I5 (#1116 round 3): every active in-view copy goes out, each with its own values, so one click clears the tag.
+  // If one fails (changed since), those that went stay out and the reload still shows the one left.
+  async function takeOutOfView(entry: MemoryEntry) {
+    for (const copy of entry.in_view_copies?.length ? entry.in_view_copies : [entry])
+      await companionApi.editMemory(copy, withCore(copy, null), false);
+  }
   async function change(operation: () => Promise<unknown>) {
     setBusy(true); setError(null);
     try { await operation(); setDialog(null); await reload(); }
@@ -358,12 +366,13 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-subtle-foreground">
           <Tag>{t(`companion.${entry.kind}`)}</Tag>
           {entry.scope.kind !== "global" && <Tag tone="info">{scopeName(entry)}</Tag>}
-          {entry.core && <Tag>{t("memoryPage.inViewTag")}</Tag>}
+          {inViewOf(entry) && <Tag>{t("memoryPage.inViewTag")}</Tag>}
           {entry.status === "paused" && <Tag>{t("memoryPage.paused")}</Tag>}
           {entry.status !== "active" && entry.status !== "paused" && <Tag>{t(`companion.${entry.status}`)}</Tag>}
           {/* I5: a warning, so the strictest among the row's copies; the row's own values (edits send them) are its lead's. */}
           {(entry.strictest_sensitivity ?? entry.sensitivity) !== "normal" && <Tag tone="danger">{t("memoryPage.sensitive")}</Tag>}
-          {entry.use_policy !== "cloud_allowed" && <Tag>{t("memoryPage.localOnly")}</Tag>}
+          {(entry.loosest_use ?? entry.use_policy) !== "cloud_allowed" && <Tag>{t("memoryPage.localOnly")}</Tag>}
+          {entry.copies_differ && <Tag tone="ask">{t("memoryPage.copiesDiffer")}</Tag>}
           {entry.confirmation_kind && <span>{t(`memoryPage.origin_${entry.confirmation_kind}`, { defaultValue: "" })}</span>}
           <button className="hover:text-foreground" onClick={() => setDialog({ kind: "source", entry })}>{t("companion.source")}</button>
         </span>
@@ -372,8 +381,8 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
         {uses > 0 ? t("memoryPage.usedTimes", { count: uses }) : t("memoryPage.notUsed")}</span>
       <HoverActions>
         {set && entry.status === "active" && entry.content && <button className={actionClass} disabled={busy || loading}
-          onClick={() => void change(() => companionApi.editMemory(entry, withCore(entry, entry.core ? null : set.key), false))}>
-          {t(entry.core ? "companion.takeOutOfView" : "companion.keepInView")}</button>}
+          onClick={() => void change(() => inViewOf(entry) ? takeOutOfView(entry) : companionApi.editMemory(entry, withCore(entry, set.key), false))}>
+          {t(inViewOf(entry) ? "companion.takeOutOfView" : "companion.keepInView")}</button>}
         <button className={actionClass} disabled={busy || loading || entry.sensitivity === "secret"} onClick={() => setDialog({ kind: "edit", entry })}>{t("companion.edit")}</button>
         {LIVE.has(entry.status) && <button className={actionClass} disabled={busy || loading}
           onClick={() => void change(() => companionApi.setMemoryStatus(entry, entry.status === "active" ? "paused" : "active"))}>{t(entry.status === "active" ? "companion.pause" : "companion.resume")}</button>}
@@ -383,7 +392,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     </div>;
   };
 
-  const coreRows = (key: "about_you" | "notes") => entries.filter(entry => entry.core === key && entry.status === "active");
+  const coreRows = (key: "about_you" | "notes") => entries.filter(entry => inViewOf(entry) === key && entry.status === "active");
   const coreCard = (set: (typeof CORE_SETS)[number]) => {
     const rows = coreRows(set.key);
     const budget = stats?.core[set.key];
