@@ -390,21 +390,6 @@ def unread_secrets() -> list[Path]:
     return _resolved(Path.home() / name for name in _UNREAD_SECRETS)
 
 
-#: v0.1.66 (#1110 review): build configs that can hold a publish token but that installs and builds read, so a command
-#: Arslan reads keeps reading them; closed for a command it can't read (#1104 hands `unread` to the profile): Yarn 2+'s
-#: `npmAuthToken` (publishes to the npm and Yarn registries), Composer's tokens (private package hosts, GitHub), Poetry's
-#: repository credentials, Dart's tokens for third-party pub servers.
-_UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json",
-                   # #1110 round 2: Poetry stats its auth.toml at startup (a closed one fails every Poetry command:
-                   # PermissionError on Python 3.9/3.11/3.12), and pub reads its third-party server tokens on install
-                   "Library/Application Support/pypoetry/auth.toml", "Library/Application Support/dart/pub-tokens.json")
-
-
-def unread_secrets() -> list[Path]:
-    """The files closed to a command Arslan can't read, on top of `user_secrets` (`_UNREAD_SECRETS`, resolved)."""
-    return _resolved(Path.home() / name for name in _UNREAD_SECRETS)
-
-
 def user_secrets() -> list[Path]:
     ours = arslan_protected()
     # Backups beside Claude Code's config carry a timestamp in their names, so they're listed for each run: one written
