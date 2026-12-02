@@ -11,3 +11,5 @@ this into `docs/releases/v0.1.66.md`.
 - A call refused before it ran now shows as a failed step (#1073).
 - The card that asks to run a command outside the sandbox leads with what Arslan read from the command, and shows the
   whole command (#1080).
+- Copies of the same memory now show as one row in Memory, and deleting it deletes every copy. Before, a copy Arslan
+  had kept apart could stay after you deleted the one you saw (#PR1).
