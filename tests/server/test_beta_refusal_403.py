@@ -1,13 +1,14 @@
-"""v0.1.66 (Exec's bench): an Anthropic organization not entitled to one of the native request's betas answers it
-403 `forbidden` ("Request not allowed"), while the same turn's legacy request, with no betas, is answered. Before this,
-the 403 read as an auth failure and every native Claude request failed.
+"""v0.1.66 (Exec's bench): on one organization the native request, carrying newer options (betas), got 403 `forbidden`
+("Request not allowed"), while the same turn's legacy request, with no betas, was answered. Before this, the 403 read as
+an auth failure and every native Claude request failed.
 
-- param_heal drops every beta and its field at once and sends again; answered, that is remembered for the endpoint
-  (model and key), so later requests carry none, and the turn's limits fall back to today's (#1112: no server-side
-  trimming).
-- Refused even without them, a native request is sent once more as the legacy one; answered, later turns start legacy.
-- A 403 the legacy request gets too, a 401, or a 403 of another type stays the failure it was, and nothing is learned.
-- The user gets one note naming what was refused.
+- param_heal drops every beta and its field at once and sends again. Answered, that is one strike: the rest of that
+  turn sends no betas, the next turn tries them once more, and a second strike in another turn is learned for the
+  endpoint (model and key) and told (the audit: one stray 403, a route or region blip, costs only its turn).
+- Refused even without them, a native request is sent once more as the legacy one, with the same second strike.
+- Never for an error inside a stream (the request was accepted), a 401, a 403 of another type, or a 403 the legacy
+  request gets too: that stays the failure it was, said with the model's name and the provider's own words.
+- One note per model and per thing refused, saying what was seen, not a guessed cause.
 
 Synthetic requests only: a MockTransport stands in for the API; nothing leaves this machine.
 """
@@ -35,6 +36,7 @@ DONE = {"role": "assistant", "stop_reason": "end_turn", "usage": {"input_tokens"
 def _fresh(monkeypatch, tmp_path):
     param_heal.forget()
     model_step._REFUSES_NATIVE.clear()
+    model_step._NATIVE_STRIKES.clear()
     model_step._TOLD_BASIC.clear()
     model_step._UNTOLD.clear()
     monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
@@ -47,6 +49,7 @@ def _fresh(monkeypatch, tmp_path):
     yield
     param_heal.forget()
     model_step._REFUSES_NATIVE.clear()
+    model_step._NATIVE_STRIKES.clear()
     model_step._TOLD_BASIC.clear()
     model_step._UNTOLD.clear()
 
@@ -109,9 +112,15 @@ def _refuses_betas(error=FORBIDDEN):
     return lambda body, headers: (403, error) if headers.get("anthropic-beta") else None
 
 
+NOTE = ("Anthropic refused requests carrying newer options (keeping the model's reasoning across steps, clearing old "
+        "tool results on Anthropic's side, progress updates between steps; HTTP 403) and answered without them, so "
+        "Arslan is using its basic mode with this model: old tool results aren't cleared on Anthropic's side, so the "
+        "standard limits apply. The cause can be the account or the network route.")
+
+
 @pytest.mark.parametrize("error", [FORBIDDEN, PERMISSION], ids=["forbidden", "permission_error"])
-async def test_a_403_on_the_betas_is_answered_without_them_and_remembered(error):
-    """Exec's sequence: the request with betas 403, the same without them 200."""
+async def test_a_403_on_the_betas_is_answered_without_them_and_learned_on_a_second_turn(error):
+    """Exec's sequence: the request with betas 403, the same without them 200; learned only when a second turn sees it."""
     api = _Api(_refuses_betas(error))
     adapter = _adapter(api)
     result, notes = await _turn(adapter)
@@ -122,47 +131,123 @@ async def test_a_403_on_the_betas_is_answered_without_them_and_remembered(error)
     assert _betas(second) == [] and "context_management" not in second["body"]
     assert "block_binding" not in json.dumps(second["body"]) and "display" not in json.dumps(second["body"])
     assert _native(second["body"])                    # only the betas went: still the native request
-    assert notes == ["Your Anthropic account refused some newer request options (keeping the model's reasoning "
-                     "across steps, clearing old tool results on Anthropic's side, progress updates between steps), "
-                     "so Arslan is using its basic mode with this model: old tool results aren't cleared on "
-                     "Anthropic's side, so the standard limits apply."]
-    # The next turn: no 403 round trip, no betas, no note again; and #1112's limits are today's (no server trimming).
+    assert notes == [] and _trims(adapter)            # one strike: nothing learned, nothing said
+    result, notes = await _turn(adapter)              # the next turn tries them once more: the second strike
+    assert len(api.sent) == 4 and _betas(api.sent[2]) and _betas(api.sent[3]) == []
+    assert notes == [NOTE]
     before = len(api.sent)
-    result, notes = await _turn(adapter)
+    result, notes = await _turn(adapter)              # learned: no 403 round trip, no betas, no note again
     assert result["final"] == "Done." and len(api.sent) == before + 1 and _betas(api.sent[-1]) == []
     assert notes == []
-    assert not adapter._provider.trims_context_server_side()
-    assert not _trims(adapter)
+    assert not adapter._provider.trims_context_server_side() and not _trims(adapter)    # #1112: today's limits
 
 
-async def test_refused_natively_even_without_betas_it_goes_legacy_and_later_turns_start_there():
+def _forbidden_error(request=None) -> httpx.HTTPStatusError:
+    request = request or httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    return httpx.HTTPStatusError("403", request=request, response=httpx.Response(403, json=FORBIDDEN, request=request))
+
+
+async def test_after_one_strike_the_rest_of_the_turn_sends_no_betas_and_the_next_turn_tries_again():
+    sent: list[dict] = []
+
+    async def attempt(payload):
+        sent.append(json.loads(json.dumps(payload)))
+        if payload.get("_betas"):
+            raise _forbidden_error()
+        return DONE
+
+    def payload():
+        return {"_betas": ["context-management-2025-06-27"], "context_management": {"edits": []}, "model": MODEL}
+    first_turn = param_heal.TURN.set(object())
+    try:
+        await param_heal.send("fp", payload(), attempt)
+        assert param_heal.refused("fp", "context_management")     # for the rest of this turn (#1112's limits too)
+        await param_heal.send("fp", payload(), attempt)          # a later step of the same turn
+    finally:
+        param_heal.TURN.reset(first_turn)
+    assert [bool(p.get("_betas")) for p in sent] == [True, False, False]
+    assert param_heal.take_notice("fp") == [] and not param_heal.refused("fp", "context_management")
+    second_turn = param_heal.TURN.set(object())
+    try:
+        await param_heal.send("fp", payload(), attempt)
+    finally:
+        param_heal.TURN.reset(second_turn)
+    assert [bool(p.get("_betas")) for p in sent[3:]] == [True, False]
+    assert param_heal.refused("fp", "context_management") and param_heal.take_notice("fp") == ["context_management"]
+
+
+TOOL_CALL = {"role": "assistant", "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 5},
+             "content": [{"type": "tool_use", "id": "toolu_01", "name": "web_search", "input": {"query": "q"}}]}
+
+
+async def test_a_turn_of_several_steps_is_one_strike(monkeypatch):
+    """The tool loop sets the turn (`param_heal.TURN`): the step after a strike sends no betas, and a turn of two steps
+    teaches nothing on its own."""
+    from server.registry import executors
+
+    class _Search:
+        async def execute(self, args):
+            return {"ok": True, "external": False, "summary": "found"}
+    monkeypatch.setitem(executors.EXECUTORS, "web_search", _Search())
+    replies = iter([TOOL_CALL, DONE])
+    sent: list[dict] = []
+
+    def api(request):
+        sent.append(dict(request.headers))
+        if request.headers.get("anthropic-beta"):
+            return httpx.Response(403, json=FORBIDDEN)
+        return httpx.Response(200, json=next(replies))
+    adapter = _adapter(api)
+
+    async def resolve():
+        return [{"key": "web_search", "description": "Search the web"}]
+    result = await tool_loop.run_native(system="S", user_content="look", history=[], resolve_tools=resolve,
+                                        adapter_override=adapter, emit=lambda e: None, on_chunk=lambda c: None)
+    assert result["final"] == "Done."
+    assert [bool(h.get("anthropic-beta")) for h in sent] == [True, False, False]
+    assert not param_heal.refused(adapter._provider.endpoint_fingerprint(), "context_management")
+
+
+async def test_refused_natively_even_without_betas_it_goes_legacy_and_two_turns_make_it_stick():
     api = _Api(lambda body, headers: (403, FORBIDDEN) if _native(body) else None)
     adapter = _adapter(api)
     result, notes = await _turn(adapter)
     assert result["final"] == "Done."
     assert [_native(s["body"]) for s in api.sent] == [True, True, False]   # with betas, without, then legacy
     assert _betas(api.sent[1]) == [] and _betas(api.sent[2]) == []
+    assert notes == []
+    result, notes = await _turn(adapter)
+    assert [_native(s["body"]) for s in api.sent[3:]] == [True, True, False]
     assert len(notes) == 1 and "the native step format" in notes[0]
-    # Refused without the betas too: that is not recorded as the betas' problem (the coordinator's guard).
+    # Refused without the betas too: never recorded as the betas' problem (the coordinator's guard).
     assert not param_heal.refused(adapter._provider.endpoint_fingerprint(), "context_management")
     before = len(api.sent)
     result, notes = await _turn(adapter)
     assert result["final"] == "Done." and len(api.sent) == before + 1 and not _native(api.sent[-1]["body"])
-    assert notes == []
-    assert not _trims(adapter)
+    assert notes == [] and not _trims(adapter)
 
 
-async def test_the_note_is_said_once_per_model_this_process():
-    """Another key on the same model learns it again (its own endpoint), but the user isn't told twice."""
-    _result, first = await _turn(_adapter(_Api(_refuses_betas()), key="first"))
-    _result, second = await _turn(_adapter(_Api(_refuses_betas()), key="second"))
-    assert len(first) == 1 and second == []
+async def test_each_thing_refused_is_told_once_per_model():
+    """The betas, then later the native request: two notes (the audit: a later downgrade is never silent); another
+    key on the same model, refusing the same, isn't told again."""
+    rule = {"now": _refuses_betas()}
+    api = _Api(lambda body, headers: rule["now"](body, headers))
+    adapter = _adapter(api, key="first")
+    told = [note for _ in range(2) for note in (await _turn(adapter))[1]]
+    assert told == [NOTE]
+    rule["now"] = lambda body, headers: (403, FORBIDDEN) if _native(body) else None
+    told = [note for _ in range(2) for note in (await _turn(adapter))[1]]
+    assert len(told) == 1 and "the native step format" in told[0]
+    other = _adapter(_Api(_refuses_betas()), key="second")
+    assert [note for _ in range(2) for note in (await _turn(other))[1]] == []
 
 
 async def test_a_new_key_is_tried_natively_again():
     """The memory is the endpoint's (model and key): another key's account may be entitled."""
     api = _Api(lambda body, headers: (403, FORBIDDEN) if _native(body) else None)
-    await _turn(_adapter(api, key="first"))
+    first = _adapter(api, key="first")
+    await _turn(first)
+    await _turn(first)
     ok = _Api(lambda body, headers: None)
     result, _notes = await _turn(_adapter(ok, key="second"))
     assert result["final"] == "Done." and _native(ok.sent[0]["body"]) and _betas(ok.sent[0])
@@ -171,7 +256,7 @@ async def test_a_new_key_is_tried_natively_again():
 @pytest.mark.parametrize("status, error, sends", [
     (403, FORBIDDEN, 3),          # refused legacy too: with betas, without, legacy; then it's the auth failure
     (401, AUTH, 1),               # a key's refusal: never resent
-    (403, OTHER_403, 1),          # a 403 that isn't an account's refusal of an option: as before
+    (403, OTHER_403, 1),          # a 403 that isn't a refusal of an option: as before
 ])
 async def test_what_isnt_an_options_refusal_fails_as_before_and_nothing_is_learned(status, error, sends):
     api = _Api(lambda body, headers: (status, error))
@@ -180,14 +265,36 @@ async def test_what_isnt_an_options_refusal_fails_as_before_and_nothing_is_learn
         await _turn(adapter)
     assert str(status) in str(failed.value)
     assert len(api.sent) == sends
-    assert model_step._REFUSES_NATIVE == set()
+    assert model_step._REFUSES_NATIVE == set() and model_step._NATIVE_STRIKES == {}
     assert not param_heal.refused(adapter._provider.endpoint_fingerprint(), "context_management")
     assert adapter._provider.trims_context_server_side() and _trims(adapter)
     from server.orchestrator import llm_errors
     shown = (await llm_errors.error_frame(failed.value))["message"]
     assert "basic mode" not in shown
-    if error is FORBIDDEN:      # refused all the way down: model access, said with the model's name
-        assert MODEL in shown and "may not have access to this model" in shown, shown
+    if error is FORBIDDEN:      # refused all the way down: said with the model's name, then the provider's words
+        assert MODEL in shown and "identity verification" in shown, shown
+        assert shown.endswith('The provider said: "Request not allowed"'), shown
+
+
+async def test_a_model_the_account_cant_use_is_a_404_said_as_such():
+    missing = {"type": "error", "error": {"type": "not_found_error", "message": f"model: {MODEL}"}}
+    api = _Api(lambda body, headers: (404, missing))
+    with pytest.raises(Exception) as failed:
+        await _turn(_adapter(api))
+    assert len(api.sent) == 1
+    from server.orchestrator import llm_errors
+    shown = (await llm_errors.error_frame(failed.value))["message"]
+    assert f"has no model {MODEL} for this account (404)" in shown and f'said: "model: {MODEL}"' in shown, shown
+
+
+def test_the_providers_own_words_are_capped_and_cleaned():
+    from server.orchestrator import llm_errors
+    body = json.dumps({"type": "error", "error": {"type": "permission_error",
+                                                   "message": "Verify‮ your\nidentity​\tat \x1b[31m" + "x" * 400}})
+    said = llm_errors._provider_said(f"HTTP 403\n{body}")
+    assert said.startswith("Verify your identity at [31m") and said.endswith("…")
+    assert len(said) == llm_errors.SAID_CAP + 1 and not any(ord(ch) < 32 or ch in "‮​" for ch in said)
+    assert llm_errors._provider_said("no body at all") == ""
 
 
 async def test_a_request_with_no_betas_is_never_resent_by_the_heal():
@@ -199,15 +306,23 @@ async def test_a_request_with_no_betas_is_never_resent_by_the_heal():
     assert len(api.sent) == 1 and _betas(api.sent[0]) == []
 
 
+def test_every_beta_the_provider_sends_has_a_field_the_heal_drops():
+    """A beta with no field of its own couldn't be learned refused and would be sent, and refused, on every request."""
+    from arslan.llm.providers import anthropic_provider
+    sent = {value for name, value in vars(anthropic_provider).items() if name.endswith("_BETA")}
+    assert sent == set(param_heal._BETA_OF.values())
+    assert set(param_heal._BETA_OF) <= set(param_heal._DROPPABLE)
+
+
 def test_the_note_reads_in_every_language():
     from server.services import runtime_messages
     for locale in ("en", "zh", "ja", "es", "de", "fr"):
         note = runtime_messages.basic_mode_note(["context_management", "native"], locale)
-        assert "Anthropic" in note and "{" not in note
+        assert "Anthropic" in note and "{" not in note and "403" in note
         assert runtime_messages.render("basic_mode_native", locale) in note
 
 
-# ── #1120 high review ────────────────────────────────────────────────────────────────────────────────────────────────
+# ── #1120 high review and audit ─────────────────────────────────────────────────────────────────────────────────────
 
 def _sse(frames) -> str:
     return "".join(f"event: {kind}\ndata: {json.dumps(data)}\n\n" for kind, data in frames)
@@ -224,6 +339,9 @@ _PARTIAL_THEN_REFUSED = _sse([
                              "delta": {"type": "text_delta", "text": "PARTIAL "}}),
     _REFUSED_FRAME])
 _STARTED_THEN_REFUSED = _sse([_START, _REFUSED_FRAME])          # accepted, then refused before any text
+# The audit's: the frame's message text itself holds the words a body would (`"type": "forbidden"`).
+_STARTED_THEN_REFUSED_IN_ITS_WORDS = _sse([_START, ("error", {"type": "error", "error": {
+    "type": "permission_error", "message": 'Request not allowed {"type": "forbidden"}'}})])
 
 
 def _streams_then_refuses(request, body=_PARTIAL_THEN_REFUSED):
@@ -250,10 +368,10 @@ async def test_an_error_inside_a_stream_is_never_healed_or_learned():
     assert param_heal.take_notice(provider.endpoint_fingerprint()) == []
 
 
-@pytest.mark.parametrize("body", [_PARTIAL_THEN_REFUSED, _STARTED_THEN_REFUSED], ids=["after text", "before text"])
+@pytest.mark.parametrize("body", [_PARTIAL_THEN_REFUSED, _STARTED_THEN_REFUSED, _STARTED_THEN_REFUSED_IN_ITS_WORDS],
+                         ids=["after text", "before text", "before text, in a body's words"])
 async def test_a_turn_whose_stream_is_refused_midway_doesnt_go_legacy_or_learn_anything(body):
-    """Through a real turn: one request, nothing remembered, no note owed (model_step reads the mark too: before any
-    text is shown, nothing else stops the turn from going legacy)."""
+    """Through a real turn: one request, nothing remembered, no note owed (model_step reads the mark too)."""
     sent = []
 
     def api(request):
@@ -265,26 +383,27 @@ async def test_a_turn_whose_stream_is_refused_midway_doesnt_go_legacy_or_learn_a
     except Exception:  # noqa: BLE001 — the refusal may surface as the turn's error; what matters is below
         pass
     assert len(sent) == 1
-    assert model_step._REFUSES_NATIVE == set() and model_step.basic_mode_owed(adapter) is None
+    assert model_step._NATIVE_STRIKES == {} and model_step.basic_mode_owed(adapter) is None
     assert not param_heal.refused(adapter._provider.endpoint_fingerprint(), "context_management")
 
 
 async def test_a_turn_that_fails_after_learning_still_tells_the_next_one(monkeypatch):
     """The note is marked told only once emitted: a raise after the answer (`_recover_truncation`) can't swallow it."""
     original = model_step._recover_truncation
-    failures = iter([RuntimeError("after the answer")])
+    calls = {"n": 0}
 
-    async def once_failing(*args, **kwargs):
-        error = next(failures, None)
-        if error is not None:
-            raise error
+    async def failing_on_the_second(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:                        # the turn that learns (the second strike) fails after its answer
+            raise RuntimeError("after the answer")
         return await original(*args, **kwargs)
-    monkeypatch.setattr(model_step, "_recover_truncation", once_failing)
+    monkeypatch.setattr(model_step, "_recover_truncation", failing_on_the_second)
     adapter = _adapter(_Api(_refuses_betas()))
+    await _turn(adapter)
     with pytest.raises(RuntimeError):
         await _turn(adapter)
     _result, notes = await _turn(adapter)
-    assert len(notes) == 1 and "basic mode" in notes[0]
+    assert notes == [NOTE]
 
 
 def test_a_model_with_no_id_is_told_per_endpoint():
@@ -302,5 +421,6 @@ def test_a_model_with_no_id_is_told_per_endpoint():
 def test_the_note_names_the_calls_provider():
     from server.services import runtime_messages
     note = runtime_messages.basic_mode_note(["native"], "en", provider="openrouter")
-    assert note.startswith("Your OpenRouter account") and "OpenRouter's side" in note and "Anthropic" not in note
-    assert "Your some-gateway account" in runtime_messages.basic_mode_note(["native"], "en", provider="some-gateway")
+    assert note.startswith("OpenRouter refused requests") and "OpenRouter's side" in note and "Anthropic" not in note
+    assert note.endswith("The cause can be the account or the network route.")
+    assert runtime_messages.basic_mode_note(["native"], "en", provider="some-gateway").startswith("some-gateway ")

@@ -31,6 +31,7 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
                        "turn_long": {"minutes"},   # K4b
                        "basic_mode": {"options", "provider"},   # v0.1.66: a 403 on newer request options
                        "model_access_named": {"model", "provider"},
+                       "model_missing_named": {"model", "provider"}, "provider_said": {"text"},
                        "records_done": {"count", "tools"}, "records_saved": {"files"},   # the job's closing
                        "records_done_one": {"tools"},
                        "records_more": {"count"}, "records_left_request": {"request"},

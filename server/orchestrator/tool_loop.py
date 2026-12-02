@@ -783,6 +783,9 @@ async def run_native(**kwargs) -> dict:
     sent_is_final = _SENT_IS_FINAL.set(False)
     # S2a-1 piece 5: the saved outputs of this turn belong to its conversation (a command may read them).
     copies_of = tool_outputs.conversation.set(request.conversation_id)
+    # v0.1.66 (#1120 audit): the turn a refused request option is counted in (param_heal's second strike).
+    from arslan.llm import param_heal
+    this_turn = param_heal.TURN.set(object())
     try:
         result = await _run_native(request, state)
         if isinstance(result, dict):
@@ -828,6 +831,7 @@ async def run_native(**kwargs) -> dict:
             background_jobs.note_wall_closing(await _stop_records(request, state))
         raise
     finally:
+        param_heal.TURN.reset(this_turn)            # first: a raise below can't leak this turn's token
         # K9b: a message read after the last batch that no request carried (the turn stopped, hit its limit
         # or failed first) goes back to its sender, to run once as a turn of its own.
         for steer in state.steers:

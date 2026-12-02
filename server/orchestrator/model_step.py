@@ -33,21 +33,30 @@ def _server_trims(a, state) -> bool:
                 and _endpoint(a) not in _REFUSES_NATIVE)
 
 
-# v0.1.66 (Exec's bench): endpoints (model and key, `endpoint_fingerprint`) whose account refused the native request
-# with a 403 even without its betas (param_heal drops those first), and then answered the legacy one. Their later turns
-# start legacy, this process; a new key or model is tried natively again.
+# v0.1.66 (Exec's bench): endpoints (model and key, `endpoint_fingerprint`) whose native request got a 403 even without
+# its betas (param_heal drops those first), and then answered the legacy one, in two separate turns (`_NATIVE_STRIKES`,
+# the audit's second strike: one stray 403 costs only its turn). Their later turns start legacy, this process; a new
+# key or model is tried natively again.
 _REFUSES_NATIVE: set[str] = set()
-#: The 403 types an account's refusal of a request option comes as (param_heal's `_FORBIDDEN`); a key's isn't one. Read
-#: from the error body, so an error frame inside a stream (anthropic_stream: "403 permission_error in the stream: …",
-#: no body) never matches: the request was accepted, and a resend could repeat what was shown (#1120 review).
+_NATIVE_STRIKES: dict[str, list[object]] = {}
+#: The 403 types a refusal of a request option comes as (param_heal's `_FORBIDDEN`); a key's isn't one.
 _FORBIDDEN = re.compile(r'"type"\s*:\s*"(?:forbidden|permission_error)"')
 
 
-#: v0.1.66 (the coordinator): the models the user was told about: one note per model, this process. A note is owed
-#: (`_UNTOLD`, its provider and what was refused) until the turn loop has emitted it, so a turn that fails after the
-#: refusal was learned still tells the next one.
-_TOLD_BASIC: set[str] = set()
+#: v0.1.66: what the user was told about, per model and per thing refused (the betas, then the native request: the
+#: audit). A note is owed (`_UNTOLD`, its provider and what was refused) until the turn loop has emitted it, so a turn
+#: that fails after the refusal was learned still tells the next one.
+_TOLD_BASIC: set[tuple[str, str]] = set()
 _UNTOLD: dict[str, tuple[str, list[str]]] = {}
+
+
+def _in_stream(exc) -> bool:
+    from arslan.llm import param_heal
+    return param_heal.in_stream(exc)
+
+
+def _told_as(what: str) -> str:
+    return "native" if what == "native" else "betas"
 
 
 def _note_key(a) -> str:
@@ -62,10 +71,10 @@ def basic_mode_owed(a) -> tuple[str, list[str]] | None:
 
 
 def basic_mode_told(a) -> None:
-    """The note was emitted: owed no longer, and never again for this model this process."""
+    """The note was emitted: owed no longer, and what it named is never told again for this model this process."""
     key = _note_key(a)
-    _UNTOLD.pop(key, None)
-    _TOLD_BASIC.add(key)
+    _, said = _UNTOLD.pop(key, ("", []))
+    _TOLD_BASIC.update((key, _told_as(what)) for what in said)
 
 
 def _endpoint(a) -> str:
@@ -255,13 +264,20 @@ def _note_basic_mode(call: _Call) -> None:
     a = call.a
     refused = param_heal.take_notice(_endpoint(a))
     if call.native_refused:
-        _REFUSES_NATIVE.add(_endpoint(a))
-        refused.append("native")
+        token = param_heal.TURN.get() or object()      # outside a turn, each request is its own
+        strikes = _NATIVE_STRIKES.setdefault(_endpoint(a), [])
+        if not any(seen is token for seen in strikes):
+            strikes.append(token)
+        if len(strikes) >= 2:                          # the second turn: learned, and the user is told
+            _REFUSES_NATIVE.add(_endpoint(a))
+            del _NATIVE_STRIKES[_endpoint(a)]
+            refused.append("native")
     key = _note_key(a)
-    if refused and key not in _TOLD_BASIC:
+    new = [what for what in refused if (key, _told_as(what)) not in _TOLD_BASIC]
+    if new:
         provider = str(getattr(a, "report_provider", None) or getattr(a, "provider_name", None) or "")
         _, owed = _UNTOLD.get(key, (provider, []))
-        _UNTOLD[key] = (provider, owed + [what for what in refused if what not in owed])
+        _UNTOLD[key] = (provider, owed + [what for what in new if what not in owed])
 
 
 @dataclass(slots=True)
@@ -411,7 +427,9 @@ async def _recover(call: _Call, exc) -> bool | None:
     elif await call.relax(exc):
         relaxed = True
     elif (exc.kind == "auth" and exc.status == 403 and _FORBIDDEN.search(f"{exc.excerpt} {exc}") and call.native
-          and not state.exhausted):
+          and not _in_stream(exc) and not state.exhausted):
+        # Never an error a stream sent after it started (#1120 audit: its message text can hold the same words): the
+        # request was accepted, and a resend could repeat what was shown.
         # v0.1.66: refused natively even without its betas (param_heal's resend): once more, as the legacy request.
         # Remembered only once that is answered (`_model_call`); refused too, it stays the auth failure it was.
         call.native, call.native_refused = False, True

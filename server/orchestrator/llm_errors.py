@@ -35,9 +35,33 @@ _REGION = re.compile(
     r"not available in your region|unsupported[_ ]country|region[_ ]not[_ ]supported"
     r"|country[,.]? region[,.]? or territory", re.I)
 _AUTH = re.compile(r"401|unauthorized|invalid[_ ]api[_ ]key|authentication", re.I)
-# v0.1.66: Anthropic's 403 when the account may not make this request: a model it has no access to, once the newer
-# request options are already dropped (param_heal, model_step). Said with the model's name where the call is known.
+# v0.1.66 (#1120 audit): what the API reference documents. A 403 `permission_error` (and the `forbidden` Exec's bench
+# saw) is the account's or workspace's policy, the network's region, or an identity verification; a 404
+# `not_found_error` naming a model is a model this account can't use. Said with the model's name where the call is
+# known, then the provider's own words (`_provider_said`).
 _ACCESS = re.compile(r"\b403\b.*\"type\"\s*:\s*\"(?:forbidden|permission_error)\"", re.I | re.S)
+_MISSING = re.compile(r"\b404\b.*\"type\"\s*:\s*\"not_found_error\".*\"message\"\s*:\s*\"[^\"]*model", re.I | re.S)
+_MESSAGE = re.compile(r'"message"\s*:\s*("(?:[^"\\]|\\.)*")')
+#: The most of the provider's own message shown after Arslan's sentence.
+SAID_CAP = 200
+
+
+def _provider_said(raw: str) -> str:
+    """The provider's error.message from the body in `raw`, without control or format characters, spaces collapsed,
+    cut at SAID_CAP; "" when there is none."""
+    import json
+    import unicodedata
+    found = _MESSAGE.search(raw)
+    if found is None:
+        return ""
+    try:
+        text = json.loads(found.group(1))
+    except ValueError:
+        return ""
+    # Control characters (line breaks, tabs, escapes) become spaces; format ones (bidi overrides, zero-width) go.
+    kept = (" " if unicodedata.category(ch) == "Cc" else ch for ch in str(text) if unicodedata.category(ch) != "Cf")
+    text = " ".join("".join(kept).split())
+    return text if len(text) <= SAID_CAP else text[:SAID_CAP].rstrip() + "…"
 _RATE = re.compile(r"429|too many requests|rate.?limit", re.I)
 _CONTEXT = re.compile(r"context[_ ]length|maximum context", re.I)
 # Connection failures, including interruptions after sending. These errors do
@@ -142,10 +166,13 @@ async def error_frame(exc: Exception, *, code="LLM_ERROR", had_images=False) -> 
         category = classify(raw)
         if category:
             messages = {locale: provider.render(category, locale) for locale in provider.MESSAGES}
-        elif _ACCESS.search(raw):
-            messages = {locale: runtime_messages.render("model_access_named", locale, model=call["model"],
-                                                        provider=call["provider"]) if call
-                        else runtime_messages.render("model_access", locale) for locale in provider.MESSAGES}
+        elif (found := "model_access" if _ACCESS.search(raw) else "model_missing" if _MISSING.search(raw) else None):
+            said = _provider_said(raw)
+            messages = {locale: (runtime_messages.render(f"{found}_named", locale, model=call["model"],
+                                                         provider=call["provider"]) if call
+                                 else runtime_messages.render(found, locale))
+                        + (" " + runtime_messages.render("provider_said", locale, text=said) if said else "")
+                        for locale in provider.MESSAGES}
     attempts = getattr(exc, "attempts", 1)
     if messages and isinstance(attempts, int) and attempts > 1:
         # The friendly sentence must not hide that Arslan already retried.
