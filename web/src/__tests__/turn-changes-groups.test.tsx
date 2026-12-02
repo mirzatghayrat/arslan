@@ -35,6 +35,7 @@ describe("the undo sheet", () => {
     undoTurn.mockResolvedValue({});
     render(<UndoTurnSheet runId={7} info={OTHERS} onClose={() => {}} />);
     expect(screen.getByTestId("undo-others-risk").textContent).toBe("process.undoOtherNote");
+    expect(screen.getByTestId("undo-replaced-trash").textContent).toBe("process.undoReplacedTrash");
     expect(screen.getAllByTestId("undo-other").every((box) => !(box as HTMLInputElement).checked)).toBe(true);
     fireEvent.click(screen.getByTestId("undo-files"));
     await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "files", undefined, []));
@@ -67,9 +68,10 @@ describe("the changes lists' pieces", () => {
     expect(["other_run", "unknown"].map((by) => isTurns({ by: by as never }))).toEqual([false, false]);
   });
 
-  it("says why a row is the turn's when it isn't a plain write, and heads the rest", () => {
-    render(<ul><li><TieChip by="named" /><TieChip by="wrote" /><TieChip by="unknown" /></li><NotTiedHeading /></ul>);
-    expect(screen.getAllByTestId("change-by").map((chip) => chip.dataset.by)).toEqual(["named"]);
+  it("gives every row its evidence and how sure it is (the audit's mock), none for an old run, and heads the rest", () => {
+    render(<ul><li><TieChip by="named" /><TieChip by="wrote" /><TieChip by="unknown" /><TieChip /></li><NotTiedHeading /></ul>);
+    expect(screen.getAllByTestId("change-by").map((chip) => chip.textContent))
+      .toEqual(["workbench.by_named", "workbench.by_wrote", "workbench.by_unknown"]);
     expect(screen.getByTestId("changes-not-tied").textContent).toContain("workbench.notTiedH");
     cleanup();
     render(<LegacyNote />);
@@ -79,8 +81,11 @@ describe("the changes lists' pieces", () => {
   it.each(Object.keys(processMessages))("%s has every new string", (lang) => {
     const p = (processMessages as Record<string, Record<string, string>>)[lang];
     const w = (workbenchMessages as Record<string, Record<string, string>>)[lang];
-    for (const key of ["undoLegacy", "undoOtherH", "undoOtherNote", "undoOtherAll", "undoOtherNone"]) expect(p[key]).toBeTruthy();
+    for (const key of ["undoLegacy", "undoOtherH", "undoOtherNote", "undoOtherAll", "undoOtherNone", "undoReplacedTrash"]) {
+      expect(p[key]).toBeTruthy();
+    }
     expect(p.undoOtherH).toContain("{{count}}");
-    for (const key of ["by_named", "by_made_here", "by_other_run", "notTiedH", "notTiedNote", "legacyNote"]) expect(w[key]).toBeTruthy();
+    for (const key of ["by_wrote", "by_named", "by_made_here", "by_other_run", "by_unknown", "notTiedH", "notTiedNote",
+      "legacyNote"]) expect(w[key]).toBeTruthy();
   });
 });

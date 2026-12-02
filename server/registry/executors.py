@@ -1016,8 +1016,13 @@ class RunCommandExecutor:
                                          walk_root=workspace if in_sub else None,
                                          open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
                                          read_only=read_only)
-        if not read_only:       # v0.1.66: which of the folder's changes it may have made (checkpoints.note_command)
-            await checkpoints.note_command(execution_context.current_run_id(), cwd, started, _time.time(), command)
+        # v0.1.66: the process's own window, one record for both readers (agreed with Exec): the step's run time against
+        # its wait for a click, and which of the folder's changes it may have made (checkpoints.note_command). Kept out
+        # of what the model reads (tool_loop._record_tool_result).
+        result["ran"] = {"started": started, "ended": _time.time()}
+        if not read_only:
+            await checkpoints.note_command(execution_context.current_run_id(), cwd, started, result["ran"]["ended"],
+                                           command)
         if read_only:           # B5: for the tool loop (no outside grant used, not out of the sandbox); taken off there
             result["read_only"] = True
         head = command if len(command) <= 80 else command[:77] + "…"

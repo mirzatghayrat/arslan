@@ -15,11 +15,12 @@ export function isTurns(p: { by?: ChangeBy }): boolean {
   return !p.by || TURN.has(p.by);
 }
 
-/** The few words for a row that isn't plainly the turn's own write. */
+/** The evidence beside every path, with how sure it is (the audit's mock of the Changes pane): "written by a file tool ·
+ *  certain", "written by this turn's command · likely", "this turn didn't write it". None for a legacy run. */
 export function TieChip({ by }: { by?: ChangeBy }) {
   const { t } = useTranslation();
-  if (!by || by === "wrote" || by === "unknown") return null;
-  return <span className="shrink-0 rounded bg-fill px-1 text-[10.5px] text-muted-foreground" data-testid="change-by"
+  if (!by) return null;
+  return <span className="min-w-0 shrink truncate text-[10.5px] text-subtle-foreground" data-testid="change-by"
     data-by={by}>{t(`workbench.by_${by}`)}</span>;
 }
 

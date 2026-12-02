@@ -90,6 +90,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
         {files ? <>
           <p className={line}>{t("process.undoFiles", { changed: info.changed ?? 0, created: info.created ?? 0 })}</p>
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}
+          <p className={line} data-testid="undo-replaced-trash">{t("process.undoReplacedTrash")}</p>
           {info.legacy && <p className={line} data-testid="undo-legacy">{t("process.undoLegacy")}</p>}
           {others.length > 0 && <div className="flex flex-col gap-1" data-testid="undo-others">
             <div className="flex items-center gap-2">

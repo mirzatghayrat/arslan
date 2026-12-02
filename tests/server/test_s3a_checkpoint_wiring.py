@@ -146,8 +146,21 @@ async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch
     await checkpoints.ensure(25, [ws])
     (ws / "data.json").write_text("v2, while the card waited")
     time.sleep(0.12)
+    asked = time.time()
     with execution_context.bind_run(25):
-        await RunCommandExecutor().execute({"command": "jq . data.json > out.json"})
+        out = await RunCommandExecutor().execute({"command": "jq . data.json > out.json"})
     with run_trace.collecting():
         await checkpoints.finish(25)
     assert checkpoints.manifest(25)["roots"][0]["by"] == {"data.json": "unknown", "out.json": "named"}
+    # One record of the window for both readers (the step list's run time, the checkpoint's attribution).
+    ran, window = out["ran"], checkpoints.manifest(25)["commands"][0]
+    assert asked <= ran["started"] < ran["ended"] and (window["start"], window["end"]) == (ran["started"], ran["ended"])
+
+
+def test_the_window_is_kept_out_of_what_the_model_reads():  # noqa: F811
+    from server.orchestrator import tool_loop
+    convo: list = []
+    tool_loop._record_tool_result("run_command", {"command": "true"},
+                                  {"ok": True, "exit_code": 0, "stdout": "", "ran": {"started": 1.0, "ended": 2.0}},
+                                  lambda _: None, [], "", convo)
+    assert "ran" not in str(convo[-1]["content"]) and "exit_code" in str(convo[-1]["content"])
