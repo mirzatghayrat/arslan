@@ -258,16 +258,16 @@ def test_the_sbx_harness_registers_the_product_preset():
 
 @pytest.mark.macos
 @macos
-async def test_the_work_folder_and_the_devices_still_work_and_no_pty_opens(tmp_path):
-    """v0.1.66: a pty no longer opens in the sandbox (no command reaches a terminal it wasn't given), and the note
-    says so (`command_sandbox.TERMINAL_NOTE`)."""
-    result = await terminal_exec.run("echo hi > made.txt && echo x > /dev/null && head -c 4 /dev/zero | wc -c",
-                                     cwd=tmp_path, sandbox=True)
+async def test_the_work_folder_the_devices_and_a_pty_still_work(tmp_path):
+    """v0.1.66: a pty the command opens is its own (`com.apple.sandbox.pty`); another terminal stays closed
+    (tests/server/sbx/test_terminals_closed_0166.py)."""
+    result = await terminal_exec.run(
+        "echo hi > made.txt && echo x > /dev/null && head -c 4 /dev/zero | wc -c && "
+        "python3 -c 'import os, pty; m, s = pty.openpty(); os.write(s, b\"ok\"); print(os.read(m, 2).decode())'",
+        cwd=tmp_path, sandbox=True)
     assert result["sandbox"] == "workspace" and result["ok"], result
     assert (tmp_path / "made.txt").read_text() == "hi\n"
-    assert result["stdout"].split() == ["4"]
-    pty = await terminal_exec.run("python3 -c 'import pty; pty.openpty()'", cwd=tmp_path, sandbox=True)
-    assert not pty["ok"] and command_sandbox.TERMINAL_NOTE in pty["note"], pty
+    assert result["stdout"].split() == ["4", "ok"]
 
 
 
