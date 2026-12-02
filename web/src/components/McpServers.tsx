@@ -465,7 +465,7 @@ export default function McpServers({ only, form = false, onChanged }:
           <button
             type="button"
             onClick={() => setEnvRows((rows) => [...rows, { k: "", v: "" }])}
-            className="flex items-center gap-1 text-[10px] text-primary hover:text-primary-hover font-mono transition-colors"
+            className="flex items-center gap-1 text-[10px] text-primary-text hover:text-primary-hover font-mono transition-colors"
           >
             <Plus className="w-3 h-3" /> {tr(transport === "http" ? "connectionsUI.addHeader" : "connectionsUI.addEnvironment")}
           </button>

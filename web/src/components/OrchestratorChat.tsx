@@ -590,7 +590,7 @@ export default function OrchestratorChat({
 
               {attach.error && <Notice tone="error" testId="attach-error" className="mt-1">{attach.error}</Notice>}
               {attach.dragActive && (
-                <div className="absolute inset-0 z-10 rounded-2xl flex items-center justify-center pointer-events-none bg-primary/[0.08] text-primary text-xs font-semibold">
+                <div className="absolute inset-0 z-10 rounded-2xl flex items-center justify-center pointer-events-none bg-primary/[0.08] text-primary-text text-xs font-semibold">
                   {t('attach.drop_hint')}
                 </div>
               )}
@@ -695,7 +695,7 @@ export default function OrchestratorChat({
                         <span className="text-[11px] font-semibold text-muted-foreground">{msg.senderName}</span>
                         {!isArslan && (
                           <div className="flex items-center gap-1">
-                            <span className="text-[9px] bg-primary/10 text-primary px-2 py-0.5 rounded font-mono uppercase tracking-wider font-semibold">
+                            <span className="text-[9px] bg-primary/10 text-primary-text px-2 py-0.5 rounded font-mono uppercase tracking-wider font-semibold">
                               {t('ui.expert')}
                             </span>
                           </div>
@@ -730,7 +730,7 @@ export default function OrchestratorChat({
                           <div className="w-2 h-2 rounded-full bg-primary animate-ping" />
                           <div className="flex items-center gap-1 text-muted-foreground">
                             <span>{t('ui.routedTo')}</span>
-                            <span className="text-primary font-semibold flex items-center gap-0.5">
+                            <span className="text-primary-text font-semibold flex items-center gap-0.5">
                               <CornerDownRight className="w-3 h-3 inline-block" />
                               {msg.routedTo.spawnName}
                             </span>
@@ -754,7 +754,7 @@ export default function OrchestratorChat({
                     {/* 0.1.48: an old expert message keeps copy + its run; the expert actions went with the experts. */}
                     {isSpawn && msg.spawnId && (
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <CopyButton text={msg.text} className="flex items-center gap-1 px-2 py-1 text-subtle-foreground hover:text-primary text-[11px] rounded-md hover:bg-primary/10 transition-all select-none" />
+                        <CopyButton text={msg.text} className="flex items-center gap-1 px-2 py-1 text-subtle-foreground hover:text-primary-text text-[11px] rounded-md hover:bg-primary/10 transition-all select-none" />
                         <HostRunResultButton runId={msg.runId} onOpen={setReplayRunId} />
                       </div>
                     )}
@@ -794,10 +794,10 @@ export default function OrchestratorChat({
                   {/* Sender Headers */}
                   <div className="flex items-center justify-between pb-2 border-b border-dashed border-border select-none mb-3">
                     <div className="flex items-center gap-2">
-                      <span className="text-primary font-bold flex items-center gap-1.5">
+                      <span className="text-primary-text font-bold flex items-center gap-1.5">
                         [<SFSymbol nameOrEmoji={msg.senderAvatar} className="w-3.5 h-3.5 inline-block" />] {msg.senderName.toUpperCase()}
                       </span>
-                      <span className="text-[10px] px-2 py-0.5 bg-primary/20 text-primary">
+                      <span className="text-[10px] px-2 py-0.5 bg-primary/20 text-primary-text">
                         {t(msg.sender === 'user' ? 'common.you' : msg.sender === 'arslan' ? 'app.name' : 'ui.expert')}
                       </span>
                     </div>
@@ -815,7 +815,7 @@ export default function OrchestratorChat({
 
                   {/* Routed branch block */}
                   {msg.routedTo && (
-                    <div className="mt-3 p-2 bg-primary/5 border-2 border-primary text-[11px] text-primary uppercase font-bold flex items-center gap-1.5 shadow-[2px_2px_0px_black]">
+                    <div className="mt-3 p-2 bg-primary/5 border-2 border-primary text-[11px] text-primary-text uppercase font-bold flex items-center gap-1.5 shadow-[2px_2px_0px_black]">
                       <span>{t('ui.delegate', { name: msg.routedTo.spawnName })}</span>
                     </div>
                   )}
@@ -832,7 +832,7 @@ export default function OrchestratorChat({
                   {/* 0.1.48: an old expert message keeps copy + its run; the expert actions went with the experts. */}
                   {isSpawn && msg.spawnId && (
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <CopyButton text={msg.text} className="flex items-center gap-1 px-2 py-1 text-subtle-foreground hover:text-primary text-[11px] rounded-md hover:bg-primary/10 transition-all select-none" />
+                      <CopyButton text={msg.text} className="flex items-center gap-1 px-2 py-1 text-subtle-foreground hover:text-primary-text text-[11px] rounded-md hover:bg-primary/10 transition-all select-none" />
                       <HostRunResultButton runId={msg.runId} onOpen={setReplayRunId} />
                     </div>
                   )}
@@ -874,7 +874,7 @@ export default function OrchestratorChat({
                     <span className="text-subtle-foreground font-mono">•</span>
                     <span className="text-subtle-foreground font-mono">{msg.timestamp}</span>
                     {!isArslan && !isUser && (
-                      <span className="text-[9px] bg-background text-primary px-2 py-0.5 rounded font-mono uppercase">
+                      <span className="text-[9px] bg-background text-primary-text px-2 py-0.5 rounded font-mono uppercase">
                         {t('ui.expert')}
                       </span>
                     )}
@@ -892,7 +892,7 @@ export default function OrchestratorChat({
                   {msg.routedTo && (
                     <div className="text-[10px] text-subtle-foreground font-mono flex items-center gap-1.5 pl-5">
                       <span className="text-subtle-foreground">→ {t('ui.routedTo')}</span>
-                      <span className="text-primary hover:underline font-bold select-none cursor-pointer">
+                      <span className="text-primary-text hover:underline font-bold select-none cursor-pointer">
                         {msg.routedTo.spawnName}
                       </span>
                     </div>
@@ -910,7 +910,7 @@ export default function OrchestratorChat({
                   {/* 0.1.48: an old expert message keeps copy + its run; the expert actions went with the experts. */}
                   {isSpawn && msg.spawnId && (
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <CopyButton text={msg.text} className="flex items-center gap-1 px-2 py-1 text-subtle-foreground hover:text-primary text-[11px] rounded-md hover:bg-primary/10 transition-all select-none" />
+                      <CopyButton text={msg.text} className="flex items-center gap-1 px-2 py-1 text-subtle-foreground hover:text-primary-text text-[11px] rounded-md hover:bg-primary/10 transition-all select-none" />
                       <HostRunResultButton runId={msg.runId} onOpen={setReplayRunId} />
                     </div>
                   )}
@@ -1084,7 +1084,7 @@ export default function OrchestratorChat({
 function RemoteChip({ label }: { label: string }) {
   const { t } = useTranslation();
   return (
-    <span data-testid="from-phone" className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+    <span data-testid="from-phone" className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary-text">
       <RadioTower size={11} aria-hidden />{t('sidebar.remote')} · {label}
     </span>
   );

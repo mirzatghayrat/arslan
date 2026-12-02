@@ -231,7 +231,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
               (draft.provider === 'custom' && !draft.base_url.trim()) ||
               props.draftBusy
             }
-            className="flex items-center gap-1 px-2 py-1.5 text-[10px] font-mono font-medium text-primary border border-primary/40 hover:border-primary/80 rounded-lg transition-colors disabled:opacity-30"
+            className="flex items-center gap-1 px-2 py-1.5 text-[10px] font-mono font-medium text-primary-text border border-primary/40 hover:border-primary/80 rounded-lg transition-colors disabled:opacity-30"
           >
             {t('settings.btnAddConfirm')}
           </button>
@@ -319,7 +319,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
               href="https://ollama.com/download"
               target="_blank"
               rel="noreferrer"
-              className="underline text-primary hover:text-primary/80"
+              className="underline text-primary-text hover:text-primary-text/80"
             >
               {t('settings.ollamaDownload')}
             </a>
@@ -488,7 +488,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
                     setMoreOpen(false);
                   }}
                   disabled={busy === config.id}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 text-[11px] font-mono text-muted-foreground hover:text-primary hover:bg-surface-raised rounded-lg transition-colors disabled:opacity-50"
+                  className="w-full flex items-center gap-2 px-2.5 py-2 text-[11px] font-mono text-muted-foreground hover:text-primary-text hover:bg-surface-raised rounded-lg transition-colors disabled:opacity-50"
                 >
                   <Star className="w-3 h-3" />
                   {t('settings.btnSetPrimary')}

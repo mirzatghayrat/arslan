@@ -55,7 +55,7 @@ export default function PhoneSection({ pollMs = 3000, enabled = false, onEnabled
   return (
     <div className="bg-surface border border-border rounded-2xl p-6 space-y-5" data-testid="settings-phone">
       <div className="flex items-center gap-2 pb-4 border-b border-border/50 select-none">
-        <Smartphone className="w-4.5 h-4.5 text-primary" />
+        <Smartphone className="w-4.5 h-4.5 text-primary-text" />
         <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">{t("settings.navPhone")}</h3>
       </div>
       <p className="text-[11px] text-muted-foreground max-w-xl">{t("settings.phoneIntro")}</p>
@@ -73,7 +73,7 @@ export default function PhoneSection({ pollMs = 3000, enabled = false, onEnabled
         </div>
         <input id="settings-phone-enabled" data-testid="settings-phone-enabled" type="checkbox" checked={enabled}
           onChange={(e) => onEnabledChange?.(e.target.checked)}
-          className="w-4 h-4 mt-1 shrink-0 text-primary bg-background border-border rounded focus:ring-0 cursor-pointer" />
+          className="w-4 h-4 mt-1 shrink-0 text-primary-text bg-background border-border rounded focus:ring-0 cursor-pointer" />
       </div>
 
       {enabled && !status.connected && <p data-testid="phone-offline" className="text-xs text-muted-foreground">{t("settings.phoneBridgeOffline")}</p>}

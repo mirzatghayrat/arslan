@@ -646,7 +646,7 @@ export default function ProviderConfigList({
               // Keeps focus in the field: a blur would commit what was typed there, and the key would go to it.
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => opts.onChip(tpl.url)}
-              className="px-2 py-0.5 text-[10px] font-mono text-muted-foreground hover:text-primary border border-border hover:border-primary/50 rounded-lg transition-colors"
+              className="px-2 py-0.5 text-[10px] font-mono text-muted-foreground hover:text-primary-text border border-border hover:border-primary/50 rounded-lg transition-colors"
             >
               {label}
             </button>
@@ -712,7 +712,7 @@ export default function ProviderConfigList({
           </div>
           <button type="button" data-testid="provider-review-primary"
             onClick={() => setSelectedId(primaryConfig.id)} disabled={draft !== null}
-            className="text-xs font-medium text-primary hover:underline shrink-0 py-0.5 disabled:opacity-40">
+            className="text-xs font-medium text-primary-text hover:underline shrink-0 py-0.5 disabled:opacity-40">
             {t('settings.reviewDefault')}
           </button>
         </div>

@@ -463,7 +463,7 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
                   <td>
                     <button
                       type="button"
-                      className="flex items-center gap-1 text-left text-foreground hover:text-primary transition-colors"
+                      className="flex items-center gap-1 text-left text-foreground hover:text-primary-text transition-colors"
                       data-testid={`sched-expand-${task.id}`}
                       onClick={() => toggleExpand(task.id)}
                       title={isolate(task.prompt)}
@@ -586,7 +586,7 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
                                     {r.run_id != null && (
                                       <button
                                         type="button"
-                                        className="text-[11px] font-mono text-primary hover:underline"
+                                        className="text-[11px] font-mono text-primary-text hover:underline"
                                         data-testid={`sched-replay-${r.run_id}`}
                                         onClick={() => onOpenRun?.(r.run_id!)}
                                       >

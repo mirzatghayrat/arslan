@@ -111,7 +111,7 @@ export default function AccessTokenSettings({
 
   const cardHeader = (
     <div className="flex items-center gap-2 pb-4 border-b border-border/50 select-none">
-      <KeyRound className="w-4.5 h-4.5 text-primary" />
+      <KeyRound className="w-4.5 h-4.5 text-primary-text" />
       <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">
         {t("settings.accessToken.section")}
       </h3>
@@ -157,7 +157,7 @@ export default function AccessTokenSettings({
                 type="button"
                 data-testid="access-token-copy"
                 onClick={handleCopy}
-                className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold text-primary hover:bg-primary/10 rounded-md transition-colors"
+                className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold text-primary-text hover:bg-primary/10 rounded-md transition-colors"
               >
                 {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copied ? t("settings.accessToken.copied") : t("settings.accessToken.copy")}
@@ -173,7 +173,7 @@ export default function AccessTokenSettings({
               data-testid="access-token-reset"
               onClick={handleReset}
               disabled={resetting || offline}
-              className="flex items-center gap-1.5 px-3 py-2 text-[11px] font-mono font-bold text-muted-foreground hover:text-primary border border-border hover:border-primary/50 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex items-center gap-1.5 px-3 py-2 text-[11px] font-mono font-bold text-muted-foreground hover:text-primary-text border border-border hover:border-primary/50 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${resetting ? "animate-spin" : ""}`} />
               {resetting ? t("settings.accessToken.resetting") : t("settings.accessToken.reset")}
@@ -237,7 +237,7 @@ export default function AccessTokenSettings({
           type="checkbox"
           checked={mcpServerEnabled}
           onChange={(e) => onMcpServerChange?.(e.target.checked)}
-          className="w-4 h-4 shrink-0 text-primary bg-background border-border rounded focus:ring-0 select-none cursor-pointer"
+          className="w-4 h-4 shrink-0 text-primary-text bg-background border-border rounded focus:ring-0 select-none cursor-pointer"
         />
       </div>
       {/* Only when the inbound server is ON. The token exists to guard THAT

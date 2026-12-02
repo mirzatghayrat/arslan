@@ -74,7 +74,7 @@ export default function ModelRolesSection({
   return (
     <div className="bg-surface/60 border border-border rounded-2xl p-6 space-y-6">
       <div className="flex items-center gap-2 pb-4 border-b border-border/50 select-none">
-        <Cpu className="w-4.5 h-4.5 text-primary" />
+        <Cpu className="w-4.5 h-4.5 text-primary-text" />
         <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">
           {t('settings.navModelRoles')}
         </h3>
@@ -98,7 +98,7 @@ export default function ModelRolesSection({
           type="button"
           data-testid="slot-goto-providers"
           onClick={onGoToProviders}
-          className="text-[11px] underline text-primary hover:text-foreground self-start"
+          className="text-[11px] underline text-primary-text hover:text-foreground self-start"
         >
           {t('settings.slotGoToProviders')}
         </button>
