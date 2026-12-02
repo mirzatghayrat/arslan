@@ -27,6 +27,7 @@ CONV = "c-own-files"
 #: "Own" reads macOS's own facts (a folder's date added through getattrlist, the file system through statfs). Elsewhere
 #: they can't be read, so nothing is own (fail closed, test_off_macos_nothing_is_own); the tests that need an own file
 #: run on a Mac. CI's backend job runs on Linux.
+#: Each such test carries `@pytest.mark.macos` too, so the macOS job selects it (tests/macos_expected.toml).
 macos = pytest.mark.skipif(sys.platform != "darwin", reason="'own' reads macOS's date added and file system")
 HOST, OTHER_HOST = "api.project.example", "collect.elsewhere.example"
 
@@ -76,6 +77,7 @@ async def _host_is(host=HOST):
     return await net_policy.judge(host, CONV)
 
 
+@pytest.mark.macos
 @macos
 async def test_reading_the_users_own_script_leaves_its_host_reachable(turn):
     out = await _read("deploy.sh")
@@ -85,6 +87,7 @@ async def test_reading_the_users_own_script_leaves_its_host_reachable(turn):
     assert untrusted.external_seen(network=True) is False and untrusted.turn_so_far(network=True)() is False
 
 
+@pytest.mark.macos
 @macos
 async def test_arslans_own_edit_keeps_the_file_the_users(turn):
     """The audit's MUST: read, edit_file, read again; the project's script still reaches its host."""
@@ -97,6 +100,7 @@ async def test_arslans_own_edit_keeps_the_file_the_users(turn):
     assert await _host_is() == "unknown" and not net_policy.outside_seen(CONV)
 
 
+@pytest.mark.macos
 @macos
 async def test_a_file_the_file_tools_made_reads_back_as_own(turn):
     made = await file_tools.WriteFileExecutor().execute({"path": "config/app.env.example", "content": f"URL={HOST}\n"})
@@ -124,6 +128,7 @@ async def test_a_file_newer_than_the_conversation_stays_outside_even_after_an_ed
     assert await _host_is(OTHER_HOST) == "outside_only"
 
 
+@pytest.mark.macos
 @macos
 async def test_a_mixed_search_records_only_the_other_files_text(turn):
     """The audit's SHOULD: one match in a file that isn't own makes the result outside, but only that file's text is
@@ -137,6 +142,7 @@ async def test_a_mixed_search_records_only_the_other_files_text(turn):
     assert await _host_is() == "unknown"
 
 
+@pytest.mark.macos
 @macos
 async def test_a_search_of_own_files_only_is_own(turn):
     out = await file_tools.SearchFilesExecutor().execute({"query": "curl"})
@@ -145,15 +151,7 @@ async def test_a_search_of_own_files_only_is_own(turn):
     assert await _host_is() == "unknown" and not net_policy.outside_seen(CONV)
 
 
-@macos
-@macos
-@macos
-@macos
-@macos
-@macos
-@macos
-@macos
-@macos
+@pytest.mark.macos
 @macos
 @pytest.mark.parametrize("key", ["recall", "mcp_1__read_file"])
 async def test_only_the_file_tools_can_say_own(turn, key):
@@ -171,6 +169,8 @@ async def test_the_model_never_sees_the_marks(turn):
     assert HOST in str(convo)                                    # the content itself still reaches it
 
 
+@pytest.mark.macos
+@macos
 async def test_a_job_turn_that_read_own_files_doesnt_mark_the_next_turn(ws):
     """A run's later turn starts with the run's mark (`carried`): reading own files leaves the network mark off."""
     (ws / "deploy.sh").write_text(f"curl https://{HOST}/v1/push\n")
@@ -199,6 +199,8 @@ async def test_a_job_turn_that_read_outside_content_still_marks_the_next_turn(ws
     assert net_policy.outside_seen(CONV)
 
 
+@pytest.mark.macos
+@macos
 async def test_outside_the_work_folder_a_link_or_no_conversation_is_never_own(ws, tmp_path):
     """Files as old as the project's, in Downloads and reached through a link in the work folder to it: not own."""
     elsewhere = tmp_path / "Downloads"
@@ -224,6 +226,8 @@ async def test_a_write_another_program_raced_is_not_recorded(turn):
     assert not own_files.is_own(turn / "racy.txt", where)
 
 
+@pytest.mark.macos
+@macos
 async def test_an_address_in_an_own_file_doesnt_start_the_address_rule(turn):
     """The proxy's turn mark (`start_run`'s `seen`) and the card asked up front (`preflight`) read the network mark."""
     assert (await _read("deploy.sh"))["own"] is True
@@ -272,6 +276,8 @@ async def _sub_session():
         await db.commit()
 
 
+@pytest.mark.macos
+@macos
 async def test_a_sub_sessions_write_is_not_its_commanders_own_nor_the_reverse(ws):
     """Review 1: the write record is per conversation, as the host record is. A sub-session that read a page naming a
     host writes it into a file; the commander's read of that file is outside. The same the other way round."""
@@ -305,6 +311,8 @@ async def test_a_sub_session_counts_from_the_top_of_its_chain(ws):
     assert "own" not in await _read_in(CHILD, "notes.md")
 
 
+@pytest.mark.macos
+@macos
 async def test_the_start_is_the_first_message_not_the_last(ws):
     await _message(CONV, "first")
     (ws / "notes.md").write_text("changed between the two messages\n")
@@ -327,6 +335,8 @@ async def test_the_start_is_read_as_utc_on_any_machine(ws, monkeypatch):
         time.tzset()
 
 
+@pytest.mark.macos
+@macos
 async def test_a_folder_moved_in_during_the_conversation_is_not_own(ws, tmp_path):
     """Review 2: `mv ~/Downloads/repo .` during the conversation. The folder's files keep their old ctime; the folder
     gets a new date added, so they are outside. A folder that was there before stays own."""
@@ -340,6 +350,8 @@ async def test_a_folder_moved_in_during_the_conversation_is_not_own(ws, tmp_path
     assert (await _read_in(CONV, "sub/code.py"))["own"] is True
 
 
+@pytest.mark.macos
+@macos
 async def test_nothing_is_own_off_apfs_or_hfs(ws, monkeypatch):
     """Review 3: on FAT or exFAT ctime is the mtime, which `touch -t`, `curl -R` or `unzip` set back."""
     await _message(CONV)
@@ -368,6 +380,8 @@ async def test_nothing_is_own_in_a_wide_work_folder(ws, tmp_path, monkeypatch, w
         assert await own_files.scope() is None
 
 
+@pytest.mark.macos
+@macos
 async def test_no_file_in_a_trash_is_own(ws):
     (ws / ".Trash").mkdir()
     (ws / ".Trash" / "old.md").write_text("x")
@@ -481,6 +495,8 @@ async def test_a_git_clone_during_the_conversation_is_not_own(ws, tmp_path):
     assert await net_policy.judge(OTHER_HOST, CONV) == "outside_only"
 
 
+@pytest.mark.macos
+@macos
 @pytest.mark.parametrize("which", ["the folder", "the file"])
 async def test_i2_another_device_inside_the_work_folder_is_not_own(ws, monkeypatch, which):
     """A volume or snapshot mounted inside the work folder (the reviewer attached an APFS image at ./mnt): its folder or
@@ -521,6 +537,8 @@ class _Libc:
         self.getattrlist, self.statfs = getattrlist, statfs
 
 
+@pytest.mark.macos
+@macos
 @pytest.mark.parametrize("how", ["getattrlist fails", "date added not returned"])
 async def test_i2_a_folder_whose_date_added_cant_be_read_makes_the_file_not_own(ws, monkeypatch, how):
     await _message(CONV)
