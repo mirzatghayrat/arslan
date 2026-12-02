@@ -92,13 +92,27 @@ def test_every_type_has_an_example_with_its_kind_and_notify_bit():
     assert ("approval.request", None) in notify and ("job.event", "partial") in notify
 
 
-def test_only_the_mac_block_without_taken_at_is_marked_as_dropped_by_the_phone():
+def test_only_the_mac_block_without_taken_at_and_an_empty_said_are_marked_as_dropped_by_the_phone():
     """Test-only, never on the wire (#652, ①iOS): `phone_drops` lists the body keys a part-B phone drops by
-    design, so its round-trip test strips exactly those and still fails on any drop it doesn't list."""
+    design, so its round-trip test strips exactly those and still fails on any drop it doesn't list. v0.1.66: an
+    empty `said` is absent (§5.13), so the phone drops it."""
     marked = [e for e in load("messages.json")["examples"] if "phone_drops" in e]
-    assert [e["phone_drops"] for e in marked] == [["mac"]]
+    assert [e["phone_drops"] for e in marked] == [["mac"], ["said"]]
     body = marked[0]["envelope"]["body"]
     assert marked[0]["envelope"]["type"] == "status.snapshot" and "mac" in body and "taken_at" not in body["mac"]
+    said = marked[1]["envelope"]
+    assert said["type"] == "approval.request" and said["body"]["said"] == ""
+
+
+def test_the_reference_holds_said_to_one_line_of_at_most_300():
+    """v0.1.66 (§5.13): `said` is a string of one line, at most 300 characters."""
+    base = {"approval_id": "a", "action": "x", "target": "t", "risk": "install", "task_id": "c", "task_title": "T",
+            "expires_at": "2026-10-03T00:30:00Z"}
+    ok = {"type": "approval.request", "body": {**base, "said": "a" * 300}}
+    r.check_body(ok)
+    for bad in ("a" * 301, "one\ntwo", "one\rtwo", 7):
+        with pytest.raises(r.BridgeError):
+            r.check_body({"type": "approval.request", "body": {**base, "said": bad}})
 
 
 @pytest.mark.parametrize("body,ok", [
