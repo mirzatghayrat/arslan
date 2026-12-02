@@ -205,17 +205,21 @@ class MemoryRepository:
         return hashlib.sha256(json.dumps([owner_id, write.kind, write.scope.kind,
                                          write.scope.id, digest]).encode()).hexdigest()
 
-    async def create(self, write: MemoryWrite, actor: MemoryActor, *, shows=None, wait: bool = False) -> dict:
-        """`shows` marks a model's write (whether its context may see an entry id). Its invariants (review of #1071):
-        I1, it never makes or loosens an entry to be less restricted, in sensitivity or use, than a same-words entry;
-        I2, what the model is answered (`memory_tools_v2._answer`) and which id it gets never depend on an entry it can't
-        see; I3 (`revise`), such an entry never refuses its edit. So: it lands on a same-words entry it may see. With
-        none, a hidden one that is restricted (secret, or never used) takes it unchanged; otherwise the hidden ones'
-        sensitivity and use bind the write (I1), and it lands on the newest it leaves unchanged (same set, nothing to
-        revive), else the newest that refuses it (paused, or waiting under INB2), else it is a fresh entry beside them
-        with no `dedup_key` (the hidden ones keep theirs). The landing is chosen as if the write took effect: `wait`
-        (an entry that would take effect waits for the user, "To sort") sets only a fresh entry's status, so a held
-        add and one that fits land alike (I2)."""
+    async def create(self, write: MemoryWrite, actor: MemoryActor, *, shows=None, known=None, also=(),
+                     wait: bool = False) -> dict:
+        """`shows` marks a write that is not the user's own action in Memory (a model's tool, the after-turn
+        extractor): whether its context may show an entry id. `known`: whether its writer already holds that id (the
+        model got it in this conversation); `also`: ids the write was matched to otherwise (MEM1's judge), which bind it
+        as its same-words entries do. The invariants (#1071 design note):
+        I1, it never makes or loosens an entry to be less restricted than an entry it is matched to: in sensitivity
+        (`_SENSITIVITY`; secret binds as unknown, the edit paths' spelling), in use (`_USE`), and in status (a match
+        that waits, is paused, quarantined or superseded never yields an active entry: INB2's "a waiting one keeps
+        waiting", the user's no, a review). I1 wins over I2.
+        I2, its result (fields, id, version, saved or waiting; `memory_tools_v2._answer`) never depends on an entry its
+        context can't show: it lands on a same-words entry it may see; else, unchanged, on the newest hidden one its
+        writer already holds (those match one for one whatever else is hidden); else it is a fresh entry, with no
+        `dedup_key` beside a same-words one. A hidden entry's id never reaches the writer. `wait` (an entry that would
+        take effect waits for the user, "To sort") and I1's binds set only a fresh entry's state."""
         if (write.kind == "experience" and actor.origin != "user" and write.review_at is None
                 and _NAMES_A_VERSION.search(write.content)):
             write = write.model_copy(update={"review_at": datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)})
@@ -227,23 +231,6 @@ class MemoryRepository:
             MemoryEntry.scope_kind == write.scope.kind, MemoryEntry.scope_id == write.scope.id,
             MemoryEntry.normalized_hash == digest, MemoryEntry.status != "deleted",
         ).order_by(MemoryEntry.created_at))).all()
-        duplicate, beside, use = (duplicates[0] if duplicates else None), False, None
-        hidden = []
-        if duplicates and shows is not None:
-            visible = [row for row in duplicates if await shows(row.id)]
-            hidden = [] if visible else list(reversed(duplicates))                       # newest first
-            duplicate = visible[0] if visible else None
-        if hidden:
-            restricted = next((row for row in hidden if row.sensitivity == "secret" or row.use_policy == "never"), None)
-            if restricted is not None:
-                return await self.present(restricted, deduplicated=True)
-            sensitivity = write.sensitivity
-            for row in hidden:
-                sensitivity = _stricter(_SENSITIVITY, row.sensitivity, sensitivity)
-                use = _stricter(_USE, row.use_policy, use or row.use_policy)
-            if sensitivity != write.sensitivity:
-                write = MemoryWrite.model_validate({**write.model_dump(exclude_unset=True), "sensitivity": sensitivity})
-                decision = decide_write(write, actor)
         # #475 review, F3: the same words again are never a way round the user's answer or a wait. A paused entry (the
         # user said no) comes back only with the user's own confirmation, and "about you" taking effect directly (INB2)
         # is for a new entry only: a waiting one keeps waiting for its own proposal.
@@ -257,11 +244,35 @@ class MemoryRepository:
             core_changed = "core" in write.model_fields_set and (previous.structured_value or {}).get("core") != write.core
             return "revives" if (decision.status == "active" and row.status != "active") or core_changed else "same"
 
-        if hidden:
-            fates = [(row, await fate(row)) for row in hidden]
-            duplicate = (next((row for row, f in fates if f == "same"), None)
-                         or next((row for row, f in fates if f == "refuses"), None))
-            beside = duplicate is None
+        duplicate, beside, use, held = (duplicates[0] if duplicates else None), False, None, False
+        if shows is not None:
+            visible = [row for row in duplicates if await shows(row.id)]
+            if visible:
+                duplicate = visible[0]
+            else:
+                bound = list(duplicates) + [row for row in [await self.db.get(MemoryEntry, i) for i in also]
+                                            if row is not None and row.status != "deleted" and row not in duplicates]
+                sensitivity = write.sensitivity
+                for row in bound:                                                          # I1
+                    sensitivity = _stricter(_SENSITIVITY, {"secret": "unknown"}.get(row.sensitivity, row.sensitivity),
+                                            sensitivity)
+                    use = _stricter(_USE, row.use_policy, use or row.use_policy)
+                    held = held or row.status in ("proposed", "paused", "quarantined", "superseded")
+                if sensitivity != write.sensitivity:
+                    write = MemoryWrite.model_validate({**write.model_dump(exclude_unset=True), "sensitivity": sensitivity})
+                held_decision = decide_write(write, actor)
+                if held_decision.confirmation_kind in ("user_form", "explicit_user_request"):
+                    held = False                     # the user's own yes to these words (as #475's F3 allows)
+                # The newest the writer already holds takes it, unchanged: those match one for one whatever is hidden,
+                # so the landing never depends on it (I2), and nothing hidden is revived or restricted further.
+                duplicate = None
+                for row in reversed(duplicates):
+                    if known is not None and await known(row.id):
+                        duplicate = row
+                        break
+                beside, decision = bool(duplicates), held_decision
+                if duplicate is not None:
+                    return await self.present(duplicate, deduplicated=True)
         if duplicate is not None:
             if write.style_reference:
                 previous = await self.db.get(MemoryRevision, duplicate.current_revision_id)
@@ -270,7 +281,7 @@ class MemoryRepository:
             if await fate(duplicate) == "revives":
                 return await self.revise(duplicate.id, duplicate.version, write, actor, shows=shows)
             return await self.present(duplicate, deduplicated=True)
-        if wait and decision.status == "active":
+        if (wait or held) and decision.status == "active":
             decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
                                            reason="confirmation_required")
         if use is not None:
@@ -421,9 +432,10 @@ class MemoryRepository:
                                                          if pending is not None else {}))
 
     async def revise(self, entry_id: str, expected_version: int, write: MemoryWrite,
-                     actor: MemoryActor, *, confirm_scope_change: bool = False, shows=None) -> dict:
-        """`shows` marks a model's edit (as for `create`). I3 (review of #1071): an entry the model can't see never
-        refuses its edit; where one holds the words' key, the edited entry takes none."""
+                     actor: MemoryActor, *, confirm_scope_change: bool = False, shows=None, wait: bool = False) -> dict:
+        """`shows` marks a model's edit (as for `create`). I3 (#1071 design note): an entry the model can't see never
+        refuses its edit; where one holds the words' key, the edited entry takes none. `wait`: an edit that would take
+        effect is a proposal instead (the set's room, memory_note)."""
         entry = await self.get(entry_id, owner_id=actor.owner_id)
         if entry.status == "deleted":
             raise MemoryError("memory_deleted")
@@ -452,6 +464,9 @@ class MemoryRepository:
             write = MemoryWrite.model_validate({**write.model_dump(), "sensitivity": _stricter(
                 _SENSITIVITY, {"secret": "unknown"}.get(entry.sensitivity, entry.sensitivity), write.sensitivity)})
         decision = decide_write(write, actor)
+        if wait and decision.status == "active":
+            decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
+                                           reason="confirmation_required")
         await self._scope_exists(write.scope, actor)
         digest = await self._not_suppressed(write, actor)
         scope_changed = (entry.scope_kind, entry.scope_id) != (write.scope.kind, write.scope.id)

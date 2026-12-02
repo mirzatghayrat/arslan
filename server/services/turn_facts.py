@@ -292,7 +292,10 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
                     continue
                 # As for the tools: a repeat never revives an entry this context can't show (review of #1071: a noticed
                 # repeat brought a quarantined or superseded entry back at version 2).
-                stored = await repo.create(write, actor, shows=lambda entry_id: _shows(repo, ctx, entry_id))
+                # No model is answered here (the chat line is the user's), so any same-words entry it leaves unchanged
+                # may take it; one it would revive never does, and every one binds its restrictions (I1).
+                stored = await repo.create(write, actor, shows=lambda entry_id: _shows(repo, ctx, entry_id),
+                                           known=_any_entry)
                 if stored.get("deduplicated") and stored["status"] not in ("active", "proposed"):
                     continue        # it landed, unchanged, on a paused, quarantined or restricted entry: nothing new
                 result.append(_saved(stored, content=content))
@@ -308,6 +311,10 @@ def _saved(value: dict, *, content: str, status: str | None = None) -> SimpleNam
                            status=status or value["status"], entry_id=value["id"], version=value["version"],
                            proposal_id=value.get("proposal_id"), reason=value.get("reason"),
                            waits_because=value.get("waits_because"))
+
+
+async def _any_entry(_entry_id) -> bool:
+    return True
 
 
 async def _live_contents(scope, limit: int = 500) -> list[str]:

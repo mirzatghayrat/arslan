@@ -244,7 +244,7 @@ async def test_remember_landing_on_a_paused_entry_hands_nothing_back_and_cites_n
             out = await RememberExecutor().execute({"kind": "fact", "action": "append", "content": "Prefers green tea"})
     finally:
         reset_caller(token)
-    assert out["id"] == paused["id"] and out["version"] == 1 and out["status"] != "paused"
+    assert out["id"] != paused["id"] and out["version"] == 1 and out["status"] != "paused"      # #1071, I2
     await _forget(paused)
     assert await _left(store) == ["remembered", "untouched"]
 

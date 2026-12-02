@@ -38,7 +38,7 @@ async def _listed(ctx):
     full add is held for the user instead, review of #1071)."""
     out = await _write("memory_note", "Prefers tea", ctx=ctx, action="replace", entry={"id": "not-in-the-set"})
     assert out["code"] == "memory_note_not_in_set", out
-    return sorted(row["text"] for row in out["entries"]), out.get("withheld")
+    return sorted(row["text"] for row in out["entries"]), out
 
 
 @pytest.mark.parametrize(("ctx", "shown"), [
@@ -51,20 +51,22 @@ async def _listed(ctx):
     ({"no_memory": True}, []),                                                           # memory off
 ], ids=["local", "local-sensitive", "cloud", "cloud-sensitive-allowed", "cloud-memory-off", "memory-off"])
 async def test_the_listing_shows_only_what_the_memory_block_could(full_set, ctx, shown):
-    entries, withheld = await _listed(dataclasses.replace(_ctx(), **ctx))
+    entries, out = await _listed(dataclasses.replace(_ctx(), **ctx))
     assert entries == shown
     memory_off = ctx.get("no_memory") or ctx.get("cloud_memory_default") is False
-    # memory off: nothing said of what is stored; else the active entries not shown (the waiting one takes no room)
-    assert withheld == (None if memory_off else 3 - len(shown))
+    # Nothing is said of entries the model isn't shown (#1071 design note, I2): no count of them, and the room the
+    # listing names is the shown entries' alone; with memory off, not even that.
+    assert "withheld" not in out
+    assert out.get("used_chars") == (None if memory_off else sum(len(text) for text in shown))
 
 
 async def test_the_probe_a_sensitive_waiting_entry_never_reaches_a_cloud_model_with_memory_off(full_set):
     ctx = dataclasses.replace(_ctx(), model_is_local=False, no_memory=True, allow_sensitive=True)
     out = await _write("memory_note", "Prefers tea", ctx=ctx)
-    # With memory off a full set is not refused (a refusal would bound the hidden entries' size): the add is held for
-    # the user, and the answer lists nothing of the set (review of #1071).
+    # With memory off the set is not refused for what it holds (a refusal would bound the hidden entries' size), only
+    # for an add longer than the whole set (here, the fixture's room of 1), and the answer lists nothing of it.
     assert "Lyon" not in str(out) and "pills" not in str(out)
-    assert "entries" not in out and "withheld" not in out and "used_chars" not in out
+    assert out["entries"] == [] and "withheld" not in out and "used_chars" not in out
     listed = await _write("memory_note", "Prefers tea", ctx=ctx, action="replace", entry={"id": "not-in-the-set"})
     assert listed["entries"] == [] and "withheld" not in listed and "used_chars" not in listed
 
@@ -91,24 +93,24 @@ async def test_the_listing_follows_the_memory_blocks_dates_too(memory, monkeypat
     await _about_you("Moves to Lisbon next year", valid_from=now + timedelta(days=30))
     await _about_you("Short answers")
     block = await pc.assemble("", context=_ctx())
-    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 1))
+    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 20))     # "Short answers" + 11 > 20
     out = await _write("memory_note", "Prefers tea", ctx=_ctx())
     assert [row["text"] for row in out["entries"]] == ["Short answers"]
-    # v0.1.66 duplicates (#1058): an entry past its review date takes no room in the set, so it is not among the
-    # withheld either; the expired and the not-yet-valid ones are.
-    assert "Initech" not in (block.text or "") and out["withheld"] == 2
+    assert "Initech" not in (block.text or "") and "withheld" not in out and out["used_chars"] == len("Short answers")
 
 
 async def test_a_full_set_the_model_sees_whole_asks_it_to_make_room_itself(memory, monkeypatch):  # noqa: F811
     await _about_you("Short answers")
-    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 1))
+    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 20))
     out = await _write("memory_note", "Prefers tea", ctx=_ctx())
-    assert out["withheld"] == 0 and out["next_action"].startswith("replace or remove")
+    assert "withheld" not in out and out["next_action"].startswith("replace or remove")
 
 
-async def test_a_full_set_with_entries_the_model_cannot_see_asks_the_user(full_set):
+async def test_a_full_set_says_nothing_of_entries_the_model_cannot_see(full_set):
+    """#1071 design note, I2: before, `withheld` counted them and sent the model to ask the user to make room."""
     out = await _write("memory_note", "Prefers tea", ctx=_ctx())         # local: the sensitive one is not shown
-    assert out["withheld"] > 0 and out["next_action"].startswith("ask the user")
+    assert "withheld" not in out and "ask the user" not in out["next_action"]
+    assert out["used_chars"] == len("Lives near the station") + len("Short answers")
 
 
 async def _plain(text, actor=USER, **fields):
@@ -123,8 +125,11 @@ async def test_remember_landing_on_a_paused_entry_does_not_hand_back_its_text(me
         await repo.set_status(paused["id"], paused["version"], "paused", USER)
     judge.answers["memory.same"] = True
     out = await _write("remember", "User's sister lives in Lyon", ctx=_ctx())
-    # Not "paused": the user's no is not something to tell the model; it answers as a fresh write here would.
-    assert out["id"] == paused["id"] and out["status"] == "active" and out["version"] == 1
+    # Not "paused": the user's no is not something to tell the model; it answers as a fresh write here would, with a
+    # fresh entry's id (#1071 design note, I2), and that entry waits: the user's no binds it (I1).
+    assert out["id"] != paused["id"] and out["status"] == "active" and out["version"] == 1
+    async with repository() as repo:
+        assert (await repo.get(out["id"])).status == "proposed"          # the matched entry's no binds it (I1)
     assert "0601020304" not in str(out) and "Exemple" not in str(out)
     assert set(out) <= {"ok", "id", "status", "version", "saved", "requires_confirmation", "proposal_id"}
 
@@ -203,9 +208,9 @@ async def test_waiting_entries_alone_do_not_send_the_model_to_the_user(memory, m
     """A waiting entry takes no room, so a full set the model sees every active entry of asks it to make room."""
     await _about_you("Short answers")
     assert (await _about_you("Lives in Lyon", MemoryActor(origin="host")))["status"] == "proposed"
-    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 1))
+    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "about_you", ("preference", 20))
     out = await _write("memory_note", "Prefers tea", ctx=_ctx())
-    assert out["withheld"] == 0 and out["next_action"].startswith("replace or remove")
+    assert "withheld" not in out and out["next_action"].startswith("replace or remove")
 
 
 

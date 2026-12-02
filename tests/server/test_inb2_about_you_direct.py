@@ -345,8 +345,11 @@ async def test_a_no_is_not_undone_by_the_same_fact_noticed_again(memory):
 async def test_a_waiting_entry_is_not_switched_on_by_a_clean_write_in_another_conversation(memory):
     waiting = await _write("remember", "The user rides to work", outside=True)
     elsewhere = await _write("remember", "The user rides to work", ctx=_ctx(cid="c-elsewhere"))
-    assert elsewhere["id"] == waiting["id"]
+    # The other conversation's model never had the waiting entry's id, so it gets a fresh one (#1071 design note, I2),
+    # and that entry waits too: a waiting match never yields an active entry (I1).
+    assert elsewhere["id"] != waiting["id"]
     assert (await _entry(memory, waiting["id"]))[0] == "proposed" and await _pending(memory, waiting["id"]) == 1
+    assert (await _entry(memory, elsewhere["id"]))[0] == "proposed"
 
 
 async def test_a_sensitive_proposal_from_the_extractor_stays_waiting_and_sensitive(memory, monkeypatch):

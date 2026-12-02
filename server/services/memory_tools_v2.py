@@ -3,9 +3,10 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from pydantic import ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite, decide_write
+from server.db.companion_models import MemorySource
 from server.db.models import MemoryEntry, MemoryRevision
 from server.services import personal_context as pc
 from server.services.memory_repository import repository
@@ -175,8 +176,13 @@ async def remember(args, caller):
         async with repository() as repo:
             if action == "append":
                 write = MemoryWrite(content=content, kind=kind, scope=scope, sensitivity=_flagged(args))
-                result = (await repo.place(match, write, actor) if match else None) \
-                    or await repo.create(write, actor, shows=lambda entry_id: _shows(repo, ctx, entry_id))
+                # MEM1 lands only on an entry the model may see or already holds (I2); any other match binds the
+                # write's restrictions instead (I1).
+                lands = match is not None and await _lands(repo, ctx, match.id)
+                result = (await repo.place(match, write, actor) if lands else None) \
+                    or await repo.create(write, actor, shows=lambda entry_id: _shows(repo, ctx, entry_id),
+                                         known=lambda entry_id: _known(repo, ctx, entry_id),
+                                         also=(match.id,) if match and not lands else ())
             else:
                 # v0.1.66 (memory merge, 0104): the entry id the memory block shows (`[<id> vN]`), as memory_note takes
                 # it. The numeric v1 alias it used to take went with memory_legacy_map, and the model never saw one.
@@ -251,14 +257,11 @@ async def _note_set(repo, owner_id: str, member: str) -> list[dict]:
             for entry, revision in rows if (revision.structured_value or {}).get("core") == member]
 
 
-async def _listing(repo, ctx, member: str, cap: int, used: int, current: list[dict]) -> dict:
+async def _listing(repo, ctx, member: str, cap: int, current: list[dict]) -> dict:
     """What a memory_note answer may show the model of a set: exactly what its memory block could (v0.1.66 privacy
-    fix A). Before, every active and proposed entry was listed whatever the context: a sensitive, waiting entry reached
-    a cloud model in a conversation with memory off. Now the entries the memory block's own rule admits in this
-    context (`personal_context._eligible_statement`: active and confirmed, not superseded, within its valid, expiry
-    and review dates, of a sensitivity and use the context allows), and nothing where no memory may be shown
-    (`may_show_memory`). With memory shown, `withheld` says how many active entries the model is not shown; with none,
-    the answer says nothing of what is stored (no count, no size)."""
+    fix A): the entries `personal_context._eligible_statement` admits in this context, and nothing where no memory may
+    be shown (`may_show_memory`). Its size is theirs alone: no count of entries it isn't shown, and no room they take
+    (#1071 design note, I2: before, `withheld` and `used_chars` counted entries the model can't see)."""
     if not pc.may_show_memory(ctx):
         return {"set": member, "limit_chars": cap, "entries": []}
     eligible = await pc._eligible_statement(repo.db, ctx, datetime.utcnow())
@@ -266,9 +269,33 @@ async def _listing(repo, ctx, member: str, cap: int, used: int, current: list[di
     allowed = set((await repo.db.execute(eligible.with_only_columns(MemoryEntry.id).where(
         MemoryEntry.id.in_(ids)))).scalars()) if ids else set()
     shown = [{key: row[key] for key in ("id", "version", "status", "text")} for row in current if row["id"] in allowed]
-    # Only active entries take room, so `withheld` counts the active ones not shown (waiting ones are never shown).
-    return {"set": member, "limit_chars": cap, "used_chars": used, "entries": shown,
-            "withheld": sum(1 for row in current if row["status"] == "active") - len(shown)}
+    return {"set": member, "limit_chars": cap, "used_chars": sum(len(row["text"]) for row in shown), "entries": shown}
+
+
+def _edit_takes_effect(write, actor, entry) -> bool:
+    """Whether a model's edit of `entry` would take effect: `revise`'s own decision (an edit is never INB2's "about you",
+    and it carries the entry's stricter sensitivity)."""
+    from server.services.memory_repository import _SENSITIVITY, _stricter
+    write = MemoryWrite.model_validate({**write.model_dump(), "sensitivity": _stricter(
+        _SENSITIVITY, {"secret": "unknown"}.get(entry.sensitivity, entry.sensitivity), write.sensitivity)})
+    return decide_write(write, replace(actor, user_present=False, conversation_clean=False)).status == "active"
+
+
+async def _lands(repo, ctx, entry_id) -> bool:
+    """Whether a MEM1 match may take the write: an entry the model may see, or one it already holds (I2)."""
+    return await _shows(repo, ctx, entry_id) or await _known(repo, ctx, entry_id)
+
+
+async def _known(repo, ctx, entry_id) -> bool:
+    """Whether this conversation's model already holds that entry id: one of its own tool writes made or met it (a
+    source from this conversation's remember or memory_note). Such an entry may be landed on when hidden (I2: the id
+    reaches the model only if it had it)."""
+    if not entry_id or not ctx.conversation_id:
+        return False
+    return await repo.db.scalar(select(MemorySource.id).where(
+        MemorySource.entry_id == entry_id,
+        func.json_extract(MemorySource.source_ref, "$.conversation_id") == ctx.conversation_id,
+        func.json_extract(MemorySource.source_ref, "$.tool").in_(("remember", "memory_note"))).limit(1)) is not None
 
 
 async def _shows(repo, ctx, entry_id) -> bool:
@@ -297,11 +324,7 @@ async def _answer(repo, ctx, result: dict, write=None, actor=None) -> dict:
 
 
 def _full(listing: dict, answer: dict) -> dict:
-    """A full set. When the model is not shown every entry in it, it has nothing to replace or remove: the user makes
-    room in Memory."""
-    if listing.get("withheld", 1):          # memory off says nothing, so it counts as unseen too
-        answer = {**answer, "next_action": "ask the user to make room in this set in Memory: some of its entries "
-                                           "are not shown here"}
+    """A full set: what the model is shown of it (I2: nothing about entries it isn't shown)."""
     return {**answer, **listing}
 
 
@@ -337,40 +360,33 @@ async def note(args, caller):
     try:
         async with repository() as repo:
             current = await _note_set(repo, ctx.owner_id, member)
+            listing = await _listing(repo, ctx, member, cap, current)
+            # The room: what the model is shown decides the answer (I2); what is stored decides whether the write
+            # takes effect. A write that fits what it is shown but not the set waits for the user ("To sort") instead
+            # of pushing the user's older entries out of the memory block, which keeps each set newest first within its
+            # budget, and the model is answered as for one that fits (review of #1071, option B). With memory off it is
+            # shown nothing, so an add longer than the whole set is the only one refused.
             used = sum(len(row["text"]) for row in current if row["status"] == "active")
-            listing = await _listing(repo, ctx, member, cap, used, current)
-            # With memory off the model is shown nothing of the set (`_listing`: no count, no size), so a full set is not
-            # refused there: a refusal would bound the hidden entries' size (review of #1064). An add that doesn't fit
-            # waits for the user ("To sort") instead of taking effect, so it never pushes the user's older entries out
-            # of the memory block, which keeps each set newest first within its budget (review of #1071). The model is
-            # answered as for an add that fits (`_answer`: a write its context can't show answers as a fresh one).
-            full = action == "add" and used + len(text) > cap
-            hold = full and not pc.may_show_memory(ctx)
-            if hold and len(text) > cap:
-                # Longer than the whole set: it could never fit, whatever is stored, so refusing tells nothing of the
-                # set; held, it would wait for a yes that could never come (review of #1071, N4).
-                return {"ok": False, "code": "memory_note_too_long", "limit_chars": cap}
-            if full and not hold and not (match and await _shows(repo, ctx, match.id)):
-                # A merge into an entry the model can't see meets the check a fresh add meets (review of #1064): only
-                # one into an entry it sees, which takes no new room, goes past a full set.
-                return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full",
-                                                                   "next_action": "replace or remove an entry by id, "
-                                                                                  "then add"}))
+            lands = match is not None and await _lands(repo, ctx, match.id)
+            if action == "add" and not lands and listing.get("used_chars", 0) + len(text) > cap:
+                return await _listed(ctx, listing, _full(listing, {
+                    "ok": False, "code": "core_set_full",
+                    "next_action": "shorten it to fit the set" if len(text) > cap else
+                    "replace or remove an entry by id, then add"}))
+            hold = action == "add" and not lands and used + len(text) > cap
             merged = await repo.place(match, MemoryWrite(
                 content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
-                sensitivity=_flagged(args)), actor) if match else None
+                sensitivity=_flagged(args)), actor) if lands else None
             if merged is not None:
                 result = merged                               # MEM1: nothing added to the set (yet: a proposal)
                 if member == "about_you" and merged.get("proposal_id"):
                     _tell_the_window(ctx, {"ok": True, **merged})
             elif action == "add":
-                if full and not hold:
-                    return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full",
-                                                                       "next_action": "replace or remove an entry by id, "
-                                                                                      "then add"}))
                 result = await repo.create(MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"),
                                                        core=member, sensitivity=_flagged(args)), actor,
-                                           shows=lambda entry_id: _shows(repo, ctx, entry_id), wait=hold)
+                                           shows=lambda entry_id: _shows(repo, ctx, entry_id),
+                                           known=lambda entry_id: _known(repo, ctx, entry_id),
+                                           also=(match.id,) if match else (), wait=hold)
                 if member == "about_you":
                     _tell_the_window(ctx, {"ok": True, **result})
             else:
@@ -381,24 +397,31 @@ async def note(args, caller):
                 if target is None:
                     return await _listed(ctx, listing, {"ok": False, "code": "memory_note_not_in_set"})
                 freed = len(target["text"]) if target["status"] == "active" else 0
-                if action == "replace" and used - freed + len(text) > cap:
+                if action == "replace" and listing.get("used_chars", 0) - freed + len(text) > cap:
                     return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full"}))
+                hold = action == "replace" and used - freed + len(text) > cap        # the room, as for an add
                 entry = await repo.get(target["id"], owner_id=ctx.owner_id)
                 revision = await repo.db.get(MemoryRevision, entry.current_revision_id)
                 # Like remember's supersede: an earlier explicit save request never
                 # covers a different text or leaving the set.
-                result = await repo.revise(entry.id, entry.version, MemoryWrite(
+                edit = MemoryWrite(
                     content=text if action == "replace" else (revision.content or target["text"]),
                     kind=kind, scope=MemoryScope(kind="global"),
                     sensitivity=_flagged(args, entry.sensitivity if entry.sensitivity != "secret" else "unknown"),
                     use_policy=entry.use_policy if entry.use_policy != "never" else "local_only",
                     topic=(revision.structured_value or {}).get("topic"),
                     core=member if action == "replace" else None,
-                ), replace(actor, explicit_save_ref=None, allow_global_save=False),
-                    shows=lambda entry_id: _shows(repo, ctx, entry_id))
+                )
+                editor = replace(actor, explicit_save_ref=None, allow_global_save=False)
+                result = await repo.revise(entry.id, entry.version, edit, editor, wait=hold,
+                                           shows=lambda entry_id: _shows(repo, ctx, entry_id))
             note_write = MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                                      sensitivity=_flagged(args)) if action == "add" else None
             out = await _answer(repo, ctx, result, note_write, actor)
+            if action != "add" and hold and _edit_takes_effect(edit, editor, entry):
+                # Held for the room the model can't see: answered as the edit that fits (I2), at its next version.
+                out = {**out, "status": "active", "version": entry.version + 1, "saved": True,
+                       "requires_confirmation": False}
             # B7, as for `remember`: a landing on an existing entry this context may show is receipted by id
             # (review of #1058; only `remember` did).
             cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])

@@ -31,6 +31,7 @@ guess: the write is stored as it is today.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 from dataclasses import dataclass
 from uuid import uuid4
@@ -86,8 +87,15 @@ async def same_meaning(content: str, *, ctx, kind: str, scope, core: str | None,
     if not wanted:
         return None
     async with db_session.AsyncSessionLocal() as db:
-        if ctx.model_is_local and not await memory_models_are_local(db):
+        # #1071 design note, I4: an entry's words never go to a model that entry couldn't be shown to, the judge
+        # included. The write's own words come from this conversation: a local one's never go to a judge that may be
+        # cloud. Each candidate must be one the conversation's model and the judge's could both be shown.
+        judge_local = await memory_models_are_local(db)
+        if ctx.model_is_local and not judge_local:
             return None
+        judge_sensitivities, judge_uses = pc.shown_to_model(dataclasses.replace(ctx, model_is_local=judge_local))
+        sensitivities = tuple(value for value in sensitivities if value in judge_sensitivities)
+        uses = tuple(value for value in uses if value in judge_uses)
         now = datetime.utcnow()
         rows = (await db.execute(select(MemoryEntry.id, MemoryEntry.version, MemoryRevision.content,
                                         MemoryRevision.structured_value).join(

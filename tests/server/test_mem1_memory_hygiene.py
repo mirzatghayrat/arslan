@@ -407,9 +407,13 @@ async def test_undoing_the_turn_that_taught_it_deletes_the_judgments_about_it(me
 async def test_a_local_conversations_words_never_reach_a_judge_that_may_be_cloud(memory, judge, monkeypatch):  # noqa: F811
     """The judge runs on the router slot, not the conversation's model: a local conversation's write and its local-only
     entries are not asked about unless every model is local (`memory_models_are_local`, which fails closed)."""
+    from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
     from server.services import llm_factory
+    from server.services.memory_repository import repository
     asked = _recorder(judge)
-    await _write("remember", FIRST)                                          # a local conversation: local_only
+    async with repository() as repo:                                         # cloud-allowed: a cloud judge may see it,
+        await repo.create(MemoryWrite(content=FIRST, scope=MemoryScope(kind="global"),   # but not this local
+                                      use_policy="cloud_allowed"), MemoryActor(origin="user"))   # conversation's words
 
     async def mixed(_db):
         return False
