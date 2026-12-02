@@ -332,9 +332,11 @@ xfail = 0
 # a pty the command opens works (pty.spawn, openpty, expect: 3 cases) and fails without the extension line; a pty
 # another sandboxed command holds stays closed; another terminal's metadata reads and its content doesn't; a readable
 # tty doesn't become the command's terminal (it does outside the sandbox: the control).
+# #1072 audit: holding a pty of its own opens no other terminal (read, write, stty, O_EVTONLY: 4 cases, with the old base as the
+# control), and a pty number it held, reused by another terminal, stays closed.
 ["server/sbx/test_terminals_closed_0166.py"]
-markers = 6
-cases = 10
+markers = 8
+cases = 15
 xfail = 0
 
 ["server/test_artifact_store.py"]

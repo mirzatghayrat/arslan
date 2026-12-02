@@ -630,7 +630,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         proxy_port = None
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
                                 denied_ports=denied_ports, ipc_prefix=ipc_prefix,
-                                terminals=False)    # v0.1.66: no command reaches a terminal it wasn't given
+                                terminals=False)    # v0.1.66: no terminal but the ptys it opens itself
     # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
     # again so a reopened folder can't uncover them, then let the saved copies be read (S2a-1 piece 5).
@@ -1115,7 +1115,7 @@ def refused_outside(result: dict) -> bool:
 
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
-         git_config: bool = False, read_only: bool = False) -> str:
+         git_config: bool = False, read_only: bool = False, terminal: bool = False) -> str:
     """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
     note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`)."""
@@ -1147,9 +1147,12 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
     return (head + (" This looks like a certificate check through macOS's trust service, which the sandbox "
                       "closes: the user can allow it in Settings (\"Allow system certificate checks in the "
                       "sandbox\")." if trust else "")
-            + " Find a way that works inside it if there is one. If it really has to run outside, run it "
-            "again with outside_sandbox: true and a short why, which the user reads before deciding. That starts it "
-            "over from the beginning, and whatever it already did stays. Otherwise tell the user what you needed.")
+            + " Find a way that works inside it if there is one."
+            # #1072 review: another terminal refused (`terminal`, TERMINAL_NOTE follows): no offer to leave the sandbox
+            + ("" if terminal else " If it really has to run outside, run it again with outside_sandbox: true and a "
+               "short why, which the user reads before deciding. That starts it over from the beginning, and whatever "
+               "it already did stays.")
+            + " Otherwise tell the user what you needed.")
 
 
 def _closed_line(closed) -> str:
@@ -1166,7 +1169,7 @@ def _closed_line(closed) -> str:
 _TERMINAL = r"/dev/(?:ttys\d+|(?:pty|tty)[p-w][0-9a-f])\b"
 _PTY_DEVICE = re.compile(rf"{_TERMINAL}.*operation not permitted|operation not permitted.*{_TERMINAL}", re.I)
 TERMINAL_NOTE = ("Other terminals are closed in the sandbox: a command can't read, write or set a terminal it didn't "
-                 "open itself. A pty it opens (Python's pty module, expect) works.")
+                 "open itself. In the sandbox, a pty it opens (Python's pty module, expect) is its own and works.")
 
 
 def pty_refused(result: dict) -> bool:

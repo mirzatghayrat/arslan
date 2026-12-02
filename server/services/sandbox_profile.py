@@ -179,7 +179,14 @@ def default_deny_profile(
     the `com.apple.sandbox.pty` extension for that pty only, and the allow
     requires it (Codex's base policy does the same). Measured: Python's `pty`
     and `expect` work; another terminal, and a pty another sandboxed command
-    holds, stay closed. It keeps its own output: `/dev/null`, `/dev/zero`,
+    holds, stay closed; holding a pty of its own opens no other terminal; a
+    pty number it held and closed, reused by another terminal, stays closed.
+    A child of the process that opened the pty reaches it too (the extension
+    is inherited across fork), as `expect` needs. This depends on Apple's
+    undocumented extension both ways: a macOS that stopped granting it would
+    fail closed (own ptys fail, as before), and one that granted it more
+    widely would open with it, which the kernel cases on each macOS in CI
+    would catch. It keeps its own output: `/dev/null`, `/dev/zero`,
     `/dev/tty`, `/dev/stdout`, `/dev/stderr` and `/dev/fd`. The generated-Python
     and MCP presets close the ptys after the base instead (#666).
     """

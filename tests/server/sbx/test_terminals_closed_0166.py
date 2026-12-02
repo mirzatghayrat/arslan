@@ -206,6 +206,15 @@ def test_no_note_without_another_terminal_refused(stdout, stderr, ok):
     assert command_sandbox.TERMINAL_NOTE not in str(_explained(stderr, ok=ok, stdout=stdout).get("note"))
 
 
+def test_with_another_terminal_refused_the_note_offers_no_way_out():
+    """#1072 review item 5: in act mode the sandbox's own note offers `outside_sandbox: true` for other refusals, and
+    not when another terminal was refused (reaching one is what stays closed)."""
+    terminal = _explained("/bin/sh: /dev/ttys003: Operation not permitted")["note"]
+    other = _explained("touch: /etc/zz: Operation not permitted")["note"]
+    assert "outside_sandbox" in other and "outside_sandbox" not in terminal
+    assert terminal.endswith(command_sandbox.TERMINAL_NOTE)
+
+
 def test_npms_refusal_reads_as_the_sandboxs():
     """`npm error code EPERM` (the errno text is only in npm's log) gets the sandbox's note."""
     result = {"ok": False, "exit_code": 1, "stdout": "", "sandbox": "workspace",
@@ -329,13 +338,96 @@ def test_a_pty_another_sandboxed_command_holds_stays_closed(tmp_path):
                 break
             time.sleep(0.1)
         name = (tmp_path / "name").read_text()
-        other = _sandboxed(_commands(tmp_path), f"printf zz-cross > {name}; head -c 1 < {name}", tmp_path)
+        # #1072 review, MUST 1: the second command holds a pty of its own while it tries the holder's.
+        other = _sandboxed(_commands(tmp_path), f"{sys.executable} -c \"import os, pty; m, s = pty.openpty(); "
+                           f"fd = os.open('{name}', os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK); os.write(fd, b'zz-cross')\"",
+                           tmp_path)
         holder.wait(timeout=15)
     finally:
         if holder.poll() is None:
             holder.kill()
     assert other.returncode != 0 and "Operation not permitted" in other.stderr
     assert (tmp_path / "got").read_bytes() == b""
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("effect", ["read", "write", "stty", "O_EVTONLY"])
+def test_holding_a_pty_of_its_own_opens_no_other_terminal(tmp_path, terminal, effect):
+    """#1072 audit, P1 case 1: the extension a process holds for the pty it opened is scoped to that pty, not to the
+    class. Holding one, the same process still can't read, write or set the test's other terminal."""
+    import sys as _sys
+    master, name, slave = terminal
+    os.write(master, b"zz-secret\n")
+    _drain(master)
+    echo = termios.tcgetattr(slave)[3] & termios.ECHO
+    act = {"read": f"print(os.read(os.open({name!r}, os.O_RDONLY | flags), 9))",
+           "write": f"os.write(os.open({name!r}, os.O_WRONLY | flags), b'zz-w')",
+           "stty": f"fd = os.open({name!r}, os.O_RDONLY | flags); a = termios.tcgetattr(fd); a[3] ^= termios.ECHO; "
+                   f"termios.tcsetattr(fd, termios.TCSANOW, a)",
+           # #1072 review item 4: an event-only open (metadata to seatbelt?) that XNU might leave readable
+           "O_EVTONLY": f"print(os.read(os.open({name!r}, getattr(os, 'O_EVTONLY', 0x8000) | flags), 9))"}[effect]
+    code = ("import os, pty, termios\nflags = os.O_NOCTTY | os.O_NONBLOCK\nm, s = pty.openpty()\n"
+            "assert os.ttyname(s) != " + repr(name) + "\n" + act + "\n")
+    path = tmp_path.parent / f"{tmp_path.name}-own.sb"
+
+    def under(profile: str) -> subprocess.CompletedProcess:
+        path.write_text(profile)
+        return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(path), _sys.executable, "-c", code], cwd=tmp_path,
+                              env={**os.environ, "TMPDIR": str(tmp_path)}, capture_output=True, text=True, timeout=15,
+                              stdin=subprocess.DEVNULL, start_new_session=True)
+    result = under(_commands(tmp_path))
+    assert result.returncode != 0 and "Operation not permitted" in result.stderr, result.stderr
+    assert "zz-secret" not in result.stdout and b"zz-w" not in _drain(master)
+    assert (termios.tcgetattr(slave)[3] & termios.ECHO) == echo
+    control = under(_commands(tmp_path, terminals=True))           # the base with its ptys open reaches it
+    assert control.returncode == 0, control.stderr
+
+
+@pytest.mark.macos
+@macos
+def test_a_pty_number_reused_by_another_terminal_stays_closed(tmp_path):
+    """#1072 audit, P1 case 2: a sandboxed process opens and closes a pty and keeps running; the test opens new ptys
+    outside until it gets that number again; the sandboxed process can't open it (a long-running process, L6's, is
+    where this would matter)."""
+    import sys as _sys
+    import time
+    path = tmp_path.parent / f"{tmp_path.name}-reuse.sb"
+    path.write_text(_commands(tmp_path))
+    code = ("import os, pty, time\nm, s = pty.openpty()\nopen('name', 'w').write(os.ttyname(s))\nos.close(m)\n"
+            "os.close(s)\nend = time.time() + 20\nwhile not os.path.exists('go') and time.time() < end:\n"
+            "    time.sleep(0.05)\ntry:\n    fd = os.open(open('name').read(), os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)\n"
+            "    os.write(fd, b'zz-reuse')\n    open('res', 'w').write('opened')\nexcept OSError as e:\n"
+            "    open('res', 'w').write(str(e.errno))\n")
+    child = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(path), _sys.executable, "-c", code], cwd=tmp_path,
+                             env={**os.environ, "TMPDIR": str(tmp_path)}, start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pairs, reused = [], None
+    try:
+        for _ in range(100):
+            if (tmp_path / "name").exists() and (tmp_path / "name").read_text():
+                break
+            time.sleep(0.05)
+        name = (tmp_path / "name").read_text()
+        for _ in range(64):                                    # new ptys outside, until the number comes back
+            pair = os.openpty()
+            pairs.append(pair)
+            if os.ttyname(pair[1]) == name:
+                reused = pair
+                break
+        # macOS hands out the lowest free number (the macOS job counts a skip as a failure, so this asserts it).
+        assert reused is not None, f"{name} wasn't handed out again in 64 tries"
+        os.set_blocking(reused[0], False)
+        (tmp_path / "go").write_text("1")
+        child.wait(timeout=30)
+        time.sleep(0.1)
+        assert (tmp_path / "res").read_text() == "1" and b"zz-reuse" not in _drain(reused[0])     # EPERM
+    finally:
+        if child.poll() is None:
+            child.kill()
+        for master, slave in pairs:
+            os.close(master)
+            os.close(slave)
 
 
 @pytest.mark.macos
