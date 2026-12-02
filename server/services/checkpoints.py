@@ -534,13 +534,13 @@ def _after(args: list[str], options: frozenset[str] | set[str]) -> list[str]:
 def _read_command(command: str) -> dict:
     """What a command line names as its outputs, from the policy's own reading (`terminal_policy.reading`), for the
     "certain" rule only. `outputs`: redirections, `-o`'s value, `sed -i`'s files, `tar -c`'s archive, a copy's or move's
-    destination and a move's sources, `rm`'s targets, `tee`'s operands; `removes`: what it removes with everything under
-    it; `out_dirs`: folders it copies or moves into. A line that only reads has no window (`may_write` False). Anything
-    the reading can't place may write, and names only its `-o` values."""
+    destination and, in it, each source's name (never the destination folder's other files), a move's sources, `rm`'s
+    targets, `tee`'s operands; `removes`: what it removes with everything under it. A line that only reads has no window
+    (`may_write` False). Anything the reading can't place may write, and names only its `-o` values."""
     import shlex
 
     from server.services import command_policy, terminal_policy
-    out = {"may_write": False, "outputs": [], "removes": [], "out_dirs": []}
+    out = {"may_write": False, "outputs": [], "removes": []}
     try:
         reading = terminal_policy.reading(command)
     except Exception:  # noqa: BLE001 — an unreadable line may write
@@ -578,13 +578,14 @@ def _read_command(command: str) -> dict:
             if set(mode) & set("cru"):
                 outputs.extend(archive)
             writes = bool(set(mode) & set("cruxd"))
-        elif program in ("cp", "rsync"):
-            outputs.extend(ops[-1:])
-            out["out_dirs"].extend(ops[-1:])
-        elif program == "mv":
-            outputs.extend(ops)
-            out["removes"].extend(ops[:-1])
-            out["out_dirs"].extend(ops[-1:])
+        elif program in ("cp", "rsync", "mv"):
+            # The destination, and each source's name in it when it is a folder (`cp a.txt Reports/`). An rsync source
+            # ending in `/` copies what it holds: those names aren't known, so none is certain.
+            outputs.extend(ops[-1:] + [os.path.join(ops[-1], os.path.basename(src.rstrip("/"))) for src in ops[:-1]
+                                       if not (program == "rsync" and src.endswith("/"))])
+            if program == "mv":
+                outputs.extend(ops[:-1])
+                out["removes"].extend(ops[:-1])
         elif program in ("rm", "unlink", "trash"):
             outputs.extend(ops)
             if any(a in ("-r", "-R", "--recursive") or (a.startswith("-") and not a.startswith("--")
@@ -606,8 +607,8 @@ def _read_command(command: str) -> dict:
         if writes:
             out["may_write"] = True
     if not out["may_write"]:
-        out.update(outputs=[], removes=[], out_dirs=[])
-    for key in ("outputs", "removes", "out_dirs"):
+        out.update(outputs=[], removes=[])
+    for key in ("outputs", "removes"):
         out[key] = out[key][:_NAMES_MAX]
     return out
 
@@ -791,10 +792,9 @@ def _word_path(word: str, cwd: Path) -> str | None:
     return os.path.normpath(given if given.is_absolute() else cwd / given)
 
 
-def _is(word: str, cwd: Path, target: Path, *, by_name: bool = True) -> bool:
-    """The word is `target`: the same path from its folder, a glob matching it there (`*.jpg`, `logs/*.log`; a
-    wildcard never matches `/` nor a leading dot, as the shell), or (`by_name`) the same file name as a whole word,
-    at least 4 characters or with a dot, so `a` or `log` alone never matches."""
+def _is(word: str, cwd: Path, target: Path) -> bool:
+    """The word is `target`: the same path from the command's folder, or a glob matching it there (`*.jpg`,
+    `logs/*.log`; a wildcard never matches `/` nor a leading dot, as the shell). Never the same name elsewhere."""
     import fnmatch
     if not isinstance(word, str):
         return False
@@ -807,24 +807,13 @@ def _is(word: str, cwd: Path, target: Path, *, by_name: bool = True) -> bool:
         want, have = Path(path).parts, Path(os.path.normpath(target)).parts
         return len(want) == len(have) and all(
             fnmatch.fnmatchcase(h, w) and (w.startswith(".") or not h.startswith(".")) for w, h in zip(want, have))
-    name = Path(path).name
-    return by_name and name == target.name and (len(name) >= 4 or "." in name)
-
-
-def _in_out_dir(command: dict, target: Path) -> bool:
-    """`target` is under a folder the command copied or moved into (never its own folder: `cp x .`)."""
-    cwd = Path(command["cwd"])
-    for word in command.get("out_dirs") or ():
-        folder = _word_path(word, cwd) if isinstance(word, str) else None
-        if folder is not None and Path(folder) != cwd and Path(folder) in target.parents:
-            return True
     return False
 
 
 def _removes(command: dict, target: Path) -> bool:
     """The command removes `target`, or a folder above it (`rm -r`, `rmdir`, `mv`'s source)."""
     cwd = Path(command["cwd"])
-    return any(_is(w, cwd, folder, by_name=False) for w in command.get("removes") or ()
+    return any(_is(w, cwd, folder) for w in command.get("removes") or ()
                for folder in (target, *target.parents))
 
 
@@ -867,8 +856,8 @@ def _labels(data: dict, entry: dict, finished: dict) -> tuple[dict, list]:
         if rel in claimed:
             by[rel] = "wrote"
         elif when is not None and any(_in_window(when, c) and (
-                any(_is(w, Path(c["cwd"]), target, by_name=not deleted) for w in c.get("outputs") or ())
-                or _in_out_dir(c, target) or deleted and _removes(c, target)) for c in commands):
+                any(_is(w, Path(c["cwd"]), target) for w in c.get("outputs") or ())
+                or deleted and _removes(c, target)) for c in commands):
             by[rel] = "named"         # an output it names, changed during its own run
         else:
             by[rel] = "changed"
@@ -1404,17 +1393,14 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> Path | None:
                 same = os.fstat(folder)
                 trashed = _trash_inside(root, rel) if replaced and _same_folder(root / rel, same) else None
                 if replaced and (trashed is None or not _same_folder(root / rel, same)):
-                    if trashed is not None:
-                        shutil.move(str(trashed), str(root / rel))
+                    if trashed is not None:     # back into the folder it came from, even if that moved
+                        _move_back(trashed, folder, parts[-1], rel)
                     raise OSError(errno.ESTALE, "the folder changed during the undo", rel)
                 try:
                     os.replace(tmp, parts[-1], src_dir_fd=folder, dst_dir_fd=folder)
                 except OSError:
                     if trashed is not None:     # the version it would have replaced goes back where it was
-                        try:
-                            shutil.move(str(trashed), str(root / rel))
-                        except OSError:
-                            raise _LeftInTrash(rel, str(trashed)) from None
+                        _move_back(trashed, folder, parts[-1], rel)
                     raise
                 return trashed
             except BaseException:
@@ -1423,6 +1409,23 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> Path | None:
                 raise
     finally:
         os.close(folder)
+
+
+def _move_back(trashed: Path, folder: int, name: str, rel: str) -> None:
+    """A version this undo moved to the Trash, back as `name` in the folder it came from (its opened descriptor, so a
+    folder swapped since never receives it), never over anything there now. Raises _LeftInTrash, naming where it is,
+    when it can't (#1094 high review: never a file in the Trash that nothing names)."""
+    try:
+        rename_excl = getattr(_libc(), "renameatx_np", None)
+        if rename_excl is not None:
+            if rename_excl(-2, os.fsencode(trashed), folder, os.fsencode(name), 0x4) != 0:    # AT_FDCWD, RENAME_EXCL
+                raise OSError(ctypes.get_errno(), "can't move it back", rel)
+        else:
+            if os.path.lexists(os.path.join(f"/dev/fd/{folder}", name)):
+                raise FileExistsError(errno.EEXIST, "something is there now", rel)
+            os.rename(trashed, name, dst_dir_fd=folder)
+    except OSError:
+        raise _LeftInTrash(rel, str(trashed)) from None
 
 
 class _LeftInTrash(OSError):

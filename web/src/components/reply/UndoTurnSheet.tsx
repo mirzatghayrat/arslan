@@ -132,6 +132,13 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
       }
       // v0.1.66: the result says where every replaced version went; the toast says how many are in the Trash.
       const runs = out.runs ?? out.files?.runs ?? [];
+      // #1094 high review: "files" answers 200 even when some paths failed. Those (and any version left in the Trash)
+      // stay on the sheet, as a refusal's do, so they can be tried again; never "done".
+      const stuck = failedPaths({ runs }, (name) => t("process.undoInTrash", { name }));
+      if (stuck.length) {
+        setNotBack(stuck);
+        return;
+      }
       const inTrash = runs.reduce((n, r) => n + Object.keys(r.trash ?? {}).length, 0);
       toast(inTrash ? t("process.undoDoneTrash", { count: inTrash }) : t("process.undoDone"));
       onClose();

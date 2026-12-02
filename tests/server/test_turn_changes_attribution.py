@@ -6,6 +6,7 @@ it replaces goes to the Trash first. The list says how sure it is that the turn 
 ticked; the user can untick any, and a move or `.git` is one tick, so a tick never splits a change.
 Synthetic folders and names only; the "other program" is the test itself writing inside or between the turn's steps.
 """
+import os
 import shutil
 import subprocess
 import time
@@ -245,15 +246,21 @@ async def test_a_folder_that_cant_be_labelled_is_one_tick(ws, monkeypatch):
 async def test_labelling_runs_no_git_process(ws, monkeypatch):
     """#1094 max review 2: nothing a repository names may run. Labelling reads hashes and times only."""
     _git(ws, "init", "-q")
-    await checkpoints.ensure(11, [ws])
+    await checkpoints.ensure(11, [ws], written=ws / "plan.md")
+    (ws / "plan.md").write_text("the turn's")
     await _command(11, ws, "git add notes.md", during=lambda: _git(ws, "add", "notes.md"))
+    ran = []                     # recorded, not raised: labelling fails closed on any exception, which would hide it
 
     def no_process(*args, **kwargs):
-        raise AssertionError("a process ran while labelling")
+        ran.append(args)
+        raise OSError("no process may run while labelling")
     monkeypatch.setattr(subprocess, "run", no_process)
     monkeypatch.setattr(subprocess, "Popen", no_process)
+    monkeypatch.setattr(os, "posix_spawn", no_process, raising=False)
     await _finish(11)
-    assert checkpoints.manifest(11)["roots"][0]["by"]
+    entry = checkpoints.manifest(11)["roots"][0]
+    assert ran == []
+    assert entry["by"]["plan.md"] == "wrote" and not any(u["kind"] == "unsorted" for u in entry["units"])
 
 
 async def test_the_box_can_name_every_file(ws, monkeypatch):
@@ -371,6 +378,30 @@ async def test_certain_is_only_a_file_tools_write_or_a_named_output_in_its_own_w
     assert checkpoints.group("sent") == "changed"
 
 
+async def test_certain_never_takes_another_file_of_the_same_name_or_folder(ws):
+    """#1094 high review 2: during `cp weekly.md Reports/` another program rewrites `Reports/history.csv`; during
+    `curl -o data.json` it writes `cache/data.json`. Only the copied name and the exact output are certain."""
+    (ws / "Reports").mkdir()
+    (ws / "Reports" / "history.csv").write_text("v1")
+    (ws / "cache").mkdir()
+    (ws / "weekly.md").write_text("the report")
+
+    def copy_while_the_program_writes():
+        shutil.copy(ws / "weekly.md", ws / "Reports" / "weekly.md")
+        (ws / "Reports" / "history.csv").write_text("v2 from the program")
+
+    def download_while_the_program_writes():
+        (ws / "data.json").write_text("{}")
+        (ws / "cache" / "data.json").write_text("the program's cache")
+    await checkpoints.ensure(24, [ws])
+    await _command(24, ws, "cp weekly.md Reports/", during=copy_while_the_program_writes)
+    await _command(24, ws, "curl -o data.json https://example.invalid/d", during=download_while_the_program_writes)
+    await _finish(24)
+    by = _by(24)
+    assert (by["Reports/weekly.md"], by["data.json"]) == ("named", "named")
+    assert (by["Reports/history.csv"], by["cache/data.json"]) == ("changed", "changed")
+
+
 async def test_the_list_puts_the_certain_ones_first(ws):
     (ws / "z.log").write_text("v1")
     await checkpoints.ensure(23, [ws], written=ws / "notes.md")
@@ -432,6 +463,48 @@ async def test_a_folder_swapped_under_the_undo_stops_it(ws, monkeypatch):
     assert out["runs"][0]["failed"] == ["notes.md"] and (ws / "notes.md").read_text() == "the turn's"
 
 
+async def test_a_folder_swapped_after_the_trash_move_gets_its_file_back_in_the_folder_it_came_from(ws, monkeypatch):
+    """#1094 high review 1: the version is in the Trash when the second check finds the folder swapped. It goes back
+    through the folder it was taken from (opened before), never into the folder put in its place."""
+    await checkpoints.ensure(35, [ws], written=ws / "sub" / "a.txt")
+    (ws / "sub" / "a.txt").write_text("the turn's")
+    await _finish(35)
+    real, calls = checkpoints._same_folder, []
+
+    def swap_on_the_second_check(path, opened):
+        calls.append(path)
+        if len(calls) == 2:
+            (ws / "sub").rename(ws / "sub-moved")
+            (ws / "sub").mkdir()
+        return real(path, opened)
+    monkeypatch.setattr(checkpoints, "_same_folder", swap_on_the_second_check)
+    out = (await checkpoints.restore_files(35))["runs"][0]
+    assert out["failed"] == ["sub/a.txt"] and out["in_trash"] == {}
+    assert (ws / "sub-moved" / "a.txt").read_text() == "the turn's" and not (ws / "sub" / "a.txt").exists()
+
+
+async def test_a_version_that_cant_come_back_is_named_where_it_is_in_the_trash(ws, monkeypatch, tmp_path):
+    """#1094 high review 1: when the move back can't happen (something is at the path now: never overwritten), the
+    result names the version's place in the Trash."""
+    await checkpoints.ensure(36, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("the turn's")
+    await _finish(36)
+    real, calls = checkpoints._same_folder, []
+
+    def something_appears_then_a_swap(path, opened):
+        calls.append(path)
+        if len(calls) == 2:
+            (ws / "notes.md").write_text("another writer, in the moment between")
+            return False
+        return real(path, opened)
+    monkeypatch.setattr(checkpoints, "_same_folder", something_appears_then_a_swap)
+    out = (await checkpoints.restore_files(36))["runs"][0]
+    assert out["failed"] == ["notes.md"]
+    assert out["in_trash"] == {"notes.md": str(tmp_path / "home" / ".Trash" / "Arslan undo notes.md")}
+    assert (tmp_path / "home" / ".Trash" / "Arslan undo notes.md").read_text() == "the turn's"
+    assert (ws / "notes.md").read_text() == "another writer, in the moment between"
+
+
 async def test_a_long_name_still_goes_to_the_trash(ws, tmp_path):
     name = "n" * 240 + ".txt"                                      # 244 bytes: with the prefix, over 255
     await checkpoints.ensure(34, [ws], written=ws / name)
@@ -460,7 +533,8 @@ def test_what_reads_as_only_reading(command, may_write):
 
 
 @pytest.mark.parametrize("command, outputs", [
-    ("sort -o out.txt in.txt", ["out.txt"]), ("tar -cf a.tar src", ["a.tar"]), ("cp src.txt dst.txt", ["dst.txt"]),
+    ("sort -o out.txt in.txt", ["out.txt"]), ("tar -cf a.tar src", ["a.tar"]),
+    ("cp src.txt dst.txt", ["dst.txt", "dst.txt/src.txt"]), ("cp weekly.md Reports/", ["Reports/", "Reports/weekly.md"]),
     ("rsync -a src/ dst/", ["dst/"]), ("sed -n p history.log > out.txt", ["out.txt"]),
     ("xxd -r dump.hex out.bin", ["out.bin"]), ("python3 report.py -o Reports/weekly.md", ["Reports/weekly.md"]),
     ("npx prettier --write src/", []), ("unzip pkg.zip", []),

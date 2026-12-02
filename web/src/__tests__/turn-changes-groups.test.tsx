@@ -108,6 +108,19 @@ describe("the undo box", () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith('process.undoDoneTrash:{"count":2}'));
   });
 
+  it("a files undo that answered with failures shows them and stays open, never \"done\"", async () => {
+    undoTurn.mockResolvedValue({ run_id: 7, later: [], runs: [{ run_id: 7, failed: ["notes.md"],
+      in_trash: { "notes.md": "/synthetic/home/.Trash/Arslan undo notes.md" }, trash: {} }] });
+    const closed = vi.fn();
+    render(<UndoTurnSheet runId={7} info={BOX} onClose={closed} />);
+    fireEvent.click(screen.getByTestId("undo-files"));
+    const line = await screen.findByTestId("undo-not-back");
+    expect(line.textContent).toContain("Arslan undo notes.md");
+    expect(toast).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
+    expect(screen.getByTestId("undo-files")).toBeTruthy();
+  });
+
   it("a turn an earlier undo left paths of says so, and stays undoable", () => {
     render(<UndoTurnSheet runId={7} info={{ ...BOX, partly: true }} onClose={() => {}} />);
     expect(screen.getByTestId("undo-partly").textContent).toBe("process.undoPartly");
