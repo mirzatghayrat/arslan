@@ -332,3 +332,10 @@ async def test_the_sandbox_switched_off_reads_outside(gate, monkeypatch):
 
 async def _true():
     return True
+
+
+@pytest.mark.parametrize("outside", [False, True], ids=["in the sandbox", "outside"])
+def test_every_find_start_is_read_not_only_the_first(wf, outside):
+    """M18 (the round-2 reviewer's surviving mutant): `out` is a link leading outside the working folder. Read from
+    its first start only, this find loses its card in the sandbox."""
+    assert DELETE in _rules("find realdir out/ -delete", wf, outside=outside)
