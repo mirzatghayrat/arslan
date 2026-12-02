@@ -29,6 +29,7 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
                        "budget_closing_saved": {"reason", "files", "sources"},   # 0.1.50
                        "budget_closing_unsaved": {"reason", "sources"},
                        "turn_long": {"minutes"},   # K4b
+                       "basic_mode": {"options"},   # v0.1.66: a 403 on newer request options
                        "records_done": {"count", "tools"}, "records_saved": {"files"},   # the job's closing
                        "records_done_one": {"tools"},
                        "records_more": {"count"}, "records_left_request": {"request"},

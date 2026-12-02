@@ -1254,6 +1254,12 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
                 "stop_reason": "model_error_after_text", "history_compacted": history_compacted}
     if stream is not None:
         stream.finish()
+    if turn_state.basic_mode:
+        # v0.1.66: the account refused newer request options (a 403): said once, where the endpoint learned it
+        from server.services import runtime_messages
+        request.emit({"type": "note", "text": runtime_messages.basic_mode_note(
+            turn_state.basic_mode, await runtime_messages.selected_locale())})
+        turn_state.basic_mode = []
     if drops.changed:              # a refused MCP schema was left out: the rest of the turn too
         drops.changed = False
         wired = drops.keep(wired)

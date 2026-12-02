@@ -29,7 +29,21 @@ def _server_trims(a, state) -> bool:
     """Whether this step goes natively to a provider that clears old tool results server-side."""
     use_native = getattr(a, "native_trajectory", None)
     trims = getattr(getattr(a, "_provider", None), "trims_context_server_side", None)
-    return bool(not state.legacy and callable(use_native) and use_native() and callable(trims) and trims())
+    return bool(not state.legacy and callable(use_native) and use_native() and callable(trims) and trims()
+                and _endpoint(a) not in _REFUSES_NATIVE)
+
+
+# v0.1.66 (Exec's bench): endpoints (model and key, `endpoint_fingerprint`) whose account refused the native request
+# with a 403 even without its betas (param_heal drops those first), and then answered the legacy one. Their later turns
+# start legacy, this process; a new key or model is tried natively again.
+_REFUSES_NATIVE: set[str] = set()
+#: The 403 types an account's refusal of a request option comes as (param_heal's `_FORBIDDEN`); a key's isn't one.
+_FORBIDDEN = re.compile(r'"type"\s*:\s*"(?:forbidden|permission_error)"')
+
+
+def _endpoint(a) -> str:
+    fingerprint = getattr(getattr(a, "_provider", None), "endpoint_fingerprint", None)
+    return fingerprint() if callable(fingerprint) else repr(_model_key(a))
 
 
 def _render_request(convo: list[dict], current_request: dict, status: str = "") -> list[dict]:
@@ -203,7 +217,20 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
             if not (relaxed and await call.relax(again, last=True)):
                 raise
             resp = await mc.call_with_recovery(_once_shown(call.request, step), state, remaining_s=remaining)
+    _note_basic_mode(call)
     return await _recover_truncation(a, resp, call.request, state, remaining, step)
+
+
+def _note_basic_mode(call: _Call) -> None:
+    """v0.1.66: after an answered request, what the account refused on the way (param_heal's betas, the native request),
+    remembered, and handed to the turn for one note to the user."""
+    from arslan.llm import param_heal
+    a, state = call.a, call.state
+    refused = param_heal.take_notice(_endpoint(a))
+    if call.native_refused:
+        _REFUSES_NATIVE.add(_endpoint(a))
+        refused.append("native")
+    state.basic_mode += [what for what in refused if what not in state.basic_mode]
 
 
 @dataclass(slots=True)
@@ -222,6 +249,7 @@ class _Call:
     conversation_id: str | None
     step: _StepStream | None
     native: bool = False
+    native_refused: bool = False            # v0.1.66: a 403 on the native request, resent as the legacy one
     status_record: dict | None = None
     messages: list[dict] = field(default_factory=list)
 
@@ -307,6 +335,8 @@ async def _prepare(call: _Call) -> None:
     call.messages = call.build_messages()
     call.native = False
     use_native = getattr(a, "native_trajectory", None)
+    if not state.legacy and _endpoint(a) in _REFUSES_NATIVE:
+        state.legacy, state.reason = True, "the provider's account refused the native request"
     if not state.legacy and callable(use_native) and use_native():
         try:
             trajectory.validate(call.messages)
@@ -349,6 +379,14 @@ async def _recover(call: _Call, exc) -> bool | None:
         state.note("read screenshots as text (this model cannot take images)")
     elif await call.relax(exc):
         relaxed = True
+    elif (exc.kind == "auth" and exc.status == 403 and _FORBIDDEN.search(f"{exc.excerpt} {exc}") and call.native
+          and not state.exhausted):
+        # v0.1.66: refused natively even without its betas (param_heal's resend): once more, as the legacy request.
+        # Remembered only once that is answered (`_model_call`); refused too, it stays the auth failure it was.
+        call.native, call.native_refused = False, True
+        state.legacy, state.reason = True, f"account refused the native request: {exc.excerpt[:200]}"
+        state.note("switched to the legacy tool protocol (403 on the native request)")
+        logger.warning("native request refused (403), sending the legacy one: %s", exc.excerpt[:200])
     elif exc.kind == "protocol" and call.native and not state.exhausted:
         call.native = False
         state.legacy, state.reason = True, f"endpoint rejected native history: {exc.excerpt[:200]}"

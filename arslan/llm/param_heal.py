@@ -47,6 +47,11 @@ _BETA_OF = {"block_binding": "thinking-binding-controls-2026-08-01",
             "context_management": "context-management-2025-06-27",
             # K8b: Claude's progress updates (thinking.display "updates"); without them the blocks are empty
             "display": "thinking-display-updates-2026-08-18"}
+# v0.1.66 (Exec's bench): an Anthropic organization not entitled to one of those betas answers the native request
+# 403 `forbidden` ("Request not allowed") or `permission_error`, naming none of them. Every beta and its field go at
+# once, in one resend; remembered when that request is answered. A request that carried no beta
+# (the legacy one) is never resent: its 403 is the key's or the organization's, as before.
+_FORBIDDEN = ("forbidden", "permission_error")
 # OpenAI's reasoning models: "Use 'max_completion_tokens' instead." Renamed only
 # when the error itself names the new key, so the budget is kept, never lost.
 _RENAMES = {"max_tokens": "max_completion_tokens"}
@@ -59,11 +64,19 @@ _REFUSED = re.compile(
     r"unrecognized|extra (?:inputs|fields) are not permitted|cannot find field|unexpected value", re.I)
 
 _learned: dict[str, dict[str, str | None]] = {}
+#: v0.1.66: per endpoint+model, the betas a 403 took away, until the turn that learned it tells the user (`take_notice`).
+_notices: dict[str, list[str]] = {}
 
 
 def forget() -> None:
     """Tests only: drop everything learned in this process."""
     _learned.clear()
+    _notices.clear()
+
+
+def take_notice(fingerprint: str) -> list[str]:
+    """The fields this endpoint+model's organization refused with a 403 (`_FORBIDDEN`), once: for the user's note."""
+    return _notices.pop(fingerprint, [])
 
 
 def refused(fingerprint: str, key: str) -> bool:
@@ -141,6 +154,16 @@ def _reason(response: httpx.Response) -> tuple[str, str | None]:
             param if isinstance(param, str) else None)
 
 
+def _error_type(response: httpx.Response) -> str:
+    """The error's type (Anthropic: error.type, "forbidden" or "permission_error" on a 403), or ""."""
+    try:
+        err = json.loads(response.text or "").get("error")
+    except Exception:  # noqa: BLE001 — an unreadable or non-JSON body names no type
+        return ""
+    kind = err.get("type") if isinstance(err, dict) else None
+    return kind if isinstance(kind, str) else ""
+
+
 def _position(key: str, text: str) -> int | None:
     found = re.search(rf"(?<!\w){re.escape(key)}(?!\w)", text)
     return found.start() if found else None
@@ -151,7 +174,9 @@ class Heals:
 
     def __init__(self) -> None:
         self.pending: tuple[str, str | None] | None = None
+        self.forbidden: list[str] | None = None        # v0.1.66: the betas a 403 took away, pending
         self.kept: list[tuple[str, str | None]] = []
+        self.refused: list[str] = []
 
     def judge(self, message: str | None) -> None:
         """The answer after the last heal: None = success, else its message."""
@@ -159,11 +184,20 @@ class Heals:
             if message is None or _position(self.pending[0], message) is None:
                 self.kept.append(self.pending)
             self.pending = None
+        if self.forbidden is not None:
+            # Kept only if this request is answered (`settle`): a 403 after the drop is raised, never settled.
+            self.kept += [(key, None) for key in self.forbidden]
+            self.refused += self.forbidden
+            self.forbidden = None
 
 
 def recover(exc: httpx.HTTPStatusError, payload: dict[str, Any], heals: Heals) -> bool:
     """True when `payload` was changed and should be sent again."""
-    if exc.response.status_code not in (400, 422):
+    status = exc.response.status_code
+    if status == 403:
+        heals.judge("")
+        return _drop_betas(exc.response, payload, heals)
+    if status not in (400, 422):
         heals.judge("")
         return False
     message, param = _reason(exc.response)
@@ -199,9 +233,24 @@ def recover(exc: httpx.HTTPStatusError, payload: dict[str, Any], heals: Heals) -
     return True
 
 
+def _drop_betas(response: httpx.Response, payload: dict[str, Any], heals: Heals) -> bool:
+    """v0.1.66: a 403 refusal (`_FORBIDDEN`) of a request that carried betas: every beta field and header value goes,
+    once (no `_betas` is left, so a second 403 is raised)."""
+    if not payload.get("_betas") or _error_type(response) not in _FORBIDDEN:
+        return False
+    sent = _sent(payload)
+    heals.forbidden = [key for key in _BETA_OF if key in sent and _change(payload, key, None)]
+    payload.pop("_betas", None)          # a beta with no field of its own goes too: the refusal names none
+    logger.warning("Model endpoint refused the request's betas (403); sending again without them")
+    return True
+
+
 def settle(fingerprint: str, heals: Heals) -> None:
     """The request succeeded: remember the heals that earned it."""
     heals.judge(None)
+    if heals.refused:
+        _notices[fingerprint] = sorted({*_notices.get(fingerprint, []), *heals.refused})
+        heals.refused = []
     if heals.kept:
         _learned.setdefault(fingerprint, {}).update(heals.kept)
         logger.info("Remembered for this model endpoint: %s", ", ".join(

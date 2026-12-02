@@ -18,6 +18,11 @@ MESSAGES = {
         "limit_artifact_bytes": "file size",
         "limit_usd": "dollar limit",                          # K4a
         "turn_long": "This turn has been working for {minutes} minutes; if what is left is long, Arslan may continue it in the background.",  # K4b
+        "basic_mode": "Your Anthropic account refused some newer request options ({options}), so Arslan is using its basic mode with this model.",  # v0.1.66: a 403 on newer request options
+        "basic_mode_block_binding": "keeping the model's reasoning across steps",
+        "basic_mode_context_management": "clearing old tool results on Anthropic's side",
+        "basic_mode_display": "progress updates between steps",
+        "basic_mode_native": "the native step format",
         "model_retried": "(Arslan tried {attempts} times over {seconds}s before stopping.)",
         "stream_interrupted": "(The answer was interrupted. Ask me to continue.)",  # K8a
         "stream_correction": "Earlier draft, replaced: part of it was not right.",  # K8a
@@ -119,6 +124,11 @@ MESSAGES = {
         "limit_artifact_bytes": "文件大小",
         "limit_usd": "美元上限",                          # K4a
         "turn_long": "这一轮已经做了 {minutes} 分钟；剩下的如果很长，Arslan 可能转到后台继续。",  # K4b
+        "basic_mode": "你的 Anthropic 账号拒绝了一些较新的请求选项（{options}），所以 Arslan 对这个模型改用基础模式。",  # v0.1.66: a 403 on newer request options
+        "basic_mode_block_binding": "跨步骤保留模型的推理",
+        "basic_mode_context_management": "由 Anthropic 一侧清理旧的工具结果",
+        "basic_mode_display": "步骤之间的进度说明",
+        "basic_mode_native": "原生步骤格式",
         "model_retried": "(Arslan 已尝试 {attempts} 次、历时 {seconds} 秒后停止。)",
         "stream_interrupted": "(回答中断了。请让我继续。)",  # K8a
         "stream_correction": "较早的草稿，已替换：其中有一部分不对。",  # K8a
@@ -214,6 +224,11 @@ MESSAGES = {
         "limit_artifact_bytes": "ファイルサイズ",
         "limit_usd": "ドル上限",                          # K4a
         "turn_long": "このターンは {minutes} 分続いています。残りが長ければ、Arslan はバックグラウンドで続けることがあります。",  # K4b
+        "basic_mode": "お使いの Anthropic アカウントが一部の新しいリクエストオプション（{options}）を拒否したため、Arslan はこのモデルで基本モードを使っています。",  # v0.1.66: a 403 on newer request options
+        "basic_mode_block_binding": "ステップをまたいでモデルの推論を保持すること",
+        "basic_mode_context_management": "古いツール結果を Anthropic 側で消去すること",
+        "basic_mode_display": "ステップ間の進捗メモ",
+        "basic_mode_native": "ネイティブのステップ形式",
         "model_retried": "(Arslan は {seconds} 秒間に {attempts} 回試してから停止しました。)",
         "stream_interrupted": "(回答が中断されました。続けるよう声をかけてください。)",  # K8a
         "stream_correction": "以前の下書き（差し替え済み）：一部が正しくありませんでした。",  # K8a
@@ -309,6 +324,11 @@ MESSAGES = {
         "limit_artifact_bytes": "tamaño de archivo",
         "limit_usd": "límite en dólares",                          # K4a
         "turn_long": "Este turno lleva {minutes} minutos trabajando; si lo que queda es largo, Arslan puede continuarlo en segundo plano.",  # K4b
+        "basic_mode": "Tu cuenta de Anthropic rechazó algunas opciones de solicitud más nuevas ({options}), así que Arslan usa su modo básico con este modelo.",  # v0.1.66: a 403 on newer request options
+        "basic_mode_block_binding": "conservar el razonamiento del modelo entre pasos",
+        "basic_mode_context_management": "borrar los resultados antiguos de herramientas del lado de Anthropic",
+        "basic_mode_display": "notas de progreso entre pasos",
+        "basic_mode_native": "el formato nativo de pasos",
         "model_retried": "(Arslan lo intentó {attempts} veces durante {seconds} s antes de detenerse.)",
         "stream_interrupted": "(La respuesta se interrumpió. Pídeme que continúe.)",  # K8a
         "stream_correction": "Borrador anterior, reemplazado: una parte no era correcta.",  # K8a
@@ -404,6 +424,11 @@ MESSAGES = {
         "limit_artifact_bytes": "Dateigröße",
         "limit_usd": "Dollar-Limit",                          # K4a
         "turn_long": "Dieser Durchgang läuft seit {minutes} Minuten; wenn noch viel übrig ist, kann Arslan im Hintergrund weitermachen.",  # K4b
+        "basic_mode": "Dein Anthropic-Konto hat einige neuere Anfrageoptionen abgelehnt ({options}), daher nutzt Arslan mit diesem Modell den Basismodus.",  # v0.1.66: a 403 on newer request options
+        "basic_mode_block_binding": "das Denken des Modells über Schritte hinweg behalten",
+        "basic_mode_context_management": "alte Werkzeugergebnisse auf Anthropics Seite löschen",
+        "basic_mode_display": "Fortschrittsnotizen zwischen Schritten",
+        "basic_mode_native": "das native Schrittformat",
         "model_retried": "(Arslan hat es {attempts}-mal über {seconds} s versucht und dann aufgehört.)",
         "stream_interrupted": "(Die Antwort wurde unterbrochen. Bitte mich, weiterzumachen.)",  # K8a
         "stream_correction": "Früherer Entwurf, ersetzt: Ein Teil davon war nicht richtig.",  # K8a
@@ -499,6 +524,11 @@ MESSAGES = {
         "limit_artifact_bytes": "taille de fichier",
         "limit_usd": "plafond en dollars",                          # K4a
         "turn_long": "Ce tour travaille depuis {minutes} minutes ; s'il reste beaucoup à faire, Arslan peut continuer en arrière-plan.",  # K4b
+        "basic_mode": "Votre compte Anthropic a refusé certaines options de requête récentes ({options}) ; Arslan utilise donc son mode de base avec ce modèle.",  # v0.1.66: a 403 on newer request options
+        "basic_mode_block_binding": "conserver le raisonnement du modèle d'une étape à l'autre",
+        "basic_mode_context_management": "effacer les anciens résultats d'outils côté Anthropic",
+        "basic_mode_display": "les notes de progression entre les étapes",
+        "basic_mode_native": "le format natif des étapes",
         "model_retried": "(Arslan a essayé {attempts} fois pendant {seconds} s avant de s'arrêter.)",
         "stream_interrupted": "(La réponse a été interrompue. Demandez-moi de continuer.)",  # K8a
         "stream_correction": "Brouillon précédent, remplacé : une partie n’était pas juste.",  # K8a
@@ -602,3 +632,9 @@ async def selected_locale():
 
 def render(key, locale, **values):
     return MESSAGES[normalize(locale)][key].format(**values)
+
+
+def basic_mode_note(refused, locale) -> str:
+    """v0.1.66: the user's note for what the provider's account refused (model_step's `basic_mode`), each named."""
+    named = [render(f"basic_mode_{what}", locale) for what in refused if f"basic_mode_{what}" in MESSAGES["en"]]
+    return render("basic_mode", locale, options=("、" if normalize(locale) in ("zh", "ja") else ", ").join(named))
