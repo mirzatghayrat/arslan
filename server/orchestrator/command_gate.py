@@ -730,8 +730,10 @@ def _never_runs(d: _Draft) -> dict | None:
         # No card either: it would show text that reads as data, and some of that text would run.
         result = {"ok": False, "error": "A here-document inside $( ) can't run here: in bash 3.2 its text can end the "
                   "substitution early, and the rest of the text runs as commands. Nothing ran.",
-                  "note": "Write the text to a file with write_file, then use the file: for a commit message, "
-                          "git commit -F <file>; for a variable, NOTE=$(cat <file>)."}
+                  "note": "A multi-line commit message goes as repeated -m, one paragraph each (git commit -m "
+                          "\"Title\" -m \"Body\"), or written to a file with write_file and passed with "
+                          "git commit -F <file>. For other text, write it to a file with write_file and use the "
+                          "file: for a variable, NOTE=$(cat <file>)."}
         return result
     if terminal_policy.other_osa_language(command):
         # S2a-2 (K5's gate, T1): a JXA script cannot reach an app from here, inside the sandbox or out (its

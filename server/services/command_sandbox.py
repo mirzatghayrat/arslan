@@ -139,6 +139,20 @@ def cache_environment(folder: Path) -> dict[str, str]:
     return {name: str(folder / name.lower()) for name in CACHE_ENV}
 
 
+#: v0.1.66 (E16): the folders uv and pipx write in the home folder even for a one-off run, which the commands profile
+#: doesn't let a command write (measured: `uvx`/`uv tool run` make a lock file in `~/.local/share/uv/tools` first and
+#: stop there). Pointed into the commands cache, set like CACHE_ENV before the shell starts, so a command's own
+#: `UV_TOOL_DIR=…` still wins. Not CACHE_ENV: a capability server keeps its own home and installed Python
+#: (`capability_install`). UV_PYTHON_INSTALL_DIR stays: no measured route writes it, and moving it would hide the
+#: user's uv-managed Pythons. UV_TOOL_BIN_DIR and PIPX_BIN_DIR aren't added to PATH: an installed tool runs by its path.
+TOOL_ENV = ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "PIPX_HOME", "PIPX_BIN_DIR", "PIPX_MAN_DIR")
+
+
+def tool_environment(folder: Path) -> dict[str, str]:
+    """TOOL_ENV pointed into `folder` (the commands cache, which `cache_environment` made and checked)."""
+    return {name: str(folder / name.lower()) for name in TOOL_ENV}
+
+
 #: CAP6b: the plugin folder, which CAP7 fixes. SBX takes it as a parameter so CAP7 does not edit profiles.
 PLUGIN_FOLDER: Path | None = None
 

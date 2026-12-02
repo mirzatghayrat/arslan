@@ -397,10 +397,16 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
     proxy_port = None
     if sandbox:
         env.update(command_sandbox.cache_environment(run_temp.cache("commands")))   # SBX-5 §1c: its own cache
+        env.update(command_sandbox.tool_environment(run_temp.cache("commands")))    # E16: uv's and pipx's tool folders
         # SBX-6: online, the sandbox lets TCP out only to Arslan's local proxy, and the child is told to use
         # it (below, with its token); dev servers on loopback are reached directly. No proxy means the profile is offline.
         proxy_port = None if offline else await sandbox_proxy.port()
         trust = proxy_port is not None and await trust_service_allowed()
+        if not trust:
+            # v0.1.66 (E16 routes): pip 26 checks certificates through macOS's trust service (truststore), which the
+            # profile closes unless the user's setting opens it; its own bundled certifi then, as pip did before
+            # truststore. Only where unset, and a command's own assignment wins.
+            env.setdefault("PIP_USE_DEPRECATED", "legacy-certs")
         # Off the event loop: a large work folder's walk takes a while (#813 review 11: about a second for 1,000 links
         # at held names). Past the link cap no profile is built and the command doesn't start.
         try:

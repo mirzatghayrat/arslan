@@ -44,7 +44,7 @@ def ws(tmp_path, monkeypatch):
 
 
 async def _run(run_id, ws, text):
-    await checkpoints.ensure(run_id, [ws])
+    await checkpoints.ensure(run_id, [ws], written=ws / "notes.md")      # as write_file does: the turn's own
     (ws / "notes.md").write_text(text)
     await checkpoints.finish(run_id)
 
@@ -99,7 +99,8 @@ async def _seed(client, **kw) -> int:
 
 async def test_the_checkpoint_says_what_was_saved_and_what_was_not(client, ws):
     run_id = await _seed(client)
-    await checkpoints.ensure(run_id, [ws])
+    await checkpoints.ensure(run_id, [ws], written=ws / "notes.md")      # as write_file does
+    await checkpoints.ensure(run_id, [ws], written=ws / "new.txt")
     (ws / "notes.md").write_text("after")
     (ws / "new.txt").write_text("new")
     await checkpoints.finish(run_id)
@@ -108,6 +109,29 @@ async def test_the_checkpoint_says_what_was_saved_and_what_was_not(client, ws):
     assert body["excluded"] == ["node_modules"] and body["skipped"] == [] and body["later"] == []
     assert body["conversation"] is False and body["restored_at"] is None and body["running"] is False
     assert body["expires_at"] > datetime.utcnow().isoformat()
+
+
+async def test_the_box_names_every_path_on_asking_and_an_unticked_path_stays(client, ws, monkeypatch):
+    """v0.1.66: past SHOWN, `?full=1` names every path (the box's "and N more"); `keep` leaves the unticked ones, and
+    a request with none (an older client) puts back everything its box counted."""
+    monkeypatch.setattr(checkpoints, "SHOWN", 1)
+    run_id = await _seed(client)
+    await checkpoints.ensure(run_id, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("after")
+    for name in ("a.txt", "b.txt"):
+        (ws / name).write_text("someone's")
+    await checkpoints.finish(run_id)
+    short = (await client.get(f"/api/v1/runs/{run_id}/checkpoint")).json()
+    full = (await client.get(f"/api/v1/runs/{run_id}/checkpoint", params={"full": 1})).json()
+    assert len(short["listed"]["changed"]) == 1 and short["counts"]["changed"] == 2
+    assert [row["path"] for row in full["listed"]["changed"]] == ["a.txt", "b.txt"]
+    resp = await client.post(f"/api/v1/runs/{run_id}/checkpoint/restore",
+                             json={"what": "files", "keep": [{"folder": str(ws), "path": "b.txt"}]})
+    run = resp.json()["runs"][0]
+    assert run["left"] == ["b.txt"] and (ws / "b.txt").exists() and not (ws / "a.txt").exists()
+    assert set(run["trash"]) == {"notes.md", "a.txt"}
+    resp = await client.post(f"/api/v1/runs/{run_id}/checkpoint/restore", json={"what": "files"})
+    assert resp.status_code == 200 and not (ws / "b.txt").exists()
 
 
 async def test_no_checkpoint_and_a_copy_older_than_its_run(client, ws):
