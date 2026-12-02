@@ -13,3 +13,5 @@ this into `docs/releases/v0.1.66.md`.
   whole command (#1080).
 - Copies of the same memory now show as one row in Memory, and deleting it deletes every copy. Before, a copy Arslan
   had kept apart could stay after you deleted the one you saw (#1116).
+- After you edit a memory, an older copy with the old wording may appear as its own row; delete it if it's wrong
+  (#1116).

@@ -397,3 +397,19 @@ async def test_copies_differ_on_either_axis_alone(memory, axis):  # noqa: F811
         await _core(memory, first, "about_you")
     [row] = await _listed()
     assert row["copies_differ"] is True
+
+
+@pytest.mark.asyncio
+async def test_pausing_every_listed_active_copy_leaves_none_active(memory):  # noqa: F811
+    """The audit on round 3: two active copies, Pause (the page pauses each copy the row lists), none active, and the
+    row then reads paused."""
+    first, second = await _copy(memory)
+    [row] = await _listed()
+    assert sorted(copy["id"] for copy in row["active_copies"]) == sorted([first, second])
+    for copy in row["active_copies"]:
+        async with repository() as repo:
+            await repo.set_status(copy["id"], copy["version"], "paused", USER)
+            await repo.db.commit()
+    assert {e.status for e in (await _entries(memory, [first, second])).values()} == {"paused"}
+    [row] = await _listed()
+    assert (row["status"], row["active_copies"]) == ("paused", [])

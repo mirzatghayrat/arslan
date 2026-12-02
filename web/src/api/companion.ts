@@ -50,6 +50,8 @@ export interface MemoryEntry extends Omit<MemoryWrite, "sensitivity" | "use_poli
   in_view?: MemoryWrite["core"];
   /** Each active in-view copy with its own values, for "Take out of view" (empty for a single entry). */
   in_view_copies?: MemoryEntry[];
+  /** Each active copy, for Pause (empty for a single entry). */
+  active_copies?: MemoryEntry[];
   /** The copies differ in use or in view. */
   copies_differ?: boolean;
   /** B1 provenance: `reference` names the conversation, message, run, task and tool it came from; `observed_at` is when. */

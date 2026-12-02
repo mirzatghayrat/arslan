@@ -327,6 +327,12 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     for (const copy of entry.in_view_copies?.length ? entry.in_view_copies : [entry])
       await companionApi.editMemory(copy, withCore(copy, null), false);
   }
+  // I5: Pause reaches every active copy, or the statement stays in effect behind a row that still reads active;
+  // Resume stays on the lead (one active copy is enough). A failure leaves the reload showing what is left.
+  async function pause(entry: MemoryEntry) {
+    for (const copy of entry.active_copies?.length ? entry.active_copies : [entry])
+      await companionApi.setMemoryStatus(copy, "paused");
+  }
   async function change(operation: () => Promise<unknown>) {
     setBusy(true); setError(null);
     try { await operation(); setDialog(null); await reload(); }
@@ -385,7 +391,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           {t(inViewOf(entry) ? "companion.takeOutOfView" : "companion.keepInView")}</button>}
         <button className={actionClass} disabled={busy || loading || entry.sensitivity === "secret"} onClick={() => setDialog({ kind: "edit", entry })}>{t("companion.edit")}</button>
         {LIVE.has(entry.status) && <button className={actionClass} disabled={busy || loading}
-          onClick={() => void change(() => companionApi.setMemoryStatus(entry, entry.status === "active" ? "paused" : "active"))}>{t(entry.status === "active" ? "companion.pause" : "companion.resume")}</button>}
+          onClick={() => void change(() => entry.status === "active" ? pause(entry) : companionApi.setMemoryStatus(entry, "active"))}>{t(entry.status === "active" ? "companion.pause" : "companion.resume")}</button>}
         <button className={actionClass} disabled={busy || loading} onClick={() => setDialog({ kind: "history", entry })}>{t("companion.history")}</button>
         <button className={`${actionClass} !text-destructive`} disabled={busy || loading} onClick={() => void remove(entry)}>{t("companion.remove")}</button>
       </HoverActions>

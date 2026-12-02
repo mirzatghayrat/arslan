@@ -716,7 +716,9 @@ class MemoryRepository:
         lead alone when none is): `in_view`, the set when ANY is in view; `loosest_use`, the loosest use, what is in
         effect, so "Local only" only when every one is local only or never. Over all copies: `strictest_sensitivity`, a
         warning; `copies_differ`, when they differ in use or in view. `in_view_copies`: each effective in-view copy as
-        presented (its own values, id and version), which "Take out of view" sends back one by one."""
+        presented (its own values, id and version), which "Take out of view" sends back one by one; `active_copies`:
+        each active copy, which Pause pauses one by one (the audit on round 3: pausing the lead alone left the statement
+        in effect). Both empty for a single entry, whose row is itself."""
         effective = [row for row in copies if row.status == "active"] or [lead]
         sensitivity, use = lead.sensitivity, None
         for row in copies:
@@ -727,6 +729,8 @@ class MemoryRepository:
         return {"copies": len(copies), "strictest_sensitivity": sensitivity, "loosest_use": use,
                 "in_view": core[in_view[0].id] if in_view else None,
                 "in_view_copies": [await self.present(row) for row in in_view] if len(copies) > 1 else [],
+                "active_copies": [await self.present(row) for row in copies if row.status == "active"]
+                if len(copies) > 1 else [],
                 "copies_differ": len({(row.use_policy, core[row.id]) for row in copies}) > 1}
 
     @staticmethod

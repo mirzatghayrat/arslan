@@ -159,6 +159,22 @@ describe("about you", () => {
       .toEqual([["e1", 2, "sensitive", "local_only", null], ["e2", 5, "normal", "cloud_allowed", null]]);
   });
 
+  it("I5: Pause reaches every active copy; Resume only the row's own", async () => {
+    const one = entry({ id: "p1", version: 3, content: "Answers first" });
+    const two = entry({ id: "p2", version: 7, content: "Answers first" });
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ ...two, copies: 2, active_copies: [one, two] }),
+      entry({ id: "q", content: "Paused one", status: "paused", copies: 2, active_copies: [] })]);
+    const status = vi.spyOn(companionApi, "setMemoryStatus").mockResolvedValue({} as never);
+    render(<MemoryList />);
+    fireEvent.click(within(await screen.findByTestId("memory-p2")).getByText("companion.pause"));
+    await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+    expect(status.mock.calls.map(([copy, value]) => [copy.id, copy.version, value])).toEqual([["p1", 3, "paused"], ["p2", 7, "paused"]]);
+    status.mockClear();
+    fireEvent.click(within(await screen.findByTestId("memory-q")).getByText("companion.resume"));
+    await waitFor(() => expect(status).toHaveBeenCalledWith(expect.objectContaining({ id: "q" }), "active"));
+    expect(status.mock.calls.map(([copy, value]) => [copy.id, value])).toEqual([["q", "active"]]);
+  });
+
   it("a single entry keeps the plain confirmation and names one copy", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "b", content: "Answers first" })]);
     const fetched = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({}) }));
