@@ -90,6 +90,8 @@ export interface ContextParts {
   turn: number;
 }
 
+import type { ChangeBy } from "../components/changes/ChangeTie";
+
 /** 0.1.58 §1: GET /runs/{id}/process. */
 /** 0.1.63 S3: what undoing a turn covers (GET /runs/{id}/checkpoint); S3b adds the conversation. */
 export interface RunCheckpoint {
@@ -109,14 +111,31 @@ export interface RunCheckpoint {
   messages_after?: number;
   later_turns?: number;
   facts?: number;
+  /** v0.1.66: `changed`/`created` count what "Undo this turn" puts back with nothing unticked: everything that changed
+   *  while the turn ran. `listed` names the paths by group (at most 200 of each; `counts` has the totals), each row one
+   *  tick, a move or `.git` one row with its `unit`. `legacy`: recorded before v0.1.66 (no list, undo takes all). */
+  legacy?: boolean;
+  /** v0.1.66: an earlier undo of this turn left some paths; the counts and lists are what's still undoable. */
+  partly?: boolean;
+  listed?: Record<"certain" | "changed", { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
+    /** A change of several paths (a move, the repository): one tick, back whole or not at all. */
+    unit?: string; unit_kind?: "repository" | "move" | "unsorted" }[]>;
+  counts?: Record<"certain" | "changed", number>;
 }
 
 /** POST /runs/{id}/checkpoint/restore {what: "conversation" | "both"}: `history` is the conversation now. */
 export interface TurnUndone {
   conversation?: { conversation_id: string; messages: number; later_turns: number; facts: number;
     history: ArslanHistoryRow[] };
-  files?: { later: number[] };
+  files?: { later: number[]; runs?: UndoneRun[] };
+  /** what "files" alone answers: the runs put back, each with `trash` (path → its version's name in the Trash). */
+  runs?: UndoneRun[];
 }
+
+/** v0.1.66: one run an undo put back. `trash`: every version it moved to the Trash, by its name there. */
+export interface UndoneRun { run_id: number; trash?: Record<string, string>; left?: string[]; failed?: string[];
+  /** a version that couldn't come back: its place in the Trash */
+  in_trash?: Record<string, string>; git?: string | null }
 
 /** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can
  *  still take back), none (nothing to list), expired (its copy is gone), not_saved (no folder could be saved) or interrupted (ended
@@ -125,7 +144,9 @@ export interface RunChangesOut {
   state: "running" | "finishing" | "interrupted" | "kept" | "none" | "expired" | "not_saved";
   undone: boolean;
   /** HR-2b: `ci`, a CI file (it runs on the CI service after a push). */
-  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean }[];
+  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean; by?: ChangeBy; undone?: boolean }[];
+  /** v0.1.66: recorded before v0.1.66: `paths` is everything that changed in the folder while the run went. */
+  legacy?: boolean;
   conversation_id: string;
 }
 

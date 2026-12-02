@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, FolderOpen, Plug, ScrollText, Smartphone } from "lucide-react";
 import type { ConversationChangeTurn, ConversationFile, RepoChanges as Repo } from "../../api/files";
@@ -6,6 +6,7 @@ import { filesApi } from "../../api/files";
 import { ApiError, api } from "../../api/client";
 import type { RunCheckpoint } from "../../api/client.types";
 import UndoTurnSheet from "../reply/UndoTurnSheet";
+import { GroupHeading, groupOf, LegacyNote, startsGroup, TieChip } from "../changes/ChangeTie";
 import { toast } from "../kit";
 import { listMcpServers, reconnectMcpServer } from "../../api/mcp";
 import { lessonsApi } from "../../api/lessons";
@@ -242,25 +243,30 @@ export default function OverviewTab({ conversationId, files, home, models, onOpe
                 : <button type="button" className={link} onClick={(e) => void askUndo(turn.run_id, e.currentTarget)}
                   data-testid={`overview-undo-${turn.run_id}`}>{t("process.undoTurn")}</button>}
             </div>
-            <ul className="mt-0.5 space-y-0.5">{shown.map((p) => {
+            {turn.paths.some((p) => !p.by) && <LegacyNote />}
+            <ul className="mt-0.5 space-y-0.5">{shown.map((p, i) => {
               const [name, dir] = splitPath(p.path);
+              // v0.1.66: the certain ones, then what changed while the turn ran (the server sorts them so), each under its heading.
+              const heading = startsGroup(shown, i);
               const parts = <>
                 <span className={`min-w-12 shrink-0 text-[11px] ${KIND_COLOR[p.kind]}`}>{t(`workbench.${p.kind}`)}</span>
                 <span className="min-w-0 max-w-[70%] truncate" data-testid="overview-change-name">{isolate(name)}</span>
                 {p.ci && <span className="shrink-0 rounded bg-fill px-1 text-[10.5px] text-warning" title={t("workbench.ciFile")}
                   data-testid="change-ci">CI</span>}
+                <TieChip by={p.by} />
                 {dir &&<span className="min-w-0 flex-1 truncate text-[11px] text-subtle-foreground" dir="rtl">{isolate(dir)}</span>}
               </>;
-              const line = "flex w-full min-w-0 items-center gap-2 text-[12.5px]";
+              const line = `flex w-full min-w-0 items-center gap-2 text-[12.5px]${p.undone ? " line-through opacity-50" : ""}`;
               // DIFF1: a text path of a turn that can still be undone opens its line diff (made and deleted too).
-              return <li key={`${p.folder}/${p.path}`} title={isolate(`${p.folder}/${p.path}`)}>
+              return <Fragment key={`${p.folder}/${p.path}`}>{heading && <GroupHeading group={groupOf(p)} />}
+                <li title={isolate(`${p.folder}/${p.path}`)}>
                 {!turn.undone && opensDiff(p.path)
                   ? <button type="button" data-testid="overview-change-open"
                     className={`${line} -mx-1 rounded-md px-1 text-left hover:bg-foreground/[0.04]`}
                     onClick={() => openReader({ kind: "diff", conversationId, runId: turn.run_id, folder: p.folder, path: p.path })}>
                     {parts}<ChevronRight size={13} className="ml-auto shrink-0 text-subtle-foreground" aria-hidden /></button>
                   : <div className={line}>{parts}</div>}
-              </li>;
+              </li></Fragment>;
             })}</ul>
             {turn.paths.length > PATHS_SHOWN && !all && <button type="button" className={`${link} mt-0.5`}
               data-testid={`overview-more-${turn.run_id}`} onClick={() => setOpened([...opened, turn.run_id])}>

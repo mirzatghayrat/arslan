@@ -28,8 +28,13 @@ async function blob(path: string): Promise<Response> {
 
 export interface ConversationChangeTurn {
   run_id: number; at: string | null; undone: boolean;
-  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean }[];   // HR-2b: a CI file
+  // HR-2b: `ci`, a CI file. v0.1.66: `by`, how the path is tied to the turn, and its `group`
+  // (components/changes/ChangeTie); neither on a run recorded before v0.1.66.
+  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean; by?: ChangeBy;
+    group?: ChangeGroup; undone?: boolean }[];
 }
+
+import type { ChangeBy, ChangeGroup } from "../components/changes/ChangeTie";
 
 /** DIFF1: one line of a change, `[op, old line number, new line number, text]` (server: checkpoints.diff). */
 export type ChangeDiffLine = [" " | "-" | "+", number | null, number | null, string];
