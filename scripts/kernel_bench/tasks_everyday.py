@@ -103,7 +103,8 @@ def _instance_calls(data_dir: str | None) -> list[dict] | None:
             continue
         out.append({"tool": str(ref.get("tool")), "ok": bool(ref.get("ok")),
                     "args": str(detail.get("args_full") or detail.get("args_summary") or ""),
-                    "result": f'{detail.get("result_raw") or ""} {detail.get("error") or ""}'.strip()})
+                    "result": f'{detail.get("result_raw") or ""} {detail.get("error") or ""}'.strip(),
+                    "denial": ref.get("denial")})        # SBX-7: "eperm" / "proxy", kept whole however long the output
     return out or None
 
 
