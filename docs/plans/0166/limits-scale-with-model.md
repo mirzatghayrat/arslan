@@ -16,8 +16,10 @@ The window comes from `context_window.window_for`: the static family table, loca
 32,000. It never comes from the model catalog (plan correction E26). (7) reuses it with one change, found by Exec's
 after-run: a `claude` id at a self-hosted address (a usage meter, LiteLLM, a company gateway) keeps Claude's window,
 because that is a proxy to Anthropic in practice. Before, it got 8,192 on main too (a 3,276 history budget). Only
-`claude` (the coordinator): a self-hosted `gpt-…` id is often a local model aliased as gpt-4, so **gpt and gemini ids
-behind a self-hosted proxy keep the local guess, a known limit**. Ollama is always local.
+where the provider clears old tool results itself (round 2, `memory._window_of`): off that path the window buys only
+history (3,276 → 24,000), which is where a local model behind a `claude` alias would overflow, so it keeps the local
+guess there. Only `claude` (the coordinator): a self-hosted `gpt-…` id is often a local model aliased as gpt-4, so
+**gpt and gemini ids behind a self-hosted proxy keep the local guess, a known limit**. Ollama is always local.
 
 ## Proposal: one `Limits` per turn, from the window
 `context_window.limits_for(window)` returns one frozen `Limits`. It is set for the turn in a context variable where
@@ -32,7 +34,7 @@ about a token. Growing that window to hold the bigger results would overflow a 1
 drop results and history these turns see today (the review measured both: four parallel 40k outputs on DeepSeek, two
 OMITTED; a Chinese history at budget plus one 40k result, two of 48 messages kept). So those turns keep today's limits
 exactly (and the history budget's 24k cap). A provider that refuses context editing mid-turn falls back to local
-trimming, and the turn's later results come at today's limits from there. Raising the others needs a token-based
+trimming, and results come at today's limits from the next result (one degraded turn is possible on a first refusal). Raising the others needs a token-based
 in-turn window: a beta.2 item.
 
 | Limit | Rule | 8k (local) | 32k (unknown) | 128k (DeepSeek, GPT-4o) | 200k (Claude) | 400k+ (GPT-5, Gemini) |
@@ -49,9 +51,9 @@ in-turn window: a beta.2 item.
   the history budget, and with it all of the turn's limits, to today's.
 - **The model that answers (the audit).** No turn switches models partway today: `tool_loop._open_turn` picks the
   model once, and the only mid-turn change is the provider refusing context editing, after which `_fit_history` puts
-  today's limits back. But `memory.turn_budget` resolves the model on its own, and a run started inside a turn would
+  today's limits back from the next result. But `memory.turn_budget` resolves the model on its own, and a run started inside a turn would
   inherit the outer turn's limits. So the tool loop sets the limits again from the model it actually calls
-  (`memory.limits_for_adapter`), and each run's limits end with the run (`context_window.enter`/`leave`): a run on an
+  (`memory.limits_for_adapter`), and each run's limits end with the run (`context_window.enter`/`leave`, the leave first in the run's cleanup): a run on an
   8k model inside a turn sized for Claude cuts at 8,000, and the outer turn keeps its own.
 - **The page note (the audit).** Whatever is cut says how much was left out, where the whole is saved and how to page
   it with `read_file`, at every size: tested one character over the limit and far over it, at the floor (8,000) and at
@@ -107,7 +109,8 @@ in-turn window: a beta.2 item.
 - The history budget and `turn_tools` bounds from `Limits`, and outside content still never carried.
 - `web_search` with `num_results`: 1–10, the default 5, out-of-range clamped.
 - A run on a smaller model inside a turn sized for a bigger one cuts at its own limit, and the outer turn keeps its
-  limits (both directions, through a real `run_native`).
+  limits (both directions, through a real `run_native`), also when the run's cleanup raises.
+- A `claude` id behind a self-hosted proxy: its family window on the trims path, the local guess off it.
 - The page note at the floor and at the cap, one character over and far over; none at the limit.
 - The timeout setting reaches the tool loop; a tool's own declared limit wins over it, 20 s its floor.
 - The cache: the prefix and the tool schemas are byte-identical across models.

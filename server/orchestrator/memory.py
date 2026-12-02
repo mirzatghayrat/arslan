@@ -99,9 +99,15 @@ def _window_of(adapter) -> tuple[int, str, bool]:
     from server.orchestrator.model_step import _server_trims
     # report_provider, not provider_name: presets map ollama onto the "openai" wire protocol.
     provider = getattr(adapter, "report_provider", None) or getattr(adapter, "provider_name", None)
-    window, source = context_window.window_for(getattr(adapter, "model", None), provider=provider,
-                                               base_url=getattr(adapter, "base_url", "") or "")
-    return window, source, _server_trims(adapter, _FreshTurn())
+    base_url = getattr(adapter, "base_url", "") or ""
+    window, source = context_window.window_for(getattr(adapter, "model", None), provider=provider, base_url=base_url)
+    trims = _server_trims(adapter, _FreshTurn())
+    if not trims and context_window._self_hosted(base_url):
+        # #1112 round 2: a "claude" id at a self-hosted address keeps Claude's window only where the provider clears old
+        # tool results itself. Off that path the window buys only history (3,276 -> 24,000), which is exactly where a
+        # local model behind a "claude" alias would overflow, so it keeps the local guess there.
+        window, source = context_window.LOCAL_WINDOW, "local"
+    return window, source, trims
 
 
 def limits_for_adapter(adapter):

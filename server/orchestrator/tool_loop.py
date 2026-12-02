@@ -845,6 +845,8 @@ async def run_native(**kwargs) -> dict:
             background_jobs.note_wall_closing(await _stop_records(request, state))
         raise
     finally:
+        # First, so a raise below (end_turn, record_outside) can't leak this run's limits into the run around it.
+        context_window.leave(outer_limits)
         # K9b: a message read after the last batch that no request carried (the turn stopped, hit its limit
         # or failed first) goes back to its sender, to run once as a turn of its own.
         for steer in state.steers:
@@ -854,7 +856,6 @@ async def run_native(**kwargs) -> dict:
         run_trace.record_outside(not known_local)   # INB2: the run's own record (runs.read_outside), the allowlist
         _SENT_IS_FINAL.reset(sent_is_final)
         tool_outputs.conversation.reset(copies_of)
-        context_window.leave(outer_limits)
 
 
 def _learn_after(request: TurnRequest, state: TurnState, result: dict) -> None:

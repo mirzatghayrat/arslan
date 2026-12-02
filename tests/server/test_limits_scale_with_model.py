@@ -374,3 +374,40 @@ def test_claude_behind_a_local_proxy_gets_the_raises_on_the_native_path(monkeypa
     monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
     proxied = _Adapter("claude-sonnet-5", "anthropic", "http://127.0.0.1:8921")
     assert memory.limits_for_adapter(proxied) == limits_for(200_000)
+
+
+@pytest.mark.parametrize("trims, window, history", [
+    (True, 200_000, 48_000),                          # the native path: the bench meter keeps its raises
+    (False, context_window.LOCAL_WINDOW, 3_276),      # off it, the window would buy only history: the local guess
+])
+async def test_claude_behind_a_self_hosted_proxy_keeps_its_window_only_where_the_provider_trims(
+        monkeypatch, trims, window, history):
+    """#1112 round 2: off the trims path a bigger window buys only history (3,276 -> 24,000), exactly where a local model
+    behind a "claude" alias would overflow."""
+    from server.orchestrator import memory
+    proxied = _Adapter("claude-sonnet-5", "anthropic", "http://127.0.0.1:8921", trims=trims)
+
+    async def adapter(**kwargs):
+        return proxied
+    monkeypatch.setattr(tool_loop, "_adapter_for_turn", adapter)
+    monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
+    assert memory._window_of(proxied)[0] == window
+    assert await memory.turn_budget("c-proxy") == history
+    hosted = _Adapter("claude-sonnet-5", "anthropic", "https://api.anthropic.com", trims=False)
+    assert memory._window_of(hosted)[0] == 200_000    # not self-hosted: the table, as before (24,000 off the trims path)
+
+
+async def test_a_run_that_fails_in_its_cleanup_still_gives_the_outer_turn_its_limits(monkeypatch, tmp_path):
+    """#1112 round 2: the run's limits are left first in its cleanup, so a raise later in it can't leak them."""
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
+    monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("end_turn failed")
+    from server.orchestrator import untrusted
+    monkeypatch.setattr(untrusted, "end_turn", broken)
+    outer = limits_for(200_000)
+    context_window.use(outer)
+    with pytest.raises(RuntimeError, match="end_turn failed"):
+        await _answer_on(monkeypatch, "ollama", "llama3:8b")
+    assert context_window.current() == outer
