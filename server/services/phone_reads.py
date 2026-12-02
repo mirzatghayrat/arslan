@@ -216,21 +216,28 @@ def phone_step(tool: str, ok: bool, ms: int | None, detail: dict) -> dict:
     return step
 
 
-def live_steps(events: list) -> list[dict]:
-    """Steps of a run still in flight, from its recorder's events (tool_call/tool_result pairs)."""
+def live_steps(events: list, calls: dict[int, int] | None = None) -> list[dict]:
+    """Steps of a run still in flight, from its recorder's events (tool_call/tool_result pairs). RL1: with the call
+    serials the recorder noted (`RunRecorder._event_calls`), a result whose call was refused before it ran (no
+    `tool_call`) is a failed step here too, as it is once the run is recorded, so the total doesn't grow then."""
     steps, pending = [], None
-    for ts, event in events:
+    calls = calls or {}
+    for index, (ts, event) in enumerate(events):
         kind = event.get("type")
         if kind == "tool_call":
-            pending = (ts, event)
+            pending = (ts, event, index)
+        elif kind == "tool_result" and index in calls and (
+                pending is None or calls.get(pending[2], calls[index]) != calls[index]):
+            steps.append(phone_step(event.get("tool") or "", False, 0,
+                                    {"summary": event.get("summary"), "review": event.get("review")}))
         elif kind == "tool_result" and pending is not None:
-            call_ts, call = pending
+            call_ts, call, _ = pending
             ms = int((ts - call_ts).total_seconds() * 1000) if ts and call_ts else None
             detail = {"target": call.get("target"), "summary": event.get("summary"), "review": event.get("review")}
             steps.append(phone_step(event.get("tool") or call.get("tool") or "", bool(event.get("ok")), ms, detail))
             pending = None
     if pending is not None:
-        _, call = pending
+        _, call, _ = pending
         steps.append(phone_step(call.get("tool") or "", True, None, {"target": call.get("target")}) | {"running": True})
     return steps
 
@@ -252,7 +259,7 @@ async def run_detail(db: AsyncSession, run_id: int) -> dict | None:
     recorder = run_registry._recorders.get(run_id)
     live = recorder is not None and not getattr(recorder, "_finalized", False)
     if live:
-        steps = live_steps(list(recorder._events))
+        steps = live_steps(list(recorder._events), dict(getattr(recorder, "_event_calls", {})))
         started = run.started_at
         duration = int((datetime.now(UTC).replace(tzinfo=None) - started).total_seconds() * 1000) if started else None
     else:

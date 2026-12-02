@@ -264,7 +264,7 @@ export function useRunSteps(runId: number, run: RunListItem | null): { proc: Run
 
 /** A step in the words of the conversation's step list (lib/process.stepWords). */
 export function stepText(entry: Step, t: (key: string, options?: Record<string, unknown>) => string): string {
-  return stepWords({ tool: entry.tool, argsSummary: entry.args_summary, status: entry.ok ? "ok" : "error", summary: entry.summary }, t);
+  return stepWords({ tool: entry.tool, argsSummary: entry.args_summary, status: entry.ok ? "ok" : "error", refused: entry.refused, summary: entry.summary }, t);
 }
 
 /**

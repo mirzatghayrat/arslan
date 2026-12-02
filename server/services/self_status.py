@@ -55,7 +55,10 @@ async def _failures(db) -> list[dict]:
     runs = (await db.execute(
         select(Run.error_kind, Run.started_at).where(Run.error_kind.is_not(None), Run.kind != "replay")
         .order_by(Run.started_at.desc(), Run.id.desc()).limit(FAILURES))).all()
-    found = ([(when, f"tool {(ref or {}).get('tool') or 'call'} failed") for ref, when in tools]
+    # RL1: a call refused before it ran (its arguments, a gate) says so, with the refusal's code; it never ran to fail.
+    found = ([(when, f"tool {(ref or {}).get('tool') or 'call'} refused before it ran ({ref['refused']})"
+               if (ref or {}).get("refused") else f"tool {(ref or {}).get('tool') or 'call'} failed")
+              for ref, when in tools]
              + [(when, f"refused: {kind} (by {by})") for kind, by, when in refused]
              + [(when, f"run failed: {kind}") for kind, when in runs])
     found.sort(key=lambda item: item[0], reverse=True)
