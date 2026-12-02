@@ -12,4 +12,4 @@ this into `docs/releases/v0.1.66.md`.
 - The card that asks to run a command outside the sandbox leads with what Arslan read from the command, and shows the
   whole command (#1080).
 - In rare cases Arslan may say it saved a memory that is in fact waiting for you in Memory › To sort. What Arslan is
-  told of its own memory writes now says only that they were recorded, never that they took effect (#PR2).
+  told of its own memory writes now says only that they were recorded, never that they took effect (#1117).
