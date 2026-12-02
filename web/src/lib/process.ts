@@ -31,6 +31,11 @@ export interface ProcessEntry {
   raw?: { args: string; result: string };
   /** RL1: refused before it ran (its arguments, a gate), with the refusal's code; never "ran and failed". */
   refused?: string;
+  /** v0.1.66: an update_plan step's list (live: its frame; recorded: its detail's `items`). */
+  plan?: ToolStep["plan"];
+  /** v0.1.66: the command's own run time, and the rest of the step's span (waiting for the user's click). */
+  runMs?: number;
+  waitMs?: number;
 }
 
 export type ProcessItem = ProcessEntry | { kind: "group"; family: Family; entries: ProcessEntry[] };
@@ -77,6 +82,20 @@ function isPurpose(v: unknown): v is Purpose {
   return !!p && typeof p === "object" && typeof p.key === "string" && !!p.params && typeof p.params === "object";
 }
 
+/** A live step's command line as it ran: a legacy {command, argv} call joined the way the server's as_shell joins it
+ * (#1093 review), so its title names what ran; an args_summary cut at 200 gives its command alone. */
+function liveCommand(argsSummary: string | undefined): string {
+  try {
+    const args = JSON.parse(argsSummary ?? "") as { command?: unknown; argv?: unknown };
+    if (typeof args.command === "string") {
+      const argv = Array.isArray(args.argv) ? args.argv.map(String) : [];
+      if (!argv.length) return args.command;                         // as_shell: a plain line stays as written
+      return [args.command, ...argv].map((w) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`)).join(" ");
+    }
+  } catch { /* cut at 200: the command alone */ }
+  return argValue(argsSummary, "command");
+}
+
 /** The program a command line starts with ("python3" for "cd x && python3 -m pytest"), for a title with no reading. */
 function programOf(command: string): string {
   const parts = command.split(/&&|\|\||;|\n/).map((part) => part.trim()).filter(Boolean);
@@ -91,21 +110,26 @@ function programOf(command: string): string {
  * titled by the code's reading of the command (card_purpose's `purpose`, else "Run <program>"), never by what the
  * model said it would do.
  */
-function commandWords(entry: Pick<ProcessEntry, "argsSummary" | "status" | "refused" | "detail">, t: T): string {
+function commandWords(entry: Pick<ProcessEntry, "argsSummary" | "status" | "refused" | "detail" | "summary">, t: T): string {
   const d = (entry.detail ?? {}) as Record<string, unknown>;
   const failed = entry.status === "error" || !!entry.refused;
   // The reason only once the recorded step exists (`detail`, the server's cleaned `why`): then the exact command is
   // one click away. A live step has no detail to open, so it reads as its command line, never the model's words.
-  if (!failed && entry.detail && typeof d.why === "string" && d.why) return d.why.split("\n")[0];
-  const command = typeof d.command === "string" && d.command ? d.command : argValue(entry.argsSummary, "command");
+  // A step that left the sandbox reads as its card did: the code's reading leads, Arslan's reason sits under it.
+  if (!failed && entry.detail && !d.outside && typeof d.why === "string" && d.why) return d.why.split("\n")[0];
+  const command = typeof d.command === "string" && d.command ? d.command : liveCommand(entry.argsSummary);
   const reading = isPurpose(d.purpose) ? purposeText(t, d.purpose)
     : command ? purposeText(t, { key: "run", params: { program: programOf(command) } }) : "";
+  if (!failed && d.outside && reading) return reading;
   if (!failed) {   // no reason given: the command itself, as before (one line, cut), its escapes undone
     const line = command.split("\n")[0];
     return line ? t("process.t_run_command_x", { x: line.length > 60 ? `${line.slice(0, 57)}…` : line }) : t("process.t_run_command");
   }
   if (entry.refused) return t("process.refused_x", { x: reading || "run_command" });
-  return typeof d.exit_code === "number" && d.exit_code !== 0 ? `${reading} · ${t("process.exit", { code: d.exit_code })}` : reading;
+  // A failed command with no exit code never ran to the end (cancelled, stopped, timed out): say so, never plain.
+  const fromSummary = /\bexit (?:code )?(-?\d+)\b/i.exec(entry.summary ?? "");
+  const code = typeof d.exit_code === "number" ? d.exit_code : fromSummary ? Number(fromSummary[1]) : null;
+  return code !== null && code !== 0 ? `${reading} · ${t("process.exit", { code })}` : `${reading} · ${t("process.notFinished")}`;
 }
 
 function hostOf(url: string): string {
@@ -147,13 +171,15 @@ export function stepWords(entry: Pick<ProcessEntry, "tool" | "argsSummary" | "st
 export function fromSteps(steps: ToolStep[] | undefined): ProcessEntry[] {
   return (steps ?? []).map((s) => s.kind === "note"
     ? { kind: "note", text: s.text ?? "", status: "ok" }
-    : { kind: "tool", tool: s.tool, status: s.status, ms: s.ms ?? null, argsSummary: s.argsSummary, summary: s.resultSummary });
+    : { kind: "tool", tool: s.tool, status: s.status, ms: s.ms ?? null, argsSummary: s.argsSummary, summary: s.resultSummary,
+        ...(s.plan ? { plan: s.plan } : {}) });
 }
 
 /** The footer row from entries (live) — the same count the server gives a reloaded reply. */
 export function summarize(entries: ProcessEntry[], ms: number | null, usage?: StreamUsage | null): ProcessSummary {
   const tools = entries.filter((e) => e.kind === "tool");
-  return { steps: tools.length, failed: tools.filter((e) => e.status === "error").length, ms, usage: usage ?? null };
+  return { steps: tools.length, failed: tools.filter((e) => e.status === "error").length, ms, usage: usage ?? null,
+    plan: tools.some((e) => e.tool === "update_plan" && e.status === "ok") };
 }
 
 /** Consecutive finished steps of a reading/searching family fold into one expandable line. */

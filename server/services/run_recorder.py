@@ -260,6 +260,9 @@ class RunRecorder:
                     detail["review"] = ev["review"]        # the phone's quick review (tool_review)
                 if call_ev.get("narration"):
                     detail["narration"] = call_ev["narration"]
+                if isinstance(ev.get("plan"), list):
+                    # v0.1.66 plan card: the accepted list whole (args_full is cut at 2000; 12 items of 160 aren't)
+                    detail["plan"] = ev["plan"]
                 add("tool_call", {"tool": ev.get("tool"), "ok": bool(ev.get("ok"))}, detail, call_ts, ts, call_idx,
                     call=self._event_calls.get(call_idx))
                 pending_tool = None
@@ -508,6 +511,10 @@ class RunRecorder:
                             "result_raw": entry["result_raw"], "error": entry.get("error")}
             if entry.get("paths"):
                 s["detail"]["paths"] = entry["paths"]      # INB6: run_trace.record
+            if entry.get("ran"):
+                s["detail"]["ran"] = entry["ran"]          # v0.1.66: the process's window, whatever result_raw kept
+            if entry.get("card_wait_ms") is not None and entry.get("tool") == s["ref"].get("tool"):
+                s["detail"]["card_wait_ms"] = entry["card_wait_ms"]   # v0.1.66: run_trace.note_card_wait
             # SBX-7: the denial code only lands on a step of the same tool (a guard from pairing by order).
             same = entry.get("tool") == s["ref"].get("tool")
             denial = entry.get("denial") if same else None

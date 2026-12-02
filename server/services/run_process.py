@@ -115,7 +115,9 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
     elif tool in ("run_command", "ssh_run"):
         output = "\n".join(x for x in (result.get("stdout"), result.get("stderr"), result.get("output")) if x)
         out = {"view": "command", "command": _short(_shell(args), TEXT_CAP),
-               "exit_code": result.get("exit_code"), "head": _head(output), **_command_title(args)}
+               "exit_code": result.get("exit_code"), "head": _head(output), **_command_title(args),
+               # v0.1.66: it ran outside the sandbox, through the leave-sandbox card; the list reads it as that card did
+               **({"outside": True} if result.get("sandbox") == "outside" else {})}
     elif tool == "run_python":
         out = {"view": "code", "head": _head(result.get("stdout") or result.get("output") or ""),
                "files": [a.get("title") or a.get("filename") for a in (result.get("artifacts") or []) if isinstance(a, dict)]}
@@ -125,6 +127,12 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
     elif tool in ("recall", "conversation_search"):
         out = {"view": "recall", "query": _short(args.get("query") or "", 200),
                "count": result.get("count") if isinstance(result.get("count"), int) else len(result.get("hits") or result.get("results") or [])}
+    elif tool == "update_plan":
+        from server.orchestrator.turn_plan import items_of
+        # The step's own list (the frame's, kept whole by the recorder) first: args_full is cut at 2000 characters
+        # and a plan of 12 items of 160 is longer, so its JSON no longer parses there (#1096 review).
+        kept = result.get("_plan")
+        out = {"view": "plan", "items": items_of({"items": kept}) if isinstance(kept, list) else items_of(args)}
     elif tool.startswith("mcp_"):
         out = {"view": "mcp", "args": _kv(args), "head": _head(_mcp_text(result))}
     else:
@@ -155,6 +163,24 @@ def _reading(command: str) -> str:
 
 def _purpose(command: str) -> dict:
     return json.loads(_reading(command))       # a fresh dict each time: the cached value is never shared
+
+
+def _wait_and_run(card_wait_ms: Any, ran: Any) -> dict:
+    """v0.1.66 (user, 2026-12-02): the time a step waited for the user's click apart from the time it ran.
+    - The wait is measured, never inferred: only a card for this step that was shown and answered counts (the
+      permission ledger's own wait_ms, put on the step by run_trace.note_card_wait). Time before a run that no card
+      took (a judge's model call, a first checkpoint copy, the sandbox wrapper) is never called a wait (#1096 audit).
+    - The run is the command's own window (`ran`: {started, ended}, #1094), read from the step's `detail.ran`, kept
+      whole there (result_raw is cut at 2000 and `ran` is its last key).
+    {} when neither is there; either one alone when only it is."""
+    out: dict = {}
+    if isinstance(card_wait_ms, int) and card_wait_ms >= 0:
+        out["wait_ms"] = card_wait_ms
+    if isinstance(ran, dict):
+        started, ended = ran.get("started"), ran.get("ended")
+        if isinstance(started, (int, float)) and isinstance(ended, (int, float)) and ended >= started:
+            out["run_ms"] = int((ended - started) * 1000)
+    return out
 
 
 def _command_title(args: dict) -> dict:
@@ -232,8 +258,10 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
         if detail.get("narration"):
             out.append({"kind": "note", "text": detail["narration"]})
         entry = {"kind": "tool", "tool": tool, "ok": ok, "ms": s.duration_ms, "at": utc(s.started_at),
+                 **_wait_and_run(detail.get("card_wait_ms"), detail.get("ran")),
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
-                 "detail": plain(tool, _args(detail), _result(detail), ok=ok, summary=detail.get("summary") or "")}
+                 "detail": plain(tool, _args(detail), _result(detail) | ({"_plan": detail["plan"]} if isinstance(
+                     detail.get("plan"), list) else {}), ok=ok, summary=detail.get("summary") or "")}
         if ref.get("refused"):
             entry["refused"] = str(ref["refused"])          # RL1: refused before it ran, with the refusal's code
         if raw:
@@ -262,6 +290,8 @@ async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
         usd = item_usd(run.model, run.tokens_in, run.tokens_out, bool(run.tokens_estimated), run.provider)
         out[run_id] = {
             "steps": steps, "failed": failed, "ms": run.total_ms,
+            # v0.1.66: the turn kept a plan, so its reply opens with the plan card showing (the approved mock)
+            "plan": any(tool == "update_plan" and ok for tool, ok in per.get(run_id, [])),
             "usage": {"tokens_in": run.tokens_in, "tokens_out": run.tokens_out, "tokens_total": run.task_tokens or 0,
                       "estimated": bool(run.tokens_estimated), "usd": usd,
                       "models": [{"model": run.model, "provider": run.provider}] if run.model else []},

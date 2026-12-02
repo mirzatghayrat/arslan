@@ -364,3 +364,110 @@ async def test_only_a_strictly_literal_temp_path_goes(gate, command):
     cards = []
     await _check(command, cards)
     assert len(cards) == 1, command
+
+
+# ── S1-R1 follow-up ───────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("command", [
+    'rm -rf "$TMPDIR/l/"', 'rm -rf "${TMPDIR}/l/"', 'rm -rf "$TMPDIR/"', 'rm -rf "$TMPDIR/r/l"',
+    'tar -x -C "$TMPDIR" -f ./a.tar && rm -rf "$TMPDIR/l/"',
+    'git clone https://example.com/r.git "$TMPDIR/r" && rm -rf "$TMPDIR/r/l/"',
+    'rm -rf "$TMPDIR/."'])
+async def test_a_temp_delete_is_go_only_for_one_name_with_no_trailing_slash(gate, command):
+    """A: on macOS `rm -rf link/` removes what a link points to, and a deeper path can pass through a link the same line
+    plants; only one name under the temp folder, with no trailing slash, goes."""
+    cards = []
+    await _check(command, cards)
+    assert len(cards) == 1, command
+
+
+async def test_the_cache_path_written_out_follows_the_same_rule(gate, monkeypatch):
+    from server.services import run_temp
+    cache = "/zz/arslan-cache/commands"
+    monkeypatch.setattr(run_temp, "cache", lambda preset: cache)
+    for command, cards_expected in ((f"rm -rf {cache}/x", 0), (f"rm -rf {cache}/x/", 1), (f"rm -rf {cache}/a/b", 1)):
+        cards = []
+        await _check(command, cards)
+        assert len(cards) == cards_expected, command
+
+
+async def test_a_routed_card_names_a_part_arslan_cant_read(execution_db, gate):
+    """B: `unreadable` is dropped once a named rule matched, so the routed card would list only the router; the click
+    runs the unread part outside too, so the card says it."""
+    from server.services import command_confirm
+    asker = _Asker()
+    with permissions.asking_with(asker):
+        await command_confirm.Confirmations("c-s1r1").command("pbpaste; " + UNREAD_CURL, [], sandbox="outside",
+                                                             once=True)
+    assert {"screen-clipboard", "unreadable"} <= set(asker.frames[0]["rules"]), asker.frames[0]["rules"]
+    cards = []
+    await _check("pbpaste; " + UNREAD_CURL, cards)
+    assert [c.get("sandbox") for c in cards] == ["outside"]       # routed, never run in the sandbox with no card
+
+
+# ── #1090 review: changing folder first, a quote or a quoted blank, temp recreated mid-line ──────────────────────────
+
+CACHE = "/zz/arslan-cache/commands"
+
+
+@pytest.fixture
+def cache(monkeypatch, tmp_path):
+    """The commands cache at a fixed path, and a real work folder (the reader follows `cd` out of it)."""
+    from server.services import run_temp
+    monkeypatch.setattr(run_temp, "cache", lambda preset: CACHE)
+    work = tmp_path / "work"
+    work.mkdir()
+
+    async def folder():
+        return work
+    monkeypatch.setattr(command_gate, "run_folder", folder)
+    return CACHE
+
+
+@pytest.mark.parametrize("command", [
+    'tar -x -C "$TMPDIR" -f ./a.tar && cd "$TMPDIR" && rm -rf l/',
+    'git clone https://example.com/r.git "$TMPDIR/r" && cd "$TMPDIR/r" && rm -rf l/',
+    'cd "$TMPDIR/l" && rm -rf x',
+    'cd "$TMPDIR/l" && find ./ -delete',
+    f'rm -rf "{CACHE}"/l/',
+    f'rm -rf "{CACHE}/l"/y',
+    f'rm -rf "{CACHE}/l /"',
+    f'tar -x -C "{CACHE}" -f ./a.tar && rm -rf "{CACHE}"/l/',
+    'rm -rf "$TMPDIR" && tar -x -C ./ -f ./a.tar && rm -rf "$TMPDIR/x"',      # temp swapped mid-line
+    'rm -rf "$TMPDIR" && mkdir -p "$TMPDIR" && rm -rf "$TMPDIR/x"',
+    'pushd "$TMPDIR" && rm -rf l/',
+])
+async def test_no_way_round_the_one_name_rule(gate, cache, command):
+    cards = []
+    await _check(command, cards)
+    assert len(cards) == 1, command
+
+
+@pytest.mark.parametrize("command", ['rm -rf "$TMPDIR"', 'rm -rf "$TMPDIR/review" && mkdir -p "$TMPDIR/review"',
+                                     f"rm -rf {CACHE}/x"])
+async def test_the_plain_forms_still_go(gate, cache, command):
+    cards = []
+    await _check(command, cards)
+    assert cards == [], command
+
+
+@pytest.mark.parametrize("command", [
+    '"cd" "$TMPDIR/l" && rm -rf x', 'c"d" "$TMPDIR/l" && rm -rf x', '"c"d "$TMPDIR/l" && rm -rf x',
+    'cd"" "$TMPDIR/l" && rm -rf x', '""cd "$TMPDIR/l" && rm -rf x', '"pushd" "$TMPDIR/l" && rm -rf x',
+    '( "cd" "$TMPDIR/l" ) && rm -rf x', '"cd" "$TMPDIR/l" && find ./ -delete',
+    '"mv" /zz/allowed/x "$TMPDIR/x" && rm -rf "$TMPDIR/x"', '"ln" -s /zz/allowed "$TMPDIR/l" && rm -rf "$TMPDIR/l"'])
+async def test_a_quoted_command_name_is_read_as_the_shell_reads_it(gate, cache, command):
+    """#1090 review round 2: bash and the reader strip the quotes, so `"cd"` is `cd`."""
+    cards = []
+    await _check(command, cards)
+    assert len(cards) == 1, command
+
+
+@pytest.mark.parametrize("folders", [(("",), ("elsewhere",)), (("",), ())], ids=["changed", "unknown"])
+def test_a_command_not_in_the_work_folder_keeps_its_card(monkeypatch, folders):
+    """#1090 review round 2: a second line under the first-word check: whatever changed the folder, a command that
+    doesn't run in the work folder (or whose folder the reader can't tell) keeps its card."""
+    from server.services import shell_grammar
+    reading = shell_grammar.Reading(understood=True, commands=(("true",), ("rm", "-rf", "x")), folders=folders)
+    monkeypatch.setattr(shell_grammar, "read", lambda text, **kw: reading)
+    assert command_gate._stand_in_words_hold('true && rm -rf "./.arslan-run-temp/x"') is False

@@ -284,6 +284,8 @@ class PermissionRule(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     last_used_at = Column(DateTime, nullable=True)
     use_count = Column(Integer, nullable=False, default=0)
+    #: v0.1.66 (0106): the conversation the "Always" was given in, which Remembered answers shows; None before 0106.
+    conversation_id = Column(String(100), nullable=True)
 
 
 class PermissionGrant(Base):

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, request } from '../../api/client';
 import { toast } from '../kit';
+import { isolate } from '../../lib/outsideText';
 import { SECTION_ANCHORS } from './sectionRegistry';
 
 type Device = { address: string; host?: string };
@@ -84,9 +85,16 @@ function AllowedSites() {
   /** The saved list was read: until then a PUT of the whole list would overwrite the saved one with what is shown. */
   const [loaded, setLoaded] = useState(false);
   const [unread, setUnread] = useState(false);
+  /** #1103 review: the sites remembered from a site card ("Always", `network:<host>` rules), counted like these;
+   * shown here, taken back in Remembered answers. */
+  const [remembered, setRemembered] = useState<string[]>([]);
 
   useEffect(() => {
     let alive = true;
+    request<{ kind: string; target: string }[]>('/permissions/rules')
+      .then((rows) => { if (alive && Array.isArray(rows)) setRemembered(rows.filter((r) => r.kind === 'network')
+        .map((r) => r.target.replace(/^network:/, ''))); })
+      .catch(() => undefined);
     request<{ sandbox_allowed_sites?: string }>('/settings')
       .then((body) => { if (alive) { setSites(parseSites(body?.sandbox_allowed_sites)); setLoaded(true); } })
       .catch(() => { if (alive) { setSites([]); setUnread(true); } });
@@ -142,6 +150,19 @@ function AllowedSites() {
             </li>
           ))}
         </ul>
+      )}
+      {remembered.length > 0 && (
+        <div data-testid="remembered-sites" className="space-y-1">
+          <p className="text-[12px] text-subtle-foreground">{t('sandboxNet.sitesRemembered')}</p>
+          <ul className="space-y-1">
+            {remembered.map((site) => (
+              <li key={site} data-testid="remembered-site" title={isolate(site)}
+                className="min-w-0 truncate rounded-lg border border-dashed border-border px-2.5 py-1.5 text-[12px] text-foreground">
+                {site}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <div className="flex flex-wrap gap-1.5">
         <input data-testid="allowed-site-input" value={text} autoComplete="off"

@@ -60,6 +60,12 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     offline = held.pop("offline", None) if held is not None else None
     if offline:
         entry["offline"] = offline                   # S2a-3 step 3: SBX-8's count of unread commands run offline
+    if isinstance(result, dict) and isinstance(result.get("ran"), dict):
+        # v0.1.66: run_command's own window (executors), whole: result_raw is cut at RUN_RAW_CAP, and `ran` comes last.
+        entry["ran"] = {k: result["ran"][k] for k in ("started", "ended") if isinstance(result["ran"].get(k), (int, float))}
+    card_wait = held.pop("card_wait", None) if held is not None else None
+    if card_wait is not None:
+        entry["card_wait_ms"] = card_wait            # v0.1.66: a card for this call was shown and answered
     if isinstance(result, dict) and not ok:
         # RL1: why it didn't run, for the step's label ("refused", not "ran and failed"): R5's `executed: False`, and
         # the refusal's own code.
@@ -103,6 +109,16 @@ def note_offline(reason: str) -> None:
     held = _denial.get()
     if held is not None:
         held["offline"] = reason
+
+
+def note_card_wait(ms: int) -> None:
+    """v0.1.66 step list: a card for the call being handled was shown and answered after `ms` (permissions._ask, the
+    ledger's own wait_ms). It goes on that call's entry and from there on the step's detail, so the list says the
+    step waited for the user only where a card was really shown; other time before a run is never called a wait
+    (#1096 audit). Several cards on one call add up."""
+    held = _denial.get()
+    if held is not None:
+        held["card_wait"] = int(held.get("card_wait") or 0) + max(0, int(ms))
 
 
 def snapshot() -> list[dict]:

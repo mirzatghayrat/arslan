@@ -52,7 +52,11 @@ async def list_rules(db: AsyncSession = Depends(get_session)) -> list[dict]:
     """Every "Always" rule, newest first, with when it was last used and how often. S6: an app still in the old
     Settings › Hands list becomes its rule first, as Hands' own list does (`hands_service.always_apps`)."""
     await hands_service.migrate_always()
-    return [_out(row) for row in await permission_store.list_rules(db)]
+    rows = await permission_store.list_rules(db)
+    # v0.1.66 (remembered sites): each rule names the conversation it was given in, by its title (as grants do)
+    titles = await _titles(db, {r.conversation_id for r in rows if r.conversation_id})
+    return [{**_out(row), "conversation_id": row.conversation_id,
+             "conversation_title": titles.get(row.conversation_id, "") if row.conversation_id else ""} for row in rows]
 
 
 @router.post("/permissions/rules")

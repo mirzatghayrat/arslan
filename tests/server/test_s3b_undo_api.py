@@ -51,7 +51,7 @@ async def _turn(client, text, *, reply=True) -> int:
 
 
 async def _changed_files(run_id, ws):
-    await checkpoints.ensure(run_id, [ws])
+    await checkpoints.ensure(run_id, [ws], written=ws / "notes.md")     # as write_file does: the turn's own
     (ws / "notes.md").write_text("after")
     await checkpoints.finish(run_id)
 
@@ -149,7 +149,7 @@ async def test_both_keeps_the_conversation_when_putting_the_files_back_fails_aft
     second = await _turn(client, "two")
     await _changed_files(second, ws)
 
-    async def refused(run_id):
+    async def refused(run_id, *_):
         raise checkpoints.Refused("running", [999])
     monkeypatch.setattr(checkpoints, "restore_files", refused)
     resp = await _restore(client, second, "both")
@@ -194,7 +194,8 @@ async def test_both_keeps_the_conversation_when_a_file_could_not_be_put_back(cli
     (ws / "plan.md").write_text("before")
     await _turn(client, "one")
     second = await _turn(client, "two")
-    await checkpoints.ensure(second, [ws])
+    await checkpoints.ensure(second, [ws], written=ws / "notes.md")      # as write_file does: the turn's own
+    await checkpoints.ensure(second, [ws], written=ws / "plan.md")
     (ws / "notes.md").write_text("after")
     (ws / "plan.md").write_text("after")
     await checkpoints.finish(second)
@@ -221,8 +222,8 @@ async def test_a_conversation_that_fails_after_the_files_went_back_is_reported_w
     await _changed_files(second, ws)
     real = checkpoints.restore_files
 
-    async def then_a_fire(run_id):
-        out = await real(run_id)
+    async def then_a_fire(run_id, *args):
+        out = await real(run_id, *args)
         await _turn(client, "a scheduled fire meanwhile")
         return out
     monkeypatch.setattr(checkpoints, "restore_files", then_a_fire)
@@ -248,8 +249,8 @@ async def test_a_run_that_starts_while_the_files_go_back_stops_the_conversation(
     await _changed_files(second, ws)
     real = checkpoints.restore_files
 
-    async def then_a_run(run_id):
-        out = await real(run_id)
+    async def then_a_run(run_id, *args):
+        out = await real(run_id, *args)
         monkeypatch.setattr(run_registry, "active_for", lambda cid: [999] if cid == CID else [])
         return out
     monkeypatch.setattr(checkpoints, "restore_files", then_a_run)
@@ -279,7 +280,7 @@ async def test_a_git_folder_that_could_not_go_back_keeps_the_conversation_too(cl
     second = await _turn(client, "two")
     await _changed_files(second, ws)
 
-    async def git_failed(run_id):
+    async def git_failed(run_id, *_):
         return {"run_id": run_id, "later": [], "runs": [{"run_id": run_id, "restored": ["notes.md"], "trashed": [],
                 "user_changed": [], "failed": [], "not_saved": [], "git": "failed"}]}
     monkeypatch.setattr(checkpoints, "restore_files", git_failed)

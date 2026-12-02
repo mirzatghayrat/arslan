@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import load_only
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -748,15 +748,27 @@ async def run_process(run_id: int, db: AsyncSession = Depends(get_session)) -> d
     summary = (await rp.summaries(db, [run_id])).get(run_id, {})
     # INB7-b: when the run ran, so Progress's replay can place each step (entries carry `at`) on its own span. INB7-c3: its
     # conversation, whose changes (GET /conversations/{id}/changes) the inspector's 「改动」 reads.
+    # v0.1.66 plan card: how the run ended (done / stopped / failed, as the phone reads it), so a turn stopped early
+    # shows its unfinished items as not done, never spinning.
+    from server.services.phone_reads import run_state
     return {"run_id": run_id, "status": run.status, "conversation_id": run.conversation_id, **summary,
+            "ended": run_state(run, False),
             "started_at": rp.utc(run.started_at),
             "ended_at": rp.utc(run.ended_at), "entries": rp.entries(list(steps), raw=raw)}
+
+
+class PickedPath(BaseModel):
+    folder: str = Field(max_length=4096)
+    path: str = Field(max_length=4096)
 
 
 class CheckpointRestoreIn(BaseModel):
     what: Literal["files", "conversation", "both"]
     #: S3b: the newest message the box showed; the conversation is taken back only if it hasn't moved on.
     last_message_id: int | None = None
+    #: v0.1.66: the paths the user unticked, left as they are (a move or `.git` whole); everything else that changed
+    #: while the turn ran goes back. None sent (an older client): everything, as before.
+    keep: list[PickedPath] = Field(default_factory=list, max_length=5000)
 
     @model_validator(mode="after")
     def _shown_range(self):
@@ -778,7 +790,7 @@ def _started(run: Run) -> float:
 
 
 @router.get("/runs/{run_id}/checkpoint")
-async def run_checkpoint(run_id: int, db: AsyncSession = Depends(get_session)) -> dict:
+async def run_checkpoint(run_id: int, full: bool = Query(False), db: AsyncSession = Depends(get_session)) -> dict:
     """0.1.63 S3: whether this run's file changes can be undone, and what an undo covers and does not;
     S3b: whether its conversation can (`conversation`, or `reason` why not), how many messages and later
     turns that removes, and how many facts."""
@@ -786,7 +798,8 @@ async def run_checkpoint(run_id: int, db: AsyncSession = Depends(get_session)) -
     run = await db.get(Run, run_id)
     if run is None:
         raise HTTPException(404, detail={"code": "run_not_found"})
-    return {**checkpoints.summary(run_id, _started(run)), **await turn_undo.preview(run_id)}
+    # v0.1.66: `full`, every path the undo puts back named (the box's "and N more").
+    return {**checkpoints.summary(run_id, _started(run), full), **await turn_undo.preview(run_id)}
 
 
 #: INB7-c3: the tools whose first call in a run saves its folder (checkpoints: write_file, edit_file, run_command).
@@ -832,7 +845,8 @@ async def run_changes(run_id: int, db: AsyncSession = Depends(get_session)) -> d
         # Only a call that ran saves the folder: a failed write_file or edit_file, or a refused command, never does.
         state = "expired" if any(isinstance(ref, dict) and ref.get("tool") in _SAVING_TOOLS and ref.get("ok") for ref in tools) else "none"
     if state == "kept":
-        return {"state": "kept", "undone": found["undone"], "paths": found["paths"], "conversation_id": run.conversation_id}
+        return {"state": "kept", "undone": found["undone"], "paths": found["paths"], "conversation_id": run.conversation_id,
+                "legacy": found.get("legacy", False)}                 # v0.1.66: the list is everything (RunInspector)
     return {"state": state, **base}
 
 
@@ -985,13 +999,14 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
     if files and not checkpoints.summary(run_id, _started(run))["exists"]:
         raise HTTPException(404, detail={"code": "none"})
     try:
+        keep = [(one.folder, one.path) for one in body.keep]
         if body.what == "files":
-            return await checkpoints.restore_files(run_id)
+            return await checkpoints.restore_files(run_id, keep)
         if body.what == "conversation":
             return {"conversation": await _with_history(await turn_undo.undo(run_id, last=body.last_message_id))}
 
         async def files_first() -> dict:
-            out = await checkpoints.restore_files(run_id)
+            out = await checkpoints.restore_files(run_id, keep)
             if any(r["failed"] or r.get("git") == "failed" for r in out["runs"]):
                 raise _FilesFailed(out)
             return out

@@ -753,6 +753,7 @@ function makeActions(set: SetState, get: GetState) {
                 ...(steps[i].startedAt ? { ms: Date.now() - steps[i].startedAt! } : {}),
                 status: frame.ok ? "ok" : "error",
                 resultSummary: frame.summary,
+                ...(Array.isArray(frame.plan) ? { plan: frame.plan } : {}),
                 // 0.1.58 §2: a file the step wrote rides as the singular `artifact` (kind "file",
                 // write_file / edit_file); it was dropped here, so written files never showed.
                 artifacts: [...(frame.artifacts ?? []), ...(frame.artifact?.kind === "file" ? [frame.artifact as StoredArtifact] : [])],

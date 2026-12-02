@@ -85,7 +85,8 @@
    "scriptRiskyNoApp": "Run an AppleScript that may delete, send or run commands, outside the sandbox",
    "mcpTool": "Use {{server}}’s {{tool}}?",
    "mcpDestructive": "Use {{server}}’s {{tool}}? It can delete or overwrite data there",
-   "netConnect": "Let commands in this conversation connect to {{host}}?"
+   "netConnect": "Let commands in this conversation connect to {{host}}?",
+   "netAlways": "{{host}} and its subdomains, in every conversation, until you take it back in Settings"
   }
  },
  "zh": {
@@ -173,7 +174,8 @@
    "scriptRiskyNoApp": "运行一段可能删除、发送或运行命令的 AppleScript（在沙盒外运行）",
    "mcpTool": "使用 {{server}} 的 {{tool}}？",
    "mcpDestructive": "使用 {{server}} 的 {{tool}}？它可能删除或覆盖其中的数据",
-   "netConnect": "允许本对话中的命令连接 {{host}}？"
+   "netConnect": "允许本对话中的命令连接 {{host}}？",
+   "netAlways": "{{host}} 及其子域名，在所有对话里，直到你在设置中撤回"
   }
  },
  "ja": {
@@ -261,7 +263,8 @@
    "scriptRiskyNoApp": "削除・送信・コマンド実行の可能性がある AppleScript を実行（サンドボックスの外で実行）",
    "mcpTool": "{{server}} の {{tool}} を使いますか？",
    "mcpDestructive": "{{server}} の {{tool}} を使いますか？そこのデータを削除または上書きする可能性があります",
-   "netConnect": "この会話のコマンドが {{host}} に接続することを許可しますか？"
+   "netConnect": "この会話のコマンドが {{host}} に接続することを許可しますか？",
+   "netAlways": "{{host}} とそのサブドメイン（すべての会話で、設定で取り消すまで）"
   }
  },
  "es": {
@@ -349,7 +352,8 @@
    "scriptRiskyNoApp": "Ejecutar un AppleScript que puede borrar, enviar o ejecutar comandos, fuera del sandbox",
    "mcpTool": "¿Usar {{tool}} de {{server}}?",
    "mcpDestructive": "¿Usar {{tool}} de {{server}}? Puede borrar o sobrescribir datos ahí",
-   "netConnect": "¿Dejar que los comandos de esta conversación se conecten a {{host}}?"
+   "netConnect": "¿Dejar que los comandos de esta conversación se conecten a {{host}}?",
+   "netAlways": "{{host}} y sus subdominios, en todas las conversaciones, hasta que lo retires en Ajustes"
   }
  },
  "de": {
@@ -437,7 +441,8 @@
    "scriptRiskyNoApp": "Ein AppleScript ausführen, das löschen, senden oder Befehle ausführen kann, außerhalb der Sandbox",
    "mcpTool": "{{tool}} von {{server}} verwenden?",
    "mcpDestructive": "{{tool}} von {{server}} verwenden? Es kann dort Daten löschen oder überschreiben",
-   "netConnect": "Befehlen in dieser Unterhaltung erlauben, sich mit {{host}} zu verbinden?"
+   "netConnect": "Befehlen in dieser Unterhaltung erlauben, sich mit {{host}} zu verbinden?",
+   "netAlways": "{{host}} und seine Subdomains, in jedem Gespräch, bis du es in den Einstellungen zurücknimmst"
   }
  },
  "fr": {
@@ -525,7 +530,8 @@
    "scriptRiskyNoApp": "Exécuter un AppleScript qui peut supprimer, envoyer ou lancer des commandes, hors du bac à sable",
    "mcpTool": "Utiliser {{tool}} de {{server}} ?",
    "mcpDestructive": "Utiliser {{tool}} de {{server}} ? Il peut supprimer ou écraser des données là-bas",
-   "netConnect": "Autoriser les commandes de cette conversation à se connecter à {{host}} ?"
+   "netConnect": "Autoriser les commandes de cette conversation à se connecter à {{host}} ?",
+   "netAlways": "{{host}} et ses sous-domaines, dans toutes les conversations, jusqu’à ce que tu le retires dans les Paramètres"
   }
  }
 }
