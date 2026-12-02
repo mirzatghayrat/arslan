@@ -34,33 +34,36 @@ Two cards gain an "Always" choice. Each "Always" is a stored rule that the Setti
 - **Code:** `network` leaves `_NEVER_ALWAYS` (its comment says "Always" waits for a page that lists it, and that page
   exists). `request()` gets an `always_label` and keeps "In this conversation" as its first choice.
 
-### 2. Then commands (revised after the audit, 2026-12-02; built after this note is approved again)
+### 2. Then commands: `git push` only (decided 2026-12-02; built after this note is approved again)
 
-- **An allow-list, not a deny-list.** A rule is rememberable only when its effect is bounded by the project **and** a
-  destination. For beta.1 that's two rules:
-  - `git-push`: to the destination the card reads (`git_config_guard.push_destination`: the remote URL's host and
-    path, as the card already shows them);
-  - `publish`: to its registry (the registry host the command publishes to, the default one when it names none).
-
-  Every other rule is never remembered: `protected-write` (`git config --global`: `core.sshCommand`,
-  `credential.helper`, `core.hooksPath`), `secret-write` (`gh secret set`), `shortcuts`, `login-items`/crontab,
-  `delete-outside`, `send-mail`, `send-message`, `upload`, and any rule added later until it's listed here with a reason.
-- **A remembered send covers only the destination it was given for.** The target is
-  `cmd:<project root>|<rule>|<destination>`. `git push origin main` and `git push` to the same remote URL are covered.
-  These show the card:
-  - `git push https://elsewhere/x.git`, a different destination;
+- **An allow-list of one.** beta.1 remembers `git-push` only: to the destination the card reads
+  (`git_config_guard.push_destination`, the remote's push URL as the card already shows it). `publish` is off the list
+  for now; it comes back later, one form at a time, each with its own reason here. Every other rule is never
+  remembered: `protected-write` (`git config --global`: `core.sshCommand`, `credential.helper`, `core.hooksPath`),
+  `secret-write` (`gh secret set`), `shortcuts`, `login-items`/crontab, `delete-outside`, `send-mail`,
+  `send-message`, `upload`, `publish`, and any rule added later until it's listed here with a reason.
+- **A remembered push covers only the destination and the kind of branch it was given for.** The target is
+  `cmd:<project root>|git-push|<destination>|<default or other>`.
+  - *The branch* (the coordinator's call): a rule remembered while pushing a branch other than the remote's default
+    covers other non-default branches to that destination only. Pushing to the remote's default branch needs a rule
+    remembered on the default branch. A default branch that can't be read counts as the default branch.
+  - `git push` and `git push origin feature` to the same push URL are covered by one "other" rule.
+- **These always show the card**, remembered or not:
+  - a different destination (`git push https://elsewhere/x.git`);
   - a force push (`--force`, `-f`, `--force-with-lease`, a `+` refspec);
   - a delete (`--delete`, `:branch`);
-  - `--mirror` or `--all`;
-  - a push whose destination the card can't read.
-
-  `npm publish --registry https://other` shows the card too.
-- **Which cards:** only when the reader reads the whole line, and every rule the line matched is on the allow-list and
-  remembered for this project and destination. One part that isn't, and the card shows as today. Never for an unread
-  line, and never for a once-only card (outside, remote, run_later, app_data, unsandboxed).
+  - `--mirror`, `--all` or `--tags`;
+  - a destination the card can't read;
+  - **a rewritten destination**: `push_destination` doesn't apply `url.<x>.insteadOf` or `url.<x>.pushInsteadOf`,
+    so if any such entry in the repository's config could apply to the remote's URL, the destination counts as
+    unreadable;
+  - **outgoing CI files**: when the commits it sends touch a CI file (`git_config_guard.outgoing_ci`), or the list
+    can't be read.
+- **Which cards:** only when the reader reads the whole line as one `git push` (`_push_here`) and its only rule is
+  `git-push`. Anything else on the line shows the card as today. Never for an unread line, and never for a once-only
+  card (outside, remote, run_later, app_data, unsandboxed).
 - **"This project"** is the work folder's repository root, else the work folder. With the default work folder, which
-  isn't a repository, "this project" is the whole work folder, so a rule made there is close to global. The page says
-  so ("in your default folder: every project in it").
+  isn't a repository, there is no push to remember (a push needs a repository), so the default folder never gets one.
 - **Surfaces:** as for sites (a Mac window only).
 
 ### Both: what the page shows, and what a remembered site never answers
@@ -91,10 +94,15 @@ Two cards gain an "Always" choice. Each "Always" is a stored rule that the Setti
   - a remembered site is `allow` in another conversation;
   - taking it back in Settings makes it `outside_only` again;
   - the Inbox's "Always allow" stores the same rule.
-- Commands:
-  - "Always" offered for `git push origin main`, but not with `mail`, an unread line, or under the outside card;
-  - the rule answers `git push --force` in the same project and not in another project;
-  - one extra unremembered part shows the card;
+- Commands (`git push` only):
+  - "Always" offered for `git push origin feature`, but not with anything else on the line, an unread line, or under
+    the outside card;
+  - an "other" rule answers `git push origin feature2` to the same push URL in the same project; not in another
+    project, not to another URL, not to the default branch;
+  - a rule given on the default branch answers the default branch; an unreadable default counts as the default;
+  - `--force`, `-f`, `--force-with-lease`, a `+` or `:` refspec, `--delete`, `--mirror`, `--all`, `--tags`: the card;
+  - an `insteadOf` or `pushInsteadOf` entry that could apply: the card;
+  - outgoing commits touching a CI file, or a list that can't be read: the card;
   - taking it back.
 - Fires: a remembered site lets a fire reach it; a remembered command doesn't answer a fire.
 - The audit's ordinary positive cases on top, and a max review.
