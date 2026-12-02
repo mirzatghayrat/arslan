@@ -1,5 +1,7 @@
 # Loosening (3): the user's own work-folder files are not outside content for the network rules
 
+> **Moved to beta.2 (2026-12-02).** Beta.2 replaces the date-based rule here with a copy-based one: `own-files-beta2.md`. This note and its invariants stay as the record of the beta.1 rounds.
+
 ## Invariants (written first after max round 2; every fix and test is against these)
 A file counts as the user's own for the network rules only when all of these hold. If anything can't be read, it isn't
 own.
