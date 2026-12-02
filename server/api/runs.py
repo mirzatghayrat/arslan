@@ -748,7 +748,11 @@ async def run_process(run_id: int, db: AsyncSession = Depends(get_session)) -> d
     summary = (await rp.summaries(db, [run_id])).get(run_id, {})
     # INB7-b: when the run ran, so Progress's replay can place each step (entries carry `at`) on its own span. INB7-c3: its
     # conversation, whose changes (GET /conversations/{id}/changes) the inspector's 「改动」 reads.
+    # v0.1.66 plan card: how the run ended (done / stopped / failed, as the phone reads it), so a turn stopped early
+    # shows its unfinished items as not done, never spinning.
+    from server.services.phone_reads import run_state
     return {"run_id": run_id, "status": run.status, "conversation_id": run.conversation_id, **summary,
+            "ended": run_state(run, False),
             "started_at": rp.utc(run.started_at),
             "ended_at": rp.utc(run.ended_at), "entries": rp.entries(list(steps), raw=raw)}
 

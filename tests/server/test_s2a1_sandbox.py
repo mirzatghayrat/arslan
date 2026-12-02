@@ -421,6 +421,8 @@ async def _dispatch(monkeypatch, command, executor, cards, **args):
         return False
     monkeypatch.setattr(command_gate, "_sandbox_enabled", yes)
     monkeypatch.setattr(command_gate, "_asks_for_everything", no)
+    # a Mac where seatbelt starts, on every runner (on Linux it can't, and every command there would run let out)
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
     monkeypatch.setitem(tool_loop.EXECUTORS, "run_command", executor)
     return await tool_loop._run_tool(
         "run_command", {"command": command, **args}, "{}", ToolTurn(resolve_tools=resolve, emit=lambda e: None,

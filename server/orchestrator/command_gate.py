@@ -844,13 +844,26 @@ ROUTED_NOTE = ("This command can't work inside the sandbox ({rules}); only the u
 #: (`_deletes_only_in_run_temp`).
 _RUN_TEMP_STAND_IN = "./.arslan-run-temp"
 #: #1085 review LOW 3: the one form of the run's temp folder this reads, strictly literal: `"$TMPDIR"`, `"${TMPDIR}"`,
-#: or either followed by a path of plain names (no `$`, glob, escape or `..`), in double quotes, then a word's end.
-_TMPDIR_LITERAL = re.compile(r'"\$(?:\{TMPDIR\}|TMPDIR)((?:/(?!\.\.?(?:/|"))[A-Za-z0-9_.+@-]+)*)/?"(?=$|[\s;&|)])')
+#: or either followed by one plain name (no `$`, glob, escape, `.` or `..`), in double quotes, then a word's end.
+#: S1-R1 follow-up A: one name and no trailing slash. On macOS `rm -rf link/` removes what a link points to, and a
+#: deeper path can pass through a link the same line plants (`tar -x -C "$TMPDIR" … && rm -rf "$TMPDIR/r/l/x"`); a
+#: single name, even a link's, removes only that entry.
+_TMPDIR_LITERAL = re.compile(r'"\$(?:\{TMPDIR\}|TMPDIR)((?:/(?!\.\.?")[A-Za-z0-9_.+@-]+)?)"(?=$|[\s;&|)])')
+#: Every path the stand-in reaches after the substitutions (the cache and run-temp paths written out too): at most one
+#: plain name under it, with no trailing slash (as `_TMPDIR_LITERAL`).
+_STAND_IN_PATH = re.compile(re.escape(_RUN_TEMP_STAND_IN) + r"""([^\s"';&|)]*)""")
+_ONE_NAME = re.compile(r"(?:/(?!\.\.?$)[A-Za-z0-9_.+@-]+)?")
 #: What the rest of the line (the temp paths taken out) may not hold: any other expansion, a glob, an escape or a
 #: quote trick, and a word that sets, reads in or sources the environment or moves a file into the temp folder.
+#: The commands that set, read in or source the environment, move or link a file into the temp folder, or change
+#: folder: in the raw text (`_NOT_LITERAL`) and as the reader gives a command's first word, quotes removed (#1090 review
+#: round 2: `"cd"`, `c"d"`, `cd""` read as `cd`).
+_NOT_LITERAL_WORDS = frozenset({"export", "declare", "typeset", "local", "readonly", "read", "source", ".", "eval", "env",
+                                "exec", "set", "unset", "mv", "ln", "cp", "rsync", "install", "ditto", "cd", "pushd",
+                                "popd", "builtin", "command"})
 _NOT_LITERAL = re.compile(r"""[$\\`'*?\[\]{}]|\bBASH_ENV\b|\bENV=|\bTMPDIR\b"""
-                          r"""|(?:^|[\s;&|(!])(?:export|declare|typeset|local|readonly|read|source|\.|eval|env|exec|set"""
-                          r"""|unset|mv|ln|cp|rsync|install|ditto)(?=$|[\s;&|)])""")
+                          r"""|(?:^|[\s;&|(!])(?:""" + "|".join(sorted(map(re.escape, _NOT_LITERAL_WORDS))) +
+                          r""")(?=$|[\s;&|)])""")
 
 
 def _deletes_only_in_run_temp(command: str, cwd) -> bool:
@@ -870,7 +883,37 @@ def _deletes_only_in_run_temp(command: str, cwd) -> bool:
         stand_in = stand_in.replace(folder, _RUN_TEMP_STAND_IN)
     if stand_in == text or _NOT_LITERAL.search(stand_in) or ".." in stand_in:
         return False
+    if not all(_ONE_NAME.fullmatch(m.group(1)) for m in _STAND_IN_PATH.finditer(stand_in)):
+        return False                    # follow-up A: a deeper path or a trailing slash keeps its card
+    if not _stand_in_words_hold(stand_in):
+        return False
     return terminal_policy.ask_rules(stand_in, cwd=cwd) <= {"force-kill"}
+
+
+def _stand_in_words_hold(stand_in: str) -> bool:
+    """#1090 review: read as the shell reads it, every word that holds the stand-in starts with it and adds at most one
+    plain name (a quote or a quoted blank can't carry a path on: `"<cache>"/l/`, `"<cache>/l /"`). The whole temp
+    folder as a word goes only when it is the line's one command: deleting or recreating it mid-line could swap it for
+    a link the rest of the line then reaches (the S4b revisit list holds the rest)."""
+    from server.services import shell_grammar
+    reading = shell_grammar.read(stand_in)
+    if not reading.understood:
+        return False
+    # #1090 review round 2: as the shell reads it, quotes removed: no command starts with one of those words, and every
+    # command runs in the work folder (a changed or unknown folder: the delete may land through a link)
+    if any(words and words[0].rsplit("/", 1)[-1] in _NOT_LITERAL_WORDS for words in reading.commands):
+        return False
+    if any(folders != ("",) for folders in reading.folders):
+        return False
+    for words in reading.commands:
+        for word in words:
+            if _RUN_TEMP_STAND_IN not in word:
+                continue
+            if not word.startswith(_RUN_TEMP_STAND_IN) or not _ONE_NAME.fullmatch(word[len(_RUN_TEMP_STAND_IN):]):
+                return False
+            if word == _RUN_TEMP_STAND_IN and len(reading.commands) > 1:
+                return False
+    return True
 
 
 def _is_go(command: str, rules: set[str], cwd) -> bool:
@@ -990,7 +1033,8 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     said = card_purpose.shown_name(args.get("why"), 300)
     approved = await confirm_command(command, argv, **({"why": said} if said else {}), **d.net_kw,
                                      **_delete_kw(d, d.run_outside), **d.out_kw,
-                                     **({"run_later": d.later_line} if d.lift and d.later_line else {}))
+                                     **({"run_later": d.later_line} if d.lift and d.later_line else {}),
+                                     **({"let_out": True} if d.outside else {}))   # v0.1.66: it runs outside already
     if not approved:
         result = {"ok": False, "error": _declined("user declined this command", "this command")}
         return result

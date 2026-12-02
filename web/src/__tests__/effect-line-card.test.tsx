@@ -124,3 +124,29 @@ describe("a command word in the title is capped", () => {
     expect(cut.replace("…", "")).toMatch(/^(?:😀)+$/u);                    // no lone surrogate on either side
   });
 });
+
+describe("a card for a command already let out of the sandbox reads like the card that leaves it", () => {
+  it("leads with the code's reading, the reason under Arslan says (a stored grant, the setting off)", () => {
+    const pretty = "git push origin main";
+    card(pretty, { why: "ship the fix", unsandboxed: true, rules: ["git-push"], summary: serverSummary(pretty) });
+    expect(screen.getByTestId("runcmd-purpose").textContent).toMatch(/^runcmd\.purpose\./);
+    expect(screen.getByTestId("runcmd-purpose").textContent).not.toContain("ship the fix");
+    expect(screen.getByTestId("ask-purpose-from")).toHaveTextContent("kit.purposeFromCommand");
+    expect(screen.getByTestId("runcmd-why")).toHaveTextContent("ship the fix");
+  });
+
+  it("shows the whole command, even one read with certainty (the user's decision)", () => {
+    const pretty = "git push origin main";
+    card(pretty, { why: "ship the fix", unsandboxed: true, rules: ["git-push"], summary: serverSummary(pretty) });
+    expect(serverSummary(pretty).unsure).toBe(false);
+    expect(screen.getByTestId("runcmd-command")).toHaveTextContent(pretty);
+    expect(screen.queryByTestId("runcmd-show-command")).toBeNull();
+  });
+
+  it("an unread line there says so and shows the command", () => {
+    const pretty = 'ssh box "uptime';
+    card(pretty, { why: "check", unsandboxed: true, rules: ["unreadable", "remote-shell"], summary: serverSummary(pretty) });
+    expect(screen.getByTestId("runcmd-purpose").textContent).toBe("runcmd.purpose.notAllRead");
+    expect(screen.getByTestId("runcmd-command")).toHaveTextContent(pretty);
+  });
+});

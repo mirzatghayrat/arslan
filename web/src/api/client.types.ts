@@ -132,6 +132,8 @@ export interface RunChangesOut {
 export interface RunProcessOut extends Partial<ProcessSummary> {
   run_id: number;
   status: string;
+  /** v0.1.66: how the run ended (phone_reads.run_state). Older backends omit it. */
+  ended?: "working" | "done" | "stopped" | "failed";
   /** INB7-b: when the run started and ended (UTC, "Z"); ended_at is null while it runs. Older backends omit both. */
   started_at?: string | null;
   ended_at?: string | null;
@@ -149,6 +151,9 @@ export interface RunProcessOut extends Partial<ProcessSummary> {
     summary?: string;
     /** RL1: refused before it ran, with the refusal's code. Older backends omit it. */
     refused?: string;
+    /** v0.1.66: a command's own run time and the time its step waited for a click (only with its `ran` window). */
+    run_ms?: number;
+    wait_ms?: number;
     detail?: { view: string; error?: string | null; [key: string]: unknown };
     raw?: { args: string; result: string };
   }[];
@@ -159,6 +164,8 @@ export interface ProcessSummary {
   steps: number;
   failed: number;
   ms: number | null;
+  /** v0.1.66: the turn kept a plan (update_plan), so its reply opens with the plan card showing. */
+  plan?: boolean;
   usage?: StreamUsage | null;
 }
 
@@ -301,6 +308,8 @@ export interface ToolStep {
   argsSummary: string;
   status: "running" | "ok" | "error";
   resultSummary?: string;
+  /** v0.1.66 plan card: an accepted update_plan's whole list, from its tool_result frame. */
+  plan?: { text: string; status: "pending" | "in_progress" | "done" }[];
   /** SVG markup from a backend render_chart tool_result artifact. NEVER from LLM message text. */
   artifactSvg?: string;
   /** ECharts option object from a backend render_chart tool_result artifact (kind: "echarts"). NEVER from LLM message text. */
@@ -869,6 +878,8 @@ export type ArslanServerMessage =
       ok: boolean;
       summary: string;
       artifacts?: StoredArtifact[];
+      /** v0.1.66 plan card: an accepted update_plan's whole list. */
+      plan?: ToolStep["plan"];
       // Legacy SVG artifact carries `content`; the ECharts artifact carries `spec`
       // (a plain-JSON ECharts option object); the pptx artifact carries base64 file bytes.
       // All come ONLY from the backend.
