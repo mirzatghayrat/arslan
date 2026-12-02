@@ -1262,12 +1262,13 @@ def _deletes_outside(texts: tuple[str, ...]) -> bool:
                 words = shlex.split(match.group(2), comments=False, posix=True)
             except ValueError:
                 return True                     # the text cannot say what it deletes
-            targets = [w for w in words if not w.startswith("-") or w == "-"]
-            if not targets or any(_outside_target(w) for w in targets):
+            plain = [w for w in words if not w.startswith("-") or w == "-"]
+            # #1109 review 3: what follows `--` is a target too; a line with no plain target asks, as before.
+            if not plain or any(_outside_target(w) for w in _delete_operands(words)):
                 return True
         for match in _FIND_DELETE.finditer(text):
-            starts = match.group(1).split()
-            if not starts or starts[0].startswith("-") or _outside_target(starts[0]):
+            words = match.group(1).split()
+            if not words or words[0].startswith("-") or any(_outside_target(w) for w in _find_starts(words)):
                 return True
     return False
 
@@ -1387,61 +1388,137 @@ def _links_out(real_folder, folder: str, word: str) -> bool:
     return resolved != real and not resolved.startswith(real.rstrip("/") + "/")
 
 
-#: v0.1.66 (the same-line property): programs that change no path, so a line made of them and `mkdir` can't have
-#: changed what a later delete's path leads to.
+#: v0.1.66 (the same-line property): programs that can't change where a path leads, so a line made of them, `mkdir` and
+#: the deleters (a removed folder leads nowhere: there is nothing in it to delete) can't have changed what a delete's
+#: path leads to.
 _READ_ONLY_STEPS = frozenset({"cd", "pwd", "echo", "printf", "ls", "cat", "true", "false", "test", "[", "grep",
                               "wc", "head", "tail", "sort", "uniq", "date", "whoami", "id", "stat", "file", "which"})
-_LITERAL_PATH = re.compile(r"/[\w.@%+=,:/-]*")
+#: A word part the shell may expand: a glob, a variable, a command, `~` or a brace. Never followed as a name.
+_EXPANDS = re.compile(r"[*?\[\]{}$`~\\]")
+
+
+def _delete_operands(args) -> list[str]:
+    """A deleter's operands: words that aren't options, and every word after `--` (`rm -rf -- -x/*`)."""
+    out, ended = [], False
+    for word in args:
+        if ended or not word.startswith("-") or word == "-":
+            out.append(word)
+        elif word == "--":
+            ended = True
+    return out
+
+
+def _find_starts(args) -> list[str]:
+    """Every path a find starts from: the words before its first option or expression (`find sub d/ -delete`)."""
+    starts = []
+    for word in args:
+        if word.startswith(("-", "(", "!", ")")):
+            break
+        starts.append(word)
+    return starts or ["."]
+
+
+def _join_dir(base: str, path: str) -> str:
+    return path if path.startswith(("/", "~", "$")) or base in ("", ".") else f"{base.rstrip('/')}/{path}"
+
+
+def _git_clean_dir(args) -> str | None:
+    """Where a `git … clean` deletes, read as a cd (#1109 review 4): its `-C` folders in turn, then `--work-tree` from
+    there. None when the words aren't a clean."""
+    here, tree, i = ".", None, 0
+    while i < len(args):
+        word = args[i]
+        if word == "clean":
+            return _join_dir(here, tree) if tree is not None else here
+        if word == "-C" and i + 1 < len(args):
+            here, i = _join_dir(here, args[i + 1]), i + 2
+        elif word.startswith("-C") and len(word) > 2:
+            here, i = _join_dir(here, word[2:]), i + 1
+        elif word == "--work-tree" and i + 1 < len(args):
+            tree, i = args[i + 1], i + 2
+        elif word.startswith("--work-tree="):
+            tree, i = word.split("=", 1)[1], i + 1
+        elif word in ("-c", "--git-dir", "--namespace", "--exec-path", "--config-env") and i + 1 < len(args):
+            i += 2
+        elif word.startswith("-"):
+            i += 1
+        else:
+            return None                                  # another git command: not a clean
+    return None
+
+
+def _real_dirs(path: str) -> bool:
+    """Every part of `path` exists and is a directory, not a link: what bash's logical `cd` and the kernel agree on."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode)
 
 
 def _inside_literal(folder: str, real_folder) -> str:
-    """v0.1.66 (absolute cd): a `cd` folder written as a literal absolute path (no variable, glob, `~`, quote or `..`)
-    whose real path is the working folder or inside it, as the relative path from there ("" for the folder itself),
-    so relative deletes after it read as from the working folder. Anything else unchanged."""
-    if not folder.startswith("/") or not _LITERAL_PATH.fullmatch(folder) or ".." in folder.split("/"):
+    """v0.1.66 (absolute cd): a `cd` folder written as a literal absolute path (the reader gives no folder for an
+    unquoted variable, glob or `~`; a quoted one is a literal name) without `..`, that leads into the working folder, as the relative path from there ("" for the folder itself), so relative deletes
+    after it read as from the working folder. The working folder is found by identity along the path; every part
+    below it must be a directory that isn't a link (#1109 review 1 and 6: bash 3.2 retries a folded path that isn't a
+    directory unfolded, and the kernel then follows the link). Anything else unchanged, so it reads as outside."""
+    if not folder.startswith("/") or ".." in folder.split("/"):
         return folder
     real = real_folder()
     if real is None:
         return folder
-    try:
-        resolved = os.path.realpath(folder)
-    except (OSError, ValueError):
+    parts = [part for part in folder.split("/") if part not in ("", ".")]
+    for cut in range(len(parts) + 1):                     # the shortest prefix that is the working folder itself
+        try:
+            if os.path.samefile("/" + "/".join(parts[:cut]), real):
+                break
+        except OSError:
+            continue
+    else:
         return folder
-    if resolved == real:
-        return ""
-    return os.path.relpath(resolved, real) if resolved.startswith(real.rstrip("/") + "/") else folder
+    below = parts[cut:]
+    if not all(_real_dirs(os.path.join(real, *below[:depth])) for depth in range(1, len(below) + 1)):
+        return folder
+    return "/".join(below)
 
 
-def _line_may_have_moved(before, real_folder, folder: str, word: str) -> bool:
+def _line_may_have_moved(others, real_folder, folder: str, word: str) -> bool:
     """v0.1.66 (the same-line property, outside the sandbox): whether a delete of `word` from `folder` (relative to
-    the working folder) goes through a folder the line itself may have changed: any earlier command that isn't a
-    known read-only program or `mkdir` (`_READ_ONLY_STEPS`), or a folder on the way that is a link, or that doesn't
-    exist and no plain `mkdir` earlier made. A path the text alone can't place is left to the other rules."""
+    the working folder) goes through a folder the line itself may have changed. That is: any OTHER command in the line,
+    before or after it in the text (a loop or a background job runs them in any order: #1109 review 2), that isn't a
+    known read-only program, a deleter or `mkdir`; or a folder on the way that isn't a directory, is a link, has a part
+    the shell may expand (a glob: review 3), or is `..`; or one that doesn't exist and no plain `mkdir` in the line
+    makes. A path the text alone can't place (`/…`, `~…`, `$…`) is left to the other rules."""
     path = _joined(folder, word) if folder else word
     if not path or path.startswith(("/", "~", "$")):
         return False
-    parts = [p for p in path.split("/") if p not in ("", ".")]
-    on_way = parts if path.endswith("/") or word in (".", "") else parts[:-1]
+    raw = path.split("/")
+    parts = [part for part in raw if part not in ("", ".")]
+    on_way = parts if raw[-1] in ("", ".", "..") else parts[:-1]      # `d/`, `d/.` and `d/..` go through d
     if not on_way:
         return False
-    names = [w[0].rsplit("/", 1)[-1].lower() for w in before if w]
-    if any(n not in _READ_ONLY_STEPS and n != "mkdir" for n in names):
+    if any(part == ".." or _EXPANDS.search(part) for part in on_way):
         return True
-    made = {os.path.normpath(_joined(f, m)) if f else os.path.normpath(m)
-            for w in before if w and w[0].rsplit("/", 1)[-1].lower() == "mkdir"
-            for f in ("",) for m in w[1:] if not m.startswith("-")}
+    names = [w[0].rsplit("/", 1)[-1].lower() for w in others if w]
+    if any(n not in _READ_ONLY_STEPS and n not in _MOVED_DELETERS and n != "mkdir" for n in names):
+        return True
+    made = {os.path.normpath("/".join(m.split("/")[:depth]))
+            for w in others if w and w[0].rsplit("/", 1)[-1].lower() == "mkdir"
+            for m in _delete_operands(w[1:]) for depth in range(1, len(m.split("/")) + 1)}
     real = real_folder()
     if real is None:
         return True
     for depth in range(1, len(on_way) + 1):
         step = "/".join(on_way[:depth])
         try:
-            if stat.S_ISLNK(os.lstat(os.path.join(real, step)).st_mode):
-                return True
+            st = os.lstat(os.path.join(real, step))
         except FileNotFoundError:
             if os.path.normpath(step) not in made:
                 return True
+            continue
         except OSError:
+            return True
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
             return True
     return False
 
@@ -1591,32 +1668,50 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
             # Losing that extent must not discard all path evidence toward run.
             return True, True
 
+    # #1109 review 1: an absolute cd written with `..` reads as before, outside. The reader folds it as bash's logical
+    # cd does, but bash 3.2 retries the path unfolded when the folded one isn't a directory, and the kernel then follows
+    # a link on the way (`cd <wf>/up/../Documents` with `up -> ..`).
+    dotdot = any(w and w[0].rsplit("/", 1)[-1].lower() in ("cd", "pushd")
+                 and any(a.startswith("/") and ".." in a.split("/") for a in w[1:]) for w in reading.commands)
     outside = protected = False
     for index, (words, folders) in enumerate(zip(reading.commands, reading.folders)):
         name, args = words[0].rsplit("/", 1)[-1].lower(), words[1:]
-        cleans = name == "git" and "clean" in args
-        if name not in _MOVED_DELETERS | _MOVED_FINDERS | _MOVED_WRITERS and not cleans:
+        clean_dir = _git_clean_dir(args) if name == "git" else None
+        if name not in _MOVED_DELETERS | _MOVED_FINDERS | _MOVED_WRITERS and clean_dir is None:
             continue
         # #872 review B1: `()` is a change of folder the reader can't follow (`folders_known`): from a known starting
         # folder, a relative path after it may be anywhere, so the path rules ask (fail closed).
-        folders = tuple(_inside_literal(f, real_folder) for f in folders)
+        if not dotdot:
+            folders = tuple(_inside_literal(f, real_folder) for f in folders)
         unknown, moved = not folders, tuple(f for f in folders if f)
-        operands = [w for w in args if not w.startswith("-") or w == "-"]
-        if outside_run and (name in _MOVED_DELETERS or cleans or (name in _MOVED_FINDERS and "-delete" in args)):
-            targets = (["."] if cleans else [args[0] if args and not args[0].startswith("-") else "."]
-                       if name in _MOVED_FINDERS else operands)
-            outside |= any(_line_may_have_moved(reading.commands[:index], real_folder, f, w)
-                           for f in (folders or ("",)) for w in targets)
-        if cleans:
+        plain = [w for w in args if not w.startswith("-") or w == "-"]
+        operands = _delete_operands(args) if name in _MOVED_DELETERS else plain
+        finds = name in _MOVED_FINDERS and "-delete" in args
+        # #1109 review 2: every OTHER command in the line counts, before or after it: a loop or `&` runs them in any order.
+        others = reading.commands[:index] + reading.commands[index + 1:]
+        if clean_dir is not None:
+            # #1109 review 4: `git -C d clean`, `--work-tree` and `cd /abs && git clean` delete where a cd would lead.
+            if clean_dir.startswith("/") and not dotdot:
+                clean_dir = _inside_literal(clean_dir, real_folder) or "."
+            if outside_run:
+                paths = ([clean_dir] if clean_dir.startswith(("/", "~", "$")) or not folders
+                         else [_joined(f, clean_dir) if f else clean_dir for f in folders])
+                outside |= unknown or any(
+                    _outside_target(path) or _links_out(real_folder, "", path.rstrip("/") + "/")
+                    or _line_may_have_moved(others, real_folder, "", path.rstrip("/") + "/") for path in paths)
             continue
+        if outside_run and (name in _MOVED_DELETERS or finds):
+            targets = _find_starts(args) if finds else operands
+            outside |= any(_line_may_have_moved(others, real_folder, f, w)
+                           for f in (folders or ("",)) for w in targets)
         if name in _MOVED_DELETERS:
-            outside |= unknown or (bool(moved) and (not operands or any(
+            outside |= unknown or (bool(moved) and (not plain or any(
                 _outside_target(_joined(f, w)) for f in moved for w in operands)))
             outside |= any(_links_out(real_folder, f, w) for f in folders for w in operands)
-        elif name in _MOVED_FINDERS and "-delete" in args:
-            start = args[0] if args and not args[0].startswith("-") else "."
-            outside |= unknown or any(_outside_target(_joined(f, start)) for f in moved)
-            outside |= any(_links_out(real_folder, f, start) for f in folders)
+        elif finds:
+            starts = _find_starts(args)                    # #1109 review 3: every start, not the first
+            outside |= unknown or any(_outside_target(_joined(f, start)) for f in moved for start in starts)
+            outside |= any(_links_out(real_folder, f, start) for f in folders for start in starts)
         elif name in _MOVED_WRITERS:
             protected |= any(_protected(moved, w) or (unknown and _relative(w)) for w in operands)
     protected |= any(_protected(folders, target) or (not folders and _relative(target))
