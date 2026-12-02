@@ -188,6 +188,10 @@ def test_run_python_in_a_venv_reached_through_a_link(T, A):
 """
 
 
+#: v0.1.66 (the per-profile launchctl follow-up): an MCP server's profile ends with the commands profile's exec deny.
+NO_LAUNCHCTL = '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
+
+
 def test_installed_mcp_server(T, A, monkeypatch):
     """SBX-4: on the shared base. The protected paths close after the grants (a protected file is a literal
     now, as in the commands profile; a granted link appears twice), then the runtimes and the server's own
@@ -231,7 +235,7 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (allow file-read* file-write* file-map-executable (subpath "<T>/mcp"))
 (deny file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-write* (subpath "<T>/home/Library/Caches") (subpath "<T>/home/.cache") (subpath "<T>/home/.npm"))
-""" + RUN_LATER_TEXT + _shown(home_text(), T)
+""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL
     assert _shown(capability_sandbox.profile(root=A / "mcp", folders=[], network=False, read=[]), T) == """\
 (version 1)
 (deny default)
@@ -264,7 +268,7 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (allow file-read* file-write* file-map-executable (subpath "<T>/mcp"))
 (deny file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-write* (subpath "<T>/home/Library/Caches") (subpath "<T>/home/.cache") (subpath "<T>/home/.npm"))
-""" + RUN_LATER_TEXT + _shown(home_text(), T)
+""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL
 
 
 def test_ssh():

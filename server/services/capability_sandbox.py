@@ -108,6 +108,12 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
         rules.deny("file-write*", *map(literal, held))
     if hold.by_name:
         rules.deny("file-write*", *hold.by_name)
+    # v0.1.66 (the launchd gap, as for commands in #1052): no launchctl, by the system's path or any executable named
+    # launchctl (a link in a granted folder is judged by its real path, a copy by its name). Measured before this: a
+    # server's `/bin/launchctl disable gui/<uid>/<label>` changed launchd's state, started directly, through env, or
+    # through a link in a granted folder; a copy was killed by AMFI. A server's own code talking to launchd directly
+    # (libxpc) stays the open gap #1052 names.
+    rules.deny("process-exec", *command_sandbox._no_launchctl())
     return text + "".join(rules.text().splitlines(True)[2:])         # its rules, without a second header
 
 
