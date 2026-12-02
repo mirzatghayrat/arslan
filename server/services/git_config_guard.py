@@ -519,7 +519,96 @@ def push_destination(folder: Path, command: str) -> list[str] | None:
     repository = _own_repository(folder) if args is not None else None
     if repository is None:
         return None
+    picked = _pushed_remote(*repository, args)
+    if picked is None:
+        return None
+    name, pairs = picked
+    urls = [v for k, v in pairs if k == f"remote.{name}.pushurl"] or [v for k, v in pairs if k == f"remote.{name}.url"]
+    if not urls and ("/" in name or name in (".", "..")):
+        urls = [name]                                 # not a remote's name: git takes it as a url or a path
+    return [without_credentials(url) for url in urls if url] or None
+
+
+#: v0.1.66 (remembered git push): a forced push, in any spelling `_PUSH_FLAGS` reads past.
+_FORCE = re.compile(r"--force(?:-with-lease(?:=\S*)?|-if-includes)?|-[46nquv]*f[46dfnquv]*")
+#: The url rewrites git applies when it pushes, which `push_destination` doesn't: `url.<base>.insteadOf` and
+#: `url.<base>.pushInsteadOf`, each a prefix of the urls it rewrites.
+_REWRITES = frozenset({"insteadof", "pushinsteadof"})
+#: The user's and the system's git config files, which `_env` leaves out of every reading.
+_USER_CONFIGS = (".gitconfig", ".config/git/config")
+_SYSTEM_CONFIGS = ("/etc/gitconfig", "/opt/homebrew/etc/gitconfig", "/usr/local/etc/gitconfig",
+                   "/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig",
+                   "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig")
+
+
+def remembered_push(folder: Path, command: str, home: Path | None = None) -> str | None:
+    """v0.1.66 (remembered git push, docs/plans/0166/remembered-approvals.md): what a remembered "Always" for this push
+    is keyed on, `<destination>|<default or other>`, or None when the card stays this time only. Only a plain push of
+    the current branch the card can read whole: one `git push` (`_push_here`), no force, delete, mirror, all or tags
+    (`_FORCE`, `_outgoing_refs`), its outgoing files listed with no CI file among them (`outgoing_ci` is `[]`), one
+    push url (`push_destination`), and no url rewrite that could apply: none in the repository's config (includes
+    followed) or in the user's or the system's config could apply to its url (`_may_rewrite`). The
+    branch it updates on the remote (its upstream's there, else its own name) is `default` when it is the remote's
+    default branch or that can't be read (`refs/remotes/<remote>/HEAD`), else `other`."""
+    args = _push_here(command)
+    if args is None or any(_FORCE.fullmatch(word) for word in args) or _outgoing_refs(args) is None:
+        return None
+    if outgoing_ci(folder, command) != []:
+        return None                                   # a CI file goes, or the list couldn't be read: the card shows
+    urls = push_destination(folder, command)
+    repository = _own_repository(folder)
+    if not urls or len(urls) != 1 or repository is None:
+        return None
     entry, listing = repository
+    picked = _pushed_remote(entry, listing, args)
+    if picked is None:
+        return None
+    remote, pairs = picked
+    raw = [v for k, v in pairs if k == f"remote.{remote}.pushurl"] or [v for k, v in pairs if k == f"remote.{remote}.url"]
+    own = [v for k, v in pairs if k.lower().startswith("url.") and k.lower().rpartition(".")[2] in _REWRITES]
+    if len(raw) != 1 or _may_rewrite(raw[0], own, home or Path.home()):
+        return None
+    current = _each([entry], _CURRENT)[entry]
+    branch = current.decode("utf-8", errors="surrogateescape").strip().removeprefix("refs/heads/") if current else ""
+    if not branch:
+        return None
+    marks = _each([entry], _UPSTREAM)[entry]
+    upstream = next((line[1:] for line in (marks or b"").decode("utf-8", errors="surrogateescape").split("\n")
+                     if line.startswith("*")), "")
+    target = upstream.removeprefix(f"refs/remotes/{remote}/") if upstream.startswith(f"refs/remotes/{remote}/") \
+        else branch
+    head = _each([entry], ("symbolic-ref", "-q", f"refs/remotes/{remote}/HEAD"))[entry]
+    default = head.decode("utf-8", errors="surrogateescape").strip().removeprefix(f"refs/remotes/{remote}/") \
+        if head else ""
+    return f"{urls[0]}|{'other' if default and target != default else 'default'}"
+
+
+def _may_rewrite(url: str, own: list[str], home: Path) -> bool:
+    """Whether a url rewrite could apply to `url` as git pushes it: a prefix `own` (the repository's) or the user's or
+    the system's config (`_USER_CONFIGS`, `_SYSTEM_CONFIGS`, each read by git's own reader with includes not followed:
+    `parse`) names. A file that has an include, or can't be read, counts as one that could."""
+    prefixes = list(own)
+    with tempfile.TemporaryDirectory(prefix="arslan-git-rewrite-") as name:
+        scratch = Path(name) / "home"
+        scratch.mkdir()
+        for path in [*(home / each for each in _USER_CONFIGS), *map(Path, _SYSTEM_CONFIGS)]:
+            if not os.path.lexists(path):
+                continue
+            try:
+                values, _ = parse(path, scratch)
+            except GuardError:
+                return True
+            for (section, _sub, variable), found in values.items():
+                if section in ("include", "includeif"):
+                    return True
+                if section == "url" and variable in _REWRITES:
+                    prefixes.extend(found)
+    return any(prefix and url.startswith(prefix) for prefix in prefixes)
+
+
+def _pushed_remote(entry: Path, listing: bytes, args: tuple[str, ...]) -> tuple[str, list[tuple[str, str]]] | None:
+    """The remote a push's words send to, as git picks it (`push_destination`), with the repository's config pairs;
+    None when git gave no answer or an option isn't read past."""
     word = name = next((w for w in args if not _PUSH_FLAGS.fullmatch(w)), None)
     if word is None:
         marks = _each([entry], _PUSH_TO)[entry]
@@ -530,11 +619,7 @@ def push_destination(folder: Path, command: str) -> list[str] | None:
         return None                                   # git gave no answer, or an option not read past
     pairs = [(k, v) for k, v in pairs if not k.startswith("remote./")]      # git ignores a remote named from "/"
     remotes = {key[7:].rpartition(".")[0] for key, _ in pairs if key.startswith("remote.")} - {""}
-    name = name or (min(remotes) if len(remotes) == 1 else "origin")
-    urls = [v for k, v in pairs if k == f"remote.{name}.pushurl"] or [v for k, v in pairs if k == f"remote.{name}.url"]
-    if not urls and ("/" in name or name in (".", "..")):
-        urls = [name]                                 # not a remote's name: git takes it as a url or a path
-    return [without_credentials(url) for url in urls if url] or None
+    return name or (min(remotes) if len(remotes) == 1 else "origin"), pairs
 
 
 #: Off the allowlist, by key: the (file, value) pairs reached through an included file (not a config git reads

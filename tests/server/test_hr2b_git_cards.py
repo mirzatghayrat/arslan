@@ -96,7 +96,9 @@ async def _push_card(monkeypatch, folder: Path | None, command: str = "git push"
     with permissions.asking_with(asker):
         assert await command_confirm.Confirmations("c1").command(command, []) is True
     [frame] = asker.frames
-    assert frame["type"] == "propose_run_command" and frame["rules"] == ["git-push"] and frame["options"] == ["once"]
+    # v0.1.66: a plain push it can key may also be remembered (tests/server/test_remembered_push_0166.py)
+    assert frame["type"] == "propose_run_command" and frame["rules"] == ["git-push"]
+    assert frame["options"] in (["once"], ["once", "always"])
     return frame
 
 

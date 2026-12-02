@@ -503,7 +503,7 @@ async def runs_unsandboxed(conversation_id: str | None = None) -> bool:
 
 def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_all: bool = False,
                      network: bool = False, unsandboxed: bool = False, lang: str | None = None, why: str = "", delete_mode: str = "",
-                     run_later=()):
+                     run_later=(), remembered: str = ""):
     """A command card as a permission request, by the command's layer (S2a-2):
 
     - layer ② or `unreadable` (it matched rules): this time only; nothing is remembered and no stored
@@ -532,7 +532,12 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
     none). Then the card is this time only, whatever else it would offer: no "In this conversation", no "Always", and
     no stored grant or rule answers it (`once_only`), so only a click on this command's own card lets the write
     happen; and it never joins an identical waiting ask (`never_joined`), so one click runs one command. Its title
-    names the file (`card_purpose.phrase`)."""
+    names the file (`card_purpose.phrase`).
+
+    `remembered` (v0.1.66, remembered git push): `<project>|git-push|<destination>|<default or other>`, given by
+    `Confirmations.command` only for a `git push` it can remember (`git_config_guard.remembered_push`). Then the card
+    is this time or "Always" (a Mac window only: `permissions._WINDOW_ALWAYS_ONLY`), its target `cmd:<that>`, and a
+    rule given for it answers the same push later (`_find_standing`)."""
     from server.services import card_purpose, permissions, task_service
     net = " It will use the network, this time." if network else ""
     later = {"once_only": True, "conversation_ok": False, "never_joined": True} if run_later else {}
@@ -556,6 +561,10 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
         elif unsandboxed:
             where = " It runs outside the sandbox, this once."
         old = f"Run `{shell[:80]}`?{where}{net}"
+        if remembered and rules == ["git-push"] and not (unsandboxed or run_later or network or bare):
+            return permissions.Request(kind="command", target="cmd:" + remembered, title=plain(old), model_title=old
+                                       if lang else "", detail=shell, conversation_ok=False,
+                                       always_label=push_label(remembered, lang or "en"), frame=frame)
         return permissions.Request(kind="command", target="rules:" + "|".join(rules),
                                    title=plain(old, shortcut_as_you=bool(bare) and "shortcuts" in rules, outside=bool(bare),
                                                unsandboxed=unsandboxed),
@@ -574,6 +583,20 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
                                title=plain(f"Run `{shell[:80]}` outside the sandbox?{net}", unsandboxed=True),
                                model_title=f"Run `{shell[:80]}` outside the sandbox?{net}" if lang else "", detail=shell,
                                frame={**frame, "unsandboxed": True} if frame else None, **later)
+
+
+def push_label(remembered: str, lang: str = "en") -> str:
+    """v0.1.66 (remembered git push): what the card's "Always:" grants, in `lang`: pushes to that destination from
+    that project, to the remote's default branch or to its other branches (`card.pushAlwaysDefault`/`Other`), each
+    path cleaned as a name is and set in a bidi isolate."""
+    from server.orchestrator import untrusted
+    from server.services import card_purpose
+    project, _rule, destination, kind = remembered.rsplit("|", 3)
+
+    def shown(text: str) -> str:
+        return f"\u2068{untrusted.clean_name(text, card_purpose.HEADING_PART_MAX)}\u2069"
+    key = "pushAlwaysDefault" if kind == "default" else "pushAlwaysOther"
+    return card_purpose._say(lang, "card", key, {"destination": shown(destination), "project": shown(project)})
 
 
 def _paused_clock():
