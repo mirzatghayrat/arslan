@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 
 from arslan.execution_budget import BudgetExceeded, governed
 from arslan.llm import tool_names, trajectory, usage_sink
@@ -380,18 +381,49 @@ _LONG_TURN_NOTE = (f"This turn has been working for {LONG_TURN_S // 60} minutes.
 #: v0.1.66 (restriction inventory item 6, the user's "reply padding"): the lines come only where they add something.
 #: Four fixed lines after any two working steps padded short jobs that worked and were checked; now each line is
 #: written only when it has something to say, and none for a small change that worked and was checked.
-_CLOSING_NOTE = ("This turn used tools in several steps. End your final reply with up to four short lines, in the "
-                 "reply's language, and only the ones that have something to say: what you did; how you checked it; "
-                 "what you did not check (call it unverified, in the reply's language, e.g. 未核对 in Chinese); what "
-                 "the user should watch. Leave out a line with nothing in it; a small change that worked and that "
-                 "you checked needs none. Skip them if the user asked a question and you only looked things up to "
-                 "answer it.")
+_CLOSING_NOTE = ("This turn used tools in several steps. If anything you did is unverified, end your final reply with "
+                 "one short line naming it, in the reply's language (unverified: … in English, 未核对：… in Chinese). If "
+                 "everything was checked, add nothing. Skip it if the user asked a question and you only looked "
+                 "things up to answer it.")
 
 
 #: Looking, not working, though task_service.effect_of (which also decides retries) calls them external writes: they
 #: search, find or probe and change nothing. For the closing lines only (#701 review). find_tools is how a turn reaches
 #: my_status (itself a read), so a version question is two steps of looking (SMART-5 round 2).
 _LOOKS_ONLY = frozenset({"conversation_search", "find_capability", "find_tools", "scan_local_network", "ssh_probe"})
+
+
+#: Files whose content an answer may make claims from (CLAIMS_MATCH_SOURCES's document and table rules); code isn't.
+_SOURCE_DOCS = (".md", ".txt", ".pdf", ".csv", ".tsv", ".xlsx", ".xls", ".docx", ".doc", ".html", ".htm", ".json", ".rtf")
+_CARRIED_WEB = re.compile(r"(?m)^- (?:web_search|web_extract|browser_\w+|mcp_\w+)\b")
+
+
+def _reads_sources(request: TurnRequest, tool_trace: list) -> bool:
+    """v0.1.66 (restriction inventory item 5): whether this turn reads something it might make claims from, so the
+    evidence rules (answer_rules.EVIDENCE_RULES) join its status block. Once true it stays true: each test reads what
+    only grows (the trace) or doesn't change (the message, the history).
+    - a web read that worked this turn (untrusted.from_the_web: web_search, web_extract, browser_*, mcp_*);
+    - an attached document (the message's "[Attached material]");
+    - a read of a document or data file (_SOURCE_DOCS), never code;
+    - research carried from earlier: a recall or conversation_search that returned a link, or a history turn whose
+      tool block shows a web read ("so which one is cheaper?" after last turn's search).
+    A link in the user's message on its own is not one (audit): "download this video <link>" acts on it, cites nothing."""
+    from server.orchestrator.untrusted import from_the_web
+    for call in tool_trace:
+        result = call.get("result") if isinstance(call.get("result"), dict) else {}
+        if result.get("ok") is not True:
+            continue
+        tool, args = str(call.get("tool") or ""), call.get("args") if isinstance(call.get("args"), dict) else {}
+        if tool != "run_command" and from_the_web(tool, args):
+            return True
+        if tool == "read_file" and str(args.get("path") or "").lower().endswith(_SOURCE_DOCS):
+            return True
+        if tool in ("recall", "conversation_search") and "http" in json.dumps(result, ensure_ascii=False, default=str):
+            return True
+    if str(request.user_content or "").startswith("[Attached material]"):
+        return True
+    return any(isinstance(m.get("content"), str) and "<turn_tools>" in m["content"] and _CARRIED_WEB.search(m["content"])
+               for m in request.history or [] if isinstance(m, dict))
 
 
 async def _did_work(tool_trace: list, work: dict) -> bool:
@@ -1139,6 +1171,9 @@ async def _step_notes(request: TurnRequest, state: TurnState, mode: StepMode) ->
             "turn_long", await runtime_messages.selected_locale(), minutes=LONG_TURN_S // 60)})
     if tool_steps >= 2 and _host_turn(caller, progress_lane) and await _did_work(tool_trace, work):
         notes.append(_CLOSING_NOTE)
+    if _reads_sources(request, tool_trace):
+        from server.orchestrator.answer_rules import EVIDENCE_RULES
+        notes.append(EVIDENCE_RULES)
     state.finish_steps, state.long_turn_told = finish_steps, long_turn_told
     return notes, wrap_up
 
