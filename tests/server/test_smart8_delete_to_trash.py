@@ -237,7 +237,7 @@ async def _run(monkeypatch, args, *, sandbox_on, available=True, exec_=None, cli
 
 async def test_with_no_sandbox_an_allowed_delete_goes_to_the_trash(monkeypatch):
     ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=False)
-    assert asked == [{"delete": "trash"}] and ex.ran == [True]
+    assert asked == [{"delete": "trash", "let_out": True}] and ex.ran == [True]
 
 
 async def test_the_outside_card_moves_it_to_the_trash_too(monkeypatch):
@@ -260,7 +260,7 @@ async def test_a_delete_that_cant_be_read_runs_as_before_and_its_card_says_perma
     # HR-3 part 1: outside the sandbox an unread command may write a file that runs later, so only the user's click
     # on its card runs it (a yes with no recorded click runs nothing).
     ex, asked = await _run(monkeypatch, {"command": command}, sandbox_on=False, click=True)
-    assert asked == [{"delete": "permanent"}] and ex.ran == [False]
+    assert asked == [{"delete": "permanent", "let_out": True}] and ex.ran == [False]
 
 
 async def test_a_delete_inside_the_working_folder_is_unchanged(monkeypatch):
@@ -400,7 +400,7 @@ def test_other_targets_of_the_same_command_still_move(home, tmp_path, protected)
 
 async def test_a_quoted_tilde_is_not_moved_and_its_card_says_permanent(monkeypatch):
     ex, asked = await _run(monkeypatch, {"command": "rm -rf '~/Library'"}, sandbox_on=False)
-    assert asked == [{"delete": "permanent"}] and ex.ran == [False]
+    assert asked == [{"delete": "permanent", "let_out": True}] and ex.ran == [False]
 
 
 def test_a_missing_home_trash_is_made_private(home, tmp_path):
@@ -451,7 +451,7 @@ def test_the_card_says_when_arslan_s_own_files_are_among_the_targets(protected, 
 
 async def test_a_card_with_a_protected_target_still_moves_the_rest(monkeypatch, protected):
     ex, asked = await _run(monkeypatch, {"command": "rm -rf ~/smart8-old ~/.arslan"}, sandbox_on=False)
-    assert asked == [{"delete": "protected"}] and ex.ran == [True]
+    assert asked == [{"delete": "protected", "let_out": True}] and ex.ran == [True]
 
 
 # ── #686 delta review: the same folder by another name; both surfaces word the mode ─

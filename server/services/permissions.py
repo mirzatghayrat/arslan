@@ -541,6 +541,10 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
     started = time.monotonic()
     answer = await asker(frame)
     wait_ms = int((time.monotonic() - started) * 1000)
+    if not (answer.get("by") is None and answer.get("away")):
+        # v0.1.66 step list: the step this card was for waited this long for the user (the ledger's own number)
+        from server.orchestrator import run_trace
+        run_trace.note_card_wait(wait_ms)
     # Provenance is the card the user answered: an identical ask that joined a card on screen
     # records that card, not its own never-shown call_id.
     card_id = answer.get("call_id") or call_id

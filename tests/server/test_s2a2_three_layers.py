@@ -381,7 +381,7 @@ async def test_a_clicked_card_after_outside_content_asks_for_the_network_too(mon
     gate = AsyncMock(side_effect=AssertionError("a second card for the network"))
     monkeypatch.setattr(command_gate, "_network_after_outside_content", gate)
     ex, _ = await _run(monkeypatch, {"command": "curl https://example.com"}, _clicked(asked), available=False)
-    assert asked == [{"network": True}] and len(ex.ran) == 1
+    assert asked == [{"network": True, "let_out": True}] and len(ex.ran) == 1
 
 
 async def test_the_outside_card_carries_the_network_too(monkeypatch):
@@ -404,7 +404,7 @@ async def test_a_card_a_grant_answered_leaves_the_network_card_to_come(monkeypat
     gate = AsyncMock(return_value={})
     monkeypatch.setattr(command_gate, "_network_after_outside_content", gate)
     await _run(monkeypatch, {"command": "curl https://example.com"}, granted, available=False)
-    assert asked == [{"network": True}] and gate.await_count == 1
+    assert asked == [{"network": True, "let_out": True}] and gate.await_count == 1
 
 
 async def test_with_no_outside_content_the_card_does_not_mention_the_network(monkeypatch):
@@ -414,7 +414,7 @@ async def test_with_no_outside_content_the_card_does_not_mention_the_network(mon
         await _run(monkeypatch, {"command": "curl https://example.com"}, _clicked(asked), available=False)
     finally:
         untrusted.end_turn(token)
-    assert asked == [{}]
+    assert asked == [{"let_out": True}]
 
 
 # ── ②Main's review of #308 ───────────────────────────────────────────────────

@@ -96,3 +96,41 @@ async def test_host_turns_and_background_jobs_get_the_tool(monkeypatch, tmp_path
     assert "update_plan" in {t["key"] for t in await arslan._background_tools()}
     assert await task_service.effect_of("update_plan", {}) == "read"
     await engine.dispose()
+
+
+# ── v0.1.66 plan card ────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_items_of_cleans_an_update_plan_as_the_plan_keeps_it_and_refuses_what_it_refuses():
+    from server.orchestrator.turn_plan import items_of
+    args = {"items": [{"text": "  look   at the code ", "status": "done"}, {"text": "fix it", "status": "in_progress"}]}
+    assert items_of(args) == [{"text": "look at the code", "status": "done"}, {"text": "fix it", "status": "in_progress"}]
+    assert items_of({"items": [{"text": "x", "status": "maybe"}]}) == [] and items_of({}) == []
+
+
+def test_a_recorded_update_plan_opens_as_a_plan_view():
+    from server.services import run_process
+    view = run_process.plain("update_plan", {"items": [{"text": "a", "status": "in_progress"}]}, {"ok": True}, ok=True)
+    assert view["view"] == "plan" and view["items"] == [{"text": "a", "status": "in_progress"}]
+
+
+async def test_the_update_plan_frame_carries_the_whole_list_and_others_dont(monkeypatch):
+    from server.orchestrator import tool_loop
+    from server.registry import executors
+    from tests.server import test_trajectory_golden as golden
+    long = "a part of the task with a long description " * 3          # past args_summary's 200 characters
+    items = [{"text": long.strip(), "status": "in_progress"}, {"text": "second", "status": "pending"}]
+    adapter = golden._Recorder([golden._Resp(None, [golden._tc("update_plan", {"items": items}, "p1"),
+                                                    golden._tc("web_search", {"query": "q"}, "s1")]),
+                                golden._Resp("done")])
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: adapter)
+    monkeypatch.setitem(executors.EXECUTORS, "web_search", golden._Search())
+    events = []
+
+    async def resolve():
+        return [{"key": "web_search", "description": "s"}, {"key": "update_plan", "description": "p"}]
+    await tool_loop.run_native(system="S", user_content="x", history=[], emit=events.append,
+                               on_chunk=lambda c: None, resolve_tools=resolve)
+    results = {e["tool"]: e for e in events if e.get("type") == "tool_result"}
+    assert results["update_plan"]["plan"] == [{"text": long.strip()[:160], "status": "in_progress"},
+                                              {"text": "second", "status": "pending"}]
+    assert "plan" not in results["web_search"]

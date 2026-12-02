@@ -40,6 +40,13 @@ describe("a command step's title", () => {
     expect(refused).toContain('"program\\":\\"python3');
   });
 
+  it("reads a step that left the sandbox as its card did: the code's reading, the reason under it", () => {
+    const outside = cmd({ argsSummary: args, detail: { ...detail, exit_code: 0, outside: true } });
+    expect(stepWords(outside, t)).toBe('runcmd.purpose.run:{"program":"python3"}');
+    render(<StepDetailView detail={{ view: "command", command: "python3 -m pytest", outside: true, why: "Run the tests." }} />);
+    expect(screen.getByTestId("step-why")).toHaveTextContent("Run the tests.");
+  });
+
   it("never uses the model's words on a live step, which has no command to open yet", () => {
     const live = cmd({ argsSummary: args });                                       // running or done, no detail
     expect(stepWords(live, t)).not.toContain("confirm the bug");

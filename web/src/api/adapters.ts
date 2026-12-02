@@ -467,7 +467,10 @@ function stepLabel(step: RunStepDto, t: TranslateFn): string {
 }
 
 export function toUiRun(dto: RunDetailDto, t: TranslateFn): UiRun {
-  const { run, steps, evaluations } = dto;
+  const { run, evaluations } = dto;
+  // v0.1.66: a `note` step is what Arslan said before a card or an escalation (no call after it): the reply's step
+  // list reads it as narration; the replay's waterfall and its export are timed steps, so it isn't a row there.
+  const steps = dto.steps.filter((s) => s.kind !== "note");
   const maxMs = steps.reduce((m, s) => Math.max(m, s.duration_ms ?? 0), 0);
   const uiSteps: UiRunStep[] = steps.map((s) => ({
     seq: s.seq,

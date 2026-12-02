@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import WorkingPulse from './WorkingPulse';
 import MatrixSpinner from './MatrixSpinner';
-import { Mark, NoteLine, StepLine, groupWords } from './reply/ProcessList';
+import { Mark, NoteLine, StepItems, StepLine, groupWords } from './reply/ProcessList';
+import PlanCard from './reply/PlanCard';
+import { planView } from '../lib/plan';
 import { fromSteps, group, type ProcessItem } from '../lib/process';
 import type { ToolStep } from '../api/client.types';
 
@@ -52,7 +54,9 @@ export default function LiveActivity({
     return () => clearInterval(iv);
   }, []);
   const entries = fromSteps(steps);
-  const items = group(entries);
+  // v0.1.66: a turn that keeps a plan shows the plan card, its item in progress open with its latest steps.
+  const plan = planView(entries);
+  const items = plan ? [] : group(entries);
   const hidden = Math.max(0, items.length - LIVE_LINES);
   const shown = items.slice(hidden);
   const calls = entries.filter((e) => e.kind === 'tool').length;
@@ -61,6 +65,7 @@ export default function LiveActivity({
 
   return (
     <div className="flex max-w-xl flex-col gap-1.5" data-testid="live-activity">
+      {plan && <><StepItems entries={plan.before} /><PlanCard view={plan} live /><StepItems entries={plan.loose} /></>}
       {hidden > 0 && <span className="text-[11px] text-subtle-foreground" data-testid="live-older">
         {t('process.older', { count: hidden })}</span>}
       {shown.map((item, i) => item.kind === 'note'

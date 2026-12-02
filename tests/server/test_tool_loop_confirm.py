@@ -41,7 +41,7 @@ async def test_run_command_declined_by_user(monkeypatch):
             return {"ok": True, "summary": "ran"}
     monkeypatch.setitem(tool_loop.EXECUTORS, "run_command", _Stub())
 
-    async def _deny(cmd, argv):
+    async def _deny(cmd, argv, **_kw):
         return False
 
     trace, convo = [], []
@@ -63,7 +63,7 @@ async def test_run_command_approved_runs(monkeypatch):
             return {"ok": True, "summary": "ran"}
     monkeypatch.setitem(tool_loop.EXECUTORS, "run_command", _Stub())
 
-    async def _approve(cmd, argv):
+    async def _approve(cmd, argv, **_kw):
         return True
 
     trace, convo = [], []
@@ -85,7 +85,7 @@ async def test_other_tools_unaffected_by_confirm_cb(monkeypatch):
     async def _resolve_ws():
         return [{"key": "web_search", "description": "x"}]
 
-    async def _deny(cmd, argv):
+    async def _deny(cmd, argv, **_kw):
         raise AssertionError("confirm_command must not gate non-run_command tools")
 
     trace, convo = [], []

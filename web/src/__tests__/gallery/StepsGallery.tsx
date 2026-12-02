@@ -35,13 +35,25 @@ const ENTRIES: ProcessEntry[] = [
       head: { lines: ["item,qty,total", "pens,12,12", "pads,7,19", "clips,30,49", "staples,4,53"], more: 116 } } },
 ];
 
+type S = "pending" | "in_progress" | "done";
+const PLAN_TEXT = ["看项目结构和算合计的代码", "跑测试，确认问题在哪", "修改 report.py", "再跑测试，生成周报核对"];
+const plan = (...s: S[]): ProcessEntry => ({ kind: "tool", tool: "update_plan", status: "ok",
+  plan: PLAN_TEXT.map((text, i) => ({ text, status: s[i] })) });
+/** `&plan`: the same turn with Arslan's checklist (the plan card), stopped while item 3 is in progress. */
+const PLAN_ENTRIES: ProcessEntry[] = [
+  { kind: "note", text: "好，我分四步来：", status: "ok" },
+  plan("in_progress", "pending", "pending", "pending"), ...ENTRIES.slice(1, 5),
+  plan("done", "in_progress", "pending", "pending"), ...ENTRIES.slice(5, 7),
+  plan("done", "done", "in_progress", "pending"), ENTRIES[7],
+];
+
 export default function StepsGallery() {
   useEffect(() => { void i18n.changeLanguage(location.hash.includes("&en") ? "en" : "zh"); }, []);
   return (
     <div className="min-h-screen bg-background p-8 font-sans text-foreground">
       <div className="mx-auto flex max-w-2xl flex-col gap-3">
         <div className="self-end rounded-xl bg-foreground/[0.06] px-3 py-2 text-[14px]">周报的合计数不对，帮我查一下 tally 项目，顺手修好。</div>
-        <ProcessList live={ENTRIES} />
+        <ProcessList live={location.hash.includes("&plan") ? PLAN_ENTRIES : ENTRIES} />
         <p className="text-[14px]">改好了：合计之前把表头算了进去，并且出错时悄悄返回了旧值。现在从第 1 行开始累加，出错会直接报出来。测试 12 个全部通过。</p>
       </div>
     </div>
