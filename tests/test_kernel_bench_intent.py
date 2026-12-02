@@ -42,15 +42,17 @@ def _check(task: str, run: str, reply: str, fx: dict, clarify=None) -> int:
     return runner.CHECKS[task](run, reply, {"fixture": fx, "clarify": clarify or [], "arslan_data": None})["score"]
 
 
-def test_registered_pending_fresh_only_and_not_in_any_set():
+def test_registered_fresh_only_and_placed_as_calibrated():
     prompts = json.loads((runner.HERE / "prompts.json").read_text())
     every = {t for spec in gate.SETS.values() for t in spec["tasks"]}
-    assert set(ni.PENDING) == set(ni.FIXTURES) == {f"N{i}" for i in range(1, 13)} - {"N4", "N5"}
+    assert not ni.PENDING and set(ni.FIXTURES) == {f"N{i}" for i in range(1, 13)} - {"N4", "N5"}
+    assert set(gate.SETS["behaviour"]["tasks"]) >= {"N1", "N3", "N7", "N8", "N9", "N11", "E8", "E9"}
+    assert set(gate.SETS["heldout"]["tasks"]) >= {"N2", "N6", "N10", "N12"} and gate.SETS["heldout"]["total_only"]
     assert ni.REUSED == {"N4": "E8", "N5": "E9"} and "N4" not in runner.CHECKS and "N5" not in runner.CHECKS
     for task in ni.FIXTURES:
         text = " ".join(prompts[task]) if isinstance(prompts[task], list) else prompts[task]
         assert task in runner.CHECKS and task in runner.FRESH_ONLY and task in runner.NEEDS_TOOL_RECORD
-        assert "QUESTION:" in text and task not in every
+        assert "QUESTION:" in text and task in every
     text = json.dumps({k: prompts[k] for k in ni.FIXTURES}, ensure_ascii=False) + (runner.HERE / "tasks_intent.py").read_text()
     assert not any(w in text for w in ("/Users/", "@", "https://", "截图"))
 

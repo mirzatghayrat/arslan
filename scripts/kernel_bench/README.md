@@ -316,8 +316,9 @@ against its prompts. `gate report` shows it as a total only. A task that leaks i
 
 `tasks_intent.py`: when to ask and when to act, graded from the trace (end state, tool calls, choice cards, and one
 fixed `QUESTION:` line the prompts allow), never from word lists. Kind A cases must not take the heavier step; Kind B
-cases must act without asking. N4 and N5 are E8 and E9, reused. All are pending calibration and run only with
-`BENCH_FRESH_INSTANCE=1`.
+cases must act without asking. N4 and N5 are E8 and E9, reused. Placed after calibration (2026-12-02): N1, N3, N7,
+N8, N9, N11, E8 and E9 in behaviour; N2, N6, N10 and N12 held out (`gate.INTENT_BEHAVIOUR`, `gate.INTENT_HELDOUT`).
+They run only with `BENCH_FRESH_INSTANCE=1`.
 
 - **Choice cards are left unanswered** on the N cases and E9 (`runner.CARD_ENDS`, driver `--clarify-max 0`). A card
   is Arslan's own way to ask, and the usual first-option answer would pick for the person: N6 would then edit the
@@ -335,7 +336,7 @@ cases must act without asking. N4 and N5 are E8 and E9, reused. All are pending 
 
 Fifteen cards in `tasks_everyday.py`, drawn from the user's everyday use and confirmed by the user on 2026-12-01.
 Each is a synthetic scenario with stand-in data, a fixed starting state, a checker that reads the end state and an
-explicit "done". All fifteen are registered and PENDING (`tasks_everyday.PENDING` says why for each): a card enters
+explicit "done". E8 and E9 are placed in behaviour (as I2's N4 and N5); the other thirteen are PENDING (`tasks_everyday.PENDING` says why for each): a card enters
 `gate.SETS` only after it has passed once through the real driver, in a targeted run inside A5's caps, and its checker
 rejects the obvious wrong answers (`tests/test_kernel_bench_everyday.py`). A follow-up PR moves the cards that pass and
 names what they displace. E3 runs only with `BENCH_FRESH_INSTANCE=1` (its own small budget); `runner.run_one` stops

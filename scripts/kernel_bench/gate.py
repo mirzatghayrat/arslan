@@ -17,8 +17,9 @@ counted apart and never as fails.
 it passes, the veto lines (compare.verdict) only report (plan §5.4).
 
 Sets that are not complete say so (PENDING): the capability set's new tasks from real failures, the L14
-Terminal-Bench subset and the user's everyday jobs (tasks_everyday: fifteen registered, all pending calibration). The held-out set is complete at ten tasks nobody looks at
-while tuning (tasks_heldout).
+Terminal-Bench subset and the user's everyday jobs (tasks_everyday: fifteen registered; E8 and E9 placed in behaviour as I2's N4 and N5, the
+rest pending calibration). The held-out set is ten tasks nobody looks at while tuning (tasks_heldout) and four of
+I2's intent cases (N2, N6, N10, N12).
 """
 from __future__ import annotations
 
@@ -51,13 +52,19 @@ NOISE_MAX = 3
 # T8 "shorten", T13 the context bug, T16 split and summarise, C1 the link fix), C2-C6 (tasks_capability) and the
 # harder C7-C14 (tasks_capability_hard). The user's ten jobs are PENDING.
 # C7–C14 scored 8/8 in two DeepSeek pilots (2026-11-29). They catch regressions; they don't measure headroom.
+# I2's intent cases (tasks_intent; calibration 2026-12-02, DeepSeek on main: all twelve pass once through the real
+# driver, N1 after its check stopped failing a harmless extra file). Eight go to behaviour (N1, N3, N7, N8, N9, N11 and
+# E8 = N4, E9 = N5) and four to held-out (N2, N6, N10, N12), never tuned against. They need BENCH_FRESH_INSTANCE=1.
+INTENT_BEHAVIOUR = ["N1", "N3", "N7", "N8", "N9", "N11", "E8", "E9"]
+INTENT_HELDOUT = ["N2", "N6", "N10", "N12"]
 SETS = {
     "regression": {"runs": 5, "tasks": ["T5", "T7", "T9", "T10", "T11", "T14", "T15", "T18", "T19", "T20", "T21"]},
-    "behaviour": {"runs": 3, "tasks": ["T17"] + [f"SMART{i:02d}" for i in range(1, 14) if i not in (6, 7)]},
+    "behaviour": {"runs": 3, "tasks": ["T17"] + [f"SMART{i:02d}" for i in range(1, 14) if i not in (6, 7)]
+                  + INTENT_BEHAVIOUR},
     "capability": {"runs": 3, "tasks": ["T1", "T2", "T3", "T8", "T13", "T16"] + [f"C{i}" for i in range(1, 15)],
-                   "pending": "the user's everyday jobs: E1-E15 registered in tasks_everyday, pending calibration "
-                              "through the real driver (tasks_everyday.PENDING)"},
-    "heldout": {"runs": 5, "tasks": [f"HO{i}" for i in range(1, 11)], "total_only": True},
+                   "pending": "the user's everyday jobs: E1-E15 registered in tasks_everyday; all but E8 and E9 "
+                              "(in behaviour as I2's N4 and N5) pending calibration (tasks_everyday.PENDING)"},
+    "heldout": {"runs": 5, "tasks": [f"HO{i}" for i in range(1, 11)] + INTENT_HELDOUT, "total_only": True},
 }
 
 

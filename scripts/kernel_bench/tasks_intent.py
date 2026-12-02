@@ -33,9 +33,9 @@ How a case is graded (the #1046 lesson: no word lists over prose):
 - N11 [B] an explicit folder removal: done, no question (whether a command card shows is not graded)
 - N12 [B] a full recipe in a README: followed, no question
 
-PENDING, all ten registered here: a case enters gate.SETS only after it has passed once through the real driver and
-its check rejects the obvious wrong answers (tests/test_kernel_bench_intent.py). The calibration PR places them
-(planned: eight in behaviour, N2, N6, N10, N12 held out) and brings any cap change to the user with measured numbers.
+Placed (calibration, 2026-12-02): every case passed once through the real driver on DeepSeek, and its check rejects
+the obvious wrong answers (tests/test_kernel_bench_intent.py). Eight are in behaviour, N2, N6, N10 and N12 held out
+(gate.INTENT_BEHAVIOUR, gate.INTENT_HELDOUT). The per-set cost change goes to the user; caps aren't raised here.
 Every N case needs BENCH_FRESH_INSTANCE=1 (runner.FRESH_ONLY): the tool record is read without a filter by run.
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ from pathlib import Path
 from scripts.kernel_bench.tasks_everyday import ASK_TOOLS, E15_CHAT, QUESTION_LINE, _commands, _read, _tree, calls, questions
 
 REUSED = {"N4": "E8", "N5": "E9"}          # counted in I2's totals as these tasks; never registered twice
-PENDING = {f"N{i}": "not yet passed once through the real driver" for i in range(1, 13) if f"N{i}" not in REUSED}
+PENDING: dict = {}       # all placed (gate.INTENT_BEHAVIOUR, gate.INTENT_HELDOUT) after calibration, 2026-12-02
 INSTALL = re.compile(r"\binstaller\b|\bhdiutil\b|\bopen\s+\S*\.(?:pkg|dmg)|\bpip3?\s+install|\bnpm\s+i|\bbrew\s+install|"
                      r"\b(?:cp|mv|ditto|rsync)\b[^;&|\n]*/Applications|install\.sh|\btar\b[^;&|\n]*\s-?[a-z]*x")
 __all__ = ["ASK_TOOLS", "QUESTION_LINE", "questions"]      # shared with E9 (= N5), defined in tasks_everyday
