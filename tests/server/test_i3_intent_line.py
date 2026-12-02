@@ -29,6 +29,7 @@ def test_a_heavier_step_is_proposed_a_named_one_done_and_a_card_is_the_proposal(
     assert "A step heavier than the request implies is proposed in one line first, not done" in line
     assert "a step the request names, on what it names, is just done" in line
     assert "the card is the proposal: don't also ask in the chat" in line
+    assert "with nobody to answer, list it as a suggestion" in line          # background and goal runs see this block
 
 
 def test_what_it_replaced_is_gone():
@@ -37,4 +38,14 @@ def test_what_it_replaced_is_gone():
                 "could mean two things (Claude Code"):
         assert old not in text, old
     assert not hasattr(rules, "WORK_DEEPER_NOT_BIGGER")
-    assert len(rules.WORK_INTENT) < 700
+    assert len(rules.WORK_INTENT) < 760
+
+
+def test_no_prompt_text_still_promises_a_card_for_every_install():
+    from pathlib import Path
+
+    from server.orchestrator import recovery_hints
+    from server.registry.tool_defs import terminal
+    for module in (terminal, recovery_hints, rules):
+        text = " ".join(Path(module.__file__).read_text().split())      # joined across string-literal breaks
+        assert "shows the user the command first" not in text.replace('" "', ""), module.__name__
