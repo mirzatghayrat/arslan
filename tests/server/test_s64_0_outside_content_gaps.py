@@ -364,6 +364,12 @@ def judge(monkeypatch):
         answer = answer(state) if callable(answer) else answer
         return None if answer is None else judgment.Verdict(answer, 0.99 if answer else 0.01, 1)
     monkeypatch.setattr(judgment, "judge", fake)
+    # This judge runs here: a local model, so memory_merge may ask it about a local conversation's words (#1058).
+    from server.services import llm_factory
+
+    async def local(_db):
+        return True
+    monkeypatch.setattr(llm_factory, "memory_models_are_local", local)
     fake.answers = answers
     return fake
 
