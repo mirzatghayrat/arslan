@@ -343,7 +343,13 @@ _SECRETS = (".ssh", "Library/Keychains", ".aws", ".config/gcloud", ".kube", ".do
             "Library/Application Support/Arc", "Library/Safari", "Library/Cookies",
             # Other agents' config, which can hold API keys in MCP entries, its backups and their sign-ins. `codex mcp
             # list` now stops with EPERM here; `codex exec` already did under this profile. A run outside can still read them.
-            ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json")
+            ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json",
+            # v0.1.66 (#1104's max review): publish tokens an ordinary build never reads, so closing them breaks no
+            # install: cargo publish (`credentials`, `credentials.toml`), gem push, git's credential store under XDG,
+            # dart pub publish, Terraform Cloud, and the GitLab and hub CLIs (as gh's). `.npmrc`, `.pypirc`,
+            # `.docker/config.json` and `.netrc` are above.
+            ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".config/git/credentials",
+            ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub")
 
 
 def user_secrets() -> list[Path]:

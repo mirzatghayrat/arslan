@@ -45,7 +45,9 @@ def test_protected_paths_are_arslans_own_plus_the_users_secrets():
                  "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
                  "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
                  "Library/Application Support/Arc", "Library/Safari", "Library/Cookies",
-                 ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json"):
+                 ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json",
+                 ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".config/git/credentials",
+                 ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub"):
         assert real(home / name) in secrets, name
     assert not set(ours) & set(secrets)
     assert command_sandbox.default_protected() == [*ours, *secrets]       # existing callers unchanged
