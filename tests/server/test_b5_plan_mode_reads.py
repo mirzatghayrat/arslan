@@ -580,7 +580,10 @@ def kernel(roots):
     for name in ("ws", "allowed", "cache"):
         (roots[name] / "f.txt").write_text("original")
     (roots["home"] / ".zshrc").write_text("original")
-    subprocess.run("git init -q && git -c user.email=zz@example.com -c user.name=zz commit -q --allow-empty -m zz",
+    # No background maintenance in this repository: git's auto-maintenance, started by a commit, writes and removes
+    # `.git/objects/maintenance.lock` while `_state` walks the folder (CI: FileNotFoundError between listing and lstat).
+    subprocess.run("git init -q && git config maintenance.auto false && git config gc.auto 0 && "
+                   "git -c user.email=zz@example.com -c user.name=zz commit -q --allow-empty -m zz",
                    shell=True, cwd=roots["ws"], check=True, capture_output=True)
     return roots
 
