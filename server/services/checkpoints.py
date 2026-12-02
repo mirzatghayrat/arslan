@@ -104,13 +104,13 @@ _live: set[int] = set()
 #: branch for beta.2): "Undo this turn" puts back everything that changed in the work folder while the turn ran, as
 #: v0.1.65 did, and every version it replaces goes to the Trash first. Each path says how sure it is that the turn wrote
 #: it (`by`), for the list and the box only, never for what the default undo takes:
-#: - CERTAIN, "certainly written by this turn": `wrote` (write_file/edit_file claimed it), `named` (an output of a
-#:   command by the reads table, `_read_command`, that changed during that command's own run, or a deletion it named),
-#:   `sent` (attach_file sent a file the run made);
-#: - `changed`, "changed while this turn ran": everything else. Worded as where it changed, never as who changed it.
+#: - CERTAIN, "certainly written by this turn": only `wrote` (write_file/edit_file claimed it) and `named` (an output of
+#:   a command by the reads table, `_read_command`, that changed during that command's own run: a deletion by its
+#:   nearest folder's last change);
+#: - `changed`, "changed while this turn ran": everything else. Worded as when it changed, never as who changed it.
 #: The user can untick any path. A change of several paths (`units`: a move, `.git`) is one tick, so a tick never splits
 #: it. ctime, not mtime: a read changes neither, a rename moves ctime only, no writer sets it back.
-CERTAIN = frozenset({"wrote", "named", "sent"})
+CERTAIN = frozenset({"wrote", "named"})
 
 
 def group(reason: str | None) -> str:
@@ -749,13 +749,11 @@ async def finish(run_id: int | None) -> None:
         _locks.pop(int(run_id), None)
         return
 
-    attached = _attached()
-
     def work() -> None:
         for entry in data["roots"]:
             if entry["skipped"] is None:
                 _finish_root(int(run_id), entry)
-                _label(data, entry, attached)
+                _label(data, entry)
         data["own_bytes"] = _own_bytes(int(run_id), data)
         _save(int(run_id), data)
         _tidy(int(run_id))
@@ -767,26 +765,13 @@ async def finish(run_id: int | None) -> None:
 
 
 
-def _attached() -> list[str]:
-    """The paths attach_file sent in this run (the run trace; `finish` runs while it is still collected)."""
-    from server.orchestrator import run_trace
-    out = []
-    for entry in run_trace.snapshot():
-        if entry.get("tool") != "attach_file":
-            continue
-        try:
-            args = json.loads(entry.get("args_full") or "{}")
-        except ValueError:
-            continue
-        if isinstance(args, dict) and isinstance(args.get("path"), str):
-            out.append(args["path"])
-    return out
-
-
 def _changed_at(root: Path, rel: str, state: dict) -> float | None:
-    """When the path last changed (ctime, seconds): a deleted one by its folder's. None when that can't be read."""
+    """When the path last changed (ctime, seconds): a deleted one by its nearest folder still there (removing an entry
+    changes a folder's ctime; a later change there moves it on). None when that can't be read."""
+    target = root / rel if state.get("now") is not None else (root / rel).parent
+    while state.get("now") is None and target != root and not os.path.lexists(target):
+        target = target.parent
     try:
-        target = root / rel if state.get("now") is not None else (root / rel).parent
         return os.lstat(target).st_ctime_ns / 1e9
     except OSError:
         return None
@@ -859,42 +844,32 @@ def _moves(finished: dict) -> list[tuple[str, str]]:
     return [pair for sha, ts in targets.items() for pair in zip(ts, gone.get(sha, ()))]
 
 
-def _label(data: dict, entry: dict, attached: list[str]) -> None:
+def _label(data: dict, entry: dict) -> None:
     """`by` for every path `finish` listed (CERTAIN's comment) and `units` ({kind, paths}: a move, or `.git`), each one
     tick in the box. Fails closed: if labelling raises, the folder's changes are one `unsorted` tick, never split."""
     finished = entry.get("finished") or {}
     try:
-        entry["by"], entry["units"] = _labels(data, entry, finished, attached)
+        entry["by"], entry["units"] = _labels(data, entry, finished)
     except Exception:  # noqa: BLE001 — never a half-labelled folder
         logger.warning("checkpoints: labelling a folder of run %s failed", data.get("run_id"), exc_info=True)
         entry["by"] = {rel: "changed" for rel in finished}
         entry["units"] = [{"kind": "unsorted", "paths": sorted(finished)}] if finished else []
 
 
-def _labels(data: dict, entry: dict, finished: dict, attached: list[str]) -> tuple[dict, list]:
+def _labels(data: dict, entry: dict, finished: dict) -> tuple[dict, list]:
     root = Path(entry["path"])
     claimed = set(entry.get("claimed", []))
     commands = [c for c in data.get("commands", []) if c.get("may_write")]
-    sent = {os.path.normpath(Path(os.path.expanduser(raw)) if os.path.isabs(os.path.expanduser(raw)) else root / raw)
-            for raw in attached}
     by: dict[str, str] = {}
     for rel, state in finished.items():
-        target, made, deleted = root / rel, state.get("saved") is None, state.get("now") is None
-        if _in_git(rel):
-            by[rel] = "changed"
-            continue
-        when = _changed_at(root, rel, state)
+        target, deleted = root / rel, state.get("now") is None
+        when = None if _in_git(rel) else _changed_at(root, rel, state)
         if rel in claimed:
             by[rel] = "wrote"
-        elif made and os.path.normpath(target) in sent:
-            by[rel] = "sent"
-        elif deleted and any(_removes(c, target) or any(_is(w, Path(c["cwd"]), target, by_name=False)
-                                                         for w in c.get("outputs") or ()) for c in commands):
-            by[rel] = "named"         # a deletion is timed by the command that names it, not by its folder's ctime
         elif when is not None and any(_in_window(when, c) and (
-                any(_is(w, Path(c["cwd"]), target) for w in c.get("outputs") or ()) or _in_out_dir(c, target))
-                for c in commands):
-            by[rel] = "named"
+                any(_is(w, Path(c["cwd"]), target, by_name=not deleted) for w in c.get("outputs") or ())
+                or _in_out_dir(c, target) or deleted and _removes(c, target)) for c in commands):
+            by[rel] = "named"         # an output it names, changed during its own run
         else:
             by[rel] = "changed"
     units = [{"kind": "move", "paths": sorted(pair)} for pair in _moves(finished)]
@@ -1113,12 +1088,13 @@ def line_diff(before: bytes | None, after: bytes | None) -> dict:
             "removed": sum(1 for line in lines if line[0] == "-"), "lines": lines}
 
 
-def summary(run_id: int, not_before: float) -> dict:
+def summary(run_id: int, not_before: float, full: bool = False) -> dict:
     """What GET /runs/{id}/checkpoint answers. A copy made before `not_before` (the run's start) is an
     earlier run's under the same id, so it is not this run's.
     v0.1.66: `changed`/`created` count what "Undo this turn" puts back with nothing unticked: everything that changed
     while the turn ran, as an older client's box says. `listed` names the paths by group (CERTAIN's comment), at most
-    SHOWN of each, with `counts`; a change of several paths is one row with its `unit`, `.git` one row per folder.
+    SHOWN of each unless `full` (the box's "and N more" asks for all), with `counts`; a change of several paths is one
+    row with its `unit`, `.git` one row per folder.
     Paths an earlier undo of this run put back are none of these (`partly`). A legacy run lists none."""
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
@@ -1147,7 +1123,7 @@ def summary(run_id: int, not_before: float) -> dict:
         "exists": True,
         "legacy": legacy,
         "partly": bool(data.get("partly_restored_at")) and not data.get("restored_at"),
-        "listed": {name: rows[:SHOWN] for name, rows in listed.items()},
+        "listed": {name: rows if full else rows[:SHOWN] for name, rows in listed.items()},
         "counts": {name: len(rows) for name, rows in listed.items()},
         "changed": sum(1 for one in left if one["saved"] is not None),
         "created": sum(1 for one in left if one["saved"] is None),
@@ -1259,10 +1235,10 @@ def _later(run_id: int, roots: set[str]) -> list[tuple[int, dict]]:
 
 
 def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = None) -> dict:
-    # `left`: what the user unticked, left as it is (v0.1.66). `replaced`: the versions a put-back replaced, now in the
-    # Trash.
+    # `left`: what the user unticked, left as it is (v0.1.66). `replaced`: the paths whose version a put-back replaced;
+    # `trash`: every version this undo moved to the Trash (a replaced one, a made file, `.git`), by its name there.
     out = {"run_id": run_id, "restored": [], "trashed": [], "user_changed": [], "failed": [], "not_saved": [],
-           "left": [], "replaced": [], "in_trash": {}, "kept_whole": [], "git": None}
+           "left": [], "replaced": [], "in_trash": {}, "trash": {}, "kept_whole": [], "git": None}
     done = set(data.get("restored_paths", []))       # put back by an earlier try that had failures
     for entry in data["roots"]:
         if entry["skipped"] is None:
@@ -1336,11 +1312,12 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             continue
         try:
             if left["saved"] is None:
-                _trash_inside(root, rel)
+                out["trash"][rel] = _trash_inside(root, rel).name
                 out["trashed"].append(rel)
             else:
-                if _put_back(root, rel, clone / rel, left["saved"]):
+                if (moved := _put_back(root, rel, clone / rel, left["saved"])) is not None:
                     out["replaced"].append(rel)
+                    out["trash"][rel] = moved.name
                 out["restored"].append(rel)
         except (OSError, ValueError) as exc:
             out["failed"].append(rel)
@@ -1359,7 +1336,7 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
         out["git"] = "outside"     # a worktree's or submodule's pointer: its repository, commits too, is elsewhere
     elif ".git" not in done and any(_in_git(rel) for rel in finished):
         try:
-            out["git"] = _restore_git(root, clone, entry)
+            out["git"] = _restore_git(root, clone, entry, out["trash"])
         except OSError:
             out["git"] = "failed"
 
@@ -1391,12 +1368,12 @@ def _open_folder(root: Path, parts: tuple[str, ...], create: bool = True) -> int
     return fd
 
 
-def _put_back(root: Path, rel: str, src: Path, saved: str) -> bool:
+def _put_back(root: Path, rel: str, src: Path, saved: str) -> Path | None:
     """The saved copy back at `rel`: its bytes, mode and mtime, into a temp file in the opened folder,
     then os.replace (a link there is replaced, not followed; a hard link's other name keeps its content,
     as F4b). Raises ValueError when the copy no longer has the hash `finish` recorded (Q3).
     v0.1.66: what is at `rel` first goes to the Trash (`_trash_inside`), so an undo never destroys the version it
-    replaces, whoever wrote it. True when there was one."""
+    replaces, whoever wrote it. Where it went, when there was one."""
     if not _contained(rel):
         raise ValueError(f"not a path inside the folder: {rel}")
     parts = Path(rel).parts
@@ -1439,7 +1416,7 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> bool:
                         except OSError:
                             raise _LeftInTrash(rel, str(trashed)) from None
                     raise
-                return replaced
+                return trashed
             except BaseException:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp, dir_fd=folder)
@@ -1526,7 +1503,7 @@ def _git_as_left(root: Path, clone: Path, finished: dict) -> bool:
     return True
 
 
-def _restore_git(root: Path, clone: Path, entry: dict) -> str:
+def _restore_git(root: Path, clone: Path, entry: dict, trash: dict | None = None) -> str:
     """`.git` back whole or not at all (a half-restored repository is worse than none): "restored",
     "trashed" when the run made it, "kept" (untouched) when anything in it changed since the run."""
     saved_git = clone / ".git"
@@ -1535,7 +1512,9 @@ def _restore_git(root: Path, clone: Path, entry: dict) -> str:
             or _git_hashes(saved_git) != recorded:
         return "kept"
     if os.path.lexists(root / ".git"):
-        _trash_inside(root, ".git")
+        moved = _trash_inside(root, ".git")
+        if trash is not None:
+            trash[".git"] = moved.name
     if not os.path.lexists(saved_git):
         return "trashed"
     folder = _open_folder(root, ())

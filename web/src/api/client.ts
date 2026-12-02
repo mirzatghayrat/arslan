@@ -308,7 +308,8 @@ export const api = {
   /** 0.1.58 §1: what a reply did, in plain data (the list under its footer row). */
   runProcess: (runId: number) => request<RunProcessOut>(`/runs/${runId}/process`),
   /** 0.1.63 S3: what undoing this turn would put back and take back. */
-  runCheckpoint: (runId: number) => request<RunCheckpoint>(`/runs/${runId}/checkpoint`),
+  /** v0.1.66: `full`, every path named (the undo box's "and N more"). */
+  runCheckpoint: (runId: number, full = false) => request<RunCheckpoint>(`/runs/${runId}/checkpoint${full ? "?full=1" : ""}`),
   /** S3b: `lastMessageId` is the newest message the box counted; a conversation that moved on is refused. */
   /** v0.1.66: `keep`, the paths the user unticked; everything else that changed while the turn ran goes back. */
   undoTurn: (runId: number, what: "files" | "conversation" | "both", lastMessageId?: number,

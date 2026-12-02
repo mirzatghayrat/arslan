@@ -790,7 +790,7 @@ def _started(run: Run) -> float:
 
 
 @router.get("/runs/{run_id}/checkpoint")
-async def run_checkpoint(run_id: int, db: AsyncSession = Depends(get_session)) -> dict:
+async def run_checkpoint(run_id: int, full: bool = Query(False), db: AsyncSession = Depends(get_session)) -> dict:
     """0.1.63 S3: whether this run's file changes can be undone, and what an undo covers and does not;
     S3b: whether its conversation can (`conversation`, or `reason` why not), how many messages and later
     turns that removes, and how many facts."""
@@ -798,7 +798,8 @@ async def run_checkpoint(run_id: int, db: AsyncSession = Depends(get_session)) -
     run = await db.get(Run, run_id)
     if run is None:
         raise HTTPException(404, detail={"code": "run_not_found"})
-    return {**checkpoints.summary(run_id, _started(run)), **await turn_undo.preview(run_id)}
+    # v0.1.66: `full`, every path the undo puts back named (the box's "and N more").
+    return {**checkpoints.summary(run_id, _started(run), full), **await turn_undo.preview(run_id)}
 
 
 #: INB7-c3: the tools whose first call in a run saves its folder (checkpoints: write_file, edit_file, run_command).

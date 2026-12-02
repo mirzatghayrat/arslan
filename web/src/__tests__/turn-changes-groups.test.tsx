@@ -11,8 +11,8 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k),
     i18n: { resolvedLanguage: "en", language: "en" } }),
 }));
-const { undoTurn, toast } = vi.hoisted(() => ({ undoTurn: vi.fn(), toast: vi.fn() }));
-vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), api: { undoTurn } }));
+const { undoTurn, runCheckpoint, toast } = vi.hoisted(() => ({ undoTurn: vi.fn(), runCheckpoint: vi.fn(), toast: vi.fn() }));
+vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), api: { undoTurn, runCheckpoint } }));
 vi.mock("../components/kit", async (orig) => ({ ...(await orig<object>()), toast }));
 
 import { ApiError } from "../api/client";
@@ -83,14 +83,29 @@ describe("the undo box", () => {
     expect(git.closest("label")!.textContent).toContain("process.undoRepository");
   });
 
-  it("folds a long group and counts what the server didn't name", () => {
-    const many = Array.from({ length: 12 }, (_, i) => ({ folder: "/w", path: `logs/r${i}.log`, kind: "edited" as const,
-      by: "changed" as const }));
+  it("names every file: a long group folds, and \"and N more\" opens the rest from the server, never a silent cap", async () => {
+    const row = (i: number) => ({ folder: "/w", path: `logs/r${i}.log`, kind: "edited" as const, by: "changed" as const });
+    const many = Array.from({ length: 12 }, (_, i) => row(i));
+    const all = Array.from({ length: 230 }, (_, i) => row(i));
+    runCheckpoint.mockResolvedValue({ ...BOX, listed: { certain: [], changed: all }, counts: { certain: 0, changed: 230 } });
     render(<UndoTurnSheet runId={7} info={{ ...BOX, listed: { certain: [], changed: many }, counts: { certain: 0, changed: 230 } }}
       onClose={() => {}} />);
     expect(screen.getByTestId("undo-fold-changed").textContent).toContain('process.undoShowAll:{"count":230}');
-    expect(screen.getByTestId("undo-list-changed").textContent).toContain('workbench.morePaths:{"count":218}');
+    expect(screen.getByTestId("undo-more-changed").textContent).toBe('process.undoMore:{"count":218}');
     expect(screen.queryByTestId("undo-group-certain")).toBeNull();
+    fireEvent.click(screen.getByTestId("undo-more-changed"));
+    await waitFor(() => expect(screen.getAllByTestId("undo-tick")).toHaveLength(230));
+    expect(runCheckpoint).toHaveBeenCalledWith(7, true);
+    expect(screen.queryByTestId("undo-more-changed")).toBeNull();
+    expect(screen.getAllByTestId("undo-tick").every((box) => (box as HTMLInputElement).checked)).toBe(true);
+  });
+
+  it("says, after the undo, how many replaced versions are now in the Trash", async () => {
+    undoTurn.mockResolvedValue({ run_id: 7, later: [], runs: [{ run_id: 7, trash: { "Reports/weekly.md": "Arslan undo weekly.md",
+      "Reports/daily.log": "Arslan undo daily.log" } }] });
+    render(<UndoTurnSheet runId={7} info={BOX} onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("undo-files"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('process.undoDoneTrash:{"count":2}'));
   });
 
   it("a turn an earlier undo left paths of says so, and stays undoable", () => {
@@ -116,10 +131,19 @@ describe("the undo box", () => {
 });
 
 describe("the changes lists' pieces", () => {
+  it("the second heading says when a file changed, never who changed it", () => {
+    const p = processMessages.en as Record<string, string>;
+    const w = workbenchMessages.en as Record<string, string>;
+    for (const text of [w.changedH, w.by_changed, p.undoGroup_changed]) {
+      expect(text).toContain("while this turn ran");
+      expect(text).not.toMatch(/Arslan|wrote|this turn changed|by this turn/i);
+    }
+    expect(w.certainH).toBe("Certainly written by this turn");
+  });
+
   it("sorts every reason into its group; an old run's paths count as before", () => {
-    expect(["wrote", "named", "sent", undefined].map((by) => groupOf({ by: by as never }))).toEqual(
-      ["certain", "certain", "certain", "certain"]);
-    expect(groupOf({ by: "changed" })).toBe("changed");
+    expect(["wrote", "named", undefined].map((by) => groupOf({ by: by as never }))).toEqual(["certain", "certain", "certain"]);
+    expect(["changed", "sent"].map((by) => groupOf({ by: by as never }))).toEqual(["changed", "changed"]);   // only these two
     expect(groupOf({ by: "changed", group: "certain" })).toBe("certain");        // the server's word wins
   });
 
@@ -142,14 +166,14 @@ describe("the changes lists' pieces", () => {
     const p = (processMessages as Record<string, Record<string, string>>)[lang];
     const w = (workbenchMessages as Record<string, Record<string, string>>)[lang];
     for (const key of ["undoLegacy", "undoReplacedTrash", "undoPartly", "undoInTrash", "undoRepository", "undoMove",
-      "undoUnsorted", "undoGroup_certain", "undoGroup_changed", "undoChangedNote", "undoShowAll"]) {
+      "undoUnsorted", "undoGroup_certain", "undoGroup_changed", "undoChangedNote", "undoShowAll", "undoMore", "undoDoneTrash"]) {
       expect(p[key]).toBeTruthy();
     }
     expect(p.undoGroup_changed).toContain("{{count}}");
-    for (const key of ["by_wrote", "by_named", "by_sent", "by_changed", "certainH", "changedH", "changedNote", "legacyNote"]) {
+    for (const key of ["by_wrote", "by_named", "by_changed", "certainH", "changedH", "changedNote", "legacyNote"]) {
       expect(w[key]).toBeTruthy();
     }
-    for (const gone of ["by_unknown", "by_made_here", "notTiedH", "includedH"]) expect(w[gone]).toBeUndefined();
+    for (const gone of ["by_unknown", "by_made_here", "by_sent", "notTiedH", "includedH"]) expect(w[gone]).toBeUndefined();
     for (const gone of ["undoOtherH", "undoSplit"]) expect(p[gone]).toBeUndefined();
   });
 });

@@ -64,9 +64,9 @@ export function groupRows(listed: Listed[]): Row[] {
 const OPEN_ROWS = 8;
 
 /** One group of the box, every row ticked until the user unticks it (v0.1.66: undo puts back everything). */
-function TickList({ group, rows, count, shown, unticked, flip }: {
+function TickList({ group, rows, count, shown, unticked, flip, more }: {
   group: "certain" | "changed"; rows: Row[]; count: number; shown: number; unticked: ReadonlySet<string>;
-  flip: (key: string) => void;
+  flip: (key: string) => void; more: () => void;
 }) {
   const { t } = useTranslation();
   if (count === 0) return null;
@@ -80,8 +80,10 @@ function TickList({ group, rows, count, shown, unticked, flip }: {
             : row.unit === "unsorted" ? "process.undoUnsorted" : `workbench.${row.paths[0].kind}`)}</span>
         <span className="min-w-0 truncate" title={isolate(row.text)}>{isolate(row.text)}</span>
       </label></li>)}
-    {count > shown && <li className="py-0.5 text-[11.5px] text-subtle-foreground">
-      {t("workbench.morePaths", { count: count - shown })}</li>}
+    {count > shown && <li className="py-0.5">
+      {/* Never a silent cap: the rest are named too, on asking (the server's `full`). */}
+      <button type="button" className="text-[11.5px] text-primary-text hover:underline" onClick={more}
+        data-testid={`undo-more-${group}`}>{t("process.undoMore", { count: count - shown })}</button></li>}
   </ul>;
   return <div className="flex flex-col gap-1" data-testid={`undo-group-${group}`}>
     <p className="text-[13.5px] font-medium text-foreground">{t(`process.undoGroup_${group}`, { count })}</p>
@@ -110,7 +112,9 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const files = info.exists && !info.restored_at && !info.running;
   // v0.1.66: everything that changed while the turn ran goes back, every row ticked; the user can untick any. A change
   // of several paths (a move, `.git`) is one tick, so a tick never splits it (server: units).
-  const shown = files && !info.legacy ? info.listed : undefined;
+  const [fullList, setFullList] = useState<RunCheckpoint["listed"]>(undefined);
+  const shown = files && !info.legacy ? fullList ?? info.listed : undefined;
+  const more = () => { void api.runCheckpoint(runId, true).then((all) => setFullList(all.listed)).catch(() => {}); };
   const certainRows = groupRows(shown?.certain ?? []);
   const changedRows = groupRows(shown?.changed ?? []);
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
@@ -126,7 +130,10 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
       if (out.conversation) {
         window.dispatchEvent(new CustomEvent<TurnUndoneDetail>(TURN_UNDONE_EVENT, { detail: out.conversation }));
       }
-      toast(t("process.undoDone"));
+      // v0.1.66: the result says where every replaced version went; the toast says how many are in the Trash.
+      const runs = out.runs ?? out.files?.runs ?? [];
+      const inTrash = runs.reduce((n, r) => n + Object.keys(r.trash ?? {}).length, 0);
+      toast(inTrash ? t("process.undoDoneTrash", { count: inTrash }) : t("process.undoDone"));
       onClose();
     } catch (err) {
       const detail = err instanceof ApiError ? err.detail as { code?: string; reason?: string; files?: { runs?: Failed[] } }
@@ -164,9 +171,9 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
           {info.partly && <p className={line} data-testid="undo-partly">{t("process.undoPartly")}</p>}
           {shown && <>
             <TickList group="certain" rows={certainRows} count={info.counts?.certain ?? 0} shown={shown.certain.length}
-              unticked={unticked} flip={flip} />
+              unticked={unticked} flip={flip} more={more} />
             <TickList group="changed" rows={changedRows} count={info.counts?.changed ?? 0} shown={shown.changed.length}
-              unticked={unticked} flip={flip} />
+              unticked={unticked} flip={flip} more={more} />
           </>}
           {(info.excluded?.length ?? 0) > 0 && <p className={line}>{t("process.undoExcluded", { names: info.excluded!.join(", ") })}</p>}
           {(info.skipped?.length ?? 0) > 0 && (

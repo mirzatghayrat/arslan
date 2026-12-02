@@ -127,8 +127,13 @@ export interface RunCheckpoint {
 export interface TurnUndone {
   conversation?: { conversation_id: string; messages: number; later_turns: number; facts: number;
     history: ArslanHistoryRow[] };
-  files?: { later: number[] };
+  files?: { later: number[]; runs?: UndoneRun[] };
+  /** what "files" alone answers: the runs put back, each with `trash` (path → its version's name in the Trash). */
+  runs?: UndoneRun[];
 }
+
+/** v0.1.66: one run an undo put back. `trash`: every version it moved to the Trash, by its name there. */
+export interface UndoneRun { run_id: number; trash?: Record<string, string>; left?: string[] }
 
 /** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can
  *  still take back), none (nothing to list), expired (its copy is gone), not_saved (no folder could be saved) or interrupted (ended
