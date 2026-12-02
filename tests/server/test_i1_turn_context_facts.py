@@ -146,6 +146,50 @@ async def test_a_background_job_or_scheduled_fire_is_not_the_users_turn(executio
     assert "no credit left" in await facts.failed_turn("c-1", current)
 
 
+async def _fire(db, conversation_id, *, started_ago, finished=False, run_id=None):
+    """A scheduled task of `conversation_id` (None: its own `scheduled-<id>` chat) with one fire row."""
+    async with db() as session:
+        task = ScheduledTask(name="daily", prompt="x", schedule_kind="interval", conversation_id=conversation_id)
+        session.add(task)
+        await session.flush()
+        now = datetime.utcnow()
+        session.add(ScheduledTaskRun(task_id=task.id, started_at=now - started_ago, run_id=run_id,
+                                     finished_at=now if finished else None, outcome="ok" if finished else None))
+        await session.commit()
+        return task.id
+
+
+async def test_a_fire_still_being_recorded_is_not_the_users_turn(execution_db):
+    """The window before `record_outcome` writes the fire's run id: its row is open, and a run of its conversation that
+    started after the fire did is the fire's."""
+    await _run(execution_db, "c-1", "failed", "HostError", PAYMENT, age=timedelta(minutes=10))
+    await _fire(execution_db, "c-1", started_ago=timedelta(minutes=5))
+    await _run(execution_db, "c-1", "cancelled", age=timedelta(minutes=4))         # the fire's run, just recorded
+    current = await _run(execution_db, "c-1", "recording")
+    assert "no credit left" in await facts.failed_turn("c-1", current)
+
+
+async def test_a_fire_in_its_own_chat_is_matched_by_that_chats_id(execution_db):
+    task_id = await _fire(execution_db, None, started_ago=timedelta(minutes=5))
+    cid = f"scheduled-{task_id}"
+    await _run(execution_db, cid, "completed", age=timedelta(minutes=10))
+    await _run(execution_db, cid, "cancelled", age=timedelta(minutes=4))
+    current = await _run(execution_db, cid, "recording")
+    assert await facts.failed_turn(cid, current) is None
+
+
+@pytest.mark.parametrize("where, started_ago, finished", [
+    ("c-2", timedelta(minutes=5), False),        # another chat's fire
+    ("c-1", timedelta(minutes=1), False),        # a fire that began after the user's turn
+    ("c-1", timedelta(minutes=5), True),         # a fire already recorded (its run id written)
+])
+async def test_a_fire_never_hides_the_users_own_turn(execution_db, where, started_ago, finished):
+    await _fire(execution_db, where, started_ago=started_ago, finished=finished)
+    await _run(execution_db, "c-1", "cancelled", age=timedelta(minutes=4))
+    current = await _run(execution_db, "c-1", "recording")
+    assert "the user stopped it" in await facts.failed_turn("c-1", current)
+
+
 async def test_a_task_the_user_started_in_chat_is_their_turn(execution_db):
     """Every chat turn runs as a task too (driver `host`): only a `background` driver is passed over."""
     await _run(execution_db, "c-1", "completed")

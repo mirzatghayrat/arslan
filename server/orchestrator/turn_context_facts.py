@@ -55,13 +55,18 @@ MAX_AGE = timedelta(hours=24)
 #: Runs of this chat that aren't the user's own turns: a background job, a goal or sub-session job (a
 #: task whose driver is `background`), and a scheduled fire. A job's run is in its task's `run_ids` from
 #: the run's start (`RunRecorder.start` → `link_run`). A fire's `run_id` is written when the fire ends
-#: (`scheduler.record_outcome`), just after its run row: a chat turn in the fire's conversation in that
-#: moment reads the fire as the user's turn. `scheduled_task_runs.run_id` has no index (one row per fire).
+#: (`scheduler.record_outcome`), just after its run row; until then the fire's row is open (`finished_at` null),
+#: and a run of the fire's conversation that started after the fire did is taken for the fire's (the third part).
+#: A chat turn the user sent there while a fire ran is then left out too: no fact, never a wrong one.
+#: `scheduled_task_runs.run_id` has no index (one row per fire).
 _NOT_A_CHAT_TURN = text(
     "SELECT 1 FROM scheduled_task_runs WHERE run_id = :run_id "
     "UNION ALL SELECT 1 FROM task_attempts AS a JOIN companion_tasks AS t ON t.id = a.task_id, "
     "json_each(a.run_ids) AS j WHERE t.conversation_id = :cid AND j.value = :run_id "
-    "AND json_extract(t.privacy, '$.driver.kind') = 'background' LIMIT 1")
+    "AND json_extract(t.privacy, '$.driver.kind') = 'background' "
+    "UNION ALL SELECT 1 FROM scheduled_task_runs AS f JOIN scheduled_tasks AS s ON s.id = f.task_id "
+    "WHERE f.finished_at IS NULL AND f.started_at <= :started "
+    "AND COALESCE(s.conversation_id, 'scheduled-' || s.id) = :cid LIMIT 1")
 #: How many of the latest runs are looked through for the last chat turn.
 _LOOK_BACK = 5
 #: OpenAI's code for an account out of credit, which the window's own reading (`llm_errors.classify`) misses.
@@ -110,15 +115,18 @@ async def failed_turn(conversation_id: str, current_run_id: int | None) -> str |
 async def _last_chat_turn(conversation_id: str, current_run_id: int | None) -> str | None:
     from server.db import session as db_session
     from server.db.models import Run
-    query = (select(Run.id, Run.status, Run.error_kind, Run.error_text)
+    query = (select(Run.id, Run.status, Run.error_kind, Run.error_text, Run.started_at)
              .where(Run.conversation_id == conversation_id, Run.kind == "host", Run.status != "recording",
                     Run.started_at >= datetime.utcnow() - MAX_AGE)
              .order_by(Run.id.desc()).limit(_LOOK_BACK))
     if current_run_id is not None:
         query = query.where(Run.id < current_run_id)
     async with db_session.AsyncSessionLocal() as db:
-        for run_id, status, error_kind, error_text in (await db.execute(query)).all():
-            if (await db.execute(_NOT_A_CHAT_TURN, {"run_id": run_id, "cid": conversation_id})).first() is None:
+        for run_id, status, error_kind, error_text, started in (await db.execute(query)).all():
+            # As SQLAlchemy stores a DateTime in SQLite, so the text comparison holds.
+            when = started.strftime("%Y-%m-%d %H:%M:%S.%f") if started else ""
+            if (await db.execute(_NOT_A_CHAT_TURN,
+                                 {"run_id": run_id, "cid": conversation_id, "started": when})).first() is None:
                 return _reason(status, error_kind, error_text)
     return None
 
