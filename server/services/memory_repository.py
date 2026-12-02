@@ -218,8 +218,9 @@ class MemoryRepository:
         I2, what its writer is answered (`memory_tools_v2._answer`: that it was recorded, the id, and `waits` from its
         own decision) never depends on an entry its context can't show: it lands on a same-words entry it may see;
         else, unchanged, on the newest hidden one its writer already holds (those match one for one whatever else is
-        hidden); else it is a fresh entry, with no `dedup_key` beside a same-words one. A hidden entry's id never reaches the writer. `wait` (an entry that would
-        take effect waits for the user, "To sort") and I1's binds set only a fresh entry's state."""
+        hidden); else it is a fresh entry, with no `dedup_key` beside a same-words one. A hidden entry's id never
+        reaches the writer. `wait` (an entry that would take effect waits for the user, "To sort") and I1's binds set
+        only a fresh entry's state."""
         if (write.kind == "experience" and actor.origin != "user" and write.review_at is None
                 and _NAMES_A_VERSION.search(write.content)):
             write = write.model_copy(update={"review_at": datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)})

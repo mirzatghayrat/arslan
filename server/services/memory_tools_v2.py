@@ -314,7 +314,11 @@ async def _waits(repo, ctx, result: dict, write, actor) -> bool:
     that waits gets no chat line, so the model is the one to tell the user. On an entry the model may see (a landing,
     a proposal against it, an edit of it) that entry's own state, which it sees in both worlds; otherwise the write's
     own decision as given (`decide_write` on the write and its actor), before I1's binds or the room, which only
-    tighten, so the flag never depends on an entry the model can't see."""
+    tighten, so the flag never depends on an entry the model can't see. A landing unchanged on an existing entry
+    (`deduplicated`) changes nothing, so nothing of this write waits (#1117 round 3: an entry held by hidden state that
+    the model holds would otherwise answer from this write's own decision, the visible one from its state)."""
+    if result.get("deduplicated"):
+        return False
     entry_id = result.get("id") or result.get("target_id")
     if write is None or await _shows(repo, ctx, entry_id):         # an edit (supersede, remove) of a shown entry
         return result.get("status") == "proposed" or result.get("proposal_id") is not None

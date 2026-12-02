@@ -52,6 +52,8 @@ async def test_a_contradiction_waits_against_the_older_entry_and_the_users_yes_r
     first = await _write(tool, FIRST)
     out = await _write(tool, OPPOSITE)
     assert ((await became(out)), out["id"]) == ("proposed", first["id"])
+    # The write would take effect on its own; it waits against an entry the model sees, so it says so (#1117).
+    assert "waits" not in first and out.get("waits") is True
     [entry] = await _live(memory)                                   # nothing added, nothing replaced yet
     async with repository() as repo:
         assert (await repo.present(entry))["content"] == FIRST
