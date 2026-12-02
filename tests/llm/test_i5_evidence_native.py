@@ -62,3 +62,18 @@ async def test_the_retry_after_a_compaction_carries_them(monkeypatch):
     result, sent, _ = await claude_turn(monkeypatch, replies, search=BigSearch())
     assert result["final"] == "Done."
     assert copies(sent) == [0, 1, 1, 1, 1, 1]
+
+
+@pytest.mark.parametrize("refused", [
+    refusal("prompt is too long: 250000 tokens > 200000 maximum"),                              # compaction
+    refusal("messages.1.content.0: Invalid `signature` in `thinking` block. "                  # protocol switch
+            "The block is bound to a different conversation."),
+])
+@pytest.mark.asyncio
+async def test_a_retry_on_the_first_source_step_does_not_add_a_second_copy(monkeypatch, refused):
+    """The refused request is the first to carry the rules, in this step's own status: the retry keeps that one copy
+    and adds none (#1115 round 3: nothing pinned the guard; without it the retry carried two)."""
+    replies = [tool_reply(("toolu_01", "one")), refused, END]
+    result, sent, _ = await claude_turn(monkeypatch, replies)
+    assert result["final"] == "Done."
+    assert copies(sent) == [0, 1, 1]
