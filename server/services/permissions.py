@@ -223,6 +223,10 @@ class Decision:
 
 Asker = Callable[[dict], Awaitable[dict]]
 _ASKER: ContextVar[Asker | None] = ContextVar("permissions_asker", default=None)
+#: #1100 MF2: the command gate's reading of one conversation's chosen mode, for the length of its check
+#: (`command_gate._check`): `_chosen` answers it for that conversation, so the cards, `decide` and
+#: `_asks_for_everything` decide by the mode `GateReadings` records, however it moves while a card waits.
+GATE_MODE: ContextVar[tuple[str | None, str] | None] = ContextVar("permissions_gate_mode", default=None)
 #: The tasks (chat turns, jobs) this process gave a "for this task" grant: what `forget_task` has
 #: to delete when one ends. Any other task's end never touches the database — whose write lock a
 #: stopped job's own interrupted transaction could hold for seconds (CI 38293278888). A task whose
@@ -738,10 +742,14 @@ async def mode_for(conversation_id: str | None, *, check_save: bool = False) -> 
 
 async def _chosen(conversation_id: str | None) -> str:
     """The mode before a fallback, read along this conversation's chain (`sub_sessions._chain`: it, then its parents).
+    Inside the command gate's check, for its conversation, the gate's reading (`GATE_MODE`).
     SIDE-1 (#910 review): a side chat is on it as a sub-session is and has none of its own (`side_chat_inherits`; one
     an older row stores is never read), so it runs in its parent's, narrowed by any sub-session between. It is known
     by its id too (`phone_ids.kind_of`); one whose parent is out of reach (no row, a chain that can't be read whole, a
     row that is no side chat's any more) or deleted fails closed: "ask", narrowed by what the chain did read."""
+    pinned = GATE_MODE.get()
+    if pinned is not None and pinned[0] == conversation_id:
+        return pinned[1]
     from server.db.companion_models import ConversationContext
     from server.services import phone_ids, settings_service, sub_sessions
 
