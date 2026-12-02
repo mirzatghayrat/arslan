@@ -1387,6 +1387,65 @@ def _links_out(real_folder, folder: str, word: str) -> bool:
     return resolved != real and not resolved.startswith(real.rstrip("/") + "/")
 
 
+#: v0.1.66 (the same-line property): programs that change no path, so a line made of them and `mkdir` can't have
+#: changed what a later delete's path leads to.
+_READ_ONLY_STEPS = frozenset({"cd", "pwd", "echo", "printf", "ls", "cat", "true", "false", "test", "[", "grep",
+                              "wc", "head", "tail", "sort", "uniq", "date", "whoami", "id", "stat", "file", "which"})
+_LITERAL_PATH = re.compile(r"/[\w.@%+=,:/-]*")
+
+
+def _inside_literal(folder: str, real_folder) -> str:
+    """v0.1.66 (absolute cd): a `cd` folder written as a literal absolute path (no variable, glob, `~`, quote or `..`)
+    whose real path is the working folder or inside it, as the relative path from there ("" for the folder itself),
+    so relative deletes after it read as from the working folder. Anything else unchanged."""
+    if not folder.startswith("/") or not _LITERAL_PATH.fullmatch(folder) or ".." in folder.split("/"):
+        return folder
+    real = real_folder()
+    if real is None:
+        return folder
+    try:
+        resolved = os.path.realpath(folder)
+    except (OSError, ValueError):
+        return folder
+    if resolved == real:
+        return ""
+    return os.path.relpath(resolved, real) if resolved.startswith(real.rstrip("/") + "/") else folder
+
+
+def _line_may_have_moved(before, real_folder, folder: str, word: str) -> bool:
+    """v0.1.66 (the same-line property, outside the sandbox): whether a delete of `word` from `folder` (relative to
+    the working folder) goes through a folder the line itself may have changed: any earlier command that isn't a
+    known read-only program or `mkdir` (`_READ_ONLY_STEPS`), or a folder on the way that is a link, or that doesn't
+    exist and no plain `mkdir` earlier made. A path the text alone can't place is left to the other rules."""
+    path = _joined(folder, word) if folder else word
+    if not path or path.startswith(("/", "~", "$")):
+        return False
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    on_way = parts if path.endswith("/") or word in (".", "") else parts[:-1]
+    if not on_way:
+        return False
+    names = [w[0].rsplit("/", 1)[-1].lower() for w in before if w]
+    if any(n not in _READ_ONLY_STEPS and n != "mkdir" for n in names):
+        return True
+    made = {os.path.normpath(_joined(f, m)) if f else os.path.normpath(m)
+            for w in before if w and w[0].rsplit("/", 1)[-1].lower() == "mkdir"
+            for f in ("",) for m in w[1:] if not m.startswith("-")}
+    real = real_folder()
+    if real is None:
+        return True
+    for depth in range(1, len(on_way) + 1):
+        step = "/".join(on_way[:depth])
+        try:
+            if stat.S_ISLNK(os.lstat(os.path.join(real, step)).st_mode):
+                return True
+        except FileNotFoundError:
+            if os.path.normpath(step) not in made:
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def _protected(folders: tuple[str, ...], word: str) -> bool:
     paths = [_joined(f, part) for f in folders if f for part in {word, word.split("=", 1)[-1]}]
     return any(_PROTECTED_PATH_C.match(p) or _PROTECTED_PATH_C.match(posixpath.normpath(p)) for p in paths)
@@ -1481,8 +1540,14 @@ def _safe_fold_prefix(prefix: str, cwd: str | os.PathLike[str] | None, checked: 
     return True
 
 
-def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None) -> tuple[bool, bool]:
-    """(deletes outside the working folder, writes a protected file) once a change of folder is followed."""
+def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outside_run: bool = False) -> tuple[bool, bool]:
+    """(deletes outside the working folder, writes a protected file) once a change of folder is followed.
+
+    v0.1.66 (the same-line property): a path reads as inside the working folder only when the line itself can't have
+    changed what it leads to. A `cd` to a literal absolute path whose real path is inside the working folder is read
+    from there (`_inside_literal`). Outside the sandbox (`outside_run`), a delete through a folder reads as outside
+    unless every folder on its way exists and isn't a link, or a plain `mkdir` earlier in the line made it, and no
+    earlier command in the line is anything but a known read-only program or `mkdir` (`_line_may_have_moved`)."""
     # Folder observations are additive only when the caller supplies a work folder.
     # With no anchor, preserve main's text-only verdict and named rules exactly.
     if cwd is None:
@@ -1527,14 +1592,23 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None) -> tuple[
             return True, True
 
     outside = protected = False
-    for words, folders in zip(reading.commands, reading.folders):
+    for index, (words, folders) in enumerate(zip(reading.commands, reading.folders)):
         name, args = words[0].rsplit("/", 1)[-1].lower(), words[1:]
-        if name not in _MOVED_DELETERS | _MOVED_FINDERS | _MOVED_WRITERS:
+        cleans = name == "git" and "clean" in args
+        if name not in _MOVED_DELETERS | _MOVED_FINDERS | _MOVED_WRITERS and not cleans:
             continue
         # #872 review B1: `()` is a change of folder the reader can't follow (`folders_known`): from a known starting
         # folder, a relative path after it may be anywhere, so the path rules ask (fail closed).
+        folders = tuple(_inside_literal(f, real_folder) for f in folders)
         unknown, moved = not folders, tuple(f for f in folders if f)
         operands = [w for w in args if not w.startswith("-") or w == "-"]
+        if outside_run and (name in _MOVED_DELETERS or cleans or (name in _MOVED_FINDERS and "-delete" in args)):
+            targets = (["."] if cleans else [args[0] if args and not args[0].startswith("-") else "."]
+                       if name in _MOVED_FINDERS else operands)
+            outside |= any(_line_may_have_moved(reading.commands[:index], real_folder, f, w)
+                           for f in (folders or ("",)) for w in targets)
+        if cleans:
+            continue
         if name in _MOVED_DELETERS:
             outside |= unknown or (bool(moved) and (not operands or any(
                 _outside_target(_joined(f, w)) for f in moved for w in operands)))
@@ -1614,7 +1688,7 @@ def _layer_two(texts: tuple[str, ...], commands: tuple[tuple[str, ...], ...], *,
     named_rules = set().union(*(_named_rules(words) for words in commands))
     found = [(key, why) for key, pattern, why in _ASK_C
              if _matches(pattern, texts) or key in named_rules]
-    moved_outside, moved_protected = _after_moves(text, cwd)
+    moved_outside, moved_protected = _after_moves(text, cwd, outside_run=outside)
     if (_script_names_protected(texts) or moved_protected) and not any(k == "protected-write" for k, _ in found):
         found.append(("protected-write", describe("protected-write")))
     if _deletes_outside(texts) or moved_outside or "delete-outside" in named_rules:
