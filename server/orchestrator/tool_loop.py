@@ -1285,6 +1285,11 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
                 "stop_reason": "model_error_after_text", "history_compacted": history_compacted}
     if stream is not None:
         stream.finish()
+    if not _server_trims(a, turn_state):
+        # v0.1.66 (#1120 with #1112): a refusal inside this call (a strike on the betas, the legacy switch) ends
+        # server-side trimming here, so this call's own tool results come at today's limits, not only the next step's.
+        from server.orchestrator import context_window
+        context_window.use(context_window.Limits())
     from server.orchestrator import model_step
     if (owed := model_step.basic_mode_owed(a)) is not None:
         # v0.1.66: the account refused newer request options (a 403): said once per model, after an answered call

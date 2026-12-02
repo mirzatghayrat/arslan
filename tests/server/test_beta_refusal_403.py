@@ -424,3 +424,65 @@ def test_the_note_names_the_calls_provider():
     assert note.startswith("OpenRouter refused requests") and "OpenRouter's side" in note and "Anthropic" not in note
     assert note.endswith("The cause can be the account or the network route.")
     assert runtime_messages.basic_mode_note(["native"], "en", provider="some-gateway").startswith("some-gateway ")
+
+
+# ── with #1112's limits (merged): a strike drops them for the rest of the turn, a learned refusal starts there ───────
+
+class _BigSearch:
+    async def execute(self, args):
+        return {"ok": True, "external": False, "summary": "x" * 20_000 + "THE-END"}
+
+
+async def _a_turn_with_a_big_result(adapter_api, monkeypatch) -> list[dict]:
+    """One turn: a tool call whose result is 20,000 characters, then the answer. Every request's body, in order."""
+    from server.registry import executors
+    monkeypatch.setitem(executors.EXECUTORS, "web_search", _BigSearch())
+    replies = iter([TOOL_CALL, DONE])
+    bodies: list[dict] = []
+
+    def api(request):
+        bodies.append(json.loads(request.content))
+        refused = adapter_api(request)
+        return refused if refused is not None else httpx.Response(200, json=next(replies))
+    adapter = _adapter(api)
+
+    async def resolve():
+        return [{"key": "web_search", "description": "Search the web"}]
+    result = await tool_loop.run_native(system="S", user_content="look", history=[], resolve_tools=resolve,
+                                        adapter_override=adapter, emit=lambda e: None, on_chunk=lambda c: None)
+    assert result["final"] == "Done."
+    return bodies
+
+
+async def test_a_strike_drops_the_raised_limits_from_that_calls_results_on(monkeypatch):
+    """#1112 raises a tool result's cut to 32,000 on Claude's trimming path. The betas refused in this call: that
+    path is gone for the rest of the turn, so this call's own tool result is cut at today's 8,000."""
+    from server.orchestrator import context_window
+    bodies = await _a_turn_with_a_big_result(
+        lambda request: httpx.Response(403, json=FORBIDDEN) if request.headers.get("anthropic-beta") else None,
+        monkeypatch)
+    carried = json.dumps(bodies[-1])
+    assert "THE-END" in carried and "x" * (context_window.Limits().result_chars + 1) not in carried
+
+
+async def test_without_a_refusal_the_raised_limits_hold(monkeypatch):
+    bodies = await _a_turn_with_a_big_result(lambda request: None, monkeypatch)
+    assert "x" * 20_000 + "THE-END" in json.dumps(bodies[-1])           # 32,000 on the trimming path: whole
+
+
+async def test_a_learned_refusal_starts_the_next_turn_at_todays_limits(monkeypatch):
+    """Through #1112's own reading (`memory.limits_for_adapter`, `turn_budget`), not `_server_trims` alone."""
+    from server.orchestrator import context_window, memory
+    adapter = _adapter(_Api(_refuses_betas()))
+
+    async def this_adapter(**kwargs):
+        return adapter
+    monkeypatch.setattr(tool_loop, "_adapter_for_turn", this_adapter)
+    assert memory.limits_for_adapter(adapter) == context_window.limits_for(200_000)
+    assert await memory.turn_budget("c-403") == 48_000
+    await _turn(adapter)                               # one strike: nothing learned, the next turn is still raised
+    assert memory.limits_for_adapter(adapter) == context_window.limits_for(200_000)
+    await _turn(adapter)                               # the second: learned
+    assert memory.limits_for_adapter(adapter) == context_window.Limits()
+    assert await memory.turn_budget("c-403") == 24_000
+    assert context_window.current() == context_window.Limits()
