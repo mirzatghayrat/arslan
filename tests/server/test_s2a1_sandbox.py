@@ -914,7 +914,9 @@ async def test_after_outside_content_a_bare_shortcut_asks_for_the_network_this_t
             await _dispatch(monkeypatch, 'shortcuts run "Morning"', ex, cards)
     finally:
         untrusted.end_turn(seen)
-    assert cards.calls == [{"network": True}] and asker.frames == []      # no second, network-only card
+    # no second, network-only card; `let_out` where seatbelt can't start (a Linux CI runner), as it runs outside there
+    assert [{k: v for k, v in c.items() if k != "let_out"} for c in cards.calls] == [{"network": True}]
+    assert asker.frames == []
     assert ex.runs == ([(True, True)] if approve else [])
 
 
