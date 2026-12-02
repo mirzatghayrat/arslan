@@ -89,7 +89,12 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   const unfolded = summary.unsure || !read;
   const said = (why ?? "").trim();
   const reading = purposeText(t, deletePurpose(summary.purpose, deleteMode)) + (summary.more ? t("runcmd.purpose.more", { count: summary.more }) : "");
-  const purpose = said || reading;
+  // v0.1.66 (the effect line, plan :419; S1: the leave-sandbox click is the boundary): the card to leave the sandbox
+  // leads with what the command does, read by code, and the model's reason follows in the kit's own row for the
+  // model's words, never as the title. Every other card keeps SMART-8's order (the 2026-11-07 calibration).
+  const outside = sandbox === "outside";
+  const purpose = outside ? reading : said || reading;
+  const leadsWithWhy = Boolean(said) && !outside;
   const touched = [...new Set([...(remoteHost ? [remoteHost] : []), ...(deleteTargets?.length ? deleteTargets : summary.touches)])];
   const risk = commandRisk({ rules: matched, unreadable, network, sandbox, remoteHost, unsandboxed, unsure: summary.unsure,
                              deleteMode });
@@ -104,11 +109,12 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
     <AskCard testId="runcmd-card" attrs={isRemote ? { "data-remote": "true" } : undefined}
       who={background ? t("jobs.askingBadge") : t("kit.whoArslan")}
       title={<span data-testid="runcmd-purpose"><Escaped text={purpose} /></span>}
-      purposeFrom={said ? "arslan" : "command"}
+      purposeFrom={leadsWithWhy ? "arslan" : "command"}
+      said={outside && said ? said : undefined} saidTestId="runcmd-why"
       // #688 review 2: Arslan's words are never the only description. When they lead, the code's own reading of the
       // command starts the 「涉及」 row (the mock's three rows stay).
-      touches={touched.length || said ? <span className="flex flex-col gap-0.5">
-        {said ? <span data-testid="runcmd-reading"><Escaped text={reading} /></span> : null}
+      touches={touched.length || leadsWithWhy ? <span className="flex flex-col gap-0.5">
+        {leadsWithWhy ? <span data-testid="runcmd-reading"><Escaped text={reading} /></span> : null}
         {touched.slice(0, TOUCHES_MAX).map(item => <span key={item} className="font-mono text-[12px]"><Escaped text={item} /></span>)}
         {touched.length > TOUCHES_MAX ? <span className="text-muted-foreground">
           {t("kit.touchesMore", { count: touched.length - TOUCHES_MAX })}</span> : null}
