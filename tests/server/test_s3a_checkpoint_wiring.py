@@ -130,7 +130,7 @@ async def test_the_run_records_its_end_however_it_ends(execution_db, monkeypatch
 
 async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch):  # noqa: F811
     """v0.1.66: a command's window (checkpoints.note_command) is the process's own run. The card is answered before
-    the executor runs, so a write made meanwhile by another writer, to a file the command names, stays `unknown`."""
+    the executor runs, so a write made meanwhile by another writer, to a file the command names, stays `changed` (not certain)."""
     import time
 
     from server.orchestrator import run_trace
@@ -151,7 +151,7 @@ async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch
         out = await RunCommandExecutor().execute({"command": "jq . data.json > out.json"})
     with run_trace.collecting():
         await checkpoints.finish(25)
-    assert checkpoints.manifest(25)["roots"][0]["by"] == {"data.json": "unknown", "out.json": "named"}
+    assert checkpoints.manifest(25)["roots"][0]["by"] == {"data.json": "changed", "out.json": "named"}
     # One record of the window for both readers (the step list's run time, the checkpoint's attribution).
     ran, window = out["ran"], checkpoints.manifest(25)["commands"][0]
     assert asked <= ran["started"] < ran["ended"] and (window["start"], window["end"]) == (ran["started"], ran["ended"])

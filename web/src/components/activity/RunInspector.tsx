@@ -10,7 +10,7 @@ import { fmtMs, fmtTok, fmtUsd } from "../../lib/usageFormat";
 import type { UiRun } from "../../types";
 import { useActivityStore } from "../../stores/activityStore";
 import { isolate } from "../CapabilitySwitches";
-import { GroupHeading, groupOf, isTurns, LegacyNote, startsGroup, TieChip } from "../changes/ChangeTie";
+import { GroupHeading, groupOf, LegacyNote, startsGroup, TieChip } from "../changes/ChangeTie";
 import { confirmSheet } from "../kit";
 import { triggerDownload } from "../MessageBody";
 import { buildRunMarkdown } from "../RunReplay";
@@ -410,7 +410,7 @@ function RunChanges({ runId, changes }: { runId: number; changes: RunChangesView
       {data.legacy && <LegacyNote />}
       <ul className="mt-1 space-y-0.5">
         {data.paths.map((p, i) => {
-          // v0.1.66: certain, included, then not tied (the server sorts them so), each under its heading.
+          // v0.1.66: the certain ones, then what changed while the turn ran (the server sorts them so), each under its heading.
           const heading = startsGroup(data.paths, i);
           const name = baseName(p.path);
           const dir = p.path.slice(0, Math.max(0, p.path.length - name.length - 1));
@@ -422,10 +422,10 @@ function RunChanges({ runId, changes }: { runId: number; changes: RunChangesView
             <TieChip by={p.by} />
             {dir &&<span className="min-w-0 flex-1 truncate text-[11px] text-subtle-foreground" dir="rtl">{isolate(dir)}</span>}
           </>;
-          const line = `flex w-full min-w-0 items-center gap-2 px-1.5 py-1 text-[12px]${isTurns(p) ? "" : " opacity-70"}${p.undone ? " line-through opacity-50" : ""}`;
+          const line = `flex w-full min-w-0 items-center gap-2 px-1.5 py-1 text-[12px]${p.undone ? " line-through opacity-50" : ""}`;
           return (<Fragment key={`${p.folder}/${p.path}`}>
             {heading && <GroupHeading group={groupOf(p)} />}
-            <li data-testid="inspector-change" data-tied={isTurns(p) || undefined} title={isolate(`${p.folder}/${p.path}`)}>
+            <li data-testid="inspector-change" title={isolate(`${p.folder}/${p.path}`)}>
               {!data.undone && opensDiff(p.path)
                 ? <button type="button" onClick={() => setOpen({ folder: p.folder, path: p.path })}
                   className={`${line} rounded-md text-left hover:bg-foreground/[0.04]`}>

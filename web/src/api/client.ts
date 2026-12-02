@@ -310,12 +310,12 @@ export const api = {
   /** 0.1.63 S3: what undoing this turn would put back and take back. */
   runCheckpoint: (runId: number) => request<RunCheckpoint>(`/runs/${runId}/checkpoint`),
   /** S3b: `lastMessageId` is the newest message the box counted; a conversation that moved on is refused. */
-  /** v0.1.66: `paths`, what the user picked from what changed while the turn ran (the server's default scope "turn"). */
+  /** v0.1.66: `keep`, the paths the user unticked; everything else that changed while the turn ran goes back. */
   undoTurn: (runId: number, what: "files" | "conversation" | "both", lastMessageId?: number,
-    paths: { folder: string; path: string }[] = []) =>
+    keep: { folder: string; path: string }[] = []) =>
     request<TurnUndone>(`/runs/${runId}/checkpoint/restore`, { method: "POST",
       body: JSON.stringify({ what, ...(what === "files" ? {} : { last_message_id: lastMessageId }),
-        ...(paths.length ? { paths } : {}) }) }),
+        ...(keep.length ? { keep } : {}) }) }),
   getRunsSummary: () => request<RunSummary>("/runs/summary"),
   /** Per-spawn RED aggregate + fleet rollup, worst-first (diagnosis dashboard). */
   getRunCatalog: (range: string) => request<RunCatalogDto>(`/runs/catalog?range=${range}`),

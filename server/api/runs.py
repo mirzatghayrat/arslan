@@ -766,10 +766,9 @@ class CheckpointRestoreIn(BaseModel):
     what: Literal["files", "conversation", "both"]
     #: S3b: the newest message the box showed; the conversation is taken back only if it hasn't moved on.
     last_message_id: int | None = None
-    #: v0.1.66: "turn" (the default) puts back what the turn did (checkpoints.TURN_LABELS) and the `paths` the user
-    #: picked from what changed while it ran; "all" every change listed, as before v0.1.66.
-    scope: Literal["turn", "all"] = "turn"
-    paths: list[PickedPath] = Field(default_factory=list, max_length=1000)
+    #: v0.1.66: the paths the user unticked, left as they are (a move or `.git` whole); everything else that changed
+    #: while the turn ran goes back. None sent (an older client): everything, as before.
+    keep: list[PickedPath] = Field(default_factory=list, max_length=5000)
 
     @model_validator(mode="after")
     def _shown_range(self):
@@ -999,14 +998,14 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
     if files and not checkpoints.summary(run_id, _started(run))["exists"]:
         raise HTTPException(404, detail={"code": "none"})
     try:
-        picked = [(one.folder, one.path) for one in body.paths]
+        keep = [(one.folder, one.path) for one in body.keep]
         if body.what == "files":
-            return await checkpoints.restore_files(run_id, body.scope, picked)
+            return await checkpoints.restore_files(run_id, keep)
         if body.what == "conversation":
             return {"conversation": await _with_history(await turn_undo.undo(run_id, last=body.last_message_id))}
 
         async def files_first() -> dict:
-            out = await checkpoints.restore_files(run_id, body.scope, picked)
+            out = await checkpoints.restore_files(run_id, keep)
             if any(r["failed"] or r.get("git") == "failed" for r in out["runs"]):
                 raise _FilesFailed(out)
             return out

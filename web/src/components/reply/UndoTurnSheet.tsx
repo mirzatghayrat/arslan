@@ -30,15 +30,15 @@ function failedPaths(files: { runs?: Failed[] } | undefined, inTrash: (name: str
     ...(r.git === "failed" ? [".git"] : [])]);
 }
 
-type Other = NonNullable<RunCheckpoint["other"]>[number];
-type Row = { key: string; unit: "repository" | "move" | "unsorted" | null; paths: Other[]; text: string };
+type Listed = NonNullable<RunCheckpoint["listed"]>["changed"][number];
+type Row = { key: string; unit: "repository" | "move" | "unsorted" | null; paths: Listed[]; text: string };
 
-/** The box's ticks: one per path, one per change of several paths (`unit`): "a → b" for a move, the repository's
- *  files (`.git` shown once) for the repository or a folder that couldn't be sorted. */
-export function groupRows(others: Other[]): Row[] {
+/** The box's ticks: one per path, one per change of several paths (`unit`): "a → b" for a move, `.git` for the
+ *  repository, every path for a folder that couldn't be sorted. */
+export function groupRows(listed: Listed[]): Row[] {
   const rows: Row[] = [];
   const units = new Map<string, Row>();
-  for (const p of others) {
+  for (const p of listed) {
     if (!p.unit) {
       rows.push({ key: `${p.folder}\u0000${p.path}`, unit: null, paths: [p], text: p.path });
       continue;
@@ -53,48 +53,46 @@ export function groupRows(others: Other[]): Row[] {
   }
   for (const row of units.values()) {
     const gone = row.paths.find((p) => p.kind === "deleted")?.path ?? "";
-    const made = row.paths.find((p) => p.kind === "made")?.path ?? "";
-    const git = row.paths.some((p) => p.path === ".git" || p.path.startsWith(".git/")) ? [".git"] : [];
-    row.text = row.unit === "move" ? `${gone} → ${made}`
-      : [...git, ...row.paths.filter((p) => p.path !== ".git" && !p.path.startsWith(".git/")).map((p) => p.path)].join(", ");
+    const made = row.paths.find((p) => p.kind !== "deleted")?.path ?? "";
+    row.text = row.unit === "move" ? `${gone} → ${made}` : row.paths.map((p) => p.path).join(", ");
   }
   return rows;
 }
 
-/** v0.1.66 (the user's condition 1): before the click, the box says how many files this turn certainly wrote and names
- *  each file it includes because it changed where the turn's commands worked, with its reason (folded when long). */
-function IncludedList({ info }: { info: RunCheckpoint }) {
+/** Up to this many rows of a group are listed open; more are folded, always openable. The server names at most 200
+ *  paths of each group (`listed`); the rest are counted as "N more" (`counts`). */
+const OPEN_ROWS = 8;
+
+/** One group of the box, every row ticked until the user unticks it (v0.1.66: undo puts back everything). */
+function TickList({ group, rows, count, shown, unticked, flip }: {
+  group: "certain" | "changed"; rows: Row[]; count: number; shown: number; unticked: ReadonlySet<string>;
+  flip: (key: string) => void;
+}) {
   const { t } = useTranslation();
-  const included = info.included ?? [];
-  const count = info.included_count ?? included.length;
-  const line = "text-[13.5px] leading-normal text-muted-foreground";
-  if (count === 0) {
-    return <p className={line} data-testid="undo-split">{t("process.undoSplitCertain", { certain: info.certain ?? 0 })}</p>;
-  }
-  const rows = <ul className="max-h-40 overflow-y-auto rounded-md border border-border px-2 py-1" data-testid="undo-included">
-    {included.map((p) => <li key={`${p.folder}\u0000${p.path}`} className="flex min-w-0 items-center gap-2 py-0.5 text-[12.5px]"
-      title={isolate(`${p.folder}/${p.path}`)}>
-      <span className="min-w-0 truncate">{isolate(p.path)}</span>
-      <span className="min-w-0 shrink truncate text-[11px] text-subtle-foreground" data-testid="undo-included-by"
-        data-by={p.by}>{t(`workbench.by_${p.by}`)}</span>
-    </li>)}
-    {count > included.length && <li className="py-0.5 text-[11.5px] text-subtle-foreground">
-      {t("workbench.morePaths", { count: count - included.length })}</li>}
+  if (count === 0) return null;
+  const list = <ul className="max-h-40 overflow-y-auto rounded-md border border-border px-2 py-1" data-testid={`undo-list-${group}`}>
+    {rows.map((row) => <li key={row.key}>
+      <label className="flex min-w-0 items-center gap-2 py-0.5 text-[12.5px]">
+        <input type="checkbox" checked={!unticked.has(row.key)} onChange={() => flip(row.key)} data-testid="undo-tick"
+          data-unit={row.unit ?? undefined} />
+        <span className="shrink-0 text-[11px] text-muted-foreground">
+          {t(row.unit === "repository" ? "process.undoRepository" : row.unit === "move" ? "process.undoMove"
+            : row.unit === "unsorted" ? "process.undoUnsorted" : `workbench.${row.paths[0].kind}`)}</span>
+        <span className="min-w-0 truncate" title={isolate(row.text)}>{isolate(row.text)}</span>
+      </label></li>)}
+    {count > shown && <li className="py-0.5 text-[11.5px] text-subtle-foreground">
+      {t("workbench.morePaths", { count: count - shown })}</li>}
   </ul>;
-  return <div className="flex flex-col gap-1">
-    <p className={line} data-testid="undo-split">{t("process.undoSplit", { certain: info.certain ?? 0, count })}</p>
-    {count <= INCLUDED_OPEN ? rows : <details data-testid="undo-included-fold">
-      <summary className="cursor-pointer text-[12.5px] text-primary-text">{t("process.undoIncludedShow", { count })}</summary>
-      {rows}
+  return <div className="flex flex-col gap-1" data-testid={`undo-group-${group}`}>
+    <p className="text-[13.5px] font-medium text-foreground">{t(`process.undoGroup_${group}`, { count })}</p>
+    {group === "changed" && <p className="text-[12.5px] leading-normal text-warning" data-testid="undo-changed-note">
+      {t("process.undoChangedNote")}</p>}
+    {rows.length <= OPEN_ROWS ? list : <details data-testid={`undo-fold-${group}`}>
+      <summary className="cursor-pointer text-[12.5px] text-primary-text">{t("process.undoShowAll", { count })}</summary>
+      {list}
     </details>}
-    {/* #1094 audit: another app's or the user's save during a command is in this list too, said before the click. */}
-    <p className="text-[12.5px] leading-normal text-warning" data-testid="undo-included-note">{t("process.undoIncludedNote")}</p>
   </div>;
 }
-
-/** Up to this many included files are listed open; more are folded, always openable. The server lists at most 200
- *  (`included`); the rest are counted as "N more" (`included_count`). */
-const INCLUDED_OPEN = 8;
 
 /**
  * 0.1.63 S3b: what undoing a turn covers, before anything changes. Only the choices that can happen are
@@ -110,20 +108,21 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const [busy, setBusy] = useState(false);
   const [notBack, setNotBack] = useState<string[] | null>(null);
   const files = info.exists && !info.restored_at && !info.running;
-  // v0.1.66: what changed while the turn ran but isn't tied to it stays unless the user picks it, path by path.
-  const others = files && !info.legacy ? info.other ?? [] : [];
-  // A change of several paths (a move, the repository) is one tick: it goes back whole or not at all (server: units).
-  const rows = groupRows(others);
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const pick = (k: string) => setPicked((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
+  // v0.1.66: everything that changed while the turn ran goes back, every row ticked; the user can untick any. A change
+  // of several paths (a move, `.git`) is one tick, so a tick never splits it (server: units).
+  const shown = files && !info.legacy ? info.listed : undefined;
+  const certainRows = groupRows(shown?.certain ?? []);
+  const changedRows = groupRows(shown?.changed ?? []);
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
+  const flip = (k: string) => setUnticked((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
   const conversation = info.conversation;
   const why = (code: string | null | undefined) => (code && KNOWN.has(code) ? t(`process.undoWhy_${code}`) : null);
   const undo = async (what: "files" | "conversation" | "both") => {
     setBusy(true);
     try {
-      const paths = what === "conversation" ? [] : rows.filter((row) => picked.has(row.key))
+      const keep = what === "conversation" ? [] : [...certainRows, ...changedRows].filter((row) => unticked.has(row.key))
         .flatMap((row) => row.paths.map(({ folder, path }) => ({ folder, path })));
-      const out = await api.undoTurn(runId, what, info.last_message_id, paths);
+      const out = await api.undoTurn(runId, what, info.last_message_id, keep);
       if (out.conversation) {
         window.dispatchEvent(new CustomEvent<TurnUndoneDetail>(TURN_UNDONE_EVENT, { detail: out.conversation }));
       }
@@ -159,32 +158,16 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
         </> : <p className={line} data-testid="undo-why">{why(info.reason)}</p>}
         {files ? <>
           <p className={line}>{t("process.undoFiles", { changed: info.changed ?? 0, created: info.created ?? 0 })}</p>
-          {!info.legacy && info.certain !== undefined && <IncludedList info={info} />}
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}
           <p className={line} data-testid="undo-replaced-trash">{t("process.undoReplacedTrash")}</p>
           {info.legacy && <p className={line} data-testid="undo-legacy">{t("process.undoLegacy")}</p>}
           {info.partly && <p className={line} data-testid="undo-partly">{t("process.undoPartly")}</p>}
-          {others.length > 0 && <div className="flex flex-col gap-1" data-testid="undo-others">
-            <div className="flex items-center gap-2">
-              <p className="min-w-0 flex-1 text-[13.5px] font-medium text-foreground">
-                {t("process.undoOtherH", { count: info.other_count ?? others.length })}</p>
-              <button type="button" className="shrink-0 text-[12.5px] text-primary-text hover:underline" data-testid="undo-others-all"
-                onClick={() => setPicked(picked.size === rows.length ? new Set() : new Set(rows.map((row) => row.key)))}>
-                {t(picked.size === rows.length ? "process.undoOtherNone" : "process.undoOtherAll")}</button>
-            </div>
-            <p className="text-[12.5px] leading-normal text-warning" data-testid="undo-others-risk">{t("process.undoOtherNote")}</p>
-            <ul className="max-h-40 overflow-y-auto rounded-md border border-border px-2 py-1">
-              {rows.map((row) => <li key={row.key}>
-                <label className="flex min-w-0 items-center gap-2 py-0.5 text-[12.5px]">
-                  <input type="checkbox" checked={picked.has(row.key)} onChange={() => pick(row.key)} data-testid="undo-other"
-                    data-unit={row.unit ?? undefined} />
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {t(row.unit === "repository" ? "process.undoRepository" : row.unit === "move" ? "process.undoMove"
-                      : row.unit === "unsorted" ? "process.undoUnsorted" : `workbench.${row.paths[0].kind}`)}</span>
-                  <span className="min-w-0 truncate" title={isolate(row.text)}>{isolate(row.text)}</span>
-                </label></li>)}
-            </ul>
-          </div>}
+          {shown && <>
+            <TickList group="certain" rows={certainRows} count={info.counts?.certain ?? 0} shown={shown.certain.length}
+              unticked={unticked} flip={flip} />
+            <TickList group="changed" rows={changedRows} count={info.counts?.changed ?? 0} shown={shown.changed.length}
+              unticked={unticked} flip={flip} />
+          </>}
           {(info.excluded?.length ?? 0) > 0 && <p className={line}>{t("process.undoExcluded", { names: info.excluded!.join(", ") })}</p>}
           {(info.skipped?.length ?? 0) > 0 && (
             <p className={line}>{t("process.undoSkipped", { names: info.skipped!.map((s) => s.path).join(", ") })}</p>

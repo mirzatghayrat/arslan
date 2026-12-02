@@ -6,7 +6,7 @@ import { filesApi } from "../../api/files";
 import { ApiError, api } from "../../api/client";
 import type { RunCheckpoint } from "../../api/client.types";
 import UndoTurnSheet from "../reply/UndoTurnSheet";
-import { GroupHeading, groupOf, isTurns, LegacyNote, startsGroup, TieChip } from "../changes/ChangeTie";
+import { GroupHeading, groupOf, LegacyNote, startsGroup, TieChip } from "../changes/ChangeTie";
 import { toast } from "../kit";
 import { listMcpServers, reconnectMcpServer } from "../../api/mcp";
 import { lessonsApi } from "../../api/lessons";
@@ -246,7 +246,7 @@ export default function OverviewTab({ conversationId, files, home, models, onOpe
             {turn.paths.some((p) => !p.by) && <LegacyNote />}
             <ul className="mt-0.5 space-y-0.5">{shown.map((p, i) => {
               const [name, dir] = splitPath(p.path);
-              // v0.1.66: certain, included, then not tied (the server sorts them so), each under its heading.
+              // v0.1.66: the certain ones, then what changed while the turn ran (the server sorts them so), each under its heading.
               const heading = startsGroup(shown, i);
               const parts = <>
                 <span className={`min-w-12 shrink-0 text-[11px] ${KIND_COLOR[p.kind]}`}>{t(`workbench.${p.kind}`)}</span>
@@ -256,10 +256,10 @@ export default function OverviewTab({ conversationId, files, home, models, onOpe
                 <TieChip by={p.by} />
                 {dir &&<span className="min-w-0 flex-1 truncate text-[11px] text-subtle-foreground" dir="rtl">{isolate(dir)}</span>}
               </>;
-              const line = `flex w-full min-w-0 items-center gap-2 text-[12.5px]${isTurns(p) ? "" : " opacity-70"}${p.undone ? " line-through opacity-50" : ""}`;
+              const line = `flex w-full min-w-0 items-center gap-2 text-[12.5px]${p.undone ? " line-through opacity-50" : ""}`;
               // DIFF1: a text path of a turn that can still be undone opens its line diff (made and deleted too).
               return <Fragment key={`${p.folder}/${p.path}`}>{heading && <GroupHeading group={groupOf(p)} />}
-                <li title={isolate(`${p.folder}/${p.path}`)} data-tied={isTurns(p) || undefined}>
+                <li title={isolate(`${p.folder}/${p.path}`)}>
                 {!turn.undone && opensDiff(p.path)
                   ? <button type="button" data-testid="overview-change-open"
                     className={`${line} -mx-1 rounded-md px-1 text-left hover:bg-foreground/[0.04]`}

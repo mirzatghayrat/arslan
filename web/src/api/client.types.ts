@@ -111,20 +111,16 @@ export interface RunCheckpoint {
   messages_after?: number;
   later_turns?: number;
   facts?: number;
-  /** v0.1.66: `changed`/`created` are exactly what "Undo this turn" puts back: `certain` of them this turn certainly
-   *  wrote, and the `included` ones (at most 200 listed of `included_count`) changed where its commands worked, named in
-   *  the box before the click. `other` is what changed while the turn ran, not tied to it (left unless picked; at most
-   *  200 listed of `other_count`). `legacy`: recorded before v0.1.66 (undo takes all). */
+  /** v0.1.66: `changed`/`created` count what "Undo this turn" puts back with nothing unticked: everything that changed
+   *  while the turn ran. `listed` names the paths by group (at most 200 of each; `counts` has the totals), each row one
+   *  tick, a move or `.git` one row with its `unit`. `legacy`: recorded before v0.1.66 (no list, undo takes all). */
   legacy?: boolean;
-  /** v0.1.66: an earlier undo of this turn left some paths; the counts and `other` are what's still undoable. */
+  /** v0.1.66: an earlier undo of this turn left some paths; the counts and lists are what's still undoable. */
   partly?: boolean;
-  other?: { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
+  listed?: Record<"certain" | "changed", { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
     /** A change of several paths (a move, the repository): one tick, back whole or not at all. */
-    unit?: string; unit_kind?: "repository" | "move" | "unsorted" }[];
-  other_count?: number;
-  certain?: number;
-  included?: { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy }[];
-  included_count?: number;
+    unit?: string; unit_kind?: "repository" | "move" | "unsorted" }[]>;
+  counts?: Record<"certain" | "changed", number>;
 }
 
 /** POST /runs/{id}/checkpoint/restore {what: "conversation" | "both"}: `history` is the conversation now. */
