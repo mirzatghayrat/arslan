@@ -24,7 +24,7 @@ export function toEntries(out: RunProcessOut): ProcessEntry[] {
   return out.entries.map((e) => e.kind === "note"
     ? { kind: "note", text: e.text ?? "", status: "ok" }
     : { kind: "tool", tool: e.tool, status: e.ok ? "ok" : "error", ms: e.ms ?? null, argsSummary: e.args_summary,
-        summary: e.summary, detail: e.detail, raw: e.raw });
+        summary: e.summary, detail: e.detail, raw: e.raw, refused: e.refused });
 }
 
 const mono = "font-mono text-[11px] leading-relaxed";

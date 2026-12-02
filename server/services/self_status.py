@@ -41,6 +41,14 @@ async def _model(db, config_id=None, model=None) -> dict | None:
     return None if row is None else {"model": model or row.model, "provider": row.provider}
 
 
+def _tool_failure(ref: dict) -> str:
+    tool, code = ref.get("tool") or "call", ref.get("refused")
+    if not code:
+        return f"tool {tool} failed"
+    # A gate's refusal with no code of its own is stored as "refused" (`RunRecorder._merge_tool_trace`): no "(refused)".
+    return f"tool {tool} refused before it ran" + (f" ({code})" if code != "refused" else "")
+
+
 async def _failures(db) -> list[dict]:
     """The newest failures of three kinds, merged: a tool call that failed, a card that was refused, a run that
     ended in an error."""
@@ -55,7 +63,8 @@ async def _failures(db) -> list[dict]:
     runs = (await db.execute(
         select(Run.error_kind, Run.started_at).where(Run.error_kind.is_not(None), Run.kind != "replay")
         .order_by(Run.started_at.desc(), Run.id.desc()).limit(FAILURES))).all()
-    found = ([(when, f"tool {(ref or {}).get('tool') or 'call'} failed") for ref, when in tools]
+    # RL1: a call refused before it ran (its arguments, a gate) says so, with the refusal's code; it never ran to fail.
+    found = ([(when, _tool_failure(ref or {})) for ref, when in tools]
              + [(when, f"refused: {kind} (by {by})") for kind, by, when in refused]
              + [(when, f"run failed: {kind}") for kind, when in runs])
     found.sort(key=lambda item: item[0], reverse=True)
