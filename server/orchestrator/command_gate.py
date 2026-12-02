@@ -855,9 +855,15 @@ _STAND_IN_PATH = re.compile(re.escape(_RUN_TEMP_STAND_IN) + r"""([^\s"';&|)]*)""
 _ONE_NAME = re.compile(r"(?:/(?!\.\.?$)[A-Za-z0-9_.+@-]+)?")
 #: What the rest of the line (the temp paths taken out) may not hold: any other expansion, a glob, an escape or a
 #: quote trick, and a word that sets, reads in or sources the environment or moves a file into the temp folder.
+#: The commands that set, read in or source the environment, move or link a file into the temp folder, or change
+#: folder: in the raw text (`_NOT_LITERAL`) and as the reader gives a command's first word, quotes removed (#1090 review
+#: round 2: `"cd"`, `c"d"`, `cd""` read as `cd`).
+_NOT_LITERAL_WORDS = frozenset({"export", "declare", "typeset", "local", "readonly", "read", "source", ".", "eval", "env",
+                                "exec", "set", "unset", "mv", "ln", "cp", "rsync", "install", "ditto", "cd", "pushd",
+                                "popd", "builtin", "command"})
 _NOT_LITERAL = re.compile(r"""[$\\`'*?\[\]{}]|\bBASH_ENV\b|\bENV=|\bTMPDIR\b"""
-                          r"""|(?:^|[\s;&|(!])(?:export|declare|typeset|local|readonly|read|source|\.|eval|env|exec|set"""
-                          r"""|unset|mv|ln|cp|rsync|install|ditto|cd|pushd|popd)(?=$|[\s;&|)])""")
+                          r"""|(?:^|[\s;&|(!])(?:""" + "|".join(sorted(map(re.escape, _NOT_LITERAL_WORDS))) +
+                          r""")(?=$|[\s;&|)])""")
 
 
 def _deletes_only_in_run_temp(command: str, cwd) -> bool:
@@ -892,6 +898,12 @@ def _stand_in_words_hold(stand_in: str) -> bool:
     from server.services import shell_grammar
     reading = shell_grammar.read(stand_in)
     if not reading.understood:
+        return False
+    # #1090 review round 2: as the shell reads it, quotes removed: no command starts with one of those words, and every
+    # command runs in the work folder (a changed or unknown folder: the delete may land through a link)
+    if any(words and words[0].rsplit("/", 1)[-1] in _NOT_LITERAL_WORDS for words in reading.commands):
+        return False
+    if any(folders != ("",) for folders in reading.folders):
         return False
     for words in reading.commands:
         for word in words:

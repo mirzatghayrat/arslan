@@ -449,3 +449,25 @@ async def test_the_plain_forms_still_go(gate, cache, command):
     cards = []
     await _check(command, cards)
     assert cards == [], command
+
+
+@pytest.mark.parametrize("command", [
+    '"cd" "$TMPDIR/l" && rm -rf x', 'c"d" "$TMPDIR/l" && rm -rf x', '"c"d "$TMPDIR/l" && rm -rf x',
+    'cd"" "$TMPDIR/l" && rm -rf x', '""cd "$TMPDIR/l" && rm -rf x', '"pushd" "$TMPDIR/l" && rm -rf x',
+    '( "cd" "$TMPDIR/l" ) && rm -rf x', '"cd" "$TMPDIR/l" && find ./ -delete',
+    '"mv" /zz/allowed/x "$TMPDIR/x" && rm -rf "$TMPDIR/x"', '"ln" -s /zz/allowed "$TMPDIR/l" && rm -rf "$TMPDIR/l"'])
+async def test_a_quoted_command_name_is_read_as_the_shell_reads_it(gate, cache, command):
+    """#1090 review round 2: bash and the reader strip the quotes, so `"cd"` is `cd`."""
+    cards = []
+    await _check(command, cards)
+    assert len(cards) == 1, command
+
+
+@pytest.mark.parametrize("folders", [(("",), ("elsewhere",)), (("",), ())], ids=["changed", "unknown"])
+def test_a_command_not_in_the_work_folder_keeps_its_card(monkeypatch, folders):
+    """#1090 review round 2: a second line under the first-word check: whatever changed the folder, a command that
+    doesn't run in the work folder (or whose folder the reader can't tell) keeps its card."""
+    from server.services import shell_grammar
+    reading = shell_grammar.Reading(understood=True, commands=(("true",), ("rm", "-rf", "x")), folders=folders)
+    monkeypatch.setattr(shell_grammar, "read", lambda text, **kw: reading)
+    assert command_gate._stand_in_words_hold('true && rm -rf "./.arslan-run-temp/x"') is False
