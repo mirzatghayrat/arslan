@@ -1115,10 +1115,13 @@ def refused_outside(result: dict) -> bool:
 
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
-         git_config: bool = False, read_only: bool = False) -> str:
+         git_config: bool = False, read_only: bool = False, refused: str = "", temp: str | None = None) -> str:
     """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
-    note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`)."""
+    note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`).
+    S1-R1 (run 766's note): `refused`, the run's output, names what the sandbox refused when it can: a write to /tmp
+    (and the run's own temp folder, `temp`, to write in instead), or a credential folder from `_SECRETS` (and the tool
+    whose sign-in it holds, `SECRET_TOOLS`)."""
     if read_only:
         return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder, and "
                 "cannot read ~/.ssh, the keychain or Arslan's data." + _closed_line(closed)
@@ -1144,12 +1147,43 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
             names = ", ".join(os.path.relpath(p, _real(workspace)) for p in aliased[:5])
             head += (f" Here some of them link out of their folder ({names}), so they are held inside dependency "
                      "folders (node_modules) too in this run.")
-    return (head + (" This looks like a certificate check through macOS's trust service, which the sandbox "
+    return (head + _what_was_refused(refused, temp)
+            + (" This looks like a certificate check through macOS's trust service, which the sandbox "
                       "closes: the user can allow it in Settings (\"Allow system certificate checks in the "
                       "sandbox\")." if trust else "")
             + " Find a way that works inside it if there is one. If it really has to run outside, run it "
             "again with outside_sandbox: true and a short why, which the user reads before deciding. That starts it "
             "over from the beginning, and whatever it already did stays. Otherwise tell the user what you needed.")
+
+
+#: S1-R1 (run 766): whose sign-in each credential folder of `_SECRETS` holds, for the note. Keyed by `_SECRETS`' own
+#: entries (a test holds every key to it), so there is one list of what is closed; an entry with no tool here is named
+#: as a sign-in or a secret.
+SECRET_TOOLS = {".ssh": "ssh", ".aws": "aws", ".config/gcloud": "gcloud", ".kube": "kubectl",
+                ".docker/config.json": "docker", ".netrc": "curl, git and others", ".npmrc": "npm", ".pypirc": "twine",
+                ".config/gh": "gh", ".git-credentials": "git", ".azure": "az", ".config/rclone": "rclone",
+                ".rclone.conf": "rclone", ".s3cfg": "s3cmd", ".boto": "gsutil", ".gsutil": "gsutil"}
+_TMP_REFUSED = re.compile(r"(?:^|[\s'\"(=])(?:/private)?/tmp(?:/|\b)")
+
+
+def _what_was_refused(refused: str, temp: str | None) -> str:
+    """S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
+    of these."""
+    lines = [line for line in str(refused or "").splitlines() if _DENIED.search(line)]
+    said = ""
+    if any(_TMP_REFUSED.search(line) for line in lines):
+        said += (" /tmp is closed in the sandbox: this run's own temp folder is "
+                 + (f"{temp} ($TMPDIR)" if temp else "$TMPDIR") + "; write there, or make one with `mktemp -d`.")
+    home = str(Path.home())
+    for entry in _SECRETS:
+        spellings = (f"{home}/{entry}", f"~/{entry}")
+        if any(any(f"{s}/" in line or line.rstrip("'\" :").endswith(s) or f"{s}'" in line or f"{s}:" in line
+                   for s in spellings) for line in lines):
+            whose = f"{SECRET_TOOLS[entry]}'s sign-in" if entry in SECRET_TOOLS else "a sign-in or a secret"
+            said += (f" ~/{entry} holds {whose}, which stays closed to sandboxed commands: a command that needs it "
+                     "has to run outside the sandbox, which the user is asked about.")
+            break
+    return said
 
 
 def _closed_line(closed) -> str:
