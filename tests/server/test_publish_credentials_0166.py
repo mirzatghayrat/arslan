@@ -5,6 +5,7 @@ profile now, as `.npmrc`, `.pypirc`, `.docker/config.json` and `.netrc` were."""
 from __future__ import annotations
 
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -13,9 +14,13 @@ import pytest
 from server.services import command_sandbox, terminal_exec
 
 NEW = (".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".local/share/gem/credentials",
-       ".config/git/credentials",
-       ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json", ".config/glab-cli/config.yml",
-       ".config/hub")
+       ".config/git/credentials", ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json",
+       ".config/glab-cli/config.yml", ".config/hub",
+       "Library/Application Support/dart/pub-credentials.json", "Library/Application Support/glab-cli/config.yml",
+       "Library/Preferences/.wrangler/config/default.toml", ".gemini/oauth_creds.json", ".cache/huggingface/token",
+       ".huggingface/token", ".config/github-copilot/apps.json", ".config/op/config", ".vault-token",
+       "Library/Application Support/pypoetry/auth.toml", ".appstoreconnect/private_keys/AuthKey_ZZ.p8",
+       "private_keys/AuthKey_ZZ.p8")
 ALREADY = (".npmrc", ".pypirc", ".docker/config.json", ".netrc")
 STAND_IN = "zz-stand-in-token"
 
@@ -43,7 +48,9 @@ async def test_a_sandboxed_command_cant_read_any_of_them(home, tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     for name in (*NEW, *ALREADY):
-        result = await terminal_exec.run(f"cat {home / name}", cwd=work, sandbox=True, offline=True, timeout_s=30)
+        result = await terminal_exec.run(f"cat {shlex.quote(str(home / name))}", cwd=work, sandbox=True, offline=True,
+                                         timeout_s=30)
+        assert "No such file" not in result["stderr"], (name, result)          # the file was reached, and refused
         assert STAND_IN not in result["stdout"] and result["exit_code"] != 0, (name, result)
     control = home / "zz-not-a-secret"
     control.write_text(f"{STAND_IN}\n")

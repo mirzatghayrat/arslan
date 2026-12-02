@@ -350,7 +350,14 @@ _SECRETS = (".ssh", "Library/Keychains", ".aws", ".config/gcloud", ".kube", ".do
             # `.docker/config.json` and `.netrc` are above.
             ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".local/share/gem/credentials",
             ".config/git/credentials",
-            ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub")
+            ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub",
+            # #1110 review: where current versions keep them on macOS (Dart's pub, glab), and stores that hold nothing
+            # but credentials: Cloudflare wrangler, Gemini CLI's sign-in, Hugging Face, GitHub Copilot, 1Password CLI,
+            # Vault, Poetry's auth.toml, App Store Connect API keys.
+            "Library/Application Support/dart/pub-credentials.json", "Library/Application Support/glab-cli",
+            "Library/Preferences/.wrangler/config/default.toml", ".gemini/oauth_creds.json",
+            ".cache/huggingface/token", ".huggingface/token", ".config/github-copilot", ".config/op", ".vault-token",
+            "Library/Application Support/pypoetry/auth.toml", ".appstoreconnect/private_keys", "private_keys")
 
 
 #: v0.1.66 (#1110 review): build configs that can hold a publish token but that installs and builds read, so a command
