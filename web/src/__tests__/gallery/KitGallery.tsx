@@ -26,8 +26,11 @@ export default function KitGallery() {
       <RunCommandCard callId="e2" pretty="npm publish" sandbox="outside" why="Publish the release the user asked for"
         permKind="outside" options={["once"]} onConfirm={noop} onCancel={noop}
         summary={{ purpose: { key: "overNetwork", params: { program: "npm" } }, touches: [], more: 0, unsure: true }} />
-      <RunCommandCard callId="e3" pretty={'weird "unclosed'} sandbox="outside" why="Apply the quick fix"
-        permKind="outside" options={["once"]} onConfirm={noop} onCancel={noop} />
+      {/* #1080 review: as the server sends a line it can't read (the shared vector `ssh box "uptime`) */}
+      <RunCommandCard callId="e3" pretty={'ssh box "uptime'} sandbox="outside" why="Apply the quick fix"
+        rules={["unreadable", "remote-shell"]} unreadable="quoting" permKind="outside" options={["once"]}
+        summary={{ purpose: { key: "run", params: { program: "ssh" } }, touches: [], more: 0, unsure: false }}
+        onConfirm={noop} onCancel={noop} />
     </div>
   );
   return (

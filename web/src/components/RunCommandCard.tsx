@@ -86,13 +86,17 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   // reading of the command; then what it touches and the risk, read by code; the command itself folded, whole when opened.
   const matched = rules?.length ? rules : rule ? [rule] : [];
   const summary = read ?? unread(pretty);
-  const unfolded = summary.unsure || !read;
-  const said = (why ?? "").trim();
-  const reading = purposeText(t, deletePurpose(summary.purpose, deleteMode)) + (summary.more ? t("runcmd.purpose.more", { count: summary.more }) : "");
   // v0.1.66 (the effect line, plan :419; S1: the leave-sandbox click is the boundary): the card to leave the sandbox
   // leads with what the command does, read by code, and the model's reason follows in the kit's own row for the
   // model's words, never as the title. Every other card keeps SMART-8's order (the 2026-11-07 calibration).
   const outside = sandbox === "outside";
+  // #1080 review: the server always sends a summary, and for a line it can't read that is `run <first word>`. On the
+  // card to leave the sandbox such a line says it wasn't read whole and shows the command unfolded.
+  const notRead = outside && matched.includes("unreadable");
+  const unfolded = summary.unsure || !read || notRead;
+  const said = (why ?? "").trim();
+  const shownPurpose = notRead && summary.purpose.key === "run" ? { ...summary.purpose, key: "notAllRead" } : summary.purpose;
+  const reading = purposeText(t, deletePurpose(shownPurpose, deleteMode)) + (summary.more ? t("runcmd.purpose.more", { count: summary.more }) : "");
   const purpose = outside ? reading : said || reading;
   const leadsWithWhy = Boolean(said) && !outside;
   const touched = [...new Set([...(remoteHost ? [remoteHost] : []), ...(deleteTargets?.length ? deleteTargets : summary.touches)])];

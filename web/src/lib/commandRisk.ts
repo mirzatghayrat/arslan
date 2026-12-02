@@ -97,6 +97,13 @@ export function deletePurpose(p: Purpose, deleteMode?: string): Purpose {
 }
 
 /** A purpose in the user's words: a step run on another machine says that step inside its own sentence. */
+/** #1080 review: the longest a command word ({{program}}, {{file}}, {{name}}, {{packages}}) runs in a title, so a long
+ *  name can't push the start of the title off the bottom-anchored card. */
+export const TITLE_WORD_MAX = 120;
+
+const capped = (params: Purpose["params"]) => Object.fromEntries(Object.entries(params ?? {}).map(([k, v]) =>
+  [k, typeof v === "string" && v.length > TITLE_WORD_MAX ? `${v.slice(0, TITLE_WORD_MAX - 1)}…` : v]));
+
 export function purposeText(t: (key: string, params?: Record<string, unknown>) => string, p: Purpose): string {
-  return t(`runcmd.purpose.${p.key}`, { ...p.params, ...(p.inner ? { what: purposeText(t, p.inner) } : {}) });
+  return t(`runcmd.purpose.${p.key}`, { ...capped(p.params), ...(p.inner ? { what: purposeText(t, p.inner) } : {}) });
 }
