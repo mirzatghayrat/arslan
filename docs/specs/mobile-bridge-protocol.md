@@ -603,8 +603,8 @@ phone as an ordinary `approval.answer` deny (it carries no note; only a Mac wind
   `warn`, `fail` and `not_run` are named; a receiver keeps a value it doesn't know.
 - `said?` (v0.1.66): Arslan's own reason for the step, shown as its own row under `action`, labelled "Arslan says".
   One line, at most 300 characters, cleaned on the Mac (no bidi or zero-width character, no URL userinfo). It is sent
-  on a card whose `action` is the code's reading of the command: the card to leave the sandbox, and a command already
-  running with no sandbox around it. There, `action` no longer carries the reason. It is the model's words, not a fact:
+  on every card that has a reason, and `action` never carries the reason: a command card's `action` is the code's
+  reading of the command (a phone without the field shows that heading alone). It is the model's words, not a fact:
   it is never the heading, never changes the answer or `risk`, and never goes in a notification preview. A receiver
   trims it, keeps its first line, clamps it to 300 characters and drops it when empty.
 

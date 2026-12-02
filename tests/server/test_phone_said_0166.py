@@ -1,7 +1,6 @@
-"""v0.1.66 (the user's decision of 2026-12-02): on the phone, Arslan's reason is its own row ("Arslan says"), not part
-of the heading, on a card whose heading is the code's reading: the card that leaves the sandbox, and a command with no
-sandbox around it. The Mac puts it in the frame's `phone.said` (cleaned, one line, at most 300 characters) and leaves
-it out of the title (`action` on the phone); every other card is as before."""
+"""v0.1.66 (the user's decision of 2026-12-02): on the phone, Arslan's reason is always its own row ("Arslan says"),
+never part of the heading: every card with a why sends it in the frame's `phone.said` (cleaned, one line, at most 300
+characters), and a command card's title (`action` on the phone) is the code's reading without it."""
 from __future__ import annotations
 
 import pytest
@@ -51,9 +50,27 @@ async def test_a_command_with_no_sandbox_around_it_does_too(execution_db, englis
     assert frame.get("unsandboxed") and frame["phone"]["said"] == WHY and WHY not in frame["title"]
 
 
-async def test_a_card_in_the_sandbox_keeps_its_heading_and_sends_no_said(execution_db, english):
-    frame = await _frame("git push origin main")
-    assert WHY in frame["title"] and "said" not in (frame.get("phone") or {})
+@pytest.mark.parametrize("kw", [{}, {"remote_host": "zz@192.0.2.1"}], ids=["in the sandbox", "another machine"])
+async def test_every_other_command_card_does_too(execution_db, english, kw):
+    frame = await _frame("git push origin main", **kw)
+    assert frame["phone"]["said"] == WHY and WHY not in frame["title"] and frame["title"]
+
+
+async def test_a_card_with_no_why_sends_no_said(execution_db, english):
+    asker = _Asker()
+    with permissions.asking_with(asker):
+        await command_confirm.Confirmations("c-said").command("git push origin main", [])
+    assert "said" not in (asker.frames[0].get("phone") or {})
+
+
+async def test_a_card_of_another_kind_with_a_why_sends_it(execution_db):
+    """The network card, the apps card, git's settings: their why never was in the title; the phone now shows it."""
+    asker = _Asker()
+    request = permissions.Request(kind="network", target="network:*", title="Uses the network (curl)",
+                                  detail="curl https://example.invalid", why=WHY)
+    with permissions.asking_with(asker):
+        await permissions.decide(request, permissions.Context("c-said"))
+    assert asker.frames[0]["phone"]["said"] == WHY and asker.frames[0]["title"] == "Uses the network (curl)"
 
 
 @pytest.mark.parametrize("why, said", [

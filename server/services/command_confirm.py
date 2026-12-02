@@ -145,7 +145,7 @@ class Confirmations:
                 unreadable=unreadable)
             request = permissions.Request(
                 kind="remote", target=remote_target(host or remote_host),
-                title=card_purpose.phrase(shell, why, rules, lang=lang, host=remote_host,
+                title=card_purpose.phrase(shell, "", rules, lang=lang, host=remote_host,
                                           reading=card_purpose.frame_reading(frame, shell)),
                 model_title=f"Run `{shell[:80]}` on {remote_host}?",
                 detail=shell,

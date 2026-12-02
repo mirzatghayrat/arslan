@@ -534,6 +534,11 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
              "expires_at": time.time() + approvals.TIMEOUT_S}
     if req.why and "why" not in frame:
         frame["why"] = req.why[:300]
+    # v0.1.66 (the user's decision of 2026-12-02): on the phone, a card's why is always its own row ("Arslan says",
+    # `approval.request`'s `said`), never part of the heading; every title leaves it out.
+    from server.services import card_purpose
+    if "said" not in (frame.get("phone") or {}):
+        card_purpose.said_on_phone(frame, str(frame.get("why") or ""))
     started = time.monotonic()
     answer = await asker(frame)
     wait_ms = int((time.monotonic() - started) * 1000)

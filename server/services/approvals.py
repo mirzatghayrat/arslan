@@ -540,20 +540,18 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
     def plain(old: str, **where) -> str:
         # #689 review 2: a card that also asks for the network says so in its title.
         # #817 review: the frame's reading of the same text, when it has one, so the command is read once.
-        # v0.1.66 (the user's decision of 2026-12-02): a command with no sandbox around it leads with the code's reading
-        # on the phone too; Arslan's reason goes in the frame's `phone.said`, its own row there.
-        said = "" if where.get("unsandboxed") else why
-        return card_purpose.phrase(shell, said, rules, lang=lang, network=network, delete_mode=delete_mode,
+        # v0.1.66 (the user's decision of 2026-12-02): the title is the code's reading; Arslan's reason goes in the
+        # frame's `phone.said`, its own row on the phone (`marked`, and `permissions._ask` for a frame without one).
+        return card_purpose.phrase(shell, "", rules, lang=lang, network=network, delete_mode=delete_mode,
                                    reading=card_purpose.frame_reading(frame, shell), run_later=run_later,
                                    **where) if lang else old
 
     def marked(unsandboxed: bool) -> dict | None:
-        """The frame as it goes out: `unsandboxed` set, and then the reason as the phone's own row."""
+        """The frame as it goes out: `unsandboxed` set when it runs with no sandbox, and the reason as the phone's own
+        row."""
         if not frame:
             return frame
-        if not unsandboxed:
-            return frame
-        out = {**frame, "unsandboxed": True}
+        out = {**frame, "unsandboxed": True} if unsandboxed else dict(frame)
         card_purpose.said_on_phone(out, why)
         return out
     if rules:
