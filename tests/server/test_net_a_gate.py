@@ -183,7 +183,7 @@ async def test_where_the_sandbox_cant_start_the_commands_card_still_asks_for_the
     asker, cards = _Asker(scope="once"), _Cards(True)
     ex, _ = await _after_outside_content(monkeypatch, "curl -s https://example.test", asker=asker, available=False,
                                          cards=cards)
-    assert cards.calls == [{"network": True}] and asker.frames == [] and ex.runs == [(False, False)]
+    assert cards.calls == [{"network": True, "let_out": True}] and asker.frames == [] and ex.runs == [(False, False)]
 
 
 async def test_a_bare_shortcut_still_asks_for_the_network_on_its_own_card(execution_db, monkeypatch):

@@ -79,7 +79,7 @@ class Confirmations:
     async def command(self, command: str, argv: list, *, remote_host: str | None = None,
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
-                      run_later=()) -> bool:
+                      run_later=(), let_out: bool = False) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -165,7 +165,11 @@ class Confirmations:
         with_consequence(frame, outcome)
         # S2a-3 step 5 (#798 review 1): a card the gate says runs outside (`outside`) is marked so in either policy,
         # its rules card too; otherwise as before, "ask for every command" asks where it would run.
-        unsandboxed = outside or (ask_all and not rules and await approvals.runs_unsandboxed(self.conversation_id))
+        # v0.1.66 (the user's decision of 2026-12-02): `let_out`, the gate says this command already runs outside the
+        # sandbox (a stored grant, the setting off, seatbelt unable to start), so its card is marked too: the window
+        # leads with the code's reading of it, as on the card that leaves the sandbox.
+        unsandboxed = outside or let_out or (ask_all and not rules
+                                             and await approvals.runs_unsandboxed(self.conversation_id))
         request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
                                              delete_mode=delete, run_later=run_later)
