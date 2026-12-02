@@ -121,11 +121,10 @@ async def _scheduled_command_refused(args: dict, conversation_id: str | None) ->
             "note": SCHEDULED_COMMAND_NOTE}
 
 
-#: v0.1.66: what the model reads for launchctl in the sandbox: `_where_it_runs` refuses an acting verb before it runs
-#: (REFUSAL, then NOTE); terminal_exec adds RAN_NOTE, then NOTE, to the notes of a run the kernel refused it in, where
-#: other parts of the command may have run.
-LAUNCHCTL_REFUSAL = ("launchctl doesn't start inside the sandbox: launchd would change its own state for it, past "
-                     "anything the sandbox holds. Nothing ran.")
+#: v0.1.66: what the model reads for launchctl in the sandbox. An acting verb the reader reads goes straight to the card
+#: that leaves the sandbox (S1-R1, `ROUTER_RULES`, which replaced #1052's refusal before any card); terminal_exec adds
+#: RAN_NOTE, then NOTE, to the notes of a run the kernel refused it in (a spelling the reader doesn't read), where other
+#: parts of the command may have run.
 LAUNCHCTL_RAN_NOTE = ("launchctl doesn't start inside the sandbox (launchd would change its own state for it), so the "
                       "launchctl part of this command failed; other parts of it may have run.")
 LAUNCHCTL_NOTE = ("If the user's request needs it, run the same command again with outside_sandbox: true and a why; "
@@ -768,11 +767,6 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     if d.outside:
         d.verdict = terminal_policy.assess(command, cwd=d.cwd, outside=True)
     d.out_kw = {"outside": True} if d.verdict.rule == terminal_policy.OUTSIDE_REACH[0] else {}
-    # v0.1.66 (the launchd gap): launchctl never starts in the sandbox (`command_sandbox.LAUNCHCTL`), so a launchctl
-    # verb that acts, about to run there, is refused before any card: a card's yes would only run it where it can't
-    # start. The model is told to ask to leave the sandbox, which is always a card (Full access too).
-    if not d.outside and not d.wants_out and terminal_policy.launchctl_acts(command):
-        return {"ok": False, "executed": False, "error": LAUNCHCTL_REFUSAL, "note": LAUNCHCTL_NOTE}
     # HR-3 part 1, the click-lift rule: in the sandbox the kernel holds the files that run later (HR-1). Wherever this
     # command would run outside it (a grant, the setting off, seatbelt unable to start), a write into one, by a direct
     # form or one `run_later_targets` can't read, is let through only by the user's click on this command's own card:
@@ -805,6 +799,19 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
         d.offline_reason = terminal_policy.UNREADABLE
         d.network = {"offline": True, "note": OFFLINE_UNREAD_NOTE.format(why=d.verdict.reason[:200])}
         return None
+    inside = d.confined and not d.run_outside      # in the sandbox, not let out by a grant (`d.outside` then)
+    if inside:
+        rules = terminal_policy.ask_rules(d.command, cwd=d.cwd)
+        routed = _routers(d.command, rules)
+        if routed:
+            # S1-R1: the kernel holds these inside, so the command can't work there: straight to the card that leaves
+            # the sandbox (the user's click is the boundary, S1), never a card that runs it inside and fails. That card
+            # carries every rule the command matched and no reason of the model's. v0.1.66: this replaces #1052's
+            # refusal of a launchctl verb that acts; only that click still starts launchctl.
+            return await _outside_card(d, args, confirm_command, conversation_id, routed=routed)
+        if _is_go(d.command, rules, d.cwd) and not d.lift and not await _asks_for_everything():
+            # S1-R1: the kernel holds what these rules guard inside the sandbox (the S1 table's "go"), so no card.
+            return None
     if (d.verdict.level == "run" and not d.lift and not await _asks_for_everything()
             and (d.outside_grant is not None or (d.sandbox_on and command_sandbox.available()))):
         # S2a-2 layer ③: no card, and decided here only. In the sandbox only when it can start (R4: with
@@ -817,26 +824,107 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
     return await _command_card(d, args, confirm_command, conversation_id)
 
 
-async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id: str | None) -> dict | None:
+#: S1-R1 (the S1 table, the user's decision of 2026-11-30, #1041): inside the sandbox these rules only repeat what the
+#: kernel holds, so they show no card there. `delete-outside` only for a delete whose every target is in the run's own
+#: temp folder or the commands cache (`_deletes_only_in_run_temp`): the user's allowed folders are writable roots too
+#: (S4b-0), real folders where a delete is permanent, so a delete the kernel would let through anywhere else keeps its
+#: card (the audit's narrowing of S1-R1).
+GO_RULES = frozenset({"force-kill", "delete-outside"})
+#: S1-R1: the kernel holds these inside, so the command can't work there and goes straight to the card that leaves the
+#: sandbox. `outside-reach` is read inside only for launchctl (#1052). `login-items` routes for launchd and `defaults`,
+#: not crontab, which keeps its own card. `apple-events` and `shortcuts` aren't routers here (their card is the bare run).
+ROUTER_RULES = frozenset({"login-items", "keychain-write", "system-settings", "open-app", "screen-clipboard",
+                          "outside-reach"})
+#: S1-R1: what the model reads when a routed command can't leave the sandbox (nobody to click, a sub-session).
+ROUTED_NOTE = ("This command can't work inside the sandbox ({rules}); only the user's click on its card runs it "
+               "outside. Tell the user what you needed, or do it another way.")
+
+
+#: A stand-in for the run's temp folder inside the work folder, for the policy's second reading
+#: (`_deletes_only_in_run_temp`).
+_RUN_TEMP_STAND_IN = "./.arslan-run-temp"
+#: #1085 review LOW 3: the one form of the run's temp folder this reads, strictly literal: `"$TMPDIR"`, `"${TMPDIR}"`,
+#: or either followed by a path of plain names (no `$`, glob, escape or `..`), in double quotes, then a word's end.
+_TMPDIR_LITERAL = re.compile(r'"\$(?:\{TMPDIR\}|TMPDIR)((?:/(?!\.\.?(?:/|"))[A-Za-z0-9_.+@-]+)*)/?"(?=$|[\s;&|)])')
+#: What the rest of the line (the temp paths taken out) may not hold: any other expansion, a glob, an escape or a
+#: quote trick, and a word that sets, reads in or sources the environment or moves a file into the temp folder.
+_NOT_LITERAL = re.compile(r"""[$\\`'*?\[\]{}]|\bBASH_ENV\b|\bENV=|\bTMPDIR\b"""
+                          r"""|(?:^|[\s;&|(!])(?:export|declare|typeset|local|readonly|read|source|\.|eval|env|exec|set"""
+                          r"""|unset|mv|ln|cp|rsync|install|ditto)(?=$|[\s;&|)])""")
+
+
+def _deletes_only_in_run_temp(command: str, cwd) -> bool:
+    """S1-R1: every delete `delete-outside` saw in `command` is in the run's own temp folder or the commands cache.
+    #1085 review LOW 3: only a strictly literal form counts (`_TMPDIR_LITERAL`), and nothing else in the line may
+    expand, glob, escape, set or source anything (`_NOT_LITERAL`). The command is then read again with those paths, the
+    run's temp folder and the commands cache, written as a folder inside the work folder; it goes only if no rule
+    but `force-kill` is left. Fails closed: any other form keeps its card."""
+    from server.services import execution_context, run_temp, terminal_policy
+    text = str(command or "")
+    stand_in = _TMPDIR_LITERAL.sub(lambda m: f'"{_RUN_TEMP_STAND_IN}{m.group(1)}"', text)
+    folders = [str(run_temp.cache("commands"))]
+    run_id = execution_context.current_run_id()
+    if run_id is not None:
+        folders.append(str(run_temp.folder(run_id)))
+    for folder in sorted({f for f in folders if f}, key=len, reverse=True):
+        stand_in = stand_in.replace(folder, _RUN_TEMP_STAND_IN)
+    if stand_in == text or _NOT_LITERAL.search(stand_in) or ".." in stand_in:
+        return False
+    return terminal_policy.ask_rules(stand_in, cwd=cwd) <= {"force-kill"}
+
+
+def _is_go(command: str, rules: set[str], cwd) -> bool:
+    """S1-R1: every rule is a go rule, and a `delete-outside` deletes only in the run's temp folder or the cache.
+    #1085 review MUST 1: decided on the whole reading, not only the rules `ask_rules` names: a line the reader doesn't
+    understand (its `unreadable` is dropped once a named rule matched) is never go. A launchctl verb that acts never
+    gets here: `_routers` sends it out first."""
+    from server.services import terminal_policy
+    if not rules or not rules <= GO_RULES:
+        return False
+    if terminal_policy.reading(command).refused:
+        return False
+    return "delete-outside" not in rules or _deletes_only_in_run_temp(command, cwd)
+
+
+def _routers(command: str, rules: set[str]) -> list[str]:
+    """The router rules among `rules`, sorted; `login-items` not for a crontab command."""
+    from server.services import terminal_policy
+    found = rules & ROUTER_RULES
+    if "login-items" in found and terminal_policy.runs_crontab(command):
+        found = found - {"login-items"}
+    if terminal_policy.launchctl_acts(command):    # #1085 review LOW 2: `outside-reach` is named only with no other rule
+        found = found | {"outside-reach"}
+    return sorted(found)
+
+
+async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id: str | None,
+                        routed: list[str] | None = None) -> dict | None:
     """The card for `outside_sandbox: true`: asked up front, always a card, even for a command that would just run,
-    and one card covers the command's own reason too."""
+    and one card covers the command's own reason too. S1-R1: `routed`, the router rules the gate sent it here for,
+    raised by the gate itself with no reason of the model's; a sub-session can't leave the sandbox, so it's refused."""
     command, argv = d.command, d.argv
+    if routed and d.own:
+        return {"ok": False, "executed": False,
+                "error": "a sub-session's commands run only in the sandbox, and this one can't work there "
+                         f"({', '.join(routed)}). Nothing ran.",
+                "note": "Say in your report what the commander should run."}
     if confirm_command is None:
         from server.services import card_purpose, permissions
         result = {"ok": False, "error": await _unattended(
                       "running a command outside the sandbox needs the user's click, which is not "
                       "available here",
                       _outside_request(command, card_purpose.phrase(
-                          command, card_purpose.shown_name(args.get("why"), 300),
+                          command, "" if routed else card_purpose.shown_name(args.get("why"), 300),
                           lang=await card_purpose.language(), outside=True)),
                       conversation_id),
-                  "note": "Run it without outside_sandbox, or tell the user what you needed."}
+                  "note": ROUTED_NOTE.format(rules=", ".join(routed)) if routed
+                  else "Run it without outside_sandbox, or tell the user what you needed."}
         return result
     # The reason as the card will show it (protocol.propose_run_command): one of invisible characters is none. HR-3
     # review round 1: a url's userinfo comes off before this cut too, so it never cuts one (`card_purpose.shown_name`).
     from server.services import card_purpose
-    why = card_purpose.shown_name(args.get("why"), 300)
-    if not why:
+    why = "" if routed else card_purpose.shown_name(args.get("why"), 300)     # S1-R1: never the model's on a routed one
+    if not why and not routed:
         # Leaving the sandbox is a deliberate request (the calibration of 2026-11-07), and the card leads with why.
         # Arslan's own words, and nothing ran: not outside content, whatever the command looks like.
         result = {"ok": False, "external": False, "executed": False,
@@ -848,7 +936,8 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     _approvals.LAST_ANSWERED_BY.set(None)
     from server.services import permissions
     permissions.LAST_DECISION.set(None)        # v0.1.66: nor an earlier decision, for `clicked` below
-    if not await confirm_command(command, argv, sandbox="outside", why=why, **d.net_kw, **_delete_kw(d, True),
+    once = {"once": True} if routed else {}           # S1-R1: a routed card is this time only
+    if not await confirm_command(command, argv, sandbox="outside", why=why, **once, **d.net_kw, **_delete_kw(d, True),
                                  **({"run_later": d.later_line} if d.later_line else {})):
         result = {"ok": False, "error": _declined("user declined running this command outside the sandbox", "running this command outside the sandbox")}
         return result
