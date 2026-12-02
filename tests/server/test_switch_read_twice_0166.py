@@ -275,10 +275,12 @@ class _Stop(Exception):
     pass
 
 
+@pytest.mark.parametrize("unread", [False, True], ids=["read", "unread"])
 @pytest.mark.parametrize("gate", [True, False, None], ids=["judged at the gate", "not judged at the gate", "no gate"])
-async def test_the_run_is_judged_as_the_gate_read_it(monkeypatch, tmp_path, gate):
+async def test_the_run_is_judged_as_the_gate_read_it(monkeypatch, tmp_path, gate, unread):
     """MF1: the switch turned off after the executor's compare (during the undo save, the profile walk): the run's
-    proxy token is judged by the gate's reading, not read again. With no gate reading, `start_run` reads it."""
+    proxy token is judged by the gate's reading, not read again. With no gate reading, `start_run` reads it. #1104's
+    unread run is judged the same way, and keeps its mark."""
     from server.services import sandbox_proxy
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
 
@@ -295,20 +297,22 @@ async def test_the_run_is_judged_as_the_gate_read_it(monkeypatch, tmp_path, gate
     monkeypatch.setattr(command_sandbox, "in_thread", in_thread)
     seen = []
 
-    async def start_run(command="", *, judged=None):
-        seen.append(judged)
+    async def start_run(command="", *, judged=None, unread=False):
+        seen.append((judged, unread))
         raise _Stop
     monkeypatch.setattr(net_policy, "start_run", start_run)
     readings = None if gate is None else command_gate.GateReadings(sandbox_on=True, folder=None, judging=gate,
                                                                    mode="ask_risky")
     token = terminal_exec.GATE_READINGS.set(readings)
+    marked = terminal_exec.UNREAD.set(unread)
     try:
         with pytest.raises(_Stop):
             await terminal_exec._run("true", cwd=tmp_path, timeout_s=5, offline=False, sandbox=True, closed=[],
                                      readable=[], copies=[], unwrapped=False, tmp=tmp_path, temp_key=0)
     finally:
+        terminal_exec.UNREAD.reset(marked)
         terminal_exec.GATE_READINGS.reset(token)
-    assert seen == [gate]
+    assert seen == [(gate, unread)]
 
 
 async def test_a_stored_grant_and_an_unread_line_still_show_the_card_saying_unreadable(switch, monkeypatch):
