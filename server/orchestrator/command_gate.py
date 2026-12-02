@@ -486,6 +486,35 @@ async def _git_refused_card(command: str, conversation_id: str | None) -> dict |
 
 
 @dataclass(frozen=True, slots=True)
+class GateReadings:
+    """v0.1.66 (the read-twice follow-up, the audit's shape): the settings the gate decided a command's cards, floor and
+    holds by, as it read them. The executor reads them again as the command starts (`changed`); one that reads
+    differently means nothing runs (`executors.RunCommand`, code `setting_changed`). A setting found later to be read
+    twice is one more field here, not a new mechanism."""
+    sandbox_on: bool                # the sandbox switch
+    folder: str | None              # the work folder (`run_folder`); None when it couldn't be read
+    judging: bool                   # NET-a's "judge each site" (`net_policy.judging`)
+    mode: str                       # the permission mode the conversation chose (`permissions._chosen`)
+
+    async def changed(self, *, sandboxed: bool, folder, conversation_id: str | None, in_sub: bool,
+                      interactive: bool) -> str:
+        """The first field read differently now, or "". A sub-session always runs in the sandbox, so its switch isn't
+        compared; the work folder is compared only for a run with someone to ask (a fire works in its own folder)."""
+        from pathlib import Path
+        from server.services import net_policy, permissions
+        if not in_sub and self.sandbox_on != sandboxed:
+            return "sandbox"
+        if interactive and self.folder is not None and folder is not None \
+                and Path(self.folder).resolve() != Path(folder).resolve():
+            return "work_folder"
+        if self.judging != await net_policy.judging():
+            return "network_judgement"
+        if self.mode != await permissions._chosen(conversation_id):
+            return "permission_mode"
+        return ""
+
+
+@dataclass(frozen=True, slots=True)
 class CommandPlan:
     """What the command gate settled, for the execute stage. Any other tool runs with `NOT_A_COMMAND`."""
     command: str = ""
@@ -518,6 +547,8 @@ class CommandPlan:
     #: B5 (v0.1.66): a plan-mode command (`_plan_mode`): in the sandbox, offline, writing only in its run's temp folder.
     #: The executor also reads the mode again as the command starts.
     read_only: bool = False
+    #: v0.1.66: the settings the gate read (`GateReadings`), compared again as the command starts. None: not compared.
+    readings: GateReadings | None = None
 
 
 NOT_A_COMMAND = CommandPlan()
@@ -600,6 +631,22 @@ async def check(tool_key, args: dict, turn: ToolTurn) -> dict | CommandPlan:
 
 
 async def _check(args: dict, turn: ToolTurn) -> dict | CommandPlan:
+    """#1100 MF2: judge-each-site and the chosen mode are read once, here, and every stage decides by those readings
+    (`net_policy.GATE_JUDGING`, `permissions.GATE_MODE`), which `GateReadings` records: a card waiting meanwhile can't
+    make the decision and the record differ. The executor reads them again as the command starts (`changed`)."""
+    from server.services import net_policy, permissions
+    judging = await net_policy.judging()
+    mode = await permissions._chosen(turn.conversation_id)
+    judged = net_policy.GATE_JUDGING.set(judging)
+    chosen = permissions.GATE_MODE.set((turn.conversation_id, mode))
+    try:
+        return await _stages(args, turn, judging, mode)
+    finally:
+        permissions.GATE_MODE.reset(chosen)
+        net_policy.GATE_JUDGING.reset(judged)
+
+
+async def _stages(args: dict, turn: ToolTurn, judging: bool, mode: str) -> dict | CommandPlan:
     # 0.1.48: one shell string; a forbidden command is refused here, before any
     # card, so nobody is ever asked to approve wiping the disk.
     from server.services import terminal_policy
@@ -635,8 +682,10 @@ async def _check(args: dict, turn: ToolTurn) -> dict | CommandPlan:
     if refused is not None:
         return refused
     _own_folder_holds(draft)
+    readings = GateReadings(sandbox_on=draft.sandbox_on, folder=str(draft.cwd) if draft.cwd is not None else None,
+                            judging=judging, mode=mode)
     return replace(draft.plan(), git_config=git_config, open_once=opened if draft.confined and not draft.run_outside
-                   else None, sandbox_only=fire_runs_commands(turn.conversation_id))
+                   else None, sandbox_only=fire_runs_commands(turn.conversation_id), readings=readings)
 
 
 @dataclass(slots=True)

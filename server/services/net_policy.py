@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import contextvars
 import functools
 import ipaddress
 import json
@@ -513,9 +514,18 @@ async def _remembered_rules() -> dict[str, int]:
     return out
 
 
+#: #1100 MF2: the command gate's own reading, for the length of its check (`command_gate._check`): every stage decides
+#: by the value it records in `GateReadings`, however the switch moves while a card waits.
+GATE_JUDGING: contextvars.ContextVar[bool | None] = contextvars.ContextVar("net_policy_gate_judging", default=None)
+
+
 async def judging() -> bool:
     """The user's `sandbox_net_judgement` (default on): the proxy judges each site, instead of S2a-1's whole-network
-    rule after outside content. DELETE-BY: v0.1.65, with that old path (command_gate)."""
+    rule after outside content. DELETE-BY: v0.1.65, with that old path (command_gate). Inside the command gate, its
+    reading (`GATE_JUDGING`)."""
+    pinned = GATE_JUDGING.get()
+    if pinned is not None:
+        return pinned
     from server.db import session as db_session
     from server.services import settings_service
     try:
