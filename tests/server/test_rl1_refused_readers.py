@@ -40,6 +40,13 @@ async def test_my_status_says_refused_not_failed(execution_db):
     assert "tool list_dir failed" not in found
 
 
+async def test_a_refusal_without_a_code_names_none(execution_db):
+    await _steps(execution_db, {"tool": "run_command", "ok": False, "refused": "refused"})
+    async with execution_db() as session:
+        found = [f["what"] for f in await self_status._failures(session)]
+    assert found == ["tool run_command refused before it ran"]
+
+
 async def test_a_refused_call_is_not_a_use(execution_db):
     await _steps(execution_db, {"tool": "fixture_write", "ok": False, "refused": "invalid_arguments"},
                  {"tool": "read_file", "ok": False})
@@ -77,3 +84,26 @@ async def test_the_phones_live_total_is_the_recorded_total(monkeypatch, executio
     assert len(live) == len(recorded) == 3
     assert [(s["tool"], s["ok"]) for s in live] == [("read_file", True), ("list_dir", False), ("list_dir", True)]
     assert len(phone_reads.live_steps(list(recorder._events))) == 2          # without the serials: as before RL1
+
+
+async def test_a_refused_edit_shows_the_phone_no_diff_live_or_recorded(monkeypatch, execution_db):
+    """Review of #1078: the live step had the refused call's review (a diff, a target) for an edit that never ran;
+    the recorded one doesn't. Both are now the same."""
+    monkeypatch.setitem(tool_loop.EXECUTORS, "edit_file", _Tool())
+    frames: list[dict] = []
+    recorder = RunRecorder(run_id=1, started_at=T0, route_ms=None)
+    with run_trace.collecting():
+        async def resolve():
+            return [{"key": "edit_file", "description": "edit_file"}]
+        await tool_loop.run_native(system="S", user_content="q", history=[], resolve_tools=resolve,
+                                   emit=recorder.tee(frames.append), on_chunk=lambda _: None,
+                                   adapter_override=_Script([_call("c0", "edit_file",
+                                                                   '{"path": "notes.md", "old_string": "a"')]))
+        recorded = [s for s in recorder._derive_steps("Done.") if s["kind"] == "tool_call"]
+        recorder._merge_tool_trace(recorded)
+    (live,) = phone_reads.live_steps(list(recorder._events), dict(recorder._event_calls))
+    (step,) = recorded
+    assert step["ref"]["refused"] == "invalid_arguments_json"
+    stored = phone_reads.phone_step(step["ref"]["tool"], step["ref"]["ok"], step["duration_ms"], step["detail"])
+    assert set(live) == set(stored) and "diff" not in live and live["target"] == stored["target"] == ""
+    assert live["ok"] is stored["ok"] is False

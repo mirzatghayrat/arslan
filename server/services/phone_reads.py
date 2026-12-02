@@ -228,8 +228,8 @@ def live_steps(events: list, calls: dict[int, int] | None = None) -> list[dict]:
             pending = (ts, event, index)
         elif kind == "tool_result" and index in calls and (
                 pending is None or calls.get(pending[2], calls[index]) != calls[index]):
-            steps.append(phone_step(event.get("tool") or "", False, 0,
-                                    {"summary": event.get("summary"), "review": event.get("review")}))
+            # As the recorded step has it (`RunRecorder._derive_steps`): no review, since nothing ran to show.
+            steps.append(phone_step(event.get("tool") or "", False, 0, {"summary": event.get("summary")}))
         elif kind == "tool_result" and pending is not None:
             call_ts, call, _ = pending
             ms = int((ts - call_ts).total_seconds() * 1000) if ts and call_ts else None
