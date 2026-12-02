@@ -194,6 +194,8 @@ async def test_edit_replaces_a_unique_match(ws):
         {"path": "notes.md", "old_string": "second line", "new_string": "SECOND LINE"})
     assert out["ok"] is True
     assert "SECOND LINE" in (ws / "notes.md").read_text()
+    # v0.1.66: the line the edit began on, so the step list numbers its diff like the file
+    assert out["line"] == (ws / "notes.md").read_text().split("SECOND LINE")[0].count("\n") + 1
 
 
 async def test_edit_refuses_when_the_old_string_is_not_unique(ws):

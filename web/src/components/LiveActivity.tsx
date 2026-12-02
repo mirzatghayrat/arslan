@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import WorkingPulse from './WorkingPulse';
 import MatrixSpinner from './MatrixSpinner';
-import { StepLine } from './reply/ProcessList';
+import { Mark, NoteLine, StepItems, StepLine, groupWords } from './reply/ProcessList';
+import PlanCard from './reply/PlanCard';
+import { planView } from '../lib/plan';
 import { fromSteps, group, type ProcessItem } from '../lib/process';
 import type { ToolStep } from '../api/client.types';
 
@@ -29,9 +31,9 @@ function fmtElapsed(startedAt: number | null, now: number): string {
 
 function GroupRow({ item }: { item: Extract<ProcessItem, { kind: 'group' }> }) {
   const { t } = useTranslation();
-  return <div className="flex items-center gap-2 text-[12px]" data-testid="live-group">
-    <span className="text-success" aria-hidden>✓</span>
-    <span className="truncate">{t(`process.group_${item.family}`, { count: item.entries.length })}</span>
+  return <div className="flex items-center gap-2 text-[13px]" data-testid="live-group">
+    <Mark status={item.entries.some((e) => e.status === 'error') ? 'error' : 'ok'} />
+    <span className="truncate">{groupWords(item.entries, t)}</span>
   </div>;
 }
 
@@ -52,7 +54,9 @@ export default function LiveActivity({
     return () => clearInterval(iv);
   }, []);
   const entries = fromSteps(steps);
-  const items = group(entries);
+  // v0.1.66: a turn that keeps a plan shows the plan card, its item in progress open with its latest steps.
+  const plan = planView(entries);
+  const items = plan ? [] : group(entries);
   const hidden = Math.max(0, items.length - LIVE_LINES);
   const shown = items.slice(hidden);
   const calls = entries.filter((e) => e.kind === 'tool').length;
@@ -61,10 +65,11 @@ export default function LiveActivity({
 
   return (
     <div className="flex max-w-xl flex-col gap-1.5" data-testid="live-activity">
+      {plan && <><StepItems entries={plan.before} /><PlanCard view={plan} live /><StepItems entries={plan.loose} /></>}
       {hidden > 0 && <span className="text-[11px] text-subtle-foreground" data-testid="live-older">
         {t('process.older', { count: hidden })}</span>}
       {shown.map((item, i) => item.kind === 'note'
-        ? <p key={i} className="text-[12px] leading-relaxed text-muted-foreground" data-testid="live-note">{item.text}</p>
+        ? <NoteLine key={i} text={item.text ?? ''} testid="live-note" />
         : item.kind === 'group' ? <GroupRow key={i} item={item} />
         : <StepLine key={i} entry={item} />)}
       <div className="flex items-center gap-2">

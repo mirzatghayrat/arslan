@@ -31,10 +31,13 @@ export function knowsKind(card: PendingCard): boolean {
   return f.type !== 'propose_action' || KNOWN_ACTIONS.has(str(f.kind));
 }
 
-/** The model's own reason for an action card (§A4), trimmed; '' when it gave none. For a kind the island has no words for it is the
- *  question, ahead of the line; for one it has, it is shown as "Arslan says". Never the only description: the line stays. */
+/** The model's own reason for an action card (§A4) or a command card, trimmed and on one line; '' when it gave none. For a kind the
+ *  island has no words for it is the question, ahead of the line; for one it has (a command always), it is shown as "Arslan says".
+ *  Never the only description: the line stays. v0.1.66: a command card's title no longer carries the reason (#1089), so the island
+ *  reads it from the frame's `why`, cleaned on the Mac as the title's was (`card_purpose.shown_name`). */
 export function askWhy(card: PendingCard): string {
-  return card.frame.type === 'propose_action' ? str(card.frame.why) : '';
+  const f = card.frame;
+  return f.type === 'propose_action' || f.type === 'propose_run_command' ? str(f.why).replace(/\s+/g, ' ') : '';
 }
 
 /** The one line that says WHAT exactly: the command, the file, the cadence, the app. For an action kind the island has no words for,

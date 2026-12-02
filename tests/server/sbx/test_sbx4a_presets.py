@@ -184,3 +184,21 @@ def test_python_still_computes_and_an_mcp_server_still_starts(tmp_path):
                          cwd=root / "home", capture_output=True, text=True, timeout=30)
     assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr
     assert (root / "home" / "own.txt").read_text() == "ok"
+
+
+def test_no_allow_in_the_computation_presets_reaches_a_bsd_pty(home):
+    """#1075 follow-up: run-python and artifact are deny-default and never name the BSD ptys; measured from the text,
+    since macOS 27.2.1 has no BSD pty device to open. No allow line may reach one: no `/dev` subpath, and no literal or
+    regex that matches a BSD pty path (the MCP presets, which read all of /dev, deny them by name)."""
+    import re as _re
+    bsd = ["/dev/ptyp0", "/dev/ttyp0", "/dev/ptywf", "/dev/ttywf"]
+    for name in ("run-python", "artifact"):
+        for line in (raw.strip() for raw in _presets(home)[name].splitlines()):
+            if not line.startswith("(allow"):
+                continue
+            subpaths = _re.findall(r'\(subpath "([^"]+)"\)', line)
+            assert not any(sub in ("/", "/dev") for sub in subpaths), (name, line)
+            literals = _re.findall(r'\(literal "([^"]+)"\)', line)
+            regexes = _re.findall(r'\(regex #"([^"]+)"\)', line)
+            for path in bsd:
+                assert path not in literals and not any(_re.search(r, path) for r in regexes), (name, line, path)

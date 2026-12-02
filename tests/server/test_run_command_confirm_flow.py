@@ -466,3 +466,27 @@ def test_always_sent_for_a_two_rule_card_is_this_time_only(app_client, monkeypat
         ws.send_json({"type": "cancel_run_command", "call_id": again["call_id"]})
         _collect_until(ws, "stream_end")
     assert len(executor.calls) == 1
+
+def test_a_routed_card_in_the_window_is_this_time_only(app_client, monkeypatch):
+    """S1-R1 follow-up 5: behavioural, through /ws/arslan. In the sandbox `pbpaste` can't work, so the gate routes it
+    to the card that leaves the sandbox; in the window that card offers this time only, never "In this conversation"
+    (the ws `confirm_command` hands `once` on). A no runs nothing."""
+    from server.orchestrator import command_gate
+    from server.services import command_sandbox
+
+    async def yes():
+        return True
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    monkeypatch.setattr(command_gate, "_sandbox_enabled", yes)
+    _enable_shell(app_client)
+    _stub_tool_loop_adapter(monkeypatch, "pbpaste", [])
+    fake_exec = _stub_run_command_executor(monkeypatch)
+    with app_client.websocket_connect("/ws/arslan/main") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "what's on the clipboard?"})
+        card = _collect_until(ws, "propose_run_command")[-1]
+        assert card.get("sandbox") == "outside" and card["options"] == ["once"], card
+        assert "screen-clipboard" in card.get("rules", []) and not card.get("why"), card
+        ws.send_json({"type": "cancel_run_command", "call_id": card["call_id"]})
+        _collect_until(ws, "stream_end")
+    assert fake_exec.calls == []

@@ -195,8 +195,10 @@ describe("#688 review: the server's rules on every card", () => {
     expect(row).toHaveTextContent(own);
     expect(row).toHaveTextContent("Deletes files outside the work folder; they don't go to the Trash");
     expect(row).toHaveAttribute("data-level", "irreversible");
-    // LOOP1 d1: the frame's `summary` reaches the card through the store.
-    expect(screen.getByTestId("runcmd-reading")).toHaveTextContent("Delete 1 file or folder");
+    // LOOP1 d1: the frame's `summary` reaches the card through the store. v0.1.66: on the card to leave the sandbox the
+    // reading is the title (the effect line); elsewhere it opens 「涉及」.
+    expect(screen.getByTestId(_name === "outside" ? "runcmd-purpose" : "runcmd-reading"))
+      .toHaveTextContent("Delete 1 file or folder");
     expect(screen.getByTestId("ask-touches")).toHaveTextContent("~/Documents/taxes");
   });
 

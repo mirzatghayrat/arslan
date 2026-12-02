@@ -52,6 +52,11 @@ OPEN_ONCE: contextvars.ContextVar[Path | None] = contextvars.ContextVar("termina
 # ASK1-b round 1 (G2): set by the tool loop only, from the gate's plan, for a scheduled fire's command: it runs in the
 # sandbox or not at all (`executors.RunCommand`).
 SANDBOX_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_sandbox_only", default=False)
+# v0.1.66 (the switch read twice, the #1079 audit's property): set by the tool loop only, from the gate's plan: the
+# sandbox switch as the gate read it. Its cards, its floor and every hold were decided from that reading, so a command
+# that finds the switch read differently as it starts doesn't run (`executors.RunCommand`). None: no gate reading
+# (a caller outside the tool loop), so nothing is compared.
+GATE_SANDBOX_ON: contextvars.ContextVar[bool | None] = contextvars.ContextVar("terminal_gate_sandbox_on", default=None)
 # B5 (v0.1.66): set by the tool loop only. READ_ONLY, from the gate's plan: a plan-mode command, run in the sandbox,
 # offline, writing only in its run's temp folder (`command_sandbox.commands_profile(read_only=True)`). CONVERSATION:
 # whose command it is, so the executor reads the mode again when the command starts (`executors.RunCommand`).
@@ -634,6 +639,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         result["note"] = (command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer,
                                                     read_only=read_only, temp=temp,
+                                                    terminal=command_sandbox.pty_refused(result),
                                                     refused=f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
         if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
             from server.orchestrator import command_gate      # B5: plan mode can't leave the sandbox, so no way out
@@ -681,8 +687,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
     if command_sandbox.pty_refused(result):         # v0.1.66: a terminal refused; any other note stays
-        said = command_sandbox.TERMINAL_NOTE + ("" if read_only else command_sandbox.TERMINAL_OUTSIDE)
-        result["note"] = f"{result.get('note') or ''} {said}".strip()
+        result["note"] = f"{result.get('note') or ''} {command_sandbox.TERMINAL_NOTE}".strip()
     if read_only and not timed_out and (command_sandbox.stopped_by_sandbox(result) or _went_offline(result)):
         from server.orchestrator import command_gate        # B5: added to the other notes, which stay
         result["note"] = f"{result.get('note') or ''} {command_gate.PLAN_RAN_NOTE}".strip()

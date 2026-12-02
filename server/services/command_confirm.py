@@ -79,7 +79,7 @@ class Confirmations:
     async def command(self, command: str, argv: list, *, remote_host: str | None = None,
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
-                      run_later=(), once: bool = False) -> bool:
+                      run_later=(), once: bool = False, let_out: bool = False) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -92,7 +92,8 @@ class Confirmations:
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
-        outside = outside or sandbox == "outside"   # S2a-3 step 5: it runs outside the sandbox, so read it that way
+        # S2a-3 step 5: it runs outside the sandbox, so read it that way; so does a command already let out (#1097 review)
+        outside = outside or sandbox == "outside" or let_out
         risk = effective_risk(remote_host, command, argv, outside=outside)
         shell = terminal_policy.as_shell(command, argv)
         # S2a-3 step 4b: read from the folder the gate read (another machine's folder is not known here)
@@ -108,6 +109,10 @@ class Confirmations:
             # #1085 review LOW 2: `outside-reach` is named only when no other rule matched, so a card that leaves the
             # sandbox with a launchctl verb in it says so (and Full access still asks), whatever else matched.
             rules = rules | {"outside-reach"}
+        if outside and terminal_policy.reading(shell).refused:
+            # S1-R1 follow-up B: `unreadable` is dropped once a named rule matched (`ask_rules`), so a routed card
+            # (`pbpaste; <a line Arslan can't read>`) would list only the router; the click runs all of it outside.
+            rules = rules | {terminal_policy.UNREADABLE}
         rules = sorted(rules)
         unreadable = UNREADABLE.get(verdict.reason, "") if verdict.rule == terminal_policy.UNREADABLE else ""
         pushed = await _pushed_ci(shell, cwd) if "git-push" in rules and not remote_host else []     # HR-2b
@@ -171,7 +176,11 @@ class Confirmations:
         with_consequence(frame, outcome)
         # S2a-3 step 5 (#798 review 1): a card the gate says runs outside (`outside`) is marked so in either policy,
         # its rules card too; otherwise as before, "ask for every command" asks where it would run.
-        unsandboxed = outside or (ask_all and not rules and await approvals.runs_unsandboxed(self.conversation_id))
+        # v0.1.66 (the user's decision of 2026-12-02): `let_out`, the gate says this command already runs outside the
+        # sandbox (a stored grant, the setting off, seatbelt unable to start), so its card is marked too: the window
+        # leads with the code's reading of it, as on the card that leaves the sandbox.
+        unsandboxed = outside or let_out or (ask_all and not rules
+                                             and await approvals.runs_unsandboxed(self.conversation_id))
         request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
                                              delete_mode=delete, run_later=run_later)

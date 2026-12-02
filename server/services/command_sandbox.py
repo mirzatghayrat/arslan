@@ -81,9 +81,9 @@ class Root:
 # the descriptors (/dev/stdout and /dev/stderr point into /dev/fd); until v0.1.66 also ptys for tools that open one
 # (the master /dev/ptmx and the /dev/ttysNNN it hands out). SBX-M (#592) ran the corpus on SBX-2's base, which has this
 # list, and none of the rows that fail there alone is put down to a device, so /dev/dtracehelper stays out.
-# v0.1.66: no ptys (`default_deny_profile(terminals=False)`): /dev/ptmx and /dev/ttysNNN are closed, reads included,
-# so a command reads, writes or sets no other terminal. The cost: nothing in the sandbox gets a pty of its own either
-# (Python's `pty`, `expect`), since a path rule can't tell a new pty from the user's open terminal.
+# v0.1.66: no terminal but its own (`default_deny_profile(terminals=False)`): another terminal's /dev/ttysNNN is closed,
+# reads included, so a command reads, writes or sets no other terminal; a pty it opens through /dev/ptmx is its own (the
+# `com.apple.sandbox.pty` extension), so Python's `pty` and `expect` work.
 _DEVICES = (Root("/dev/null", DEVICE, "literal"), Root("/dev/zero", DEVICE, "literal"),
             Root("/dev/tty", DEVICE, "literal"), Root("/dev/fd", DEVICE, "subpath"))
 
@@ -589,8 +589,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     a folder inside one. Unsafe ones raise ValueError (`_check_allowed`; one in a closed folder is refused, not
     reopened): no profile is built. None leaves the profile byte for byte as it was.
 
-    v0.1.66: no ptys, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or
-    set, and no new pty opens.
+    v0.1.66, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or set; a pty
+    the command opens itself is its own.
 
     B5 (v0.1.66): `read_only`, a command run in plan mode. The only writable root is `temp` (none without it), plus the
     base's devices: the work folder, the allowed folders and the commands cache are read, never written. Everything else is as above, so it
@@ -630,7 +630,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         proxy_port = None
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
                                 denied_ports=denied_ports, ipc_prefix=ipc_prefix,
-                                terminals=False)    # v0.1.66: no command reaches a terminal it wasn't given
+                                terminals=False)    # v0.1.66: no terminal but the ptys it opens itself
     # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
     # again so a reopened folder can't uncover them, then let the saved copies be read (S2a-1 piece 5).
@@ -881,7 +881,7 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
 
     v0.1.66 (the user's decision of 2026-12-02): under the same condition, no other terminal either. Another terminal's
     /dev/ttysN and the BSD ptys are denied by their exact operations (their metadata stays readable); a pty the command
-    opens is its own, through the `com.apple.sandbox.pty` extension (as in the sandbox once #1072 lands); nor revoke
+    opens is its own, through the `com.apple.sandbox.pty` extension (as in the sandbox); nor revoke
     another terminal. Measured before: such a run read and wrote another terminal, and `stty -f` took it as its own
     terminal and revoked it when it exited. After the user's click the terminals stay open as before.
 
@@ -956,6 +956,8 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
 
 
 _PTY_CLASS = '(extension-class "com.apple.sandbox.pty")'
+#: sandbox-exec's exit when it can't apply the profile or start the command (err(71) on 27.2.1): not a compile failure.
+_APPLY_FAILED = 71
 _pty_issue: str | None = None
 
 
@@ -966,21 +968,50 @@ def _pty_issue_ops() -> str:
     `sandbox_extension_issue_generic`, and a generic pty token opens the user's terminal. Neither form is confirmed
     back to the oldest release Arslan supports (macOS 11): where `generic-issue-extension` doesn't compile, generic
     minting stays open; where the `extension-class` filter or `file-issue-extension` doesn't either, all pty minting
-    stays open (SECURITY.md). Where seatbelt can't start at all, both (no floor runs there). Its only caller in the
-    product, `outside_wrapper`, runs in a thread (`in_thread`), so the probe's two starts never block the loop."""
+    stays open (SECURITY.md). Its only caller in the product, `outside_wrapper`, runs in a thread (`in_thread`), so the
+    probe's starts never block the loop.
+
+    What counts (#1092 review; sandbox-exec on 27.2.1, read without running it: a compile failure is errx(65), a
+    sandbox_apply or execvp failure err(71), a usage error 64). A profile with nothing added must start first (the
+    control). After a passing control, exit 0 compiles, and any other normal exit but 71 is a definite compile failure
+    (also on a macOS that doesn't use 65); 71, a timeout, an OSError or a death by signal can't tell. Where it can't
+    tell, the run keeps both operations and nothing is cached, so the next floor probes again; that includes a control
+    that can't tell (on 27.2.1 a seatbelt that can't start exits 71). One case keeps a form just seen failing: when the
+    deny with both operations fails and the file form can't tell, the run keeps both, so that run's floor doesn't start
+    (fails closed) rather than run with no issue deny, and the next floor probes again."""
     global _pty_issue
-    if _pty_issue is None:
-        both, file_only = "file-issue-extension generic-issue-extension", "file-issue-extension"
+    if _pty_issue is not None:
+        return _pty_issue
+    both, file_only = "file-issue-extension generic-issue-extension", "file-issue-extension"
+    if not (sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists()):
         _pty_issue = both
-        if sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists():
-            def starts(line: str) -> bool:
-                try:
-                    return subprocess.run([_SANDBOX_EXEC, "-p", f"(version 1)(allow default){line}", "/usr/bin/true"],
-                                          capture_output=True, timeout=10).returncode == 0
-                except (OSError, subprocess.SubprocessError):
-                    return False
-            if starts(""):
-                _pty_issue = next((ops for ops in (both, file_only) if starts(f"(deny {ops} {_PTY_CLASS})")), "")
+        return both
+
+    def compiles(line: str) -> bool | None:
+        """True; False on a definite compile failure (read after a passing control); None when it can't tell."""
+        try:
+            done = subprocess.run([_SANDBOX_EXEC, "-p", f"(version 1)(allow default){line}", "/usr/bin/true"],
+                                  capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if done.returncode == 0:
+            return True
+        return None if done.returncode < 0 or done.returncode == _APPLY_FAILED else False
+    # Probe-timeout follow-up (#1079 audit): only a definite compile failure downgrades.
+    if compiles("") is not True:
+        return both                                 # the control can't tell: keep both, cache nothing
+    for ops in (both, file_only):
+        verdict = compiles(f"(deny {ops} {_PTY_CLASS})")
+        if verdict is None:
+            return both
+        if verdict:
+            _pty_issue = ops
+            break
+    else:
+        _pty_issue = ""
+    if _pty_issue != both:      # one line, so a report can tell an older macOS from a probe that timed out
+        _log.warning("the outside floor's pty issue deny on this macOS: %s",
+                     _pty_issue or "neither form compiles; pty minting stays open")
     return _pty_issue
 
 
@@ -1171,7 +1202,8 @@ def refused_outside(result: dict) -> bool:
 
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
-         git_config: bool = False, read_only: bool = False, refused: str = "", temp: str | None = None) -> str:
+         git_config: bool = False, read_only: bool = False, terminal: bool = False, refused: str = "",
+         temp: str | None = None) -> str:
     """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
     note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`).
@@ -1207,9 +1239,12 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
             + (" This looks like a certificate check through macOS's trust service, which the sandbox "
                       "closes: the user can allow it in Settings (\"Allow system certificate checks in the "
                       "sandbox\")." if trust else "")
-            + " Find a way that works inside it if there is one. If it really has to run outside, run it "
-            "again with outside_sandbox: true and a short why, which the user reads before deciding. That starts it "
-            "over from the beginning, and whatever it already did stays. Otherwise tell the user what you needed.")
+            + " Find a way that works inside it if there is one."
+            # #1072 review: another terminal refused (`terminal`, TERMINAL_NOTE follows): no offer to leave the sandbox
+            + ("" if terminal else " If it really has to run outside, run it again with outside_sandbox: true and a "
+               "short why, which the user reads before deciding. That starts it over from the beginning, and whatever "
+               "it already did stays.")
+            + " Otherwise tell the user what you needed.")
 
 
 #: S1-R1 (run 766): whose sign-in each credential folder of `_SECRETS` holds, for the note. Keyed by `_SECRETS`' own
@@ -1250,15 +1285,13 @@ def _closed_line(closed) -> str:
             "them either.")
 
 
-#: v0.1.66: a terminal the sandbox refused. A tool's own words for no new pty (Python's `pty`, `expect`, which may still
-#: exit 0), at any exit code; or, in a failed run's stderr, a terminal device named on an EPERM line. Never a mere
-#: mention of a pty in output (a `grep` that prints `openpty(`).
-_PTY_SAID = re.compile(r"out of pty devices|no more ptys", re.I)
-_PTY_DEVICE = re.compile(r"/dev/(?:ttys\d+|ptmx|(?:pty|tty)[p-w][0-9a-f])\b.*operation not permitted", re.I)
-TERMINAL_NOTE = ("Terminal devices are closed in the sandbox: a command can't read or write another terminal, and "
-                 "can't open a terminal of its own (a pty: Python's pty module, expect, script).")
-#: What follows it outside plan mode (plan mode can't leave the sandbox).
-TERMINAL_OUTSIDE = " A tool that needs a terminal has to run outside the sandbox."
+#: v0.1.66: another terminal the sandbox refused: in a failed run's stderr, an EPERM line naming one (`/dev/ttysN`, a BSD
+#: pty), with the path before the text (sh, coreutils) or after it (Python's and Node's `…: '/dev/ttys003'`). Never a
+#: mere mention (a `grep` that prints one), stdout, or a run that succeeded. A pty the command opens itself works.
+_TERMINAL = r"/dev/(?:ttys\d+|(?:pty|tty)[p-w][0-9a-f])\b"
+_PTY_DEVICE = re.compile(rf"{_TERMINAL}.*operation not permitted|operation not permitted.*{_TERMINAL}", re.I)
+TERMINAL_NOTE = ("Other terminals are closed in the sandbox: a command can't read, write or set a terminal it didn't "
+                 "open itself. In the sandbox, a pty it opens (Python's pty module, expect) is its own and works.")
 
 
 #: #1079 review: another terminal refused on the outside floor (a run let out with no click): an EPERM line naming one,
@@ -1281,12 +1314,9 @@ def floor_terminal_refused(result: dict, *, only: bool = False) -> bool:
 
 
 def pty_refused(result: dict) -> bool:
-    """v0.1.66: a sandboxed run whose output shows a terminal refused (`_PTY_SAID`, `_PTY_DEVICE`)."""
-    if result.get("sandbox") != "workspace":
-        return False
-    stderr = str(result.get("stderr") or "")
-    return bool(_PTY_SAID.search(f"{stderr}\n{result.get('stdout') or ''}")) or (
-        result.get("exit_code") not in (0, None) and bool(_PTY_DEVICE.search(stderr)))
+    """v0.1.66: a failed sandboxed run whose stderr shows another terminal refused (`_PTY_DEVICE`)."""
+    return (result.get("sandbox") == "workspace" and result.get("exit_code") not in (0, None)
+            and bool(_PTY_DEVICE.search(str(result.get("stderr") or ""))))
 
 
 # ── "for the rest of this conversation" (memory only) ─────────────────────────

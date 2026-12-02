@@ -97,6 +97,22 @@ export function deletePurpose(p: Purpose, deleteMode?: string): Purpose {
 }
 
 /** A purpose in the user's words: a step run on another machine says that step inside its own sentence. */
+/** #1080 review: the longest a command word ({{program}}, {{file}}, {{name}}, {{packages}}) runs in a title, in code
+ *  points, so a long name can't push the start of the title off the bottom-anchored card. */
+export const TITLE_WORD_MAX = 120;
+
+/** Round 2: cut in the middle, so both ends show: a host's real domain (`accounts.google.com.<padding>.evil.example`)
+ *  and a path's real ending (`<padding>/../../.ssh/authorized_keys`) sit at the end. On code points, never inside one. */
+export function middleCut(word: string, max = TITLE_WORD_MAX): string {
+  const points = Array.from(word);
+  if (points.length <= max) return word;
+  const head = Math.ceil((max - 1) / 2);
+  return `${points.slice(0, head).join("")}…${points.slice(points.length - (max - 1 - head)).join("")}`;
+}
+
+const capped = (params: Purpose["params"]) => Object.fromEntries(Object.entries(params ?? {}).map(([k, v]) =>
+  [k, typeof v === "string" ? middleCut(v) : v]));
+
 export function purposeText(t: (key: string, params?: Record<string, unknown>) => string, p: Purpose): string {
-  return t(`runcmd.purpose.${p.key}`, { ...p.params, ...(p.inner ? { what: purposeText(t, p.inner) } : {}) });
+  return t(`runcmd.purpose.${p.key}`, { ...capped(p.params), ...(p.inner ? { what: purposeText(t, p.inner) } : {}) });
 }

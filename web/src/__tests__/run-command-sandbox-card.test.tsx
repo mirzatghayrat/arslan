@@ -31,12 +31,16 @@ describe("RunCommandCard sandbox questions", () => {
     expect(onConfirm).toHaveBeenCalledWith("c1", "conversation");
   });
 
-  it("asking up front leads with Arslan's reason, marked as its words, and says first that it leaves the sandbox", () => {
+  it("asking to leave the sandbox leads with what the command does, read by code; Arslan's reason follows in its own row (v0.1.66)", () => {
     render(<RunCommandCard callId="c2" pretty="rm ~/Downloads/old.dmg" summary={serverSummary("rm ~/Downloads/old.dmg")}
                            sandbox="outside" why="clean up Downloads"
                            rules={["delete-outside"]} reason="deletes files" onConfirm={vi.fn()} onCancel={vi.fn()} />);
-    expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("clean up Downloads");
-    expect(screen.getByTestId("ask-purpose-from")).toHaveTextContent("kit.purposeFromArslan");
+    expect(screen.getByTestId("runcmd-purpose")).not.toHaveTextContent("clean up Downloads");
+    expect(screen.getByTestId("runcmd-purpose").textContent).toMatch(/^runcmd\.purpose\./);           // the code's reading
+    expect(screen.getByTestId("ask-purpose-from")).toHaveTextContent("kit.purposeFromCommand");
+    expect(screen.getByTestId("runcmd-why")).toHaveTextContent("kit.arslanSays");
+    expect(screen.getByTestId("runcmd-why")).toHaveTextContent("clean up Downloads");
+    expect(screen.queryByTestId("runcmd-reading")).toBeNull();                                  // said once, as the title
     expect(screen.getByTestId("ask-touches")).toHaveTextContent("~/Downloads/old.dmg");      // read by code, not said
     expect(screen.getByTestId("ask-risk-row").textContent).toMatch(/^runcmd\.risk\.outside.*runcmd\.risk\.rule\.delete-outside$/);
     expect(screen.getByTestId("ask-risk-row")).toHaveAttribute("data-level", "irreversible");
