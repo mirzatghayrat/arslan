@@ -559,6 +559,11 @@ async def _shutdown_services(app: FastAPI) -> None:
     await _sandbox_proxy.shutdown()          # SBX-6: the commands' local proxy
     from server.mcp.session import manager as _mcp_manager
     await _mcp_manager.aclose_all()
+    try:
+        from arslan.llm import http_pool
+        await http_pool.aclose_all()        # the model providers' kept-alive connections
+    except Exception as exc:  # noqa: BLE001 — closing them must never block shutdown
+        logger.warning("model provider clients not closed: %s", exc)
     await engine.dispose()
     app.state.shutdown_complete = cleanup_complete
 

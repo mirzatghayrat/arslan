@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 import httpx
 
 from arslan.llm.providers import errors as provider_errors
-from arslan.llm import output_fallback, request_evidence, tool_schema
+from arslan.llm import http_pool, output_fallback, request_evidence, tool_schema
 
 from arslan.llm.providers.base import BaseLLMProvider
 from arslan.models import LLMResponse
@@ -90,10 +90,9 @@ class GeminiProvider(BaseLLMProvider):
     def provider_name(self) -> str:
         return "gemini"
 
-    def _client(self) -> httpx.AsyncClient:
-        if self._transport is not None:
-            return httpx.AsyncClient(transport=self._transport)
-        return httpx.AsyncClient()
+    def _client(self):
+        """`async with`: the endpoint's shared client (http_pool), or with a transport (tests) one of its own."""
+        return http_pool.borrowed("gemini", self.base_url, transport=self._transport)
 
     def _headers(self) -> dict[str, str]:
         headers = {"content-type": "application/json"}
