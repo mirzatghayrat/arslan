@@ -90,3 +90,17 @@ def test_it_keeps_the_frames_other_phone_fields():
     frame = {"phone": {"source": "https://example.invalid/x"}}
     card_purpose.said_on_phone(frame, WHY)
     assert frame["phone"] == {"source": "https://example.invalid/x", "said": WHY}
+
+
+def test_said_loses_bidi_and_zero_width_characters():
+    frame: dict = {}
+    card_purpose.said_on_phone(frame, "Ship\u202e the\u200b fix\u2066")
+    said = frame["phone"]["said"]
+    assert said == "Ship the fix", repr(said)
+    assert not any(ch in said for ch in "\u202e\u200b\u2066")
+
+
+def test_said_is_cut_at_exactly_300():
+    frame: dict = {}
+    card_purpose.said_on_phone(frame, "x" * 500)
+    assert len(frame["phone"]["said"]) == card_purpose.SAID_MAX == 300

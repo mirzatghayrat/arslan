@@ -86,7 +86,10 @@ async def test_a_takeover_asks_every_time_and_is_answered_in_arslan_not_the_isla
                                                                      "minutes": 5})
         assert result["ok"] is True and "up to 5 minutes" in result["text"]
     cards = [f for f in seen if f.get("kind") == "desktop_takeover"]
-    assert len(cards) == 2 and "about 5 minutes: drag 12 photos into Keynote" in cards[0]["detail"]
+    assert len(cards) == 2 and "about 5 minutes" in cards[0]["detail"]
+    # v0.1.66 (#1089 review): the why is its own labelled row, on the phone too; never in the target or detail
+    assert cards[0]["why"] == "drag 12 photos into Keynote" and cards[0]["phone"]["said"] == cards[0]["why"]
+    assert cards[0]["target"] == "5 min" and "drag 12 photos" not in cards[0]["detail"]
     assert [f["perm_kind"] for f in cards] == ["takeover", "takeover"]
     assert approvals.island_may_answer(cards[0]) is False
     assert [a["minutes"] for op, a in hands.calls if op == "takeover_begin"] == [5, 5]

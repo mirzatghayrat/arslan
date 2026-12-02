@@ -437,6 +437,8 @@ def messages() -> dict:
     # and still fails on any drop that isn't listed.
     def phone_drops(e):
         body = e["body"]
+        if e["type"] == "approval.request" and body.get("said") == "":
+            return ["said"]                     # v0.1.66: an empty `said` is absent; the phone drops it
         return ["mac"] if e["type"] == "status.snapshot" and "taken_at" not in body.get("mac", {"taken_at": None}) else []
     return {"contract": CONTRACT, "examples": [{"envelope": e, "kind": r.kind_of(e["type"]), "notify": r.should_notify(e),
                                                 **({"phone_drops": drops} if (drops := phone_drops(e)) else {})}

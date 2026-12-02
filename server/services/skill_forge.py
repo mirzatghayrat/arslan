@@ -189,6 +189,8 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
             # This conversation read a page, a file or another tool's result, in this turn or an earlier one:
             # the text may carry what that said. The saved skill keeps it (#472 F1, F2).
             "outside": untrusted.external_seen() or await _conversation_read_outside(conversation_id)}
+    from server.services import card_purpose
+    card_purpose.said_on_phone(card, str(why or ""))     # v0.1.66: the why as the phone's own row ("Arslan says")
     approvals.LAST_OUTCOME.set(None)          # only this card's own outcome may read as expired
     decision = await ask(card)
     await permissions.record_card_outcome(request, context, approved=bool(decision.get("approved")),

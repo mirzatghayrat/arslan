@@ -2085,7 +2085,10 @@
         }
       },
       "kind": "msg",
-      "notify": true
+      "notify": true,
+      "phone_drops": [
+        "said"
+      ]
     },
     {
       "envelope": {
