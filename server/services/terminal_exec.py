@@ -666,7 +666,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             run_trace.note_denial("eperm")
         result["note"] = command_sandbox.git_note(git_config=offer)
     elif (mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result)
-          and not (no_launchctl and _launchctl_eperm(result, only=True))):
+          and not (no_launchctl and _launchctl_eperm(result, only=True))
+          and not (no_launchctl and command_sandbox.floor_terminal_refused(result, only=True))):
         result["note"] = ("Even outside the sandbox a command cannot read or write Arslan's own data, keys or "
                           "Arslan Hands' folder"
                           + (", nor, without the user's click on its own card, change files that make something run "
@@ -674,6 +675,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                           + ". Tell the user what you needed.")
     elif mode == "unavailable":
         result["sandbox_note"] = "ran without the sandbox: it is not available on this system"
+    if mode == "outside" and no_launchctl and command_sandbox.floor_terminal_refused(result):   # #1079 review
+        result["note"] = f"{result.get('note') or ''} {command_sandbox.FLOOR_TERMINAL_NOTE}".strip()
     if mode == "outside" and not result["ok"] and no_launchctl and _launchctl_eperm(result):
         from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()

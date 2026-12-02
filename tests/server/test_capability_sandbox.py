@@ -132,3 +132,16 @@ def test_the_network_is_closed_unless_the_server_declared_it(tmp_path, monkeypat
     assert closed["connect"].startswith("DENIED"), out
     opened, out = _run_probe(tmp_path / "again", monkeypatch, network=True)
     assert opened["connect"] == "OK", out
+
+
+def test_an_mcp_server_reaches_no_bsd_pty(tmp_path):
+    """v0.1.66 (#1075 review): the old BSD pty pairs close with the other terminals, by every operation the base could
+    grant (reads, data writes, ioctl), as #1067 closed them for commands. Read from the profile's text (every CI job)."""
+    (tmp_path / "srv").mkdir()
+    text = capability_sandbox.profile(root=tmp_path / "srv", folders=[], network=False, read=[], bound_ports=[],
+                                      system_proxies=[])
+    bsd = '(regex #"^/dev/(pty|tty)[p-w][0-9a-f]$")'
+    denies = [line.strip() for line in text.splitlines() if bsd in line]
+    assert [line.split(" (")[0] for line in denies] == [
+        "(deny file-read* file-write*", "(deny file-read-data file-write-data", "(deny file-ioctl"]
+    assert not any(line.startswith("(allow") for line in denies)

@@ -46,7 +46,7 @@ export function AppearanceSettings() {
               onClick={() => setMode(m)}
               className={`rounded-lg border px-2.5 py-1.5 text-[11px] transition-all ${
                 mode === m
-                  ? "border-primary/40 bg-primary/10 text-primary font-bold"
+                  ? "border-primary/40 bg-primary/10 text-primary-text font-bold"
                   : "border-border text-muted-foreground hover:text-foreground hover:bg-surface-raised"
               }`}
             >

@@ -164,6 +164,8 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
         entry = {"kind": "tool", "tool": tool, "ok": ok, "ms": s.duration_ms, "at": utc(s.started_at),
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
                  "detail": plain(tool, _args(detail), _result(detail), ok=ok, summary=detail.get("summary") or "")}
+        if ref.get("refused"):
+            entry["refused"] = str(ref["refused"])          # RL1: refused before it ran, with the refusal's code
         if raw:
             entry["raw"] = {"args": detail.get("args_full") or detail.get("args_summary") or "",
                             "result": detail.get("result_raw") or detail.get("summary") or ""}

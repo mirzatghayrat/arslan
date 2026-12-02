@@ -374,7 +374,7 @@ function Timeline({ bins, bands, binSeconds, range, locale, selected, onPick }:
           {hb.p50_ms != null && <div>{t("activityPage.hoverTimes", { p50: fmtMs(hb.p50_ms), max: fmtMs(hb.max_ms ?? hb.p50_ms) })}</div>}
           {hb.usd != null && <div>≈ {fmtUsd(hb.usd)}</div>}
           {!!hb.models?.length && <div className="opacity-70">{hb.models.map((m) => m.model).join(" · ")}</div>}
-          {onPick && hb.runs > 0 && <div className="mt-0.5 text-primary">{t("activityPage.clickToFilter")}</div>}
+          {onPick && hb.runs > 0 && <div className="mt-0.5 text-primary-text">{t("activityPage.clickToFilter")}</div>}
         </div>
       )}
       {day && <RunsLane runs={runs} now={now} t0={t0} t1={t1} locale={locale} />}

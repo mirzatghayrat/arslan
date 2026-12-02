@@ -28,6 +28,8 @@ export interface ProcessEntry {
   summary?: string;
   detail?: StepDetail;
   raw?: { args: string; result: string };
+  /** RL1: refused before it ran (its arguments, a gate), with the refusal's code; never "ran and failed". */
+  refused?: string;
 }
 
 export type ProcessItem = ProcessEntry | { kind: "group"; family: Family; entries: ProcessEntry[] };
@@ -69,8 +71,10 @@ export function mcpName(tool: string): string {
 type T = (k: string, o?: Record<string, unknown>) => string;
 
 /** One step in words: "读了 notes.md", "搜了「tide tables」", "用了外部能力 read_data". */
-export function stepWords(entry: Pick<ProcessEntry, "tool" | "argsSummary" | "status" | "summary">, t: T): string {
+export function stepWords(entry: Pick<ProcessEntry, "tool" | "argsSummary" | "status" | "summary" | "refused">,
+                          t: T): string {
   const tool = entry.tool ?? "";
+  if (entry.refused) return t("process.refused_x", { x: tool.startsWith("mcp_") ? mcpName(tool) : tool.replace(/_/g, " ") });
   // A failed search or page read keeps its calm, specific line (rate-limited, quota, a page
   // that would not open) rather than a past tense that did not happen.
   if (entry.status === "error" && (tool === "web_search" || tool === "web_extract")) {

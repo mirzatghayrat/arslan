@@ -320,14 +320,16 @@ _READ_SKILL_KEY = re.compile(r'"key":\s*"([^"\\]+)"')
 
 async def _last_used() -> tuple[dict[str, datetime], dict[str, datetime]]:
     """When each tool was last called, and each skill last read (read_skill), from the run records: no new
-    column (the CAP card). A call that failed counts too: the capability was used."""
+    column (the CAP card). A call that failed counts too: the capability was used. A call refused before it ran (RL1,
+    `ref.refused`) doesn't: nothing was used."""
     from server.db.models import RunStep
     tool = func.json_extract(RunStep.ref, "$.tool")
+    ran = func.json_extract(RunStep.ref, "$.refused").is_(None)
     async with db_session.AsyncSessionLocal() as db:
         tools = dict((await db.execute(select(tool, func.max(RunStep.started_at)).where(
-            RunStep.kind == "tool_call").group_by(tool))).all())
+            RunStep.kind == "tool_call", ran).group_by(tool))).all())
         reads = (await db.execute(select(RunStep.detail, RunStep.started_at).where(
-            RunStep.kind == "tool_call", tool == "read_skill"))).all()
+            RunStep.kind == "tool_call", tool == "read_skill", ran))).all()
     skills: dict[str, datetime] = {}
     for detail, when in reads:
         found = _READ_SKILL_KEY.search(str((detail or {}).get("args_summary") or ""))

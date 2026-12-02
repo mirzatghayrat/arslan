@@ -123,7 +123,7 @@ export default function GoalCard({ job, onSend }: { job: Job; onSend?: SendLine 
   return <section data-testid="goal-card" data-goal-card={job.jobId} aria-label={t("jobs.goal.kicker")}
     className={`my-2 rounded-xl border ${tone} bg-surface/60 px-4 py-3 text-xs`}>
     <header className="flex items-start gap-2">
-      {running && <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin text-primary" aria-hidden />}
+      {running && <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin text-primary-text" aria-hidden />}
       <div className="min-w-0 flex-1">
         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("jobs.goal.kicker")}</div>
         <div className="break-words font-medium text-foreground">{objectiveOf(job.goal)}</div>
@@ -180,7 +180,7 @@ export function GoalChip() {
   return <button type="button" data-testid="goal-chip" title={t("jobs.goal.chip")}
     onClick={() => document.querySelector(`[data-goal-card="${CSS.escape(open.jobId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
     className="inline-flex max-w-full items-center gap-1.5 self-start rounded-xl border border-primary/35 bg-primary/10 px-2 py-[3px] text-[10px] leading-snug">
-    <Target size={10} className="shrink-0 text-primary" aria-hidden />
+    <Target size={10} className="shrink-0 text-primary-text" aria-hidden />
     <span className="min-w-0 truncate font-semibold">{objectiveOf(open.goal)}</span>
     <span className="shrink-0 text-muted-foreground">{t("jobs.goal.chipCount", { met: String(open.goalState.met), total: String(open.goalState.total) })}</span>
   </button>;
@@ -204,7 +204,7 @@ export function GoalDraftingChip() {
   };
   return <div data-testid="goal-drafting" role="status"
     className="inline-flex max-w-full items-center gap-1.5 self-start rounded-xl border border-primary/35 bg-primary/10 px-2 py-[3px] text-[10px] leading-snug">
-    <Loader2 size={10} className="shrink-0 animate-spin text-primary" aria-hidden />
+    <Loader2 size={10} className="shrink-0 animate-spin text-primary-text" aria-hidden />
     <span className="min-w-0 truncate font-semibold">{t("jobs.goal.drafting")}</span>
     {runId != null && <button type="button" className="shrink-0 underline hover:opacity-80 disabled:opacity-50"
       disabled={stopping} onClick={cancel}>{t("jobs.goal.cancelDraft")}</button>}
