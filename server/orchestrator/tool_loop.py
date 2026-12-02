@@ -175,7 +175,9 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     else:
         feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran")}    # `ran`: run_command's own window
         raw_payload = json.dumps(feedback, ensure_ascii=False)
-        if len(raw_payload) > 8000:
+        from server.orchestrator import context_window
+        limits = context_window.current()                  # v0.1.66 (7): by the turn's model, never below 8,000
+        if len(raw_payload) > limits.result_chars:
             # 0.1.49 S9: never a silent cut. Keep head and tail in context and
             # the full result on disk where read_file can page through it.
             from server.services import tool_outputs
@@ -183,7 +185,7 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
                 saved = tool_outputs.save(raw_payload, label=tool_key)
             except OSError:
                 saved = None
-            raw_payload = tool_outputs.excerpt(raw_payload, saved)
+            raw_payload = tool_outputs.excerpt(raw_payload, saved, head=limits.head_chars, tail=limits.tail_chars)
     from server.orchestrator import turn_plan
     from server.services import tool_review
     emit({"type": "tool_result", "tool": tool_key, "ok": bool(result.get("ok")),
@@ -762,6 +764,16 @@ def _host_turn(caller, progress_lane) -> bool:
     return progress_lane is None and (caller is None or getattr(caller, "actor", None) == "host")
 
 
+async def _tool_timeout_s() -> float:
+    from server.db import session as db_session
+    from server.services import settings_service
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            return await settings_service.tool_timeout_s(db)
+    except Exception:  # noqa: BLE001 — a setting is never a reason for a turn to fail
+        return TOOL_TIMEOUT_S
+
+
 @governed
 async def run_native(**kwargs) -> dict:
     """One answer turn: `_run_native` below, plus completion first at the hard stop
@@ -771,6 +783,8 @@ async def run_native(**kwargs) -> dict:
     hides a deliverable already on disk. No model call: the limit is reached.
     Background jobs and delegated workers still raise; their machinery records
     the stop itself."""
+    if "tool_timeout_s" not in kwargs:                    # v0.1.66 (7): the user's setting, unless a caller set one
+        kwargs["tool_timeout_s"] = await _tool_timeout_s()
     request, state = TurnRequest(**kwargs), TurnState()
     from server.orchestrator import untrusted as _untrusted
     from server.services import tool_outputs

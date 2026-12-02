@@ -12,7 +12,10 @@ WEB = (
          "the search was blocked (not that the web has nothing) and that a fallback search "
          "service can be set in Settings, and never answer from memory as if you had searched.",
          {"type": "object",
-          "properties": {"query": {"type": "string"}},
+          "properties": {"query": {"type": "string"},
+                         # v0.1.66 (7): the same for every model, so the cached prefix doesn't vary by model.
+                         "num_results": {"type": "integer", "minimum": 1, "maximum": 10,
+                                         "description": "How many results, 1-10 (default 5)."}},
           "required": ["query"]},
          traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
     Tool("web_extract",

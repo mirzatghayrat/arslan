@@ -555,6 +555,8 @@
     "voiceModeConversation": "会話",
     "labelVoiceEndpointSilence": "文の区切り(ミリ秒)",
     "voiceEndpointSilenceDesc": "どれだけ間を置いたら送信するか。900 ミリ秒は普通の息継ぎ程度。短いと途中で切れ、長いと反応が鈍く感じます。",
+    "labelToolTimeout": "ツールの制限時間(秒)",
+    "toolTimeoutDesc": "独自の制限がないツールを、どれだけ実行したら止めるか。コマンドは自分の制限のままです。既定は 20 秒、10〜120。",
     "navGeneral": "一般",
     "navAbilities": "Arslan ができること",
     "navBackground": "バックグラウンド",

@@ -9,6 +9,8 @@ how often that happens.
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
+from dataclasses import dataclass
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
@@ -16,8 +18,9 @@ from urllib.parse import urlsplit
 FRACTION = 0.4
 # The fixed history budget before K2: no model gets less history than it had then.
 FLOOR = 3000
-# Bounds the cost of history on big windows (estimated tokens per request).
-CAP = 24_000
+# Bounds the cost of history on big windows (estimated tokens per request). v0.1.66 (7): 48k, was 24k (OLD_CAP).
+CAP = 48_000
+OLD_CAP = 24_000
 # Small on purpose: too small only costs history (the floor still holds), too large overflows a
 # small model, and the cap already handles big windows.
 DEFAULT_WINDOW = 32_000
@@ -79,3 +82,56 @@ def _self_hosted(base_url: str) -> bool:
 def history_budget(window: int) -> int:
     """Estimated tokens of history for a window: its fraction, between the floor and the cap."""
     return max(FLOOR, min(CAP, int(window * FRACTION)))
+
+
+# ── v0.1.66 (7): the turn's other limits, by the same window (docs/plans/0166/limits-scale-with-model.md) ──────────
+#: A tool result in the model's context: 0.24 chars per token of window (6 % of it at 4 chars a token), never below
+#: what every model had before (8,000), nor above RESULT_CAP. Past it, the head and tail (80:20 of the cap's 7,500/8,000
+#: share, as before) and the full copy on disk.
+RESULT_PER_WINDOW = 0.24
+RESULT_FLOOR = 8_000
+RESULT_CAP = 32_000
+
+
+@dataclass(frozen=True)
+class Limits:
+    """One turn's limits. The defaults are what every turn had before (7): a caller that doesn't know the model, or a
+    turn whose model can't be resolved, gets exactly those. None of them is ever in a system text or a tool's
+    description, so the cached prompt prefix is the same whatever the model (a test pins it)."""
+    result_chars: int = RESULT_FLOOR          # tool_loop: a result longer than this is cut to head + tail
+    tool_lines: int = 20                      # turn_tools: one turn's block, lines
+    tool_tokens: int = 800                    # turn_tools: one turn's block, estimated tokens
+    tool_result_chars: int = 500              # turn_tools: result text kept (file names only)
+
+    @property
+    def head_chars(self) -> int:
+        return self.result_chars * 3 // 4     # 6,000 of 8,000, as before
+
+    @property
+    def tail_chars(self) -> int:
+        return self.result_chars * 3 // 16   # 1,500 of 8,000, as before
+
+
+def limits_for(window: int | None) -> Limits:
+    """The limits for a model's window; today's for None. Each scales from today's value and never goes below it:
+    the tool result with the window, `turn_tools`' block with the history budget (×2 at the 48k cap)."""
+    if window is None:
+        return Limits()
+    scale = max(1.0, history_budget(window) / OLD_CAP)
+    base = Limits()
+    return Limits(result_chars=max(RESULT_FLOOR, min(RESULT_CAP, int(window * RESULT_PER_WINDOW))),
+                  tool_lines=int(base.tool_lines * scale), tool_tokens=int(base.tool_tokens * scale),
+                  tool_result_chars=int(base.tool_result_chars * scale))
+
+
+_TURN: ContextVar[Limits] = ContextVar("turn_limits", default=Limits())
+
+
+def current() -> Limits:
+    """This turn's limits (set when its history budget is worked out: memory.turn_budget); today's outside a turn."""
+    return _TURN.get()
+
+
+def use(limits: Limits) -> None:
+    """The turn's limits from here on (its own task, and the tasks it starts)."""
+    _TURN.set(limits)

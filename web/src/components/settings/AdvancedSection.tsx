@@ -86,6 +86,9 @@ export interface AdvancedSectionProps {
   /** Conversation mode: silence (ms) after speech that ends a sentence. */
   voiceEndpointSilenceMs: number;
   onVoiceEndpointSilenceChange: (value: number) => void;
+  /** v0.1.66 (7): seconds a tool may run when it declares no limit of its own. */
+  toolTimeoutS?: number;
+  onToolTimeoutChange?: (value: number) => void;
   /** May Arslan log into another machine over SSH? Default OFF, separately. */
   sshEnabled: boolean;
   onSshChange: (value: boolean) => void;
@@ -134,6 +137,8 @@ export default function AdvancedSection({
   onVoiceModeChange,
   voiceEndpointSilenceMs,
   onVoiceEndpointSilenceChange,
+  toolTimeoutS = 20,
+  onToolTimeoutChange,
   sshEnabled,
   onSshChange,
   only,
@@ -421,6 +426,28 @@ export default function AdvancedSection({
         )}
         {/* S6: the remembered command rules and the conversations let out of the sandbox are listed with every other
             remembered answer, the last group of this page (RememberedAnswers). */}
+        {/* v0.1.66 (7): the time limit of a tool that declares none (a command keeps its own). Clamped 10-120 s. */}
+        {onToolTimeoutChange && (
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelToolTimeout')}</h4>
+              <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('settings.toolTimeoutDesc')}</p>
+            </div>
+            <input
+              data-testid="tool-timeout"
+              type="number"
+              min={10}
+              max={120}
+              step={5}
+              value={toolTimeoutS}
+              onChange={(e) => {
+                const n = Number.parseInt(e.target.value, 10);
+                onToolTimeoutChange(Math.min(120, Math.max(10, Number.isNaN(n) ? 20 : n)));
+              }}
+              className="w-24 text-[11px] font-mono bg-background border border-border rounded-lg px-2 py-1.5 shrink-0"
+            />
+          </div>
+        )}
     </>)],
     ['budget', (<>
         {/* 0.1.43: where a background job stops gathering and writes up its result. */}

@@ -80,6 +80,8 @@ async def turn_budget(conversation_id: str | None, *, has_images: bool = False) 
             budget = context_window.history_budget(window)
         except Exception:  # noqa: BLE001 — the budget is never a reason for a turn to fail
             window, source, budget = None, "unresolved", context_window.FLOOR
+    # v0.1.66 (7): the turn's other limits by the same window (today's when it is unknown or fixed).
+    context_window.use(context_window.limits_for(window))
     run_budget = current()
     if run_budget is not None:
         run_budget.note_history(window=window, source=source, budget=budget)

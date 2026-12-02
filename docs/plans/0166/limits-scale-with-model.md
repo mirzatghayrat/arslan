@@ -28,8 +28,10 @@ today's (the floor).**
 | `web_search` | the model may ask for `num_results` 1–10; default stays 5 | – | – | – | – | – |
 | Tool time limit | a setting, 20 s by default, 10–120 s; tools with their own limit keep it | – | – | – | – | – |
 
-- **Settable.** One setting, `limits` = "by model" (the default) or "fixed" (today's values exactly), plus
-  `tool_timeout_s`. "Fixed" is the way back if a model's costs jump; it is read per turn.
+- **Settable.** Only the tool time limit (Settings › Terminal, 10–120 s). There is no "fixed" switch (the
+  coordinator's P1 question): every limit is at or above today's, I couldn't name a user who needs the old values back,
+  and one setting less is one less thing to test and explain. The existing `ARSLAN_WORKING_TOKEN_BUDGET` still pins
+  the history budget, and with it all of the turn's limits, to today's.
 - **What doesn't change.** Outside content is still never carried into later turns' history (`turn_tools`'
   allowlist). The full copy of a long result is still saved and readable. An unknown model still gets the
   conservative 32k window.
@@ -41,7 +43,7 @@ today's (the floor).**
   stable.
 - Within a model, `Limits` is constant (the window is per model), so the prefix and the cached history stay byte-stable
   turn to turn. Switching models already starts a new cache. A test pins that `ANSWER_STABLE_PREFIX` and the tool
-  schemas are the same for every model and both settings.
+  schemas are the same for every model.
 
 ## Cost (P2): before and after per everyday job
 - **Before:** Exec's baseline on main (Sonnet, 14 jobs ×3, $3.95; per-job $ and steps in Exec's
@@ -54,20 +56,41 @@ today's (the floor).**
     mostly as cached reads.
   - My guess is +0 to +15 % per job, concentrated in E4, E11 and E12, with fewer `read_file` paging steps where the
     head and tail used to cut the needed part.
-- **Not covered by the bench: long conversations.** There the history budget rises from 24k to 48k on 128k+ windows: up
-  to 24k more input tokens per request once a conversation's history is that long, mostly cached reads. I'll state it
-  in tokens per request, and Exec's after-run can add one long-conversation job if wanted.
+- **Not covered by the bench: long conversations.** There the history budget rises from 24k to 48k on 128k+ windows,
+  so up to **+24,000 input tokens per request** once a conversation's history is that long.
+  - Prices: Claude Sonnet 5, $2 per million input tokens; cache reads about 0.1× ($0.20); 5-minute cache writes about
+    1.25× ($2.50).
+  - Per request: +$0.048 uncached, +$0.06 written to the cache, +$0.0048 read from it.
+  - As the window slides, the oldest history drops off, so a turn's first request usually re-writes the history to the
+    cache and the turn's later requests read it.
+
+  Per **20-turn conversation**, with the history at the cap every turn (an upper bound):
+
+  | Requests per turn | All cached reads | Realistic (first request writes, the rest read) | All uncached |
+  |---|---|---|---|
+  | 1 (a chat turn) | +$0.10 | +$1.20 | +$0.96 |
+  | 5 (Exec's median tool turn) | +$0.48 | +$1.58 | +$4.80 |
+
+  A conversation whose history stays under 24k pays nothing extra. The everyday set has no multi-turn job, so this is
+  computed, not measured (a measured one needs a new job, a separate item).
 
 ## Tests
-- `limits_for` for each window class, the floor at every limit, and "fixed" giving today's values exactly.
+- `limits_for` for each window class, the floor at every limit, and an unknown model or a pinned budget giving
+  today's values exactly.
 - The tool loop's cut at the model's cap, the head:tail ratio, and the full copy still saved.
 - The history budget and `turn_tools` bounds from `Limits`, and outside content still never carried.
 - `web_search` with `num_results`: 1–10, the default 5, out-of-range clamped.
 - The timeout setting reaches the tool loop; a tool's own limit wins.
-- The cache: the prefix and the tool schemas are byte-identical across models and settings.
+- The cache: the prefix and the tool schemas are byte-identical across models.
 
-## Size
-About 120 product lines: `context_window` (`Limits`, `limits_for`), `turn_state` (a field), the tool loop (two reads),
-`turn_tools` (bounds from `Limits`), `memory` (budget from `Limits`), `web_search`'s schema and clamp, and the two
-settings with their API fields. No UI beyond the settings (the setting reads "Use more context on large models";
-6 languages). Plus tests.
+## Size (as built)
+About 150 product lines, comments included:
+- `context_window`: `Limits`, `limits_for`, the turn's context variable;
+- `memory`: sets the turn's limits where it already works out the history budget;
+- the tool loop: the cut by the turn's limits, and the time-limit setting read per turn;
+- `turn_tools`: bounds from `Limits`;
+- `web_search`: the schema and the clamp;
+- the setting: server key and API field;
+- the web: Settings › Terminal › "Tool time limit (s)", six languages.
+
+Plus tests.
