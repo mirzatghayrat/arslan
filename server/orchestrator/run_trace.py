@@ -3,6 +3,7 @@ tool loop, drained by RunRecorder.finalize into RunStep.detail — kept OUT of t
 so full args/raw results never bloat client traffic."""
 from __future__ import annotations
 
+import itertools
 import json
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -17,6 +18,12 @@ _prompt: ContextVar[dict | None] = ContextVar("run_prompt", default=None)
 # v0.1.64 INB2: whether the run's turns took in anything off the "about you" allowlist (untrusted.known_local,
 # #475 F2); None until a turn of the run ends.
 _outside: ContextVar[dict | None] = ContextVar("run_outside", default=None)
+# RL1 (v0.1.66): the call being handled, an Arslan serial (never the model's call id, which some servers reuse from
+# step to step). Its trace entry and its `tool_call` / `tool_result` events carry it, so the run's steps pair with
+# their entries by it (`RunRecorder._merge_tool_trace`), not by order. The events themselves are not changed: the
+# recorder reads it as each event passes (`RunRecorder.tee`), so no frame carries it.
+_call: ContextVar[int | None] = ContextVar("run_call", default=None)
+_serial = itertools.count(1)
 
 
 def _cap(s: str) -> str:
@@ -53,7 +60,31 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     offline = held.pop("offline", None) if held is not None else None
     if offline:
         entry["offline"] = offline                   # S2a-3 step 3: SBX-8's count of unread commands run offline
+    if isinstance(result, dict) and not ok:
+        # RL1: why it didn't run, for the step's label ("refused", not "ran and failed"): R5's `executed: False`, and
+        # the refusal's own code.
+        if result.get("executed") is False:
+            entry["not_run"] = True
+        if isinstance(result.get("code"), str):
+            entry["code"] = result["code"]
+    call = _call.get()
+    if call is not None:
+        entry["call"] = call
     buf.append(entry)
+
+
+@contextmanager
+def handling_call():
+    """RL1: one call of a reply, from its first gate to its recorded result (`tool_batch`'s loop)."""
+    token = _call.set(next(_serial))
+    try:
+        yield
+    finally:
+        _call.reset(token)
+
+
+def current_call() -> int | None:
+    return _call.get()
 
 
 def note_denial(code: str) -> None:
@@ -83,7 +114,9 @@ def extend(entries: list[dict]) -> None:
     trace in the reply's order (parallel_reads.Batch.take)."""
     buf = _trace.get()
     if buf is not None:
-        buf.extend(entries)
+        # RL1: the call ran in a task of its own, started before its turn in the loop; it is that turn now.
+        call = _call.get()
+        buf.extend(entries if call is None else [{**entry, "call": call} for entry in entries])
 
 
 def record_prompt(*, system_prompt: str | None, injected_kb: str | None = None,

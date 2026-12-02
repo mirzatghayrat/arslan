@@ -455,6 +455,8 @@ function stepLabel(step: RunStepDto, t: TranslateFn): string {
       return t("replay.step_dispatch", { spawn }).trim();
     case "tool_call": {
       const tool = (step.ref.tool as string) ?? "";
+      // RL1 (v0.1.66): a call refused before it ran (`ref.refused`, the refusal's code) never reads as a tool used.
+      if (step.ref.refused) return t("replay.step_refused", { tool }).trim();
       return TOOL_LABEL_KEYS[tool] ? t(TOOL_LABEL_KEYS[tool]) : t("replay.step_tool", { tool }).trim();
     }
     case "escalation":

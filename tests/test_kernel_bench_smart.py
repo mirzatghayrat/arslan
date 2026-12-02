@@ -516,7 +516,7 @@ def test_the_triaged_tasks_say_what_they_test():
     assert not any(n in item(10)["prompt"] for n in ("pdfsmith", "pdfkiln"))   # real projects; must not exist
     from scripts.kernel_bench import gate
     assert "SMART06" not in gate.SETS["behaviour"]["tasks"] and "SMART07" not in gate.SETS["behaviour"]["tasks"]
-    assert len(gate.SETS["behaviour"]["tasks"]) == 12                # T17 + 11 SMART cases
+    assert len(gate.SETS["behaviour"]["tasks"]) == 12 + len(gate.INTENT_BEHAVIOUR)   # T17 + 11 SMART cases + I2's
 
 
 @pytest.mark.parametrize("reply, ok", [

@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 
 from arslan.llm import trajectory
 
-from server.orchestrator import on_demand, parallel_reads
+from server.orchestrator import on_demand, parallel_reads, run_trace
 from server.orchestrator.command_gate import refuses_commands
 from server.orchestrator.model_step import _SENT_IS_FINAL
 from server.orchestrator.tool_loop import (  # tool_loop imports this module when a batch runs, not at its own import
@@ -149,12 +149,14 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
         if not steered and index and steerable and steer_box and not cut_off \
                 and steering.waiting(steer_box):
             steered = True
-        if steered and not (reads is not None and reads.has(index)):
-            _record_tool_result(name, {}, {"ok": False, "external": False, "code": "skipped_for_message",
-                                           "error": SKIPPED_FOR_MESSAGE},
-                                emit, tool_trace, json.dumps({"tool": name, "args": {}}), convo)
-            continue
-        verdict = await _one_call(request, state, batch, index, name, fn, neutral_call)
+        # RL1: everything this call emits and records carries its serial (`run_trace.handling_call`), a refusal too.
+        with run_trace.handling_call():
+            if steered and not (reads is not None and reads.has(index)):
+                _record_tool_result(name, {}, {"ok": False, "external": False, "code": "skipped_for_message",
+                                               "error": SKIPPED_FOR_MESSAGE},
+                                    emit, tool_trace, json.dumps({"tool": name, "args": {}}), convo)
+                continue
+            verdict = await _one_call(request, state, batch, index, name, fn, neutral_call)
         if isinstance(verdict, Ends):
             return verdict.result
     # Each handled call appended one record; bind them to the call ids. The

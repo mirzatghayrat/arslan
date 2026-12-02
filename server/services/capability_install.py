@@ -435,25 +435,15 @@ def _sweep_prepared() -> None:
             continue
 
 
-#: CAP5b (#606 review F5): the caches every one-click install shared before CAP5b, unused since. They go at boot
-#: (`sweep_leftover_caches`). DELETE-BY: v0.1.66, this cleanup with them, once every Mac that ran v0.1.64 has run it.
-_OLD_SHARED_CACHES = ("uv-cache", "npm-cache")
-
-
 def sweep_leftover_caches() -> None:
     """At boot (#606 review F2, F5). No install runs yet, so an install folder's `.cache` is one that a stop, a crash
-    or an unexpected error left after the move (a finished install drops its own); and the old shared caches go. A
-    link goes itself, never what it points at."""
+    or an unexpected error left after the move (a finished install drops its own). A link goes itself, never what it
+    points at. (v0.1.66: the caches every install shared before CAP5b are no longer swept; v0.1.64 and v0.1.65
+    removed them at boot.)"""
     root = capabilities_root()
     for folder in (root.iterdir() if root.is_dir() and not root.is_symlink() else ()):
         if not folder.name.startswith(".") and folder.is_dir() and not folder.is_symlink():
             _drop_cache(folder)
-    for name in _OLD_SHARED_CACHES:
-        old = capability_runtime.root() / name
-        if old.is_symlink():
-            old.unlink()
-        elif old.is_dir():
-            shutil.rmtree(old, ignore_errors=True)
 
 
 def discard(prepared: dict | None) -> None:

@@ -29,7 +29,7 @@ export default function JobCard({ jobId, onSend, goalMode = false }: { jobId: st
   return <section data-testid="job-card" aria-label={t("jobs.title")}
     className={`my-2 rounded-xl border ${tone} bg-surface/60 px-4 py-3 text-xs`}>
     <header className="flex items-start gap-2">
-      {finished ? null : <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin text-primary" aria-hidden />}
+      {finished ? null : <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin text-primary-text" aria-hidden />}
       <div className="min-w-0 flex-1">
         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("jobs.title")}</div>
         <div className="font-medium text-foreground">{job.goal}</div>

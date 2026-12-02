@@ -147,6 +147,8 @@ export interface RunProcessOut extends Partial<ProcessSummary> {
     at?: string | null;
     args_summary?: string;
     summary?: string;
+    /** RL1: refused before it ran, with the refusal's code. Older backends omit it. */
+    refused?: string;
     detail?: { view: string; error?: string | null; [key: string]: unknown };
     raw?: { args: string; result: string };
   }[];

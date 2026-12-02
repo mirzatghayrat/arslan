@@ -197,6 +197,11 @@ class TurnTracker:
     def start_turn(self, now: float, *, goal_turn: bool = False, expect_job: bool = False) -> None:
         self.turn_started, self.first_chunk_at, self.stream_end_at = now, None, None
         self.goal_turn, self.heard = goal_turn, False
+        # A card left in an earlier turn doesn't decide how a later turn ends (N3 has two turns); other end reasons
+        # stay as they were.
+        self.clarify_left = False
+        if self.end_reason == "clarify_left":
+            self.end_reason = ""
         if expect_job:
             self.jobs_open.add(GOAL_PENDING)
 

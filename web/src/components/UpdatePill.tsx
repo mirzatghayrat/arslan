@@ -58,7 +58,7 @@ export default function UpdatePill() {
       data-testid="update-pill"
       className="fixed bottom-4 right-4 z-[90] flex items-center gap-3 rounded-xl border border-border bg-surface-raised/95 px-4 py-3 shadow-lg backdrop-blur text-xs"
     >
-      <ArrowDownCircle className={`w-4 h-4 flex-shrink-0 ${installing ? 'animate-pulse text-primary' : failed ? 'text-danger' : 'text-primary'}`} />
+      <ArrowDownCircle className={`w-4 h-4 flex-shrink-0 ${installing ? 'animate-pulse text-primary-text' : failed ? 'text-danger' : 'text-primary-text'}`} />
       <div className="flex flex-col gap-0.5 min-w-0">
         <span className="font-medium text-foreground">
           {failed

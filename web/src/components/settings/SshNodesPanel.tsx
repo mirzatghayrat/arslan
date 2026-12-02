@@ -47,7 +47,7 @@ export default function SshNodesPanel() {
     <div className="rounded-xl border border-border/60 bg-background/40 p-4 space-y-3"
          data-testid="ssh-nodes-panel">
       <div className="flex items-center gap-2">
-        <Server className="w-3.5 h-3.5 text-primary" />
+        <Server className="w-3.5 h-3.5 text-primary-text" />
         <h5 className="text-[11px] font-bold text-foreground font-sans">
           {t("settings.sshNodesTitle")}
         </h5>

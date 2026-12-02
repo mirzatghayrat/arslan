@@ -95,7 +95,7 @@ export default function ThreadRowMenu({
           e.stopPropagation();
           setOpen(!open);
         }}
-        className="opacity-0 group-hover:opacity-100 focus:opacity-100 aria-expanded:opacity-100 w-5 h-5 flex items-center justify-center rounded text-subtle-foreground hover:text-primary hover:bg-primary/10 transition-all shrink-0"
+        className="opacity-0 group-hover:opacity-100 focus:opacity-100 aria-expanded:opacity-100 w-5 h-5 flex items-center justify-center rounded text-subtle-foreground hover:text-primary-text hover:bg-primary/10 transition-all shrink-0"
         aria-expanded={open}
         aria-haspopup="menu"
       >

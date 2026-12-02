@@ -143,7 +143,7 @@ export default function CapabilityBadges({
             className={[
               'flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-mono rounded-md border transition-colors',
               active
-                ? 'text-primary border-primary/50 bg-primary/10'
+                ? 'text-primary-text border-primary/50 bg-primary/10'
                 : 'text-subtle-foreground border-border hover:border-primary/40 hover:text-muted-foreground',
             ].join(' ')}
           >
