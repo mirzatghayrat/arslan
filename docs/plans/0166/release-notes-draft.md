@@ -3,6 +3,15 @@
 Every lane appends its user-facing lines here, in plain English, one per change, with its PR. The release step turns
 this into `docs/releases/v0.1.66.md`.
 
+### Security fixes
+
+- Outside the sandbox (a conversation allowed to run commands outside it, Full access, or the sandbox off), a delete
+  through a link made earlier in the same line landed where the link pointed, with no card: `ln -s ~/Documents d &&
+  rm -rf d/*` read as a delete inside the working folder. Such a line now asks, as a delete outside the working folder
+  does. Found by the audit on v0.1.65 (#1109).
+
+### Changes
+
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
   the command. Phones on the current App Store build show no reason on these cards until the v0.1.66 iOS update, which
   ships with this release (#1089).
@@ -20,9 +29,8 @@ this into `docs/releases/v0.1.66.md`.
   home folder or holds it (#1109).
 - Outside the sandbox, a delete reads as possibly outside the working folder whenever the same line could have changed
   where it lands: a link made earlier in the line, a `..` in a `cd`, a folder that isn't there, or any other command
-  that isn't read-only. The cost: `npm run build && rm -rf dist` asks every time in a conversation holding the outside
-  grant. That card says the delete is permanent: only a command that is one plain `rm` goes to the Trash when you
-  allow it (#1109).
+  that isn't read-only. In a conversation allowed to run commands outside the sandbox, a line that both does something
+  and deletes something asks every time, and that delete is permanent (#1109).
 - When Anthropic refuses requests carrying newer options (HTTP 403) but answers without them, Claude no longer fails
   every request. Arslan sends them again without those options. If that happens in two separate turns, it keeps using
   its basic mode for that model and key, and says so once: old tool results then aren't cleared on Anthropic's side,
