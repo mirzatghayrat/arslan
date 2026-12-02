@@ -1404,6 +1404,7 @@
     "none": "没有",
     "empty": "还没有记住的回答。在卡片上选「本对话内」或「始终允许」，就会出现在这里，随时可以收回。",
     "unavailable": "现在列不出来",
+    "givenIn": "在“{{title}}”里允许的",
     "allConversations": "所有对话",
     "subOnly": "只在这个子会话里",
     "given": "{{when}}给的",
@@ -1419,7 +1420,8 @@
     "pointer": "本对话内允许过的命令 → 记住的回答",
     "rule": {
       "app": "可以看、可以操作「{{name}}」，以后不再问。删除、发送、付款仍每次问。",
-      "other": "始终允许：{{name}}"
+      "other": "始终允许：{{name}}",
+      "network": "命令在所有对话里都可以访问“{{name}}”，直到你撤回。"
     },
     "grant": {
       "outside": "这段对话里的命令（包括后台任务）可以在沙盒外运行",
@@ -1486,6 +1488,7 @@
     "sitesTitle": "网站",
     "sitesDesc": "命令随时可以连接这些网站，即使读过外部内容之后也一样。",
     "sitesEmpty": "还没有列出网站。",
+    "sitesRemembered": "在网站卡片上选择“始终允许”记住的网站，与上面的网站同样有效。要撤回，请到“设置 › 记住的回答”。",
     "sitesPlaceholder": "一个网站，比如 example.com",
     "sitesInputLabel": "网站",
     "sitesAdd": "添加",

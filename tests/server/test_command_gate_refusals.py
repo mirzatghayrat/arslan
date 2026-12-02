@@ -53,3 +53,17 @@ async def test_refused_before_the_sandbox_setting_or_a_grant_is_read(command, sa
     result = await command_gate.check("run_command", args, _turn(cards, frames))
     assert result["ok"] is False and result["error"].startswith(says), result
     assert read == [] and cards == [] and frames == []
+
+
+async def test_the_here_document_note_names_both_ways_to_write_a_multi_line_commit_message():
+    """v0.1.66 (after #1099 was dropped): the note says plainly that a multi-line commit message goes as repeated -m or
+    through `git commit -F <file>` written with write_file; each form it names reads clean, so the note never points
+    at a command the gate would refuse or ask about."""
+    from server.services import terminal_policy
+    command = "git commit -m \"$(cat <<'EOF'\nTitle\n\nBody\nEOF\n)\""
+    result = await command_gate.check("run_command", {"command": command}, _turn([], []))
+    note = result["note"]
+    assert result["ok"] is False and "repeated -m" in note and "git commit -F <file>" in note and "write_file" in note
+    assert 'git commit -m "Title" -m "Body"' in note
+    for shown in ('git commit -m "Title" -m "Body"', "git commit -F msg.txt"):
+        assert terminal_policy.assess(shown).level == "run" and not terminal_policy.ask_rules(shown), shown

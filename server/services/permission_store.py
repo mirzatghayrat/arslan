@@ -41,14 +41,14 @@ async def find_rule(db, kind: str, target: str) -> PermissionRule | None:
 
 
 async def add_rule(db, kind: str, target: str, *, label: str = "",
-                   created_from: str = "") -> PermissionRule:
+                   created_from: str = "", conversation_id: str | None = None) -> PermissionRule:
     """The rule for (kind, target), added if it is not there yet. Another session adding the
     same one at the same moment is fine: whichever insert comes second does nothing, and both
     get the one row. (An insert, even one that does nothing, holds SQLite's write lock until
     the caller commits, so nobody can delete the row before it is read back.)"""
     await db.execute(sqlite_insert(PermissionRule).values(
         kind=kind, target=target, label=label[:500], created_from=created_from[:80],
-        created_at=datetime.utcnow(), use_count=0,
+        created_at=datetime.utcnow(), use_count=0, conversation_id=(conversation_id or None),
     ).on_conflict_do_nothing(index_elements=["kind", "target"]))
     return await find_rule(db, kind, target)
 

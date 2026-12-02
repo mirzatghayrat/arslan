@@ -4,6 +4,7 @@ import { ApiError, api } from "../../api/client";
 import type { ArslanServerMessage, RunCheckpoint, TurnUndone } from "../../api/client.types";
 import { useArslanStore } from "../../stores/arslanStore";
 import { Button, Dialog, toast } from "../kit";
+import { isolate } from "../CapabilitySwitches";
 
 /** S3b: a conversation was taken back; `detail` is the undo's result with the conversation's history now
  * (App replaces the open conversation's messages with it). */
@@ -19,11 +20,80 @@ export function showUndone(detail: TurnUndoneDetail | undefined, openConversatio
 
 const KNOWN = new Set(["none", "job", "not_own_turn", "already", "summarised", "running", "finishing",
   "not_finished", "changed"]);
-type Failed = { failed?: string[]; git?: string | null };
+type Failed = { failed?: string[]; git?: string | null; in_trash?: Record<string, string> };
 
-/** What could not be put back, from a files result ("both" refused with files_failed). */
-function failedPaths(files: { runs?: Failed[] } | undefined): string[] {
-  return (files?.runs ?? []).flatMap((r) => [...(r.failed ?? []), ...(r.git === "failed" ? [".git"] : [])]);
+/** What could not be put back, from a files result ("both" refused with files_failed). v0.1.66: a path whose version
+ *  went to the Trash and couldn't come back says the name it has there. */
+function failedPaths(files: { runs?: Failed[] } | undefined, inTrash: (name: string) => string): string[] {
+  return (files?.runs ?? []).flatMap((r) => [
+    ...(r.failed ?? []).map((rel) => r.in_trash?.[rel] ? `${rel} (${inTrash(r.in_trash[rel].split("/").pop() ?? "")})` : rel),
+    ...(r.git === "failed" ? [".git"] : [])]);
+}
+
+type Listed = NonNullable<RunCheckpoint["listed"]>["changed"][number];
+type Row = { key: string; unit: "repository" | "move" | "unsorted" | null; paths: Listed[]; text: string };
+
+/** The box's ticks: one per path, one per change of several paths (`unit`): "a → b" for a move, `.git` for the
+ *  repository, every path for a folder that couldn't be sorted. */
+export function groupRows(listed: Listed[]): Row[] {
+  const rows: Row[] = [];
+  const units = new Map<string, Row>();
+  for (const p of listed) {
+    if (!p.unit) {
+      rows.push({ key: `${p.folder}\u0000${p.path}`, unit: null, paths: [p], text: p.path });
+      continue;
+    }
+    let row = units.get(p.unit);
+    if (!row) {
+      row = { key: `unit\u0000${p.unit}`, unit: p.unit_kind ?? "move", paths: [], text: "" };
+      units.set(p.unit, row);
+      rows.push(row);
+    }
+    row.paths.push(p);
+  }
+  for (const row of units.values()) {
+    const gone = row.paths.find((p) => p.kind === "deleted")?.path ?? "";
+    const made = row.paths.find((p) => p.kind !== "deleted")?.path ?? "";
+    row.text = row.unit === "move" ? `${gone} → ${made}` : row.paths.map((p) => p.path).join(", ");
+  }
+  return rows;
+}
+
+/** Up to this many rows of a group are listed open; more are folded, always openable. The server names at most 200
+ *  paths of each group (`listed`); the rest are counted as "N more" (`counts`). */
+const OPEN_ROWS = 8;
+
+/** One group of the box, every row ticked until the user unticks it (v0.1.66: undo puts back everything). */
+function TickList({ group, rows, count, shown, unticked, flip, more }: {
+  group: "certain" | "changed"; rows: Row[]; count: number; shown: number; unticked: ReadonlySet<string>;
+  flip: (key: string) => void; more: () => void;
+}) {
+  const { t } = useTranslation();
+  if (count === 0) return null;
+  const list = <ul className="max-h-40 overflow-y-auto rounded-md border border-border px-2 py-1" data-testid={`undo-list-${group}`}>
+    {rows.map((row) => <li key={row.key}>
+      <label className="flex min-w-0 items-center gap-2 py-0.5 text-[12.5px]">
+        <input type="checkbox" checked={!unticked.has(row.key)} onChange={() => flip(row.key)} data-testid="undo-tick"
+          data-unit={row.unit ?? undefined} />
+        <span className="shrink-0 text-[11px] text-muted-foreground">
+          {t(row.unit === "repository" ? "process.undoRepository" : row.unit === "move" ? "process.undoMove"
+            : row.unit === "unsorted" ? "process.undoUnsorted" : `workbench.${row.paths[0].kind}`)}</span>
+        <span className="min-w-0 truncate" title={isolate(row.text)}>{isolate(row.text)}</span>
+      </label></li>)}
+    {count > shown && <li className="py-0.5">
+      {/* Never a silent cap: the rest are named too, on asking (the server's `full`). */}
+      <button type="button" className="text-[11.5px] text-primary-text hover:underline" onClick={more}
+        data-testid={`undo-more-${group}`}>{t("process.undoMore", { count: count - shown })}</button></li>}
+  </ul>;
+  return <div className="flex flex-col gap-1" data-testid={`undo-group-${group}`}>
+    <p className="text-[13.5px] font-medium text-foreground">{t(`process.undoGroup_${group}`, { count })}</p>
+    {group === "changed" && <p className="text-[12.5px] leading-normal text-warning" data-testid="undo-changed-note">
+      {t("process.undoChangedNote")}</p>}
+    {rows.length <= OPEN_ROWS ? list : <details data-testid={`undo-fold-${group}`}>
+      <summary className="cursor-pointer text-[12.5px] text-primary-text">{t("process.undoShowAll", { count })}</summary>
+      {list}
+    </details>}
+  </div>;
 }
 
 /**
@@ -40,22 +110,43 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const [busy, setBusy] = useState(false);
   const [notBack, setNotBack] = useState<string[] | null>(null);
   const files = info.exists && !info.restored_at && !info.running;
+  // v0.1.66: everything that changed while the turn ran goes back, every row ticked; the user can untick any. A change
+  // of several paths (a move, `.git`) is one tick, so a tick never splits it (server: units).
+  const [fullList, setFullList] = useState<RunCheckpoint["listed"]>(undefined);
+  const shown = files && !info.legacy ? fullList ?? info.listed : undefined;
+  const more = () => { void api.runCheckpoint(runId, true).then((all) => setFullList(all.listed)).catch(() => {}); };
+  const certainRows = groupRows(shown?.certain ?? []);
+  const changedRows = groupRows(shown?.changed ?? []);
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
+  const flip = (k: string) => setUnticked((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
   const conversation = info.conversation;
   const why = (code: string | null | undefined) => (code && KNOWN.has(code) ? t(`process.undoWhy_${code}`) : null);
   const undo = async (what: "files" | "conversation" | "both") => {
     setBusy(true);
     try {
-      const out = await api.undoTurn(runId, what, info.last_message_id);
+      const keep = what === "conversation" ? [] : [...certainRows, ...changedRows].filter((row) => unticked.has(row.key))
+        .flatMap((row) => row.paths.map(({ folder, path }) => ({ folder, path })));
+      const out = await api.undoTurn(runId, what, info.last_message_id, keep);
       if (out.conversation) {
         window.dispatchEvent(new CustomEvent<TurnUndoneDetail>(TURN_UNDONE_EVENT, { detail: out.conversation }));
       }
-      toast(t("process.undoDone"));
+      // v0.1.66: the result says where every replaced version went; the toast says how many are in the Trash.
+      const runs = out.runs ?? out.files?.runs ?? [];
+      // #1094 high review: "files" answers 200 even when some paths failed. Those (and any version left in the Trash)
+      // stay on the sheet, as a refusal's do, so they can be tried again; never "done".
+      const stuck = failedPaths({ runs }, (name) => t("process.undoInTrash", { name }));
+      if (stuck.length) {
+        setNotBack(stuck);
+        return;
+      }
+      const inTrash = runs.reduce((n, r) => n + Object.keys(r.trash ?? {}).length, 0);
+      toast(inTrash ? t("process.undoDoneTrash", { count: inTrash }) : t("process.undoDone"));
       onClose();
     } catch (err) {
       const detail = err instanceof ApiError ? err.detail as { code?: string; reason?: string; files?: { runs?: Failed[] } }
         | undefined : undefined;
       if (detail?.code === "files_failed") {
-        setNotBack(failedPaths(detail.files));             // the conversation stayed: files can be tried again
+        setNotBack(failedPaths(detail.files, (name) => t("process.undoInTrash", { name })));  // files can be tried again
       } else if (detail?.code === "conversation_failed") {
         toast(t("process.undoConversationFailed"));
         onClose();
@@ -82,6 +173,15 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
         {files ? <>
           <p className={line}>{t("process.undoFiles", { changed: info.changed ?? 0, created: info.created ?? 0 })}</p>
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}
+          <p className={line} data-testid="undo-replaced-trash">{t("process.undoReplacedTrash")}</p>
+          {info.legacy && <p className={line} data-testid="undo-legacy">{t("process.undoLegacy")}</p>}
+          {info.partly && <p className={line} data-testid="undo-partly">{t("process.undoPartly")}</p>}
+          {shown && <>
+            <TickList group="certain" rows={certainRows} count={info.counts?.certain ?? 0} shown={shown.certain.length}
+              unticked={unticked} flip={flip} more={more} />
+            <TickList group="changed" rows={changedRows} count={info.counts?.changed ?? 0} shown={shown.changed.length}
+              unticked={unticked} flip={flip} more={more} />
+          </>}
           {(info.excluded?.length ?? 0) > 0 && <p className={line}>{t("process.undoExcluded", { names: info.excluded!.join(", ") })}</p>}
           {(info.skipped?.length ?? 0) > 0 && (
             <p className={line}>{t("process.undoSkipped", { names: info.skipped!.map((s) => s.path).join(", ") })}</p>

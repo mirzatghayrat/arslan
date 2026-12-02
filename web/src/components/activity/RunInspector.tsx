@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, ChevronRight, X } from "lucide-react";
 import { api, request } from "../../api/client";
@@ -10,6 +10,7 @@ import { fmtMs, fmtTok, fmtUsd } from "../../lib/usageFormat";
 import type { UiRun } from "../../types";
 import { useActivityStore } from "../../stores/activityStore";
 import { isolate } from "../CapabilitySwitches";
+import { GroupHeading, groupOf, LegacyNote, startsGroup, TieChip } from "../changes/ChangeTie";
 import { confirmSheet } from "../kit";
 import { triggerDownload } from "../MessageBody";
 import { buildRunMarkdown } from "../RunReplay";
@@ -406,8 +407,11 @@ function RunChanges({ runId, changes }: { runId: number; changes: RunChangesView
   return (
     <div className="mt-2">
       {data.undone && <span className="rounded bg-fill px-1.5 text-[10.5px] text-muted-foreground">{t("workbench.undone")}</span>}
+      {data.legacy && <LegacyNote />}
       <ul className="mt-1 space-y-0.5">
-        {data.paths.map((p) => {
+        {data.paths.map((p, i) => {
+          // v0.1.66: the certain ones, then what changed while the turn ran (the server sorts them so), each under its heading.
+          const heading = startsGroup(data.paths, i);
           const name = baseName(p.path);
           const dir = p.path.slice(0, Math.max(0, p.path.length - name.length - 1));
           const parts = <>
@@ -415,18 +419,20 @@ function RunChanges({ runId, changes }: { runId: number; changes: RunChangesView
             <span className="min-w-0 truncate">{isolate(name)}</span>
             {p.ci && <span className="shrink-0 rounded bg-fill px-1 text-[10.5px] text-warning" title={t("workbench.ciFile")}
               data-testid="change-ci">CI</span>}
+            <TieChip by={p.by} />
             {dir &&<span className="min-w-0 flex-1 truncate text-[11px] text-subtle-foreground" dir="rtl">{isolate(dir)}</span>}
           </>;
-          const line = "flex w-full min-w-0 items-center gap-2 px-1.5 py-1 text-[12px]";
-          return (
-            <li key={`${p.folder}/${p.path}`} data-testid="inspector-change" title={isolate(`${p.folder}/${p.path}`)}>
+          const line = `flex w-full min-w-0 items-center gap-2 px-1.5 py-1 text-[12px]${p.undone ? " line-through opacity-50" : ""}`;
+          return (<Fragment key={`${p.folder}/${p.path}`}>
+            {heading && <GroupHeading group={groupOf(p)} />}
+            <li data-testid="inspector-change" title={isolate(`${p.folder}/${p.path}`)}>
               {!data.undone && opensDiff(p.path)
                 ? <button type="button" onClick={() => setOpen({ folder: p.folder, path: p.path })}
                   className={`${line} rounded-md text-left hover:bg-foreground/[0.04]`}>
                   {parts}<ChevronRight className="ml-auto h-3 w-3 shrink-0 text-subtle-foreground" aria-hidden /></button>
                 : <div className={line}>{parts}</div>}
             </li>
-          );
+          </Fragment>);
         })}
       </ul>
     </div>

@@ -74,7 +74,9 @@ async def test_a_command_that_names_a_site_only_outside_content_named_asks_befor
     ex, result = await _after_outside_content(monkeypatch, command, asker=asker, executor=_Ordered(log))
     assert log == [target, "run"] and result["ok"]                  # the card first, then the run, as usual
     [frame] = asker.frames
-    assert frame["perm_kind"] == "network" and frame["options"] == ["conversation"]
+    # v0.1.66: "Always" too for a listable host, never for an address
+    assert frame["perm_kind"] == "network" and frame["options"] == (
+        ["conversation", "always"] if net_policy.listable(target.removeprefix("network:")) else ["conversation"])
     assert f"`{command}` wants to send to" in frame["detail"] and HINT in frame["detail"]
     async with execution_db() as db:
         assert await permission_store.find_grant(db, "c1", None, "network", target)
@@ -232,7 +234,7 @@ def test_the_card_says_what_was_blocked_why_and_what_to_do():
     assert site.startswith(f"`{CURL}` tried to send to collect.evil.example, a site that appeared only in outside "
                            "content")
     assert "not one you named" in site
-    assert ("Your answer decides whether commands in this conversation may send data to collect.evil.example."
+    assert ("Your answer decides whether commands may send data to collect.evil.example: in this conversation, or with Always in every conversation."
             in site) and site.endswith(HINT)
     address = net_policy.request("93.184.216.34", "curl http://1572395042/").detail
     assert "the address 93.184.216.34, which you didn't name" in address and address.endswith(HINT)
