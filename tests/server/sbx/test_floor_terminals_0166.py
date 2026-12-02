@@ -64,20 +64,34 @@ def test_only_the_pty_class_is_denied(tmp_path):
         assert issue == [ISSUE], how
 
 
-def test_where_generic_issuing_doesnt_compile_the_floor_still_starts(monkeypatch):
-    """Not confirmed back to macOS 11: if `generic-issue-extension` doesn't compile, `file-issue-extension` alone,
-    rather than a floor that fails every outside run. A probe that can't start seatbelt at all keeps both."""
+@pytest.mark.parametrize("compiles, expected", [
+    ({"": 0, "generic": 0, "file": 0}, "file-issue-extension generic-issue-extension"),
+    ({"": 0, "generic": 1, "file": 0}, "file-issue-extension"),
+    ({"": 0, "generic": 1, "file": 1}, ""),
+    ({"": 1, "generic": 1, "file": 1}, "file-issue-extension generic-issue-extension"),
+], ids=["both compile", "only the file form", "neither (an unknown filter)", "no seatbelt"])
+def test_the_floor_that_ships_is_one_this_macos_compiled(monkeypatch, compiles, expected):
+    """#1079 audit P1: not confirmed back to macOS 11. The generic form, else the file form alone, else no issue deny
+    (minting stays open there, SECURITY.md) rather than a floor that fails every outside run. A probe that can't start
+    seatbelt at all keeps both (no floor runs there)."""
     import subprocess as sp
     monkeypatch.setattr(command_sandbox.sys, "platform", "darwin")
     monkeypatch.setattr(command_sandbox, "_SANDBOX_EXEC", sys.executable)
-    for compiles, expected in (({"": 0, "generic": 1}, "file-issue-extension"),
-                               ({"": 0, "generic": 0}, "file-issue-extension generic-issue-extension"),
-                               ({"": 1, "generic": 1}, "file-issue-extension generic-issue-extension")):
-        def run(argv, **kw):
-            return sp.CompletedProcess(argv, compiles["generic" if "generic" in argv[2] else ""])
-        monkeypatch.setattr(command_sandbox.subprocess, "run", run)
-        monkeypatch.setattr(command_sandbox, "_pty_issue", None)
-        assert command_sandbox._pty_issue_ops() == expected, compiles
+
+    def run(argv, **kw):
+        line = argv[2]
+        key = "generic" if "generic-issue-extension" in line else "file" if "file-issue-extension" in line else ""
+        return sp.CompletedProcess(argv, compiles[key])
+    monkeypatch.setattr(command_sandbox.subprocess, "run", run)
+    monkeypatch.setattr(command_sandbox, "_pty_issue", None)
+    assert command_sandbox._pty_issue_ops() == expected
+
+
+def test_with_no_form_compiled_the_floor_has_no_issue_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(command_sandbox, "_pty_issue", "")
+    for how in ("clicked", "full access, no click", "a stored grant, no click"):
+        text = _floor(how, tmp_path)
+        assert "issue-extension" not in text and "extension-class" not in text, how
 
 
 def test_it_comes_with_the_launchctl_deny(tmp_path):

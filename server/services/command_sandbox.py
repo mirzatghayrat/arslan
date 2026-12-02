@@ -922,7 +922,9 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     # #1079 review round 2: no floor mints the pty extension, the clicked one included (a token is path-bound and
     # lasts until restart, so one click could otherwise save tokens that later runs nobody clicked consume). Only the
     # pty class: macOS frameworks issue other classes to hand a file to an app (`open`, Quick Look, Shortcuts).
-    rules.deny(_pty_issue_ops(), _PTY_CLASS)
+    issuing = _pty_issue_ops()
+    if issuing:                        # "" where this macOS compiles neither form: minting stays open there
+        rules.deny(issuing, _PTY_CLASS)
     held = held_ancestors([Path("/")], arslan_protected(), planted=cap6b_spellings(plugin_folder),
                           kept=hold.kept if hold is not None else ())
     if held:
@@ -958,14 +960,17 @@ _pty_issue: str | None = None
 
 
 def _pty_issue_ops() -> str:
-    """The operations that issue an extension, for the floor's pty-class deny (#1079 review round 2). Both by default:
-    measured, `file-issue-extension` alone leaves `sandbox_extension_issue_generic`, and a generic pty token opens the
-    user's terminal. Probed once per process: where this macOS can't compile `generic-issue-extension` (not confirmed
-    back to the oldest release Arslan supports), the floor falls back to `file-issue-extension` alone rather than fail
-    every outside run; generic issuing stays open there. Where seatbelt can't start at all, both (nothing runs it)."""
+    """The operations the floor's pty-class issue deny names (#1079 review round 2), or "" for no deny. The floor that
+    ships is one this macOS compiled (#1079 audit, P1): probed once per process, the deny with both operations, then
+    with `file-issue-extension` alone, then none. Both by default: measured, `file-issue-extension` alone leaves
+    `sandbox_extension_issue_generic`, and a generic pty token opens the user's terminal. Neither form is confirmed
+    back to the oldest release Arslan supports (macOS 11): where `generic-issue-extension` doesn't compile, generic
+    minting stays open; where the `extension-class` filter or `file-issue-extension` doesn't either, all pty minting
+    stays open (SECURITY.md). Where seatbelt can't start at all, both (no floor runs there). Its only caller in the
+    product, `outside_wrapper`, runs in a thread (`in_thread`), so the probe's two starts never block the loop."""
     global _pty_issue
     if _pty_issue is None:
-        both = "file-issue-extension generic-issue-extension"
+        both, file_only = "file-issue-extension generic-issue-extension", "file-issue-extension"
         _pty_issue = both
         if sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists():
             def starts(line: str) -> bool:
@@ -974,8 +979,8 @@ def _pty_issue_ops() -> str:
                                           capture_output=True, timeout=10).returncode == 0
                 except (OSError, subprocess.SubprocessError):
                     return False
-            if starts("") and not starts(f"(deny generic-issue-extension {_PTY_CLASS})"):
-                _pty_issue = "file-issue-extension"
+            if starts(""):
+                _pty_issue = next((ops for ops in (both, file_only) if starts(f"(deny {ops} {_PTY_CLASS})")), "")
     return _pty_issue
 
 
