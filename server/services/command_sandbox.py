@@ -357,7 +357,37 @@ _SECRETS = (".ssh", "Library/Keychains", ".aws", ".config/gcloud", ".kube", ".do
             "Library/Application Support/Arc", "Library/Safari", "Library/Cookies",
             # Other agents' config, which can hold API keys in MCP entries, its backups and their sign-ins. `codex mcp
             # list` now stops with EPERM here; `codex exec` already did under this profile. A run outside can still read them.
-            ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json")
+            ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json",
+            # v0.1.66 (#1104's max review): publish tokens an ordinary build never reads, so closing them breaks no
+            # install: cargo publish (`credentials`, `credentials.toml`), gem push, git's credential store under XDG,
+            # dart pub publish, Terraform Cloud, and the GitLab and hub CLIs (as gh's). `.npmrc`, `.pypirc`,
+            # `.docker/config.json` and `.netrc` are above.
+            ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".local/share/gem/credentials",
+            ".config/git/credentials",
+            ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub",
+            # #1110 review: where current versions keep them on macOS (Dart's pub, glab), and stores that hold nothing
+            # but credentials: Cloudflare wrangler's sign-in, Gemini CLI's, Hugging Face's tokens, GitHub Copilot,
+            # 1Password CLI, Vault, App Store Connect API keys (every folder `altool` looks in but ./private_keys).
+            "Library/Application Support/dart/pub-credentials.json", "Library/Application Support/glab-cli",
+            "Library/Preferences/.wrangler/config/default.toml", ".gemini/oauth_creds.json",
+            ".cache/huggingface/token", ".cache/huggingface/stored_tokens", ".huggingface/token",
+            ".config/github-copilot", ".config/op", ".vault-token",
+            ".appstoreconnect/private_keys", "private_keys", ".private_keys")
+
+
+#: v0.1.66 (#1110 review): build configs that can hold a publish token but that installs and builds read, so a command
+#: Arslan reads keeps reading them; closed for a command it can't read (#1104 hands `unread` to the profile): Yarn 2+'s
+#: `npmAuthToken` (publishes to the npm and Yarn registries), Composer's tokens (private package hosts, GitHub), Poetry's
+#: repository credentials, Dart's tokens for third-party pub servers.
+_UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json",
+                   # #1110 round 2: Poetry stats its auth.toml at startup (a closed one fails every Poetry command:
+                   # PermissionError on Python 3.9/3.11/3.12), and pub reads its third-party server tokens on install
+                   "Library/Application Support/pypoetry/auth.toml", "Library/Application Support/dart/pub-tokens.json")
+
+
+def unread_secrets() -> list[Path]:
+    """The files closed to a command Arslan can't read, on top of `user_secrets` (`_UNREAD_SECRETS`, resolved)."""
+    return _resolved(Path.home() / name for name in _UNREAD_SECRETS)
 
 
 def user_secrets() -> list[Path]:
