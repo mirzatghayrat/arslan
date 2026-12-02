@@ -161,7 +161,7 @@ export function AskCard(p: AskCardProps) {
       ) : null}
       {p.folded ? <div className="flex flex-col gap-2">
         <button type="button" data-testid={p.folded.testId ?? "ask-fold"} aria-expanded={open} onClick={() => setOpen(!open)}
-          className="self-start text-[12px] text-primary hover:underline">
+          className="self-start text-[12px] text-primary-text hover:underline">
           {open ? (p.folded.hideLabel ?? t("kit.hideCommand")) : (p.folded.showLabel ?? t("kit.showCommand"))}</button>
         {/* Kept in the page while folded, so it is the card's own text (find, tests), just not drawn. */}
         <div hidden={!open} data-testid="ask-folded-body">{p.folded.body}</div>

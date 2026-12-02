@@ -133,7 +133,7 @@ function ActionButton({ onClick, title, children }: { onClick: () => void; title
       type="button"
       onClick={onClick}
       title={title}
-      className="flex items-center gap-1 px-1.5 py-0.5 rounded text-subtle-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+      className="flex items-center gap-1 px-1.5 py-0.5 rounded text-subtle-foreground hover:text-primary-text hover:bg-primary/10 transition-colors"
     >
       {children}
     </button>
@@ -194,7 +194,7 @@ export function HtmlDocCard({
   return (
     <div className={indent ? 'pl-5' : ''} data-testid="html-doc-card">
       <div className="flex items-center gap-2.5 max-w-md border border-border-strong bg-background/60 rounded-lg px-3 py-2.5">
-        <FileCode className="w-4 h-4 text-primary shrink-0" />
+        <FileCode className="w-4 h-4 text-primary-text shrink-0" />
         <span className="text-[11.5px] text-foreground font-medium flex-1">
           {title ? `${title} · ${kb} KB` : t('msg.html_doc', { kb })}
           {truncated && (
@@ -313,7 +313,7 @@ function ProseBody({ text, className, indent, streaming, hasMessageActions, foot
         <button
           type="button"
           onClick={() => setExpanded((e) => !e)}
-          className={`${ind} mt-1 flex items-center gap-1 text-[10.5px] font-mono text-primary hover:underline`}
+          className={`${ind} mt-1 flex items-center gap-1 text-[10.5px] font-mono text-primary-text hover:underline`}
         >
           {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           {expanded ? t('msg.collapse') : t('msg.expand')}

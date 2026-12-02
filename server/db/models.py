@@ -598,7 +598,8 @@ class Lesson(Base):
 class Judgment(Base):
     """0.1.52 S2: one small decision the judge model was asked about (judgment.py).
     `state` is the minimal, named-fields question input (never page text);
-    `outcome` is filled in later with what really happened."""
+    `outcome` is filled in later with what really happened.
+    0105 (v0.1.66): rows from before JUDGE1 holding a lesson's words were deleted once, on every upgrade path."""
 
     __tablename__ = "judgments"
     __table_args__ = (Index("ix_judgments_point_created", "point", "created_at"),

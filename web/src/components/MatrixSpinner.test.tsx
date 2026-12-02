@@ -22,12 +22,12 @@ describe("MatrixSpinner", () => {
 
   test("honours size and tints via currentColor (className passthrough)", () => {
     const { container } = render(
-      <MatrixSpinner size={20} className="text-primary" label="Loading" />,
+      <MatrixSpinner size={20} className="text-primary-text" label="Loading" />,
     );
     const svg = container.querySelector("svg.matrix-spinner")!;
     expect(svg.getAttribute("width")).toBe("20");
     expect(svg.getAttribute("fill")).toBe("currentColor");
     expect(svg.getAttribute("aria-label")).toBe("Loading");
-    expect(svg.classList.contains("text-primary")).toBe(true);
+    expect(svg.classList.contains("text-primary-text")).toBe(true);
   });
 });

@@ -79,7 +79,7 @@ class Confirmations:
     async def command(self, command: str, argv: list, *, remote_host: str | None = None,
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
-                      run_later=(), let_out: bool = False) -> bool:
+                      run_later=(), once: bool = False, let_out: bool = False) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -87,7 +87,8 @@ class Confirmations:
         for a delete outside the working folder, how allow deletes (`delete_to_trash.card_mode`); the card says it.
         `run_later` (HR-3 part 1): what it writes that runs later, where the kernel's hold doesn't stand (the gate's
         click-lift rule): the outside card names it, and the command's own card is this time only
-        (`approvals._command_request`)."""
+        (`approvals._command_request`). `once` (S1-R1): the gate routed a rule to the card that leaves the sandbox, so
+        it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant)."""
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
@@ -102,7 +103,12 @@ class Confirmations:
         # read when that is one of them; the card's risk row names each and takes the worst.
         # SMART-8 (#689): every card's title is its plain purpose in the user's language (the iPhone's heading).
         lang = await card_purpose.language()
-        rules = sorted(terminal_policy.ask_rules(shell, cwd=cwd, outside=outside))
+        rules = terminal_policy.ask_rules(shell, cwd=cwd, outside=outside)
+        if outside and terminal_policy.launchctl_acts(shell):
+            # #1085 review LOW 2: `outside-reach` is named only when no other rule matched, so a card that leaves the
+            # sandbox with a launchctl verb in it says so (and Full access still asks), whatever else matched.
+            rules = rules | {"outside-reach"}
+        rules = sorted(rules)
         unreadable = UNREADABLE.get(verdict.reason, "") if verdict.rule == terminal_policy.UNREADABLE else ""
         pushed = await _pushed_ci(shell, cwd) if "git-push" in rules and not remote_host else []     # HR-2b
         outcome = (card_purpose.consequence(shell, lang)
@@ -133,7 +139,7 @@ class Confirmations:
                     reading=card_purpose.frame_reading(frame, shell),     # the frame's reading, not a second one
                     run_later=run_later),
                 model_title=f"Run `{shell[:80]}` outside the sandbox?{net}", detail=shell,
-                why=why, frame=frame)
+                why=why, frame=frame, **({"conversation_ok": False, "once_only": True} if once else {}))
         elif remote_host:
             # A remote command takes none of the shortcuts: the local risk grade describes a binary on THIS
             # machine, and `git` over there is not the same program (P3b 裁决③). `remote` is answered this

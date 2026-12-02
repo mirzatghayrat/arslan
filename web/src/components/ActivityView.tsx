@@ -227,7 +227,7 @@ export default function ActivityView({ waiting, ...where }: { waiting: WaitingVi
 function FilterChip({ label, onClear }: { label: string; onClear: () => void }) {
   const { t } = useTranslation();
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11.5px] text-primary">
+    <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11.5px] text-primary-text">
       {label}
       <button type="button" onClick={onClear} aria-label={t("activityPage.clearFilter")} className="rounded-full p-0.5 hover:bg-primary/15">
         <X size={11} aria-hidden />

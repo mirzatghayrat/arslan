@@ -24,7 +24,7 @@ export function toEntries(out: RunProcessOut): ProcessEntry[] {
   return out.entries.map((e) => e.kind === "note"
     ? { kind: "note", text: e.text ?? "", status: "ok" }
     : { kind: "tool", tool: e.tool, status: e.ok ? "ok" : "error", ms: e.ms ?? null, argsSummary: e.args_summary,
-        summary: e.summary, detail: e.detail, raw: e.raw });
+        summary: e.summary, detail: e.detail, raw: e.raw, refused: e.refused });
 }
 
 const mono = "font-mono text-[11px] leading-relaxed";
@@ -115,7 +115,7 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
 }
 
 function Mark({ status }: { status: ProcessEntry["status"] }) {
-  return status === "running" ? <MatrixSpinner size={12} className="shrink-0 text-primary" />
+  return status === "running" ? <MatrixSpinner size={12} className="shrink-0 text-primary-text" />
     : status === "error" ? <X className="h-3 w-3 shrink-0 text-danger" aria-hidden />
     : <Check className="h-3 w-3 shrink-0 text-success" aria-hidden />;
 }

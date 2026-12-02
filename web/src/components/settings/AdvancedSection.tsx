@@ -491,7 +491,7 @@ export default function AdvancedSection({
   return (
     <div className="bg-surface/60 border border-border rounded-2xl p-6 space-y-6">
       <div className="flex items-center gap-2 pb-4 border-b border-border/50 select-none">
-        <Sliders className="w-4.5 h-4.5 text-primary" />
+        <Sliders className="w-4.5 h-4.5 text-primary-text" />
         <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">{t('settings.navAdvanced')}</h3>
       </div>
       <div className="space-y-4">{shown}</div>

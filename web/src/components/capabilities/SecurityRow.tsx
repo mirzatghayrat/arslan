@@ -75,7 +75,7 @@ function Facts({ name: plain, v }: { name: string; v: Vulns }) {
           {t("discover.card_vulnAlsoDeps", { count: depCount, severity: sev(v.deps_highest) })}</span>}
         {v.count > 0 && <>
           <button type="button" data-testid="vuln-toggle" aria-expanded={open} onClick={() => setOpen(!open)}
-            className="self-start text-[12px] text-primary hover:underline">
+            className="self-start text-[12px] text-primary-text hover:underline">
             {t(open ? "discover.card_vulnHide" : "discover.card_vulnShow")}</button>
           <span hidden={!open} data-testid="vuln-list" className="flex flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
             <Advisories list={v.own} />

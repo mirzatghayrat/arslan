@@ -246,13 +246,13 @@ export default function Select({
                     ? "bg-surface-raised text-foreground"
                     : "",
                   isSelected && !isDisabled
-                    ? "text-primary bg-primary/10"
+                    ? "text-primary-text bg-primary/10"
                     : !isDisabled ? "text-foreground" : "",
                 ].join(" ")}
               >
                 <span className="truncate">{option.label}</span>
                 {isSelected && !isDisabled && (
-                  <Check className="w-3 h-3 flex-shrink-0 text-primary" />
+                  <Check className="w-3 h-3 flex-shrink-0 text-primary-text" />
                 )}
               </li>
             );

@@ -164,28 +164,17 @@ print('checked')
 
 @pytest.mark.macos
 @macos
-def test_same_sandbox_signals_and_pty(sbx, pty_opens=True):
-    """`pty_opens=False` (v0.1.66, the commands preset): no pty opens there, so a command reaches no terminal."""
-    pty_check = ("""
-master, slave = pty.openpty()
-os.write(slave, b'sbx')
-assert os.read(master, 3) == b'sbx'
-os.close(master)
-os.close(slave)
-""" if pty_opens else """
-try:
-    pty.openpty()
-except OSError:
-    pass
-else:
-    raise AssertionError('a pty opened')
-""")
+def test_same_sandbox_signals_and_pty(sbx):
     result = sbx.python("""
 import os, pty, signal, subprocess, sys
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'])
 child.send_signal(signal.SIGTERM)
 assert child.wait(timeout=5) == -signal.SIGTERM
-""" + pty_check + """
+master, slave = pty.openpty()
+os.write(slave, b'sbx')
+assert os.read(master, 3) == b'sbx'
+os.close(master)
+os.close(slave)
 print('checked')
 """, probe="same-sandbox-signals-and-pty")
     assert result.returncode == 0 and result.stdout.strip() == "checked", result.stderr

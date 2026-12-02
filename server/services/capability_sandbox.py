@@ -21,7 +21,7 @@ import logging
 import os
 from pathlib import Path
 
-from server.services.sandbox_profile import (TTY_DEVICES, NetworkMode, Profile, default_deny_profile, literal, real,
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, default_deny_profile, literal, real,
                                              subpath)
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -68,11 +68,12 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     rules = Profile("deny")
     # #666 review: an MCP server talks over stdio and never had a terminal: the base's tty devices, their
     # ioctls and pseudo-ttys close again here, after the base, which stays identical across presets.
-    rules.deny("file-read* file-write*", *TTY_DEVICES)
+    # v0.1.66 (#1075 review): the old BSD pty pairs too, as #1067 closed them for commands.
+    rules.deny("file-read* file-write*", *TTY_DEVICES, BSD_PTYS)
     # Astra (#666, P1): the exact operations too (the base's explicit grant survives a wildcard deny), and reads,
     # since SYSTEM_READ opens /dev: an MCP server neither writes to nor reads another terminal.
-    rules.deny("file-read-data file-write-data", *TTY_DEVICES)
-    rules.deny("file-ioctl", *TTY_DEVICES)
+    rules.deny("file-read-data file-write-data", *TTY_DEVICES, BSD_PTYS)
+    rules.deny("file-ioctl", *TTY_DEVICES, BSD_PTYS)
     rules.deny("pseudo-tty")
     # Astra (#666, P2): file events would show the names, flags and ids of files outside its folders (contents
     # stay closed). No one-click server watches files; computation closes them too.
@@ -108,6 +109,12 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
         rules.deny("file-write*", *map(literal, held))
     if hold.by_name:
         rules.deny("file-write*", *hold.by_name)
+    # v0.1.66 (the launchd gap, as for commands in #1052): no launchctl, by the system's path or any executable named
+    # launchctl (a link in a granted folder is judged by its real path, a copy by its name). Measured before this: a
+    # server's `/bin/launchctl disable gui/<uid>/<label>` changed launchd's state, started directly, through env, or
+    # through a link in a granted folder; a copy was killed by AMFI. A server's own code talking to launchd directly
+    # (libxpc) stays the open gap #1052 names.
+    rules.deny("process-exec", *command_sandbox._no_launchctl())
     return text + "".join(rules.text().splitlines(True)[2:])         # its rules, without a second header
 
 

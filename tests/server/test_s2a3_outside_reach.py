@@ -188,9 +188,10 @@ async def test_a_rules_card_inside_the_sandbox_has_no_outside_mark(gate, monkeyp
     """The mark comes from where it runs, not from the rule list: a named rule inside the sandbox stays unmarked."""
     setup, shown = gate
     setup()
-    await _dispatch(monkeypatch, {"command": "open -a Terminal"}, command_confirm.Confirmations("c1").command)
+    # S1-R1: a router (`open-app`) goes to the card that leaves the sandbox now; a send-out rule keeps its own card.
+    await _dispatch(monkeypatch, {"command": "git push origin main"}, command_confirm.Confirmations("c1").command)
     [card] = shown
-    assert card.target == "rules:open-app" and "unsandboxed" not in card.frame
+    assert card.target == "rules:git-push" and "unsandboxed" not in card.frame
     assert not card.title.startswith("No sandbox")
 
 
