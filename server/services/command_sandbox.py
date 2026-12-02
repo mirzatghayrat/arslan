@@ -881,13 +881,15 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
 
     v0.1.66 (the user's decision of 2026-12-02): under the same condition, no other terminal either. Another terminal's
     /dev/ttysN and the BSD ptys are denied by their exact operations (their metadata stays readable); a pty the command
-    opens is its own, through the `com.apple.sandbox.pty` extension (as in the sandbox once #1072 lands). It can't mint
-    that extension or any other (`file-issue-extension`, `generic-issue-extension` denied: measured, a no-click run
-    could otherwise issue one for the user's terminal, consume it and open it), nor revoke another terminal. Measured
-    before: such a run read and wrote another terminal, and `stty -f` took it as its own terminal and revoked it when it
-    exited. Not held here: a token minted outside and handed in (consumed, it opens that terminal); `open x.command`
-    (Terminal runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket).
-    After the user's click nothing here changes."""
+    opens is its own, through the `com.apple.sandbox.pty` extension (as in the sandbox once #1072 lands); nor revoke
+    another terminal. Measured before: such a run read and wrote another terminal, and `stty -f` took it as its own
+    terminal and revoked it when it exited. After the user's click the terminals stay open as before.
+
+    No floor, the clicked one included, mints the pty extension (`_pty_issue_ops`, pty class only: measured, a run
+    could otherwise issue one for the user's terminal, consume it and open it, and a token saved by a clicked run would
+    reach later runs nobody clicked). Other classes, Mach and IOKit issuing stay open. Not held here: a token minted by
+    the user's own unsandboxed software and handed in (consumed, it opens that terminal); `open x.command` (Terminal
+    runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket)."""
     rules = Profile("allow")
     rules.deny("appleevent-send")
     if offline:
@@ -917,7 +919,10 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
         rules.deny(_TERMINAL_OPS, ttys, BSD_PTYS)
         rules.allow("file-read-metadata", ttys, BSD_PTYS)
         rules.allow(_TERMINAL_OPS, f'(require-all {ttys} (extension "com.apple.sandbox.pty"))')
-        rules.deny("file-issue-extension generic-issue-extension")    # #1079 review: no minting it (nor any other)
+    # #1079 review round 2: no floor mints the pty extension, the clicked one included (a token is path-bound and
+    # lasts until restart, so one click could otherwise save tokens that later runs nobody clicked consume). Only the
+    # pty class: macOS frameworks issue other classes to hand a file to an app (`open`, Quick Look, Shortcuts).
+    rules.deny(_pty_issue_ops(), _PTY_CLASS)
     held = held_ancestors([Path("/")], arslan_protected(), planted=cap6b_spellings(plugin_folder),
                           kept=hold.kept if hold is not None else ())
     if held:
@@ -946,6 +951,32 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
         root_pin.release(pins)
         raise
     return [_SANDBOX_EXEC, "-f", str(write_pinned(text, pins))]
+
+
+_PTY_CLASS = '(extension-class "com.apple.sandbox.pty")'
+_pty_issue: str | None = None
+
+
+def _pty_issue_ops() -> str:
+    """The operations that issue an extension, for the floor's pty-class deny (#1079 review round 2). Both by default:
+    measured, `file-issue-extension` alone leaves `sandbox_extension_issue_generic`, and a generic pty token opens the
+    user's terminal. Probed once per process: where this macOS can't compile `generic-issue-extension` (not confirmed
+    back to the oldest release Arslan supports), the floor falls back to `file-issue-extension` alone rather than fail
+    every outside run; generic issuing stays open there. Where seatbelt can't start at all, both (nothing runs it)."""
+    global _pty_issue
+    if _pty_issue is None:
+        both = "file-issue-extension generic-issue-extension"
+        _pty_issue = both
+        if sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists():
+            def starts(line: str) -> bool:
+                try:
+                    return subprocess.run([_SANDBOX_EXEC, "-p", f"(version 1)(allow default){line}", "/usr/bin/true"],
+                                          capture_output=True, timeout=10).returncode == 0
+                except (OSError, subprocess.SubprocessError):
+                    return False
+            if starts("") and not starts(f"(deny generic-issue-extension {_PTY_CLASS})"):
+                _pty_issue = "file-issue-extension"
+    return _pty_issue
 
 
 def available() -> bool:
@@ -1200,10 +1231,14 @@ FLOOR_TERMINAL_NOTE = ("Without the user's click on this command's own card, a c
                        "that this step needs their click.")
 
 
-def floor_terminal_refused(result: dict) -> bool:
-    """#1079 review: a failed run on the outside floor whose stderr shows another terminal refused."""
-    return (result.get("sandbox") == "outside" and result.get("exit_code") not in (0, None)
-            and bool(_FLOOR_TERMINAL.search(str(result.get("stderr") or ""))))
+def floor_terminal_refused(result: dict, *, only: bool = False) -> bool:
+    """#1079 review: a failed run on the outside floor whose stderr shows another terminal refused; `only`: and no other
+    EPERM line (as the launchctl check)."""
+    if result.get("sandbox") != "outside" or result.get("exit_code") in (0, None):
+        return False
+    lines = [line for line in str(result.get("stderr") or "").splitlines() if "operation not permitted" in line.lower()]
+    named = [line for line in lines if _FLOOR_TERMINAL.search(line)]
+    return bool(named) and (not only or len(named) == len(lines))
 
 
 def pty_refused(result: dict) -> bool:

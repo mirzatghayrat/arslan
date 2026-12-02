@@ -665,7 +665,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         result["note"] = command_sandbox.git_note(git_config=offer)
     elif (mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result)
           and not (no_launchctl and _launchctl_eperm(result, only=True))
-          and not (no_launchctl and command_sandbox.floor_terminal_refused(result))):
+          and not (no_launchctl and command_sandbox.floor_terminal_refused(result, only=True))):
         result["note"] = ("Even outside the sandbox a command cannot read or write Arslan's own data, keys or "
                           "Arslan Hands' folder"
                           + (", nor, without the user's click on its own card, change files that make something run "

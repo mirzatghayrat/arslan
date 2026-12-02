@@ -24,7 +24,7 @@ import pytest
 from server.services import command_sandbox
 
 OPS = "file-read* file-read-data file-write* file-write-data file-ioctl file-revoke"
-ISSUE = "(deny file-issue-extension generic-issue-extension)"
+ISSUE = '(deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))'
 TTYS = '(regex #"^/dev/ttys[0-9]+$")'
 BSD = '(regex #"^/dev/(pty|tty)[p-w][0-9a-f]$")'
 LINES = [f"(deny {OPS} {TTYS} {BSD})", f"(allow file-read-metadata {TTYS} {BSD})",
@@ -51,9 +51,33 @@ def test_a_run_let_out_with_no_click_reaches_no_other_terminal(tmp_path, how):
     assert _terminal_lines(text) == LINES and ISSUE in text           # nor can it mint the extension (#1079 review)
 
 
-def test_a_clicked_run_is_unchanged(tmp_path):
+def test_a_clicked_run_keeps_the_terminals_but_cant_mint_either(tmp_path):
+    """#1079 review round 2: a token minted on a click would reach later runs nobody clicked."""
     text = _floor("clicked", tmp_path)
-    assert _terminal_lines(text) == [] and ISSUE not in text
+    assert _terminal_lines(text) == [] and ISSUE in text
+
+
+def test_only_the_pty_class_is_denied(tmp_path):
+    """Frameworks issue other classes to hand a file to an app (`open`, Quick Look, Shortcuts): those stay open."""
+    for how in ("clicked", "full access, no click", "a stored grant, no click"):
+        issue = [line for line in _floor(how, tmp_path).splitlines() if "issue-extension" in line]
+        assert issue == [ISSUE], how
+
+
+def test_where_generic_issuing_doesnt_compile_the_floor_still_starts(monkeypatch):
+    """Not confirmed back to macOS 11: if `generic-issue-extension` doesn't compile, `file-issue-extension` alone,
+    rather than a floor that fails every outside run. A probe that can't start seatbelt at all keeps both."""
+    import subprocess as sp
+    monkeypatch.setattr(command_sandbox.sys, "platform", "darwin")
+    monkeypatch.setattr(command_sandbox, "_SANDBOX_EXEC", sys.executable)
+    for compiles, expected in (({"": 0, "generic": 1}, "file-issue-extension"),
+                               ({"": 0, "generic": 0}, "file-issue-extension generic-issue-extension"),
+                               ({"": 1, "generic": 1}, "file-issue-extension generic-issue-extension")):
+        def run(argv, **kw):
+            return sp.CompletedProcess(argv, compiles["generic" if "generic" in argv[2] else ""])
+        monkeypatch.setattr(command_sandbox.subprocess, "run", run)
+        monkeypatch.setattr(command_sandbox, "_pty_issue", None)
+        assert command_sandbox._pty_issue_ops() == expected, compiles
 
 
 def test_it_comes_with_the_launchctl_deny(tmp_path):
@@ -181,8 +205,10 @@ def test_with_no_click_it_cant_mint_the_extension(tmp_path, terminal):
     minted = _mint(_floor("full access, no click", tmp_path), name, tmp_path)
     assert "issued" not in minted.stdout and "Operation not permitted" in minted.stderr and name in minted.stderr
     assert b"zz-mint" not in _drain(master)
-    control = _mint(_floor("clicked", tmp_path), name, tmp_path)             # the clicked floor issues and opens
-    assert "issued" in control.stdout and control.returncode == 0, control.stderr
+    clicked = _mint(_floor("clicked", tmp_path), name, tmp_path)             # #1079 round 2: nor does a clicked run
+    assert "issued" not in clicked.stdout, clicked.stdout
+    control = _attempt("write", terminal, _floor("clicked", tmp_path), tmp_path)   # but it still opens it directly
+    assert control[0], control
 
 
 @pytest.mark.macos
@@ -192,7 +218,8 @@ def test_the_commands_profile_cant_mint_it_either(tmp_path, terminal):
     master, name, _slave = terminal
     profile = command_sandbox.commands_profile(tmp_path, temp=tmp_path, cache=tmp_path, offline=True, bound_ports=[])
     minted = _mint(profile, name, tmp_path)
-    assert "issued" not in minted.stdout and minted.returncode != 0 and b"zz-mint" not in _drain(master)
+    assert "issued" not in minted.stdout and "Operation not permitted" in minted.stderr and name in minted.stderr
+    assert b"zz-mint" not in _drain(master)
 
 
 @pytest.mark.macos
@@ -260,3 +287,13 @@ def test_the_floor_names_a_refused_terminal_and_offers_no_way_out():
                                      "stderr": "/bin/sh: /dev/ttys003: Operation not permitted"}, cwd=Path("/w"),
                                     closed=[], mode="outside", timed_out=False, command="x")
     assert command_sandbox.FLOOR_TERMINAL_NOTE not in str(clicked.get("note"))
+
+
+def test_another_refusal_beside_a_terminal_keeps_the_general_note():
+    """As launchctl's check (`only`): a terminal line doesn't hide another EPERM line's note."""
+    from server.services import terminal_exec
+    stderr = "/bin/sh: /dev/ttys003: Operation not permitted\ncat: /x/.arslan/key: Operation not permitted"
+    result = terminal_exec.explain({"ok": False, "exit_code": 1, "stdout": "", "stderr": stderr, "cwd": "/w",
+                                    "sandbox": "outside"}, cwd=Path("/w"), closed=[], mode="outside",
+                                   timed_out=False, command="x", no_launchctl=True)
+    assert "Arslan's own data" in result["note"] and command_sandbox.FLOOR_TERMINAL_NOTE in result["note"]
