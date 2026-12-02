@@ -1,6 +1,6 @@
 # Loosening (3): the user's own work-folder files are not outside content for the network rules
 
-Design note, 2026-12-02. Approved by the coordinator on 2026-12-02; the audit's read pending. Max review (network rules).
+Design note, 2026-12-02. Approved by the coordinator on 2026-12-02. The audit read it at efb16f0d and its points are folded in below ("The audit's read"). Max review (network rules).
 
 The user approved the loosening on 2026-12-02. Nothing merges before Exec's everyday-job baseline is on main.
 
@@ -19,15 +19,17 @@ The user approved the loosening on 2026-12-02. Nothing merges before Exec's ever
 ## Proposal
 1. **The file tools say whether what they read is the user's own.** `ReadFileExecutor` and `SearchFilesExecutor` add `own: true` to their result when every file read meets all three conditions:
    - it is inside the run's **work folder** (`workspace_dir_for_run`, subtree). Not Desktop, Documents or Downloads: Downloads especially is where outside files land.
-   - its **ctime predates the start of this conversation's work.** That's the root conversation's first message, so a sub-session or side chat counts from its parent's start. ctime can't be set back, so a file a command of this conversation wrote, downloaded, cloned or unzipped (or that anything changed since) is not the user's own.
+   - its **ctime predates the start of this conversation's work**, or **the only thing that has changed it since is this conversation's own file tools** (the audit's MUST, below). The start is the root conversation's first message, so a sub-session or side chat counts from its parent's start. ctime can't be set back, so a file a command of this conversation wrote, downloaded, cloned or unzipped (or that anything else changed since) is not the user's own.
+   - **This conversation's own writes.** After a `write_file` or `edit_file`, the file's identity and times (device, inode, ctime, mtime, size) are recorded for the root conversation, but only when the file was own or absent just before that write. A later read whose file still matches that record is own: the text came from the model, and the file was the user's own before. Any other change (a command, an app, a sync) moves ctime, so the record no longer matches and the file is outside again. A file the file tools created reads back as own. A downloaded file the model then edits stays outside: it wasn't own before the edit. The record is in memory, so after a restart such a file is newer than the start and reads as outside. That errs toward outside.
    - it is a regular file read directly: no link, nothing under a left-out or secret path. The file tools already refuse those.
 
-   `own` is kept out of what the model reads, as `ran` is. A `search_files` that matched any file failing the test is not `own`.
+   `own` is kept out of what the model reads. A `search_files` whose matches are all in own files is `own`. A mixed one carries `outside_text`, the matches from files that aren't own (the audit's SHOULD). The tool loop records only that text, so the hosts in the own files' snippets aren't recorded. `own` and `outside_text` are read from `read_file` and `search_files` results only: any other tool's result with those keys is treated as outside, as today.
 2. **Two marks instead of one.** `untrusted` keeps `holder["seen"]` and adds `holder["network"]`.
    - `mark_external(text)` sets both and notes hosts, as today.
    - A new `mark_own_files()` sets only `seen`. It notes no hosts and doesn't add the conversation to `_outside`.
-   - `_record_tool_result` calls `mark_own_files()` when the result is `own`, and `mark_external` otherwise.
+   - `_record_tool_result` calls `mark_own_files()` when the result is `own`, `mark_external(outside_text)` for a mixed search, and `mark_external(raw_payload)` otherwise.
    - `carried` (jobs, resumed tasks) and every other caller set both, as today.
+   - A carried run keeps the network mark apart as well. A turn that read only own files sets the run's `seen` but not its `network` (`end_turn`), so the run's next turn (a background job's) doesn't record the conversation as outside (`track_turn` calls `note_outside` only on the network mark). Found while building; without it the loosening would end after a job's first turn.
 3. **The network readers read the network mark.** `external_seen(network=True)` and `turn_so_far(network=True)` are used in `net_policy` only, at `:658` (the proxy's `run.seen`) and `:807` (`offer`). Every other reader keeps `seen`.
 
 ## Which effects go, and which stay
@@ -44,11 +46,25 @@ The user approved the loosening on 2026-12-02. Nothing merges before Exec's ever
 
 ## What still counts as outside
 - A file a command of this conversation brought in: a clone, a download, an unzip of one. It is newer than the conversation's start, so it isn't `own`.
-- Any file the user or another program changed after the conversation began. That's conservative: an own file edited mid-conversation reads as outside until the next conversation.
+- Any file the user, a command or another program changed after the conversation began. That's conservative: an own file the user edits mid-conversation reads as outside until the next conversation. This conversation's own file-tool writes are the exception (above).
 - Everything outside the work folder, and every other outside tool.
+- Outside the sandbox (NET-a switched off, or a command run outside it), the older rule keeps the any-outside mark (`command_gate`, the Hands lane): own files still count there.
+
+## The audit's read (efb16f0d), folded in
+- **MUST, built:** Arslan's own edit no longer turns the user's file into outside content (the write record, above). Test: `read_file`, `edit_file`, `read_file` again; the project's host is still not refused, and `outside_seen` stays false.
+- **SHOULD, built:** a mixed `search_files` records only the text from files that aren't own (`outside_text`).
+- **Measured on macOS 27.2.1 (APFS, throwaway files in a scratch folder):**
+  - (a) The checkpoint's save at the first write (`checkpoints.ensure`, method `clonefile`) leaves the source files' ctime, a subfolder's and the root's unchanged. So the first command doesn't make every file "changed since".
+  - (b) Reading a file, `mdls`, a Quick Look thumbnail (`qlmanage -t`), `chmod` to the same mode and an atime-only `touch -a` leave ctime unchanged. Writing an extended attribute moves it: `com.apple.lastuseddate#PS` (the attribute macOS keeps a document's last opening in) and `com.apple.quarantine` (a download's mark) both did. So a file that gets one of these during the conversation (a document opened in an app, for example) reads as outside until the next one. That errs toward outside, but the user may find it looks random. Not measured: whether a given app writes `lastuseddate` on open. Testing that means opening an app in the user's session, so I left it to the coordinator.
+- **Residual, stated plainly** (here and in SECURITY.md): a file anyone, Arslan included, brought into the work folder in an earlier conversation counts as the user's own in the next one. A repository cloned yesterday reads as own today. What's given up is only the proxy's refusal for the hosts such text names. Lessons, notes, the skill-save flag and the sub-session marks still treat it as outside content. The audit will tell the user.
+- **Off this PR, for the restriction list:** `cat README.md` through `run_command` never set the mark, so the file tools were stricter than a shell read all along. This change levels them for own files only. The same gap for files that aren't own (a downloaded page read with `cat`) stays on the restriction list.
 
 ## Tests
 - A work-folder file older than the conversation, naming `api.example.invalid`: after `read_file`, `judge` gives `unknown`, not `outside_only`; `outside_seen` stays false; `external_seen()` (the any mark) is still true; lessons still treat the turn as having read outside.
+- `read_file`, `edit_file`, `read_file` again: still own, the host still not refused. A file `write_file` created reads back as own.
+- An own file a command changes after an `edit_file`: outside. A downloaded file the model edits: still outside.
+- A mixed `search_files`: only the other file's host is recorded; the own file's host isn't.
+- A result from another tool that says `own`: outside.
 - The same file written by a `curl` of this conversation: `outside_only`.
 - An own file touched after the conversation began: outside.
 - The same old file in Downloads: outside.
@@ -58,10 +74,12 @@ The user approved the loosening on 2026-12-02. Nothing merges before Exec's ever
 - `own` is absent from the model's feedback.
 
 ## Size
-About 90 product lines:
-- `file_tools`: `own` and the conversation start, cached per conversation;
-- `untrusted`: the second mark;
-- `tool_loop`: one branch (a hot file, small);
+As built: about 200 product lines, comments included.
+- `own_files` (new): the rule, the conversation start (cached per root conversation) and the record of the file tools' writes.
+- `file_tools`: `own` on `read_file`, `own` or `outside_text` on `search_files`, and the write record in `write_file`/`edit_file`.
+- `untrusted`: the second mark, carried runs included.
+- `tool_loop`: one branch, plus the two keys kept from the model (a hot file, small).
 - `net_policy`: two call sites.
+- SECURITY.md: the residual, stated plainly. That's the Hands lane's file, so I added one bullet and flagged it to the coordinator.
 
 Plus tests. `command_gate` and the memory lane's files are untouched.

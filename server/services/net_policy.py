@@ -655,7 +655,7 @@ async def start_run(command: str = "", *, judged: bool | None = None) -> Run:
     from server.orchestrator import untrusted
     from server.services import background_jobs, permissions, tool_outputs
     run = Run(secrets.token_hex(16), tool_outputs.conversation.get(), background_jobs._inside_job.get(),
-              command[:300], untrusted.turn_so_far(), permissions.current_asker() is not None,
+              command[:300], untrusted.turn_so_far(network=True), permissions.current_asker() is not None,
               await judging() if judged is None else judged)
     _runs[run.token] = run
     return run
@@ -804,7 +804,7 @@ async def preflight(command: str, conversation_id: str | None) -> dict:
     The tool loop doesn't ask again after the run for those hosts (`offer`)."""
     from server.orchestrator import untrusted
     from server.services import background_jobs, permissions
-    asks, seen = permissions.current_asker() is not None, untrusted.external_seen()
+    asks, seen = permissions.current_asker() is not None, untrusted.external_seen(network=True)
     due = [host for host in sorted(command_hosts(command))
            if await judge(host, conversation_id, turn_seen=seen) == "outside_only"
            and not (asks and await _grant(conversation_id, host) is not None)][:3]

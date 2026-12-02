@@ -173,7 +173,8 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     if web_feedback is not None:
         result, raw_payload = web_feedback
     else:
-        feedback = {k: v for k, v in result.items() if k != "artifact"}
+        # v0.1.66 (3): whether a file read was the user's own (`own`, `outside_text`) is the tool loop's, not the model's.
+        feedback = {k: v for k, v in result.items() if k not in ("artifact", "own", "outside_text")}
         raw_payload = json.dumps(feedback, ensure_ascii=False)
         if len(raw_payload) > 8000:
             # 0.1.49 S9: never a silent cut. Keep head and tail in context and
@@ -206,7 +207,15 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     if reached and (_untrusted.counts_as_external(tool_key, args)
                     or (tool_key in ("read_skill", "background_status", "find_tools")  # S64-0b/0c: per result
                         and result.get("external") is True)):
-        _untrusted.mark_external(raw_payload)    # 0.1.52: this turn read outside content (NET-a: its sites, as read)
+        # v0.1.66 (3), #1102: the user's own files are outside content for everything but the network rules; a search
+        # that found other files too records only their text. Only the two file tools' results are read so.
+        own_tool = tool_key in ("read_file", "search_files")
+        if own_tool and result.get("own") is True:
+            _untrusted.mark_own_files()
+        elif tool_key == "search_files" and isinstance(result.get("outside_text"), str):
+            _untrusted.mark_external(result["outside_text"])
+        else:
+            _untrusted.mark_external(raw_payload)    # 0.1.52: this turn read outside content (NET-a: its sites, as read)
     if not _untrusted.known_local_call(tool_key, result):
         _untrusted.mark_off_the_list()       # INB2 (#475 F2): any call off the user's allowlist, run or not
     # PB-3 degrade hint. Placement is deliberate: `framed` ends with its frame's close, so the
