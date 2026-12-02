@@ -1119,7 +1119,7 @@ async def test_undoing_the_turn_that_started_a_sub_session_keeps_it_and_its_file
     assert child_run > turn.id
 
     async def changed(run_id, text):
-        await checkpoints.ensure(run_id, [folder])
+        await checkpoints.ensure(run_id, [folder], written=folder / "outline.md")   # as write_file does: the run's own
         (folder / "outline.md").write_text(text)
         await checkpoints.finish(run_id)
     await changed(turn.id, "the commander's")
