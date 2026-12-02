@@ -148,7 +148,9 @@ async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch
     time.sleep(0.12)
     asked = time.time()
     with execution_context.bind_run(25):
-        out = await RunCommandExecutor().execute({"command": "jq . data.json > out.json"})
+        # The stub runs in the default folder, so the output is named by its path in the workspace (#1094: certain is
+        # the exact path, never the same name elsewhere).
+        out = await RunCommandExecutor().execute({"command": f"jq . {ws}/data.json > {ws}/out.json"})
     with run_trace.collecting():
         await checkpoints.finish(25)
     assert checkpoints.manifest(25)["roots"][0]["by"] == {"data.json": "changed", "out.json": "named"}
@@ -197,7 +199,7 @@ async def test_a_stopped_command_still_records_its_window(ws, monkeypatch):  # n
 
     async def go():
         with execution_context.bind_run(26):
-            await RunCommandExecutor().execute({"command": "curl -o partial.bin https://example.invalid/big"})
+            await RunCommandExecutor().execute({"command": f"curl -o {ws}/partial.bin https://example.invalid/big"})
     task = asyncio.create_task(go())
     await started.wait()
     task.cancel()
