@@ -473,3 +473,37 @@ async def test_a_move_not_tied_to_the_turn_is_one_tick_and_goes_back_whole(ws):
     assert (ws / "final.txt").exists() and not (ws / "draft.txt").exists() and "draft.txt" in first["runs"][0]["left"]
     await checkpoints.restore_files(46, "turn", [(str(ws), "final.txt")])
     assert (ws / "draft.txt").read_text() == "draft" and not (ws / "final.txt").exists()
+
+
+async def test_reading_what_git_tracks_runs_nothing_the_repository_names(ws, tmp_path):
+    """#1094 max review 2: a repository's `core.fsmonitor` (or hook) is a program the turn can plant; reading which files
+    git tracks never runs it (git_changes._git: --git-dir pinned, core.fsmonitor=false, no hooks)."""
+    import stat as _stat
+    _git(ws, "init", "-q")
+    _git(ws, "add", "notes.md")
+    _git(ws, "commit", "-qm", "base")
+    ran = tmp_path / "fsmonitor-ran"
+    monitor = ws / "monitor.sh"
+    monitor.write_text(f"#!/bin/sh\ntouch '{ran}'\nexit 1\n")
+    monitor.chmod(monitor.stat().st_mode | _stat.S_IXUSR)
+    _git(ws, "config", "core.fsmonitor", str(monitor))
+    assert checkpoints._tracked(ws) == {"notes.md"}
+    assert not ran.exists()
+
+
+async def test_when_git_cant_say_what_it_tracks_the_repository_unit_takes_every_change_in_its_window(ws, monkeypatch):
+    """Fail closed: an error or timeout reading the index never shrinks the unit to `.git` alone."""
+    _git(ws, "init", "-q")
+    _git(ws, "add", "notes.md")
+    _git(ws, "commit", "-qm", "base")
+    (ws / "notes.md").write_text("uncommitted work")
+    await checkpoints.ensure(47, [ws])
+    monkeypatch.setattr(checkpoints, "_tracked", lambda folder: None)
+
+    def stash():
+        _git(ws, "stash", "-q")
+        (ws / "scratch.txt").write_text("written during the stash")
+    await _command(47, ws, "git stash", during=stash)
+    await _finish(47)
+    unit = checkpoints.manifest(47)["roots"][0]["units"][-1]
+    assert "notes.md" in unit and "scratch.txt" in unit and any(rel.startswith(".git") for rel in unit)

@@ -858,18 +858,19 @@ def _removes(command: dict, target: Path) -> bool:
     return any(_is(w, cwd, folder, by_name=False) for w in command.get("removes") or () for folder in target.parents)
 
 
-def _tracked(folder: Path) -> set[str]:
-    """The files git tracks in `folder` (its index), as paths relative to it; none when it isn't a repository or git
-    can't say. Read only: `git ls-files`, no lock taken."""
-    import subprocess
+def _tracked(folder: Path) -> set[str] | None:
+    """The files git tracks in `folder` (its index), as paths relative to it: an empty set when it isn't a repository,
+    None when git can't say (no git, a timeout, an error), which the caller treats as "can't tell" and fails closed.
+    Through `git_changes._git` (#1094 max review 2): `--git-dir`/`--work-tree` pinned, `core.fsmonitor=false`, no
+    hooks, the environment's redirections dropped, so nothing the repository names runs (`git_changes`'s module doc)."""
+    from server.services import git_changes
     if not (folder / ".git").exists():
         return set()
     try:
-        out = subprocess.run(["git", "-C", str(folder), "ls-files", "-z"], capture_output=True, timeout=10,
-                             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    return {p for p in out.stdout.decode(errors="replace").split("\0") if p} if out.returncode == 0 else set()
+        out = git_changes._git(folder, "ls-files", "-z")
+    except git_changes.GitError:
+        return None
+    return {p for p in out.decode(errors="replace").split("\0") if p}
 
 
 def _moves(finished: dict) -> list[tuple[str, str]]:
@@ -904,7 +905,12 @@ def _label(data: dict, entry: dict, attached: list[str]) -> None:
         sent.add(os.path.normpath(given if given.is_absolute() else root / given))
     finished = entry.get("finished") or {}
     clone = _run_dir(data["run_id"]) / entry["clone"]
-    tracked = _tracked(root) | _tracked(clone) if any(c.get("git_tree") for c in commands) else set()
+    tracked: set[str] | None = set()
+    if any(c.get("git_tree") for c in commands):
+        now, before = _tracked(root), _tracked(clone)
+        # Fail closed: when git can't say which files it tracks, every change in a working-tree git command's window
+        # joins the repository's unit, so `.git` never goes back without the files it moved.
+        tracked = None if now is None or before is None else now | before
     by, git_unit = {}, []
     for rel, state in finished.items():
         target, made, deleted = root / rel, state.get("saved") is None, state.get("now") is None
@@ -925,7 +931,7 @@ def _label(data: dict, entry: dict, attached: list[str]) -> None:
             by[rel] = "named"         # timed by the command that names it (a folder's ctime moves on with later writes)
         elif not deleted and any(_names(c, target) for c in during):
             by[rel] = "named"
-        elif rel in tracked and any(c.get("git_tree") for c in during):
+        elif (tracked is None or rel in tracked) and any(c.get("git_tree") for c in during):
             by[rel] = "named"         # a file git tracks, changed by a working-tree git command: with `.git` (`units`)
             git_unit.append(rel)
         elif made and any(target.is_relative_to(c["cwd"]) for c in during):
