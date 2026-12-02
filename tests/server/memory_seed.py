@@ -19,8 +19,7 @@ async def add_manual_fact(content: str, sensitive: bool = False) -> SimpleNamesp
             content=content, scope=MemoryScope(kind="global"),
             sensitivity="sensitive" if sensitive else "normal", sensitive_acknowledged=sensitive,
         ), MemoryActor(origin="user"))
-        alias = await repo.compatibility_id(await repo.get(value["id"]))
-    return SimpleNamespace(id=alias, entry_id=value["id"], version=value["version"],
+    return SimpleNamespace(id=value["id"], entry_id=value["id"], version=value["version"],
                            status=value["status"], content=value["content"])
 
 

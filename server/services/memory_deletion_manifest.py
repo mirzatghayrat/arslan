@@ -15,7 +15,8 @@ from sqlalchemy import select, text, update, delete, insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from server.db.models import (MemoryDeletion, MemoryStoreState, MemoryEntry, MemoryRevision,
-                              MemorySource, MemoryProposal, MemoryLegacyMap)
+                              MemorySource, MemoryProposal)
+from server.services.memory_migration import MemoryLegacyMap
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ENTRIES = 10_000
@@ -136,12 +137,16 @@ def reconcile_staged_sync(connection, payload: bytes) -> dict:
     connection.execute(update(MemoryStoreState).where(MemoryStoreState.id == 1).values(phase="maintenance"))
     for entry in matched:
         key, revision, version = entry["id"], str(uuid4()), entry["version"] + 1
-        mapping = connection.execute(select(MemoryLegacyMap.__table__).where(MemoryLegacyMap.entry_id == key)).mappings().one_or_none()
+        # A staged database from before 0104 (or one 0104 held) still has memory v1: erase the entry's v1 copy too,
+        # or the deleted text would wait in the v1 table and go into the next boot's upgrade backup (review of PR4).
+        mapping = connection.execute(select(MemoryLegacyMap).where(
+            MemoryLegacyMap.c.entry_id == key)).mappings().one_or_none() if "memory_legacy_map" in tables else None
         if mapping and mapping["migration_note"] != "v2_alias":
             table, source_key = mapping["source_table"], mapping["source_key"]
             if table in {"user_facts", "learnings"}:
                 target = "legacy_" + table if "legacy_" + table in tables else table
-                connection.execute(text(f"DELETE FROM {target} WHERE id=:id"), {"id": int(source_key)})
+                if target in tables:
+                    connection.execute(text(f"DELETE FROM {target} WHERE id=:id"), {"id": int(source_key)})
             elif table == "spawns" and "memory_facts" in {
                     row[1] for row in connection.exec_driver_sql("PRAGMA table_info(spawns)")}:
                 # C7c-5c: the column, not the table (0103 may leave an empty `spawns(id)` stub).
@@ -150,7 +155,8 @@ def reconcile_staged_sync(connection, payload: bytes) -> dict:
                 values = json.loads(raw) if isinstance(raw, str) else list(raw or [])
                 if index < len(values):
                     values[index] = ""
-                    connection.execute(text("UPDATE spawns SET memory_facts=:v WHERE id=:id"), {"v": json.dumps(values), "id": spawn_id})
+                    connection.execute(text("UPDATE spawns SET memory_facts=:v WHERE id=:id"),
+                                       {"v": json.dumps(values), "id": spawn_id})
         connection.execute(insert(MemoryRevision).values(id=revision, entry_id=key, version=version,
                            content=None, change_reason="deleted", created_at=datetime.utcnow()))
         connection.execute(update(MemoryEntry).where(MemoryEntry.id == key).values(

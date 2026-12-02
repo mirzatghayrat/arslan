@@ -76,12 +76,22 @@ def boot_schema(connection) -> None:
 
 
 def _legacy_schema(connection) -> None:
-    """Memory v1, which no launch has left since v0.1.40: only for files marked `memory_v1` (registered
-    in pyproject.toml with its removal condition; tests/server/test_memory_v1_marker_scope.py pins the list)."""
+    """An install from before migration 0104 whose memory was never activated: the v1 tables (from the test copy in
+    tests/server/v1_memory_tables.py, since the models no longer define them) and every migration up to 0103.
+    Only for files marked `memory_v1` (registered in pyproject.toml with its removal condition;
+    tests/server/test_memory_v1_marker_scope.py pins the list). No launch has left a database like this since
+    v0.1.40, and from v0.1.66 none can: 0104 activates it and drops v1."""
     from server.db.migrations import runner
-    runner.prepare_upgrade_backup(connection)
-    Base.metadata.create_all(connection)
-    runner.apply_pending(connection)
+    from tests.server.v1_memory_tables import create_v1
+    every = list(runner.MIGRATIONS)
+    runner.MIGRATIONS[:] = [m for m in every if m[0] < "0104"]
+    try:
+        runner.prepare_upgrade_backup(connection)
+        Base.metadata.create_all(connection)
+        create_v1(connection)
+        runner.apply_pending(connection)
+    finally:
+        runner.MIGRATIONS[:] = every
 
 
 def _schema_for(request) -> Callable:

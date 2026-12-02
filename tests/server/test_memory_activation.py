@@ -1,16 +1,19 @@
 import pytest
 from sqlalchemy import insert, text
-from sqlalchemy.exc import IntegrityError, OperationalError
 
 from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
-from server.db.models import Base, UserFact
+from server.db.migrations.versions._0104_drop_v1_memory import upgrade_sync as drop_v1
+from server.db.models import Base
 from server.services.memory_activation import activate_sync
 from server.services.memory_migration import migrate_legacy_sync
 from server.services.memory_repository import is_active, repository
+from tests.server.v1_memory_tables import UserFact
 
-# Activation is what this file tests, so its databases start on memory v1. Permanent: kept while
-# activation exists (marker memory_v1 in pyproject.toml).
+# Activation is what this file tests, so its databases start as an install from before 0104 with memory on v1.
+# Permanent: kept while activation exists (marker memory_v1 in pyproject.toml).
 pytestmark = pytest.mark.memory_v1
+
+V1_OBJECTS = "('user_facts','learnings','legacy_user_facts','legacy_learnings','memory_legacy_map')"
 
 
 async def activate(maker):
@@ -19,7 +22,18 @@ async def activate(maker):
         await db.run_sync(activate_sync)
 
 
-async def test_activation_keeps_legacy_identity_and_only_v2_is_writable(execution_db):
+async def upgrade(maker):
+    async with maker.kw["bind"].begin() as db:
+        await db.run_sync(drop_v1)
+
+
+async def v2_contents(db) -> list[str]:
+    return list((await db.execute(text(
+        "SELECT r.content FROM memory_entries e JOIN memory_revisions r ON r.id=e.current_revision_id "
+        "ORDER BY r.content"))).scalars())
+
+
+async def test_activation_copies_v1_rows_and_0104_drops_v1(execution_db):
     async with execution_db() as db:
         await db.execute(insert(UserFact).values(id=7, content="Old preference", source="manual",
                                                 provenance={"source_kind": "manual"}, sensitive=False))
@@ -27,46 +41,41 @@ async def test_activation_keeps_legacy_identity_and_only_v2_is_writable(executio
     await activate(execution_db)
     assert await is_active()
     async with execution_db() as db:
-        assert (await db.execute(text("SELECT id,content FROM user_facts"))).all() == [(7, "Old preference")]
-        assert (await db.execute(text("SELECT content FROM legacy_user_facts"))).scalar_one() == "Old preference"
-    for statement in ("UPDATE user_facts SET content='wrong' WHERE id=7",
-                      "UPDATE legacy_user_facts SET content='wrong' WHERE id=7"):
-        with pytest.raises((OperationalError, IntegrityError), match="view|read_only"):
-            async with execution_db() as db:
-                await db.execute(text(statement))
-                await db.commit()
+        assert await v2_contents(db) == ["Old preference"]
+    await upgrade(execution_db)
+    async with execution_db() as db:
+        assert (await db.execute(text(f"SELECT name FROM sqlite_master WHERE name IN {V1_OBJECTS}"))).all() == []
+        entry_id = await db.scalar(text("SELECT id FROM memory_entries"))
     async with repository() as repo:
-        row = await repo.by_compatibility_id("user_facts", 7)
+        row = await repo.get(entry_id)
         await repo.revise(row.id, row.version, MemoryWrite(content="New preference",
                          scope=MemoryScope(kind="global")), MemoryActor(origin="user"))
     async with execution_db() as db:
-        assert (await db.execute(text("SELECT content FROM user_facts WHERE id=7"))).scalar_one() == "New preference"
-        assert (await db.execute(text("SELECT content FROM legacy_user_facts WHERE id=7"))).scalar_one() == "Old preference"
+        assert await v2_contents(db) == ["New preference"]
 
 
-async def test_new_entry_has_legacy_alias_without_legacy_row_and_fts_erases_on_delete(execution_db):
+async def test_a_new_entry_is_erased_from_the_index_on_delete(execution_db):
     await activate(execution_db)
+    await upgrade(execution_db)
     async with repository() as repo:
         row = await repo.create(MemoryWrite(content="Distinctive preference",
                                 scope=MemoryScope(kind="global")), MemoryActor(origin="user"))
     async with execution_db() as db:
-        assert await db.scalar(text("SELECT COUNT(*) FROM user_facts")) == 1
-        assert await db.scalar(text("SELECT COUNT(*) FROM legacy_user_facts")) == 0
         assert await db.scalar(text("SELECT COUNT(*) FROM memory_entries_fts")) == 1
     async with repository() as repo:
         await repo.delete_entry(row["id"], 1, MemoryActor(origin="user"))
     async with execution_db() as db:
-        assert await db.scalar(text("SELECT COUNT(*) FROM user_facts")) == 0
         assert await db.scalar(text("SELECT COUNT(*) FROM memory_entries_fts")) == 0
 
 
-async def test_second_boot_keeps_compatibility_views(execution_db):
+async def test_a_second_boot_brings_no_v1_back(execution_db):
     await activate(execution_db)
+    await upgrade(execution_db)
     async with execution_db.kw["bind"].begin() as db:
         await db.run_sync(Base.metadata.create_all)
         await db.run_sync(activate_sync)
-        kind = (await db.execute(text("SELECT type FROM sqlite_master WHERE name='user_facts'"))).scalar_one()
-        assert kind == "view"
+        await db.run_sync(drop_v1)
+        assert (await db.execute(text(f"SELECT name FROM sqlite_master WHERE name IN {V1_OBJECTS}"))).all() == []
 
 
 async def test_real_startup_activates_memory_before_seeders_or_background_work(execution_db, tmp_path, monkeypatch):
@@ -110,8 +119,8 @@ async def test_real_startup_activates_memory_before_seeders_or_background_work(e
         async with execution_db() as db:
             from server.services import memory_deletion_ledger
             assert (await memory_deletion_ledger.status(db))["status"] == "current"
-            assert await db.scalar(text("SELECT content FROM legacy_user_facts WHERE id=700")) == "Startup legacy preference"
-            assert await db.scalar(text("SELECT type FROM sqlite_master WHERE name='user_facts'")) == "view"
+            assert await v2_contents(db) == ["Startup legacy preference"]
+            assert (await db.execute(text(f"SELECT name FROM sqlite_master WHERE name IN {V1_OBJECTS}"))).all() == []
 
 
 async def test_activation_transaction_failure_retains_prepared_legacy_tables(execution_db):

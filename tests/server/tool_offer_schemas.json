@@ -203,7 +203,7 @@
   "content: string required",
   "kind: string required enum=fact|learning|note|preference",
   "sensitive: boolean",
-  "target_id: integer"
+  "target_id: string"
  ],
  "render_chart": [
   "series: array",

@@ -23,7 +23,8 @@ from sqlalchemy.orm import Session
 
 from server.db.migrations import runner
 from server.db.migrations.versions._0032_brain_temporal import upgrade_sync
-from server.db.models import Base, Learning, UserFact
+from server.db.models import Base
+from tests.server.v1_memory_tables import Learning, UserFact, create_v1
 
 _OLD_USER_FACTS_DDL = (
     "CREATE TABLE user_facts (id INTEGER PRIMARY KEY, content TEXT NOT NULL, "
@@ -148,10 +149,13 @@ def test_backfill_valid_from_and_legacy_provenance(tmp_path):
 # --- 3. fresh-parity, both directions --------------------------------------------
 
 def test_fresh_and_migrated_schemas_match_exactly(tmp_path):
-    # Path A: fresh — Base.metadata.create_all (the ORM's own idea of the schema).
+    # Path A: fresh — Base.metadata.create_all (the ORM's own idea of the schema), plus the v1 tables as the models
+    # defined them until 0104 dropped them (tests/server/v1_memory_tables.py).
     fresh_db = tmp_path / "fresh.db"
     fresh_engine = create_engine(f"sqlite:///{fresh_db}")
     Base.metadata.create_all(fresh_engine)
+    with fresh_engine.begin() as conn:
+        create_v1(conn)
     with fresh_engine.connect() as conn:
         fresh_cols = {
             table: {r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({table})")}

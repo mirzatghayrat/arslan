@@ -92,11 +92,11 @@ TOOLSETS: list[dict] = [
         "tier": "safe",
         "status": "wired",
         "tools": [
-            ("recall", "Search the user's second brain (facts, learnings, notes) and "
-             "return active matches with provenance.", "safe", "wired"),
-            ("remember", "Write to the second brain: append a fact/learning/note/preference, "
-             "supersede an outdated one, or mark stale. Destructive edits/deletes are "
-             "proposed for the user to confirm, not executed.", "safe", "wired"),
+            ("recall", "Search the user's memory (facts about them, learned notes) and their "
+             "notes and materials; return active matches with provenance.", "safe", "wired"),
+            ("remember", "Write to the user's memory: save a fact, a learned note or a preference, "
+             "supersede an outdated entry, or mark one stale. Deletes are proposed for the "
+             "user to confirm, not executed.", "safe", "wired"),
             ("conversation_search", "Search earlier conversations and return original snippets "
              "with date and an in-app link (0.1.52).", "safe", "wired"),
             ("memory_note", "Edit the always-in-view memory by entry id: \"About you\" and Arslan's "
