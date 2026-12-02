@@ -375,7 +375,8 @@ def test_an_unread_run_cant_read_yarn_or_composer_tokens_and_a_read_command_can(
     if not command_sandbox.available():
         pytest.skip("seatbelt can't start here")
     home = Path(os.path.realpath(tmp_path)) / "home"
-    names = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json")
+    names = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json",
+             "Library/Application Support/pypoetry/auth.toml", "Library/Application Support/dart/pub-tokens.json")
     for name in names:
         (home / name).parent.mkdir(parents=True, exist_ok=True)
         (home / name).write_text("zz-stand-in-token\n")
@@ -387,6 +388,6 @@ def test_an_unread_run_cant_read_yarn_or_composer_tokens_and_a_read_command_can(
         profile = temp / f"{unread_run}.sb"
         profile.write_text(command_sandbox.commands_profile(work, temp=temp, offline=True, unread=unread_run))
         for name in names:
-            ran = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), "/bin/cat", str(home / name)],
+            ran = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), "/bin/cat", str(home / name)],  # argv
                                  capture_output=True, text=True, timeout=30)
             assert ("zz-stand-in-token" in ran.stdout) is (not unread_run), (unread_run, name)

@@ -362,8 +362,12 @@ _SECRETS = (".ssh", "Library/Keychains", ".aws", ".config/gcloud", ".kube", ".do
 
 #: v0.1.66 (#1110 review): build configs that can hold a publish token but that installs and builds read, so a command
 #: Arslan reads keeps reading them; closed for a command it can't read (#1104 hands `unread` to the profile): Yarn 2+'s
-#: `npmAuthToken` (publishes to the npm and Yarn registries), Composer's tokens (private package hosts, GitHub).
-_UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json")
+#: `npmAuthToken` (publishes to the npm and Yarn registries), Composer's tokens (private package hosts, GitHub), Poetry's
+#: repository credentials, Dart's tokens for third-party pub servers.
+_UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json",
+                   # #1110 round 2: Poetry stats its auth.toml at startup (a closed one fails every Poetry command:
+                   # PermissionError on Python 3.9/3.11/3.12), and pub reads its third-party server tokens on install
+                   "Library/Application Support/pypoetry/auth.toml", "Library/Application Support/dart/pub-tokens.json")
 
 
 def unread_secrets() -> list[Path]:
