@@ -165,19 +165,22 @@ def _purpose(command: str) -> dict:
     return json.loads(_reading(command))       # a fresh dict each time: the cached value is never shared
 
 
-def _wait_and_run(span_ms: int | None, ran: Any) -> dict:
-    """v0.1.66 (user, 2026-12-02): the time a step waited for the user's click apart from the time it ran. The run
-    window is the command's own (`ran`: {started, ended} in epoch seconds, set around the process by the executor,
-    #1094, the one field the Changes attribution reads too), read from the step's `detail.ran`, which keeps it whole:
-    result_raw is cut at 2000 characters and `ran` is its last key, so a long output loses it there. The wait is the
-    rest of the step's span. {} when the step carries no window (other tools, runs recorded before #1094)."""
-    if not isinstance(ran, dict) or not isinstance(span_ms, int):
-        return {}
-    started, ended = ran.get("started"), ran.get("ended")
-    if not isinstance(started, (int, float)) or not isinstance(ended, (int, float)) or ended < started:
-        return {}
-    run_ms = int((ended - started) * 1000)
-    return {"run_ms": run_ms, "wait_ms": max(0, span_ms - run_ms)}
+def _wait_and_run(card_wait_ms: Any, ran: Any) -> dict:
+    """v0.1.66 (user, 2026-12-02): the time a step waited for the user's click apart from the time it ran.
+    - The wait is measured, never inferred: only a card for this step that was shown and answered counts (the
+      permission ledger's own wait_ms, put on the step by run_trace.note_card_wait). Time before a run that no card
+      took (a judge's model call, a first checkpoint copy, the sandbox wrapper) is never called a wait (#1096 audit).
+    - The run is the command's own window (`ran`: {started, ended}, #1094), read from the step's `detail.ran`, kept
+      whole there (result_raw is cut at 2000 and `ran` is its last key).
+    {} when neither is there; either one alone when only it is."""
+    out: dict = {}
+    if isinstance(card_wait_ms, int) and card_wait_ms >= 0:
+        out["wait_ms"] = card_wait_ms
+    if isinstance(ran, dict):
+        started, ended = ran.get("started"), ran.get("ended")
+        if isinstance(started, (int, float)) and isinstance(ended, (int, float)) and ended >= started:
+            out["run_ms"] = int((ended - started) * 1000)
+    return out
 
 
 def _command_title(args: dict) -> dict:
@@ -255,7 +258,7 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
         if detail.get("narration"):
             out.append({"kind": "note", "text": detail["narration"]})
         entry = {"kind": "tool", "tool": tool, "ok": ok, "ms": s.duration_ms, "at": utc(s.started_at),
-                 **_wait_and_run(s.duration_ms, detail.get("ran")),
+                 **_wait_and_run(detail.get("card_wait_ms"), detail.get("ran")),
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
                  "detail": plain(tool, _args(detail), _result(detail) | ({"_plan": detail["plan"]} if isinstance(
                      detail.get("plan"), list) else {}), ok=ok, summary=detail.get("summary") or "")}

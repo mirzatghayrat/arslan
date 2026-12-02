@@ -30,6 +30,14 @@ export interface PlanView {
 }
 
 const STATUSES = new Set<PlanStatus>(["pending", "in_progress", "done"]);
+
+/** An item's identity across lists: its text without counts or progress. update_plan's own description tells the
+ * model to keep counts in the text ("collect jobs 6/10"), so "6/10" becoming "7/10" is the same item, not a new one
+ * (#1096 audit). Digits, "n/m", percentages and brackets around them are dropped; case and spacing too. */
+export function itemKey(text: string): string {
+  return text.toLowerCase().replace(/[(（[【]?\s*\d+(?:[.,]\d+)?\s*(?:\/\s*\d+|%|％)?\s*[)）\]】]?/g, " ")
+    .replace(/\s+/g, " ").trim();
+}
 const MAX_ITEMS = 12;            // turn_plan.MAX_ITEMS: the frame never carries more
 
 /** The list an update_plan step carries, or null for any other step (or a plan that was refused). */
@@ -52,15 +60,16 @@ export function planView(entries: ProcessEntry[]): PlanView | null {
   for (const entry of entries.slice(first)) {
     const plan = planOf(entry);
     if (plan) {
-      const named = new Set(plan.map((i) => i.text));
-      for (const row of rows) if (!named.has(row.text) && row.status !== "done") row.dropped = true;
+      const named = new Set(plan.map((i) => itemKey(i.text)));
+      for (const row of rows) if (!named.has(itemKey(row.text)) && row.status !== "done") row.dropped = true;
       // A new item goes after the last item this list kept; with none kept before it, before the next one kept; with
       // none kept at all, at the end (after what was dropped).
       let after = -1;
       plan.forEach((item, k) => {
-        const at = rows.findIndex((r) => r.text === item.text);
-        if (at >= 0) { Object.assign(rows[at], { status: item.status, dropped: false }); after = at; return; }
-        const next = plan.slice(k + 1).map((p) => rows.findIndex((r) => r.text === p.text)).find((i) => i >= 0);
+        const at = rows.findIndex((r) => itemKey(r.text) === itemKey(item.text));
+        // the same item, shown with its newest text (its count moved)
+        if (at >= 0) { Object.assign(rows[at], { text: item.text, status: item.status, dropped: false }); after = at; return; }
+        const next = plan.slice(k + 1).map((p) => rows.findIndex((r) => itemKey(r.text) === itemKey(p.text))).find((i) => i >= 0);
         const where = after >= 0 ? after + 1 : next ?? rows.length;
         rows.splice(where, 0, { ...item, entries: [], added: seenFirst, dropped: false });
         after = where;

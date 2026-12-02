@@ -220,14 +220,28 @@ def test_a_legacy_argv_call_is_titled_and_shown_from_what_ran():
 # ── v0.1.66 plan card (the cloud audit's points) ─────────────────────────────────────────────────────────────────
 
 def test_a_command_step_splits_the_wait_for_a_click_from_its_run():
-    # #1094 keeps the window whole on the step (`detail.ran`); result_raw, cut at 2000, has lost it on a long output
+    # The wait is the card's own (permissions._ask, via run_trace onto the step), never the span minus the run (#1096
+    # audit); the run is #1094's window, kept whole on the step though result_raw is cut at 2000.
     detail = {"args_full": '{"command": "rm -rf build"}', "result_raw": '{"exit_code": 0, "stdout": "' + "x" * 1990,
-              "ran": {"started": 100.0, "ended": 101.25}}
+              "ran": {"started": 100.0, "ended": 101.25}, "card_wait_ms": 7400}
     rows = [RunStep(run_id=1, seq=0, kind="tool_call", ref={"tool": "run_command", "ok": True}, detail=detail, duration_ms=9000)]
     entry = run_process.entries(rows, raw=False)[0]
-    assert entry["run_ms"] == 1250 and entry["wait_ms"] == 7750
-    rows[0].detail = {"args_full": '{"command": "ls"}', "result_raw": '{"exit_code": 0}'}     # no window: no split
-    assert "wait_ms" not in run_process.entries(rows, raw=False)[0]
+    assert entry["run_ms"] == 1250 and entry["wait_ms"] == 7400
+    rows[0].detail = {**detail, "card_wait_ms": None}                  # no card shown: 9 s span, never a "wait"
+    entry = run_process.entries(rows, raw=False)[0]
+    assert "wait_ms" not in entry and entry["run_ms"] == 1250
+
+
+def test_a_shown_cards_wait_lands_on_its_own_call():
+    from server.orchestrator import run_trace
+    with run_trace.collecting() as trace:
+        with run_trace.handling_call():
+            run_trace.note_card_wait(3000)
+            run_trace.note_card_wait(1500)                              # two cards on one call add up
+            run_trace.record(tool="run_command", args={"command": "x"}, result={"ok": True}, ok=True, error=None, ms=1)
+        with run_trace.handling_call():
+            run_trace.record(tool="run_command", args={"command": "y"}, result={"ok": True}, ok=True, error=None, ms=1)
+    assert [e.get("card_wait_ms") for e in trace] == [4500, None]
 
 
 def test_a_command_that_left_the_sandbox_is_marked_so():

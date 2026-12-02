@@ -200,3 +200,35 @@ describe("#1093 round 2 follow-ups", () => {
     expect(ui.steps.map((s) => s.kind)).toEqual(["tool_call"]);
   });
 });
+
+
+describe("an item whose count moves is the same item (#1096 audit)", () => {
+  it("follows update_plan's own example: 'collect jobs 6/10' then '7/10' is one row, newest text, no tags", () => {
+    const view = planView([
+      plan(["find sources", "done"], ["collect jobs 6/10", "in_progress"], ["save table", "pending"]), read("a"),
+      plan(["find sources", "done"], ["collect jobs 7/10", "in_progress"], ["save table", "pending"]), read("b"),
+      plan(["find sources", "done"], ["collect jobs 10/10", "done"], ["save table", "in_progress"]),
+    ])!;
+    expect(view.items.map((i) => [i.text, i.status, i.added, i.dropped, i.entries.length])).toEqual([
+      ["find sources", "done", false, false, 0], ["collect jobs 10/10", "done", false, false, 2],
+      ["save table", "in_progress", false, false, 0]]);
+  });
+
+  it("still tells a real change apart", async () => {
+    const { itemKey } = await import("../lib/plan");
+    expect(itemKey("collect jobs (6/10)")).toBe(itemKey("collect jobs 7 / 10"));
+    expect(itemKey("收集岗位 6/10")).toBe(itemKey("收集岗位 9/10"));
+    expect(itemKey("collect jobs")).not.toBe(itemKey("save table"));
+  });
+});
+
+
+describe("a wait is measured, never inferred (#1096 audit)", () => {
+  it("splits only where a card's wait was recorded; a long run with no card keeps one time", () => {
+    render(<ProcessList live={[{ ...run("make"), ms: 9000, runMs: 1200 },                 // no card: 7.8 s of setup
+      { ...run("rm -rf build"), ms: 9000, waitMs: 7400 }]} />);                         // a card, no run window
+    const times = screen.getAllByTestId("step-time").map((e) => e.textContent ?? "");
+    expect(times[0]).not.toContain("process.wait");
+    expect(times[1]).toContain("process.waitTotal");
+  });
+});

@@ -26,7 +26,7 @@ export function toEntries(out: RunProcessOut): ProcessEntry[] {
     ? { kind: "note", text: e.text ?? "", status: "ok" }
     : { kind: "tool", tool: e.tool, status: e.ok ? "ok" : "error", ms: e.ms ?? null, argsSummary: e.args_summary,
         summary: e.summary, detail: e.detail, raw: e.raw, refused: e.refused,
-        ...(typeof e.run_ms === "number" && typeof e.wait_ms === "number" ? { runMs: e.run_ms, waitMs: e.wait_ms } : {}) });
+        ...(typeof e.run_ms === "number" ? { runMs: e.run_ms } : {}), ...(typeof e.wait_ms === "number" ? { waitMs: e.wait_ms } : {}) });
 }
 
 const mono = "font-mono text-[11px] leading-relaxed";
@@ -176,6 +176,14 @@ export function Mark({ status, refused }: { status: ProcessEntry["status"] | "sa
 /** A wait shorter than this is the card's own round trip, not the user deciding: the line keeps one time. */
 export const WAIT_SHOWN_MS = 1000;
 
+/** A step's time: split into the wait for a card the user answered and the command's own run, only where that wait
+ * was measured (a card was shown); never a span minus a run, which would call setup time a wait (#1096 audit). */
+function stepTime(entry: ProcessEntry, t: (k: string, o?: Record<string, unknown>) => string): string {
+  if (entry.waitMs == null || entry.waitMs < WAIT_SHOWN_MS) return fmtDuration(entry.ms ?? 0);
+  return entry.runMs != null ? t("process.waitRun", { wait: fmtDuration(entry.waitMs), run: fmtDuration(entry.runMs) })
+    : t("process.waitTotal", { wait: fmtDuration(entry.waitMs), total: fmtDuration(entry.ms ?? 0) });
+}
+
 /** What Arslan said, whole, as its own line before the steps it introduces (never cut, never a step's weight). */
 export function NoteLine({ text, testid = "process-note" }: { text: string; testid?: string }) {
   return (
@@ -204,8 +212,7 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
         <Mark status={entry.status} refused={!!entry.refused} />
         <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
         {entry.ms != null && entry.status !== "running" && <span className="shrink-0 font-mono text-[10.5px] text-subtle-foreground"
-          data-testid="step-time">{entry.waitMs != null && entry.runMs != null && entry.waitMs >= WAIT_SHOWN_MS
-            ? t("process.waitRun", { wait: fmtDuration(entry.waitMs), run: fmtDuration(entry.runMs) }) : fmtDuration(entry.ms)}</span>}
+          data-testid="step-time">{stepTime(entry, t)}</span>}
       </button>
       {open && <StepDetailView detail={entry.detail} raw={entry.raw} />}
     </div>
