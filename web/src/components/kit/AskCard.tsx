@@ -88,6 +88,7 @@ export function AskCard(p: AskCardProps) {
   const top = useLayer(p.keys !== false);
   const root = useRef<HTMLElement>(null);
   const saidId = useId();
+  const titleId = useId();     // the effect line (v0.1.66) review: the title is read first, then the model's words (`said`)
   // Within ANSWER_GUARD_MS of this card coming up in a queue, no answer is for it (see guard.ts).
   const guarded = useAnswerGuard();
   const held = useAnswerHeld();                                     // the same hold, to be seen: Allow and No look disabled while it lasts
@@ -107,7 +108,7 @@ export function AskCard(p: AskCardProps) {
   }, [p.safeDefault, p.declineTestId]);
   return (
     <section ref={root} data-testid={p.testId ?? "ask-card"} role="alertdialog" aria-label={p.who}
-      aria-describedby={p.said ? saidId : undefined} {...p.attrs}
+      aria-describedby={p.said ? `${titleId} ${saidId}` : undefined} {...p.attrs}
       className={`flex w-full max-w-[460px] flex-col gap-3.5 rounded-2xl border border-border bg-surface px-5 pb-4 pt-[18px] text-foreground shadow-kit ${p.className ?? ""}`}>
       {/* The default asker ("Arslan is asking") is no longer printed (the user: drop the small heading); another one (a background
           job) still is, as it is the only place some cards say who is asking. */}
@@ -129,13 +130,13 @@ export function AskCard(p: AskCardProps) {
         </div>
       </header> : null}
       <div className="flex flex-col gap-1">
-        <h3 className="text-[16px] font-semibold leading-[1.45] [overflow-wrap:anywhere]">{p.title}</h3>
+        <h3 id={titleId} className="text-[16px] font-semibold leading-[1.45] [overflow-wrap:anywhere]">{p.title}</h3>
         {p.purposeFrom ? <span data-testid="ask-purpose-from" className="text-[11px] text-muted-foreground">
           {t(p.purposeFrom === "arslan" ? "kit.purposeFromArslan" : "kit.purposeFromCommand")}</span> : null}
       </div>
       {p.said ? (
         <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="-mt-1.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
-          <span className="text-subtle-foreground">{t("kit.arslanSays")}</span>{p.said}
+          <span data-testid="ask-said-label" className="font-medium text-muted-foreground">{t("kit.arslanSays")}</span>{p.said}
         </p>
       ) : null}
       {p.touches || p.riskRow ? (
