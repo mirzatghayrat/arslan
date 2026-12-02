@@ -346,7 +346,8 @@ def test_a_pty_another_sandboxed_command_holds_stays_closed(tmp_path):
     finally:
         if holder.poll() is None:
             holder.kill()
-    assert other.returncode != 0 and "Operation not permitted" in other.stderr
+    # round 2: the refusal names the holder's pty (os.open's PermissionError names the path; openpty's wouldn't)
+    assert other.returncode != 0 and "Operation not permitted" in other.stderr and name in other.stderr
     assert (tmp_path / "got").read_bytes() == b""
 
 
@@ -377,7 +378,8 @@ def test_holding_a_pty_of_its_own_opens_no_other_terminal(tmp_path, terminal, ef
                               env={**os.environ, "TMPDIR": str(tmp_path)}, capture_output=True, text=True, timeout=15,
                               stdin=subprocess.DEVNULL, start_new_session=True)
     result = under(_commands(tmp_path))
-    assert result.returncode != 0 and "Operation not permitted" in result.stderr, result.stderr
+    assert result.returncode != 0 and "Operation not permitted" in result.stderr and name in result.stderr, \
+        result.stderr                                         # round 2: the test's pty, not its own openpty
     assert "zz-secret" not in result.stdout and b"zz-w" not in _drain(master)
     assert (termios.tcgetattr(slave)[3] & termios.ECHO) == echo
     control = under(_commands(tmp_path, terminals=True))           # the base with its ptys open reaches it
