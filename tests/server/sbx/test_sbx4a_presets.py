@@ -83,12 +83,13 @@ def test_tty_devices_are_the_bases_own_filters():
 
 
 def test_nothing_reopens_the_terminal_after_the_closures(home):
-    from server.services.sandbox_profile import TTY_DEVICES
+    from server.services.sandbox_profile import BSD_PTYS, TTY_DEVICES
     for name, text in _presets(home).items():
         lines = text.splitlines()
         start = lines.index("(deny pseudo-tty)")
         closures = lines[start - 3:start + 1]
-        filters = " ".join(TTY_DEVICES)
+        # #1075: the MCP presets also close the BSD ptys (`/dev/ptyXX`, `/dev/ttyXX`)
+        filters = " ".join([*TTY_DEVICES, BSD_PTYS] if name.startswith("mcp") else TTY_DEVICES)
         assert closures[0] == f"(deny file-read* file-write* {filters})", name
         # Astra (#666, P1): the base's explicit file-write-data grant survives a wildcard deny; the exact
         # operations are denied by name (measured: bytes reached another terminal's master before this).

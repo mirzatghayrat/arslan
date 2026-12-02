@@ -45,7 +45,7 @@ export default function AppearanceSection({ language, onLanguageChange, ocrLangu
   return (
     <div className="bg-surface/60 border border-border rounded-2xl p-4 sm:p-6 space-y-6">
       <div className="flex items-center gap-2 pb-4 border-b border-border/50 select-none">
-        <Palette className="w-4.5 h-4.5 text-primary" />
+        <Palette className="w-4.5 h-4.5 text-primary-text" />
         <h3 className="text-xs font-semibold font-sans text-foreground leading-snug">{t('settings.sectionAppearance')}</h3>
       </div>
 

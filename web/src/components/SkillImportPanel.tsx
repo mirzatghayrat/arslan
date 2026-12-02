@@ -115,7 +115,7 @@ export default function SkillImportPanel({ onImported }: { onImported?: () => vo
                     <span className="text-[9px] font-mono text-subtle-foreground">{Math.round(s.body_bytes / 100) / 10}KB</span>
                   )}
                   {s.scripts.length > 0 && (
-                    <span className="text-[9px] font-mono bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+                    <span className="text-[9px] font-mono bg-primary/10 text-primary-text px-1.5 py-0.5 rounded">
                       {t('capabilities.import.scripts_n', { n: s.scripts.length })}
                     </span>
                   )}
@@ -149,7 +149,7 @@ export default function SkillImportPanel({ onImported }: { onImported?: () => vo
                   type="button"
                   onClick={() => doImport(s.path)}
                   disabled={!s.importable || busyPath === s.path}
-                  className="px-3 py-1 bg-primary/10 hover:bg-primary/20 border border-primary/30 text-primary text-[10px] font-mono uppercase rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed shrink-0 flex items-center gap-1"
+                  className="px-3 py-1 bg-primary/10 hover:bg-primary/20 border border-primary/30 text-primary-text text-[10px] font-mono uppercase rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed shrink-0 flex items-center gap-1"
                 >
                   {busyPath === s.path ? <RefreshCcw className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
                   <span>{t('capabilities.import.import')}</span>

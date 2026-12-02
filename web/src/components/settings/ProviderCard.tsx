@@ -62,14 +62,14 @@ export default function ProviderCard({
         onClick={() => onSelect(config.id)}
         className="w-full flex items-center gap-4 px-3 py-5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
-        <span className="flex items-center justify-center w-10 h-10 text-primary/80 shrink-0"><Cpu className="w-6 h-6" /></span>
+        <span className="flex items-center justify-center w-10 h-10 text-primary-text/80 shrink-0"><Cpu className="w-6 h-6" /></span>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             <span className="text-sm font-sans font-semibold text-foreground truncate">
               {label}
             </span>
             {config.is_primary && (
-              <span className="inline-flex items-center gap-1 text-primary bg-primary/8 rounded-md px-1.5 py-0.5 text-[10px] flex-shrink-0" title={t('settings.primary')}>
+              <span className="inline-flex items-center gap-1 text-primary-text bg-primary/8 rounded-md px-1.5 py-0.5 text-[10px] flex-shrink-0" title={t('settings.primary')}>
                 <span>{t('settings.primary')}</span>
               </span>
             )}

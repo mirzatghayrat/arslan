@@ -232,7 +232,7 @@ export default function ModelCombobox({
             disabled={disabled}
             aria-label={t("settings.modelRefresh")}
             title={t("settings.modelRefresh")}
-            className="flex-shrink-0 p-2 text-subtle-foreground hover:text-primary border border-border hover:border-primary/50 rounded-xl transition-colors disabled:opacity-50"
+            className="flex-shrink-0 p-2 text-subtle-foreground hover:text-primary-text border border-border hover:border-primary/50 rounded-xl transition-colors disabled:opacity-50"
           >
             <RefreshCw className="w-3 h-3" />
           </button>
@@ -277,7 +277,7 @@ export default function ModelCombobox({
                   "text-xs font-mono select-none cursor-pointer",
                   "transition-colors duration-75",
                   isHighlighted && !isSelected ? "bg-surface-raised text-foreground" : "",
-                  isSelected ? "text-primary bg-primary/10" : "text-foreground",
+                  isSelected ? "text-primary-text bg-primary/10" : "text-foreground",
                 ]
                   .filter(Boolean)
                   .join(" ")}
@@ -294,7 +294,7 @@ export default function ModelCombobox({
                   {caps.map((cap) => (
                     <span
                       key={cap}
-                      className="px-1 py-0.5 text-[9px] font-mono rounded bg-primary/10 text-primary border border-primary/20"
+                      className="px-1 py-0.5 text-[9px] font-mono rounded bg-primary/10 text-primary-text border border-primary/20"
                     >
                       {t(CAP_KEYS[cap])}
                     </span>

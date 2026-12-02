@@ -215,7 +215,7 @@ export default function RememberedAnswers({ titles = {}, onOpenConversation, onL
                 <span data-testid="remembered-block-title" className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground"
                   title={isolate(b.title || t('remembered.untitled'))}><Escaped text={b.title || t('remembered.untitled')} /></span>
                 {onOpenConversation && <button type="button" data-testid="remembered-open" onClick={() => onOpenConversation(b.id)}
-                  className="shrink-0 text-[12px] text-primary hover:underline">{t('remembered.open')}</button>}
+                  className="shrink-0 text-[12px] text-primary-text hover:underline">{t('remembered.open')}</button>}
                 <button type="button" data-testid="remembered-revoke-all"
                   onClick={() => { for (const g of blockGrants(b)) void revoke('grant', g.id); }}
                   className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground">{t('remembered.revokeAll')}</button>

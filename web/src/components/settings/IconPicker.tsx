@@ -17,7 +17,7 @@ export default function IconPicker() {
           onChange={() => void select(option)} className="sr-only" />
         <img src={`/brand/${option}.png?v=20260923`} alt="" draggable={false} className="h-20 w-20 object-contain" />
         <span className="text-center text-xs font-medium leading-relaxed">{t(`settings.appIcon_${option}`)}</span>
-        {style === option && <Check aria-hidden className="absolute right-2 top-2 h-4 w-4 text-primary" />}
+        {style === option && <Check aria-hidden className="absolute right-2 top-2 h-4 w-4 text-primary-text" />}
       </label>)}
     </div>
     {error && <p role="alert" className="text-xs leading-relaxed text-danger">{t('settings.appIconError')}</p>}

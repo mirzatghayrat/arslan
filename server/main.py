@@ -437,13 +437,6 @@ async def lifespan(app: FastAPI):
         await judgment.prune()
     except Exception as exc:  # noqa: BLE001
         logger.warning("judgment ledger prune failed (non-fatal): %s", exc)
-    # JUDGE1 (the user, 2026-10-31): drop ledger rows holding memory text from before digests. After the prune, in
-    # its own try, so a failure here neither skips the prune nor reads as a prune failure (#582 review, L3).
-    try:
-        from server.services import judgment
-        await judgment.drop_unredacted()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("judgment ledger clean failed (non-fatal): %s", exc)
 
     # S3-M1: sweep orphaned 'recording' rows to 'interrupted' — a run never
     # survives a process restart (the run registry is process-local). Best-effort.
@@ -566,6 +559,11 @@ async def _shutdown_services(app: FastAPI) -> None:
     await _sandbox_proxy.shutdown()          # SBX-6: the commands' local proxy
     from server.mcp.session import manager as _mcp_manager
     await _mcp_manager.aclose_all()
+    try:
+        from arslan.llm import http_pool
+        await http_pool.aclose_all()        # the model providers' kept-alive connections
+    except Exception as exc:  # noqa: BLE001 — closing them must never block shutdown
+        logger.warning("model provider clients not closed: %s", exc)
     await engine.dispose()
     app.state.shutdown_complete = cleanup_complete
 

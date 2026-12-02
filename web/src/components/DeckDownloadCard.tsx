@@ -39,7 +39,7 @@ export default function DeckDownloadCard({
   };
   return (
     <div className="tool-chart flex items-center gap-2.5 max-w-md border border-border-strong bg-background/60 rounded-lg px-3 py-2.5 mt-2">
-      <Presentation className="w-4 h-4 text-primary shrink-0" />
+      <Presentation className="w-4 h-4 text-primary-text shrink-0" />
       <span className="text-[11.5px] text-foreground font-medium flex-1 truncate">
         {filename} · {t('activity.deck_slides', { slides })}
       </span>
@@ -48,7 +48,7 @@ export default function DeckDownloadCard({
         onClick={download}
         title={t('files.download')}
         aria-label={t('files.download')}
-        className="flex items-center gap-1 px-1.5 py-0.5 rounded text-subtle-foreground hover:text-primary hover:bg-primary/10 transition-colors text-[10.5px] font-mono"
+        className="flex items-center gap-1 px-1.5 py-0.5 rounded text-subtle-foreground hover:text-primary-text hover:bg-primary/10 transition-colors text-[10.5px] font-mono"
       >
         <Download className="w-3 h-3" /> .pptx
       </button>

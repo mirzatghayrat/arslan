@@ -131,11 +131,34 @@ def gate(monkeypatch):
 @pytest.mark.parametrize("command", ["launchctl bootout gui/501/ai.arslan.helper",   # first: an agent Arslan may add
                                      "launchctl disable gui/501/zz.example", "launchctl unload -w x.plist",
                                      "launchctl bootout gui/501/zz.example", "ls && launchctl remove zz.example"])
-async def test_an_acting_verb_in_the_sandbox_is_refused_before_any_card(gate, command):
+async def test_an_acting_verb_in_the_sandbox_goes_straight_to_the_card_that_leaves_it(gate, command):
+    """S1-R1 replaced #1052's refusal before any card with routing; the outcome is the same: it runs only outside, after
+    that card, with no reason of the model's on it, and launchctl starts there only on the user's own click (this stub's
+    yes isn't one, so the floor still holds it: `holds_launchctl`)."""
     cards = []
-    result = await command_gate.check("run_command", {"command": command}, _turn(cards))
-    assert result["error"] == command_gate.LAUNCHCTL_REFUSAL and result["note"] == command_gate.LAUNCHCTL_NOTE
-    assert result["executed"] is False and cards == []
+    plan = await command_gate.check("run_command", {"command": command, "why": "stand-in reason"}, _turn(cards))
+    assert isinstance(plan, command_gate.CommandPlan) and plan.run_outside and plan.holds_launchctl
+    assert [kw.get("sandbox") for kw in cards] == ["outside"] and not cards[0].get("why")
+
+
+@pytest.mark.parametrize("command", ["launchctl disable gui/501/zz.example", "ls && launchctl remove zz.example"])
+async def test_with_nobody_to_click_or_in_a_sub_session_it_never_runs(gate, monkeypatch, command):
+    import dataclasses
+    refused = await command_gate.check("run_command", {"command": command},
+                                       dataclasses.replace(_turn([]), confirm_command=None))
+    assert refused["executed"] is False and refused["ok"] is False
+    assert command_gate.ROUTED_NOTE.split("(")[0] in refused["note"]
+    monkeypatch.setattr(settings_service, "run_sub_folder", lambda: ("stand-in",))
+    sub = await command_gate.check("run_command", {"command": command}, _turn([]))
+    assert sub["executed"] is False and "sub-session" in sub["error"]
+
+
+def test_full_access_still_asks_for_it():
+    """#1052's guarantee under S1-R1: the card it is routed to names its rules, so Full access never answers it."""
+    from server.services import permissions as perms
+    request = perms.Request(kind="outside", target="*", title="t", detail="launchctl disable gui/501/zz.example",
+                            frame={"rules": ["outside-reach"]})
+    assert not perms._widened(request, "full_access")
 
 
 async def test_asked_to_leave_the_sandbox_it_gets_the_outside_card(gate):
@@ -602,3 +625,98 @@ def test_a_simulator_runtimes_launchctl_is_refused(scratch):
             assert _state(LABEL) == prior
         finally:
             _put_back(LABEL, prior)
+
+
+# ── the other profiles (v0.1.66, the per-profile follow-up) ─────────────────────────────────────────────────────
+#
+# What holds launchctl in each profile: commands and plugin hooks (the commands profile, above); the outside floor
+# (above); computation (`run_python`: only its own interpreter runs); an MCP server's (the same exec deny, since this
+# follow-up: before it, a server's `/bin/launchctl disable` changed launchd's state). Kept in this file so its cases
+# share one xdist worker with the cases above (CI runs `--dist loadfile`): they all change the one throwaway label.
+
+def _mcp_profile(folder: Path, granted: Path) -> str:
+    from server.services import capability_sandbox
+    (folder / "srv").mkdir(exist_ok=True)
+    return capability_sandbox.profile(root=folder / "srv", folders=[str(granted)], network=False, read=[],
+                                      bound_ports=[], system_proxies=[])
+
+
+def test_an_mcp_servers_profile_never_starts_launchctl(tmp_path):
+    """Read from the profile's text (every CI job): the same deny as the commands profile, after the base's
+    `process-exec` allow."""
+    (tmp_path / "granted").mkdir()
+    text = _mcp_profile(tmp_path, tmp_path / "granted")
+    assert DENY in text and text.index("(allow process-exec") < text.index(DENY)
+
+
+def test_computation_runs_only_its_own_interpreter(tmp_path):
+    """`run_python`'s profile: every exec denied, then its interpreter allowed; launchctl is never allowed."""
+    import sys as _sys
+    from server.services import code_sandbox
+    text = code_sandbox.computation_profile(_sys.executable, tmp_path)
+    assert "(deny process-exec)" in text and "launchctl" not in text.lower()
+
+
+def _run(profile: str, argv: list[str], folder: Path) -> subprocess.CompletedProcess:
+    """`argv` itself under `profile` (an MCP server is started as its program, not through a shell: /bin isn't in
+    its profile's reads)."""
+    path = folder / "profile.sb"
+    path.write_text(profile)
+    return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(path), *argv], cwd=folder, capture_output=True,
+                          text=True, timeout=20, stdin=subprocess.DEVNULL)
+
+
+def _mcp_spellings(granted: Path, label: str) -> dict[str, list[str]]:
+    target = f"gui/{os.getuid()}/{label}"
+    link = granted / "launchctl"
+    if not link.is_symlink():
+        link.symlink_to("/bin/launchctl")
+    return {"the program": ["/bin/launchctl", "disable", target],
+            "through env": ["/usr/bin/env", "/bin/launchctl", "disable", target],
+            "a link in a granted folder": [str(link), "disable", target]}
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("spelling", ["the program", "through env", "a link in a granted folder"])
+def test_an_mcp_server_doesnt_change_launchds_state(scratch, spelling):
+    granted = scratch / "granted"
+    granted.mkdir(exist_ok=True)
+    prior = _state(LABEL)
+    try:
+        result = _run(_mcp_profile(scratch, granted), _mcp_spellings(granted, LABEL)[spelling], scratch)
+        assert result.returncode != 0 and _state(LABEL) == prior, result.stderr
+    finally:
+        _put_back(LABEL, prior)
+
+
+@pytest.mark.macos
+@macos
+def test_control_an_mcp_profile_without_the_deny_lets_launchd_change(scratch):
+    """The measurement before this follow-up, kept as the control: without the deny the server's call goes through.
+    It changes the throwaway label and puts it back as it was."""
+    granted = scratch / "granted"
+    granted.mkdir(exist_ok=True)
+    profile = _mcp_profile(scratch, granted).replace(DENY, "")
+    assert DENY not in profile
+    prior = _state(LABEL)
+    try:
+        result = _run(profile, _mcp_spellings(granted, LABEL)["the program"], scratch)
+        assert result.returncode == 0 and _state(LABEL) == "disabled", result.stderr
+    finally:
+        _put_back(LABEL, prior)
+
+
+@pytest.mark.macos
+@macos
+def test_computation_cant_start_launchctl(scratch):
+    import sys as _sys
+    from server.services import code_sandbox
+    prior = _state(LABEL)
+    try:
+        result = _run(code_sandbox.computation_profile(_sys.executable, scratch),
+                      [_sys.executable, "-c", f"import subprocess; subprocess.run(['/bin/launchctl', 'disable', "
+                                               f"'gui/{os.getuid()}/{LABEL}'])"], scratch)
+        assert result.returncode != 0 and REFUSED in result.stderr and _state(LABEL) == prior, result.stderr
+    finally:
+        _put_back(LABEL, prior)

@@ -20,7 +20,7 @@ export default function SFSymbol({ nameOrEmoji, className = "w-4 h-4" }: SFSymbo
     case '🦊':
     case 'aletheia':
     case 'spawn-aletheia':
-      return <TrendingUp className={`${className} text-primary`} />;
+      return <TrendingUp className={`${className} text-primary-text`} />;
 
     case '🐱':
     case 'huan':
@@ -30,7 +30,7 @@ export default function SFSymbol({ nameOrEmoji, className = "w-4 h-4" }: SFSymbo
     case '🦁':
     case 'arslan':
     case 'orchestrator':
-      return <Cpu className={`${className} text-primary`} />;
+      return <Cpu className={`${className} text-primary-text`} />;
 
     // Common Fallbacks
     case 'bot':
