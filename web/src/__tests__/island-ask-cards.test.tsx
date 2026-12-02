@@ -50,6 +50,32 @@ beforeEach(() => { vi.useFakeTimers(); localStorage.setItem('i18nextLng', 'en');
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 async function mount() { render(<IslandApp />); await advance(20); }
 
+describe('a command card on the island', () => {
+  const CMD = { type: 'propose_run_command', pretty: 'git push origin main', command: 'git', options: ['once'] };
+
+  it('shows the model’s reason as “Arslan says”, under the command (its title no longer carries it, #1089)', async () => {
+    serve([card({ frame: { ...CMD, why: 'Ship the fix\nthe user asked for' } })]);
+    await mount();
+    expect(screen.getByTestId('island-ask-line').textContent).toBe('git push origin main');
+    expect(screen.getByTestId('island-ask-said')).toHaveTextContent('Arslan says: Ship the fix the user asked for');
+    expect(screen.queryByTestId('island-ask-why')).toBeNull();          // never the question: the command is
+  });
+
+  it('with no reason, or one of spaces, there is no row', async () => {
+    for (const why of [undefined, '  \n ']) {
+      serve([card({ frame: { ...CMD, ...(why === undefined ? {} : { why }) } })]);
+      await mount();
+      expect(screen.queryByTestId('island-ask-said')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('askWhy reads a command frame’s why on one line, and a write or a schedule still has none', () => {
+    expect(askWhy(card({ frame: { ...CMD, why: ' a\tb\n c ' } }))).toBe('a b c');
+    expect(askWhy(card({ frame: { type: 'propose_workspace_write', path: 'x', why: 'w' } }))).toBe('');
+  });
+});
+
 describe('what the island says for an action card from the permission layer', () => {
   const ACTION = { type: 'propose_action', kind: 'mcp_tool', target: 'rea/search', title: 'Use rea’s search?', options: ['task', 'conversation'] };
 
@@ -99,9 +125,10 @@ describe('what the island says for an action card from the permission layer', ()
     expect(askLine(card({ frame: { ...ACTION, title: ' \n ', why: 'Look up' } }))).toBe('rea/search');
   });
 
-  it('only an action card has a why here; the island knows which kinds it has words for', () => {
+  it('an action card and (v0.1.66) a command card have a why here; the island knows which kinds it has words for', () => {
     expect(askWhy(card({ frame: { ...ACTION, why: '  Look up  ' } }))).toBe('Look up');
-    expect(askWhy(card({ frame: { type: 'propose_run_command', pretty: 'ls', why: 'because' } }))).toBe('');
+    expect(askWhy(card({ frame: { type: 'propose_run_command', pretty: 'ls', why: 'because' } }))).toBe('because');
+    expect(askWhy(card({ frame: { type: 'propose_schedule', name: 'x', when: 'every: 60', why: 'w' } }))).toBe('');
     expect(askWhy(card({ frame: { type: 'propose_action', kind: 'app', why: 7 } }))).toBe('');
     expect(knowsKind(card({ frame: { ...ACTION, kind: 'desktop_app' } }))).toBe(true);
     expect(knowsKind(card({ frame: ACTION }))).toBe(false);
