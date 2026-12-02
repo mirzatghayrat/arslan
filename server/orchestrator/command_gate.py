@@ -843,32 +843,47 @@ ROUTED_NOTE = ("This command can't work inside the sandbox ({rules}); only the u
 #: A stand-in for the run's temp folder inside the work folder, for the policy's second reading
 #: (`_deletes_only_in_run_temp`).
 _RUN_TEMP_STAND_IN = "./.arslan-run-temp"
-_TMPDIR_EXPANSION = re.compile(r"\$\{TMPDIR\}|\$TMPDIR(?![A-Za-z0-9_])")
+#: #1085 review LOW 3: the one form of the run's temp folder this reads, strictly literal: `"$TMPDIR"`, `"${TMPDIR}"`,
+#: or either followed by a path of plain names (no `$`, glob, escape or `..`), in double quotes, then a word's end.
+_TMPDIR_LITERAL = re.compile(r'"\$(?:\{TMPDIR\}|TMPDIR)((?:/(?!\.\.?(?:/|"))[A-Za-z0-9_.+@-]+)*)/?"(?=$|[\s;&|)])')
+#: What the rest of the line (the temp paths taken out) may not hold: any other expansion, a glob, an escape or a
+#: quote trick, and a word that sets, reads in or sources the environment or moves a file into the temp folder.
+_NOT_LITERAL = re.compile(r"""[$\\`'*?\[\]{}]|\bBASH_ENV\b|\bENV=|\bTMPDIR\b"""
+                          r"""|(?:^|[\s;&|(!])(?:export|declare|typeset|local|readonly|read|source|\.|eval|env|exec|set"""
+                          r"""|unset|mv|ln|cp|rsync|install|ditto)(?=$|[\s;&|)])""")
 
 
 def _deletes_only_in_run_temp(command: str, cwd) -> bool:
-    """S1-R1: every delete `delete-outside` saw in `command` is in the run's own temp folder or the commands cache. The
-    command is read again with `$TMPDIR` (only as an expansion: a command that sets TMPDIR itself, or reads it any
-    other way, fails), the run's temp folder and the commands cache written as a folder inside the work folder; if
-    `delete-outside` still fires (a `..`, a `find -delete`, any other target), it isn't. Fails closed."""
+    """S1-R1: every delete `delete-outside` saw in `command` is in the run's own temp folder or the commands cache.
+    #1085 review LOW 3: only a strictly literal form counts (`_TMPDIR_LITERAL`), and nothing else in the line may
+    expand, glob, escape, set or source anything (`_NOT_LITERAL`). The command is then read again with those paths, the
+    run's temp folder and the commands cache, written as a folder inside the work folder; it goes only if no rule
+    but `force-kill` is left. Fails closed: any other form keeps its card."""
     from server.services import execution_context, run_temp, terminal_policy
     text = str(command or "")
-    if text.count("TMPDIR") != len(_TMPDIR_EXPANSION.findall(text)):
-        return False
-    stand_in = _TMPDIR_EXPANSION.sub(_RUN_TEMP_STAND_IN, text)
+    stand_in = _TMPDIR_LITERAL.sub(lambda m: f'"{_RUN_TEMP_STAND_IN}{m.group(1)}"', text)
     folders = [str(run_temp.cache("commands"))]
     run_id = execution_context.current_run_id()
     if run_id is not None:
         folders.append(str(run_temp.folder(run_id)))
     for folder in sorted({f for f in folders if f}, key=len, reverse=True):
         stand_in = stand_in.replace(folder, _RUN_TEMP_STAND_IN)
-    return stand_in != text and "delete-outside" not in terminal_policy.ask_rules(stand_in, cwd=cwd)
+    if stand_in == text or _NOT_LITERAL.search(stand_in) or ".." in stand_in:
+        return False
+    return terminal_policy.ask_rules(stand_in, cwd=cwd) <= {"force-kill"}
 
 
 def _is_go(command: str, rules: set[str], cwd) -> bool:
-    """S1-R1: every rule is a go rule, and a `delete-outside` deletes only in the run's temp folder or the cache."""
-    return bool(rules) and rules <= GO_RULES and (
-        "delete-outside" not in rules or _deletes_only_in_run_temp(command, cwd))
+    """S1-R1: every rule is a go rule, and a `delete-outside` deletes only in the run's temp folder or the cache.
+    #1085 review MUST 1: decided on the whole reading, not only the rules `ask_rules` names: a line the reader doesn't
+    understand (its `unreadable` is dropped once a named rule matched) is never go. A launchctl verb that acts never
+    gets here: `_routers` sends it out first."""
+    from server.services import terminal_policy
+    if not rules or not rules <= GO_RULES:
+        return False
+    if terminal_policy.reading(command).refused:
+        return False
+    return "delete-outside" not in rules or _deletes_only_in_run_temp(command, cwd)
 
 
 def _routers(command: str, rules: set[str]) -> list[str]:
@@ -877,6 +892,8 @@ def _routers(command: str, rules: set[str]) -> list[str]:
     found = rules & ROUTER_RULES
     if "login-items" in found and terminal_policy.runs_crontab(command):
         found = found - {"login-items"}
+    if terminal_policy.launchctl_acts(command):    # #1085 review LOW 2: `outside-reach` is named only with no other rule
+        found = found | {"outside-reach"}
     return sorted(found)
 
 

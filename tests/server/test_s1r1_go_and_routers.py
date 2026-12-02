@@ -274,3 +274,93 @@ def test_a_refusal_elsewhere_keeps_the_general_note():
 def test_every_tool_named_is_for_a_folder_the_sandbox_closes():
     """One list of what is closed: `SECRET_TOOLS` is keyed by `_SECRETS`' own entries."""
     assert set(command_sandbox.SECRET_TOOLS) <= set(command_sandbox._SECRETS)
+
+
+def test_the_windows_confirm_command_passes_once_through():
+    """#1085 review LOW 5: the chat window's `confirm_command` (server/ws/arslan.py) hands every keyword of
+    `Confirmations.command` on, `once` included; without it a routed card in the window would offer "In this
+    conversation". Read from the source, since that callback is built inside the socket handler."""
+    import ast
+    import inspect
+    from pathlib import Path
+    from server.services import command_confirm
+    tree = ast.parse(Path("server/ws/arslan.py").read_text())
+    [shell] = [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "confirm_command"]
+    [call] = [n for n in ast.walk(shell) if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "command"]
+    handed = {k.arg: ast.unparse(k.value) for k in call.keywords}
+    wanted = [p.name for p in inspect.signature(command_confirm.Confirmations.command).parameters.values()
+              if p.kind is inspect.Parameter.KEYWORD_ONLY]
+    assert "once" in wanted and all(handed.get(name) == name for name in wanted), (wanted, handed)
+
+
+# ── #1085 review: go is decided on the whole reading ──────────────────────────────────────────────────────────────
+
+UNREAD_CURL = "c=cu; c=${c}rl; $c -s https://example.com/x"
+
+
+async def test_an_unread_line_alone_runs_offline_with_no_card_as_on_main(gate):
+    cards = []
+    plan = await _check(UNREAD_CURL, cards)
+    assert cards == [] and plan.offline_reason == "unreadable"
+
+
+@pytest.mark.parametrize("go", ["; pkill -9 zz-none", "; kill -9 4242", '; rm -rf "$TMPDIR/x"'])
+async def test_a_go_rule_never_hides_an_unread_line(gate, go):
+    """MUST 1: `ask_rules` drops `unreadable` once a named rule matched; a go rule beside an unread line still gets its
+    card, never a run with no card (and online)."""
+    cards = []
+    await _check(UNREAD_CURL + go, cards)
+    assert len(cards) == 1, cards
+
+
+async def test_with_the_network_asked_for_a_go_rule_keeps_the_unread_lines_card(gate):
+    cards = []
+    await _check(UNREAD_CURL, cards, network=True)
+    assert len(cards) == 1
+    cards = []
+    await _check(UNREAD_CURL + '; rm -rf "$TMPDIR/x"', cards, network=True)
+    assert len(cards) == 1, cards
+
+
+async def test_with_home_as_the_work_folder_a_go_rule_keeps_the_unread_lines_card(gate):
+    async def yes():
+        return True
+    gate.setattr(command_gate, "_work_folder_holds_home", yes)
+    for command in (UNREAD_CURL, UNREAD_CURL + "; kill -9 4242"):
+        cards = []
+        await _check(command, cards)
+        assert len(cards) == 1, command
+
+
+@pytest.mark.parametrize("command", ["kill -9 4242; launchctl bootout gui/501/zz.example",
+                                     'rm -rf "$TMPDIR/x" && launchctl disable gui/501/zz.example',
+                                     "pbpaste; launchctl bootout gui/501/zz.example"])
+async def test_a_launchctl_verb_beside_another_rule_routes_out(gate, command):
+    """LOW 2: `outside-reach` is named only with no other rule; a launchctl verb that acts routes out whatever else
+    matched (main refused these), and the card's rules say launchctl."""
+    cards = []
+    plan = await _check(command, cards)
+    assert [c.get("sandbox") for c in cards] == ["outside"] and plan.holds_launchctl
+
+
+async def test_a_card_that_leaves_with_a_launchctl_verb_names_it(execution_db, gate):
+    from server.services import command_confirm
+    asker = _Asker()
+    with permissions.asking_with(asker):
+        await command_confirm.Confirmations("c-s1r1").command("pbpaste; launchctl bootout gui/501/zz.example", [],
+                                                             sandbox="outside", once=True)
+    assert "outside-reach" in asker.frames[0]["rules"], asker.frames[0]
+
+
+@pytest.mark.parametrize("command", [
+    'export TMP\\DIR=/; rm -rf "$TMPDIR/x"', "read -r TMP''DIR; rm -rf \"$TMPDIR/x\"",
+    'declare -x TMP\\DIR=/; rm -rf "$TMPDIR/x"', '. ./env.sh; rm -rf "$TMPDIR/x"',
+    'BASH_ENV=./env.sh bash -c \'rm -rf "$TMPDIR/x"\'', 'rm -rf "$TMPDIR/$x"', 'rm -rf "$TMPDIR"/.?/.?',
+    "rm -rf \"$TMPDIR/\"$'\\x2e\\x2e'", 'mv ~/a "$TMPDIR/x" && rm -rf "$TMPDIR/x"', 'rm -rf $TMPDIR/x',
+    'rm -rf "$TMPDIR/../x"'])
+async def test_only_a_strictly_literal_temp_path_goes(gate, command):
+    """LOW 3: anything but a quoted `"$TMPDIR/<plain names>"`, with nothing in the line that sets, reads in, sources or
+    moves, keeps its card."""
+    cards = []
+    await _check(command, cards)
+    assert len(cards) == 1, command

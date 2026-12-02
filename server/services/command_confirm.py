@@ -103,7 +103,12 @@ class Confirmations:
         # read when that is one of them; the card's risk row names each and takes the worst.
         # SMART-8 (#689): every card's title is its plain purpose in the user's language (the iPhone's heading).
         lang = await card_purpose.language()
-        rules = sorted(terminal_policy.ask_rules(shell, cwd=cwd, outside=outside))
+        rules = terminal_policy.ask_rules(shell, cwd=cwd, outside=outside)
+        if outside and terminal_policy.launchctl_acts(shell):
+            # #1085 review LOW 2: `outside-reach` is named only when no other rule matched, so a card that leaves the
+            # sandbox with a launchctl verb in it says so (and Full access still asks), whatever else matched.
+            rules = rules | {"outside-reach"}
+        rules = sorted(rules)
         unreadable = UNREADABLE.get(verdict.reason, "") if verdict.rule == terminal_policy.UNREADABLE else ""
         pushed = await _pushed_ci(shell, cwd) if "git-push" in rules and not remote_host else []     # HR-2b
         outcome = (card_purpose.consequence(shell, lang)
