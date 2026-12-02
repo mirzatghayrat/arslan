@@ -115,7 +115,7 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
 }
 
 function Mark({ status }: { status: ProcessEntry["status"] }) {
-  return status === "running" ? <MatrixSpinner size={12} className="shrink-0 text-primary" />
+  return status === "running" ? <MatrixSpinner size={12} className="shrink-0 text-primary-text" />
     : status === "error" ? <X className="h-3 w-3 shrink-0 text-danger" aria-hidden />
     : <Check className="h-3 w-3 shrink-0 text-success" aria-hidden />;
 }

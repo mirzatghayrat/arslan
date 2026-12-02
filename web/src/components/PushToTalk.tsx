@@ -125,7 +125,7 @@ export default function PushToTalk({
       className={[
         'flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-mono transition-colors select-none',
         held
-          ? 'border-primary bg-primary/10 text-primary'
+          ? 'border-primary bg-primary/10 text-primary-text'
           : 'border-border text-muted-foreground hover:border-primary/40',
         disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
       ].join(' ')}

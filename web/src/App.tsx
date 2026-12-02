@@ -742,7 +742,7 @@ export default function App() {
                   onClick={() => workbench.toggle()}
                   className={`flex items-center px-2 py-1.5 rounded-lg border transition-colors ${
                     workbench.open
-                      ? 'border-primary/30 bg-primary/5 text-primary'
+                      ? 'border-primary/30 bg-primary/5 text-primary-text'
                       : 'border-border text-muted-foreground hover:text-foreground'
                   }`}
                 >

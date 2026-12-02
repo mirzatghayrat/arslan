@@ -89,7 +89,7 @@ export default function ModelPicker({ configs, current, need, onPick, label }: {
           className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-not-allowed">
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5 text-[12.5px] font-medium">
-              <span className="truncate">{m?.display_name || choice.model}</span>{selected && <Check size={12} className="shrink-0 text-primary" />}</span>
+              <span className="truncate">{m?.display_name || choice.model}</span>{selected && <Check size={12} className="shrink-0 text-primary-text" />}</span>
             <span className="block truncate font-mono text-[10.5px] text-subtle-foreground">{provider} · {choice.model}</span>
             {why && <span className="block text-[11px] text-danger" data-testid="model-why">{why}</span>}
           </span>

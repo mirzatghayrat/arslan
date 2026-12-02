@@ -25,7 +25,7 @@ export default function FilterChips({
             onClick={() => onSelect(c.id)}
             className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-mono uppercase tracking-wider transition-all ${
               on
-                ? "bg-primary/15 border-primary/40 text-primary"
+                ? "bg-primary/15 border-primary/40 text-primary-text"
                 : "bg-surface border-border text-muted-foreground hover:text-foreground hover:border-border-strong"
             }`}
           >
@@ -33,7 +33,7 @@ export default function FilterChips({
             {c.count !== undefined && (
               <span
                 className={`px-1.5 rounded-full text-[9px] leading-4 ${
-                  on ? "bg-primary/20 text-primary" : "bg-surface-raised text-subtle-foreground"
+                  on ? "bg-primary/20 text-primary-text" : "bg-surface-raised text-subtle-foreground"
                 }`}
               >
                 {c.count}

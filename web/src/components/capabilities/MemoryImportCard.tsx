@@ -58,7 +58,7 @@ export default function MemoryImportCard({ card, callId, ticks, onTicks, expires
           {parts.length > 0 && <span>{t("discover.import_leftCount", { count: card.left_out.length,
             parts: parts.join(t("discover.import_partJoin")) })}</span>}
           {parts.length > 0 && <button type="button" data-testid="memory-import-left-toggle" aria-expanded={open}
-            onClick={() => setOpen(!open)} className="self-start text-[12px] text-primary hover:underline">
+            onClick={() => setOpen(!open)} className="self-start text-[12px] text-primary-text hover:underline">
             {t(open ? "discover.import_hide" : "discover.import_show")}</button>}
           {open && parts.length > 0 && <span data-testid="memory-import-left-list"
             className="grid max-h-[160px] grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 overflow-auto rounded-lg border border-border bg-surface-raised px-2.5 py-2 text-[12px]">

@@ -272,7 +272,7 @@ export default function Sidebar(props: SidebarProps) {
         {onStartInProject && <button type="button" onClick={() => onStartInProject(project.id)}
           aria-label={t("sidebar.newInProject", { name: project.name })} title={t("sidebar.newInProject", { name: project.name })}
           data-testid={`sidebar-project-new-${project.id}`}
-          className="shrink-0 rounded p-0.5 text-subtle-foreground opacity-0 hover:bg-primary/10 hover:text-primary focus:opacity-100 group-hover:opacity-100">
+          className="shrink-0 rounded p-0.5 text-subtle-foreground opacity-0 hover:bg-primary/10 hover:text-primary-text focus:opacity-100 group-hover:opacity-100">
           <Plus size={13} /></button>}
       </div>
       {open && <div className="space-y-0.5 pl-4">
