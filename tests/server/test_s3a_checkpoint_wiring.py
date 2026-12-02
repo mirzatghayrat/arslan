@@ -164,3 +164,18 @@ def test_the_window_is_kept_out_of_what_the_model_reads():  # noqa: F811
                                   {"ok": True, "exit_code": 0, "stdout": "", "ran": {"started": 1.0, "ended": 2.0}},
                                   lambda _: None, [], "", convo)
     assert "ran" not in str(convo[-1]["content"]) and "exit_code" in str(convo[-1]["content"])
+
+
+
+def test_the_window_survives_a_long_output_on_the_step():  # noqa: F811
+    """result_raw is cut at RUN_RAW_CAP and `ran` comes last, so a long command's step keeps it in its own field."""
+    from server.orchestrator import run_trace
+    from server.services.run_recorder import RunRecorder
+    steps = [{"kind": "tool_call", "ref": {"tool": "run_command", "ok": True}, "detail": {}}]
+    with run_trace.collecting():
+        run_trace.record(tool="run_command", args={"command": "yes | head"},
+                         result={"ok": True, "stdout": "y\n" * 5000, "ran": {"started": 10.0, "ended": 12.5}},
+                         ok=True, error=None, ms=None)
+        RunRecorder._merge_tool_trace(None, steps)
+    assert '"ran"' not in steps[0]["detail"]["result_raw"]                 # cut away with the long output
+    assert steps[0]["detail"]["ran"] == {"started": 10.0, "ended": 12.5}

@@ -494,6 +494,8 @@ class RunRecorder:
                             "result_raw": entry["result_raw"], "error": entry.get("error")}
             if entry.get("paths"):
                 s["detail"]["paths"] = entry["paths"]      # INB6: run_trace.record
+            if entry.get("ran"):
+                s["detail"]["ran"] = entry["ran"]          # v0.1.66: the process's window, whatever result_raw kept
             # SBX-7: the denial code only lands on a step of the same tool (a guard from pairing by order).
             same = entry.get("tool") == s["ref"].get("tool")
             denial = entry.get("denial") if same else None
