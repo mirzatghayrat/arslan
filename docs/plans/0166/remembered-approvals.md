@@ -34,7 +34,10 @@ Two cards gain an "Always" choice. Each "Always" is a stored rule that the Setti
 - **Code:** `network` leaves `_NEVER_ALWAYS` (its comment says "Always" waits for a page that lists it, and that page
   exists). `request()` gets an `always_label` and keeps "In this conversation" as its first choice.
 
-### 2. Then commands: `git push` only (decided 2026-12-02; built after this note is approved again)
+### 2. Then commands: `git push` only (moved to beta.2, 2026-12-02)
+
+beta.1 ships remembered sites only. The max review of #1108 found that its checks read state a sandboxed command can move with no card (the local tracking refs, `refs/remotes/<r>/HEAD`, the upstream as the target branch, settings that widen a push). What beta.2 reads instead is in `docs/plans/0166/remembered-push-beta2.md`. The rules below still stand for it.
+
 
 - **An allow-list of one.** beta.1 remembers `git-push` only: to the destination the card reads
   (`git_config_guard.push_destination`, the remote's push URL as the card already shows it). `publish` is off the list
