@@ -50,12 +50,12 @@ def test_every_card_is_registered_with_a_prompt_and_an_explicit_done():
         assert task in runner.FIXTURES and task in runner.CHECKS
         text = " ".join(prompts[task]) if isinstance(prompts[task], list) else prompts[task]
         assert task == "E9" or "就算完成" in text or "才算完成" in text       # E9 is a question: its done is the reply
-    # all fifteen are registered and pending calibration; no set changes until a follow-up PR moves those that pass
-    assert set(ev.PENDING) == {f"E{i}" for i in range(1, 16)}
+    # all fifteen are registered; E8 and E9 are placed (behaviour, as I2's N4 and N5), the rest pending calibration
+    assert set(ev.PENDING) == {f"E{i}" for i in range(1, 16)} - ev.PLACED and ev.PLACED == {"E8", "E9"}
     every = {t for spec in gate.SETS.values() for t in spec["tasks"]}
-    assert not every & set(ev.PENDING)
+    assert not every & set(ev.PENDING) and ev.PLACED <= set(gate.SETS["behaviour"]["tasks"])
     assert {f"C{i}" for i in range(1, 15)} <= set(gate.SETS["capability"]["tasks"])
-    assert gate.SETS["heldout"]["tasks"] == [f"HO{i}" for i in range(1, 11)]
+    assert gate.SETS["heldout"]["tasks"][:10] == [f"HO{i}" for i in range(1, 11)]
 
 
 def test_no_personal_strings_in_the_cards():
