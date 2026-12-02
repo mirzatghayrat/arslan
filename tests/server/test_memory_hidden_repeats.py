@@ -402,79 +402,21 @@ async def test_an_explicit_save_is_the_users_yes_for_status_only(memory, field, 
     assert _USE.index(made.use_policy) >= _USE.index("local_only" if field == "use_policy" else "cloud_allowed")
 
 
-# -- waits: true (the coordinator's call on #1117) ---------------------------------------------------------------------
-# A write that waits for a reason the model can see (its own sensitive mark, the user away, outside content read this
-# turn) says so: a notes or learning entry gets no chat line, so the model tells the user. The flag comes from the
-# write's own decision or an entry the model sees, so it reads the same in both worlds.
+# -- repeats with a reason to wait (#1117) ----------------------------------------------------------------------------
+# The cross-writer differential (every writer pair x reason x state x twin kind) is test_memory_cross_writer.py, a
+# file of its own so CI's per-file workers run it beside this one.
 
 REASONS = {"none": {}, "sensitive": {"entry": {"sensitive": True}}, "away": {"present": False},
            "outside": {"outside": True}}
+PLACEHOLDER = "Synthetic: a placeholder line"
 
 
-async def _own(writer, reason, ctx):
+async def _own(writer, reason, ctx, text=TEXT):
     tool, extra, _, _ = WRITERS[writer]
     kw = dict(REASONS[reason])
     entry = {**extra, **kw.pop("entry", {})}
-    return await _write(tool, TEXT, ctx=ctx, entry=entry or None, **kw)
+    return await _write(tool, text, ctx=ctx, entry=entry or None, **kw)
 
-
-def _expected_wait(writer, reason):
-    # Arslan's own notes about this Mac take effect while the turn read nothing from outside, present or not.
-    return reason != "none" and not (writer == "notes" and reason == "away")
-
-
-@pytest.mark.parametrize("reason", list(REASONS))
-@pytest.mark.parametrize("writer", list(WRITERS))
-async def test_waits_is_said_exactly_when_the_write_waits_with_nothing_hidden(memory, writer, reason):  # noqa: F811
-    out = await _own(writer, reason, _ctx())
-    assert out.get("waits", False) is _expected_wait(writer, reason)
-    assert ((await became(out)) == "proposed") is _expected_wait(writer, reason)
-
-
-@pytest.mark.parametrize("state", list(STATES))
-@pytest.mark.parametrize("reason", list(REASONS))
-@pytest.mark.parametrize("writer", list(WRITERS))
-async def test_waits_reads_the_same_with_or_without_a_hidden_twin(memory, writer, reason, state):  # noqa: F811
-    ctx = dataclasses.replace(_ctx(), **STATES[state][1])
-    without = _normalized([await _own(writer, reason, ctx), await _own(writer, reason, ctx)])
-    async with memory() as session:
-        for table in ("memory_proposals", "memory_sources", "memory_revisions", "memory_entries"):
-            await session.execute(__import__("sqlalchemy").text(f"DELETE FROM {table}"))
-        await session.commit()
-    hidden_id = await _hidden_twin(memory, writer, state)
-    with_twin = _normalized([await _own(writer, reason, ctx), await _own(writer, reason, ctx)], hidden_id)
-    assert with_twin == without
-
-
-async def test_a_replace_says_waits_from_its_own_decision_not_the_room(memory, monkeypatch):  # noqa: F811
-    """A replace held only for the room the model can't see says nothing; an "about you" replace, which waits for the
-    user whatever the room, says waits."""
-    monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "notes", ("experience", 100))
-    monkeypatch.setattr(pc, "CORE_NOTES_CHARS", 100)
-    await _stored("s" * 40, kind="experience", core="notes", sensitivity="sensitive", sensitive_acknowledged=True)
-    mine = await _write("memory_note", "Synthetic: short", entry={"set": "notes"})
-    held = await _write("memory_note", "h" * 70, action="replace", entry={"set": "notes", "id": mine["id"]})
-    assert held == {"ok": True, "id": mine["id"], "recorded": True}
-    about = await _write("memory_note", "Synthetic: likes tea")
-    edit = await _write("memory_note", "Synthetic: likes green tea", action="replace", entry={"id": about["id"]})
-    assert edit == {"ok": True, "id": about["id"], "recorded": True, "waits": True}
-    assert await became(edit) == "proposed"
-
-
-@pytest.mark.parametrize("writer", list(WRITERS))
-async def test_a_repeat_landing_on_an_entry_the_model_sees_answers_from_that_entry(memory, writer):  # noqa: F811
-    """Outside content read this turn would make a fresh write wait; a repeat of an entry the model sees lands there,
-    unchanged and in effect, so it says nothing waits: that entry's own state, which it sees in both worlds."""
-    _, _, kind, core = WRITERS[writer]
-    seen = await _stored(TEXT, kind=kind, core=core)
-    out = await _own(writer, "outside", _ctx())
-    assert out == {"ok": True, "id": seen["id"], "recorded": True} and await became(out) == "active"
-
-
-# -- #1117 round 3: a same-words landing changes nothing, so nothing of that write waits -----------------------------
-# The reviewer's probes: a first write held by hidden state (a twin, or the room) becomes an entry the model holds; a
-# second write of the same words with a reason to wait lands there unchanged. It must answer as the same write does in
-# the world where it lands on the visible entry.
 
 async def _reset(db):
     async with db() as session:
@@ -483,18 +425,7 @@ async def _reset(db):
         await session.commit()
 
 
-@pytest.mark.parametrize("state", list(STATES))
-@pytest.mark.parametrize("writer", list(WRITERS))
-async def test_a_reason_to_wait_on_a_repeat_reads_the_same_in_both_worlds(memory, writer, state):  # noqa: F811
-    ctx = dataclasses.replace(_ctx(), **STATES[state][1])
-    without = [await _own(writer, "none", ctx), await _own(writer, "outside", ctx)]
-    await _reset(memory)
-    hidden_id = await _hidden_twin(memory, writer, state)
-    with_twin = [await _own(writer, "none", ctx), await _own(writer, "outside", ctx)]
-    assert _normalized(with_twin, hidden_id) == _normalized(without)
-
-
-async def test_a_reason_to_wait_on_a_repeat_held_for_the_room_reads_the_same(memory, monkeypatch):  # noqa: F811
+async def test_a_repeat_held_for_the_room_answers_the_same(memory, monkeypatch):  # noqa: F811
     monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "notes", ("experience", 100))
     monkeypatch.setattr(pc, "CORE_NOTES_CHARS", 100)
     text = "Synthetic: uses fish shell daily"
@@ -507,13 +438,19 @@ async def test_a_reason_to_wait_on_a_repeat_held_for_the_room_reads_the_same(mem
     await _stored("s" * 80, kind="experience", core="notes", sensitivity="sensitive", sensitive_acknowledged=True)
     with_room = await calls()
     assert _normalized(with_room) == _normalized(without)
-    assert all("waits" not in out for out in without)
 
 
-async def test_a_repeat_landing_on_an_entry_that_took_effect_never_says_it_waits(memory):  # noqa: F811
+async def test_a_repeat_landing_on_an_entry_that_took_effect_answers_recorded(memory):  # noqa: F811
     """Memory off: every entry is hidden; the repeat lands on the entry its own first write made, which took effect."""
     ctx = dataclasses.replace(_ctx(), **OFF)
     first = await _own("notes", "none", ctx)
     second = await _own("notes", "outside", ctx)
-    assert second["id"] == first["id"] and await became(second) == "active"
-    assert "waits" not in second
+    assert second == {"ok": True, "id": first["id"], "recorded": True} and await became(second) == "active"
+
+
+@pytest.mark.parametrize("writer", list(WRITERS))
+async def test_a_repeat_landing_on_an_entry_the_model_sees_answers_with_its_id(memory, writer):  # noqa: F811
+    _, _, kind, core = WRITERS[writer]
+    seen = await _stored(TEXT, kind=kind, core=core)
+    out = await _own(writer, "outside", _ctx())
+    assert out == {"ok": True, "id": seen["id"], "recorded": True} and await became(out) == "active"

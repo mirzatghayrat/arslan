@@ -484,6 +484,18 @@ class MemoryRepository:
             MemoryEntry.dedup_key == dedup_key, MemoryEntry.id != entry_id).limit(1))
         if holder is not None and shows is not None and not await shows(holder.id):
             dedup_key, holder = None, None                                               # I3
+            # The refusal below then follows what the writer sees, never which entry holds the key: an entry it sees
+            # with these words in this scope refuses as the holder would. One made beside a hidden entry has no key
+            # (`create`), so without this the hidden entry's presence decided the answer (#1117 round 4, the
+            # cross-writer differential: a replace onto the model's own words beside an expired entry).
+            for row in (await self.db.scalars(select(MemoryEntry).where(
+                    MemoryEntry.owner_id == actor.owner_id, MemoryEntry.id != entry_id, MemoryEntry.kind == write.kind,
+                    MemoryEntry.scope_kind == write.scope.kind, MemoryEntry.scope_id == write.scope.id,
+                    MemoryEntry.normalized_hash == digest, MemoryEntry.status != "deleted",
+            ).order_by(MemoryEntry.created_at))).all():
+                if await shows(row.id):
+                    holder = row
+                    break
         if holder is not None and digest == entry.normalized_hash and (write.kind, write.scope.kind, write.scope.id) == (
                 entry.kind, entry.scope_kind, entry.scope_id):
             # An edit that keeps the entry's own words, kind and scope while another entry holds their key (one made

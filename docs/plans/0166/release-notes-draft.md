@@ -11,5 +11,4 @@ this into `docs/releases/v0.1.66.md`.
 - A call refused before it ran now shows as a failed step (#1073).
 - The card that asks to run a command outside the sandbox leads with what Arslan read from the command, and shows the
   whole command (#1080).
-- Arslan is told only that its memory writes were recorded, and when one waits for a reason it can see (something
-  private, you away, or a page it read). A write may also wait for you in Memory › To sort (#1117).
+- Arslan is told only that a memory write was recorded. Anything that waits for you is in Memory › To sort (#1117).
