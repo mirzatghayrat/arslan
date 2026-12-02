@@ -32,6 +32,12 @@ def no_cards(monkeypatch):
     monkeypatch.setattr(command_gate, "_asks_for_everything", no)
     monkeypatch.setattr(command_gate, "_sandbox_enabled", no)
 
+    async def off(db):
+        return False
+    # v0.1.66 (the switch read twice): the command reads the switch again as it starts; the same as the gate saw
+    from server.services import settings_service
+    monkeypatch.setattr(settings_service, "terminal_sandbox_enabled", off)
+
 
 async def _yes(command, argv, **kw):
     return True
