@@ -18,9 +18,9 @@ NEW = (".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".lo
        ".config/glab-cli/config.yml", ".config/hub",
        "Library/Application Support/dart/pub-credentials.json", "Library/Application Support/glab-cli/config.yml",
        "Library/Preferences/.wrangler/config/default.toml", ".gemini/oauth_creds.json", ".cache/huggingface/token",
-       ".huggingface/token", ".config/github-copilot/apps.json", ".config/op/config", ".vault-token",
-       "Library/Application Support/pypoetry/auth.toml", ".appstoreconnect/private_keys/AuthKey_ZZ.p8",
-       "private_keys/AuthKey_ZZ.p8")
+       ".cache/huggingface/stored_tokens", ".huggingface/token", ".config/github-copilot/apps.json", ".config/op/config",
+       ".vault-token", ".appstoreconnect/private_keys/AuthKey_ZZ.p8", "private_keys/AuthKey_ZZ.p8",
+       ".private_keys/AuthKey_ZZ.p8")
 ALREADY = (".npmrc", ".pypirc", ".docker/config.json", ".netrc")
 STAND_IN = "zz-stand-in-token"
 
@@ -61,8 +61,9 @@ async def test_a_sandboxed_command_cant_read_any_of_them(home, tmp_path):
 def test_the_build_configs_that_hold_tokens_are_closed_only_for_a_command_arslan_cant_read(home):
     """#1110 review: Yarn 2+'s and Composer's configs, which installs read: listed for the unread profile (#1104), not
     in `user_secrets`, so a command Arslan reads keeps them."""
-    unread = {command_sandbox._real(home / name) for name in (".yarnrc.yml", ".composer/auth.json",
-                                                             ".config/composer/auth.json")}
+    unread = {command_sandbox._real(home / name) for name in (
+        ".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json",
+        "Library/Application Support/pypoetry/auth.toml", "Library/Application Support/dart/pub-tokens.json")}
     for path in unread:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{STAND_IN}\n")
