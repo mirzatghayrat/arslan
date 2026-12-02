@@ -331,9 +331,9 @@ def fence_note(fenced: dict[Path, str]) -> str:
     """v0.1.66 P1: what the model and the step read for a fenced command: each folder by path and why, never content,
     and what clears it."""
     return (f"Arslan couldn't fully check git in {_unresolved_names(fenced)}, so this command ran but couldn't write "
-            "there; only removing works there. It clears once a check there finishes: if this turn made the folder (a "
-            "tool's cache, a half-made repository), remove it, or work outside it; past the folder limit, run commands "
-            "in a smaller subfolder. Otherwise tell the user.")
+            "there, not even to remove something. It clears once a check there finishes: work outside it, or past the "
+            "folder limit run commands in a smaller subfolder. Removing it needs the user, or a command that leaves "
+            "the sandbox (its card). Otherwise tell the user.")
 
 
 def _top_real(entry: Path) -> Path:
@@ -1184,15 +1184,34 @@ def runs_git(command: str) -> bool:
 #: couldn't finish, with why and the last complete snapshot before it. A command that touches one (`touches`) is
 #: refused until `resolve` checks it again against that snapshot, never against what is there now, and finishes.
 #: Kept while the server runs; any conversation's command is checked against it.
-UNRESOLVED: dict[Path, tuple[str, Snapshot]] = {}
+UNRESOLVED: dict[Path, tuple[str, Snapshot | None]] = {}
 
 
-def keep_unresolved(unresolved: dict[Path, str], saved: Snapshot) -> None:
+def keep_unresolved(unresolved: dict[Path, str], saved: Snapshot | None) -> None:
     """Each key with the last complete snapshot; a repository's also under what shares its git metadata
-    (`_sharing`), so a command through another worktree meets the same mark (review delta 2)."""
+    (`_sharing`), so a command through another worktree meets the same mark (review delta 2). #1106 review (b): a
+    snapshot that isn't complete (`complete`) is never kept as the point to recover to: a key keeps the complete one
+    it already had, or none, and then is cleared once a check there completes (`resolve`)."""
+    whole = saved if saved is not None and complete(saved) else None
     for top, why in unresolved.items():
-        for key in {top} | _sharing(top, saved):
-            UNRESOLVED[key] = (why, saved)
+        for key in {top} | (_sharing(top, saved) if saved is not None else set()):
+            UNRESOLVED[key] = (why, whole if whole is not None else UNRESOLVED.get(key, (why, None))[1])
+
+
+def complete(saved: Snapshot) -> bool:
+    """#1106 review (b): D's snapshot saw everything: every folder walked and every repository answered for."""
+    return saved.viewed and not saved.unwalked and not incomplete(saved)
+
+
+def _checks_whole(top: Path) -> bool:
+    """A mark kept with no complete snapshot: whether a check of `top` now completes (then it clears). A folder
+    that is gone has nothing left to check: one made again later is new to the walk."""
+    if not os.path.lexists(top):
+        return True
+    try:
+        return os.path.isdir(top) and complete(snapshot(top, grant=False, view=True))
+    except (GuardError, OSError):
+        return False
 
 
 def _sharing(top: Path, saved: Snapshot) -> set[Path]:
@@ -1246,6 +1265,10 @@ def resolve(command: str, cwd: Path) -> Outcome | None:
     if not touched:
         return None
     outcome = Outcome()
+    for top in [top for top in touched if UNRESOLVED[top][1] is None]:
+        if _checks_whole(top):               # #1106 review (b): nothing to recover to, and the check completes now
+            UNRESOLVED.pop(top, None)
+    touched = [top for top in touched if top in UNRESOLVED and UNRESOLVED[top][1] is not None]
     for saved in {id(UNRESOLVED[top][1]): UNRESOLVED[top][1] for top in touched}.values():
         tops = [top for top, (_, kept) in UNRESOLVED.items() if kept is saved]
         try:
@@ -1263,7 +1286,8 @@ def resolve(command: str, cwd: Path) -> Outcome | None:
     left = {top: why for top, (why, _) in UNRESOLVED.items() if touches(top, command, cwd)}
     fenced: dict[Path, str] = {}
     for top, why in left.items():         # v0.1.66 P1: what a sandboxed command is fenced from instead
-        entries = [entry for entry in UNRESOLVED[top][1].repos if _top_real(entry) == top]
+        kept = UNRESOLVED[top][1]
+        entries = [entry for entry in (kept.repos if kept is not None else ()) if _top_real(entry) == top]
         fenced.update(dict.fromkeys([f for e in entries for f in _entry_fences(e)] or [top], why))
     if left:
         raise Refused(f"Arslan couldn't fully check git in {_unresolved_names(left)}, so it didn't run this command, "

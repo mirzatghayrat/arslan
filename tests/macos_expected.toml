@@ -434,8 +434,8 @@ xfail = 0
 # output cap. #848 review: a child left running after a normal exit killed, an unreadable parse asking, the commands
 # cache unwritable, a work folder inside a closed folder readable, and a dash-led exec form passing no options.
 ["server/test_guard_fence_0166.py"]
-markers = 8
-cases = 8
+markers = 11
+cases = 13
 xfail = 0
 
 ["server/test_hook2_runner.py"]

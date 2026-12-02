@@ -612,11 +612,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     denies more, never less; the caller makes it offline.
 
     v0.1.66 P1: `fenced`, what git_config_guard couldn't check (`git_config_guard.fences`, real paths), is written
-    under by nothing but removal: every write is refused there except unlinking, so the command runs and `rm -rf` still
-    clears it, and a fenced folder itself can't be removed or renamed (a rename out would leave it writable; measured:
-    with the root's unlink allowed `mv` moves it); a fenced file (a `.git` file) may be removed, which clears it. Unlinking isn't allowed where a fence and a protected or closed
-    path hold one another (its allow comes after their denies). Placed after the reopens and before the cache, run-later
-    and held denies, which apply over it as everywhere."""
+    under by nothing, removal included: one more deny, so it never widens what the profile allows (#1106 review: an
+    unlink allow there beat later denies and reached past the writable roots and plan mode's read-only). The command
+    runs; removing a fenced folder takes the card that leaves the sandbox, or the user."""
     root = PLUGIN_FOLDER if plugin_folder is None else plugin_folder
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
                                     or _real(root) not in plugin_read.parents):
@@ -668,15 +666,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.allow("file-read*", subpath(plugin_read))
     if open_once is not None:               # SBX-5b: after every closed and protected deny, reads only, this command
         after.allow("file-read*", subpath(open_once))
-    if fenced:                              # v0.1.66 P1: nothing written where git couldn't be checked, but removal
-        # Each rule only with paths: `Profile` writes a rule with no filter as one over everything.
-        fences = sorted(set(map(_real, fenced)))
-        after.deny("file-write*", *map(subpath, fences))
-        apart = [p for p in fences if not any(_inside(p, [q]) or _inside(q, [p]) for q in [*protected, *shut])]
-        after.allow_paths("file-write-unlink", apart, subpath)
-        folders = [p for p in fences if os.path.isdir(p)]
-        if folders:                                                               # a fenced file may go
-            after.deny("file-write-unlink", *map(literal, folders))
+    if fenced:                              # v0.1.66 P1: nothing at all written where git couldn't be checked
+        after.deny("file-write*", *map(subpath, sorted(set(map(_real, fenced)))))
     # SBX-5 §1c: the user's caches stay readable and are never written, even inside a writable work folder (~).
     after.deny("file-write*", *(file_or_folder(p) for p in shared_caches()))
     # SBX-5a (#772 review): nor are the folders above them moved or replaced, when a writable root holds them.

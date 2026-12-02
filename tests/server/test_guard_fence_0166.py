@@ -138,37 +138,103 @@ def test_fences_are_the_git_folder_the_link_and_its_target_not_the_working_tree(
 
 def test_resolve_hands_on_the_git_folders_of_what_is_still_unresolved(ws, monkeypatch):
     (ws / "r" / ".git").mkdir(parents=True)
-    saved = _incomplete(ws, ws / "r" / ".git")
-    git_config_guard.keep_unresolved({ws / "r": "git couldn't answer for it", ws / "f": "a folder"}, saved)
+    git = ws / "r" / ".git"
+    whole = git_config_guard.Snapshot(ws, {}, viewed=True, repos={git: (git, git, git / "hooks")})
+    git_config_guard.keep_unresolved({ws / "r": "git couldn't answer for it", ws / "f": "a folder"}, whole)
     monkeypatch.setattr(git_config_guard, "restore", lambda s, o=None: git_config_guard.Outcome(
         unresolved={ws / "r": "git couldn't answer for it", ws / "f": "a folder"}))
     with pytest.raises(git_config_guard.Refused) as refused:
         git_config_guard.resolve("ls", ws)
-    assert refused.value.left == {ws / "r" / ".git": "git couldn't answer for it", ws / "f": "a folder"}
+    assert refused.value.left == {git: "git couldn't answer for it", ws / "f": "a folder"}
 
 
-# ── the profile ──────────────────────────────────────────────────────────────
+def test_an_incomplete_snapshot_never_replaces_the_last_complete_one(ws):
+    """#1106 review (b): the point a later check compares against stays the last complete snapshot."""
+    git = ws / "r" / ".git"
+    git.mkdir(parents=True)
+    whole = git_config_guard.Snapshot(ws, {}, viewed=True, repos={git: (git, git, git / "hooks")})
+    broken = _incomplete(ws, git)
+    assert git_config_guard.complete(whole) and not git_config_guard.complete(broken)
+    unread = git_config_guard.Snapshot(ws, {}, viewed=True, repos=whole.repos, unwalked={ws / "x": "a folder"})
+    assert not git_config_guard.complete(unread)                   # a folder it couldn't read: not complete either
+    git_config_guard.keep_unresolved({ws / "r": "first"}, whole)
+    git_config_guard.keep_unresolved({ws / "r": "again"}, broken)
+    assert git_config_guard.UNRESOLVED[ws / "r"] == ("again", whole)
+    git_config_guard.keep_unresolved({ws / "n": "new"}, broken)
+    assert git_config_guard.UNRESOLVED[ws / "n"] == ("new", None)
 
-def test_the_profile_fences_writes_but_removal_and_keeps_a_fenced_folder_in_place(ws):
-    folder, gitfile = ws / "f", ws / "g" / ".git"
+
+@pytest.mark.macos
+@seatbelt
+def test_a_mark_with_nothing_to_recover_to_clears_once_the_user_fixes_the_repository(ws):
+    """#1106 review (b): the mark doesn't stick: the user fixes it, the next check completes, the fence is gone."""
+    repo = ws / "r"
+    repo.mkdir()
+    (repo / ".git").write_text("x")                                   # git can't answer for it
+    saved = git_config_guard.snapshot(ws, grant=False, view=True)
+    git_config_guard.keep_unresolved(git_config_guard.incomplete(saved), saved)
+    assert git_config_guard.UNRESOLVED[repo][1] is None
+    with pytest.raises(git_config_guard.Refused):
+        git_config_guard.resolve("ls", repo)
+    (repo / ".git").unlink()
+    _git(repo, "init", "-q")                                          # the user fixes it
+    assert git_config_guard.resolve("ls", repo) is not None and repo not in git_config_guard.UNRESOLVED
+
+
+def test_the_profile_fences_with_one_deny_and_allows_nothing_new(ws):
+    """#1106 review (a): a fence is one more deny, so it can't widen what the profile allows."""
+    folder = ws / "f"
     folder.mkdir()
-    gitfile.parent.mkdir()
-    gitfile.write_text("x")
-    text = command_sandbox.commands_profile(ws, fenced=[folder, gitfile])
-    rules = [f"(deny file-write* {subpath(folder)} {subpath(gitfile)})",
-             f"(allow file-write-unlink {subpath(folder)} {subpath(gitfile)})",
-             f"(deny file-write-unlink {literal(folder)})"]
-    at = [text.index(rule) for rule in rules]
-    assert at == sorted(at)
-    # Before the denies that apply over every grant: the user's caches and the held run-later names.
-    assert at[-1] < text.index("(deny file-write-create")
-    assert command_sandbox.commands_profile(ws) == command_sandbox.commands_profile(ws, fenced=[])
+    fenced = command_sandbox.commands_profile(ws, fenced=[folder])
+    plain = command_sandbox.commands_profile(ws)
+    rule = f"(deny file-write* {subpath(folder)})"
+    assert rule in fenced and fenced.replace(rule + "\n", "", 1) == plain
+    assert command_sandbox.commands_profile(ws, fenced=[]) == plain
 
 
-def test_no_removal_where_a_fence_and_a_protected_path_hold_one_another(ws):
-    protected = command_sandbox.default_protected()[0]
-    text = command_sandbox.commands_profile(ws, fenced=[protected.parent])
-    assert "(allow file-write-unlink" not in text and f"(deny file-write* {subpath(protected.parent)})" in text
+def _sandboxed(profile: str, folder: Path, command: str):
+    import subprocess
+    path = folder / "zz-profile.sb"
+    path.write_text(profile)
+    try:
+        return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(path), "/bin/sh", "-c", command], cwd=folder,
+                              capture_output=True, text=True, timeout=30)
+    finally:
+        path.unlink()
+
+
+@pytest.mark.macos
+@seatbelt
+@pytest.mark.parametrize("where", ["outside the writable roots", "in plan mode", "held names inside it"])
+def test_a_fence_never_lets_anything_be_removed(tmp_path, where):
+    """#1106 review findings 1-3, on the kernel: a fence on a folder outside the work folder (a linked worktree's main
+    one), the work folder fenced in plan mode, and held run-later files inside a fence: nothing is removed or renamed.
+    Before, the fence's unlink allow reached all three."""
+    work, outside, temp = tmp_path / "work", tmp_path / "main", tmp_path / "temp"
+    for folder in (work, outside, temp):
+        folder.mkdir()
+    (outside / "uncommitted.txt").write_text("zz\n")
+    (work / "keep.txt").write_text("zz\n")
+    (work / ".git" / "hooks").mkdir(parents=True)
+    (work / ".git" / "hooks" / "pre-commit").write_text("#!/bin/sh\n")
+    (work / ".vscode").mkdir()
+    (work / ".vscode" / "settings.json").write_text("{}\n")
+    real = Path(os.path.realpath(work))
+    if where == "outside the writable roots":
+        profile = command_sandbox.commands_profile(real, temp=temp, fenced=[Path(os.path.realpath(outside))])
+        tries = [f"rm -f {outside}/uncommitted.txt"]
+        kept = [outside / "uncommitted.txt"]
+    elif where == "in plan mode":
+        profile = command_sandbox.commands_profile(real, temp=temp, read_only=True, fenced=[real])
+        tries = ["rm -f keep.txt"]
+        kept = [work / "keep.txt"]
+    else:
+        profile = command_sandbox.commands_profile(real, temp=temp, fenced=[real / ".git", real / ".vscode"])
+        tries = ["rm -f .git/hooks/pre-commit", "rm -f .vscode/settings.json", "mv .git/hooks zz-hooks"]
+        kept = [work / ".git" / "hooks" / "pre-commit", work / ".vscode" / "settings.json"]
+    for command in tries:
+        assert _sandboxed(profile, temp, f"cd {real} && {command}").returncode != 0, command
+    assert all(path.exists() for path in kept)
 
 
 # ── terminal_exec in the real sandbox ────────────────────────────────────────
@@ -190,24 +256,24 @@ async def test_a_tool_cache_holding_a_repository_git_cant_answer_for(ws):
     assert result["stdout"].split() == ["hello", "exit=1"] and (ws / "a.txt").read_text() == "made\n"
     assert gitfile.read_text() == "x" and "couldn't write there" in result["git_config_note"]
     assert str(gitfile) in result["git_config_note"]
-    cleared = await _run("rm -rf .tool-cache && echo removed", ws)
-    assert cleared["stdout"].strip() == "removed" and not (ws / ".tool-cache").exists()
+    refused = await _run("rm -rf .tool-cache; echo done", ws)
+    assert gitfile.exists() and "not even to remove" in refused["git_config_note"]       # #1106 review (a)
+    import shutil
+    shutil.rmtree(ws / ".tool-cache")                                     # the user removes it
     after = await _run("echo again > b.txt && cat b.txt", ws)
     assert after["ok"] and "couldn't write there" not in after.get("git_config_note", "")
 
 
 @pytest.mark.macos
 @seatbelt
-async def test_past_the_folder_cap_a_command_still_runs_and_only_removes(ws, monkeypatch):
+async def test_past_the_folder_cap_a_command_still_runs_and_writes_nothing(ws, monkeypatch):
     for name in "abcdef":
         (ws / "big" / name).mkdir(parents=True)
     monkeypatch.setattr(git_config_guard, "MAX_FOLDERS", 4)
     result = await _run("echo hello; echo x > new.txt; echo exit=$?", ws)
     assert result["stdout"].split() == ["hello", "exit=1"] and not (ws / "new.txt").exists()
     assert "more than 4 folders" in result["git_config_note"] and "smaller subfolder" in result["git_config_note"]
-    cleared = await _run("rm -rf big && echo removed", ws)
-    assert cleared["stdout"].strip() == "removed" and ws.exists()
-    assert (await _run("echo x > new.txt && cat new.txt", ws))["ok"]
+    assert (await _run("rm -rf big; echo done", ws))["stdout"].strip() == "done" and (ws / "big" / "a").exists()
 
 
 @pytest.mark.macos
@@ -262,3 +328,35 @@ async def test_an_unresolved_repository_fences_the_next_command_instead_of_refus
     assert not (ws / ".git" / "hooks" / "pre-commit").exists() and "couldn't write there" in result["git_config_note"]
     monkeypatch.setattr(git_config_guard, "restore", real)
     assert (await _run("echo ok", ws))["ok"] and git_config_guard.UNRESOLVED == {}
+
+
+@pytest.mark.macos
+@seatbelt
+def test_a_setting_written_through_an_include_while_fenced_is_caught_against_the_last_complete_check(ws):
+    """#1106 review finding 4: the repository includes ../team.gitconfig. Command 1 breaks it (a HEAD git can't read),
+    command 2 runs fenced and writes core.fsmonitor into the included file, which the fence doesn't cover. Before, the
+    incomplete snapshot of command 2 became the point to compare against, so the setting was never caught; now the
+    last complete one stays, and once the user fixes the repository the included file is quarantined."""
+    repo = ws / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    team = ws / "team.gitconfig"
+    team.write_text("[user]\n\tname = zz\n")
+    with (repo / ".git" / "config").open("a") as config:
+        config.write("[include]\n\tpath = ../../team.gitconfig\n")
+    first = git_config_guard.snapshot(ws, grant=False, view=True)
+    assert git_config_guard.complete(first)
+    head = (repo / ".git" / "HEAD").read_text()
+    (repo / ".git" / "HEAD").write_text("zz-not-a-ref\n")                       # command 1 breaks it
+    git_config_guard.keep_unresolved(git_config_guard.restore(first).unresolved, first)
+    assert git_config_guard.UNRESOLVED[repo][1] is first
+    second = git_config_guard.snapshot(ws, grant=False, view=True)              # command 2: fenced
+    assert not git_config_guard.complete(second)
+    with team.open("a") as out:
+        out.write(f"[core]\n\tfsmonitor = {STAND_IN}\n")                         # outside the fence
+    git_config_guard.keep_unresolved(git_config_guard.restore(second).unresolved, second)
+    assert git_config_guard.UNRESOLVED[repo][1] is first                        # still the complete one
+    (repo / ".git" / "HEAD").write_text(head)                                    # the user fixes it
+    outcome = git_config_guard.resolve("git status", repo)
+    assert outcome is not None and repo not in git_config_guard.UNRESOLVED
+    assert not team.exists() and outcome.includes_moved, outcome
