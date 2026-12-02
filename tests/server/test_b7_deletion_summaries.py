@@ -316,3 +316,21 @@ async def test_a_landing_on_an_entry_the_context_cannot_show_is_never_cited(stor
         cited = [(ref["id"], ref.get("revision")) for row in (await db.scalars(select(ContextReceiptRecord))).all()
                  for ref in row.receipt.get("used", []) if ref.get("kind") == "memory"]
     assert (stored["id"], stored["version"]) not in cited
+
+
+@pytest.mark.parametrize("tool", ["remember", "memory_note"])
+async def test_a_landing_on_an_entry_the_context_shows_is_cited(store, tool):
+    """The other side of the test above: a repeat that lands on an entry the model is shown is receipted by id, so the
+    conversation's summary goes when that entry is deleted. `memory_note` did not cite (review of #1058); `remember`'s
+    cite had no test (review of #1064: a `cite = False` mutant survived)."""
+    from tests.server.test_inb2_about_you_direct import _write
+    async with repository() as repo:
+        stored = await repo.create(MemoryWrite(content="Prefers green tea", kind="preference",
+                                               core="about_you" if tool == "memory_note" else None,
+                                               scope=MemoryScope(kind="global")), USER)
+    out = await _write(tool, "Prefers green tea")
+    assert out["id"] == stored["id"]
+    async with store() as db:
+        cited = [ref["id"] for row in (await db.scalars(select(ContextReceiptRecord))).all()
+                 for ref in row.receipt.get("used", []) if ref.get("kind") == "memory"]
+    assert stored["id"] in cited

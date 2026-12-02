@@ -35,7 +35,7 @@ import logging
 from dataclasses import dataclass
 from uuid import uuid4
 
-from sqlalchemy import select, true
+from sqlalchemy import and_, or_, select, true
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +58,16 @@ class Match:
 
 async def same_meaning(content: str, *, ctx, kind: str, scope, core: str | None, sensitive: bool,
                        contradictions: bool = True, unattended: bool = True) -> Match | None:
-    """The live entry (active, proposed or paused, and not past its review date) that says the same as `content` or,
-    with `contradictions`, that it contradicts; or None. Never asked about: a credential (screened here, before any
-    judge call; decide_write refuses it later anyway), or, for an `unattended` write, anything once
-    UNATTENDED_CAP_SHARE of the daily cap is spent."""
+    """The live entry (active and confirmed, waiting, or paused; within its valid, expiry and review dates; of a
+    sensitivity and use this context allows) that says the same as `content` or, with `contradictions`, that it
+    contradicts; or None. The dates and the confirmation are the memory block's own (`_eligible_statement`): before,
+    an expired or not-yet-valid entry could match, and the model was handed its id (review of #1058).
+    Never asked about: a credential (screened here, before any judge call; decide_write refuses it later anyway); in a
+    conversation with a local model, anything when the judge may be a cloud model (`memory_models_are_local`, which
+    fails closed): the judge runs on the router slot, not the conversation's model, so local-only words would leave
+    the machine (review of #1058); or, for an `unattended` write, anything once UNATTENDED_CAP_SHARE of the daily cap
+    is spent."""
     from datetime import datetime
-
-    from sqlalchemy import or_
 
     from arslan.companion import memory_relevance
     from arslan.companion.content_policy import contains_credential
@@ -73,6 +76,7 @@ async def same_meaning(content: str, *, ctx, kind: str, scope, core: str | None,
     from server.db.models import MemoryEntry, MemoryRevision
     from server.services import judgment
     from server.services import personal_context as pc
+    from server.services.llm_factory import memory_models_are_local
     if not pc.may_show_memory(ctx) or ctx.explicit_save_ref is not None or contains_credential(content):
         return None
     sensitivities, uses = pc.shown_to_model(ctx)
@@ -82,16 +86,27 @@ async def same_meaning(content: str, *, ctx, kind: str, scope, core: str | None,
     if not wanted:
         return None
     async with db_session.AsyncSessionLocal() as db:
+        if ctx.model_is_local and not await memory_models_are_local(db):
+            return None
+        now = datetime.utcnow()
         rows = (await db.execute(select(MemoryEntry.id, MemoryEntry.version, MemoryRevision.content,
                                         MemoryRevision.structured_value).join(
             MemoryRevision, MemoryRevision.id == MemoryEntry.current_revision_id).where(
             MemoryEntry.owner_id == ctx.owner_id, MemoryEntry.scope_kind == scope.kind,
             true() if scope.kind == "global" else MemoryEntry.kind == kind,
             MemoryEntry.scope_id.is_(None) if scope.id is None else MemoryEntry.scope_id == scope.id,
-            MemoryEntry.status.in_(("active", "proposed", "paused")), MemoryEntry.superseded_by.is_(None),
+            # Waiting and paused entries stay matchable on purpose: a repeat joins the waiting proposal, and a
+            # rewording of what the user turned off stays off (MEM1). An active one must be confirmed, as the memory
+            # block requires (`personal_context._eligible_statement`).
+            or_(MemoryEntry.status.in_(("proposed", "paused")),
+                and_(MemoryEntry.status == "active", MemoryEntry.confirmed_at.is_not(None))),
+            MemoryEntry.superseded_by.is_(None), MemoryRevision.content.is_not(None),
             MemoryEntry.sensitivity.in_(sensitivities), MemoryEntry.use_policy.in_(uses),
-            # One past its review date is out of the context (personal_context): a write merged into it never shows.
-            or_(MemoryEntry.review_at.is_(None), MemoryEntry.review_at > datetime.utcnow()),
+            # Within its valid, expiry and review dates, as the memory block requires (review of #1058): a write merged
+            # into one outside them never shows, and the model was handed its id.
+            or_(MemoryEntry.valid_from.is_(None), MemoryEntry.valid_from <= now),
+            or_(MemoryEntry.expires_at.is_(None), MemoryEntry.expires_at > now),
+            or_(MemoryEntry.review_at.is_(None), MemoryEntry.review_at > now),
         ).order_by(MemoryEntry.updated_at.desc()).limit(SCAN_LIMIT))).all()
         point = judgment.REGISTRY["memory.same"]
         if unattended and await judgment._tokens_today(db, point.budget) >= UNATTENDED_CAP_SHARE * point.daily_cap:

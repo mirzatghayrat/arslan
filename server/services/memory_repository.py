@@ -204,18 +204,31 @@ class MemoryRepository:
         return hashlib.sha256(json.dumps([owner_id, write.kind, write.scope.kind,
                                          write.scope.id, digest]).encode()).hexdigest()
 
-    async def create(self, write: MemoryWrite, actor: MemoryActor) -> dict:
+    async def create(self, write: MemoryWrite, actor: MemoryActor, *, shows=None) -> dict:
+        """`shows` (a model's write: whether its context may see an entry id) keeps a repeat from changing an entry the
+        model can't see. It lands on a duplicate the model may see; failing that, one the model can't see is left as
+        it is: an active one or a refused one answers as a deduplicated write, and one the write would revive (a
+        waiting, quarantined or superseded entry, or one in another set) gets a fresh entry beside it instead, with no
+        `dedup_key` (the hidden one keeps its own), once: with one beside it already, the repeat is deduplicated. Reviving it put that entry, at version 2, in the
+        model's next listing where a fresh write is at version 1 (review of #1064)."""
         if (write.kind == "experience" and actor.origin != "user" and write.review_at is None
                 and _NAMES_A_VERSION.search(write.content)):
             write = write.model_copy(update={"review_at": datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)})
         decision = decide_write(write, actor)
         await self._scope_exists(write.scope, actor)
         digest = await self._not_suppressed(write, actor)
-        duplicate = await self.db.scalar(select(MemoryEntry).where(
+        duplicates = (await self.db.scalars(select(MemoryEntry).where(
             MemoryEntry.owner_id == actor.owner_id, MemoryEntry.kind == write.kind,
             MemoryEntry.scope_kind == write.scope.kind, MemoryEntry.scope_id == write.scope.id,
             MemoryEntry.normalized_hash == digest, MemoryEntry.status != "deleted",
-        ).order_by(MemoryEntry.created_at).limit(1))
+        ).order_by(MemoryEntry.created_at))).all()
+        duplicate, hidden = (duplicates[0] if duplicates else None), False
+        if duplicates and shows is not None:
+            visible = [row for row in duplicates if await shows(row.id)]
+            if visible:
+                duplicate = visible[0]
+            else:
+                duplicate, hidden = next((row for row in duplicates if row.status == "active"), duplicates[0]), True
         if duplicate is not None:
             if write.style_reference:
                 previous = await self.db.get(MemoryRevision, duplicate.current_revision_id)
@@ -230,9 +243,11 @@ class MemoryRepository:
             if (duplicate.status == "paused" and not user_confirmed) or (
                     decision.confirmation_kind == "arslan_about_you" and duplicate.status != "active"):
                 return await self.present(duplicate, deduplicated=True)
-            if (decision.status == "active" and duplicate.status != "active") or core_changed:
+            revives = (decision.status == "active" and duplicate.status != "active") or core_changed
+            if revives and not hidden:
                 return await self.revise(duplicate.id, duplicate.version, write, actor)
-            return await self.present(duplicate, deduplicated=True)
+            if not revives or len(duplicates) > 1:          # a fresh entry was made beside it once already
+                return await self.present(duplicate, deduplicated=True)
         status = decision.status
         if write.topic and status == "active":
             # Same-scope conflicts never silently replace an existing confirmed rule.
@@ -248,7 +263,7 @@ class MemoryRepository:
             id=entry_id, owner_id=actor.owner_id, kind=write.kind,
             scope_kind=write.scope.kind, scope_id=write.scope.id, status=status,
             current_revision_id=revision_id, version=1, normalized_hash=digest,
-            dedup_key=self._dedup_key(write, actor.owner_id, digest),
+            dedup_key=None if hidden else self._dedup_key(write, actor.owner_id, digest),
             sensitivity=decision.sensitivity, use_policy=decision.use_policy,
             confirmation_kind=decision.confirmation_kind if status == "active" else None,
             confirmed_at=now if status == "active" else None,

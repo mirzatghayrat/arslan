@@ -400,3 +400,35 @@ async def test_undoing_the_turn_that_taught_it_deletes_the_judgments_about_it(me
         assert await repo.forget_turns("c-inb2", set(), {run_id}) == 1          # the entry went with its turn
     async with memory() as session:
         assert (await session.scalars(select(Judgment.ref))).all() == []
+
+
+# -- review of #1058: the judge's own locality, and the memory block's own dates --------------------------------------
+
+async def test_a_local_conversations_words_never_reach_a_judge_that_may_be_cloud(memory, judge, monkeypatch):  # noqa: F811
+    """The judge runs on the router slot, not the conversation's model: a local conversation's write and its local-only
+    entries are not asked about unless every model is local (`memory_models_are_local`, which fails closed)."""
+    from server.services import llm_factory
+    asked = _recorder(judge)
+    await _write("remember", FIRST)                                          # a local conversation: local_only
+
+    async def mixed(_db):
+        return False
+    monkeypatch.setattr(llm_factory, "memory_models_are_local", mixed)
+    await _write("remember", SAME)
+    assert asked == [] and len(await _entries(memory)) == 2
+
+
+@pytest.mark.parametrize("dates", [{"expires_at": -1}, {"valid_from": +1}], ids=["expired", "not-yet-valid"])
+async def test_an_entry_outside_its_dates_is_never_asked_about(memory, judge, dates):  # noqa: F811
+    """The memory block shows an entry only within its valid and expiry dates; a write merged into one outside them
+    never shows, and the model was handed its id (review of #1058)."""
+    from datetime import datetime, timedelta
+    asked = _recorder(judge)
+    await _write("remember", FIRST)
+    async with memory() as session:
+        entry = (await session.scalars(select(MemoryEntry))).one()
+        for field, days in dates.items():
+            setattr(entry, field, datetime.utcnow() + timedelta(days=days))
+        await session.commit()
+    out = await _write("remember", SAME)
+    assert asked == [] and out["id"] != entry.id and len(await _entries(memory)) == 2

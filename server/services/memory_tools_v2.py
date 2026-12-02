@@ -176,7 +176,7 @@ async def remember(args, caller):
             if action == "append":
                 write = MemoryWrite(content=content, kind=kind, scope=scope, sensitivity=_flagged(args))
                 result = (await repo.place(match, write, actor) if match else None) \
-                    or await repo.create(write, actor)
+                    or await repo.create(write, actor, shows=lambda entry_id: _shows(repo, ctx, entry_id))
             else:
                 # v0.1.66 (memory merge, 0104): the entry id the memory block shows (`[<id> vN]`), as memory_note takes
                 # it. The numeric v1 alias it used to take went with memory_legacy_map, and the model never saw one.
@@ -336,7 +336,10 @@ async def note(args, caller):
     try:
         async with repository() as repo:
             current = await _note_set(repo, ctx.owner_id, member)
-            used = sum(len(row["text"]) for row in current if row["status"] == "active")
+            # With memory off the model is shown nothing of the set (`_listing`: no count, no size), so its entries take
+            # no room in this check either; otherwise a refused add would bound their size (review of #1064). The
+            # memory block still keeps each set within its budget (`personal_context._core`), newest first.
+            used = sum(len(row["text"]) for row in current if row["status"] == "active") if pc.may_show_memory(ctx) else 0
             listing = await _listing(repo, ctx, member, cap, used, current)
             if action == "add" and used + len(text) > cap and not (match and await _shows(repo, ctx, match.id)):
                 # A merge into an entry the model can't see meets the check a fresh add meets (review of #1064): only
@@ -357,7 +360,8 @@ async def note(args, caller):
                                                                        "next_action": "replace or remove an entry by id, "
                                                                                       "then add"}))
                 result = await repo.create(MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"),
-                                                       core=member, sensitivity=_flagged(args)), actor)
+                                                       core=member, sensitivity=_flagged(args)), actor,
+                                           shows=lambda entry_id: _shows(repo, ctx, entry_id))
                 if member == "about_you":
                     _tell_the_window(ctx, {"ok": True, **result})
             else:
@@ -385,6 +389,11 @@ async def note(args, caller):
             note_write = MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
                                      sensitivity=_flagged(args)) if action == "add" else None
             out = await _answer(repo, ctx, result, note_write, actor)
+            # B7, as for `remember`: a landing on an existing entry this context may show is receipted by id
+            # (review of #1058; only `remember` did).
+            cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
+        if cite:            # after the write commits: the receipt's own session must not wait on this one's lock
+            await pc.record_returned(ctx, [result])
         return {**out, "note": "Takes effect from the next turn." if out["status"] == "active" else
                 "Proposed: the user confirms it in Brain."}
     except MemoryError as exc:
