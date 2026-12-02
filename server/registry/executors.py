@@ -929,6 +929,16 @@ class RunCommandExecutor:
                                                      and not terminal_exec.OUTSIDE_SANDBOX.get()):
             from server.orchestrator import command_gate
             return {"ok": False, "executed": False, "error": await command_gate.fire_sandbox_refused(command)}
+        # v0.1.66 (the switch read twice, the #1079 audit): the gate decided this command's cards, floor and holds from
+        # the sandbox switch as it read it. Read differently now (switched off after a no-card run in the sandbox was
+        # cleared, so it would run outside with no hold; or on, after an outside card), it doesn't run. A sub-session
+        # always runs in the sandbox, whatever the switch says.
+        gate_switch = terminal_exec.GATE_SANDBOX_ON.get()
+        if gate_switch is not None and not in_sub and gate_switch != sandboxed:
+            return {"ok": False, "executed": False, "code": "switch_changed",
+                    "error": "not started: the sandbox setting changed after this command was checked, so what it was "
+                             "allowed to do no longer holds; nothing ran",
+                    "note": "Run it again if it's still needed: it is checked against the setting as it is now."}
         # B5 (v0.1.66): the mode read again as the command starts (as SANDBOX_ONLY above): in plan mode it runs
         # read-only and offline in the sandbox, whatever the gate saw, or not at all.
         from server.services import permissions
