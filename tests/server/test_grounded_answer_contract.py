@@ -2,7 +2,7 @@
 import pytest
 
 from arslan.models import LLMResponse
-from server.orchestrator import answer_salvage, arslan, tool_loop
+from server.orchestrator import answer_rules, answer_salvage, arslan, tool_loop
 from server.services import knowledge
 
 
@@ -25,13 +25,16 @@ async def test_host_receives_evidence_scope_and_brevity_rules(execution_db, monk
     monkeypatch.setattr(tool_loop, "run_native", native)
     await arslan._handle_answer("contract-" + language, "Compare the supplied excerpts briefly; keep unknowns explicit.", lambda _: None)
     assert len(captured) == 1
-    assert "Not located in inspected material does not mean absent" in captured[0]
-    assert "Check semantic equivalents in the counterpart passage" in captured[0]
-    assert "Any relative ranking needs an explicit common criterion" in captured[0]
-    assert "Before saving a report or sending the final answer" in captured[0]
-    assert "it does not authorize additional calls" in captured[0]
-    assert "Do not add illustrative project facts unless requested" in captured[0]
-    assert "Do not infer compatibility or incompatibility" in captured[0]
+    # v0.1.66 item 5: the evidence discipline left the system text for the status block of a turn that reads
+    # sources (test_i5_evidence_rules pins the trigger); its wording is unchanged.
+    for rule in ("Not located in inspected material does not mean absent",
+                 "Check semantic equivalents in the counterpart passage",
+                 "Any relative ranking needs an explicit common criterion",
+                 "Before saving a report or sending the final answer",
+                 "it does not authorize additional calls",
+                 "Do not add illustrative project facts unless requested",
+                 "Do not infer compatibility or incompatibility"):
+        assert rule in answer_rules.EVIDENCE_RULES and rule not in captured[0]
     assert "resumed task can retain cumulative limits" in captured[0]
     assert "Successful tool results can establish that a file was created" in captured[0]
     assert "Tool budgets reset EVERY turn" not in captured[0]
