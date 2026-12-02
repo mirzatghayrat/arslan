@@ -16,6 +16,7 @@ CONV = "c-switch"
 
 @pytest.fixture
 def switch(execution_db, monkeypatch, tmp_path):
+    state: dict = {"started": False}
     """A Mac where the sandbox starts and a work folder that isn't home; the switch as the gate reads it and as the
     command reads it as it starts are set apart. `terminal_exec.run` records each start, and nothing runs."""
     permission_store._reset_for_tests()
@@ -23,9 +24,13 @@ def switch(execution_db, monkeypatch, tmp_path):
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
     work = tmp_path / "work"
     work.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    # [what the gate reads, what the start reads]: the start begins with the executor's first step (below)
+    folders = [work, work]
 
     async def folder(db):
-        return work
+        return folders[1] if state["started"] else folders[0]
     monkeypatch.setattr(settings_service, "workspace_dir_for_run", folder)
 
     async def no(*_a, **_kw):
@@ -35,15 +40,32 @@ def switch(execution_db, monkeypatch, tmp_path):
         return "en"
     monkeypatch.setattr(command_gate, "_asks_for_everything", no)
     monkeypatch.setattr(command_gate, "_work_folder_holds_home", no)
-    monkeypatch.setattr(net_policy, "judging", no)
+    judging = [False, False]
+    mode = ["ask_risky", "ask_risky"]
+
+    async def judged():
+        return judging[1] if state["started"] else judging[0]
+
+    async def chosen(_conversation_id):
+        return mode[1] if state["started"] else mode[0]
+    monkeypatch.setattr(net_policy, "judging", judged)
+    monkeypatch.setattr(permissions, "_chosen", chosen)
     monkeypatch.setattr(card_purpose, "language", english)
-    state = {"gate": True, "start": True, "ran": []}
+    state.update({"gate": True, "start": True, "ran": [], "folders": folders, "home": home, "work": work,
+                  "judging": judging, "mode": mode})
 
     async def at_gate():
         return state["gate"]
 
     async def at_start(db):
         return state["start"]
+
+    limit = terminal_exec.timeout_of
+
+    def started(value):
+        state["started"] = True                      # the executor's first step: the start's reads begin here
+        return limit(value)
+    monkeypatch.setattr(terminal_exec, "timeout_of", started)
     monkeypatch.setattr(command_gate, "_sandbox_enabled", at_gate)
     monkeypatch.setattr(settings_service, "terminal_sandbox_enabled", at_start)
 
@@ -64,9 +86,13 @@ async def _call(args: dict) -> dict:
 
     async def card(*a, **kw):
         return True
-    return await tool_loop._run_tool("run_command", args, "{}", ToolTurn(
-        resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=30, tool_trace=[], convo=[],
-        confirm_command=card, confirm_workspace_write=card, conversation_id=CONV))
+
+    async def asker(frame):
+        return {"approved": True, "scope": "once", "note": "", "by": "mac"}
+    with permissions.asking_with(asker):              # someone to ask: an interactive run, in its work folder
+        return await tool_loop._run_tool("run_command", args, "{}", ToolTurn(
+            resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=30, tool_trace=[], convo=[],
+            confirm_command=card, confirm_workspace_write=card, conversation_id=CONV))
 
 
 @pytest.mark.parametrize("gate, start", [(True, False), (False, True)],
@@ -74,7 +100,7 @@ async def _call(args: dict) -> dict:
 async def test_a_switch_read_differently_at_start_runs_nothing(switch, gate, start):
     switch.update(gate=gate, start=start)
     result = await _call({"command": "ls"})
-    assert switch["ran"] == [] and result["executed"] is False and result["code"] == "switch_changed", result
+    assert switch["ran"] == [] and result["executed"] is False and result["code"] == "setting_changed" and result["setting"] == "sandbox", result
 
 
 @pytest.mark.parametrize("on", [True, False], ids=["on at both", "off at both"])
@@ -91,7 +117,7 @@ async def test_no_gate_reading_compares_nothing(switch):
     """A caller outside the tool loop sets no gate reading; the executor reads the switch as before."""
     from server.registry import executors
     switch.update(gate=True, start=False)
-    assert terminal_exec.GATE_SANDBOX_ON.get() is None
+    assert terminal_exec.GATE_READINGS.get() is None
     await executors.EXECUTORS["run_command"].execute({"command": "ls"})
     assert len(switch["ran"]) == 1
 
@@ -110,7 +136,7 @@ async def test_a_command_let_out_by_a_grant_and_refused_writes_no_row(switch, mo
     monkeypatch.setattr(permissions, "note_standing", note_standing)
     switch.update(gate=True, start=False)
     result = await _call({"command": "ls"})
-    assert result["code"] == "switch_changed" and switch["ran"] == []
+    assert result["code"] == "setting_changed" and switch["ran"] == []
     assert rows == [] and "ran_outside_sandbox" not in result and "grant_note" not in result
     assert "not_started" not in result                     # an internal mark, never shown to the model
 
@@ -118,4 +144,47 @@ async def test_a_command_let_out_by_a_grant_and_refused_writes_no_row(switch, mo
 async def test_the_gates_reading_is_reset_after_the_call(switch):
     switch.update(gate=True, start=True)
     await _call({"command": "ls"})
-    assert terminal_exec.GATE_SANDBOX_ON.get() is None
+    assert terminal_exec.GATE_READINGS.get() is None
+
+
+
+# ── the other settings the gate read (the audit's record) ─────────────────────────────────────────────────────────
+
+async def _gate_reads_then_start_reads(switch, field, at_gate, at_start) -> dict:
+    """The gate's own reads of `field` return `at_gate`, every later read (the start's) `at_start`."""
+    switch[field][:] = [at_gate, at_start]
+    return await _call({"command": "ls"})
+
+
+async def test_a_work_folder_moved_before_the_start_runs_nothing(switch):
+    """The one that matters most: cleared with no card for one folder, the command would write in another."""
+    result = await _gate_reads_then_start_reads(switch, "folders", switch["work"], switch["home"])
+    assert switch["ran"] == [] and result["code"] == "setting_changed" and result["setting"] == "work_folder"
+
+
+async def test_judge_each_site_turned_off_before_the_start_runs_nothing(switch):
+    result = await _gate_reads_then_start_reads(switch, "judging", True, False)
+    assert switch["ran"] == [] and result["setting"] == "network_judgement"
+
+
+async def test_full_access_changed_to_ask_before_the_start_runs_nothing(switch):
+    result = await _gate_reads_then_start_reads(switch, "mode", "full_access", "ask")
+    assert switch["ran"] == [] and result["setting"] == "permission_mode"
+
+
+async def test_every_setting_read_the_same_runs(switch):
+    """The control for the three above: the same readings at both, it runs."""
+    switch["folders"][:] = [switch["work"], switch["work"]]
+    switch["judging"][:] = [True, True]
+    switch["mode"][:] = ["full_access", "full_access"]
+    await _call({"command": "ls"})
+    assert len(switch["ran"]) == 1
+
+
+async def test_a_fire_is_not_compared_on_its_work_folder(switch, tmp_path):
+    """A run with nobody to ask works in its own folder (the gate reads that, the executor then picks its run's
+    folder), so its work folder isn't compared; the others still are."""
+    readings = command_gate.GateReadings(sandbox_on=True, folder=str(tmp_path / "own"), judging=False, mode="ask_risky")
+    kw = {"sandboxed": True, "folder": tmp_path / "chosen", "conversation_id": CONV, "in_sub": False}
+    assert await readings.changed(**kw, interactive=False) == ""
+    assert await readings.changed(**kw, interactive=True) == "work_folder"

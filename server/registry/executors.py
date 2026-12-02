@@ -929,16 +929,23 @@ class RunCommandExecutor:
                                                      and not terminal_exec.OUTSIDE_SANDBOX.get()):
             from server.orchestrator import command_gate
             return {"ok": False, "executed": False, "error": await command_gate.fire_sandbox_refused(command)}
-        # v0.1.66 (the switch read twice, the #1079 audit): the gate decided this command's cards, floor and holds from
-        # the sandbox switch as it read it. Read differently now (switched off after a no-card run in the sandbox was
-        # cleared, so it would run outside with no hold; or on, after an outside card), it doesn't run. A sub-session
-        # always runs in the sandbox, whatever the switch says.
-        gate_switch = terminal_exec.GATE_SANDBOX_ON.get()
-        if gate_switch is not None and not in_sub and gate_switch != sandboxed:
-            return {"ok": False, "executed": False, "code": "switch_changed", "not_started": True,   # no grant used
-                    "error": "not started: the sandbox setting changed after this command was checked, so what it was "
-                             "allowed to do no longer holds; nothing ran",
-                    "note": "Run it again if it's still needed: it is checked against the setting as it is now."}
+        # v0.1.66 (the read-twice property, the #1079 audit): the gate decided this command's cards, floor and holds
+        # from the settings it read (`command_gate.GateReadings`). One read differently now (the sandbox switched off
+        # after a no-card run in the sandbox was cleared; the work folder moved to home; judge-each-site turned off;
+        # Full access changed to Ask), and it doesn't run.
+        readings = terminal_exec.GATE_READINGS.get()
+        if readings is not None:
+            from server.services import permissions as _permissions
+            setting = await readings.changed(sandboxed=sandboxed, folder=cwd, in_sub=in_sub,
+                                             conversation_id=terminal_exec.CONVERSATION.get(),
+                                             interactive=_permissions.current_asker() is not None)
+            if setting:
+                return {"ok": False, "executed": False, "code": "setting_changed", "setting": setting,
+                        "not_started": True,                               # no grant used
+                        "error": f"not started: a setting this command was checked against changed before it started "
+                                 f"({setting.replace('_', ' ')}), so what it was allowed to do no longer holds; "
+                                 "nothing ran",
+                        "note": "Run it again if it's still needed: it is checked against the settings as they are now."}
         # B5 (v0.1.66): the mode read again as the command starts (as SANDBOX_ONLY above): in plan mode it runs
         # read-only and offline in the sandbox, whatever the gate saw, or not at all.
         from server.services import permissions
