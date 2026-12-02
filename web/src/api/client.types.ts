@@ -90,6 +90,8 @@ export interface ContextParts {
   turn: number;
 }
 
+import type { ChangeBy } from "../components/changes/ChangeTie";
+
 /** 0.1.58 §1: GET /runs/{id}/process. */
 /** 0.1.63 S3: what undoing a turn covers (GET /runs/{id}/checkpoint); S3b adds the conversation. */
 export interface RunCheckpoint {
@@ -109,6 +111,11 @@ export interface RunCheckpoint {
   messages_after?: number;
   later_turns?: number;
   facts?: number;
+  /** v0.1.66: `changed`/`created` are "Undo this turn"'s; `other` is what changed while the turn ran, not tied to it
+   *  (left unless picked; at most 200 listed of `other_count`). `legacy`: recorded before v0.1.66 (undo takes all). */
+  legacy?: boolean;
+  other?: { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy }[];
+  other_count?: number;
 }
 
 /** POST /runs/{id}/checkpoint/restore {what: "conversation" | "both"}: `history` is the conversation now. */
@@ -125,7 +132,9 @@ export interface RunChangesOut {
   state: "running" | "finishing" | "interrupted" | "kept" | "none" | "expired" | "not_saved";
   undone: boolean;
   /** HR-2b: `ci`, a CI file (it runs on the CI service after a push). */
-  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean }[];
+  paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean; by?: ChangeBy }[];
+  /** v0.1.66: recorded before v0.1.66: `paths` is everything that changed in the folder while the run went. */
+  legacy?: boolean;
   conversation_id: string;
 }
 

@@ -4,6 +4,7 @@ import { ApiError, api } from "../../api/client";
 import type { ArslanServerMessage, RunCheckpoint, TurnUndone } from "../../api/client.types";
 import { useArslanStore } from "../../stores/arslanStore";
 import { Button, Dialog, toast } from "../kit";
+import { isolate } from "../CapabilitySwitches";
 
 /** S3b: a conversation was taken back; `detail` is the undo's result with the conversation's history now
  * (App replaces the open conversation's messages with it). */
@@ -40,12 +41,19 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const [busy, setBusy] = useState(false);
   const [notBack, setNotBack] = useState<string[] | null>(null);
   const files = info.exists && !info.restored_at && !info.running;
+  // v0.1.66: what changed while the turn ran but isn't tied to it stays unless the user picks it, path by path.
+  const others = files && !info.legacy ? info.other ?? [] : [];
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const key = (p: { folder: string; path: string }) => `${p.folder}\u0000${p.path}`;
+  const pick = (k: string) => setPicked((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
   const conversation = info.conversation;
   const why = (code: string | null | undefined) => (code && KNOWN.has(code) ? t(`process.undoWhy_${code}`) : null);
   const undo = async (what: "files" | "conversation" | "both") => {
     setBusy(true);
     try {
-      const out = await api.undoTurn(runId, what, info.last_message_id);
+      const paths = what === "conversation" ? [] : others.filter((p) => picked.has(key(p)))
+        .map(({ folder, path }) => ({ folder, path }));
+      const out = await api.undoTurn(runId, what, info.last_message_id, paths);
       if (out.conversation) {
         window.dispatchEvent(new CustomEvent<TurnUndoneDetail>(TURN_UNDONE_EVENT, { detail: out.conversation }));
       }
@@ -82,6 +90,25 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
         {files ? <>
           <p className={line}>{t("process.undoFiles", { changed: info.changed ?? 0, created: info.created ?? 0 })}</p>
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}
+          {info.legacy && <p className={line} data-testid="undo-legacy">{t("process.undoLegacy")}</p>}
+          {others.length > 0 && <div className="flex flex-col gap-1" data-testid="undo-others">
+            <div className="flex items-center gap-2">
+              <p className="min-w-0 flex-1 text-[13.5px] font-medium text-foreground">
+                {t("process.undoOtherH", { count: info.other_count ?? others.length })}</p>
+              <button type="button" className="shrink-0 text-[12.5px] text-primary-text hover:underline" data-testid="undo-others-all"
+                onClick={() => setPicked(picked.size === others.length ? new Set() : new Set(others.map(key)))}>
+                {t(picked.size === others.length ? "process.undoOtherNone" : "process.undoOtherAll")}</button>
+            </div>
+            <p className="text-[12.5px] leading-normal text-warning" data-testid="undo-others-risk">{t("process.undoOtherNote")}</p>
+            <ul className="max-h-40 overflow-y-auto rounded-md border border-border px-2 py-1">
+              {others.map((p) => <li key={key(p)}>
+                <label className="flex min-w-0 items-center gap-2 py-0.5 text-[12.5px]">
+                  <input type="checkbox" checked={picked.has(key(p))} onChange={() => pick(key(p))} data-testid="undo-other" />
+                  <span className="shrink-0 text-[11px] text-muted-foreground">{t(`workbench.${p.kind}`)}</span>
+                  <span className="min-w-0 truncate" title={isolate(`${p.folder}/${p.path}`)}>{isolate(p.path)}</span>
+                </label></li>)}
+            </ul>
+          </div>}
           {(info.excluded?.length ?? 0) > 0 && <p className={line}>{t("process.undoExcluded", { names: info.excluded!.join(", ") })}</p>}
           {(info.skipped?.length ?? 0) > 0 && (
             <p className={line}>{t("process.undoSkipped", { names: info.skipped!.map((s) => s.path).join(", ") })}</p>

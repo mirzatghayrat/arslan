@@ -1001,6 +1001,8 @@ class RunCommandExecutor:
         from server.services import command_sandbox
         denied = [*closed, *command_sandbox.default_protected(), *command_sandbox.app_data()]
         before = await asyncio.to_thread(move_report.snapshot, command, cwd, denied) if "mv" in command else {}
+        import time as _time
+        started = _time.time()       # v0.1.66: the process's own window (any card was answered before this)
         result = await terminal_exec.run(command, cwd=cwd, timeout_s=limit,
                                          offline=terminal_exec.OFFLINE.get() or read_only,
                                          sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
@@ -1014,6 +1016,8 @@ class RunCommandExecutor:
                                          walk_root=workspace if in_sub else None,
                                          open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
                                          read_only=read_only)
+        if not read_only:       # v0.1.66: which of the folder's changes it may have made (checkpoints.note_command)
+            await checkpoints.note_command(execution_context.current_run_id(), cwd, started, _time.time(), command)
         if read_only:           # B5: for the tool loop (no outside grant used, not out of the sandbox); taken off there
             result["read_only"] = True
         head = command if len(command) <= 80 else command[:77] + "…"

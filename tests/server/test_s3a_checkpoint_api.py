@@ -44,7 +44,7 @@ def ws(tmp_path, monkeypatch):
 
 
 async def _run(run_id, ws, text):
-    await checkpoints.ensure(run_id, [ws])
+    await checkpoints.ensure(run_id, [ws], written=ws / "notes.md")      # as write_file does: the turn's own
     (ws / "notes.md").write_text(text)
     await checkpoints.finish(run_id)
 
@@ -99,7 +99,8 @@ async def _seed(client, **kw) -> int:
 
 async def test_the_checkpoint_says_what_was_saved_and_what_was_not(client, ws):
     run_id = await _seed(client)
-    await checkpoints.ensure(run_id, [ws])
+    await checkpoints.ensure(run_id, [ws], written=ws / "notes.md")      # as write_file does
+    await checkpoints.ensure(run_id, [ws], written=ws / "new.txt")
     (ws / "notes.md").write_text("after")
     (ws / "new.txt").write_text("new")
     await checkpoints.finish(run_id)

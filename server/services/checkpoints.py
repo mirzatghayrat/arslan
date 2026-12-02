@@ -100,6 +100,25 @@ _touching: dict[str, set[int]] = {}
 #: here is an earlier run's (a database made anew gives ids out again): never taken for this run's.
 _live: set[int] = set()
 
+#: v0.1.66 (the user's decision of 2026-12-02): which changes are this turn's. `finish` labels each path it lists
+#: (`by`); "Undo this turn" puts back only TURN_LABELS, and the rest only when the user picks them.
+#: - `wrote`: write_file or edit_file wrote it (their `ensure(written=…)` claims it): certain.
+#: - `named`: a command of the run that may write named it (its words or a redirection), and the path changed during
+#:   that command's run (ctime, ±WINDOW_SLACK_S; a deletion by its folder's ctime); or attach_file sent it and it was
+#:   made by the run. A command reads as may-write unless the policy reads it as only reading (`_command_names`).
+#: - `made_here`: made by the run, in the folder of a may-write command of the run, during that command's run.
+#: - `other_run`: another Arslan run on the folder at the same time wrote it (its own claim).
+#: - `unknown`: anything else that changed in the folder while the run went: never undone unless picked. A file
+#:   that existed at the save, changed, and that no step of the run wrote or named is always this.
+#: ctime, not mtime: a read changes neither, a rename moves ctime only, and no writer can set ctime back.
+TURN_LABELS = frozenset({"wrote", "named", "made_here"})
+#: The most "other" paths the undo box lists to pick from (the rest stay; "everything" takes them all).
+OTHER_SHOWN = 200
+WINDOW_SLACK_S = 2.0
+#: `find` options that write, delete or run something: a `find` with one of them is not only reading.
+_FIND_WRITES = frozenset({"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"})
+_NAMES_MAX = 400
+
 
 def root_dir() -> Path:
     from server import config
@@ -464,8 +483,74 @@ def _ensure_locked(run_id: int, roots: list[Path], written: Path | None) -> None
             changed = True
     if written is not None and _save_written(run_id, data, written):
         changed = True
+    if written is not None and _claim(data, written):
+        changed = True
     if changed:
         _save(run_id, data)
+
+
+def _claim(data: dict, path: Path) -> bool:
+    """write_file or edit_file is about to write `path`: it is this run's (`wrote`), whatever else changes it."""
+    for entry in data["roots"]:
+        root = Path(entry["path"])
+        if path.is_relative_to(root):
+            rel = str(path.relative_to(root))
+            claimed = entry.setdefault("claimed", [])
+            if rel in claimed:
+                return False
+            claimed.append(rel)
+            return True
+    return False
+
+
+def _command_names(command: str) -> tuple[bool, list[str], list[str]]:
+    """(may it write, the words it names). Only reading when the policy reads all of it (`terminal_policy.reading`
+    not refused), it redirects into no file, every simple command is LOW for `command_policy.classify` (its
+    read-only programs, git's reading verbs) and no `find` writes or runs anything. Its words then name nothing:
+    a listing never makes a file the run's. Anything the reading can't place may write. Also its programs' names."""
+    import shlex
+
+    from server.services import command_policy, terminal_policy
+    try:
+        reading = terminal_policy.reading(command)
+    except Exception:  # noqa: BLE001 — an unreadable line may write
+        reading = None
+    if reading is None or reading.refused:
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            words = command.split()
+        return True, words[:_NAMES_MAX], [os.path.basename(words[0])] if words else []
+    may_write = bool(reading.writes)
+    words = [file for file, _ in reading.writes]
+    programs: list[str] = []
+    for argv in reading.commands:
+        if not argv:
+            continue
+        program, args = os.path.basename(argv[0]), list(argv[1:])
+        programs.append(program)
+        if command_policy.classify(program, args) != "LOW" or (program == "find" and _FIND_WRITES & set(args)):
+            may_write = True
+        words.extend(args)
+    return may_write, (words[:_NAMES_MAX] if may_write else []), sorted(set(programs))
+
+
+async def note_command(run_id: int | None, cwd, started: float, ended: float, command: str) -> None:
+    """A command of the run ran from `started` to `ended` (the process's own time, not a card's wait) in `cwd`:
+    the window `finish` reads changes against. Its words are kept only when it may write, in the manifest under
+    the data folder (closed to sandboxed commands); the command line itself is not kept."""
+    if run_id is None or int(run_id) not in _live:
+        return
+    may_write, names, programs = _command_names(command)
+    lock = _locks.setdefault(int(run_id), asyncio.Lock())
+    async with lock:
+        data = manifest(int(run_id))
+        if data is None:
+            return
+        data.setdefault("commands", []).append({"cwd": str(Path(cwd).resolve()), "start": float(started),
+                                                "end": float(ended), "may_write": may_write, "names": names,
+                                                "git": may_write and "git" in programs})
+        await asyncio.to_thread(_save, int(run_id), data)
 
 
 def _save_written(run_id: int, data: dict, path: Path) -> bool:
@@ -587,10 +672,13 @@ async def finish(run_id: int | None) -> None:
         _locks.pop(int(run_id), None)
         return
 
+    attached = _attached()
+
     def work() -> None:
         for entry in data["roots"]:
             if entry["skipped"] is None:
                 _finish_root(int(run_id), entry)
+                _label(data, entry, attached)
         data["own_bytes"] = _own_bytes(int(run_id), data)
         _save(int(run_id), data)
         _tidy(int(run_id))
@@ -600,6 +688,89 @@ async def finish(run_id: int | None) -> None:
         logger.warning("checkpoints: finishing run %s failed", run_id, exc_info=True)
     _locks.pop(int(run_id), None)
 
+
+
+def _attached() -> list[str]:
+    """The paths attach_file sent in this run (the run trace; `finish` runs while it is still collected)."""
+    from server.orchestrator import run_trace
+    out = []
+    for entry in run_trace.snapshot():
+        if entry.get("tool") != "attach_file":
+            continue
+        try:
+            args = json.loads(entry.get("args_full") or "{}")
+        except ValueError:
+            continue
+        if isinstance(args, dict) and isinstance(args.get("path"), str):
+            out.append(args["path"])
+    return out
+
+
+def _changed_at(root: Path, rel: str, state: dict) -> float | None:
+    """When the path last changed (ctime, seconds): a deleted one by its folder's. None when that can't be read."""
+    try:
+        target = root / rel if state.get("now") is not None else (root / rel).parent
+        return os.lstat(target).st_ctime_ns / 1e9
+    except OSError:
+        return None
+
+
+def _in_window(when: float, command: dict) -> bool:
+    return command["start"] - WINDOW_SLACK_S <= when <= command["end"] + WINDOW_SLACK_S
+
+
+def _names(command: dict, target: Path) -> bool:
+    """A word of the command is the path: the same path from its folder, or the same file name (a whole word,
+    at least 4 characters or with a dot, so `a` or `log` alone never matches). `--opt=value` gives its value."""
+    cwd = Path(command["cwd"])
+    for word in command.get("names") or ():
+        if not isinstance(word, str):
+            continue
+        if word.startswith("-") and "=" in word:
+            word = word.split("=", 1)[1]
+        if not word or word.startswith("-"):
+            continue
+        given = Path(os.path.expanduser(word))
+        if os.path.normpath(given if given.is_absolute() else cwd / given) == os.path.normpath(target):
+            return True
+        name = given.name
+        if name == target.name and (len(name) >= 4 or "." in name):
+            return True
+    return False
+
+
+def _label(data: dict, entry: dict, attached: list[str]) -> None:
+    """`by` for every path `finish` listed (TURN_LABELS's comment)."""
+    root = Path(entry["path"])
+    claimed = set(entry.get("claimed", []))
+    others: set[str] = set()
+    for other in data.get("overlap", []):
+        mine = _entry(manifest(other) or {"roots": []}, root)
+        others |= set(mine.get("claimed", [])) if mine else set()
+    commands = [c for c in data.get("commands", []) if c.get("may_write")]
+    sent = set()
+    for raw in attached:
+        given = Path(os.path.expanduser(raw))
+        sent.add(os.path.normpath(given if given.is_absolute() else root / given))
+    by = {}
+    for rel, state in (entry.get("finished") or {}).items():
+        target, made = root / rel, state.get("saved") is None
+        if _in_git(rel):              # `.git` goes back whole: one label, from whether the run ran git
+            by[rel] = "named" if any(c.get("git") for c in commands) else "unknown"
+            continue
+        when = _changed_at(root, rel, state)
+        during = [c for c in commands if when is not None and _in_window(when, c)]
+        if rel in claimed:
+            by[rel] = "wrote"
+        elif rel in others:
+            by[rel] = "other_run"
+        elif (made and os.path.normpath(target) in sent) or any(_names(c, target) for c in during):
+            by[rel] = "named"
+        elif made and any(target.is_relative_to(c["cwd"]) for c in during):
+            by[rel] = "made_here"
+        else:
+            by[rel] = "unknown"
+    entry["by"] = by
 
 
 def _own_bytes(run_id: int, data: dict) -> int:
@@ -658,20 +829,30 @@ def changes(run_id: int, not_before: float) -> dict | None:
     review of #545: no separate age rule). Only what an undo can put back is listed: changes it could not save
     (`not_saved`) are not. `.git` is left out (it goes back whole); paths are relative to their folder, with
     the folder alongside. HR-2b: a CI file (`run_later.is_ci_file`, run by the CI service after a push) is marked
-    `ci: true`. One manifest read; a caller runs it off the event loop."""
+    `ci: true`. v0.1.66: each path says how it is the run's (`by`, TURN_LABELS's comment), this turn's first; a run
+    recorded before has none and is `legacy` (its list is everything that changed in the folder while it ran). One
+    manifest read; a caller runs it off the event loop."""
     from server.services import run_later
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
         return None
-    out = []
+    out, legacy = [], _legacy(data)
     for entry in data["roots"]:
+        by = entry.get("by") or {}
         for rel, state in sorted((entry.get("finished") or {}).items()):
             if _in_git(rel):
                 continue
             kind = "made" if state.get("saved") is None else "deleted" if state.get("now") is None else "edited"
             out.append({"folder": entry["path"], "path": rel, "kind": kind,
+                        **({"by": by.get(rel, "unknown")} if not legacy else {}),
                         **({"ci": True} if run_later.is_ci_file(rel) else {})})
-    return {"paths": out, "undone": bool(data.get("restored_at"))}
+    out.sort(key=lambda one: one.get("by", "wrote") not in TURN_LABELS)      # stable: this turn's first
+    return {"paths": out, "undone": bool(data.get("restored_at")), "legacy": legacy}
+
+
+def _legacy(data: dict) -> bool:
+    """Recorded before v0.1.66: no `by` on a folder it finished. Its undo and its list stay as they were."""
+    return any(entry.get("finished") is not None and "by" not in entry for entry in data["roots"])
 
 
 #: DIFF1: a side larger than this, or with more lines, is not compared (the reader keeps just "Edited").
@@ -806,11 +987,23 @@ def summary(run_id: int, not_before: float) -> dict:
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
         return {"exists": False}
-    roots = data["roots"]
-    left = [one for entry in roots for one in (entry["finished"] or {}).values()]
+    roots, legacy = data["roots"], _legacy(data)
+    # v0.1.66: the counts are "Undo this turn"'s; `other` is what it leaves unless picked (none for a legacy run).
+    left, other = [], []
+    for entry in roots:
+        by = entry.get("by") or {}
+        for rel, one in (entry["finished"] or {}).items():
+            if legacy or by.get(rel, "unknown") in TURN_LABELS:
+                left.append(one)
+            elif not _in_git(rel):
+                kind = "made" if one["saved"] is None else "deleted" if one["now"] is None else "edited"
+                other.append({"folder": entry["path"], "path": rel, "kind": kind, "by": by.get(rel, "unknown")})
     saved = {entry["path"] for entry in roots if entry["skipped"] is None}
     return {
         "exists": True,
+        "legacy": legacy,
+        "other": sorted(other, key=lambda one: (one["folder"], one["path"]))[:OTHER_SHOWN],
+        "other_count": len(other),
         "changed": sum(1 for one in left if one["saved"] is not None),
         "created": sum(1 for one in left if one["saved"] is None),
         "skipped": [{"path": entry["path"], "reason": entry["skipped"]} for entry in roots if entry["skipped"]],
@@ -840,10 +1033,13 @@ _restoring = threading.Lock()
 _NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
 
 
-async def restore_files(run_id: int) -> dict:
+async def restore_files(run_id: int, scope: str = "turn", picked: list[tuple[str, str]] | None = None) -> dict:
     """Put the folders saved for `run_id` back as they were before it, the later runs that changed
-    them first, newest first. Path by path, only what is still as its run left it. Raises Refused."""
-    return await asyncio.to_thread(_restore_sync, int(run_id))
+    them first, newest first. Path by path, only what is still as its run left it. Raises Refused.
+    v0.1.66: `scope` "turn" puts back what is the run's (TURN_LABELS) and the `picked` (folder, path) pairs it
+    listed; "all" every path it listed, as before. A run recorded before v0.1.66 (`_legacy`) always goes back
+    whole. The later runs go back with the same scope. The version a put-back replaces goes to the Trash."""
+    return await asyncio.to_thread(_restore_sync, int(run_id), scope, list(picked or ()))
 
 
 async def check_restore(run_id: int) -> None:
@@ -875,11 +1071,20 @@ def _chain(run_id: int) -> list[tuple[int, dict]]:
     return chain
 
 
-def _restore_sync(run_id: int) -> dict:
+def _restore_sync(run_id: int, scope: str = "turn", picked: list[tuple[str, str]] | None = None) -> dict:
     with _restoring:
         chain = _chain(run_id)
         return {"run_id": run_id, "later": [rid for rid, _ in chain[:-1]],
-                "runs": [_restore_run(rid, d) for rid, d in chain]}
+                "runs": [_restore_run(rid, d, scope, picked if rid == run_id else []) for rid, d in chain]}
+
+
+def _selected(data: dict, entry: dict, scope: str, picked: list[tuple[str, str]]) -> set[str] | None:
+    """The paths of this folder to put back; None for all of them (scope "all", or a run from before v0.1.66)."""
+    if scope == "all" or _legacy(data):
+        return None
+    finished, by = entry.get("finished") or {}, entry.get("by") or {}
+    mine = {rel for rel in finished if by.get(rel, "unknown") in TURN_LABELS}
+    return mine | {rel for folder, rel in picked if folder == entry["path"] and rel in finished}
 
 
 def _later(run_id: int, roots: set[str]) -> list[tuple[int, dict]]:
@@ -893,13 +1098,15 @@ def _later(run_id: int, roots: set[str]) -> list[tuple[int, dict]]:
     return sorted(found, key=lambda pair: pair[0], reverse=True)
 
 
-def _restore_run(run_id: int, data: dict) -> dict:
+def _restore_run(run_id: int, data: dict, scope: str = "turn", picked: list[tuple[str, str]] | None = None) -> dict:
+    # `left`: changed while the run went, not tied to it, and not picked: left as they are (v0.1.66). `replaced`:
+    # the versions a put-back replaced, now in the Trash.
     out = {"run_id": run_id, "restored": [], "trashed": [], "user_changed": [], "failed": [], "not_saved": [],
-           "git": None}
+           "left": [], "replaced": [], "git": None}
     done = set(data.get("restored_paths", []))       # put back by an earlier try that had failures
     for entry in data["roots"]:
         if entry["skipped"] is None:
-            _restore_root(run_id, entry, out, done)
+            _restore_root(run_id, entry, out, done, _selected(data, entry, scope, picked or []))
     done |= set(out["restored"]) | set(out["trashed"]) | ({".git"} if out["git"] in ("restored", "trashed") else set())
     data["restored_paths"], data["restore"] = sorted(done), out
     # A try with failures can be tried again for what failed (⓪Plan's review); a whole one cannot.
@@ -916,8 +1123,11 @@ def _root_ok(root: Path) -> bool:
         and not any(root == p or p in root.parents for p in _protected())
 
 
-def _restore_root(run_id: int, entry: dict, out: dict, done: set[str]) -> None:
+def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected: set[str] | None = None) -> None:
     root, finished = Path(entry["path"]), entry["finished"]
+    if selected is not None:          # v0.1.66: what the run left that isn't its own, nor picked, stays
+        out["left"].extend(rel for rel in finished if rel not in selected and not _in_git(rel))
+        finished = {rel: left for rel, left in finished.items() if rel in selected}
     out["not_saved"].extend(entry.get("not_saved", []))
     if not _CLONE_NAME.fullmatch(str(entry.get("clone"))) or not _root_ok(root):
         out["failed"].extend(rel for rel in finished if rel not in done)     # a manifest not as saved
@@ -925,6 +1135,9 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str]) -> None:
     clone = _run_dir(run_id) / entry["clone"]
     marked = frozenset(entry.get("marked", []))
     for rel in entry["folders_removed"]:
+        # v0.1.66: a removed folder comes back only above a path being put back (all of them for a whole undo).
+        if selected is not None and not any(path.startswith(rel + "/") for path in finished):
+            continue
         if _contained(rel) and not _left_out(Path(rel).parts, root, marked, clone):
             with contextlib.suppress(OSError):
                 os.close(_open_folder(root, Path(rel).parts))
@@ -947,7 +1160,8 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str]) -> None:
                 _trash_inside(root, rel)
                 out["trashed"].append(rel)
             else:
-                _put_back(root, rel, clone / rel, left["saved"])
+                if _put_back(root, rel, clone / rel, left["saved"]):
+                    out["replaced"].append(rel)
                 out["restored"].append(rel)
         except (OSError, ValueError):
             out["failed"].append(rel)
@@ -986,10 +1200,12 @@ def _open_folder(root: Path, parts: tuple[str, ...], create: bool = True) -> int
     return fd
 
 
-def _put_back(root: Path, rel: str, src: Path, saved: str) -> None:
+def _put_back(root: Path, rel: str, src: Path, saved: str) -> bool:
     """The saved copy back at `rel`: its bytes, mode and mtime, into a temp file in the opened folder,
     then os.replace (a link there is replaced, not followed; a hard link's other name keeps its content,
-    as F4b). Raises ValueError when the copy no longer has the hash `finish` recorded (Q3)."""
+    as F4b). Raises ValueError when the copy no longer has the hash `finish` recorded (Q3).
+    v0.1.66: what is at `rel` first goes to the Trash (`_trash_inside`), so an undo never destroys the version it
+    replaces, whoever wrote it. True when there was one."""
     if not _contained(rel):
         raise ValueError(f"not a path inside the folder: {rel}")
     parts = Path(rel).parts
@@ -1010,7 +1226,15 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> None:
                     os.utime(target.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
                 if digest.hexdigest() != saved:
                     raise ValueError(f"the saved copy of {rel} was changed")
+                try:
+                    os.lstat(parts[-1], dir_fd=folder)
+                    replaced = True
+                except FileNotFoundError:
+                    replaced = False
+                if replaced:
+                    _trash_inside(root, rel)
                 os.replace(tmp, parts[-1], src_dir_fd=folder, dst_dir_fd=folder)
+                return replaced
             except BaseException:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp, dir_fd=folder)

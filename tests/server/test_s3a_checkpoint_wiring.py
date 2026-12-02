@@ -126,3 +126,28 @@ async def test_the_run_records_its_end_however_it_ends(execution_db, monkeypatch
     except (RuntimeError, asyncio.CancelledError):
         pass
     assert len(finished) == 1 and isinstance(finished[0], int)
+
+
+async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch):  # noqa: F811
+    """v0.1.66: a command's window (checkpoints.note_command) is the process's own run. The card is answered before
+    the executor runs, so a write made meanwhile by another writer, to a file the command names, stays `unknown`."""
+    import time
+
+    from server.orchestrator import run_trace
+    monkeypatch.setattr(checkpoints, "WINDOW_SLACK_S", 0.05)
+    (ws / "data.json").write_text("v1")
+
+    async def run(command, *, cwd, **kw):
+        time.sleep(0.12)
+        (ws / "out.json").write_text("made by the command")
+        time.sleep(0.12)
+        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "cwd": str(cwd), "sandbox": "workspace"}
+    monkeypatch.setattr(terminal_exec, "run", run)
+    await checkpoints.ensure(25, [ws])
+    (ws / "data.json").write_text("v2, while the card waited")
+    time.sleep(0.12)
+    with execution_context.bind_run(25):
+        await RunCommandExecutor().execute({"command": "jq . data.json > out.json"})
+    with run_trace.collecting():
+        await checkpoints.finish(25)
+    assert checkpoints.manifest(25)["roots"][0]["by"] == {"data.json": "unknown", "out.json": "named"}

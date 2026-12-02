@@ -82,7 +82,7 @@ async def test_the_reproduction_a_failed_dotdot_write_never_trashes_the_folder(f
         out = await file_tools.WriteFileExecutor().execute({"path": ".build/..", "content": "x"})
         await file_tools.WriteFileExecutor().execute({"path": "notes.md", "content": "changed"})
     await checkpoints.finish(31)
-    await checkpoints.restore_files(31)
+    await checkpoints.restore_files(31, "all")
     assert out["ok"] is False
     assert (file_ws / "notes.md").read_text() == "hello world\nsecond line\n" and (file_ws / "sub" / "code.py").exists()
     checkpoints._reset_for_tests()
@@ -104,7 +104,7 @@ async def test_restore_trusts_no_path_from_the_manifest(ws, tmp_path, rel):
                                           else None, "saved": None}}
     data["roots"][0]["folders_made"] = [rel]
     path.write_text(json.dumps(data))                            # a manifest a command outside the sandbox wrote
-    out = await checkpoints.restore_files(33)
+    out = await checkpoints.restore_files(33, "all")
     assert ws.is_dir() and (ws / "notes.md").read_text() == "before" and (tmp_path / "outside.txt").exists()
     assert out["runs"][0]["failed"] == [rel] and _trash(tmp_path) == []
 
@@ -121,7 +121,7 @@ async def test_a_copy_folder_named_outside_the_checkpoint_is_refused(ws, tmp_pat
     (planted / "notes.md").write_text("planted")
     data["roots"][0]["finished"]["notes.md"]["saved"] = hashlib.sha256(b"planted").hexdigest()
     path.write_text(json.dumps(data))
-    out = await checkpoints.restore_files(34)
+    out = await checkpoints.restore_files(34, "all")
     assert (ws / "notes.md").read_text() == "after" and out["runs"][0]["failed"] == ["notes.md"]
 
 
@@ -133,7 +133,7 @@ async def test_a_manifest_naming_arslans_own_data_folder_is_refused(ws):
     data = json.loads(path.read_text())
     data["roots"][0]["path"] = str(config.data_dir().resolve())
     path.write_text(json.dumps(data))
-    out = await checkpoints.restore_files(43)
+    out = await checkpoints.restore_files(43, "all")
     assert out["runs"][0]["failed"] == ["notes.md"] and not (config.data_dir() / "notes.md").exists()
 
 
@@ -148,8 +148,10 @@ async def test_the_reproduction_a_file_that_failed_to_copy_is_never_trashed(ws, 
     (ws / "notes.md").write_text("after")
     (ws / "big2.bin").write_bytes(b"z" * 200)
     await checkpoints.finish(35)
-    out = await checkpoints.restore_files(35)
-    assert (ws / "big.bin").exists() and (ws / "big2.bin").read_bytes() == b"z" * 200 and _trash(tmp_path) == []
+    out = await checkpoints.restore_files(35, "all")
+    # v0.1.66: the version an undo replaces (notes.md as the run left it) goes to the Trash; nothing else does.
+    assert (ws / "big.bin").exists() and (ws / "big2.bin").read_bytes() == b"z" * 200 \
+        and _trash(tmp_path) == ["Arslan undo notes.md"]
     assert out["runs"][0]["not_saved"] == ["big2.bin"] and out["runs"][0]["restored"] == ["notes.md"]
 
 
@@ -175,7 +177,7 @@ async def test_a_copy_that_fails_halfway_never_puts_half_a_file_back(ws, monkeyp
     await checkpoints.ensure(77, [ws])
     (ws / "notes.md").write_text("after")
     await checkpoints.finish(77)
-    out = await checkpoints.restore_files(77)
+    out = await checkpoints.restore_files(77, "all")
     assert (ws / "doc.txt").read_text() == whole and "doc.txt" not in out["runs"][0]["restored"]
     assert not any(p.name.endswith(".part") for p in checkpoints.clone_of(77, ws).iterdir())
 
@@ -189,7 +191,7 @@ async def test_a_left_out_file_that_fails_halfway_is_not_put_back_over_the_runs_
     await checkpoints.ensure(78, [ws], written=lib)
     lib.write_text("changed by the run")
     await checkpoints.finish(78)
-    out = await checkpoints.restore_files(78)
+    out = await checkpoints.restore_files(78, "all")
     assert lib.read_text() == "changed by the run" and out["runs"][0]["not_saved"] == ["node_modules/lib.js"]
 
 
@@ -205,7 +207,7 @@ async def test_a_folder_unreadable_at_save_is_never_trashed(ws, tmp_path):
         locked.chmod(0o755)
     (locked / "new.txt").write_text("made later, by the run or not: unknown")
     await checkpoints.finish(36)
-    out = await checkpoints.restore_files(36)
+    out = await checkpoints.restore_files(36, "all")
     assert (locked / "old.txt").exists() and (locked / "new.txt").exists() and _trash(tmp_path) == []
     assert set(out["runs"][0]["not_saved"]) == {"locked/old.txt", "locked/new.txt"}
 
@@ -218,7 +220,7 @@ async def test_secret_shaped_files_are_not_copied_and_never_undone(ws, tmp_path)
     assert not (checkpoints.clone_of(37, ws) / ".env").exists()
     (ws / ".env").write_text("TOKEN=2")
     await checkpoints.finish(37)
-    out = await checkpoints.restore_files(37)
+    out = await checkpoints.restore_files(37, "all")
     assert (ws / ".env").read_text() == "TOKEN=2" and out["runs"][0]["not_saved"] == [".env"]
     assert "TOKEN" not in _manifest_path(37).read_text()
 
@@ -250,7 +252,7 @@ async def test_a_git_that_points_elsewhere_is_reported(ws):
     await checkpoints.ensure(41, [ws])
     (ws / "notes.md").write_text("after")
     await checkpoints.finish(41)
-    out = await checkpoints.restore_files(41)
+    out = await checkpoints.restore_files(41, "all")
     assert out["runs"][0]["git"] == "outside"
 
 
@@ -264,16 +266,16 @@ async def test_a_restore_with_failures_can_be_retried_for_what_failed(ws):
     st = os.stat(saved_b)
     saved_b.write_text("planted!")                               # same size: only the hash tells
     os.utime(saved_b, ns=(st.st_atime_ns, st.st_mtime_ns))
-    first = await checkpoints.restore_files(42)
+    first = await checkpoints.restore_files(42, "all")
     assert first["runs"][0]["restored"] == ["notes.md"] and first["runs"][0]["failed"] == ["b.txt"]
     saved_b.write_text("b-before")
     os.utime(saved_b, ns=(st.st_atime_ns, st.st_mtime_ns))
-    second = await checkpoints.restore_files(42)
+    second = await checkpoints.restore_files(42, "all")
     assert second["runs"][0]["restored"] == ["b.txt"] and (ws / "b.txt").read_text() == "b-before"
     assert second["runs"][0]["user_changed"] == []                # notes.md, put back by the first try, is skipped
     assert (ws / "notes.md").read_text() == "before"
     with pytest.raises(checkpoints.Refused) as again:
-        await checkpoints.restore_files(42)
+        await checkpoints.restore_files(42, "all")
     assert again.value.code == "already"
 
 
