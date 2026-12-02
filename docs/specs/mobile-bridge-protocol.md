@@ -601,6 +601,12 @@ phone as an ordinary `approval.answer` deny (it carries no note; only a Mac wind
 - `abilities[]?`: what it may do, at most 8 lines of at most 120 characters.
 - `checks[]?`: `{name, result, detail?}`, `detail` at most 160 characters. `result` is an **open** set: `pass`,
   `warn`, `fail` and `not_run` are named; a receiver keeps a value it doesn't know.
+- `said?` (v0.1.66): Arslan's own reason for the step, shown as its own row under `action`, labelled "Arslan says".
+  One line, at most 300 characters, cleaned on the Mac (no bidi or zero-width character, no URL userinfo). It is sent
+  on every card that has a reason, and `action` never carries the reason: a command card's `action` is the code's
+  reading of the command (a phone without the field shows that heading alone). It is the model's words, not a fact:
+  it is never the heading, never changes the answer or `risk`, and never goes in a notification preview. A receiver
+  trims it, keeps its first line, clamps it to 300 characters and drops it when empty.
 
 The rules, frozen:
 
@@ -610,7 +616,7 @@ The rules, frozen:
    without it → approvable, as before.
 4. The Mac folds `high_risk_mac_only` into `phone_can_approve`; the phone ANDs both.
 5. The Mac accepts a phone deny on a capability card; it refuses only a yes.
-6. An empty array means the same as an absent one (the Mac leaves it out).
+6. An empty array means the same as an absent one (the Mac leaves it out). So does an empty `said`.
 7. A capability card's `perm_kind` is exactly the lowercase string `"capability"`, and receivers compare it verbatim
    (no case folding or trimming); vectors (a) to (c) use that exact string.
 

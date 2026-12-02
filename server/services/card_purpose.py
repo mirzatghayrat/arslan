@@ -926,6 +926,20 @@ async def language() -> str:
         return "en"
 
 
+#: v0.1.66: the longest reason the phone shows as its own row ("Arslan says"; `approval.request`'s `said`).
+SAID_MAX = 300
+
+
+def said_on_phone(frame: dict, why: str) -> None:
+    """v0.1.66 (the user's decision of 2026-12-02): on a card whose heading is the code's reading (the card that leaves
+    the sandbox, a command with no sandbox around it), Arslan's reason goes to the phone as its own row, in the frame's
+    `phone` fields (the Bridge passes them on: `approval.request`'s `said`): cleaned as a name is (`shown_name`: one
+    line, no bidi or zero-width character, no url userinfo), at most `SAID_MAX`. An empty reason sends nothing."""
+    said = shown_name(why, SAID_MAX)
+    if said:
+        frame["phone"] = {**(frame.get("phone") or {}), "said": said}
+
+
 def phrase(shell: str, why: str = "", rules: str | list[str] | None = None, *, lang: str = "en",
            outside: bool = False, unsandboxed: bool = False, host: str | None = None, shortcut_as_you: bool = False,
            network: bool = False, delete_mode: str = "", reading: dict | None = None, run_later=()) -> str:

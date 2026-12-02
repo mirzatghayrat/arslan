@@ -196,6 +196,28 @@ final class FrameMapperTests: XCTestCase {
         XCTAssertEqual(old.first?.body["risk"] as? String, "write")
     }
 
+    /// v0.1.66 (§5.13): Arslan's reason reaches the phone as `said`, its own row under the reading-led `action`: one
+    /// line of at most 300 characters; empty, blank or absent, no `said` at all.
+    func testArslansReasonReachesThePhoneAsItsOwnRow() throws {
+        let m = FrameMapper(conversationID: "c1")
+        func said(_ phone: [String: Any]?) -> String? {
+            var frame: [String: Any] = ["type": "propose_run_command", "call_id": UUID().uuidString, "sandbox": "outside",
+                                        "pretty": "git push origin main", "title": "Outside the sandbox: Push main to origin"]
+            if let phone { frame["phone"] = phone }
+            return m.phoneMessages(for: frame, now: t0).first?.body["said"] as? String
+        }
+        XCTAssertEqual(said(["said": "Ship the fix the user asked for"]), "Ship the fix the user asked for")
+        XCTAssertEqual(said(["said": "  first line  \nsecond line"]), "first line")
+        XCTAssertEqual(said(["said": String(repeating: "a", count: 400)])?.count, 300)
+        XCTAssertNil(said(["said": ""]))
+        XCTAssertNil(said(["said": "   "]))
+        XCTAssertNil(said(nil))
+        let body = try XCTUnwrap(m.phoneMessages(for: ["type": "propose_run_command", "call_id": "s1", "sandbox": "outside",
+                                                       "pretty": "git push", "title": "Outside the sandbox: Push",
+                                                       "phone": ["said": "why"]], now: t0).first?.body)
+        XCTAssertEqual(body["action"] as? String, "Outside the sandbox: Push", "the heading stays the reading")
+    }
+
     /// §5.13 (CAP11a): the install card reaches the phone view-only, with what the Mac built for it, and its answers go
     /// back as the window's would: the phone's no declines it; a yes is the Mac's to refuse (approvals.answer).
     func testTheInstallCardReachesThePhoneViewOnlyWithItsFields() throws {
