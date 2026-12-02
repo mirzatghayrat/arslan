@@ -403,3 +403,49 @@ async def test_a_routed_card_names_a_part_arslan_cant_read(execution_db, gate):
     cards = []
     await _check("pbpaste; " + UNREAD_CURL, cards)
     assert [c.get("sandbox") for c in cards] == ["outside"]       # routed, never run in the sandbox with no card
+
+
+# ── #1090 review: changing folder first, a quote or a quoted blank, temp recreated mid-line ──────────────────────────
+
+CACHE = "/zz/arslan-cache/commands"
+
+
+@pytest.fixture
+def cache(monkeypatch, tmp_path):
+    """The commands cache at a fixed path, and a real work folder (the reader follows `cd` out of it)."""
+    from server.services import run_temp
+    monkeypatch.setattr(run_temp, "cache", lambda preset: CACHE)
+    work = tmp_path / "work"
+    work.mkdir()
+
+    async def folder():
+        return work
+    monkeypatch.setattr(command_gate, "run_folder", folder)
+    return CACHE
+
+
+@pytest.mark.parametrize("command", [
+    'tar -x -C "$TMPDIR" -f ./a.tar && cd "$TMPDIR" && rm -rf l/',
+    'git clone https://example.com/r.git "$TMPDIR/r" && cd "$TMPDIR/r" && rm -rf l/',
+    'cd "$TMPDIR/l" && rm -rf x',
+    'cd "$TMPDIR/l" && find ./ -delete',
+    f'rm -rf "{CACHE}"/l/',
+    f'rm -rf "{CACHE}/l"/y',
+    f'rm -rf "{CACHE}/l /"',
+    f'tar -x -C "{CACHE}" -f ./a.tar && rm -rf "{CACHE}"/l/',
+    'rm -rf "$TMPDIR" && tar -x -C ./ -f ./a.tar && rm -rf "$TMPDIR/x"',      # temp swapped mid-line
+    'rm -rf "$TMPDIR" && mkdir -p "$TMPDIR" && rm -rf "$TMPDIR/x"',
+    'pushd "$TMPDIR" && rm -rf l/',
+])
+async def test_no_way_round_the_one_name_rule(gate, cache, command):
+    cards = []
+    await _check(command, cards)
+    assert len(cards) == 1, command
+
+
+@pytest.mark.parametrize("command", ['rm -rf "$TMPDIR"', 'rm -rf "$TMPDIR/review" && mkdir -p "$TMPDIR/review"',
+                                     f"rm -rf {CACHE}/x"])
+async def test_the_plain_forms_still_go(gate, cache, command):
+    cards = []
+    await _check(command, cards)
+    assert cards == [], command

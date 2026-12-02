@@ -857,7 +857,7 @@ _ONE_NAME = re.compile(r"(?:/(?!\.\.?$)[A-Za-z0-9_.+@-]+)?")
 #: quote trick, and a word that sets, reads in or sources the environment or moves a file into the temp folder.
 _NOT_LITERAL = re.compile(r"""[$\\`'*?\[\]{}]|\bBASH_ENV\b|\bENV=|\bTMPDIR\b"""
                           r"""|(?:^|[\s;&|(!])(?:export|declare|typeset|local|readonly|read|source|\.|eval|env|exec|set"""
-                          r"""|unset|mv|ln|cp|rsync|install|ditto)(?=$|[\s;&|)])""")
+                          r"""|unset|mv|ln|cp|rsync|install|ditto|cd|pushd|popd)(?=$|[\s;&|)])""")
 
 
 def _deletes_only_in_run_temp(command: str, cwd) -> bool:
@@ -879,7 +879,29 @@ def _deletes_only_in_run_temp(command: str, cwd) -> bool:
         return False
     if not all(_ONE_NAME.fullmatch(m.group(1)) for m in _STAND_IN_PATH.finditer(stand_in)):
         return False                    # follow-up A: a deeper path or a trailing slash keeps its card
+    if not _stand_in_words_hold(stand_in):
+        return False
     return terminal_policy.ask_rules(stand_in, cwd=cwd) <= {"force-kill"}
+
+
+def _stand_in_words_hold(stand_in: str) -> bool:
+    """#1090 review: read as the shell reads it, every word that holds the stand-in starts with it and adds at most one
+    plain name (a quote or a quoted blank can't carry a path on: `"<cache>"/l/`, `"<cache>/l /"`). The whole temp
+    folder as a word goes only when it is the line's one command: deleting or recreating it mid-line could swap it for
+    a link the rest of the line then reaches (the S4b revisit list holds the rest)."""
+    from server.services import shell_grammar
+    reading = shell_grammar.read(stand_in)
+    if not reading.understood:
+        return False
+    for words in reading.commands:
+        for word in words:
+            if _RUN_TEMP_STAND_IN not in word:
+                continue
+            if not word.startswith(_RUN_TEMP_STAND_IN) or not _ONE_NAME.fullmatch(word[len(_RUN_TEMP_STAND_IN):]):
+                return False
+            if word == _RUN_TEMP_STAND_IN and len(reading.commands) > 1:
+                return False
+    return True
 
 
 def _is_go(command: str, rules: set[str], cwd) -> bool:
