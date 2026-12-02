@@ -600,6 +600,11 @@ xfail = 0
 
 # 0.1.62 F4b (R1): a parent folder swapped for a link at the open is refused by the kernel
 # (O_NOFOLLOW_ANY exists on macOS 11+ only; elsewhere the second resolve is the guard).
+["server/test_unread_online_0166.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 ["server/test_write_no_links.py"]
 markers = 1
 cases = 1

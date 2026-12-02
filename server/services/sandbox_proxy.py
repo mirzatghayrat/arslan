@@ -301,6 +301,8 @@ DENIED = (403, "Forbidden by Arslan's sandbox: local or non-public destination")
 #: NET-a: a site this conversation saw only in outside content (`net_policy.admits`). A 403 too, so curl's and git's
 #: code-only refusal still reads as the sandbox's; the run's note names the site.
 OUTSIDE_ONLY = (403, "Forbidden by Arslan's sandbox: a site seen only in outside content this conversation read")
+#: #1104 review: a command Arslan couldn't read reaches only approved sites, outside content or not.
+UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't read reaches only sites the user approved")
 #: NET-a: no running command's token (none, an unknown one, one whose command ended, or another run's: F1). With its
 #: challenge, so a client that sends credentials only when asked (git's default, curl --proxy-anyauth) sends them.
 NO_TOKEN = (407, "Proxy Authentication Required by Arslan's sandbox proxy")
@@ -438,7 +440,7 @@ class LocalProxy:
     async def _judged(run, host: str) -> None:
         """NET-a: the run's judgement of `host`, before this proxy's own checks (`_open`), which still run after it."""
         if not await net_policy.admits(run, host):
-            raise _Refused("a site seen only in outside content", OUTSIDE_ONLY)
+            raise _Refused("a site nobody approved", UNREAD_REFUSED if run.unread else OUTSIDE_ONLY)
 
     async def _copy(self, reader, writer, last: list[float]):
         """One direction. `last` is the connection's one idle clock, shared by both directions: a tunnel
@@ -493,12 +495,27 @@ class LocalProxy:
                     remote, upstream = await self._open(host, port, None)
                     writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                     await writer.drain()
+                    if run.unread:
+                        # v0.1.66 (#1104 review): a command Arslan can't read names in its TLS hello the site it
+                        # was judged for, so a CDN in front of an allowed host isn't asked for another (fronting by
+                        # SNI). The Host header inside TLS can't be read here: named in SECURITY.md (U1).
+                        established = True                        # past the 200: no HTTP refusal into the tunnel
+                        hello = await within(_tls_record(reader), 10)
+                        if not _same_host(_sni(hello), host):
+                            raise _Refused("a TLS hello for another site than the one asked for")
+                        upstream.write(hello)
+                        await upstream.drain()
                 else:
                     url = urlsplit(target)
                     if url.scheme != "http" or not url.netloc or "@" in url.netloc:
                         raise _Refused("only absolute http:// requests are forwarded")
                     host, port = _authority(url.netloc, 80)
                     await self._judged(run, host)
+                    named = [h.split(":", 1)[1].strip() for h in headers.split("\r\n") if re.match(r"(?i)host\s*:", h)]
+                    if run.unread and (len(named) != 1 or not _same_host(named[0].rsplit(":", 1)[0]
+                                                                         if not named[0].startswith("[") else
+                                                                         named[0], host)):
+                        raise _Refused("a Host header for another site than the one asked for")
                     path = (url.path or "/") + (f"?{url.query}" if url.query else "")
                     kept = [h for h in headers.split("\r\n") if h and not re.match(
                         r"(?i)(proxy-[\w-]*|connection|keep-alive)\s*:", h)]
@@ -582,3 +599,51 @@ async def shutdown() -> None:
 def _reset_for_tests() -> None:
     global _proxy, _loop, _starting
     _proxy = _loop = _starting = None
+
+
+# ── v0.1.66 (#1104 review): what an unread command's connection names, read before it is relayed ────────────────────
+
+_TLS_RECORD_MAX = 1 << 14
+
+
+async def _tls_record(reader) -> bytes:
+    """The client's first TLS record (its ClientHello, which fits one record), whole; b"" when it isn't one."""
+    head = await reader.readexactly(5)
+    if head[0] != 0x16:
+        return head
+    length = int.from_bytes(head[3:5], "big")
+    if length > _TLS_RECORD_MAX + 256:
+        return head
+    return head + await reader.readexactly(length)
+
+
+def _sni(record: bytes) -> str | None:
+    """The server name a TLS ClientHello record asks for (its `server_name` extension, a host_name), else None."""
+    try:
+        if len(record) < 9 or record[0] != 0x16 or record[5] != 0x01:
+            return None
+        at = 5 + 4 + 2 + 32                                        # handshake header, version, random
+        at += 1 + record[at]                                       # session id
+        at += 2 + int.from_bytes(record[at:at + 2], "big")         # cipher suites
+        at += 1 + record[at]                                       # compression methods
+        end = at + 2 + int.from_bytes(record[at:at + 2], "big")
+        at += 2
+        while at + 4 <= end:
+            kind, size = int.from_bytes(record[at:at + 2], "big"), int.from_bytes(record[at + 2:at + 4], "big")
+            body = record[at + 4:at + 4 + size]
+            if kind == 0 and len(body) >= 5 and body[2] == 0:
+                name_len = int.from_bytes(body[3:5], "big")
+                return body[5:5 + name_len].decode("ascii")
+            at += 4 + size
+    except (IndexError, UnicodeDecodeError):
+        return None
+    return None
+
+
+def _same_host(named: str | None, host: str) -> bool:
+    """Whether a name the client sent is the host the connection was judged for, as `net_policy.normalize` writes
+    both (an address in brackets as itself)."""
+    if not named:
+        return False
+    one, two = net_policy.normalize(named.strip("[]")), net_policy.normalize(host.strip("[]"))
+    return one is not None and one == two

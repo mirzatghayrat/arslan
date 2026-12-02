@@ -5,6 +5,8 @@ run says why. `network: true` takes the same path. It stays offline with nobody 
 "judge each site" off, in plan mode and wrap-up."""
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from server.orchestrator import command_gate
@@ -55,7 +57,9 @@ async def test_it_stays_offline_where_no_card_can_follow_or_nothing_judges(unrea
             return False
         monkeypatch.setattr(net_policy, "judging", off)
     else:
-        monkeypatch.setattr(command_gate, "_unread_goes_online", _never)
+        # #1104 review: a real sub-session's command (its own folder), not `_unread_goes_online` patched
+        from server.services import settings_service
+        monkeypatch.setattr(settings_service, "run_sub_folder", lambda: ("zz-sub",))
     ex, result, steps = await _gate(monkeypatch, {"command": STAND_IN}, _cards([], True), asker=asker)
     assert ex.ran == [{"offline": True, "outside": False, "unread": False}]
     assert result["offline_reason"] == tp.UNREADABLE
@@ -175,3 +179,151 @@ async def test_the_command_runner_hands_the_mark_to_its_proxy_run(tmp_path, monk
     finally:
         terminal_exec.UNREAD.reset(token)
     assert seen == [unread_flag]
+
+
+# ── #1104 review ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+async def test_in_wrap_up_it_stays_offline_and_isnt_told_it_ran_online(unread, monkeypatch):  # noqa: F811
+    token = terminal_exec.OFFLINE.set(True)
+    try:
+        ex, result, _ = await _gate(monkeypatch, {"command": STAND_IN}, _cards([], True), asker=ASKER)
+    finally:
+        terminal_exec.OFFLINE.reset(token)
+    assert ex.ran == [{"offline": True, "outside": False, "unread": False}]
+    assert "only sites the user approved" not in result.get("network_note", "")
+
+
+@pytest.mark.parametrize("flag", [{}, {"network": True}], ids=["plain", "network: true"])
+async def test_in_a_scheduled_fire_network_true_runs_offline_as_without_it(unread, monkeypatch, flag):  # noqa: F811
+    """A fire has nobody to ask. Before, `network: true` took a card there, which was refused instead of a run."""
+    with command_gate.scheduled_fire("c1"):
+        ex, result, _ = await _gate(monkeypatch, {"command": STAND_IN, **flag}, None)
+    assert ex.ran == [{"offline": True, "outside": False, "unread": False}], result
+    assert result["offline_reason"] == tp.UNREADABLE
+
+
+async def test_an_unread_run_is_refused_an_outside_only_host_too(execution_db):
+    net_policy.note_outside("c-unread", "see https://seen.example/x")
+    run = await _run(unread_run=True)
+    assert not await net_policy.admits(run, "seen.example") and run.refused == ["seen.example"]
+
+
+@pytest.mark.parametrize("host", ["proxy.golang.org", "sum.golang.org"])
+async def test_the_go_relays_are_package_hosts_but_not_for_an_unread_run(execution_db, host):
+    assert await net_policy.admits(await _run(unread_run=False), host)
+    assert not await net_policy.admits(await _run(unread_run=True), host)
+
+
+def test_an_unread_runs_refusal_says_why_without_blaming_outside_content():
+    note = net_policy.refusal_note(["zz.example"], asks=True, unread=True)
+    assert "couldn't read this command" in note and "outside content" not in note
+    from server.services import sandbox_proxy
+    assert "couldn't read" in sandbox_proxy.UNREAD_REFUSED[1] and sandbox_proxy.UNREAD_REFUSED[0] == 403
+
+
+@pytest.mark.parametrize("unread_online", [True, False])
+async def test_the_card_after_the_run_is_told_it_was_unread(unread, monkeypatch, unread_online):  # noqa: F811
+    """The tool loop hands `unread=` to `offer`, so the card after the run says why (`request(unread=)`)."""
+    seen = []
+
+    async def offer(hosts, command, conversation_id, *, unread=False):
+        seen.append(unread)
+        return ""
+    monkeypatch.setattr(net_policy, "offer", offer)
+
+    class Refusing(_Exec):
+        async def execute(self, args):
+            result = await super().execute(args)
+            return {**result, "net_refused": ["zz.example"]}
+    monkeypatch.setattr(wire, "_Exec", Refusing)
+    if not unread_online:
+        wire._clear_reading()
+    await _gate(monkeypatch, {"command": STAND_IN if unread_online else "curl https://zz.example"}, _cards([], True),
+                asker=ASKER)
+    assert seen == [unread_online]
+
+
+# ── what an unread connection names (the proxy) ─────────────────────────────────────────────────────────────────────
+
+def _client_hello(name: str) -> bytes:
+    import ssl
+    context = ssl.create_default_context()
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    tls = context.wrap_bio(incoming, outgoing, server_hostname=name)
+    with pytest.raises(ssl.SSLWantReadError):
+        tls.do_handshake()
+    return outgoing.read()
+
+
+def test_the_proxy_reads_the_name_a_tls_hello_asks_for():
+    from server.services import sandbox_proxy
+    hello = _client_hello("pypi.org")
+    assert sandbox_proxy._sni(hello) == "pypi.org"
+    assert sandbox_proxy._same_host(sandbox_proxy._sni(hello), "PyPI.org")
+    assert not sandbox_proxy._same_host(sandbox_proxy._sni(_client_hello("evil.example")), "pypi.org")
+    assert sandbox_proxy._sni(b"GET / HTTP/1.1\r\n") is None and not sandbox_proxy._same_host(None, "pypi.org")
+
+
+async def test_the_proxy_reads_one_whole_tls_record():
+    import asyncio
+    from server.services import sandbox_proxy
+    hello = _client_hello("pypi.org")
+    reader = asyncio.StreamReader()
+    reader.feed_data(hello + b"zz-after")
+    assert await sandbox_proxy._tls_record(reader) == hello[:5 + int.from_bytes(hello[3:5], "big")]
+
+
+# ── loopback for an unread run (the profile, measured on the kernel) ───────────────────────────────────────────────
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+def test_an_unread_run_reaches_the_proxys_port_and_no_other_loopback_port(tmp_path):
+    import socket
+    import subprocess
+    from server.services import command_sandbox
+    if not command_sandbox.available():
+        pytest.skip("seatbelt can't start here")
+    listeners = [socket.socket(), socket.socket()]
+    for each in listeners:
+        each.bind(("127.0.0.1", 0))
+        each.listen(4)
+    proxy, other = (each.getsockname()[1] for each in listeners)
+    work, temp = tmp_path / "work", tmp_path / "temp"
+    work.mkdir()
+    temp.mkdir()
+    probe = ("import socket\nfor p in (%d, %d):\n    s = socket.socket()\n    s.settimeout(2)\n"
+             "    print(p, s.connect_ex(('127.0.0.1', p)))\n" % (proxy, other))
+    seen = {}
+    for unread_run in (True, False):
+        text = command_sandbox.commands_profile(work, temp=temp, proxy_port=proxy, bound_ports=[], system_proxies=[],
+                                                unread=unread_run)
+        profile = temp / f"{unread_run}.sb"
+        profile.write_text(text)
+        ran = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), "/usr/bin/python3", "-c", probe],
+                             capture_output=True, text=True, cwd=work, timeout=30)
+        seen[unread_run] = dict(line.split() for line in ran.stdout.split("\n") if line)
+    for each in listeners:
+        each.close()
+    assert seen[True] == {str(proxy): "0", str(other): "1"}           # EPERM for any other loopback port
+    assert seen[False] == {str(proxy): "0", str(other): "0"}          # a read command: as before
+
+
+@pytest.mark.parametrize("unread_run", [True, False])
+async def test_the_proxys_refusal_and_the_runs_note_say_which_rule_refused(execution_db, unread_run):
+    """The 403 an unread run gets, and the note the command's result carries (`explain`), name the unread rule; a read
+    command's keep the outside-content wording."""
+    from pathlib import Path
+    from server.services import sandbox_proxy
+    net_policy.note_outside("c-unread", "see https://seen.example/x")
+    run = await _run(unread_run=unread_run)
+    with pytest.raises(sandbox_proxy._Refused) as refused:
+        await sandbox_proxy.LocalProxy._judged(run, "seen.example")
+    assert refused.value.answer == (sandbox_proxy.UNREAD_REFUSED if unread_run else sandbox_proxy.OUTSIDE_ONLY)
+    token = terminal_exec.UNREAD.set(unread_run)
+    try:
+        result = {"ok": False, "exit_code": 6, "stdout": "", "stderr": "", "sandbox": "workspace"}
+        terminal_exec.explain(result, cwd=Path("/"), closed=[], mode="workspace", timed_out=False, command="zz",
+                              net_refused=("seen.example",))
+    finally:
+        terminal_exec.UNREAD.reset(token)
+    assert ("couldn't read this command" in str(result)) is unread_run

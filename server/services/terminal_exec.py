@@ -410,7 +410,8 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             prefix = await command_sandbox.in_thread(
                 command_sandbox.wrapper, cwd, temp=tmp, offline=offline, closed=closed, readable=readable,
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
-                walk_root=walk_root, open_once=open_once, read_only=read_only) or []
+                walk_root=walk_root, open_once=open_once, read_only=read_only,
+                unread=UNREAD.get()) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen
@@ -606,7 +607,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     with no network, the note adds that plan mode may be why. Any other failure (`grep` with no match) gets no such
     note, and every other note stays."""
     from server.services import command_sandbox, net_policy
-    net = net_policy.refusal_note(net_refused) if net_refused else ""
+    net = net_policy.refusal_note(net_refused, unread=UNREAD.get()) if net_refused else ""
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds
     # them). A step that failed outright on the repository's own config or hooks (clone, init, remote add, a config
     # write) gets the stop note or the floor's instead: the git note is for a tree that may be partly updated, or a

@@ -75,6 +75,9 @@ from arslan.aio import within
 #: Package registries and code hosts every sandboxed command may reach. github.com stays (⓪Plan Q2): a push already
 #: gets HR-2b's once-only push card, which nothing answers automatically, and the sandbox closes ~/.ssh and gh's
 #: credentials, so a command there can fetch but not sign in.
+#: v0.1.66 (#1104 review): package hosts that fetch from any origin a request names (Go's module proxy and checksum
+#: database relay `go get <any host>/…`), so a command Arslan can't read doesn't reach them unasked.
+UNREAD_RELAYS = frozenset({"proxy.golang.org", "sum.golang.org"})
 PACKAGE_HOSTS = frozenset({
     "pypi.org", "files.pythonhosted.org", "registry.npmjs.org", "registry.yarnpkg.com", "crates.io",
     "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "github.com", "codeload.github.com",
@@ -706,6 +709,8 @@ async def admits(run: Run, host: str) -> bool:
     if not run.judged:
         return True
     verdict = await judge(host, run.conversation_id, turn_seen=run.seen())
+    if run.unread and verdict == "allow" and _covers(UNREAD_RELAYS, normalize(host) or host.lower()):
+        verdict = "unknown"           # #1104 review: a relay to any host a module path names, so not for unread runs
     if verdict == "allow" or (verdict == "unknown" and not run.unread):
         return True
     name = normalize(host) or host.lower()
@@ -744,15 +749,19 @@ async def _grant(conversation_id: str | None, name: str):
 
 # ── what the command and the user are told ───────────────────────────────────
 
-def refusal_note(hosts, *, asks: bool | None = None) -> str:
+def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False) -> str:
     """What a refused run's result says, one sentence a host. `asks`: someone can answer the card (None: this turn
     says, `permissions.current_asker`). With nobody to ask (a scheduled run) the card was refused by policy, and a
-    scheduled run's Inbox entry offers no grant (S1), so the model is pointed to Settings' list instead."""
+    scheduled run's Inbox entry offers no grant (S1), so the model is pointed to Settings' list instead. `unread`
+    (#1104 review): a command Arslan couldn't read, refused a site nobody approved, outside content or not."""
     from server.services import permissions
     if asks is None:
         asks = permissions.current_asker() is not None
     then = (" The user can allow it for this conversation." if asks else
             " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites.")
+    if unread:
+        return " ".join(f"{host} was refused: Arslan couldn't read this command, so it may reach only sites the user "
+                        "approved, and this isn't one." + then for host in hosts)
     return " ".join(
         f"{host} was refused: " + ("after this conversation read outside content, only an address the user named or "
                                    "listed is allowed." if _address_like(normalize(host)) else

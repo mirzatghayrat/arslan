@@ -335,14 +335,15 @@ async def _unread_goes_online(d) -> bool:
     """v0.1.66 (the restriction review's loosening 2, docs/plans/0166/unread-commands-online.md): an unread command
     with no card runs online, judged by destination (`net_policy.Run.unread`), where a card can follow its run:
     NET-a's "judge each site" is on, someone can be asked (not a scheduled fire), and it isn't a sub-session's. Plan
-    mode and wrap-up stay offline on their own paths (B5's read-only plan, wrap-up's offline mark)."""
-    from server.services import net_policy, permissions
-    return (not d.own and permissions.current_asker() is not None and not fire_runs_commands(_CONVERSATION.get())
+    mode stays offline on its own path (B5's read-only plan); so does wrap-up (#1104 review: its offline mark,
+    `terminal_exec.OFFLINE`, is read here, so the gate doesn't say it ran online). A scheduled fire has nobody to ask."""
+    from server.services import net_policy, permissions, terminal_exec
+    return (not d.own and permissions.current_asker() is not None and not terminal_exec.OFFLINE.get()
             and await net_policy.judging())
 
 
 async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: bool, outside_grant, cwd=None,
-                               online: bool = False) -> bool:
+                               online: bool = False, can_ask: bool = True) -> bool:
     """S2a-3 step 3 (design point 1): a command whose only rule is `unreadable` runs in the sandbox, offline, with no
     card, when all of these hold: the sandbox is on and can start; no "ask for every command"; the working folder is
     not home and does not hold it; the call has no `network: true` (that call gets today's card); and the
@@ -350,9 +351,11 @@ async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: b
     card callback takes this branch too (ruling 5)."""
     from server.services import terminal_policy
     # Hidden option commands intentionally share this shortcut: the sandbox kernel bounds their offline run.
-    # v0.1.66 (the audit): where it can go online, `network: true` takes the same path (the flag never makes it worse)
+    # v0.1.66 (the audit): where it can go online, `network: true` takes the same path (the flag never makes it worse);
+    # so it does with nobody to ask (#1104 review), where its card would only be refused: it runs offline as without it
     return (verdict.level == "ask" and terminal_policy.ask_rules(command, cwd=cwd) == {terminal_policy.UNREADABLE}
-            and confined and outside_grant is None and (online or args.get("network") is not True)
+            and confined and outside_grant is None
+            and (online or args.get("network") is not True or not can_ask)
             and not await _asks_for_everything() and not await _work_folder_holds_home())
 
 
@@ -815,7 +818,7 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
         return await _outside_card(d, args, confirm_command, conversation_id)
     online = await _unread_goes_online(d)
     if await _runs_offline_unread(d.command, args, d.verdict, confined=d.confined, outside_grant=d.outside_grant,
-                                  cwd=d.cwd, online=online):
+                                  cwd=d.cwd, online=online, can_ask=confirm_command is not None):
         if online:
             # v0.1.66 (loosening 2): no card, in the sandbox, online through the proxy, reaching only approved sites
             d.unread_online = True
