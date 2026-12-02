@@ -206,3 +206,13 @@ async def test_the_site_hint_reaches_the_model_after_the_untrusted_frame(monkeyp
     tool_loop._record_tool_result("web_extract", args, result, lambda e: None, trace, "{}", convo)
     after = convo[-1]["content"].split(DELIM_CLOSE, 1)[1]
     assert after.startswith(f"\n[Host hint: {SITE_REFUSED[code]}]")
+
+
+
+def test_a_missing_command_names_the_routes_the_sandbox_takes_and_scratch_in_tmpdir():
+    """v0.1.66 restriction item (4): routes measured in the sandbox (Hands, on #1105); none run by path until #1104."""
+    from server.orchestrator.recovery_hints import hint_for
+    hint = hint_for("run_command", {"ok": False, "stderr": "bash: yt-dlp: command not found"})
+    assert "uvx <tool>" in hint and "uv run --with" in hint and "npx -y" in hint and "uv pip" in hint
+    assert "outside_sandbox" in hint and "$TMPDIR" in hint and "/tmp is closed" in hint
+    assert ".venv/bin" not in hint and "UV_TOOL_BIN_DIR" not in hint            # no run-by-path route yet

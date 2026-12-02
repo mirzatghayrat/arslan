@@ -18,8 +18,13 @@ _HINTS: tuple[tuple[re.Pattern, str], ...] = (
      "different permission), a Shortcut (mac_list_shortcuts / mac_run_shortcut), or ask the user to allow "
      "Automation for Arslan in System Settings. Do not retry the same AppleScript."),
     (re.compile(r"command not found|/bin/bash: [\w./-]+: no such file or directory", re.I),
-     "That command is not installed. Use an installed alternative, or a short python3 or swift script; "
-     "installing it is a heavier step: propose it in one line first unless the user asked for it."),
+     # v0.1.66 restriction item (4) (the user approved 2026-12-02): routes measured in the sandbox (Hands' table on
+     # #1105): uvx and `uv run --with`, npx, and uv venv + uv pip in the folder; never plain pip in a venv (it fails the
+     # sandbox's certificate check). Run-by-path routes wait for #1104 (a path program word is unread).
+     "That command is not installed. If this Mac has uv (see the tools found): uvx <tool>, or uv run --with <package> "
+     "<command>; if it has node: npx -y <package>. Plain pip in a venv fails the sandbox's certificate check; use "
+     "uv venv and uv pip instead. With neither, an install into the system goes through outside_sandbox (the user's "
+     "card). Scratch goes in $TMPDIR: /tmp is closed in the sandbox."),
     (re.compile(r"permission denied|operation not permitted|read-only file system", re.I),
      "The system refused that location. Save inside the workspace folder (it is writable), or explain "
      "exactly which path was refused."),

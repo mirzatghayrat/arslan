@@ -21,7 +21,10 @@ def test_means_go_from_light_to_heavy_in_order():
     line = _intent()
     steps = ("read;", "use what already exists;", "make something in the working folder;", "only then change the system")
     assert [line.index(s) for s in steps] == sorted(line.index(s) for s in steps)
-    assert "(install, delete, change settings, send)" in line
+    assert "(install into the system, delete, change settings, send)" in line
+    # v0.1.66 restriction item (4): a tool fetched for the job is light; a system install's card is the proposal
+    assert "Getting a missing tool for the job is light: run it with uvx or npx" in line
+    assert "an install into the system goes through outside_sandbox, and its card is the proposal" in line
 
 
 def test_a_heavier_step_is_proposed_a_named_one_done_and_a_card_is_the_proposal():
@@ -38,7 +41,7 @@ def test_what_it_replaced_is_gone():
                 "could mean two things (Claude Code"):
         assert old not in text, old
     assert not hasattr(rules, "WORK_DEEPER_NOT_BIGGER")
-    assert len(rules.WORK_INTENT) < 760
+    assert len(rules.WORK_INTENT) < 1000          # (4) added the tool-routes sentence (about 200 characters)
 
 
 def test_no_prompt_text_still_promises_a_card_for_every_install():
