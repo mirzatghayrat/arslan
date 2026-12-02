@@ -186,6 +186,8 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         onVoiceModeChange={(v) => saveField({ voiceMode: v })}
         voiceEndpointSilenceMs={localSettings.voiceEndpointSilenceMs ?? 900}
         onVoiceEndpointSilenceChange={(v) => saveField({ voiceEndpointSilenceMs: v })}
+        toolTimeoutS={localSettings.toolTimeoutS ?? 20}
+        onToolTimeoutChange={(v) => saveField({ toolTimeoutS: v })}
         sshEnabled={localSettings.sshEnabled ?? false}
         onSshChange={(v) => saveField({ sshEnabled: v })}
         bare only={only}

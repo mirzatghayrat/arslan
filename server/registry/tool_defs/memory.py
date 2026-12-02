@@ -15,8 +15,8 @@ MEMORY = (
           "required": ["query"]},
          traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
     Tool("remember",
-         "Memory: a fact/learning/note worth keeping; target_id = id in [<id> vN]. "
-         "Pasted list: import_memories. A write may wait in Memory > To sort.",
+         # #1117: the one note that a write may wait (the answer says only "recorded"), within main's length (K7).
+         "Keep a fact/learning/note (may wait in To sort). target_id: [<id> vN]. Pasted list: import_memories.",
          {"type": "object",
           "properties": {
               "kind": {"type": "string",

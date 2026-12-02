@@ -89,13 +89,11 @@ async def test_host_full_schema_tokens_real_cost(monkeypatch):
     combined = _schema_tokens([wired["recall"], wired["remember"]])
 
     assert recall_tok < 100, f"host recall schema grew to {recall_tok} tok (was 86)"
-    # v0.1.66 (after #1071): 142 -> 151 tok. A write the user didn't make is answered only `recorded` now, so the
-    # description says once that it may wait in To sort (the audit's property: never "saved" in every answer).
-    assert remember_tok < 155, f"host remember schema grew to {remember_tok} tok (was 151)"
+    assert remember_tok < 145, f"host remember schema grew to {remember_tok} tok (was 121)"
     # Real combined = 207 tok, ABOVE the naive 200 target — bound set to real+headroom
     # with this comment, NOT lowered (plan Task 6: "if over 200, set the bound to the
-    # real value + a comment, don't fudge"). 236 since the To sort line above.
-    assert combined < 240, f"host recall+remember schema grew to {combined} tok (was 236)"
+    # real value + a comment, don't fudge").
+    assert combined < 230, f"host recall+remember schema grew to {combined} tok (was 207)"
 
 
 # ---------------------------------------------------------------------------

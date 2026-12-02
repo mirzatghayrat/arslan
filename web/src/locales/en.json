@@ -555,6 +555,8 @@
     "voiceModeConversation": "Conversation",
     "labelVoiceEndpointSilence": "End of sentence (ms)",
     "voiceEndpointSilenceDesc": "How long you have to pause before what you said is sent. 900 ms is a normal breath; shorter cuts you off, longer feels slow.",
+    "labelToolTimeout": "Tool time limit (s)",
+    "toolTimeoutDesc": "How long a tool may run before it is stopped, when it has no limit of its own. Commands keep theirs. 20 s by default; 10–120.",
     "navGeneral": "General",
     "navAbilities": "What Arslan may do",
     "navBackground": "Background",

@@ -271,6 +271,7 @@
   "url: string required"
  ],
  "web_search": [
+  "num_results: integer",
   "query: string required"
  ],
  "whats_new": [

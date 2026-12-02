@@ -386,6 +386,7 @@ export interface AppSettings {
   voice_input_locale?: string;   // BCP-47, "" = follow the UI language
   voice_mode?: string;            // "off" | "push_to_talk" | "conversation" (default push_to_talk)
   voice_endpoint_silence_ms?: string; // integer ms as a string (default "900")
+  tool_timeout_s?: string; // v0.1.66 (7): seconds a tool may run when it declares no limit (default "20"; 10-120)
   /** Embedding provider override: "" (or absent) = auto, "local", or a provider-config id. */
   embedding_config_id?: string;
   router_model?: string;

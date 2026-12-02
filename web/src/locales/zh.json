@@ -555,6 +555,8 @@
     "voiceModeConversation": "对话",
     "labelVoiceEndpointSilence": "一句话的结束(毫秒)",
     "voiceEndpointSilenceDesc": "停顿多久之后把你说的话发出去。900 毫秒约等于正常换气;更短会打断你,更长会显得迟钝。",
+    "labelToolTimeout": "工具时限(秒)",
+    "toolTimeoutDesc": "工具自己没有时限时，最多运行多久就会被停下。命令保留它们自己的时限。默认 20 秒，可设 10–120。",
     "navGeneral": "通用",
     "navAbilities": "Arslan 能做什么",
     "navBackground": "后台与主动",

@@ -175,7 +175,9 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     else:
         feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran")}    # `ran`: run_command's own window
         raw_payload = json.dumps(feedback, ensure_ascii=False)
-        if len(raw_payload) > 8000:
+        from server.orchestrator import context_window
+        limits = context_window.current()                  # v0.1.66 (7): by the turn's model, never below 8,000
+        if len(raw_payload) > limits.result_chars:
             # 0.1.49 S9: never a silent cut. Keep head and tail in context and
             # the full result on disk where read_file can page through it.
             from server.services import tool_outputs
@@ -183,7 +185,7 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
                 saved = tool_outputs.save(raw_payload, label=tool_key)
             except OSError:
                 saved = None
-            raw_payload = tool_outputs.excerpt(raw_payload, saved)
+            raw_payload = tool_outputs.excerpt(raw_payload, saved, head=limits.head_chars, tail=limits.tail_chars)
     from server.orchestrator import turn_plan
     from server.services import tool_review
     emit({"type": "tool_result", "tool": tool_key, "ok": bool(result.get("ok")),
@@ -762,6 +764,16 @@ def _host_turn(caller, progress_lane) -> bool:
     return progress_lane is None and (caller is None or getattr(caller, "actor", None) == "host")
 
 
+async def _tool_timeout_s() -> float:
+    from server.db import session as db_session
+    from server.services import settings_service
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            return await settings_service.tool_timeout_s(db)
+    except Exception:  # noqa: BLE001 — a setting is never a reason for a turn to fail
+        return TOOL_TIMEOUT_S
+
+
 @governed
 async def run_native(**kwargs) -> dict:
     """One answer turn: `_run_native` below, plus completion first at the hard stop
@@ -771,6 +783,8 @@ async def run_native(**kwargs) -> dict:
     hides a deliverable already on disk. No model call: the limit is reached.
     Background jobs and delegated workers still raise; their machinery records
     the stop itself."""
+    if "tool_timeout_s" not in kwargs:                    # v0.1.66 (7): the user's setting, unless a caller set one
+        kwargs["tool_timeout_s"] = await _tool_timeout_s()
     request, state = TurnRequest(**kwargs), TurnState()
     from server.orchestrator import untrusted as _untrusted
     from server.services import tool_outputs
@@ -781,6 +795,9 @@ async def run_native(**kwargs) -> dict:
         # summary's are recorded by the caller that has its text, `untrusted.outside_summary`, Codex round 1 F5)
         _untrusted.mark_external("\n".join(framed))
     sent_is_final = _SENT_IS_FINAL.set(False)
+    # v0.1.66 (7): this run's limits are its own (set in _open_turn by its model); the run around it keeps its own.
+    from server.orchestrator import context_window
+    outer_limits = context_window.enter()
     # S2a-1 piece 5: the saved outputs of this turn belong to its conversation (a command may read them).
     copies_of = tool_outputs.conversation.set(request.conversation_id)
     try:
@@ -828,6 +845,8 @@ async def run_native(**kwargs) -> dict:
             background_jobs.note_wall_closing(await _stop_records(request, state))
         raise
     finally:
+        # First, so a raise below (end_turn, record_outside) can't leak this run's limits into the run around it.
+        context_window.leave(outer_limits)
         # K9b: a message read after the last batch that no request carried (the turn stopped, hit its limit
         # or failed first) goes back to its sender, to run once as a turn of its own.
         for steer in state.steers:
@@ -908,6 +927,9 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     # than something guessed further down.
     a = adapter_override if adapter_override is not None else await _adapter_for_turn(
         has_images=has_images, conversation_id=conversation_id)
+    # v0.1.66 (7): the limits follow the model that answers, whatever an outer turn or `turn_budget` set (the audit).
+    from server.orchestrator import context_window, memory
+    context_window.use(memory.limits_for_adapter(a))
     from arslan.execution_budget import current as current_budget
     from server.services.task_service import current as current_task
     budget = current_budget()
@@ -1154,6 +1176,11 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
     # (context editing). After a refusal of that, local trimming resumes (screenshots too).
     server_trims = _server_trims(a, turn_state)
     _SENT_IS_FINAL.set(server_trims)
+    if not server_trims:
+        # v0.1.66 (7): bounded here, in characters, so the turn's later results come at today's limits (a provider that
+        # refused context editing mid-turn falls back to this path: limits_for's comment).
+        from server.orchestrator import context_window
+        context_window.use(context_window.Limits())
     if not server_trims:
         trajectory.keep_latest_images(convo)
     oversized_feedback = (not server_trims and pending_feedback

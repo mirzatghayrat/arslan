@@ -133,3 +133,12 @@ async def test_a_calls_time_limit(replies, tools, own_limit, limits, monkeypatch
                    own_limit=own_limit, confirm_command=card(turn, "command"))
     assert turn.limits == limits
     assert turn.tools_ran == [tool for reply in replies for tool in [reply.calls[0]["function"]["name"]]]
+
+
+async def test_the_users_time_limit_is_for_tools_without_their_own(monkeypatch, turn_db):
+    """v0.1.66 (7): the setting (here 120 s) is for tools that declare no limit; a declared 40 s wins over it."""
+    turn = Turn()
+    await run_turn(turn, monkeypatch, turn_db, [call("web_search", {"query": "a"}, "c1"),
+                                                call("read_file", {"path": "a.md"}, "c2"), Reply("Done.")],
+                   tools=table("web_search", "read_file"), own_limit={"web_search": 40}, tool_timeout_s=120.0)
+    assert turn.limits == [40.0, 120.0]
