@@ -1,0 +1,54 @@
+# 52 synthetic commands from the restriction review's audit, with the reader's verdict on main at 70438d03.
+# verdict | command   ("\n" in a command is a real newline). Read by tests/server/test_unread_online_fixture52_0166.py.
+clean | pytest -q
+unread | PYTHONPATH=. pytest -q
+unread | source .venv/bin/activate && pytest
+unread | python3 app.py
+clean | python3 -m pytest
+unread | node server.js
+clean | npm test
+clean | npm run build
+unread | ./gradlew build
+clean | make test
+unread | ls -la | awk '{print $5}'
+clean | git log --oneline | head -5
+clean | grep -rn TODO src | wc -l
+unread | find . -name '*.py' -exec grep -l foo {} +
+unread | find . -name '*.py' | xargs wc -l
+unread | mkdir -p src/{a,b}
+clean | for f in *.txt; do wc -l "$f"; done
+clean | echo hi > out.txt
+unread | OUT=out.txt; echo hi > "$OUT"
+unread | x=$((1+2)); echo $x
+unread | diff <(sort a) <(sort b)
+unread | echo ${HOME:-x}
+unread | git commit -m "$(cat <<'EOF'\nmsg\nEOF\n)"
+clean | git commit -m 'fix'
+card: git-push | git push
+clean | git clone https://github.com/a/b
+clean | git init
+clean | curl -s https://api.github.com/repos/a/b | jq .name
+card: upload | curl -X POST localhost:8000/api -d '{}'
+card: publish | gh pr create --fill
+clean | gh pr view 1
+clean | pip install requests
+clean | npm install
+clean | brew install jq
+clean | docker ps
+clean | open report.html
+clean | pbcopy < out.txt
+card: force-kill | kill -9 123
+clean | rm -rf build
+card: delete-outside | rm -rf /tmp/x
+clean | timeout 30 npm test
+clean | env FOO=1 npm test
+clean | nice make
+clean | cd sub && npm test
+clean | sleep 2 && echo done
+clean | cat a.txt | sort | uniq -c
+clean | sed -i '' 's/a/b/' f.txt
+unread | python3 -c "print(1+1)"
+unread | export PATH=$PWD/bin:$PATH && tool
+clean | ffmpeg -i in.mp4 out.gif
+clean | yt-dlp https://x.com/a/status/1
+clean | uvx yt-dlp https://x.com/a/status/1

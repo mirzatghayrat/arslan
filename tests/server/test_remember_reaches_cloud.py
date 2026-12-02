@@ -237,8 +237,14 @@ async def test_saying_it_again_doesnt_widen_what_the_user_kept_on_this_mac(memor
         mine = await repo.create(MemoryWrite(content=WORDS, scope=MemoryScope(kind="global")), MemoryActor(origin="user"))
     assert mine["use_policy"] == "local_only"
     await _turn(monkeypatch, ASK, *_remember())
-    entry = (await _stored(memory))[WORDS]
-    assert (entry.id, entry.use_policy, entry.confirmation_kind) == (mine["id"], "local_only", "user_form")
+    # The user's entry is hidden from the cloud model, so the save is a fresh entry beside it (#1071 design note, I2),
+    # bound to the user's narrower use (I1): nothing says these words more widely than the user kept them.
+    async with memory() as session:
+        rows = (await session.scalars(select(MemoryEntry).where(MemoryEntry.normalized_hash == (
+            await session.get(MemoryEntry, mine["id"])).normalized_hash))).all()
+    assert {row.use_policy for row in rows} == {"local_only"} and len(rows) == 2
+    kept = next(row for row in rows if row.id == mine["id"])
+    assert (kept.version, kept.confirmation_kind) == (1, "user_form")
     assert WORDS not in await _next_prompt(monkeypatch)
 
 

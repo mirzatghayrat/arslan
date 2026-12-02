@@ -71,6 +71,7 @@ async def test_a_yes_saves_exactly_the_text_shown_as_the_users_skill_on_at_once(
     assert (card["kind"], card["key"], card["name"], card["body"]) == (skill_forge.AUTHORED, "weekly-report",
                                                                        "Weekly report", BODY)
     assert card["why"] == "save what we just did as a skill" and card["outside"] is False
+    assert card["phone"]["said"] == card["why"]                   # v0.1.66: the phone's own row ("Arslan says")
     pack = (await _skills())["weekly-report"]
     assert (pack.body, pack.name, pack.category, pack.enabled, pack.status) == (card["body"], card["name"],
                                                                                 "authored", True, "registered")

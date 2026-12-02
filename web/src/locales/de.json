@@ -1404,6 +1404,7 @@
     "none": "Keine",
     "empty": "Noch keine gemerkten Antworten. Wähle auf einer Karte „In diesem Gespräch“ oder „Immer“, dann steht es hier und lässt sich jederzeit zurücknehmen.",
     "unavailable": "Kann das gerade nicht auflisten",
+    "givenIn": "Erlaubt in „{{title}}“",
     "allConversations": "Alle Gespräche",
     "subOnly": "Nur in diesem Teilgespräch",
     "given": "Gegeben {{when}}",
@@ -1419,7 +1420,8 @@
     "pointer": "In einem Gespräch erlaubte Befehle → Gemerkte Antworten",
     "rule": {
       "app": "Darf „{{name}}“ ansehen und bedienen, ohne erneut zu fragen. Löschen, Senden und Bezahlen werden weiterhin jedes Mal gefragt.",
-      "other": "Immer: {{name}}"
+      "other": "Immer: {{name}}",
+      "network": "Befehle dürfen in jedem Gespräch auf „{{name}}“ zugreifen, bis du es zurücknimmst."
     },
     "grant": {
       "outside": "Befehle in diesem Gespräch (auch in Hintergrundaufgaben) dürfen außerhalb der Sandbox laufen",
@@ -1486,6 +1488,7 @@
     "sitesTitle": "Websites",
     "sitesDesc": "Befehle dürfen sich immer mit diesen Websites verbinden, auch nachdem sie externe Inhalte gelesen haben.",
     "sitesEmpty": "Noch keine Websites in der Liste.",
+    "sitesRemembered": "Auf einer Website-Karte gemerkt (Immer); sie zählen wie die Websites oben. Zurücknehmen kannst du sie unter Einstellungen › Gemerkte Antworten.",
     "sitesPlaceholder": "Eine Website, etwa example.com",
     "sitesInputLabel": "Website",
     "sitesAdd": "Hinzufügen",

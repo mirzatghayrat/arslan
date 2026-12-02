@@ -349,9 +349,23 @@ async def assemble(query: str = "", *, context: TaskMemoryContext | None = None,
     async with db_session.AsyncSessionLocal() as db:
         statement = await _eligible_statement(db, ctx, now)
         # Permission filtering precedes every ranking and token-budget operation.
-        rows = (await db.execute(statement)).all()
+        rows = _once_each((await db.execute(statement)).all())
         indexed = set() if browse else await _indexed_matches(db, rows, terms)
     return _render(rows, indexed, browse, terms, limit_tokens, receipt, ctx)
+
+
+def _once_each(rows):
+    """Each statement once (#1071 design note, I5): a model's write beside an entry it couldn't see is a second entry
+    with the same words (`MemoryRepository.create`); where both may be shown, the block shows the older one. Both are
+    admitted by the same rule, so neither reads as less restricted than the context allows."""
+    seen, kept = set(), []
+    for entry, revision in sorted(rows, key=lambda pair: pair[0].created_at or datetime.min):
+        key = (entry.kind, entry.scope_kind, entry.scope_id, entry.normalized_hash)
+        if entry.normalized_hash is not None and key in seen:
+            continue
+        seen.add(key)
+        kept.append((entry, revision))
+    return kept
 
 
 async def _eligible_statement(db, ctx, now):
