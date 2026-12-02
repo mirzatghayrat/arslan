@@ -119,9 +119,10 @@ def propose_run_command(call_id: str, command: str, argv: list[str], reason: str
         frame["network"] = True
     if sandbox == "outside":
         frame["sandbox"] = sandbox
-    # SMART-8 (the card mock the user OK'd): Arslan's reason for the step, on every command card (the card leads with
-    # it, marked as Arslan's words), cleaned as a name is (UNI1): no bidi or zero-width character, one line. HR-3 review
-    # round 1: a url's userinfo comes off before the cut, as off the title's (`card_purpose.shown_name`).
+    # SMART-8 (the card mock the user OK'd): Arslan's reason for the step, on every command card (the card leads with it,
+    # marked as Arslan's words; on the card to leave the sandbox the code's reading leads and it follows, v0.1.66),
+    # cleaned as a name is (UNI1): no bidi or zero-width character, one line. HR-3 review round 1: a url's userinfo comes
+    # off before the cut, as off the title's (`card_purpose.shown_name`).
     said = card_purpose.shown_name(why, 300) if why else ""
     if said:
         frame["why"] = said

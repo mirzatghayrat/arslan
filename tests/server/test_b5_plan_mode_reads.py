@@ -71,16 +71,18 @@ def _write_allows(text: str) -> list[str]:
 DEVICES = ('(allow file-read* file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") '
            '(literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))')
 TTYS = '(regex #"^/dev/ttys[0-9]+$")'
+#: v0.1.66 (after #1067): a pty the command opens itself is its own, in plan mode too (writing it changes nothing).
+from tests.server.sbx.test_terminals_closed_0166 import LINES, OWN, PTMX_OPEN  # noqa: E402
 
 
 def test_read_only_reaches_no_other_terminal(roots):
     """Round 1, item 3: no read, write or ioctl on another terminal's device (`cat /dev/ttys003`, an OSC 52 escape
-    into it) and no new pty: `/dev/ttysN` and `/dev/ptmx` are only denied, `pseudo-tty` too; ioctl stays on `/dev/tty`
-    only. Since v0.1.66 every sandboxed command is the same (tests/server/sbx/test_terminals_closed_0166.py)."""
+    into it); a pty it opens is its own; ioctl stays on `/dev/tty` only otherwise. Since v0.1.66 every sandboxed
+    command is the same (tests/server/sbx/test_terminals_closed_0166.py)."""
     for text in (_profile(roots, read_only=True), _profile(roots, read_only=False)):
-        assert "(allow pseudo-tty)" not in text and "(deny pseudo-tty)" in text
-        assert [line.strip() for line in text.splitlines() if TTYS in line or "/dev/ptmx" in line] == [  # + BSD ptys
-            f'(deny file-read* file-read-data file-write* file-write-data file-ioctl (literal "/dev/ptmx") {TTYS} (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))']     # reads are broad otherwise
+        assert "(deny pseudo-tty)" not in text
+        assert [line.strip() for line in text.splitlines()
+                if TTYS in line or "/dev/ptmx" in line or "[p-w]" in line] == LINES
         assert [line.strip() for line in text.splitlines() if "(allow file-ioctl" in line] == [
             '(allow file-ioctl (literal "/dev/tty"))']
 
@@ -90,7 +92,7 @@ def test_read_only_writes_only_the_runs_temp_folder_and_the_devices(roots):
     base's device list. Without it, the work folder, the allowed folder and the cache are written (the control)."""
     text = _profile(roots, read_only=True)
     temp = f'(allow file-write* (subpath "{roots["temp"]}"))'
-    assert sorted(_write_allows(text)) == sorted([temp, DEVICES])
+    assert sorted(_write_allows(text)) == sorted([temp, DEVICES, PTMX_OPEN, OWN])       # its own ptys too
     today = _write_allows(_profile(roots, read_only=False))
     for name in ("ws", "allowed", "cache"):
         assert any(str(roots[name]) in rule for rule in today), name
@@ -110,7 +112,7 @@ def test_read_only_is_offline_and_keeps_every_deny_of_todays_profile(roots):
 def test_without_a_temp_folder_nothing_but_the_devices_is_written(roots):
     text = command_sandbox.commands_profile(roots["ws"], cache=roots["cache"], offline=True, bound_ports=[],
                                             read_only=True)
-    assert _write_allows(text) == [DEVICES]
+    assert sorted(_write_allows(text)) == sorted([DEVICES, PTMX_OPEN, OWN])
 
 
 def test_the_wrapper_passes_read_only_to_the_profile(roots, monkeypatch):
@@ -655,13 +657,12 @@ USER = {**os.environ, "HOME": pwd.getpwuid(os.getuid()).pw_dir}
 @macos
 def test_no_other_terminal_is_read_or_written(kernel):
     """Round 1, item 3: a terminal the test opens (a pty pair of its own) is neither written into (an escape sequence
-    could set a terminal's clipboard or post a notification) nor read, and no new pty opens. The base with its ptys
+    could set a terminal's clipboard or post a notification) nor read. The base with its ptys
     open (before v0.1.66) reaches it (the control)."""
     master, slave = os.openpty()
     name = os.ttyname(slave)
     try:
-        for command in (f"printf zz-arslan-b5 > {name}", f"head -c 1 < {name}",
-                        "python3 -c 'import os; os.openpty()'"):
+        for command in (f"printf zz-arslan-b5 > {name}", f"head -c 1 < {name}"):
             result = _sandboxed(_profile(kernel, read_only=True), command, kernel["ws"], kernel["temp"])
             assert result.returncode != 0, command
         os.set_blocking(master, False)
