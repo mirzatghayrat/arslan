@@ -10,7 +10,7 @@ import { render, screen, cleanup } from "@testing-library/react";
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 import RunCommandCard from "../components/RunCommandCard";
-import { TITLE_WORD_MAX, purposeText } from "../lib/commandRisk";
+import { TITLE_WORD_MAX, middleCut, purposeText } from "../lib/commandRisk";
 import { serverSummary } from "./serverReading";
 
 afterEach(() => cleanup());
@@ -46,6 +46,16 @@ describe("the card to leave the sandbox states the effect in Arslan's words", ()
     expect(screen.getByTestId("runcmd-purpose").textContent).toBe("runcmd.purpose.notAllRead");
     expect(screen.getByTestId("runcmd-command")).toHaveTextContent(pretty);
     expect(screen.queryByTestId("runcmd-show-command")).toBeNull();
+  });
+
+  it("in the sandbox an unreadable rule leaves the card as it was (only the card that leaves unfolds)", () => {
+    const pretty = 'ssh box "uptime';
+    card(pretty, { why: "check the box", rules: ["unreadable", "remote-shell"], unreadable: "quoting",
+                   summary: serverSummary(pretty) });
+    expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("check the box");
+    expect(screen.getByTestId("runcmd-reading").textContent).toBe("runcmd.purpose.run");
+    expect(screen.queryByTestId("runcmd-command")).toBeNull();
+    expect(screen.getByTestId("runcmd-show-command")).toBeInTheDocument();
   });
 
   it("the title comes before Arslan's words, and a screen reader hears it first", () => {
@@ -85,11 +95,23 @@ describe("a command word in the title is capped", () => {
   it(`at ${TITLE_WORD_MAX} characters, so a long name can't push the title off the card`, () => {
     const seen: Record<string, unknown>[] = [];
     const t = (_key: string, params?: Record<string, unknown>) => { seen.push(params ?? {}); return ""; };
-    purposeText(t, { key: "run", params: { program: "x".repeat(500), count: 3 } });
-    expect(String(seen[0].program)).toHaveLength(TITLE_WORD_MAX);
-    expect(String(seen[0].program).endsWith("…")).toBe(true);
+    const host = `https://accounts.google.com.${"a".repeat(100)}.evil.example/login`;
+    purposeText(t, { key: "open", params: { name: host, count: 3 } });
+    const shown = String(seen[0].name);
+    expect(Array.from(shown)).toHaveLength(TITLE_WORD_MAX);
+    expect(shown.startsWith("https://accounts.google.com.")).toBe(true);
+    expect(shown.endsWith(".evil.example/login")).toBe(true);           // the real domain survives the cut
     expect(seen[0].count).toBe(3);
     purposeText(t, { key: "run", params: { program: "npm" } });
     expect(seen[1].program).toBe("npm");
+  });
+
+  it("keeps a padded path's real ending, and never splits a code point", () => {
+    const path = `./${"x/".repeat(80)}../../.ssh/authorized_keys`;
+    expect(middleCut(path).endsWith("../../.ssh/authorized_keys")).toBe(true);
+    const emoji = "😀".repeat(200);
+    const cut = middleCut(emoji);
+    expect(Array.from(cut)).toHaveLength(TITLE_WORD_MAX);
+    expect(cut.replace("…", "")).toMatch(/^(?:😀)+$/u);                    // no lone surrogate on either side
   });
 });
