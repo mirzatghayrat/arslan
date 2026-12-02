@@ -79,9 +79,10 @@ def _self_hosted(base_url: str) -> bool:
         (".localhost", ".local", ".lan", ".internal", ".home.arpa"))
 
 
-def history_budget(window: int) -> int:
-    """Estimated tokens of history for a window: its fraction, between the floor and the cap."""
-    return max(FLOOR, min(CAP, int(window * FRACTION)))
+def history_budget(window: int, *, server_trims: bool = True) -> int:
+    """Estimated tokens of history for a window: its fraction, between the floor and the cap. v0.1.66 (7): the 48k cap
+    only where the provider clears old tool results itself (`limits_for`'s comment); elsewhere today's 24k."""
+    return max(FLOOR, min(CAP if server_trims else OLD_CAP, int(window * FRACTION)))
 
 
 # ── v0.1.66 (7): the turn's other limits, by the same window (docs/plans/0166/limits-scale-with-model.md) ──────────
@@ -112,12 +113,18 @@ class Limits:
         return self.result_chars * 3 // 16   # 1,500 of 8,000, as before
 
 
-def limits_for(window: int | None) -> Limits:
+def limits_for(window: int | None, *, server_trims: bool = True) -> Limits:
     """The limits for a model's window; today's for None. Each scales from today's value and never goes below it:
-    the tool result with the window, `turn_tools`' block with the history budget (×2 at the 48k cap)."""
-    if window is None:
+    the tool result with the window, `turn_tools`' block with the history budget (×2 at the 48k cap).
+
+    #1112 high review: only where the provider clears old tool results itself (`model_step._server_trims`: Claude's
+    native path). Everywhere else the in-turn history is bounded locally in CHARACTERS (`tool_loop._IN_TURN_CHARS`,
+    the 96k oversized batch, half of it when trimmed), and for Chinese text a character is about a token: growing that
+    window to hold the bigger results would overflow a 128k model, and not growing it would drop results and history
+    seen today. So those turns keep today's limits exactly; a token-based in-turn window is the way to raise them."""
+    if window is None or not server_trims:
         return Limits()
-    scale = max(1.0, history_budget(window) / OLD_CAP)
+    scale = max(1.0, history_budget(window, server_trims=server_trims) / OLD_CAP)
     base = Limits()
     return Limits(result_chars=max(RESULT_FLOOR, min(RESULT_CAP, int(window * RESULT_PER_WINDOW))),
                   tool_lines=int(base.tool_lines * scale), tool_tokens=int(base.tool_tokens * scale),

@@ -56,22 +56,30 @@ def test_the_head_and_tail_keep_todays_split():
 # ── where the turn's limits come from, and where they are read ──────────────────────────────────────────────────
 
 class _Adapter:
-    def __init__(self, model, provider="anthropic", base_url=""):
+    """A turn's adapter: `trims` says whether its provider clears old tool results itself (Claude's native path)."""
+    def __init__(self, model, provider="anthropic", base_url="", *, trims=True):
         self.model, self.report_provider, self.base_url = model, provider, base_url
+        self.native_trajectory = lambda: trims
+        self._provider = type("P", (), {"trims_context_server_side": staticmethod(lambda: trims)})()
 
 
-@pytest.mark.parametrize("model, provider, result", [
-    ("claude-sonnet-5", "anthropic", 32_000), ("deepseek-chat", "deepseek", 30_720),
-    ("llama3:8b", "ollama", 8_000), ("someone-new-1", "openai", 8_000)])
-async def test_the_turns_limits_come_from_its_model(monkeypatch, model, provider, result):
+@pytest.mark.parametrize("model, provider, trims, result, history", [
+    ("claude-sonnet-5", "anthropic", True, 32_000, 48_000),
+    ("deepseek-chat", "deepseek", True, 30_720, 48_000),       # were its provider to clear old results itself
+    ("deepseek-chat", "deepseek", False, 8_000, 24_000),       # #1112 review 1: it doesn't, so today's
+    ("gpt-5", "openai", False, 8_000, 24_000), ("llama3:8b", "ollama", False, 8_000, 3_276),
+    ("someone-new-1", "openai", True, 8_000, 12_800)])
+async def test_the_turns_limits_come_from_its_model(monkeypatch, model, provider, trims, result, history):
     from server.orchestrator import memory
 
     async def adapter(**kwargs):
-        return _Adapter(model, provider)
+        return _Adapter(model, provider, trims=trims)
     monkeypatch.setattr(tool_loop, "_adapter_for_turn", adapter)
     monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
-    await memory.turn_budget("c-limits")
+    assert await memory.turn_budget("c-limits") == history
     assert context_window.current().result_chars == result
+    if not trims:
+        assert context_window.current() == Limits()
 
 
 async def test_a_fixed_budget_or_an_unresolved_model_keeps_todays_limits(monkeypatch):
@@ -81,8 +89,10 @@ async def test_a_fixed_budget_or_an_unresolved_model_keeps_todays_limits(monkeyp
         return _Adapter("claude-sonnet-5")
     monkeypatch.setattr(tool_loop, "_adapter_for_turn", adapter)
     monkeypatch.setenv("ARSLAN_WORKING_TOKEN_BUDGET", "3000")
+    context_window.use(limits_for(200_000))              # #1112 review 2 (O2): from scaled limits, back to today's
     await memory.turn_budget("c-limits")
     assert context_window.current() == Limits()
+    context_window.use(limits_for(200_000))
 
     async def broken(**kwargs):
         raise RuntimeError("no model")
@@ -92,8 +102,8 @@ async def test_a_fixed_budget_or_an_unresolved_model_keeps_todays_limits(monkeyp
     assert context_window.current() == Limits()
 
 
-def _record(result):
-    convo = []
+def _record(result, convo=None):
+    convo = [] if convo is None else convo
     tool_loop._record_tool_result("run_command", {"command": "cat big.log"}, result, lambda e: None, [], "{}", convo)
     return str(convo[-1])
 
@@ -185,19 +195,71 @@ async def test_a_turn_takes_the_setting_unless_its_caller_set_a_limit(monkeypatc
     assert seen == [45.0, 90.0]
 
 
-# ── the prompt cache ─────────────────────────────────────────────────────────────────────────────────────────────
+# ── where the provider doesn't clear old results itself (#1112 review 1) ──────────────────────────────────────────
+
+async def test_a_model_whose_provider_doesnt_trim_sees_everything_it_sees_today(monkeypatch, tmp_path):
+    """DeepSeek, GPT, Gemini and jobs on them: the in-turn history is bounded locally in characters, so they keep
+    today's limits exactly. Four parallel 40k outputs still fit the delivery window whole (none OMITTED), and the
+    history budget is today's."""
+    from server.orchestrator import memory
+    from server.orchestrator.model_step import _rendered_size
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
+
+    async def adapter(**kwargs):
+        return _Adapter("deepseek-chat", "deepseek", trims=False)
+    monkeypatch.setattr(tool_loop, "_adapter_for_turn", adapter)
+    monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
+    assert await memory.turn_budget("c-limits") == context_window.OLD_CAP
+    convo = []
+    for i in range(4):
+        _record({"ok": True, "exit_code": 0, "stdout": f"{i}" * 40_000}, convo)
+    assert _rendered_size(convo) < 96_000                 # the oversized threshold: the batch is delivered whole
+
+
+def test_a_provider_that_stops_trimming_mid_turn_gets_todays_limits_from_there(monkeypatch):
+    """A provider that refused context editing falls back to local trimming: the turn's later results come at today's
+    limits (_fit_history)."""
+    from server.orchestrator.turn_state import TurnState
+    context_window.use(limits_for(200_000))
+    state = TurnState()
+    state.adapter, state.convo, state.tool_trace, state.wired_keys = _Adapter("claude-sonnet-5", trims=False), [], [], set()
+    state.pending_feedback, state.history_compacted = 0, False
+    state.recovery = type("R", (), {"legacy": True})()
+    tool_loop._fit_history(state, [])
+    assert context_window.current() == Limits()
+
+
+# ── the prompt cache (#1112 review 2: the real outputs, per model) ────────────────────────────────────────────────
+
+def _offers():
+    from dataclasses import fields
+
+    from server.registry.tool import Offer
+    return [Offer(**{f.name: ("- a_skill: one line" if value else "") if f.name == "skills" else value
+                     for f in fields(Offer)}) for value in (False, True)]
+
+
+def _rendered_for_every_window():
+    """The bytes a request's cached prefix is built from, as each window's turn builds them: the answer system with
+    and without the background route, and every tool's rendered description and schema under every offer."""
+    from server.orchestrator import arslan
+    from server.registry import tool_defs
+    out = []
+    for window in (None, 8_192, 200_000, 1_048_576):
+        context_window.use(limits_for(window))
+        systems = (str(arslan._build_answer_system()), str(arslan._build_answer_system(route=arslan.BACKGROUND_SYSTEM)))
+        tools = json.dumps([(tool.name, tool.description(offer) if callable(tool.description) else tool.description,
+                             tool.schema) for offer in _offers() for tool in tool_defs.TOOLS], sort_keys=True,
+                           default=str)
+        out.append((systems, tools))
+    return out
+
 
 def test_nothing_that_varies_by_model_is_in_the_cached_prefix_or_a_tools_schema():
-    """The prefix and the tool schemas are module constants that no limit reaches: the same bytes for every model, so
-    caching within a model is never broken (and no limit's number is written there)."""
-    from server.orchestrator.answer_rules import ANSWER_STABLE_PREFIX
-    from server.registry.tool_defs.web import WEB
-    def tools():
-        return json.dumps([(t.name, t.description, t.schema) for t in WEB], sort_keys=True)
-    before = (ANSWER_STABLE_PREFIX, tools())
-    for window in (8_192, 200_000, 1_048_576):
-        context_window.use(limits_for(window))
-        from server.orchestrator.answer_rules import ANSWER_STABLE_PREFIX as again
-        assert (again, tools()) == before
-    for number in ("8,000", "8000", "32,000", "32000", "48,000", "24,000", "20 s"):
-        assert number not in ANSWER_STABLE_PREFIX
+    """Built per window, the system prompt and every tool's spec are the same bytes: caching within a model is never
+    broken, and no limit's number is written there."""
+    rendered = _rendered_for_every_window()
+    assert all(one == rendered[0] for one in rendered)
+    systems, _ = rendered[0]
+    for number in ("8,000", "8000", "32,000", "32000", "48,000", "24,000", "30720"):
+        assert all(number not in system for system in systems)

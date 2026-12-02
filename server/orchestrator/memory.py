@@ -67,6 +67,7 @@ async def turn_budget(conversation_id: str | None, *, has_images: bool = False) 
     from arslan.execution_budget import current
     from server.orchestrator import context_window
     fixed = _fixed_budget()
+    server_trims = False
     if fixed is not None:
         window, source, budget = None, "fixed", fixed
     else:
@@ -77,15 +78,23 @@ async def turn_budget(conversation_id: str | None, *, has_images: bool = False) 
             provider = getattr(adapter, "report_provider", None) or getattr(adapter, "provider_name", None)
             window, source = context_window.window_for(getattr(adapter, "model", None), provider=provider,
                                                        base_url=getattr(adapter, "base_url", "") or "")
-            budget = context_window.history_budget(window)
+            # v0.1.66 (7): the raises only where the provider clears old tool results itself (limits_for's comment).
+            from server.orchestrator.model_step import _server_trims
+            server_trims = _server_trims(adapter, _FreshTurn())
+            budget = context_window.history_budget(window, server_trims=server_trims)
         except Exception:  # noqa: BLE001 — the budget is never a reason for a turn to fail
             window, source, budget = None, "unresolved", context_window.FLOOR
     # v0.1.66 (7): the turn's other limits by the same window (today's when it is unknown or fixed).
-    context_window.use(context_window.limits_for(window))
+    context_window.use(context_window.limits_for(window, server_trims=server_trims))
     run_budget = current()
     if run_budget is not None:
         run_budget.note_history(window=window, source=source, budget=budget)
     return budget
+
+
+class _FreshTurn:
+    """A turn's recovery state before its first step: no fallback to the legacy path yet (model_step._server_trims)."""
+    legacy = False
 
 
 def _summary_token_cap() -> int:

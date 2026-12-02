@@ -1169,6 +1169,11 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
     server_trims = _server_trims(a, turn_state)
     _SENT_IS_FINAL.set(server_trims)
     if not server_trims:
+        # v0.1.66 (7): bounded here, in characters, so the turn's later results come at today's limits (a provider that
+        # refused context editing mid-turn falls back to this path: limits_for's comment).
+        from server.orchestrator import context_window
+        context_window.use(context_window.Limits())
+    if not server_trims:
         trajectory.keep_latest_images(convo)
     oversized_feedback = (not server_trims and pending_feedback
                           and _rendered_size(convo[-pending_feedback:]) > 96_000)

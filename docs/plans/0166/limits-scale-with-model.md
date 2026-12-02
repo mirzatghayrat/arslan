@@ -16,9 +16,20 @@ The window comes from `context_window.window_for`: the static family table, loca
 32,000. It never comes from the model catalog (plan correction E26). (7) reuses it as is.
 
 ## Proposal: one `Limits` per turn, from the window
-`context_window.limits_for(window)` returns one frozen `Limits`, computed once when the turn starts and carried on
-`TurnRequest`. The tool loop, `turn_tools` and `memory` read it instead of the constants. **No limit is ever below
-today's (the floor).**
+`context_window.limits_for(window)` returns one frozen `Limits`. It is set for the turn in a context variable where
+`memory.turn_budget` already works out the window (`context_window.use`/`current`), so the tool loop and `turn_tools`
+read it in the turn's own task and the tasks it starts. **No limit is ever below today's (the floor).**
+
+**Only where the provider clears old tool results itself** (#1112 high review, `model_step._server_trims`: Claude's
+native path). Everywhere else (DeepSeek, GPT, Gemini, Claude through OpenRouter or the legacy path, and background jobs
+on those) the in-turn history is bounded locally in characters: `tool_loop._IN_TURN_CHARS` (64k, 96k with web
+evidence), a newest batch over 96k delivered partly, and a trim to half the bound. For Chinese text a character is
+about a token. Growing that window to hold the bigger results would overflow a 128k model, and not growing it would
+drop results and history these turns see today (the review measured both: four parallel 40k outputs on DeepSeek, two
+OMITTED; a Chinese history at budget plus one 40k result, two of 48 messages kept). So those turns keep today's limits
+exactly (and the history budget's 24k cap). A provider that refuses context editing mid-turn falls back to local
+trimming, and the turn's later results come at today's limits from there. Raising the others needs a token-based
+in-turn window: a beta.2 item.
 
 | Limit | Rule | 8k (local) | 32k (unknown) | 128k (DeepSeek, GPT-4o) | 200k (Claude) | 400k+ (GPT-5, Gemini) |
 |---|---|---|---|---|---|---|
@@ -26,7 +37,7 @@ today's (the floor).**
 | History budget | 40 % of the window; floor 3,000; cap **48,000** | 3,276 | 12,800 | 48,000 | 48,000 | 48,000 |
 | `turn_tools` block | scales with the history budget ÷ 24,000: lines 20→40, tokens 800→1,600, result text 500→1,000 | today | today | ×2 | ×2 | ×2 |
 | `web_search` | the model may ask for `num_results` 1–10; default stays 5 | – | – | – | – | – |
-| Tool time limit | a setting, 20 s by default, 10–120 s; tools with their own limit keep it | – | – | – | – | – |
+| Tool time limit | a setting, 20 s by default, 10–120 s; a tool's own declared limit wins over it (20 s stays its floor) | – | – | – | – | – |
 
 - **Settable.** Only the tool time limit (Settings › Terminal, 10–120 s). There is no "fixed" switch (the
   coordinator's P1 question): every limit is at or above today's, I couldn't name a user who needs the old values back,
@@ -56,8 +67,8 @@ today's (the floor).**
     mostly as cached reads.
   - My guess is +0 to +15 % per job, concentrated in E4, E11 and E12, with fewer `read_file` paging steps where the
     head and tail used to cut the needed part.
-- **Not covered by the bench: long conversations.** There the history budget rises from 24k to 48k on 128k+ windows,
-  so up to **+24,000 input tokens per request** once a conversation's history is that long.
+- **Not covered by the bench: long conversations.** There the history budget rises from 24k to 48k, on Claude's
+  native path only, so up to **+24,000 input tokens per request** once a conversation's history is that long.
   - Prices: Claude Sonnet 5, $2 per million input tokens; cache reads about 0.1× ($0.20); 5-minute cache writes about
     1.25× ($2.50).
   - Per request: +$0.048 uncached, +$0.06 written to the cache, +$0.0048 read from it.
@@ -80,7 +91,7 @@ today's (the floor).**
 - The tool loop's cut at the model's cap, the head:tail ratio, and the full copy still saved.
 - The history budget and `turn_tools` bounds from `Limits`, and outside content still never carried.
 - `web_search` with `num_results`: 1–10, the default 5, out-of-range clamped.
-- The timeout setting reaches the tool loop; a tool's own limit wins.
+- The timeout setting reaches the tool loop; a tool's own declared limit wins over it, 20 s its floor.
 - The cache: the prefix and the tool schemas are byte-identical across models.
 
 ## Size (as built)
