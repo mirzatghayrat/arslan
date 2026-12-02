@@ -11,3 +11,11 @@ this into `docs/releases/v0.1.66.md`.
 - A call refused before it ran now shows as a failed step (#1073).
 - The card that asks to run a command outside the sandbox leads with what Arslan read from the command, and shows the
   whole command (#1080).
+- In the sandbox, a delete after a `cd` to the working folder written as its full path (`cd <work folder> && rm -rf x`)
+  no longer asks "deletes outside the working folder"; it reads like `cd sub` does. Not when the working folder is your
+  home folder or holds it (#1109).
+- Outside the sandbox, a delete reads as possibly outside the working folder whenever the same line could have changed
+  where it lands: a link made earlier in the line, a `..` in a `cd`, a folder that isn't there, or any other command
+  that isn't read-only. The cost: `npm run build && rm -rf dist` asks every time in a conversation holding the outside
+  grant. That card says the delete is permanent: only a command that is one plain `rm` goes to the Trash when you
+  allow it (#1109).
