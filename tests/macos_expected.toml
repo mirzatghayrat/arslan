@@ -477,9 +477,12 @@ xfail = 0
 # The per-profile follow-up: an MCP server's profile changes nothing either, started as the program, through env or
 # through a link in a granted folder (3 cases), where the same profile without the deny does (the control); and
 # computation can't start launchctl.
+# The #1075 follow-up: a link under another name and a script whose interpreter is launchctl, from the commands
+# profile (2 cases) and an MCP server's (2 cases), each with its control (the commands control now 3 cases, the MCP
+# control 5, one per spelling); and an MCP server's `open` of a throwaway app launches nothing.
 ["server/test_launchctl_exec_deny_0166.py"]
-markers = 7
-cases = 18
+markers = 8
+cases = 29
 xfail = 0
 
 # 2026-09-25: native manual-backup maintenance subprocess at the macOS

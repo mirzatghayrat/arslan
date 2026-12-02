@@ -956,6 +956,8 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
 
 
 _PTY_CLASS = '(extension-class "com.apple.sandbox.pty")'
+#: sandbox-exec's exit when it can't apply the profile or start the command (err(71) on 27.2.1): not a compile failure.
+_APPLY_FAILED = 71
 _pty_issue: str | None = None
 
 
@@ -966,21 +968,50 @@ def _pty_issue_ops() -> str:
     `sandbox_extension_issue_generic`, and a generic pty token opens the user's terminal. Neither form is confirmed
     back to the oldest release Arslan supports (macOS 11): where `generic-issue-extension` doesn't compile, generic
     minting stays open; where the `extension-class` filter or `file-issue-extension` doesn't either, all pty minting
-    stays open (SECURITY.md). Where seatbelt can't start at all, both (no floor runs there). Its only caller in the
-    product, `outside_wrapper`, runs in a thread (`in_thread`), so the probe's two starts never block the loop."""
+    stays open (SECURITY.md). Its only caller in the product, `outside_wrapper`, runs in a thread (`in_thread`), so the
+    probe's starts never block the loop.
+
+    What counts (#1092 review; sandbox-exec on 27.2.1, read without running it: a compile failure is errx(65), a
+    sandbox_apply or execvp failure err(71), a usage error 64). A profile with nothing added must start first (the
+    control). After a passing control, exit 0 compiles, and any other normal exit but 71 is a definite compile failure
+    (also on a macOS that doesn't use 65); 71, a timeout, an OSError or a death by signal can't tell. Where it can't
+    tell, the run keeps both operations and nothing is cached, so the next floor probes again; that includes a control
+    that can't tell (on 27.2.1 a seatbelt that can't start exits 71). One case keeps a form just seen failing: when the
+    deny with both operations fails and the file form can't tell, the run keeps both, so that run's floor doesn't start
+    (fails closed) rather than run with no issue deny, and the next floor probes again."""
     global _pty_issue
-    if _pty_issue is None:
-        both, file_only = "file-issue-extension generic-issue-extension", "file-issue-extension"
+    if _pty_issue is not None:
+        return _pty_issue
+    both, file_only = "file-issue-extension generic-issue-extension", "file-issue-extension"
+    if not (sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists()):
         _pty_issue = both
-        if sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists():
-            def starts(line: str) -> bool:
-                try:
-                    return subprocess.run([_SANDBOX_EXEC, "-p", f"(version 1)(allow default){line}", "/usr/bin/true"],
-                                          capture_output=True, timeout=10).returncode == 0
-                except (OSError, subprocess.SubprocessError):
-                    return False
-            if starts(""):
-                _pty_issue = next((ops for ops in (both, file_only) if starts(f"(deny {ops} {_PTY_CLASS})")), "")
+        return both
+
+    def compiles(line: str) -> bool | None:
+        """True; False on a definite compile failure (read after a passing control); None when it can't tell."""
+        try:
+            done = subprocess.run([_SANDBOX_EXEC, "-p", f"(version 1)(allow default){line}", "/usr/bin/true"],
+                                  capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if done.returncode == 0:
+            return True
+        return None if done.returncode < 0 or done.returncode == _APPLY_FAILED else False
+    # Probe-timeout follow-up (#1079 audit): only a definite compile failure downgrades.
+    if compiles("") is not True:
+        return both                                 # the control can't tell: keep both, cache nothing
+    for ops in (both, file_only):
+        verdict = compiles(f"(deny {ops} {_PTY_CLASS})")
+        if verdict is None:
+            return both
+        if verdict:
+            _pty_issue = ops
+            break
+    else:
+        _pty_issue = ""
+    if _pty_issue != both:      # one line, so a report can tell an older macOS from a probe that timed out
+        _log.warning("the outside floor's pty issue deny on this macOS: %s",
+                     _pty_issue or "neither form compiles; pty minting stays open")
     return _pty_issue
 
 
