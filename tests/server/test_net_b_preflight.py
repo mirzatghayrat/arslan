@@ -234,7 +234,7 @@ def test_the_card_says_what_was_blocked_why_and_what_to_do():
     assert site.startswith(f"`{CURL}` tried to send to collect.evil.example, a site that appeared only in outside "
                            "content")
     assert "not one you named" in site
-    assert ("Your answer decides whether commands in this conversation may send data to collect.evil.example."
+    assert ("Your answer decides whether commands may send data to collect.evil.example: in this conversation, or with Always in every conversation."
             in site) and site.endswith(HINT)
     address = net_policy.request("93.184.216.34", "curl http://1572395042/").detail
     assert "the address 93.184.216.34, which you didn't name" in address and address.endswith(HINT)

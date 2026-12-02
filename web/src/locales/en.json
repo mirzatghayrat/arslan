@@ -1488,6 +1488,7 @@
     "sitesTitle": "Sites",
     "sitesDesc": "Commands may always connect to these sites, even after reading outside content.",
     "sitesEmpty": "No sites listed yet.",
+    "sitesRemembered": "Remembered from a site card (Always), counted like the sites above. Take one back in Settings › Remembered answers.",
     "sitesPlaceholder": "A site, such as example.com",
     "sitesInputLabel": "Site",
     "sitesAdd": "Add",

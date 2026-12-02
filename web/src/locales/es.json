@@ -1488,6 +1488,7 @@
     "sitesTitle": "Sitios",
     "sitesDesc": "Los comandos pueden conectarse siempre a estos sitios, incluso después de leer contenido externo.",
     "sitesEmpty": "Aún no hay sitios en la lista.",
+    "sitesRemembered": "Recordados desde la tarjeta de un sitio (Siempre); cuentan como los sitios de arriba. Retíralos en Ajustes › Respuestas recordadas.",
     "sitesPlaceholder": "Un sitio, como example.com",
     "sitesInputLabel": "Sitio",
     "sitesAdd": "Añadir",

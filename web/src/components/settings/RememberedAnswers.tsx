@@ -167,6 +167,17 @@ export default function RememberedAnswers({ titles = {}, onOpenConversation, onL
       { type: 'grant', id: g.id, what: g.what, wide: kind.wide, note });
   };
 
+  // #1103 review P3: the conversation a rule was given in, its title isolated (a sub-session's title is its brief),
+  // and a way to open it where the page can.
+  const givenIn = (r: RememberedRule) => {
+    const text = t('remembered.givenIn', { title: isolate(r.conversation_title ?? '') });
+    const id = r.conversation_id;
+    return onOpenConversation && id
+      ? <button type="button" data-testid="remembered-given-in" onClick={() => onOpenConversation(id)}
+          className="truncate text-left text-primary-text hover:underline">{text}</button>
+      : <span data-testid="remembered-given-in">{text}</span>;
+  };
+
   const ruleRow = (r: RememberedRule) => {
     // v0.1.66 (remembered sites): a site rule names its host (the target), not its card's label
     const site = r.kind === 'network';
@@ -174,7 +185,7 @@ export default function RememberedAnswers({ titles = {}, onOpenConversation, onL
     return row(`rule:${r.id}`, r.kind === 'app' ? AppWindow : site ? Globe : KeyRound,
       t(r.kind === 'app' ? 'remembered.rule.app' : site ? 'remembered.rule.network' : 'remembered.rule.other', { name }),
       [t('remembered.allConversations'), r.created_at ? t('remembered.given', { when: when(r.created_at, lang) }) : '',
-        r.conversation_title ? t('remembered.givenIn', { title: r.conversation_title }) : '',
+        r.conversation_title ? givenIn(r) : '',
         r.last_used_at ? t('remembered.lastUsed', { when: when(r.last_used_at, lang), count: r.use_count })
           : t('remembered.neverUsed')],
       { type: 'rule', id: r.id, what: r.kind });

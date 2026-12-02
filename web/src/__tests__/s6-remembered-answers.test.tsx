@@ -284,7 +284,22 @@ describe("a remembered site (v0.1.66)", () => {
     expect(site.dataset.what).toBe("network");
     expect(sentence(site)).toBe("命令在所有对话里都可以访问“evil.example”，直到你撤回。");
     expect(site.textContent).toContain("所有对话");
-    expect(site.textContent).toContain("在“下载这个视频”里允许的");
+    // #1103 review P3: the title isolated (a sub-session's title is its brief), and a way to open the conversation
+    expect(within(site).getByTestId("remembered-given-in").textContent).toBe("在“\u2068下载这个视频\u2069”里允许的");
+    expect(within(site).getByTestId("remembered-given-in").tagName).toBe("SPAN");     // nothing to open it with
+  });
+
+  it("opens the conversation it was given in, where the page can", async () => {
+    serve([rule({ id: 9, kind: "network", target: "network:evil.example", label: "",
+                  conversation_id: "c-given", conversation_title: "\u202Eevil" })], []);
+    const opened: string[] = [];
+    page({ onOpenConversation: (id) => opened.push(id) });
+    const [site] = await screen.findAllByTestId("remembered-row");
+    const link = within(site).getByTestId("remembered-given-in");
+    expect(link.tagName).toBe("BUTTON");
+    expect(link.textContent).toBe("在“\u2068evil\u2069”里允许的");            // a bidi control in it is dropped
+    fireEvent.click(link);
+    expect(opened).toEqual(["c-given"]);
   });
 
   it("a rule from before 0106 names no conversation", async () => {
@@ -292,5 +307,6 @@ describe("a remembered site (v0.1.66)", () => {
     page();
     const [site] = await screen.findAllByTestId("remembered-row");
     expect(site.textContent).not.toContain("里允许的");
+    expect(within(site).queryByTestId("remembered-given-in")).toBeNull();
   });
 });

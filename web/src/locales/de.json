@@ -1488,6 +1488,7 @@
     "sitesTitle": "Websites",
     "sitesDesc": "Befehle dürfen sich immer mit diesen Websites verbinden, auch nachdem sie externe Inhalte gelesen haben.",
     "sitesEmpty": "Noch keine Websites in der Liste.",
+    "sitesRemembered": "Auf einer Website-Karte gemerkt (Immer); sie zählen wie die Websites oben. Zurücknehmen kannst du sie unter Einstellungen › Gemerkte Antworten.",
     "sitesPlaceholder": "Eine Website, etwa example.com",
     "sitesInputLabel": "Website",
     "sitesAdd": "Hinzufügen",

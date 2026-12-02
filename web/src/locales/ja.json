@@ -1488,6 +1488,7 @@
     "sitesTitle": "サイト",
     "sitesDesc": "外部コンテンツを読んだあとでも、コマンドはこれらのサイトにいつでも接続できます。",
     "sitesEmpty": "登録されているサイトはまだありません。",
+    "sitesRemembered": "サイトのカードで「常に許可」を選んで記憶したサイトです。上のサイトと同じように扱われます。取り消すには「設定 › 記憶した回答」へ。",
     "sitesPlaceholder": "サイト名（例: example.com）",
     "sitesInputLabel": "サイト",
     "sitesAdd": "追加",

@@ -486,15 +486,25 @@ async def _find_standing(db, req: Request, ctx: Context):
     """(decision, rule, grant) of the rule or grant that answers `req`, or (None, None, None)."""
     if req.kind in _ONCE_ONLY or req.once_only:
         return None, None, None
-    # Only a kind whose card offers "Always" has rules: a stray row for any other is not one.
+    # Only a kind whose card offers "Always" has rules: a stray row for any other is not one. A `network` rule is a
+    # remembered site, one listable host (#1103 review P3): a stray `network:*` row never answers S2a-1's whole-network
+    # card, nor one for an address or a public suffix.
     rule = (await permission_store.find_rule(db, req.kind, req.target)
-            if req.kind not in _NEVER_ALWAYS else None)
+            if req.kind not in _NEVER_ALWAYS and (req.kind != "network" or _a_site(req.target)) else None)
     if rule is not None:
         return Decision(True, "rule", "always"), rule, None
     grant = await permission_store.find_grant(db, ctx.conversation_id, ctx.task_id, req.kind, req.target)
     if grant is not None:
         return Decision(True, "grant", "task" if grant.task_id else "conversation"), None, grant
     return None, None, None
+
+
+def _a_site(target: str) -> bool:
+    """A `network:<host>` target a remembered site can be: the host as `net_policy.normalize` writes it, listable."""
+    from server.services import net_policy
+    host = target.removeprefix("network:") if target.startswith("network:") else None
+    name = net_policy.normalize(host) if host else None
+    return name is not None and name == host and net_policy.listable(name)
 
 
 async def _note_standing_use(db, req: Request, ctx: Context, mode: str, decision: Decision, *,

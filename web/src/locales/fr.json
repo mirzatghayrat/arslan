@@ -1488,6 +1488,7 @@
     "sitesTitle": "Sites",
     "sitesDesc": "Les commandes peuvent toujours se connecter à ces sites, même après avoir lu du contenu externe.",
     "sitesEmpty": "Aucun site dans la liste pour l'instant.",
+    "sitesRemembered": "Mémorisés depuis la carte d’un site (Toujours) ; ils comptent comme les sites ci-dessus. Retire-les dans Paramètres › Réponses mémorisées.",
     "sitesPlaceholder": "Un site, par exemple example.com",
     "sitesInputLabel": "Site",
     "sitesAdd": "Ajouter",
