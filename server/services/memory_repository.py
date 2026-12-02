@@ -71,7 +71,7 @@ async def is_active(db=None) -> bool:
 
 _SENSITIVITY = ("normal", "unknown", "sensitive", "secret")
 _USE = ("cloud_allowed", "local_only", "never")
-# Which copy a Memory-list row shows (`list_entries`): the most live one first; `min` keeps the newest of a status.
+# Which copy a Memory-list row shows (`list_entries`): the most exposed one, most live status first.
 _LEAD = {status: rank for rank, status in enumerate(("active", "paused", "proposed", "quarantined", "superseded"))}
 
 
@@ -673,9 +673,12 @@ class MemoryRepository:
         if scope:
             query = query.where(MemoryEntry.scope_kind == scope.kind, MemoryEntry.scope_id == scope.id)
         # I5, the user's side (the user, 2026-12-03): one row per statement. Copies of the same words of the same kind
-        # in the same scope are one row, newest first by their newest copy; `delete_entry` takes them all. The row
-        # is its most live copy (`_LEAD`), so a row never reads paused while a copy is still active, and it shows
-        # the strictest sensitivity and use among its copies. Editing a row edits that copy only.
+        # in the same scope are one row, newest first by their newest copy; `delete_entry` takes them all. The row is
+        # its MOST EXPOSED copy (`_exposure`; review of #1116, M1): the most live status, then in view, then the loosest
+        # use, then the newest. It shows that copy's own use and membership, so a row never claims more protection than
+        # the statement has, and its actions (edit, keep in view, pause) reach the copy that goes out. Sensitivity is
+        # a warning, so `strictest_sensitivity` adds the strictest among the copies; `sensitivity` stays the lead's own,
+        # which an edit sends back.
         rows = (await self.db.execute(query.order_by(MemoryEntry.updated_at.desc(), MemoryEntry.id))).scalars().all()
         groups: dict = {}
         for entry in rows:
@@ -688,13 +691,23 @@ class MemoryRepository:
         used, _totals = await usage(self.db, owner_id=owner_id)
         out = []
         for copies in page:
-            lead = min(copies, key=lambda row: _LEAD.get(row.status, len(_LEAD)))
-            sensitivity, use = lead.sensitivity, lead.use_policy
+            lead = min(copies, key=await self._exposure(copies)) if len(copies) > 1 else copies[0]
+            sensitivity = lead.sensitivity
             for row in copies:
-                sensitivity, use = _stricter(_SENSITIVITY, sensitivity, row.sensitivity), _stricter(_USE, use, row.use_policy)
+                sensitivity = _stricter(_SENSITIVITY, sensitivity, row.sensitivity)
             out.append({**await self.present(lead, **self._usage(used.get(lead.id))),
-                        "sensitivity": sensitivity, "use_policy": use, "copies": len(copies)})
+                        "strictest_sensitivity": sensitivity, "copies": len(copies)})
         return out
+
+    async def _exposure(self, copies):
+        """`list_entries`' lead order, least first: status (`_LEAD`), in view before not, the loosest use, then the
+        newest (`copies` come newest first and `min` keeps the first of a tie)."""
+        core = {}
+        for row in copies:
+            revision = await self.db.get(MemoryRevision, row.current_revision_id)
+            core[row.id] = bool((revision.structured_value or {}).get("core")) if revision else False
+        use = {value: rank for rank, value in enumerate(_USE)}
+        return lambda row: (_LEAD.get(row.status, len(_LEAD)), not core[row.id], use.get(row.use_policy, len(_USE)))
 
     @staticmethod
     def _usage(seen: dict | None) -> dict:
@@ -726,14 +739,15 @@ class MemoryRepository:
         return sorted(out, key=lambda row: row["created_at"] or "", reverse=True)
 
     async def delete_entry(self, entry_id: str, expected_version: int, actor: MemoryActor, *,
-                           expected_copies: int | None = None) -> dict:
+                           expected_copies: int = 1) -> dict:
         """Delete (Forget) an entry and, with it, every other copy of the same words of the same kind in the same
         scope: I5, the user's side (the user, 2026-12-03: delete them together). The Memory list shows those copies as
         one row (`list_entries`), so one Delete has to take them all, or the same sentence would stay in memory, maybe
         still in view. Each copy is erased in full, as one entry is (`_erase`).
         `expected_copies`: how many entries the user was told go (the row's `copies`, its confirmation says the
         number: the audit, 2026-12-03). Any other number now, a copy made or gone since, is a version conflict, so the
-        delete never removes more than it said. The API passes 1 when a caller names none (the chat line's Undo)."""
+        delete never removes more than it said. A caller naming none (the chat line's Undo, any internal caller) means
+        one: it deletes one entry only, or is refused."""
         if actor.origin != "user":
             raise MemoryError("user_confirmation_required")
         entry = await self.get(entry_id, owner_id=actor.owner_id)
@@ -746,7 +760,7 @@ class MemoryRepository:
             MemoryEntry.scope_kind == entry.scope_kind, MemoryEntry.scope_id == entry.scope_id,
             MemoryEntry.normalized_hash == entry.normalized_hash, MemoryEntry.status != "deleted",
         ).order_by(MemoryEntry.id))).scalars().all() if entry.normalized_hash else []
-        if expected_copies is not None and expected_copies != 1 + len(copies):
+        if expected_copies != 1 + len(copies):
             raise MemoryError("memory_version_conflict")
         state = await self.state()
         state.deletion_epoch += 1

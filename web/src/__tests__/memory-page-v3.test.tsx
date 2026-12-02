@@ -122,6 +122,18 @@ describe("about you", () => {
     vi.unstubAllGlobals();
   });
 
+  it("I5: the tag warns with the strictest copy, and keep-in-view sends the row's own values", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "c", content: "Answers first", copies: 2,
+      sensitivity: "normal", strictest_sensitivity: "sensitive", use_policy: "cloud_allowed" })]);
+    const edit = vi.spyOn(companionApi, "editMemory").mockResolvedValue({} as never);
+    render(<MemoryList />);
+    const row = await screen.findByTestId("memory-c");
+    expect(within(row).getByText("memoryPage.sensitive")).toBeInTheDocument();
+    fireEvent.click(within(row).getByText("companion.keepInView"));
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+    expect(edit.mock.calls[0][1]).toMatchObject({ sensitivity: "normal", use_policy: "cloud_allowed", core: "about_you" });
+  });
+
   it("a single entry keeps the plain confirmation and names one copy", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "b", content: "Answers first" })]);
     const fetched = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({}) }));

@@ -71,10 +71,10 @@ async def _run(db, conversation, *, status="completed", tools=()):
     return run
 
 
-async def _forget(entry):
+async def _forget(entry, copies=1):
     async with repository() as repo:
         current = await repo.get(entry["id"])
-        await repo.delete_entry(current.id, current.version, USER)
+        await repo.delete_entry(current.id, current.version, USER, expected_copies=copies)
 
 
 async def _left(db):
@@ -245,7 +245,7 @@ async def test_remember_landing_on_a_paused_entry_hands_nothing_back_and_cites_n
     finally:
         reset_caller(token)
     assert out["id"] != paused["id"] and out["version"] == 1 and out["status"] != "paused"      # #1071, I2
-    await _forget(paused)
+    await _forget(paused, copies=2)
     # Deleting the paused entry also deletes the copy the model's repeat made beside it (I5, the user, 2026-12-03:
     # one row, deleted together), and that copy came from "remembered": its summary may hold it, so it goes.
     assert await _left(store) == ["untouched"]

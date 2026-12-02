@@ -41,6 +41,9 @@ export interface MemoryEntry extends Omit<MemoryWrite, "sensitivity" | "use_poli
   /** I5: how many entries this Memory-list row stands for (copies of the same words, kind and scope); Delete takes
    *  them all. Only the list sets it. */
   copies?: number;
+  /** I5: the strictest sensitivity among the row's copies, for its warning tag. Everything else on the row, edits
+   *  included, is its most exposed copy's own. Only the list sets it. */
+  strictest_sensitivity?: MemoryEntry["sensitivity"];
   /** B1 provenance: `reference` names the conversation, message, run, task and tool it came from; `observed_at` is when. */
   sources: { id: string; revision_id: string; kind: string; author: string; reference: Record<string, unknown>; observed_at: string | null }[];
   /** How it became active: user_form, explicit_user_request, auto_noticed, arslan_note (null while proposed). */

@@ -361,7 +361,8 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           {entry.core && <Tag>{t("memoryPage.inViewTag")}</Tag>}
           {entry.status === "paused" && <Tag>{t("memoryPage.paused")}</Tag>}
           {entry.status !== "active" && entry.status !== "paused" && <Tag>{t(`companion.${entry.status}`)}</Tag>}
-          {entry.sensitivity !== "normal" && <Tag tone="danger">{t("memoryPage.sensitive")}</Tag>}
+          {/* I5: a warning, so the strictest among the row's copies; the row's own values (edits send them) are its lead's. */}
+          {(entry.strictest_sensitivity ?? entry.sensitivity) !== "normal" && <Tag tone="danger">{t("memoryPage.sensitive")}</Tag>}
           {entry.use_policy !== "cloud_allowed" && <Tag>{t("memoryPage.localOnly")}</Tag>}
           {entry.confirmation_kind && <span>{t(`memoryPage.origin_${entry.confirmation_kind}`, { defaultValue: "" })}</span>}
           <button className="hover:text-foreground" onClick={() => setDialog({ kind: "source", entry })}>{t("companion.source")}</button>

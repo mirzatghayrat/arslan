@@ -52,7 +52,7 @@ async def _listed(text=TEXT):
 
 async def _delete(row):
     async with repository() as repo:
-        result = await repo.delete_entry(row["id"], row["version"], USER)
+        result = await repo.delete_entry(row["id"], row["version"], USER, expected_copies=row["copies"])
         await repo.db.commit()
         return result
 
@@ -126,14 +126,14 @@ async def test_other_kinds_and_scopes_with_the_same_words_stay(memory):  # noqa:
 
 
 @pytest.mark.asyncio
-async def test_a_row_shows_its_most_live_copy_and_the_strictest_settings(memory):  # noqa: F811
+async def test_a_row_shows_its_most_live_copy_and_warns_with_the_strictest_sensitivity(memory):  # noqa: F811
     first, second = await _copy(memory)
     await _set(memory, second, status="paused", sensitivity="sensitive")
     await _set(memory, first, use_policy="local_only")
     [row] = await _listed()
-    # A row never reads paused while a copy is still active.
-    assert (row["id"], row["status"]) == (first, "active")
-    assert (row["sensitivity"], row["use_policy"]) == ("sensitive", "local_only")
+    # A row never reads paused while a copy is still active; its use is that copy's own.
+    assert (row["id"], row["status"], row["use_policy"]) == (first, "active", "local_only")
+    assert (row["sensitivity"], row["strictest_sensitivity"]) == ("normal", "sensitive")
 
 
 @pytest.mark.asyncio
@@ -143,8 +143,8 @@ async def test_deleting_from_any_copy_takes_them_all_and_a_stale_version_still_c
         entry = await repo.get(second)
         from arslan.companion.memory import MemoryError
         with pytest.raises(MemoryError, match="memory_version_conflict"):
-            await repo.delete_entry(second, entry.version + 1, USER)
-        result = await repo.delete_entry(second, entry.version, USER)
+            await repo.delete_entry(second, entry.version + 1, USER, expected_copies=2)
+        result = await repo.delete_entry(second, entry.version, USER, expected_copies=2)
         await repo.db.commit()
     assert result["copies_deleted"] == [first]
     assert {entry.status for entry in (await _entries(memory, [first, second])).values()} == {"deleted"}
@@ -222,3 +222,100 @@ async def test_a_caller_that_names_no_count_deletes_one_entry_only(memory, api):
         both = await api.delete(f"/api/v1/memory/entries/{first}",
                                 params={"expected_version": entry["version"], "expected_copies": 2})
         assert both.status_code == 200 and both.json()["copies_deleted"] == [second]
+
+
+# -- review of #1116, M1: the row is its most exposed copy ---------------------------------------------------------
+
+async def _core(db, entry_id, core):
+    async with db() as session:
+        entry = await session.get(MemoryEntry, entry_id)
+        revision = await session.get(MemoryRevision, entry.current_revision_id)
+        revision.structured_value = {**(revision.structured_value or {}), "core": core}
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_the_reviewers_probe_the_row_is_the_copy_that_goes_out(memory):  # noqa: F811
+    """The user's entry, cloud-allowed and in view; the model's later copy beside it, local only and not in view. The
+    row is the user's entry with its own use and membership, so it never reads "Local only" while that one goes out,
+    and keep-in-view or edit reach it."""
+    first, second = await _copy(memory)
+    await _set(memory, first, use_policy="cloud_allowed")
+    await _core(memory, first, "about_you")
+    await _set(memory, second, use_policy="local_only")
+    [row] = await _listed()
+    assert (row["id"], row["use_policy"], row["core"], row["copies"]) == (first, "cloud_allowed", "about_you", 2)
+
+
+@pytest.mark.asyncio
+async def test_the_loosest_use_leads_even_when_older(memory):  # noqa: F811
+    first, second = await _copy(memory)
+    await _set(memory, first, use_policy="cloud_allowed")
+    await _set(memory, second, use_policy="local_only")
+    [row] = await _listed()
+    assert (row["id"], row["use_policy"]) == (first, "cloud_allowed")
+
+
+@pytest.mark.asyncio
+async def test_an_older_copy_in_view_leads(memory):  # noqa: F811
+    first, second = await _copy(memory)
+    await _set(memory, first, use_policy="local_only")
+    await _set(memory, second, use_policy="local_only")
+    await _core(memory, first, "about_you")
+    [row] = await _listed()
+    assert (row["id"], row["core"]) == (first, "about_you")
+
+
+@pytest.mark.asyncio
+async def test_alike_copies_show_the_newest(memory):  # noqa: F811
+    first, second = await _copy(memory)
+    await _set(memory, first, use_policy="local_only")
+    await _set(memory, second, use_policy="local_only")
+    [row] = await _listed()
+    assert row["id"] == second
+
+
+@pytest.mark.asyncio
+async def test_sensitivity_warns_with_the_strictest_but_the_row_keeps_its_own(memory):  # noqa: F811
+    """The tag warns with the strictest copy's sensitivity; the row's own value, which an edit sends back, is the
+    lead's, so keep-in-view never quietly tightens the lead."""
+    first, second = await _copy(memory)
+    await _set(memory, first, use_policy="cloud_allowed")
+    await _set(memory, second, use_policy="local_only", sensitivity="sensitive")
+    [row] = await _listed()
+    assert (row["id"], row["sensitivity"], row["strictest_sensitivity"]) == (first, "normal", "sensitive")
+
+
+@pytest.mark.asyncio
+async def test_a_copy_in_another_project_is_its_own_row_and_stays(memory):  # noqa: F811
+    first, second = await _copy(memory)
+    await _set(memory, first, scope_kind="project", scope_id="p-one")
+    await _set(memory, second, scope_kind="project", scope_id="p-two")
+    rows = await _listed()
+    assert sorted(row["copies"] for row in rows) == [1, 1]
+    await _delete(next(row for row in rows if row["id"] == first))
+    assert (await _entries(memory, [second]))[second].status == "active"
+
+
+@pytest.mark.asyncio
+async def test_another_owners_copy_is_never_counted_or_deleted(memory):  # noqa: F811
+    first, second = await _copy(memory)
+    await _set(memory, second, owner_id="someone-else")
+    [row] = await _listed()
+    assert (row["id"], row["copies"]) == (first, 1)
+    await _delete(row)
+    assert (await _entries(memory, [second]))[second].status == "active"
+
+
+@pytest.mark.asyncio
+async def test_a_copy_gone_since_the_row_was_shown_refuses_the_delete(memory):  # noqa: F811
+    ids = await _three(memory)
+    [row] = await _listed()
+    assert row["copies"] == 3
+    await _set(memory, ids[2], status="deleted", normalized_hash=None)        # gone meanwhile
+    from arslan.companion.memory import MemoryError
+    async with repository() as repo:
+        current = await repo.get(row["id"])
+        with pytest.raises(MemoryError, match="memory_version_conflict"):
+            await repo.delete_entry(row["id"], current.version, USER, expected_copies=3)
+    assert {entry.status for entry in (await _entries(memory, ids[:2])).values()} == {"active"}
