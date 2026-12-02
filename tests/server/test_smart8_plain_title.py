@@ -203,9 +203,13 @@ async def test_the_ordinary_card_is_titled_with_its_purpose_in_the_users_languag
     assert await _title(cmd=(SSH, []), network=True) == "用到网络（ssh）：可能发出或收到数据"
 
 
-async def test_arslans_reason_titles_the_card(execution_db):
-    assert await _title(cmd=("git push origin main", []), why="Publish the fix") == \
-        "Publish your commits to origin · Publish the fix"
+async def test_arslans_reason_is_the_phones_own_row_not_the_title(execution_db):
+    """v0.1.66 (the user's decision of 2026-12-02): the title is the code's reading; the reason goes to `phone.said`."""
+    asker = _Asker()
+    with permissions.asking_with(asker):
+        await command_confirm.Confirmations("c1").command("git push origin main", [], why="Publish the fix")
+    assert asker.frames[0]["title"] == "Publish your commits to origin"
+    assert asker.frames[0]["phone"]["said"] == "Publish the fix"
 
 
 async def test_the_outside_card_says_it_runs_outside_the_sandbox(execution_db):
@@ -349,7 +353,8 @@ def test_a_command_card_that_asks_for_the_network_says_so(kw, lead):
     shell = "curl https://example.org/sync"
     rules = ["upload"] if not kw["ask_all"] else []
     request = approvals._command_request(shell, rules, None, network=True, lang="en", why="Check the weather", **kw)
-    assert request.title == lead + "Uses the network (curl): may send or receive data · Check the weather"
+    # v0.1.66: the heading is the code's reading; the reason goes to the phone's own row
+    assert request.title == lead + "Uses the network (curl): may send or receive data"
 
 
 def test_a_card_with_no_sandbox_says_so_not_this_time(monkeypatch):

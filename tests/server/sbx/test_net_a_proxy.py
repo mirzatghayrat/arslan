@@ -435,16 +435,20 @@ async def test_a_grant_admits_one_site_for_one_conversation_and_only_where_someo
         net_policy.note_outside(conversation, "collect.evil.example and drop.evil.example")
     async with _run(CONV, asker=_Asker()) as run:
         assert (await _connect(proxy.port, "collect.evil.example", run.token)).endswith(b"ok")
-        # per site, and a stray "Always" rule is no grant: no rule ever answers this kind
-        assert (await _connect(proxy.port, "drop.evil.example", run.token)).startswith(b"HTTP/1.1 403 ")
+        # v0.1.66: a `network:<host>` rule is a remembered site ("Always"), in every conversation
+        assert (await _connect(proxy.port, "drop.evil.example", run.token)).endswith(b"ok")
     async with _run(OTHER, asker=_Asker()) as run:                          # another conversation
         assert (await _connect(proxy.port, "collect.evil.example", run.token)).startswith(b"HTTP/1.1 403 ")
+        assert (await _connect(proxy.port, "drop.evil.example", run.token)).endswith(b"ok")
     async with _run(CONV) as run:                                            # nobody to ask: no grant stands (S1)
         assert (await _connect(proxy.port, "collect.evil.example", run.token)).startswith(b"HTTP/1.1 403 ")
+        assert (await _connect(proxy.port, "drop.evil.example", run.token)).endswith(b"ok")    # a rule does
     async with execution_db() as db:
         rows = [r for r in await permission_store.recent(db) if r.kind == "network"]
-    assert [(r.decided_by, r.target, r.conversation_id) for r in rows] == [
-        ("grant", "network:collect.evil.example", CONV)]                     # one ledger row for the use
+    assert sorted((r.decided_by, r.target, r.conversation_id) for r in rows) == [   # one ledger row a use, a run
+        ("grant", "network:collect.evil.example", CONV),
+        ("rule", "network:drop.evil.example", CONV), ("rule", "network:drop.evil.example", CONV),
+        ("rule", "network:drop.evil.example", OTHER)]
 
 
 async def test_a_site_refused_where_nobody_answered_and_allowed_in_the_inbox_passes_where_someone_can_be_asked(
@@ -729,7 +733,7 @@ async def test_verifys_run_keeps_a_refused_site_and_the_cards_grant_lets_its_nex
     assert first["network_note"].startswith("collect.evil.example was refused: it appeared only in outside content")
     assert "The user allowed collect.evil.example for this conversation" in first["network_note"]
     assert [(f["perm_kind"], f["target"], f["options"]) for f in yes.frames] == [
-        ("network", "network:*", ["once"]), ("network", "network:collect.evil.example", ["conversation"]),
+        ("network", "network:*", ["once"]), ("network", "network:collect.evil.example", ["conversation", "always"]),
         ("network", "network:*", ["once"])]                                  # verify's own card each run, as before
     assert second["ok"] is True and "0 200" in second["stdout_tail"] and "1 200" in second["stdout_tail"], second
     assert "network_note" not in second and len(got) == 3 and net_policy._runs == {}

@@ -357,7 +357,37 @@ _SECRETS = (".ssh", "Library/Keychains", ".aws", ".config/gcloud", ".kube", ".do
             "Library/Application Support/Arc", "Library/Safari", "Library/Cookies",
             # Other agents' config, which can hold API keys in MCP entries, its backups and their sign-ins. `codex mcp
             # list` now stops with EPERM here; `codex exec` already did under this profile. A run outside can still read them.
-            ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json")
+            ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json",
+            # v0.1.66 (#1104's max review): publish tokens an ordinary build never reads, so closing them breaks no
+            # install: cargo publish (`credentials`, `credentials.toml`), gem push, git's credential store under XDG,
+            # dart pub publish, Terraform Cloud, and the GitLab and hub CLIs (as gh's). `.npmrc`, `.pypirc`,
+            # `.docker/config.json` and `.netrc` are above.
+            ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".local/share/gem/credentials",
+            ".config/git/credentials",
+            ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub",
+            # #1110 review: where current versions keep them on macOS (Dart's pub, glab), and stores that hold nothing
+            # but credentials: Cloudflare wrangler's sign-in, Gemini CLI's, Hugging Face's tokens, GitHub Copilot,
+            # 1Password CLI, Vault, App Store Connect API keys (every folder `altool` looks in but ./private_keys).
+            "Library/Application Support/dart/pub-credentials.json", "Library/Application Support/glab-cli",
+            "Library/Preferences/.wrangler/config/default.toml", ".gemini/oauth_creds.json",
+            ".cache/huggingface/token", ".cache/huggingface/stored_tokens", ".huggingface/token",
+            ".config/github-copilot", ".config/op", ".vault-token",
+            ".appstoreconnect/private_keys", "private_keys", ".private_keys")
+
+
+#: v0.1.66 (#1110 review): build configs that can hold a publish token but that installs and builds read, so a command
+#: Arslan reads keeps reading them; closed for a command it can't read (#1104 hands `unread` to the profile): Yarn 2+'s
+#: `npmAuthToken` (publishes to the npm and Yarn registries), Composer's tokens (private package hosts, GitHub), Poetry's
+#: repository credentials, Dart's tokens for third-party pub servers.
+_UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json",
+                   # #1110 round 2: Poetry stats its auth.toml at startup (a closed one fails every Poetry command:
+                   # PermissionError on Python 3.9/3.11/3.12), and pub reads its third-party server tokens on install
+                   "Library/Application Support/pypoetry/auth.toml", "Library/Application Support/dart/pub-tokens.json")
+
+
+def unread_secrets() -> list[Path]:
+    """The files closed to a command Arslan can't read, on top of `user_secrets` (`_UNREAD_SECRETS`, resolved)."""
+    return _resolved(Path.home() / name for name in _UNREAD_SECRETS)
 
 
 def user_secrets() -> list[Path]:
@@ -552,7 +582,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      cache: Path | None = None, peer_cache: Path | None = None,
                      plugin_folder: Path | None = None, plugin_read: Path | None = None,
                      git_config_ok: bool = False, walk_root: Path | None = None,
-                     open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False) -> str:
+                     open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
+                     unread: bool = False) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, no listening (the user's D1, 2026-11-01), and writes only to the writable roots.
@@ -619,7 +650,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if read_only:                       # B5: read where it would write, write only in the run's temp
         readable = [*readable, *(Path(r.path) for r in roots if r.tag in (IN_SCOPE, ALLOWED, SHARED_CACHE))]
         writable = [_real(temp)] if temp is not None else []
-    protected = [*default_protected(), *cap6b_folders(plugin_folder)]
+    protected = [*default_protected(), *cap6b_folders(plugin_folder), *(unread_secrets() if unread else ())]
     others = _resolved([*app_data(), *([peer_cache] if peer_cache is not None else [])])
     shut = _resolved([*closed, *others])
     if allowed:
@@ -643,7 +674,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if network != NetworkMode.PROXY:
         proxy_port = None
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
-                                denied_ports=denied_ports, ipc_prefix=ipc_prefix,
+                                denied_ports=denied_ports, ipc_prefix=ipc_prefix, loopback=not unread,
                                 terminals=False)    # v0.1.66: no terminal but the ptys it opens itself
     # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
@@ -816,7 +847,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             readable: list[Path] = (), copies: list[Path] = (), proxy_port: int | None = None,
             trust_service: bool = False, git_config_ok: bool = False,
             walk_root: Path | None = None, open_once: Path | None = None,
-            allowed: Sequence[Path] = (), read_only: bool = False) -> list[str] | None:
+            allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -850,7 +881,8 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             text = commands_profile(pins[0].path, temp=pins[1].path if temp is not None else None, offline=offline,
                                     closed=closed, readable=readable, copies=copies, proxy_port=proxy_port,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
-                                    open_once=open_once, allowed=[p.path for p in extra], read_only=read_only)
+                                    open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
+                                    unread=unread)
     except BaseException:
         root_pin.release(pins)
         raise

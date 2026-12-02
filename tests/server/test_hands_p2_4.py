@@ -112,7 +112,9 @@ async def test_the_access_card_heading_is_arslans_and_the_why_is_the_models(hand
                              "and paying still ask every time.")
     assert card["why"] == WHY and (card["kind"], card["target"]) == ("desktop_app", "Notes, Safari")
     assert "· Notes — look and act" in card["detail"] and "· Safari — look only" in card["detail"]
-    assert WHY not in json.dumps({k: v for k, v in card.items() if k != "why"})
+    # v0.1.66: and the phone's own row for it ("Arslan says", `phone.said`), never the heading
+    assert WHY not in json.dumps({k: v for k, v in card.items() if k not in ("why", "phone")})
+    assert card["phone"]["said"] == WHY
     assert result["ok"] is (answer is True) and WHY not in json.dumps(result)
 
 

@@ -5,6 +5,7 @@ they must roll back on errors. No LLM, embedding service, or network is used her
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -204,35 +205,87 @@ class MemoryRepository:
         return hashlib.sha256(json.dumps([owner_id, write.kind, write.scope.kind,
                                          write.scope.id, digest]).encode()).hexdigest()
 
-    async def create(self, write: MemoryWrite, actor: MemoryActor) -> dict:
+    async def create(self, write: MemoryWrite, actor: MemoryActor, *, shows=None, known=None, also=(),
+                     wait: bool = False) -> dict:
+        """`shows` marks a write that is not the user's own action in Memory (a model's tool, the after-turn
+        extractor): whether its context may show an entry id. `known`: whether its writer already holds that id (the
+        model got it in this conversation); `also`: ids the write was matched to otherwise (MEM1's judge), which bind it
+        as its same-words entries do. The invariants (#1071 design note):
+        I1, it never makes or loosens an entry to be less restricted than an entry it is matched to: in sensitivity
+        (`_SENSITIVITY`; secret binds as unknown, the edit paths' spelling), in use (`_USE`), and in status (a match
+        that waits, is paused, quarantined or superseded never yields an active entry: INB2's "a waiting one keeps
+        waiting", the user's no, a review). I1 wins over I2.
+        I2, its result (fields, id, version, saved or waiting; `memory_tools_v2._answer`) never depends on an entry its
+        context can't show: it lands on a same-words entry it may see; else, unchanged, on the newest hidden one its
+        writer already holds (those match one for one whatever else is hidden); else it is a fresh entry, with no
+        `dedup_key` beside a same-words one. A hidden entry's id never reaches the writer. `wait` (an entry that would
+        take effect waits for the user, "To sort") and I1's binds set only a fresh entry's state."""
         if (write.kind == "experience" and actor.origin != "user" and write.review_at is None
                 and _NAMES_A_VERSION.search(write.content)):
             write = write.model_copy(update={"review_at": datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)})
         decision = decide_write(write, actor)
         await self._scope_exists(write.scope, actor)
         digest = await self._not_suppressed(write, actor)
-        duplicate = await self.db.scalar(select(MemoryEntry).where(
+        duplicates = (await self.db.scalars(select(MemoryEntry).where(
             MemoryEntry.owner_id == actor.owner_id, MemoryEntry.kind == write.kind,
             MemoryEntry.scope_kind == write.scope.kind, MemoryEntry.scope_id == write.scope.id,
             MemoryEntry.normalized_hash == digest, MemoryEntry.status != "deleted",
-        ).order_by(MemoryEntry.created_at).limit(1))
+        ).order_by(MemoryEntry.created_at))).all()
+        # #475 review, F3: the same words again are never a way round the user's answer or a wait. A paused entry (the
+        # user said no) comes back only with the user's own confirmation, and "about you" taking effect directly (INB2)
+        # is for a new entry only: a waiting one keeps waiting for its own proposal.
+        user_confirmed = decision.confirmation_kind in ("user_form", "explicit_user_request")
+
+        async def fate(row) -> str:
+            if (row.status == "paused" and not user_confirmed) or (
+                    decision.confirmation_kind == "arslan_about_you" and row.status != "active"):
+                return "refuses"
+            previous = await self.db.get(MemoryRevision, row.current_revision_id)
+            core_changed = "core" in write.model_fields_set and (previous.structured_value or {}).get("core") != write.core
+            return "revives" if (decision.status == "active" and row.status != "active") or core_changed else "same"
+
+        duplicate, beside, use, held = (duplicates[0] if duplicates else None), False, None, False
+        if shows is not None:
+            visible = [row for row in duplicates if await shows(row.id)]
+            if visible:
+                duplicate = visible[0]
+            else:
+                bound = list(duplicates) + [row for row in [await self.db.get(MemoryEntry, i) for i in also]
+                                            if row is not None and row.status != "deleted" and row not in duplicates]
+                sensitivity = write.sensitivity
+                for row in bound:                                                          # I1
+                    sensitivity = _stricter(_SENSITIVITY, {"secret": "unknown"}.get(row.sensitivity, row.sensitivity),
+                                            sensitivity)
+                    use = _stricter(_USE, row.use_policy, use or row.use_policy)
+                    held = held or row.status in ("proposed", "paused", "quarantined", "superseded")
+                if sensitivity != write.sensitivity:
+                    write = MemoryWrite.model_validate({**write.model_dump(exclude_unset=True), "sensitivity": sensitivity})
+                held_decision = decide_write(write, actor)
+                if held_decision.confirmation_kind in ("user_form", "explicit_user_request"):
+                    held = False                     # the user's own yes to these words (as #475's F3 allows)
+                # The newest the writer already holds takes it, unchanged: those match one for one whatever is hidden,
+                # so the landing never depends on it (I2), and nothing hidden is revived or restricted further.
+                duplicate = None
+                for row in reversed(duplicates):
+                    if known is not None and await known(row.id):
+                        duplicate = row
+                        break
+                beside, decision = bool(duplicates), held_decision
+                if duplicate is not None:
+                    return await self.present(duplicate, deduplicated=True)
         if duplicate is not None:
             if write.style_reference:
                 previous = await self.db.get(MemoryRevision, duplicate.current_revision_id)
                 if (previous.structured_value or {}).get("style_reference") != reference_data(write.style_reference):
                     raise MemoryError("style_reference_conflict")
-            previous = await self.db.get(MemoryRevision, duplicate.current_revision_id)
-            core_changed = "core" in write.model_fields_set and (previous.structured_value or {}).get("core") != write.core
-            # #475 review, F3: the same words again are never a way round the user's answer or a wait. A paused
-            # entry (the user said no) comes back only with the user's own confirmation, and "about you" taking
-            # effect directly (INB2) is for a new entry only: a waiting one keeps waiting for its own proposal.
-            user_confirmed = decision.confirmation_kind in ("user_form", "explicit_user_request")
-            if (duplicate.status == "paused" and not user_confirmed) or (
-                    decision.confirmation_kind == "arslan_about_you" and duplicate.status != "active"):
-                return await self.present(duplicate, deduplicated=True)
-            if (decision.status == "active" and duplicate.status != "active") or core_changed:
-                return await self.revise(duplicate.id, duplicate.version, write, actor)
+            if await fate(duplicate) == "revives":
+                return await self.revise(duplicate.id, duplicate.version, write, actor, shows=shows)
             return await self.present(duplicate, deduplicated=True)
+        if (wait or held) and decision.status == "active":
+            decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
+                                           reason="confirmation_required")
+        if use is not None:
+            decision = dataclasses.replace(decision, use_policy=_stricter(_USE, use, decision.use_policy))
         status = decision.status
         if write.topic and status == "active":
             # Same-scope conflicts never silently replace an existing confirmed rule.
@@ -248,7 +301,7 @@ class MemoryRepository:
             id=entry_id, owner_id=actor.owner_id, kind=write.kind,
             scope_kind=write.scope.kind, scope_id=write.scope.id, status=status,
             current_revision_id=revision_id, version=1, normalized_hash=digest,
-            dedup_key=self._dedup_key(write, actor.owner_id, digest),
+            dedup_key=None if beside else self._dedup_key(write, actor.owner_id, digest),
             sensitivity=decision.sensitivity, use_policy=decision.use_policy,
             confirmation_kind=decision.confirmation_kind if status == "active" else None,
             confirmed_at=now if status == "active" else None,
@@ -379,7 +432,10 @@ class MemoryRepository:
                                                          if pending is not None else {}))
 
     async def revise(self, entry_id: str, expected_version: int, write: MemoryWrite,
-                     actor: MemoryActor, *, confirm_scope_change: bool = False) -> dict:
+                     actor: MemoryActor, *, confirm_scope_change: bool = False, shows=None, wait: bool = False) -> dict:
+        """`shows` marks a model's edit (as for `create`). I3 (#1071 design note): an entry the model can't see never
+        refuses its edit; where one holds the words' key, the edited entry takes none. `wait`: an edit that would take
+        effect is a proposal instead (the set's room, memory_note)."""
         entry = await self.get(entry_id, owner_id=actor.owner_id)
         if entry.status == "deleted":
             raise MemoryError("memory_deleted")
@@ -408,6 +464,9 @@ class MemoryRepository:
             write = MemoryWrite.model_validate({**write.model_dump(), "sensitivity": _stricter(
                 _SENSITIVITY, {"secret": "unknown"}.get(entry.sensitivity, entry.sensitivity), write.sensitivity)})
         decision = decide_write(write, actor)
+        if wait and decision.status == "active":
+            decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
+                                           reason="confirmation_required")
         await self._scope_exists(write.scope, actor)
         digest = await self._not_suppressed(write, actor)
         scope_changed = (entry.scope_kind, entry.scope_id) != (write.scope.kind, write.scope.id)
@@ -417,9 +476,22 @@ class MemoryRepository:
             proposal_id = await self._proposal(entry, actor, write.model_dump(mode="json"))
             return {"proposal_id": proposal_id, "status": "proposed", "target_id": entry.id,
                     "target_version": entry.version}
+        if actor.origin == "user":
+            await self._fits_its_set(entry, write, actor)
         dedup_key = self._dedup_key(write, actor.owner_id, digest)
-        if await self.db.scalar(select(MemoryEntry.id).where(
-                MemoryEntry.dedup_key == dedup_key, MemoryEntry.id != entry_id).limit(1)):
+        holder = await self.db.scalar(select(MemoryEntry).where(
+            MemoryEntry.dedup_key == dedup_key, MemoryEntry.id != entry_id).limit(1))
+        if holder is not None and shows is not None and not await shows(holder.id):
+            dedup_key, holder = None, None                                               # I3
+        if holder is not None and digest == entry.normalized_hash and (write.kind, write.scope.kind, write.scope.id) == (
+                entry.kind, entry.scope_kind, entry.scope_id):
+            # An edit that keeps the entry's own words, kind and scope while another entry holds their key (one made
+            # beside a hidden entry, `create`; one 0103 moved) keeps its own key, unless that other entry is live in the
+            # same set: then the yes would leave two live entries saying the same (review of #1071, round 1, F3).
+            other = await self.db.get(MemoryRevision, holder.current_revision_id)
+            if holder.status != "active" or (other.structured_value or {}).get("core") != write.core:
+                dedup_key, holder = entry.dedup_key, None
+        if holder is not None:
             # Another entry already says these words in this scope (dedup_key is unique; deleted entries have
             # none). C7c-5c review: accepting a moved expert entry whose words a global entry gained after 0103
             # was an IntegrityError (a 500); it is a known refusal now, as for any edit onto another entry's words.
@@ -493,7 +565,7 @@ class MemoryRepository:
             write = MemoryWrite.model_validate(data)
             if decide_write(write, actor).status != "active":
                 raise MemoryError("sensitive_confirmation_required")
-            result = await self.revise(entry.id, entry.version, write, actor)
+            result = await self.revise(entry.id, entry.version, write, actor)    # meets the set's room check
         else:
             result = {"id": entry.id, "status": "dismissed"}
             if entry.status == "proposed" and proposal.candidate is None and entry.version == proposal.target_version:
@@ -504,6 +576,32 @@ class MemoryRepository:
         proposal.candidate = None
         await self.db.flush()
         return result
+
+    async def _fits_its_set(self, entry, write: MemoryWrite, actor: MemoryActor) -> None:
+        """The user's yes, edit or "keep in view" that puts an entry into an always-in-view set, or grows it there, meets
+        the room check memory_note's add meets (`core_set_full`): the user decides what gives way and sees that the set
+        is full. An add held because the set was full where memory was off waits for this (review of #1071); before, a
+        yes overfilled the set and the memory block, which keeps each set newest first within its budget, dropped the
+        user's older entries. An edit that doesn't grow an entry already in the set is never refused, so a set that is
+        over its budget can still be shortened. Entries past their review date take no room, as in memory_note."""
+        from server.services import personal_context as pc
+        caps = {"about_you": pc.CORE_ABOUT_YOU_CHARS, "notes": pc.CORE_NOTES_CHARS}
+        if write.core not in caps or write.scope.kind != "global":
+            return
+        now = datetime.utcnow()
+        rows = (await self.db.execute(select(MemoryEntry.id, MemoryRevision.content, MemoryRevision.structured_value)
+                                      .join(MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
+            MemoryEntry.owner_id == actor.owner_id, MemoryEntry.status == "active",
+            MemoryEntry.scope_kind == "global", MemoryEntry.kind == pc.CORE_KIND[write.core],
+            or_(MemoryEntry.review_at.is_(None), MemoryEntry.review_at > now)))).all()
+        size = {row_id: len(" ".join((content or "").split())) for row_id, content, structured in rows
+                if (structured or {}).get("core") == write.core}
+        new = len(" ".join(write.content.split()))
+        if sum(n for row_id, n in size.items() if row_id != entry.id) + new <= caps[write.core]:
+            return
+        if entry.id in size and new <= size[entry.id]:
+            return
+        raise MemoryError("core_set_full")
 
     async def set_status(self, entry_id: str, expected_version: int, status: str, actor: MemoryActor) -> dict:
         if actor.origin != "user" or status not in {"active", "paused"}:

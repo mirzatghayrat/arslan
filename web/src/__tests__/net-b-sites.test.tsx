@@ -26,6 +26,30 @@ function serve(sites: string[], put: () => unknown = () => ({})) {
 beforeEach(() => request.mockReset());
 
 describe("Settings > Sandbox > Sites", () => {
+  it("shows the sites remembered from a site card, apart from the list and not removable here (#1103 review)", async () => {
+    request.mockImplementation(async (path: string) => {
+      if (path === "/settings") return { sandbox_allowed_sites: JSON.stringify(["example.com"]) };
+      if (path === "/permissions/rules") return [
+        { kind: "network", target: "network:evil.example" }, { kind: "app", target: "app:Notes" }];
+      return { devices: [] };
+    });
+    render(<SandboxNetworkPanel systemCertificates={false} />);
+    const [remembered] = await screen.findAllByTestId("remembered-site");
+    expect(remembered.textContent).toBe("evil.example");
+    expect(remembered.getAttribute("title")).toBe("\u2068evil.example\u2069");
+    expect(screen.getAllByTestId("remembered-site")).toHaveLength(1);
+    expect(screen.getByTestId("remembered-sites").textContent).toContain("sandboxNet.sitesRemembered");
+    expect(screen.queryByTestId("allowed-site-remove-evil.example")).toBeNull();
+    expect(screen.getAllByTestId("allowed-site")).toHaveLength(1);
+  });
+
+  it("shows no remembered sites when there are none or the rules can't be read", async () => {
+    serve(["example.com"]);
+    render(<SandboxNetworkPanel systemCertificates={false} />);
+    await screen.findByTestId("allowed-site");
+    expect(screen.queryByTestId("remembered-sites")).toBeNull();
+  });
+
   it("lists the saved sites", async () => {
     serve(["example.com", "api.test.dev"]);
     render(<SandboxNetworkPanel systemCertificates={false} />);

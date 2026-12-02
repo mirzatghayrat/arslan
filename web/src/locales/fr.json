@@ -1406,6 +1406,7 @@
     "none": "Aucune",
     "empty": "Aucune réponse mémorisée pour l’instant. Choisissez « Dans cette conversation » ou « Toujours » sur une carte : elle apparaîtra ici, à retirer quand vous voulez.",
     "unavailable": "Impossible de les lister pour l’instant",
+    "givenIn": "Donné dans « {{title}} »",
     "allConversations": "Toutes les conversations",
     "subOnly": "Seulement dans cette sous-session",
     "given": "Donnée {{when}}",
@@ -1421,7 +1422,8 @@
     "pointer": "Commandes autorisées dans une conversation → Réponses mémorisées",
     "rule": {
       "app": "Peut voir et utiliser « {{name}} » sans redemander. Supprimer, envoyer et payer sont toujours demandés à chaque fois.",
-      "other": "Toujours : {{name}}"
+      "other": "Toujours : {{name}}",
+      "network": "Les commandes peuvent atteindre « {{name}} » dans toutes les conversations, jusqu’à ce que tu le retires."
     },
     "grant": {
       "outside": "Les commandes de cette conversation (tâches en arrière-plan comprises) peuvent s’exécuter hors du bac à sable",
@@ -1488,6 +1490,7 @@
     "sitesTitle": "Sites",
     "sitesDesc": "Les commandes peuvent toujours se connecter à ces sites, même après avoir lu du contenu externe.",
     "sitesEmpty": "Aucun site dans la liste pour l'instant.",
+    "sitesRemembered": "Mémorisés depuis la carte d’un site (Toujours) ; ils comptent comme les sites ci-dessus. Retire-les dans Paramètres › Réponses mémorisées.",
     "sitesPlaceholder": "Un site, par exemple example.com",
     "sitesInputLabel": "Site",
     "sitesAdd": "Ajouter",

@@ -1406,6 +1406,7 @@
     "none": "None",
     "empty": "No remembered answers yet. Choose “In this conversation” or “Always” on a card and it shows up here, to take back whenever you like.",
     "unavailable": "Can’t list these right now",
+    "givenIn": "Given in “{{title}}”",
     "allConversations": "All conversations",
     "subOnly": "Only in this sub-session",
     "given": "Given {{when}}",
@@ -1421,7 +1422,8 @@
     "pointer": "Commands allowed in a conversation → Remembered answers",
     "rule": {
       "app": "May look at and act in “{{name}}” without asking again. Deleting, sending and paying are still asked every time.",
-      "other": "Always: {{name}}"
+      "other": "Always: {{name}}",
+      "network": "Commands may reach “{{name}}” in every conversation, until you take it back."
     },
     "grant": {
       "outside": "Commands in this conversation (background tasks included) may run outside the sandbox",
@@ -1488,6 +1490,7 @@
     "sitesTitle": "Sites",
     "sitesDesc": "Commands may always connect to these sites, even after reading outside content.",
     "sitesEmpty": "No sites listed yet.",
+    "sitesRemembered": "Remembered from a site card (Always), counted like the sites above. Take one back in Settings › Remembered answers.",
     "sitesPlaceholder": "A site, such as example.com",
     "sitesInputLabel": "Site",
     "sitesAdd": "Add",

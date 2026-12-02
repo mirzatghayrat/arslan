@@ -28,6 +28,9 @@ from server.mcp.spawn_env import child_environment, merged_path
 # commands still run — processing files already fetched is how a deliverable gets
 # made — but without network, so wrap-up cannot become more research.
 OFFLINE: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_offline", default=False)
+# v0.1.66 (loosening 2): set by the tool loop only, from the gate's plan: a command Arslan can't read, run online; its
+# proxy run reaches only approved sites (`net_policy.Run.unread`).
+UNREAD: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unread", default=False)
 
 # 0.1.51 P3: set by the tool loop (never by the model), and only after the user
 # clicked: this command runs outside the workspace sandbox.
@@ -52,11 +55,11 @@ OPEN_ONCE: contextvars.ContextVar[Path | None] = contextvars.ContextVar("termina
 # ASK1-b round 1 (G2): set by the tool loop only, from the gate's plan, for a scheduled fire's command: it runs in the
 # sandbox or not at all (`executors.RunCommand`).
 SANDBOX_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_sandbox_only", default=False)
-# v0.1.66 (the switch read twice, the #1079 audit's property): set by the tool loop only, from the gate's plan: the
-# sandbox switch as the gate read it. Its cards, its floor and every hold were decided from that reading, so a command
-# that finds the switch read differently as it starts doesn't run (`executors.RunCommand`). None: no gate reading
-# (a caller outside the tool loop), so nothing is compared.
-GATE_SANDBOX_ON: contextvars.ContextVar[bool | None] = contextvars.ContextVar("terminal_gate_sandbox_on", default=None)
+# v0.1.66 (the read-twice property, the #1079 audit): set by the tool loop only, from the gate's plan: the settings the
+# gate read (`command_gate.GateReadings`: the sandbox switch, the work folder, judge-each-site, the permission mode). Its
+# cards, its floor and every hold were decided from them, so a command that finds one read differently as it starts
+# doesn't run (`executors.RunCommand`). None: no gate reading (a caller outside the tool loop), so nothing is compared.
+GATE_READINGS: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_gate_readings", default=None)
 # B5 (v0.1.66): set by the tool loop only. READ_ONLY, from the gate's plan: a plan-mode command, run in the sandbox,
 # offline, writing only in its run's temp folder (`command_sandbox.commands_profile(read_only=True)`). CONVERSATION:
 # whose command it is, so the executor reads the mode again when the command starts (`executors.RunCommand`).
@@ -413,7 +416,8 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             prefix = await command_sandbox.in_thread(
                 command_sandbox.wrapper, cwd, temp=tmp, offline=offline, closed=closed, readable=readable,
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
-                walk_root=walk_root, open_once=open_once, read_only=read_only) or []
+                walk_root=walk_root, open_once=open_once, read_only=read_only,
+                unread=UNREAD.get()) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen
@@ -447,7 +451,9 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         if proxy_port is not None:
             # NET-a: its own token in its proxy address, registered until it exits (whatever ended it), so the proxy
             # judges each site it reaches for this conversation (net_policy); bound to its process as that starts.
-            run = await net_policy.start_run(command)
+            # #1100 MF1: judged as the gate read the switch (`GateReadings`), not read again here
+            readings = GATE_READINGS.get()
+            run = await net_policy.start_run(command, judged=getattr(readings, "judging", None), unread=UNREAD.get())
             via = sandbox_proxy.proxy_url(proxy_port, run.token)
             env.update({name: via for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
                                                "http_proxy", "https_proxy", "all_proxy")})
@@ -609,7 +615,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     with no network, the note adds that plan mode may be why. Any other failure (`grep` with no match) gets no such
     note, and every other note stays."""
     from server.services import command_sandbox, net_policy
-    net = net_policy.refusal_note(net_refused) if net_refused else ""
+    net = net_policy.refusal_note(net_refused, unread=UNREAD.get()) if net_refused else ""
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds
     # them). A step that failed outright on the repository's own config or hooks (clone, init, remote add, a config
     # write) gets the stop note or the floor's instead: the git note is for a tree that may be partly updated, or a
