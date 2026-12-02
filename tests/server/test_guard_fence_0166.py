@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from server.services import command_sandbox, git_config_guard, terminal_exec
-from server.services.sandbox_profile import literal, subpath
+from server.services.sandbox_profile import subpath
 
 STAND_IN = "zz-stand-in-word"
 seatbelt = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(),
