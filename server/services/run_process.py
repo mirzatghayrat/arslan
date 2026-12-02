@@ -16,6 +16,7 @@ The client draws the words (i18n); this module returns data, never sentences.
 """
 from __future__ import annotations
 
+import functools
 import json
 from datetime import datetime
 from typing import Any
@@ -29,6 +30,7 @@ LINK_LIMIT = 5          # web_search links shown
 HEAD_LINES = 5          # command / script output lines shown (Codex: 5 + "+N lines")
 TEXT_CAP = 600          # any one shown value
 ARGS_SHOWN = 6          # key/value rows for a tool without its own view
+DIFF_LINES = 40         # an edit's diff lines shown (v0.1.66 step list); the rest is "+N lines"
 
 
 def utc(when: datetime | None) -> str | None:
@@ -53,11 +55,16 @@ def _short(value: Any, cap: int = TEXT_CAP) -> str:
     return text if len(text) <= cap else text[:cap] + "…"
 
 
+def _cut(text: str, cap: int) -> str:
+    """One line of code or output as it is (v0.1.66: indentation kept, unlike `_short`), cut at `cap`."""
+    return text if len(text) <= cap else text[:cap] + "…"
+
+
 def _head(text: Any) -> dict:
     lines = [ln for ln in str(text or "").splitlines()]
     while lines and not lines[-1].strip():
         lines.pop()
-    return {"lines": [_short(ln, 300) for ln in lines[:HEAD_LINES]], "more": max(0, len(lines) - HEAD_LINES)}
+    return {"lines": [_cut(ln, 300) for ln in lines[:HEAD_LINES]], "more": max(0, len(lines) - HEAD_LINES)}
 
 
 def _args(step_detail: dict) -> dict:
@@ -100,13 +107,15 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         out = {"view": "edit", "path": result.get("path") or args.get("path") or "",
                "old": _short(args.get("old_string") or "", TEXT_CAP),
                "new": _short(args.get("new_string") or "", TEXT_CAP),
-               "artifact": result.get("artifact")}
+               "artifact": result.get("artifact"),
+               "diff": diff(str(args.get("old_string") or ""), str(args.get("new_string") or ""),
+                            result.get("line") if isinstance(result.get("line"), int) else None)}
     elif tool == "search_files":
         out = {"view": "find", "query": _short(args.get("query") or "", 200), "count": len(result.get("matches") or [])}
     elif tool in ("run_command", "ssh_run"):
         output = "\n".join(x for x in (result.get("stdout"), result.get("stderr"), result.get("output")) if x)
-        out = {"view": "command", "command": _short(args.get("command") or "", TEXT_CAP),
-               "exit_code": result.get("exit_code"), "head": _head(output)}
+        out = {"view": "command", "command": _short(_shell(args), TEXT_CAP),
+               "exit_code": result.get("exit_code"), "head": _head(output), **_command_title(args)}
     elif tool == "run_python":
         out = {"view": "code", "head": _head(result.get("stdout") or result.get("output") or ""),
                "files": [a.get("title") or a.get("filename") for a in (result.get("artifacts") or []) if isinstance(a, dict)]}
@@ -122,6 +131,63 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         out = {"view": "generic", "args": _kv(args), "head": _head(_generic_text(result, summary))}
     out["error"] = error
     return out
+
+
+def _shell(args: dict) -> str:
+    """The line that ran, as the executor and the gate read it: a legacy {command, argv} call joined (as_shell)."""
+    from server.services.terminal_policy import as_shell
+    command = args.get("command")
+    if not isinstance(command, str):
+        return ""
+    try:
+        return as_shell(command, args.get("argv"))
+    except Exception:  # noqa: BLE001 — an argv that isn't a list of words: the command as given
+        return command
+
+
+@functools.lru_cache(maxsize=4096)
+def _reading(command: str) -> str:
+    """card_purpose's reading of one command line, once per line: GET /runs/{id}/process runs on the event loop and
+    a progress replay fetches the same run again (#1093 review: 300 command steps took about 120 ms uncached)."""
+    from server.services import card_purpose
+    return json.dumps(card_purpose.summarize(command)["purpose"])
+
+
+def _purpose(command: str) -> dict:
+    return json.loads(_reading(command))       # a fresh dict each time: the cached value is never shared
+
+
+def _command_title(args: dict) -> dict:
+    """v0.1.66 step list: what a command step is titled by. `why` is Arslan's own one-sentence reason (the model's
+    words, cleaned as a name is); the client uses it only for a step that finished, the exact command one click away.
+    `purpose` is the code's reading of the command (card_purpose.summarize, the card's own reading, #1080), which a
+    failed or refused step is titled by: never by what the model said it would do."""
+    from server.services import card_purpose
+    out: dict[str, Any] = {}
+    why = args.get("why")
+    if isinstance(why, str) and why.strip():
+        out["why"] = card_purpose.shown_name(why, 200)
+    command = _shell(args)
+    if command.strip():
+        try:
+            out["purpose"] = _purpose(command)
+        except Exception:  # noqa: BLE001 — a reading that fails leaves the client its own "Run <program>"
+            pass
+    return out
+
+
+def diff(old: str, new: str, start: int | None) -> dict:
+    """An edit as diff lines, the phone's own diff (phone_reads.change_lines: [op, old_no, new_no, text], op " " / "-"
+    / "+" / "fold"), numbered from the file's line where the old text began (edit_file's `line`; when unknown, from 1
+    and `numbered` is False), so the window and the phone draw the same change."""
+    from server.services.phone_reads import change_lines
+    rows, added, removed = change_lines(old, new)
+    shift = (start or 1) - 1
+    lines = [[op, o + shift if isinstance(o, int) else o, n + shift if isinstance(n, int) else n, text]
+             for op, o, n, text in rows]
+    shown = [[op, o, n, text if op == "fold" else _cut(text, 300)] for op, o, n, text in lines[:DIFF_LINES]]
+    return {"lines": shown, "more": max(0, len(lines) - DIFF_LINES), "numbered": start is not None,
+            "added": added, "removed": removed}
 
 
 def _mcp_text(result: dict) -> str:
@@ -153,6 +219,10 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
     """The opened list: narration and steps in order (RunStep rows of kind tool_call)."""
     out: list[dict] = []
     for s in steps:
+        # v0.1.66: what Arslan said before an escalation, or before a choice card (a `note` step), reads where it was
+        if s.kind in ("note", "escalation") and (s.detail or {}).get("narration"):
+            out.append({"kind": "note", "text": s.detail["narration"]})
+            continue
         if s.kind != "tool_call":
             continue
         ref, detail = s.ref or {}, s.detail or {}

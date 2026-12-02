@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, ChevronRight, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { RunProcessOut } from "../../api/client.types";
 import MarkdownLink from "../MarkdownLink";
 import MatrixSpinner from "../MatrixSpinner";
-import { fmtDuration, group, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
+import { familyOf, fmtDuration, group, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
 
 /** One fetch per run per window: a finished reply's steps do not change. */
 const cache = new Map<number, Promise<RunProcessOut>>();
@@ -29,16 +28,55 @@ export function toEntries(out: RunProcessOut): ProcessEntry[] {
 
 const mono = "font-mono text-[11px] leading-relaxed";
 
+/** Output as code: its first lines with their real line breaks and indentation, then "+N lines" (Claude Code). */
 function Lines({ head }: { head?: unknown }) {
   const { t } = useTranslation();
   const h = head as { lines?: string[]; more?: number } | undefined;
   if (!h?.lines?.length) return null;
   return (
-    <div className={`${mono} rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-muted-foreground`}>
-      {h.lines.map((line, i) => <div key={i} className="whitespace-pre-wrap break-all">{line}</div>)}
-      {!!h.more && <div className="text-subtle-foreground">{t("process.moreLines", { count: h.more })}</div>}
+    <div data-testid="step-output">
+      <pre className={`${mono} m-0 overflow-x-auto whitespace-pre rounded-md bg-foreground/[0.04] px-2.5 py-1.5 text-foreground`}>{h.lines.join("\n")}</pre>
+      {!!h.more && <div className="text-[11.5px] text-subtle-foreground">{t("process.moreLines", { count: h.more })}</div>}
     </div>
   );
+}
+
+type DiffLine = [" " | "-" | "+" | "fold", number | null, number | null, string];
+
+/** An edit as a diff with line numbers (Claude Code's Update view): removed lines red, added green. */
+function Diff({ diff }: { diff?: unknown }) {
+  const { t } = useTranslation();
+  const d = diff as { lines?: DiffLine[]; more?: number; numbered?: boolean; added?: number; removed?: number } | undefined;
+  if (!d?.lines?.length) return null;
+  return (
+    <div data-testid="step-diff">
+      <div className="text-muted-foreground">{t("process.diffCounts", { added: d.added ?? 0, removed: d.removed ?? 0 })}</div>
+      <div className={`${mono} mt-1 overflow-x-auto rounded-md bg-foreground/[0.04] py-1`}>
+        {d.lines.map(([op, oldNo, newNo, text], i) => op === "fold" ? (
+          <div key={i} data-op="fold" className="px-2.5 text-subtle-foreground">⋯ {t("process.moreLines", { count: Number(text) || 0 })}</div>
+        ) : (
+          <div key={i} data-op={op} className={`whitespace-pre px-2.5 ${op === "-" ? "bg-danger/10 text-danger" : op === "+" ? "bg-success/10 text-success" : "text-foreground"}`}>
+            <span className="inline-block w-8 select-none pr-2 text-right text-subtle-foreground">{d.numbered ? (op === "+" ? newNo : oldNo) : ""}</span>
+            {op === " " ? "  " : `${op} `}{text}
+          </div>
+        ))}
+      </div>
+      {!!d.more && <div className="text-[11.5px] text-subtle-foreground">{t("process.moreLines", { count: d.more })}</div>}
+    </div>
+  );
+}
+
+/** Raw input or output, read: a JSON object shows as its keys, each string with its real line breaks, never escaped. */
+function RawBlock({ text }: { text: string }) {
+  let shown = text;
+  try {
+    const value = JSON.parse(text);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      shown = Object.entries(value as Record<string, unknown>)
+        .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v, null, 2)}`).join("\n");
+    }
+  } catch { /* not JSON (cut at its cap): as it is */ }
+  return <pre className={`${mono} m-0 overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] p-2 text-muted-foreground`}>{shown}</pre>;
 }
 
 /** The few things worth seeing for one step — never its JSON (0.1.58 §1, decision 2). */
@@ -69,17 +107,17 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
       if (typeof d.bytes === "number") rows.push(<div key="b" className="text-muted-foreground">{t("process.bytes", { count: d.bytes })}</div>);
       if (typeof d.count === "number") rows.push(<div key="n" className="text-muted-foreground">{t("process.results", { count: d.count })}</div>);
       break;
-    case "edit":
-      rows.push(<div key="p" className={`${mono} text-foreground`}>{text(d.path)}</div>);
-      rows.push(<div key="o" className={`${mono} rounded-md bg-danger/5 px-2 py-1 text-muted-foreground whitespace-pre-wrap break-all`}>
-        <span className="text-subtle-foreground">{t("process.oldText")} </span>{text(d.old)}</div>);
-      rows.push(<div key="n" className={`${mono} rounded-md bg-success/5 px-2 py-1 text-foreground whitespace-pre-wrap break-all`}>
-        <span className="text-subtle-foreground">{t("process.newText")} </span>{text(d.new)}</div>);
+    case "edit":   // the step's title already names the file (Claude Code: "Update(path)", then the diff)
+      if (d.diff) rows.push(<Diff key="d" diff={d.diff} />);
+      else {   // a run recorded before v0.1.66 has no diff: its old and new text, as code
+        rows.push(<Diff key="d" diff={{ lines: [...text(d.old).split("\n").map((l) => ["-", null, null, l]),
+          ...text(d.new).split("\n").map((l) => ["+", null, null, l])], numbered: false,
+          added: text(d.new).split("\n").length, removed: text(d.old).split("\n").length }} />);
+      }
       break;
     case "command":
-      rows.push(<div key="c" className={`${mono} rounded-md bg-foreground px-2.5 py-1.5 text-background whitespace-pre-wrap break-all`}>{text(d.command)}</div>);
-      if (d.exit_code != null) rows.push(<div key="x" className="text-muted-foreground">{t("process.exit", { code: d.exit_code })}</div>);
-      rows.push(<Lines key="h" head={d.head} />);
+      rows.push(<pre key="c" data-testid="step-command" className={`${mono} m-0 overflow-x-auto whitespace-pre-wrap break-words text-muted-foreground`}>$ {text(d.command)}</pre>);
+      rows.push(<Lines key="h" head={d.head} />);    // a failed step's title already says its exit code
       break;
     case "code":
       rows.push(<Lines key="h" head={d.head} />);
@@ -100,24 +138,52 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
     }
   }
   if (d.error) rows.push(<div key="err" className="text-danger">{t("process.error", { error: d.error })}</div>);
+  // Claude Code hangs a step's result under it with "⎿".
   return (
-    <div className="mt-1 ml-6 flex flex-col gap-1 text-[12px]" data-testid="step-detail" data-view={d.view}>
-      {rows}
-      {raw && <details className="text-[11px]" data-testid="step-raw">
-        <summary className="cursor-pointer text-subtle-foreground">{t("process.raw")}</summary>
-        <div className="mt-1 text-subtle-foreground">{t("process.rawArgs")}</div>
-        <pre className={`${mono} whitespace-pre-wrap break-all rounded-md bg-background p-2 text-muted-foreground`}>{raw.args}</pre>
-        <div className="mt-1 text-subtle-foreground">{t("process.rawResult")}</div>
-        <pre className={`${mono} whitespace-pre-wrap break-all rounded-md bg-background p-2 text-muted-foreground`}>{raw.result}</pre>
-      </details>}
+    <div className="mt-0.5 ml-[18px] flex min-w-0 gap-1.5 text-[12.5px]" data-testid="step-detail" data-view={d.view}>
+      <span className={`${mono} shrink-0 text-subtle-foreground`} aria-hidden>⎿</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {rows}
+        {raw && <details className="text-[11px]" data-testid="step-raw">
+          <summary className="cursor-pointer text-subtle-foreground">{t("process.raw")}</summary>
+          <div className="mt-1 text-subtle-foreground">{t("process.rawArgs")}</div>
+          <RawBlock text={raw.args} />
+          <div className="mt-1 text-subtle-foreground">{t("process.rawResult")}</div>
+          <RawBlock text={raw.result} />
+        </details>}
+      </div>
     </div>
   );
 }
 
-function Mark({ status }: { status: ProcessEntry["status"] }) {
-  return status === "running" ? <MatrixSpinner size={12} className="shrink-0 text-primary-text" />
-    : status === "error" ? <X className="h-3 w-3 shrink-0 text-danger" aria-hidden />
-    : <Check className="h-3 w-3 shrink-0 text-success" aria-hidden />;
+/** Claude Code's mark: a green dot when the step worked; a red ✕ when it didn't (never colour alone, #1093 review),
+ * named for a screen reader; the spinner while it runs. */
+export function Mark({ status, refused }: { status: ProcessEntry["status"] | "say"; refused?: boolean }) {
+  const { t } = useTranslation();
+  if (status === "running") return <MatrixSpinner size={12} className="shrink-0 text-primary-text" />;
+  if (status === "error") {
+    return <span className="w-2.5 shrink-0 text-center text-[11px] font-semibold leading-none text-danger" data-mark="error"
+      role="img" aria-label={t(refused ? "process.stepRefused" : "process.stepFailed")}>✕</span>;
+  }
+  const tone = status === "say" ? "text-foreground" : "text-success";
+  return <span className={`w-2.5 shrink-0 text-center text-[9px] leading-none ${tone}`} data-mark={status} aria-hidden>⏺</span>;
+}
+
+/** What Arslan said, whole, as its own line before the steps it introduces (never cut, never a step's weight). */
+export function NoteLine({ text, testid = "process-note" }: { text: string; testid?: string }) {
+  return (
+    <div className="flex items-baseline gap-2" data-testid={testid}>
+      <Mark status="say" />
+      <p className="m-0 min-w-0 flex-1 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground">{text}</p>
+    </div>
+  );
+}
+
+/** A folded run of reads and searches in words: "看了 3 项，搜了 1 次". */
+export function groupWords(entries: ProcessEntry[], t: (k: string, o?: Record<string, unknown>) => string): string {
+  const counts = new Map<string, number>();
+  for (const e of entries) counts.set(familyOf(e.tool), (counts.get(familyOf(e.tool)) ?? 0) + 1);
+  return [...counts].map(([family, count]) => t(`process.group_${family}`, { count })).join(t("process.group_join"));
 }
 
 /** One step line; finished ones open to their detail. */
@@ -127,12 +193,11 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
   return (
     <div data-testid="process-step" data-tool={entry.tool}>
       <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? !!open : undefined}
-        className="flex w-full min-w-0 items-center gap-2 text-left text-[12px] disabled:cursor-default">
-        <Mark status={entry.status} />
-        <span className={`min-w-0 flex-1 truncate ${entry.status === "error" ? "text-muted-foreground" : "text-foreground"}`}>
-          {stepWords(entry, t)}</span>
-        {entry.ms != null && entry.status !== "running" && <span className="shrink-0 font-mono text-[10.5px] text-subtle-foreground">{fmtDuration(entry.ms)}</span>}
-        {canOpen && (open ? <ChevronDown className="h-3 w-3 shrink-0 text-subtle-foreground" /> : <ChevronRight className="h-3 w-3 shrink-0 text-subtle-foreground" />)}
+        className="flex w-full min-w-0 items-center gap-2 text-left text-[13px] disabled:cursor-default">
+        <Mark status={entry.status} refused={!!entry.refused} />
+        <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
+        {entry.ms != null && entry.status !== "running" && <span className="shrink-0 font-mono text-[10.5px] text-subtle-foreground"
+          data-testid="step-time">{fmtDuration(entry.ms)}</span>}
       </button>
       {open && <StepDetailView detail={entry.detail} raw={entry.raw} />}
     </div>
@@ -147,12 +212,11 @@ function GroupLine({ item }: { item: Extract<ProcessItem, { kind: "group" }> }) 
   return (
     <div data-testid="process-group" data-family={item.family}>
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-        className="flex w-full items-center gap-2 text-left text-[12px]">
+        className="flex w-full items-center gap-2 text-left text-[13px]">
         <Mark status={failed ? "error" : "ok"} />
-        <span className="min-w-0 flex-1 truncate">{t(`process.group_${item.family}`, { count: item.entries.length })}</span>
-        {open ? <ChevronDown className="h-3 w-3 text-subtle-foreground" /> : <ChevronRight className="h-3 w-3 text-subtle-foreground" />}
+        <span className="min-w-0 flex-1 truncate" data-testid="group-title">{groupWords(item.entries, t)}</span>
       </button>
-      {open && <div className="ml-5 mt-1 flex flex-col gap-1">
+      {open && <div className="ml-[18px] mt-1 flex flex-col gap-1">
         {item.entries.map((e, i) => <StepLine key={i} entry={e} open={openStep === i} onToggle={() => setOpenStep(openStep === i ? null : i)} />)}
       </div>}
     </div>
@@ -180,10 +244,10 @@ export default function ProcessList({ runId, live, onReplay }: {
   const shown = entries ?? live;
   const items = group(shown);
   return (
-    <div className="ml-5 mt-1.5 flex max-w-xl flex-col gap-1.5 rounded-xl bg-foreground/[0.025] px-3 py-2.5" data-testid="process-list">
+    <div className="ml-5 mt-1.5 flex max-w-2xl flex-col gap-2 py-1" data-testid="process-list">
       {entries == null && !live.length && <span className="text-[11.5px] text-subtle-foreground">{t("process.loading")}</span>}
       {items.map((item, i) => item.kind === "note"
-        ? <p key={i} className="text-[12px] leading-relaxed text-muted-foreground" data-testid="process-note">{item.text}</p>
+        ? <NoteLine key={i} text={item.text ?? ""} />
         : item.kind === "group" ? <GroupLine key={i} item={item} />
         : <StepLine key={i} entry={item} open={openStep === i} onToggle={() => setOpenStep(openStep === i ? null : i)} />)}
       {runId && onReplay && <button type="button" onClick={() => onReplay(runId)} data-testid="process-replay"

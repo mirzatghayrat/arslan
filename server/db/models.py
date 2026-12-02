@@ -420,7 +420,7 @@ class RunStep(Base):
     id = Column(Integer, primary_key=True)
     run_id = Column(Integer, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True)
     seq = Column(Integer, nullable=False)
-    kind = Column(String(30), nullable=False)  # route|dispatch|tool_call|escalation (jargon lives ONLY here)
+    kind = Column(String(30), nullable=False)  # route|dispatch|tool_call|escalation|note (jargon lives ONLY here)
     ref = Column(JSON, default=dict)           # render keys: spawn_name, tool, ok, kind, need
     detail = Column(JSON, default=dict)        # progressive-disclosure: args_summary, summary, output_preview
     started_at = Column(DateTime, nullable=True)

@@ -541,6 +541,7 @@ class EditFileExecutor:
                     "error": f"'old_string' appears {hits} times in {_rel(path, root)}; "
                              "give a longer, unique snippet so the right one is edited"}
         updated = text.replace(old, new, 1)
+        line = text[:text.index(old)].count("\n") + 1      # v0.1.66: the step list numbers the edit's diff from here
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         artifact = _snapshot_write(root, path, updated)
@@ -550,7 +551,7 @@ class EditFileExecutor:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot write {_rel(path, root)}: {exc}"}
-        return {"ok": True, "path": _rel(path, root), **({"artifact": artifact} if artifact else {})}
+        return {"ok": True, "path": _rel(path, root), "line": line, **({"artifact": artifact} if artifact else {})}
 
 
 # 0.1.63 D1: why a file was not attached, by file_reader's refusal code.

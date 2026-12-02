@@ -256,7 +256,8 @@ describe("a picked run's steps sit on the axis and replay in order", () => {
     expect(ticks()).toEqual(["1", "0.25", "0.25"]);
     act(() => { vi.advanceTimersByTime(REPLAY_MS); });
     expect(screen.getByTestId("axis-position")).toHaveTextContent("2 / 3 steps");
-    expect(screen.getByTestId("axis-caption")).toHaveTextContent("2. Ran ls -la");
+    // v0.1.66: a failed command step is titled by the code's reading of the command, not by the command or the model.
+    expect(screen.getByTestId("axis-caption")).toHaveTextContent("2. Run ls");
     act(() => { vi.advanceTimersByTime(REPLAY_MS * 3); });
     expect(screen.getByTestId("axis-position")).toHaveTextContent("3 / 3 steps");
     expect(screen.getByRole("button", { name: "Replay" })).toBeTruthy();         // it stopped by itself at the last step

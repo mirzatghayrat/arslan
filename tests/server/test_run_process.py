@@ -125,3 +125,93 @@ def test_the_job_tool_list_matches_the_client():
     store = (ROOT / "web/src/stores/arslanStore.ts").read_text()
     names = set(re.search(r"const JOB_TOOLS = new Set\(\[([^\]]*)\]\)", store).group(1).replace('"', "").replace(" ", "").split(","))
     assert names == set(run_process.JOB_TOOLS)
+
+
+# ── v0.1.66 step list (the user approved the mock on 2026-12-02) ────────────────────────────────────────────────────
+
+def test_a_command_step_carries_the_models_reason_and_the_codes_reading():
+    view = run_process.plain("run_command", {"command": "cd /w/tally && python3 -m pytest tests -q",
+                                             "why": "Run the tests‮ to confirm the bug."},
+                             {"exit_code": 1, "stdout": "F\n    indented line"}, ok=False)
+    assert view["why"] == "Run the tests to confirm the bug."            # cleaned as a name is: no bidi character
+    assert view["purpose"] == {"key": "run", "params": {"program": "python3"}}     # past the leading cd
+    assert view["head"]["lines"] == ["F", "    indented line"]          # output keeps its indentation (code as code)
+
+
+def test_a_command_with_no_reason_has_no_why_and_still_a_reading():
+    view = run_process.plain("run_command", {"command": "ls -la"}, {"exit_code": 0, "stdout": "a"}, ok=True)
+    assert "why" not in view and view["purpose"] == {"key": "run", "params": {"program": "ls"}}
+
+
+def test_an_edit_is_a_diff_numbered_from_the_files_line():
+    old = "    try:\n        return sum(rows[0:])\n    except ValueError:\n        return cached()"
+    new = "    return sum(rows[1:])"
+    view = run_process.plain("edit_file", {"path": "report.py", "old_string": old, "new_string": new},
+                             {"ok": True, "path": "report.py", "line": 13}, ok=True)
+    d = view["diff"]
+    assert d["numbered"] and d["added"] == 1 and d["removed"] == 4 and d["more"] == 0
+    assert d["lines"][0] == ["-", 13, None, "    try:"]                    # indentation kept
+    assert d["lines"][-1] == ["+", None, 13, "    return sum(rows[1:])"]
+    old_style = run_process.plain("edit_file", {"path": "a", "old_string": "x\ny", "new_string": "x\nz"}, {"ok": True}, ok=True)
+    assert not old_style["diff"]["numbered"] and [ln[0] for ln in old_style["diff"]["lines"]] == [" ", "-", "+"]
+
+
+def test_a_long_diff_shows_its_first_lines_and_counts_the_rest():
+    old = "\n".join(f"a{i}" for i in range(60))
+    d = run_process.diff(old, "", 1)
+    assert len(d["lines"]) == run_process.DIFF_LINES and d["more"] == 60 - run_process.DIFF_LINES and d["removed"] == 60
+
+
+def test_what_arslan_said_is_kept_whole_with_the_step():
+    long = "The total counted the header row. " * 40                    # about 1,360 characters, past the old 400 and 800
+    steps = _recorder([{"type": "note", "text": long}, {"type": "tool_call", "tool": "read_file", "args_summary": "{}"},
+                       {"type": "tool_result", "tool": "read_file", "ok": True, "summary": "ok"}])._derive_steps("answer")
+    assert [s for s in steps if s["kind"] == "tool_call"][0]["detail"]["narration"] == long.strip()
+    from server.orchestrator import tool_batch
+    assert tool_batch.NOTE_CAP >= 4000
+
+
+# ── v0.1.66 (#1091 review): a note lands on the recorded step it introduced ──────────────────────────────────────────
+
+def test_a_refused_first_call_keeps_its_own_narration():
+    rec = _recorder([
+        {"type": "note", "text": "I'll try the command first."},
+        {"type": "tool_result", "tool": "run_command", "ok": False, "summary": "refused"},    # no tool_call: refused
+        {"type": "note", "text": "Now the file."},
+        {"type": "tool_call", "tool": "read_file", "args_summary": "{}"},
+        {"type": "tool_result", "tool": "read_file", "ok": True, "summary": "ok"},
+    ])
+    rec._event_calls = {1: 1, 3: 2, 4: 2}
+    calls = [s for s in rec._derive_steps("answer") if s["kind"] == "tool_call"]
+    assert [s["detail"].get("narration") for s in calls] == ["I'll try the command first.", "Now the file."]
+
+
+def test_narration_before_an_escalation_rides_on_it_and_reads_on_reload():
+    steps = _recorder([
+        {"type": "note", "text": "I need a key for this."},
+        {"type": "escalation", "kind": "data", "need": "API key"},
+        {"type": "escalation_resolved", "how": "given"},
+    ])._derive_steps("answer")
+    esc = [s for s in steps if s["kind"] == "escalation"][0]
+    assert esc["detail"]["narration"] == "I need a key for this."
+    rows = [RunStep(run_id=1, seq=i, kind=s["kind"], ref=s["ref"], detail=s["detail"]) for i, s in enumerate(steps)]
+    assert run_process.entries(rows, raw=False) == [{"kind": "note", "text": "I need a key for this."}]
+
+
+def test_narration_before_a_choice_card_is_kept_as_a_note_step():
+    steps = _recorder([
+        {"type": "tool_call", "tool": "read_file", "args_summary": "{}"},
+        {"type": "tool_result", "tool": "read_file", "ok": True, "summary": "ok"},
+        {"type": "note", "text": "Two drafts fit; which one?"},
+        {"type": "clarify_options", "question": "Which?", "options": [{"label": "A"}, {"label": "B"}]},
+    ])._derive_steps("answer")
+    assert [s["kind"] for s in steps if s["kind"] in ("tool_call", "note")] == ["tool_call", "note"]
+    rows = [RunStep(run_id=1, seq=i, kind=s["kind"], ref=s["ref"], detail=s["detail"]) for i, s in enumerate(steps)]
+    shown = run_process.entries(rows, raw=False)
+    assert shown[-1] == {"kind": "note", "text": "Two drafts fit; which one?"} and shown[0]["tool"] == "read_file"
+
+
+def test_a_legacy_argv_call_is_titled_and_shown_from_what_ran():
+    view = run_process.plain("run_command", {"command": "git", "argv": ["status", "--short"]}, {"exit_code": 1}, ok=False)
+    assert view["command"] == "git status --short"
+    assert view["purpose"] == {"key": "git", "params": {"sub": "status"}}
