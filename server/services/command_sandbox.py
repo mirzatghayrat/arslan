@@ -582,7 +582,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      cache: Path | None = None, peer_cache: Path | None = None,
                      plugin_folder: Path | None = None, plugin_read: Path | None = None,
                      git_config_ok: bool = False, walk_root: Path | None = None,
-                     open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False) -> str:
+                     open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
+                     unread: bool = False) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, no listening (the user's D1, 2026-11-01), and writes only to the writable roots.
@@ -649,7 +650,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if read_only:                       # B5: read where it would write, write only in the run's temp
         readable = [*readable, *(Path(r.path) for r in roots if r.tag in (IN_SCOPE, ALLOWED, SHARED_CACHE))]
         writable = [_real(temp)] if temp is not None else []
-    protected = [*default_protected(), *cap6b_folders(plugin_folder)]
+    protected = [*default_protected(), *cap6b_folders(plugin_folder), *(unread_secrets() if unread else ())]
     others = _resolved([*app_data(), *([peer_cache] if peer_cache is not None else [])])
     shut = _resolved([*closed, *others])
     if allowed:
@@ -673,7 +674,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if network != NetworkMode.PROXY:
         proxy_port = None
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
-                                denied_ports=denied_ports, ipc_prefix=ipc_prefix,
+                                denied_ports=denied_ports, ipc_prefix=ipc_prefix, loopback=not unread,
                                 terminals=False)    # v0.1.66: no terminal but the ptys it opens itself
     # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
@@ -846,7 +847,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             readable: list[Path] = (), copies: list[Path] = (), proxy_port: int | None = None,
             trust_service: bool = False, git_config_ok: bool = False,
             walk_root: Path | None = None, open_once: Path | None = None,
-            allowed: Sequence[Path] = (), read_only: bool = False) -> list[str] | None:
+            allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -880,7 +881,8 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             text = commands_profile(pins[0].path, temp=pins[1].path if temp is not None else None, offline=offline,
                                     closed=closed, readable=readable, copies=copies, proxy_port=proxy_port,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
-                                    open_once=open_once, allowed=[p.path for p in extra], read_only=read_only)
+                                    open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
+                                    unread=unread)
     except BaseException:
         root_pin.release(pins)
         raise
