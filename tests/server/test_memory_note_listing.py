@@ -76,7 +76,7 @@ async def test_the_probe_a_sensitive_waiting_entry_never_reaches_a_cloud_model_w
 from datetime import UTC, datetime, timedelta  # noqa: E402
 
 from tests.server.test_s64_0_outside_content_gaps import judge  # noqa: E402,F401  (the fixture)
-from tests.server.memory_outcome import became, version_of  # noqa: F401
+from tests.server.memory_outcome import became, version_of  # noqa: E402,F401
 
 
 async def _about_you(text, actor=USER, **fields):

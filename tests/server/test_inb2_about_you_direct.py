@@ -97,7 +97,7 @@ async def _reason(db, entry_id) -> str:
 @pytest.mark.parametrize("tool", ["remember", "memory_note"])
 async def test_present_in_a_clean_conversation_an_ordinary_about_you_takes_effect(memory, tool):
     out = await _write(tool, "The user prefers short answers")
-    assert out["ok"] is True and (await became(out)) == "active" and (await became(out)) == "active"
+    assert out["ok"] is True and (await became(out)) == "active"
     # Visible and undoable, like a fact noticed after a turn: the chat line reads "remembered … [Undo]".
     assert [(f["type"], f["entry_id"], f["version"]) for f in memory.frames] == [
         ("fact_saved", out["id"], (await version_of(out)))]

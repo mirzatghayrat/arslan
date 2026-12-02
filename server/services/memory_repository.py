@@ -215,10 +215,10 @@ class MemoryRepository:
         (`_SENSITIVITY`; secret binds as unknown, the edit paths' spelling), in use (`_USE`), and in status (a match
         that waits, is paused, quarantined or superseded never yields an active entry: INB2's "a waiting one keeps
         waiting", the user's no, a review). I1 wins over I2.
-        I2, its result (fields, id, version, saved or waiting; `memory_tools_v2._answer`) never depends on an entry its
-        context can't show: it lands on a same-words entry it may see; else, unchanged, on the newest hidden one its
-        writer already holds (those match one for one whatever else is hidden); else it is a fresh entry, with no
-        `dedup_key` beside a same-words one. A hidden entry's id never reaches the writer. `wait` (an entry that would
+        I2, what its writer is answered (`memory_tools_v2._answer`: that it was recorded, the id, and `waits` from its
+        own decision) never depends on an entry its context can't show: it lands on a same-words entry it may see;
+        else, unchanged, on the newest hidden one its writer already holds (those match one for one whatever else is
+        hidden); else it is a fresh entry, with no `dedup_key` beside a same-words one. A hidden entry's id never reaches the writer. `wait` (an entry that would
         take effect waits for the user, "To sort") and I1's binds set only a fresh entry's state."""
         if (write.kind == "experience" and actor.origin != "user" and write.review_at is None
                 and _NAMES_A_VERSION.search(write.content)):

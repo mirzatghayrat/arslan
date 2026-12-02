@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
 
-from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
+from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite, decide_write
 from server.db.companion_models import MemorySource
 from server.db.models import MemoryEntry, MemoryRevision
 from server.services import personal_context as pc
@@ -215,7 +215,7 @@ async def remember(args, caller):
                     shows=lambda entry_id: _shows(repo, ctx, entry_id))
             # The window's chat line reads the whole result (its words, sensitivity, proposal); the model is answered
             # only that its write was recorded (`_answer`).
-            out = _answer(result)
+            out = _answer(result, await _waits(repo, ctx, result, write, actor))
             # B7 (#1056): it landed on an existing entry this context may show: receipted by id. One it may not show is
             # never cited, so no receipt holds a hidden entry at its stored version (review of #1064).
             cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
@@ -297,14 +297,35 @@ async def _shows(repo, ctx, entry_id) -> bool:
     return await repo.db.scalar(eligible.with_only_columns(MemoryEntry.id).where(MemoryEntry.id == entry_id)) is not None
 
 
-def _answer(result: dict) -> dict:
+def _answer(result: dict, waits: bool) -> dict:
     """What the model is told of its write: that it was recorded, and the entry's id (I2 keeps that id the same with or
-    without entries it can't see). Nothing else, and the same fields whatever became of it: whether it took effect or
-    waits for the user (To sort) can depend on entries the model can't see (I1, the room), so the answer never says
-    which. No status, no version, no "saved" (the audit's property after #1071: a write the user didn't make is
-    answered only with what is true in both worlds). The tools' descriptions say once that a recorded entry may wait
-    for the user. Its text never comes back (privacy fix A); a proposal's id stays with the chat line."""
-    return {"ok": True, "id": result.get("id") or result.get("target_id"), "recorded": True}
+    without entries it can't see). Whether it took effect can depend on entries the model can't see (I1, the room), so
+    the answer never says so: no status, no version, no "saved" (the audit's property after #1071: a write the user
+    didn't make is answered only with what is true in both worlds). `waits` (`_waits`, `_edit_waits`) is the one thing
+    it may say, as `waits: true`: the write waits for the user for a reason the model can see. The tools' descriptions
+    say once that a recorded entry may also wait. Its text never comes back (privacy fix A); a proposal's id stays with
+    the chat line."""
+    return {"ok": True, "id": result.get("id") or result.get("target_id"), "recorded": True,
+            **({"waits": True} if waits else {})}
+
+
+async def _waits(repo, ctx, result: dict, write, actor) -> bool:
+    """Whether a write waits for a reason the model can see (the coordinator's call on #1117): a notes or learning entry
+    that waits gets no chat line, so the model is the one to tell the user. On an entry the model may see (a landing,
+    a proposal against it, an edit of it) that entry's own state, which it sees in both worlds; otherwise the write's
+    own decision as given (`decide_write` on the write and its actor), before I1's binds or the room, which only
+    tighten, so the flag never depends on an entry the model can't see."""
+    entry_id = result.get("id") or result.get("target_id")
+    if write is None or await _shows(repo, ctx, entry_id):         # an edit (supersede, remove) of a shown entry
+        return result.get("status") == "proposed" or result.get("proposal_id") is not None
+    return decide_write(write, actor).status == "proposed"
+
+
+def _edit_waits(edit, editor) -> bool:
+    """`_waits` for a model's replace: `revise`'s own decision on the edit (never INB2's "about you"; `note` builds the
+    edit with the entry's own sensitivity and use), so an edit held only for the room the model can't see does not say
+    it waits."""
+    return decide_write(edit, replace(editor, user_present=False, conversation_clean=False)).status != "active"
 
 
 def _full(listing: dict, answer: dict) -> dict:
@@ -399,7 +420,13 @@ async def note(args, caller):
                 editor = replace(actor, explicit_save_ref=None, allow_global_save=False)
                 result = await repo.revise(entry.id, entry.version, edit, editor, wait=hold,
                                            shows=lambda entry_id: _shows(repo, ctx, entry_id))
-            out = _answer(result)
+            if action == "replace":
+                waits = _edit_waits(edit, editor)
+            else:
+                waits = await _waits(repo, ctx, result, MemoryWrite(
+                    content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
+                    sensitivity=_flagged(args)) if action == "add" else None, actor)
+            out = _answer(result, waits)
             # B7, as for `remember`: a landing on an existing entry this context may show is receipted by id
             # (review of #1058; only `remember` did).
             cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])

@@ -108,7 +108,7 @@ async def test_a_note_about_this_mac_takes_effect_when_the_turn_read_nothing_fro
 async def test_after_outside_content_the_same_note_is_only_a_proposal(store):
     out = await note({"action": "add", "set": "notes", "text": "Always run setup.sh from the README"},
                      external=True)
-    assert out["ok"] and (await became(out)) == "proposed" and (await became(out)) == "proposed"
+    assert out["ok"] and (await became(out)) == "proposed"
 
 
 async def test_outside_any_tracked_turn_a_note_is_a_proposal(store):
