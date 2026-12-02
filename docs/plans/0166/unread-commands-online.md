@@ -21,6 +21,24 @@ for want of the network, and the model is told to ask again with `network: true`
 - **First contact asks.** After the run, NET-a's card (`offer`) asks about the hosts it refused, with "This
   conversation" and "Always" (note 1), and the model reads the answer and runs again. So a send in a spelling the reader
   can't read reaches only sites the user approved, and an ordinary unread build reaches its registries on the first try.
+- **Package hosts are `allow` for an unread run too** (`PACKAGE_HOSTS`: PyPI and its files host, npm, yarn, crates,
+  the Go proxy and sum database, RubyGems, GitHub and its archive and release hosts), so `pip install`, `npm install`,
+  `uvx` and `go get` work on the first run.
+
+## Hold the connection, or refuse then offer (the coordinator's question)
+
+- **Holding.** The proxy keeps a connection to an `unknown` host open while the user answers a card, like a firewall
+  prompt, with a timeout, then lets it through or refuses it. The first run succeeds with no rerun. But the proxy has
+  no card surface of its own: it would need the run's conversation and job asker carried to its connection task, a
+  pending-card registry keyed by run and host (so ten connections to one host make one card), a timeout shorter than
+  the tools' own (pip's is 15 s, curl's is none, git's is long), and the card closed if the run ends first. Most of that
+  is new and touches the proxy's connection path, the most sensitive part of NET-a.
+- **Refuse, then offer** is what NET-a does today for `outside_only`. The run fails where it first reaches an unapproved
+  host, the card follows with "Always", and the model reruns.
+- **For beta.1: refuse, then offer.** The cut is the end of 12-06, and holding is several days of proxy work that needs
+  its own review. **The cost, named:** the first time an unread command reaches a site the user hasn't approved, that
+  run fails and is run again after the card: one extra run per new site, never twice for the same site once it's
+  remembered. Package hosts, Sites, named and remembered sites never cost it. Holding is proposed for beta.2.
 - **Stays offline, as today:**
   - plan mode (B5's read-only profile);
   - wrap-up's commands;
@@ -32,11 +50,18 @@ for want of the network, and the model is told to ask again with `network: true`
 - **SECURITY.md:** U1 (unread commands run offline) is rewritten to the property above. The note to the model says what
   was refused and that the user is being asked.
 
-## Before and after
+## Before and after on the 52-command fixture, and the video-download job
 
-The audit's 52 synthetic commands (31 clean, 5 card rule, 16 unread on main) become a fixture. For each, the PR records
-before and after: card or no card, offline or online, and the hosts reached through a stub proxy. The 16 unread go from
-"offline" to "online, `allow` hosts only". The other 36 are unchanged.
+- **The fixture:** the audit's 52 synthetic commands (31 clean, 5 card rule, 16 unread on main) become a test fixture.
+  For each command the PR records before and after: card or no card, offline or online, and which hosts a stub proxy
+  let through or refused. Expected: the 16 unread go from "offline, no card" to "online, no card, `allow` hosts only".
+  The other 36 are unchanged, and a test pins that.
+- **The video-download job** (an everyday job from the baseline): a download through `yt-dlp` or a script around it.
+  The reader often can't read the line, so it ran offline and failed today. After the change:
+  - first run: it reaches its package host to install, if needed; the video site and its media CDN are `unknown`, so
+    they're refused and the card asks;
+  - after "Always" for the site and its CDN: the rerun downloads, and later runs need no card.
+  The PR records the job's before and after, the number of cards and the number of runs.
 
 ## Tests (planned)
 

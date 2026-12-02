@@ -41,8 +41,20 @@ Two cards gain an "Always" choice. Each "Always" is a stored rule that the Setti
   ~/code/arslan".
 - **What it answers:** a later card in the same project is answered by the rules only when every (program, verb, rule)
   the new line matches has one. One unremembered part, and the card shows as today. An unread line never matches.
-- **Open question for the audit:** is `delete-outside` (an irreversible delete outside the work folder) remembered like
-  the others, or kept out like send-mail? The proposal keeps it **out**, since it can't be taken back.
+- **Never remembered:** `delete-outside` (an irreversible delete outside the work folder), as for send-mail and
+  send-message (agreed with the coordinator, 2026-12-02).
+
+### Both: what the page shows, and what a remembered site never answers
+
+- **Every remembered answer shows when it was made and from which conversation, and can be taken back.**
+  `permission_rules` has `created_at` and `created_from` but no conversation, so a rule gains `conversation_id` (a new
+  nullable column, one migration, its number claimed in the registry as `docs/sessions.md` says). The page shows
+  "remembered <when> in <conversation title>", linking to it while it exists. Rules made before (apps) show no
+  conversation.
+- **A remembered site answers only the site's own question:** NET-a's per-host judgment at the proxy and its card. It
+  never answers a card that always asks: an "always ask" kind (`permissions._ALWAYS_ASKS`, `_ONCE_ONLY`), a command
+  card for `send-mail`, `send-message` or `upload`, or the card to leave the sandbox. Those keep their own cards
+  whatever host they name, because the rule lookup is by kind (`network`) and target.
 
 ## A run with nobody to ask (proposal)
 
