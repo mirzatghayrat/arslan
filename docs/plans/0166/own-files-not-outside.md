@@ -1,5 +1,29 @@
 # Loosening (3): the user's own work-folder files are not outside content for the network rules
 
+## Invariants (written first after max round 2; every fix and test is against these)
+A file counts as the user's own for the network rules only when all of these hold. If anything can't be read, it isn't
+own.
+- **I1. Identity, never path text.** Where a file or folder is, whether a folder is the home folder, Downloads, Desktop,
+  Documents, `~/Library` or a Trash, and whether one is inside another: all decided by device and inode (as
+  `os.path.samefile` does), compared along the chain of real parents. Never by comparing path strings, so a case
+  spelling (`~/downloads`), a firmlink spelling (`/System/Volumes/Data/Users/…`) or a link can't change the answer.
+- **I2. Every folder dated, the work folder included, on one device.** Every folder from the work folder itself down to
+  the file has a date added (`ATTR_CMN_ADDEDTIME`) earlier than the conversation's start. That folder, the file and the
+  work folder are on the same device. A folder that is unreadable, or missing the attribute, makes the file not own.
+  This covers `mv app app.old && mv ~/Downloads/app app` (the work folder replaced), a folder moved in, and another
+  volume or snapshot mounted inside the work folder.
+- **I3. Live facts per scope.** The work folder's file system (`statfs`: APFS or HFS+ only) and identity are read when
+  the scope is made, for that scope. Nothing is cached across scopes, because device numbers are reused after a detach.
+- **I4. The file itself.** It is a regular file reached by its real path (no link), its ctime is older than the start,
+  or it is still exactly what this same conversation's own file tools left (identity and times), written over an own
+  or absent file.
+- **I5. Wide folders have no own files.** Nothing is own when the work folder is the home folder, or is, holds or is
+  inside Downloads, Desktop or Documents, or is inside `~/Library` or a Trash. No file inside `~/Library` or a Trash is
+  own. All of it is decided by I1.
+
+Measured on this Mac: renaming a folder in place keeps its date added, so a project folder the user renames stays own.
+Moving a folder into another one gives it a new date added, while its contents keep theirs.
+
 Design note, 2026-12-02. Approved by the coordinator on 2026-12-02. The audit read it at efb16f0d and its points are folded in below ("The audit's read"). Max review (network rules).
 
 The user approved the loosening on 2026-12-02. Nothing merges before Exec's everyday-job baseline is on main.
@@ -83,6 +107,19 @@ The reviewer's surviving mutants are now caught:
 - dropping `outer["network"] = True` (nested carried runs).
 
 A start read as naive local time is caught by a test that sets `TZ` west of UTC, so it fails on a UTC machine too.
+
+## Max review round 2 (6916a9b), fixed against the invariants
+- **I2, the work folder itself.** Its own date added is checked too. `mv app app.old && mv ~/Downloads/app app` is
+  outside.
+- **I1, identity, not path text.** Wide and private folders are found by device and inode, up the real parents.
+  `~/downloads/project` and `/System/Volumes/Data/Users/…/Downloads/project` have no scope; neither does
+  `~/library/app`. A work folder that is the home folder, or holds it, has none.
+- **I2, one device.** The file and every folder up to the work folder are on the work folder's device. A volume or
+  snapshot mounted inside is outside. The test stubs the device number; it mounts no disk.
+- **I3, live facts.** `statfs` runs for every scope, with no cache by device number.
+- **Unreadable means not own.** A failed `getattrlist`, or one that doesn't return the date added, makes the file not
+  own. The reviewer's two surviving mutants are caught.
+- **The trash.** Trash names match in any case.
 
 ## Tests
 - A work-folder file older than the conversation, naming `api.example.invalid`: after `read_file`, `judge` gives `unknown`, not `outside_only`; `outside_seen` stays false; `external_seen()` (the any mark) is still true; lessons still treat the turn as having read outside.

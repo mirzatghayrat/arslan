@@ -1,23 +1,25 @@
-"""v0.1.66 loosening (3), #1102 (docs/plans/0166/own-files-not-outside.md): whether a file a read tool read is the
-user's own, which the network rules don't count as outside content (`untrusted.mark_own_files`).
+"""v0.1.66 loosening (3), #1102 (docs/plans/0166/own-files-not-outside.md, whose invariants I1-I5 this keeps): whether
+a file a read tool read is the user's own, which the network rules don't count as outside content
+(`untrusted.mark_own_files`).
 
-A file is own when it is a regular file in the run's work folder (`workspace_dir_for_run`), on APFS or HFS+, and either
+A file is own when it is a regular file reached by its real path in the run's work folder, on the work folder's device,
+which is APFS or HFS+ (`statfs`, read per scope), and either
 - its ctime is older than the root conversation's first message (a sub-session or side chat counts from the top of its
-  chain), and so is the date every folder between the work folder and it was added to its parent (ATTR_CMN_ADDEDTIME):
-  nothing changed it since, and it wasn't moved in since inside a folder (`mv ~/Downloads/repo .`, a Finder drag: a
-  moved folder's files keep their ctime, the folder gets a new date added); or
-- the only thing that changed it since is this conversation's own file tools (`note_written`, kept per conversation,
-  never per chain: a sub-session's write is not its commander's): its identity and times are still what that write
-  left, and it was own, or absent, right before it. The text came from the model, in this conversation.
+  chain), and so is the date added (ATTR_CMN_ADDEDTIME) of every folder from the work folder itself down to it: nothing
+  changed it since, and neither it nor a folder holding it, the work folder included, was moved in since (a moved
+  folder's files keep their ctime; the folder gets a new date added); or
+- the only thing that changed it since is this same conversation's own file tools (`note_written`): its identity and
+  times are still what that write left, and it was own, or absent, right before it. The text came from the model.
 
-Anything else that changes a file moves its ctime (a command, an app, a sync, an extended attribute such as a download's
-quarantine mark), so it is outside again. On APFS and HFS+ ctime can't be set back; on FAT or exFAT it is the mtime,
-which `touch`, `curl -R`, `unzip` and `cp -p` set, so nothing there is own. Measured on macOS: the checkpoint's clone of
-the work folder at a run's first write doesn't move the source files' ctime; nor do reading, a Spotlight read or a
-Quick Look thumbnail. Nothing is own in a wide work folder: the home folder, one that is, holds or is inside Downloads,
-Desktop or Documents, or one in ~/Library or the Trash; and no file in ~/Library or a Trash is.
+Where things are is decided by identity (device and inode along the real parents), never path text, so `~/downloads`,
+`/System/Volumes/Data/Users/…` or a link spell nothing new. Nothing is own in a wide work folder: the home folder, one
+that is, holds or is inside Downloads, Desktop or Documents, or one inside ~/Library or a Trash; and no file inside
+~/Library or a Trash is. Anything unreadable on the way means not own.
 
-The record of the file tools' writes is in memory: after a restart such a file is newer than the start, so outside.
+On APFS and HFS+ ctime can't be set back; on FAT or exFAT it is the mtime, which `touch`, `curl -R` or `unzip` set.
+Measured on macOS: the checkpoint's clone at a run's first write doesn't move the source files' ctime; nor do reading,
+a Spotlight read or a Quick Look thumbnail; renaming a folder in place keeps its date added. The record of the file
+tools' writes is in memory: after a restart such a file is newer than the start, so outside.
 """
 from __future__ import annotations
 
@@ -39,7 +41,7 @@ _CONVERSATIONS_MAX = 200
 #: The file systems whose ctime nothing can set back.
 _CTIME_KEPT = frozenset({"apfs", "hfs"})
 _WIDE = ("Downloads", "Desktop", "Documents")
-_fs_by_device: dict[int, str | None] = {}
+_TRASHES = frozenset({".trash", ".trashes"})
 
 
 @dataclass(frozen=True)
@@ -48,12 +50,26 @@ class Scope:
     root: str                # the top of its chain (its start)
     start_ns: int            # the root's first message
     folder: Path             # the run's work folder, resolved
-    home: Path
+    folder_id: tuple[int, int]               # its device and inode
+    private: frozenset[tuple[int, int]]      # ~/Library and ~/.Trash, by identity
+
+
+def _id(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _ids_up(path: Path) -> set[tuple[int, int]]:
+    """The identities of `path` and every folder above it."""
+    return {i for p in (path, *path.parents) if (i := _id(p)) is not None}
 
 
 async def scope() -> Scope | None:
-    """This run's conversation and work folder; None (nothing is own) when either can't be read, or the work folder is
-    wide (the module's comment)."""
+    """This run's conversation and work folder; None (nothing is own) when either can't be read, its file system can
+    keep no ctime (I3), or it is wide (I5), all by identity (I1)."""
     from sqlalchemy import func, select
 
     from server.db import session as db_session
@@ -80,16 +96,18 @@ async def scope() -> Scope | None:
         folder, home = Path(folder).resolve(strict=True), Path.home().resolve()
     except (OSError, RuntimeError):
         return None
-    wide = [home / name for name in _WIDE]
-    if folder == home or any(folder == w or folder in w.parents or w in folder.parents for w in wide) \
-            or _private(folder, home):
+    folder_id = _id(folder)
+    if folder_id is None or _id(home) is None or _fs_type(folder) not in _CTIME_KEPT:
         return None
-    return Scope(conversation, root, start, folder, home)
-
-
-def _private(path: Path, home: Path) -> bool:
-    """In ~/Library (mail attachments, Arslan's own saved tool outputs) or a Trash."""
-    return home / "Library" in (path, *path.parents) or ".Trash" in path.parts or ".Trashes" in path.parts
+    up = _ids_up(folder)                                       # the work folder and every folder above it
+    wide = {i for name in _WIDE if (i := _id(home / name)) is not None}
+    private = frozenset(i for name in ("Library", ".Trash") if (i := _id(home / name)) is not None)
+    holds = folder_id in _ids_up(home) or any(folder_id in _ids_up(home / name) for name in _WIDE
+                                              if _id(home / name) is not None)        # the home folder or above it
+    if up & (wide | private) or holds \
+            or any(part.casefold() in _TRASHES for part in folder.parts):
+        return None
+    return Scope(conversation, root, start, folder, folder_id, private)
 
 
 def _identity(st: os.stat_result) -> tuple[int, ...]:
@@ -107,16 +125,27 @@ def is_own(path: Path, where: Scope | None) -> bool:
         st = os.lstat(path)
     except OSError:
         return False
-    path = Path(path)
-    if not stat.S_ISREG(st.st_mode) or where.folder not in path.parents or _private(path, where.home) \
-            or _fs_type(path.parent, st.st_dev) not in _CTIME_KEPT:
+    if not stat.S_ISREG(st.st_mode) or st.st_dev != where.folder_id[0]:
         return False
+    chain = []                                # the folders from the file's up to the work folder, by identity (I1)
+    for folder in Path(path).parents:
+        try:
+            fst = os.lstat(folder)
+        except OSError:
+            return False
+        fid = (fst.st_dev, fst.st_ino)
+        if fst.st_dev != where.folder_id[0] or fid in where.private or folder.name.casefold() in _TRASHES:
+            return False                      # another volume mounted inside (I2), ~/Library or a Trash (I5)
+        chain.append(folder)
+        if fid == where.folder_id:
+            break
+    else:
+        return False                          # not inside the work folder
     if _WRITTEN.get(where.conversation, {}).get((st.st_dev, st.st_ino)) == _identity(st):
         return True
     if st.st_ctime_ns >= where.start_ns:
         return False
-    folders = [p for p in path.parents if where.folder in p.parents]          # below the work folder, down to the file
-    return all((added := _added_ns(p)) is not None and added < where.start_ns for p in folders)
+    return all((added := _added_ns(folder)) is not None and added < where.start_ns for folder in chain)    # I2
 
 
 def note_written(path: Path, where: Scope | None, was_own: bool, text: str) -> None:
@@ -170,7 +199,8 @@ def _libc():
 
 
 def _added_ns(path: Path) -> int | None:
-    """When `path` was added to its folder (macOS's "Date Added"), in ns; None where it can't be read (then not own)."""
+    """When `path` was added to its folder (macOS's "Date Added"), in ns; None where it can't be read or isn't
+    returned (then not own: I2)."""
     attrs = _AttrList(5, 0, _ATTR_CMN_ADDEDTIME | _ATTR_CMN_RETURNED_ATTRS, 0, 0, 0, 0)
     buf = ctypes.create_string_buffer(64)
     try:
@@ -185,16 +215,14 @@ def _added_ns(path: Path) -> int | None:
     return sec * 1_000_000_000 + nsec
 
 
-def _fs_type(folder: Path, device: int) -> str | None:
-    """The file system `folder` is on ("apfs", "hfs", "msdos", "exfat"…), read once per device; None if unknown."""
-    if device not in _fs_by_device:
-        fs = _StatFs()
-        try:
-            _fs_by_device[device] = fs.f_fstypename.decode() if _libc().statfs(os.fsencode(folder), ctypes.byref(fs)) == 0 \
-                else None
-        except (AttributeError, OSError, UnicodeDecodeError):
-            _fs_by_device[device] = None
-    return _fs_by_device[device]
+def _fs_type(folder: Path) -> str | None:
+    """The file system `folder` is on ("apfs", "hfs", "msdos", "exfat"…), read now (I3: device numbers are reused
+    after a detach, so it is never cached); None if unknown."""
+    fs = _StatFs()
+    try:
+        return fs.f_fstypename.decode() if _libc().statfs(os.fsencode(folder), ctypes.byref(fs)) == 0 else None
+    except (AttributeError, OSError, UnicodeDecodeError):
+        return None
 
 
 def _keep(table: dict, key: str, value) -> None:
@@ -206,4 +234,3 @@ def _keep(table: dict, key: str, value) -> None:
 def _reset_for_tests() -> None:
     _START.clear()
     _WRITTEN.clear()
-    _fs_by_device.clear()
