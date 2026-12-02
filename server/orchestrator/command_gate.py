@@ -925,7 +925,8 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     from server.services import card_purpose
     why = "" if routed else card_purpose.shown_name(args.get("why"), 300)     # S1-R1: never the model's on a routed one
     if not why and not routed:
-        # Leaving the sandbox is a deliberate request (the calibration of 2026-11-07), and the card leads with why.
+        # Leaving the sandbox is a deliberate request (the calibration of 2026-11-07): the card shows why, under the
+        # code's reading of the command, which leads (v0.1.66, the effect line).
         # Arslan's own words, and nothing ran: not outside content, whatever the command looks like.
         result = {"ok": False, "external": False, "executed": False,
                   "error": "outside_sandbox needs a why: one short sentence on why this has to run "
