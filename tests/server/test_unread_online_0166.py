@@ -255,22 +255,57 @@ def _client_hello(name: str) -> bytes:
     return outgoing.read()
 
 
-def test_the_proxy_reads_the_name_a_tls_hello_asks_for():
-    from server.services import sandbox_proxy
-    hello = _client_hello("pypi.org")
-    assert sandbox_proxy._sni(hello) == "pypi.org"
-    assert sandbox_proxy._same_host(sandbox_proxy._sni(hello), "PyPI.org")
-    assert not sandbox_proxy._same_host(sandbox_proxy._sni(_client_hello("evil.example")), "pypi.org")
-    assert sandbox_proxy._sni(b"GET / HTTP/1.1\r\n") is None and not sandbox_proxy._same_host(None, "pypi.org")
-
-
-async def test_the_proxy_reads_one_whole_tls_record():
+async def test_the_proxy_reads_a_real_hello_whole():
+    """A ClientHello as Python's ssl writes it: one record, its one name; another host's names another."""
     import asyncio
     from server.services import sandbox_proxy
-    hello = _client_hello("pypi.org")
-    reader = asyncio.StreamReader()
-    reader.feed_data(hello + b"zz-after")
-    assert await sandbox_proxy._tls_record(reader) == hello[:5 + int.from_bytes(hello[3:5], "big")]
+    for name in ("pypi.org", "evil.example"):
+        hello = _client_hello(name)
+        reader = asyncio.StreamReader()
+        reader.feed_data(hello + b"zz-after")
+        record, read = await sandbox_proxy._client_hello(reader)
+        assert read == name and record == hello[:5 + int.from_bytes(hello[3:5], "big")]
+
+
+@pytest.mark.parametrize("unread_flag", [True, False])
+async def test_the_command_runner_hands_the_mark_to_the_sandbox_profile(tmp_path, monkeypatch, unread_flag):
+    """#1104 round 2: `terminal_exec._run` gives `wrapper` the tool loop's mark, so the unread profile is built."""
+    from server.services import command_sandbox
+    seen = []
+
+    async def in_thread(build, *args, **kwargs):
+        seen.append(kwargs.get("unread"))
+        return []
+    monkeypatch.setattr(command_sandbox, "in_thread", in_thread)
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    token = terminal_exec.UNREAD.set(unread_flag)
+    try:
+        await terminal_exec.run("true", cwd=tmp_path, sandbox=True, offline=True)
+    finally:
+        terminal_exec.UNREAD.reset(token)
+    assert seen == [unread_flag]
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+@pytest.mark.parametrize("unread_flag", [True, False])
+def test_the_wrapper_builds_the_unread_profile(tmp_path, monkeypatch, unread_flag):
+    """#1104 round 2: `wrapper(unread=)` reaches `commands_profile(unread=)`."""
+    from server.services import command_sandbox
+    if not command_sandbox.available():
+        pytest.skip("seatbelt can't start here")
+    seen, real = [], command_sandbox.commands_profile
+
+    def profile(*args, **kwargs):
+        seen.append(kwargs.get("unread"))
+        return real(*args, **kwargs)
+    monkeypatch.setattr(command_sandbox, "commands_profile", profile)
+    (tmp_path / "work").mkdir()
+    (tmp_path / "temp").mkdir()
+    prefix = command_sandbox.wrapper(tmp_path / "work", temp=tmp_path / "temp", offline=True, unread=unread_flag)
+    command_sandbox.remove_profile(command_sandbox.profile_path(prefix))
+    command_sandbox.release_pins(command_sandbox.profile_path(prefix))
+    assert seen == [unread_flag]
 
 
 # ── loopback for an unread run (the profile, measured on the kernel) ───────────────────────────────────────────────
@@ -327,3 +362,31 @@ async def test_the_proxys_refusal_and_the_runs_note_say_which_rule_refused(execu
     finally:
         terminal_exec.UNREAD.reset(token)
     assert ("couldn't read this command" in str(result)) is unread_run
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+def test_an_unread_run_cant_read_yarn_or_composer_tokens_and_a_read_command_can(tmp_path, monkeypatch):
+    """#1110's list (`unread_secrets`), closed in the unread profile only, on the kernel."""
+    import os
+    import subprocess
+    from pathlib import Path
+    from server.services import command_sandbox
+    if not command_sandbox.available():
+        pytest.skip("seatbelt can't start here")
+    home = Path(os.path.realpath(tmp_path)) / "home"
+    names = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json")
+    for name in names:
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text("zz-stand-in-token\n")
+    monkeypatch.setenv("HOME", str(home))
+    work, temp = tmp_path / "work", tmp_path / "temp"
+    work.mkdir()
+    temp.mkdir()
+    for unread_run in (True, False):
+        profile = temp / f"{unread_run}.sb"
+        profile.write_text(command_sandbox.commands_profile(work, temp=temp, offline=True, unread=unread_run))
+        for name in names:
+            ran = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), "/bin/cat", str(home / name)],
+                                 capture_output=True, text=True, timeout=30)
+            assert ("zz-stand-in-token" in ran.stdout) is (not unread_run), (unread_run, name)

@@ -346,6 +346,17 @@ _SECRETS = (".ssh", "Library/Keychains", ".aws", ".config/gcloud", ".kube", ".do
             ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json")
 
 
+#: v0.1.66 (#1110 review): build configs that can hold a publish token but that installs and builds read, so a command
+#: Arslan reads keeps reading them; closed for a command it can't read (#1104 hands `unread` to the profile): Yarn 2+'s
+#: `npmAuthToken` (publishes to the npm and Yarn registries), Composer's tokens (private package hosts, GitHub).
+_UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json")
+
+
+def unread_secrets() -> list[Path]:
+    """The files closed to a command Arslan can't read, on top of `user_secrets` (`_UNREAD_SECRETS`, resolved)."""
+    return _resolved(Path.home() / name for name in _UNREAD_SECRETS)
+
+
 def user_secrets() -> list[Path]:
     ours = arslan_protected()
     # Backups beside Claude Code's config carry a timestamp in their names, so they're listed for each run: one written
@@ -606,7 +617,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if read_only:                       # B5: read where it would write, write only in the run's temp
         readable = [*readable, *(Path(r.path) for r in roots if r.tag in (IN_SCOPE, ALLOWED, SHARED_CACHE))]
         writable = [_real(temp)] if temp is not None else []
-    protected = [*default_protected(), *cap6b_folders(plugin_folder)]
+    protected = [*default_protected(), *cap6b_folders(plugin_folder), *(unread_secrets() if unread else ())]
     others = _resolved([*app_data(), *([peer_cache] if peer_cache is not None else [])])
     shut = _resolved([*closed, *others])
     if allowed:
