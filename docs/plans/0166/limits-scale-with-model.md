@@ -46,7 +46,7 @@ today's (the floor).**
 ## Cost (P2): before and after per everyday job
 - **Before:** Exec's baseline on main (Sonnet, 14 jobs ×3, $3.95; per-job $ and steps in Exec's
   `everyday-baseline.md`).
-- **After:** one after-run of the same jobs with (7), arranged with Exec. Same model and driver.
+- **After:** one after-run of the same jobs with (7), agreed with Exec on 2026-12-02. It runs from (7)'s branch head (no merge needed), E1–E16 except E5, Sonnet, ×3, a fresh instance per run, the same driver: about 2–3 h and $6–7, capped at the estimate + 20 %. Exec reports per-job pass, $, steps, wall, reply chars and `read_file` paging calls next to the baseline. **The head goes to Exec by the end of 12-04**; 12-05 is the run and the write-up. The set has no multi-turn job, so the history change would need a new job (a separate item).
 - **What I expect, to be checked by the run.**
   - The everyday jobs run in a fresh instance, one turn each, so the history budget doesn't come into them.
   - The bigger tool-result cap applies only where a result passes 8,000 chars (the disk audit E4, the config fix E11,
