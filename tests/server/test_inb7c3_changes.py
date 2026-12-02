@@ -70,6 +70,18 @@ async def test_a_kept_run_lists_its_paths_and_whether_it_was_undone(client, ws):
     assert (await _changes(client, run_id))["undone"] is True
 
 
+async def test_a_run_recorded_before_v0166_says_so(client, ws):
+    """#1094 review: the run inspector's legacy note needs the flag from this route too."""
+    run_id = await _run(client)
+    await checkpoints.ensure(run_id, [ws])
+    (ws / "notes.md").write_text("after")
+    await checkpoints.finish(run_id)
+    assert (await _changes(client, run_id))["legacy"] is False
+    roots = [{k: v for k, v in r.items() if k != "by"} for r in checkpoints.manifest(run_id)["roots"]]
+    _manifest_edit(run_id, roots=roots)                     # as v0.1.65 wrote it
+    assert (await _changes(client, run_id))["legacy"] is True
+
+
 async def test_a_running_run_and_one_still_being_saved(client, ws):
     running = await _run(client, status="recording")
     assert (await _changes(client, running))["state"] == "running"

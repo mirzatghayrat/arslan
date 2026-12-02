@@ -149,7 +149,9 @@ async def test_the_reproduction_a_file_that_failed_to_copy_is_never_trashed(ws, 
     (ws / "big2.bin").write_bytes(b"z" * 200)
     await checkpoints.finish(35)
     out = await checkpoints.restore_files(35)
-    assert (ws / "big.bin").exists() and (ws / "big2.bin").read_bytes() == b"z" * 200 and _trash(tmp_path) == []
+    # v0.1.66: the version an undo replaces (notes.md as the run left it) goes to the Trash; nothing else does.
+    assert (ws / "big.bin").exists() and (ws / "big2.bin").read_bytes() == b"z" * 200 \
+        and _trash(tmp_path) == ["Arslan undo notes.md"]
     assert out["runs"][0]["not_saved"] == ["big2.bin"] and out["runs"][0]["restored"] == ["notes.md"]
 
 

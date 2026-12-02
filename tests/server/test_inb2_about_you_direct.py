@@ -39,6 +39,13 @@ async def memory(execution_db, monkeypatch):
         await db.run_sync(activate_sync)
     frames = []
     monkeypatch.setattr(run_registry, "make_emit", lambda conversation_id: frames.append)
+    # The install's models (the judge's slot among them) are local, as `_ctx`'s conversation model is: memory_merge
+    # asks a judge about a local conversation's words only then (review of #1058). A test of a cloud judge sets False.
+    from server.services import llm_factory
+
+    async def local(_db):
+        return True
+    monkeypatch.setattr(llm_factory, "memory_models_are_local", local)
     background_jobs._reset_for_tests()
     execution_db.frames = frames
     yield execution_db
@@ -338,8 +345,11 @@ async def test_a_no_is_not_undone_by_the_same_fact_noticed_again(memory):
 async def test_a_waiting_entry_is_not_switched_on_by_a_clean_write_in_another_conversation(memory):
     waiting = await _write("remember", "The user rides to work", outside=True)
     elsewhere = await _write("remember", "The user rides to work", ctx=_ctx(cid="c-elsewhere"))
-    assert elsewhere["id"] == waiting["id"]
+    # The other conversation's model never had the waiting entry's id, so it gets a fresh one (#1071 design note, I2),
+    # and that entry waits too: a waiting match never yields an active entry (I1).
+    assert elsewhere["id"] != waiting["id"]
     assert (await _entry(memory, waiting["id"]))[0] == "proposed" and await _pending(memory, waiting["id"]) == 1
+    assert (await _entry(memory, elsewhere["id"]))[0] == "proposed"
 
 
 async def test_a_sensitive_proposal_from_the_extractor_stays_waiting_and_sensitive(memory, monkeypatch):
@@ -367,7 +377,9 @@ async def test_arslan_never_widens_what_the_user_kept_for_this_mac_only(memory):
                                              scope=MemoryScope(kind="global"), sensitivity="sensitive",
                                              sensitive_acknowledged=True, use_policy="local_only"), USER)
     assert (mine["status"], mine["sensitivity"], mine["use_policy"]) == ("active", "sensitive", "local_only")
-    await _write("memory_note", "The user is pregnant", ctx=_ctx(cloud_memory_allowed=True))
+    # A context that shows the user's entry (sensitive allowed, a local model): one it can't show is left alone and the
+    # note is a fresh write instead (test_a_repeat_of_a_hidden_entry_is_a_fresh_write_and_leaves_it_alone).
+    await _write("memory_note", "The user is pregnant", ctx=_ctx(cloud_memory_allowed=True, allow_sensitive=True))
     assert await _entry(memory, mine["id"]) == ("active", "sensitive", "local_only", "The user is pregnant")
     assert await _pending(memory, mine["id"]) == 1         # putting it "in view" is an edit: it waits for the user
     # #475 recheck, G1: the proposal asks about what the entry already is, so the user's yes keeps it so.
@@ -617,7 +629,8 @@ async def test_false_never_loosens_what_the_keywords_or_the_entry_say(memory):
     async with repository() as repo:
         mine = await repo.create(MemoryWrite(content=THERAPY, kind="preference", scope=MemoryScope(kind="global"),
                                              sensitivity="sensitive", sensitive_acknowledged=True), USER)
-    await _write("memory_note", THERAPY, entry={"sensitive": False})       # puts the user's entry in view
+    await _write("memory_note", THERAPY, entry={"sensitive": False},         # puts the user's entry in view
+                 ctx=_ctx(allow_sensitive=True))                            # (a context that shows it)
     async with memory() as session:
         proposal = (await session.scalars(select(MemoryProposal).where(
             MemoryProposal.target_entry_id == mine["id"], MemoryProposal.status == "pending"))).one()

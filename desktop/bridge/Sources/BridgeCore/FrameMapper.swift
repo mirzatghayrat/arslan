@@ -261,6 +261,13 @@ public final class FrameMapper {
         guard let fields = value as? [String: Any] else { return [:] }
         var out: [String: Any] = [:]
         if let source = fields["source"] as? String, !source.isEmpty { out["source"] = source }
+        // v0.1.66 (§5.13): Arslan's reason as the phone's own row ("Arslan says"), under the reading-led `action`.
+        // The Mac cleans and cuts it; the Bridge keeps it one line of at most 300 characters and drops it when empty.
+        if let said = fields["said"] as? String {
+            let line = said.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            let kept = String(line.trimmingCharacters(in: .whitespaces).prefix(300))
+            if !kept.isEmpty { out["said"] = kept }
+        }
         if let abilities = fields["abilities"] as? [String], !abilities.isEmpty { out["abilities"] = abilities }
         let checks = (fields["checks"] as? [[String: Any]] ?? []).compactMap { check -> [String: Any]? in
             guard let name = check["name"] as? String, let result = check["result"] as? String else { return nil }

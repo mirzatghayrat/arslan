@@ -194,7 +194,8 @@ async def test_the_outside_sandbox_card_keeps_its_prefix_and_mark(gate, monkeypa
                     command_confirm.Confirmations("c1").command)
     [card] = shown
     assert card.kind == "outside" and card.frame["sandbox"] == "outside"
-    assert card.title == "Outside the sandbox · Open notes.txt · Look at the notes"
+    # v0.1.66: the heading is the code's reading; Arslan's reason is the phone's own row (`phone.said`)
+    assert card.title == "Outside the sandbox · Open notes.txt" and card.frame["phone"]["said"] == "Look at the notes"
 
 
 # ── ③Hands 3 and 4, on the card itself ──

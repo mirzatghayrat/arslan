@@ -929,16 +929,23 @@ class RunCommandExecutor:
                                                      and not terminal_exec.OUTSIDE_SANDBOX.get()):
             from server.orchestrator import command_gate
             return {"ok": False, "executed": False, "error": await command_gate.fire_sandbox_refused(command)}
-        # v0.1.66 (the switch read twice, the #1079 audit): the gate decided this command's cards, floor and holds from
-        # the sandbox switch as it read it. Read differently now (switched off after a no-card run in the sandbox was
-        # cleared, so it would run outside with no hold; or on, after an outside card), it doesn't run. A sub-session
-        # always runs in the sandbox, whatever the switch says.
-        gate_switch = terminal_exec.GATE_SANDBOX_ON.get()
-        if gate_switch is not None and not in_sub and gate_switch != sandboxed:
-            return {"ok": False, "executed": False, "code": "switch_changed", "not_started": True,   # no grant used
-                    "error": "not started: the sandbox setting changed after this command was checked, so what it was "
-                             "allowed to do no longer holds; nothing ran",
-                    "note": "Run it again if it's still needed: it is checked against the setting as it is now."}
+        # v0.1.66 (the read-twice property, the #1079 audit): the gate decided this command's cards, floor and holds
+        # from the settings it read (`command_gate.GateReadings`). One read differently now (the sandbox switched off
+        # after a no-card run in the sandbox was cleared; the work folder moved to home; judge-each-site turned off;
+        # Full access changed to Ask), and it doesn't run.
+        readings = terminal_exec.GATE_READINGS.get()
+        if readings is not None:
+            from server.services import permissions as _permissions
+            setting = await readings.changed(sandboxed=sandboxed, folder=cwd, in_sub=in_sub,
+                                             conversation_id=terminal_exec.CONVERSATION.get(),
+                                             interactive=_permissions.current_asker() is not None)
+            if setting:
+                return {"ok": False, "executed": False, "code": "setting_changed", "setting": setting,
+                        "not_started": True,                               # no grant used
+                        "error": f"not started: a setting this command was checked against changed before it started "
+                                 f"({setting.replace('_', ' ')}), so what it was allowed to do no longer holds; "
+                                 "nothing ran",
+                        "note": "Run it again if it's still needed: it is checked against the settings as they are now."}
         # B5 (v0.1.66): the mode read again as the command starts (as SANDBOX_ONLY above): in plan mode it runs
         # read-only and offline in the sandbox, whatever the gate saw, or not at all.
         from server.services import permissions
@@ -1011,19 +1018,31 @@ class RunCommandExecutor:
         from server.services import command_sandbox
         denied = [*closed, *command_sandbox.default_protected(), *command_sandbox.app_data()]
         before = await asyncio.to_thread(move_report.snapshot, command, cwd, denied) if "mv" in command else {}
-        result = await terminal_exec.run(command, cwd=cwd, timeout_s=limit,
-                                         offline=terminal_exec.OFFLINE.get() or read_only,
-                                         sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
-                                         or (sandboxed and not terminal_exec.OUTSIDE_SANDBOX.get()),
-                                         closed=closed, readable=readable,
-                                         copies=tool_outputs.given(tool_outputs.conversation.get()),
-                                         unwrapped=terminal_exec.UNWRAPPED.get() and not in_sub and not read_only,
-                                         hold_run_later=terminal_exec.HOLD_RUN_LATER.get(),
-                                         hold_launchctl=terminal_exec.HOLD_LAUNCHCTL.get(),
-                                         git_config=terminal_exec.GIT_CONFIG.get() and not read_only,
-                                         walk_root=workspace if in_sub else None,
-                                         open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
-                                         read_only=read_only)
+        import time as _time
+        started = _time.time()       # v0.1.66: the process's own window (any card was answered before this)
+        run_id = execution_context.current_run_id()
+        try:
+            result = await terminal_exec.run(command, cwd=cwd, timeout_s=limit,
+                                             offline=terminal_exec.OFFLINE.get() or read_only,
+                                             sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
+                                             or (sandboxed and not terminal_exec.OUTSIDE_SANDBOX.get()),
+                                             closed=closed, readable=readable,
+                                             copies=tool_outputs.given(tool_outputs.conversation.get()),
+                                             unwrapped=terminal_exec.UNWRAPPED.get() and not in_sub and not read_only,
+                                             hold_run_later=terminal_exec.HOLD_RUN_LATER.get(),
+                                             hold_launchctl=terminal_exec.HOLD_LAUNCHCTL.get(),
+                                             git_config=terminal_exec.GIT_CONFIG.get() and not read_only,
+                                             walk_root=workspace if in_sub else None,
+                                             open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
+                                             read_only=read_only)
+        finally:
+            # v0.1.66: the process's own window, one record for both readers (agreed with Exec): the step's run time
+            # against its wait for a click, and which of the folder's changes it may have made (checkpoints.note_command).
+            # Recorded however it ended: a command the user stopped changed what it changed (#1094 review).
+            ended = _time.time()
+            if not read_only:
+                await asyncio.shield(checkpoints.note_command(run_id, cwd, started, ended, command))
+        result["ran"] = {"started": started, "ended": ended}     # kept out of what the model reads (tool_loop)
         if read_only:           # B5: for the tool loop (no outside grant used, not out of the sandbox); taken off there
             result["read_only"] = True
         head = command if len(command) <= 80 else command[:77] + "…"

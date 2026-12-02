@@ -83,7 +83,7 @@ describe("undo this turn", () => {
     fireEvent.click(screen.getByTestId("undo-conversation"));
     await waitFor(() => expect(seen).toHaveBeenCalled());
     window.removeEventListener(TURN_UNDONE_EVENT, seen);
-    expect(undoTurn).toHaveBeenCalledWith(7, "conversation", 42);     // held to what the box counted
+    expect(undoTurn).toHaveBeenCalledWith(7, "conversation", 42, []);     // held to what the box counted
     expect((seen.mock.calls[0][0] as CustomEvent).detail.history).toEqual(HISTORY);
     expect(toast).toHaveBeenCalledWith("process.undoDone");
     await waitFor(() => expect(screen.queryByTestId("undo-turn")).toBeNull());
@@ -94,7 +94,7 @@ describe("undo this turn", () => {
     await openSheet(BOTH);
     fireEvent.click(screen.getByTestId("undo-both"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("process.undoWhy_finishing"));
-    expect(undoTurn).toHaveBeenCalledWith(7, "both", 42);
+    expect(undoTurn).toHaveBeenCalledWith(7, "both", 42, []);
     expect(screen.getByTestId("undo-turn")).toBeTruthy();
   });
 
