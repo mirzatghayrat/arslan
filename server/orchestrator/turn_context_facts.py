@@ -55,13 +55,23 @@ MAX_AGE = timedelta(hours=24)
 #: Runs of this chat that aren't the user's own turns: a background job, a goal or sub-session job (a
 #: task whose driver is `background`), and a scheduled fire. A job's run is in its task's `run_ids` from
 #: the run's start (`RunRecorder.start` → `link_run`). A fire's `run_id` is written when the fire ends
-#: (`scheduler.record_outcome`), just after its run row: a chat turn in the fire's conversation in that
-#: moment reads the fire as the user's turn. `scheduled_task_runs.run_id` has no index (one row per fire).
+#: (`scheduler.record_outcome`), just after its run row. `scheduled_task_runs.run_id` has no index (one row per fire).
 _NOT_A_CHAT_TURN = text(
     "SELECT 1 FROM scheduled_task_runs WHERE run_id = :run_id "
     "UNION ALL SELECT 1 FROM task_attempts AS a JOIN companion_tasks AS t ON t.id = a.task_id, "
     "json_each(a.run_ids) AS j WHERE t.conversation_id = :cid AND j.value = :run_id "
     "AND json_extract(t.privacy, '$.driver.kind') = 'background' LIMIT 1")
+#: The moment before `record_outcome` writes a fire's `run_id`: the fire's row is still open (`finished_at` null), and
+#: a run of its conversation that started after the fire did, and ended just now, may be the fire's. Then nothing is
+#: said: no older turn is reported in its place (a later answer may have cleared it). Bounded twice, so a row left
+#: open (record_outcome raised; the startup sweep failed) hides nothing after that moment: the run must have ended
+#: within `FIRE_RECORDING`, and the fire must be younger than `MAX_AGE`.
+_FIRE_BEING_RECORDED = text(
+    "SELECT 1 FROM scheduled_task_runs AS f JOIN scheduled_tasks AS s ON s.id = f.task_id "
+    "WHERE f.finished_at IS NULL AND f.started_at <= :started AND f.started_at >= :oldest "
+    "AND COALESCE(s.conversation_id, 'scheduled-' || s.id) = :cid LIMIT 1")
+#: How long after its run ends a fire's outcome can still be unwritten (`record_outcome` follows at once).
+FIRE_RECORDING = timedelta(minutes=2)
 #: How many of the latest runs are looked through for the last chat turn.
 _LOOK_BACK = 5
 #: OpenAI's code for an account out of credit, which the window's own reading (`llm_errors.classify`) misses.
@@ -110,17 +120,27 @@ async def failed_turn(conversation_id: str, current_run_id: int | None) -> str |
 async def _last_chat_turn(conversation_id: str, current_run_id: int | None) -> str | None:
     from server.db import session as db_session
     from server.db.models import Run
-    query = (select(Run.id, Run.status, Run.error_kind, Run.error_text)
+    query = (select(Run.id, Run.status, Run.error_kind, Run.error_text, Run.started_at, Run.ended_at)
              .where(Run.conversation_id == conversation_id, Run.kind == "host", Run.status != "recording",
                     Run.started_at >= datetime.utcnow() - MAX_AGE)
              .order_by(Run.id.desc()).limit(_LOOK_BACK))
     if current_run_id is not None:
         query = query.where(Run.id < current_run_id)
+    now = datetime.utcnow()
     async with db_session.AsyncSessionLocal() as db:
-        for run_id, status, error_kind, error_text in (await db.execute(query)).all():
+        for run_id, status, error_kind, error_text, started, ended in (await db.execute(query)).all():
+            if ended is not None and ended >= now - FIRE_RECORDING and started is not None and (await db.execute(
+                    _FIRE_BEING_RECORDED, {"cid": conversation_id, "started": _stored(started),
+                                           "oldest": _stored(now - MAX_AGE)})).first() is not None:
+                return None                  # maybe a fire's run: say nothing rather than an older turn's failure
             if (await db.execute(_NOT_A_CHAT_TURN, {"run_id": run_id, "cid": conversation_id})).first() is None:
                 return _reason(status, error_kind, error_text)
     return None
+
+
+def _stored(when: datetime) -> str:
+    """A time as SQLAlchemy stores a DateTime in SQLite (microseconds always), so a text comparison holds."""
+    return when.strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
 PHONE_STEPS = ("Nobody is at the Mac: a step that needs someone there (a system dialog, signing in, granting "
