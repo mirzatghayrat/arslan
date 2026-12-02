@@ -443,13 +443,18 @@ class MemoryRepository:
             proposal_id = await self._proposal(entry, actor, write.model_dump(mode="json"))
             return {"proposal_id": proposal_id, "status": "proposed", "target_id": entry.id,
                     "target_version": entry.version}
-        # An edit that keeps the entry's words, kind and scope keeps its key: one made beside a hidden entry with the
-        # same words has none (`create`), and its own words must not be refused as another's (review of #1071).
-        keeps_words = digest == entry.normalized_hash and (write.kind, write.scope.kind, write.scope.id) == (
-            entry.kind, entry.scope_kind, entry.scope_id)
-        dedup_key = entry.dedup_key if keeps_words else self._dedup_key(write, actor.owner_id, digest)
-        if not keeps_words and await self.db.scalar(select(MemoryEntry.id).where(
-                MemoryEntry.dedup_key == dedup_key, MemoryEntry.id != entry_id).limit(1)):
+        dedup_key = self._dedup_key(write, actor.owner_id, digest)
+        holder = await self.db.scalar(select(MemoryEntry).where(
+            MemoryEntry.dedup_key == dedup_key, MemoryEntry.id != entry_id).limit(1))
+        if holder is not None and digest == entry.normalized_hash and (write.kind, write.scope.kind, write.scope.id) == (
+                entry.kind, entry.scope_kind, entry.scope_id):
+            # An edit that keeps the entry's own words, kind and scope while another entry holds their key (one made
+            # beside a hidden entry, `create`; one 0103 moved) keeps its own key, unless that other entry is live in the
+            # same set: then the yes would leave two live entries saying the same (review of #1071, round 1, F3).
+            other = await self.db.get(MemoryRevision, holder.current_revision_id)
+            if holder.status != "active" or (other.structured_value or {}).get("core") != write.core:
+                dedup_key, holder = entry.dedup_key, None
+        if holder is not None:
             # Another entry already says these words in this scope (dedup_key is unique; deleted entries have
             # none). C7c-5c review: accepting a moved expert entry whose words a global entry gained after 0103
             # was an IntegrityError (a 500); it is a known refusal now, as for any edit onto another entry's words.
