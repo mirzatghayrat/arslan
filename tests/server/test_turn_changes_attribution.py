@@ -105,13 +105,19 @@ async def test_a_rename_inside_the_window_names_both_paths(ws):
     assert _by(5) == {"a.txt": "named", "b.txt": "named"}
 
 
-async def test_a_new_file_where_a_command_ran_is_made_here_but_not_one_made_outside_its_window(ws):
+async def test_made_here_is_under_a_folder_the_command_made_never_its_whole_folder(ws):
+    """#1094 review: a PDF the user saves in the folder during a long `python3 train.py` is not the command's; what it
+    writes into a folder it made during its run is."""
+    def build():
+        (ws / "export").mkdir()                    # (not `dist`: a rebuildable folder the save leaves out)
+        (ws / "export" / "report.html").write_text("r")
+        (ws / "paper.pdf").write_bytes(b"the user's, saved meanwhile")
     await checkpoints.ensure(6, [ws])
-    await _command(6, ws, "python3 build.py", during=lambda: (ws / "report.html").write_text("r"))
+    await _command(6, ws, "python3 build.py", during=build)
     _pause()
     (ws / "later.tmp").write_text("someone else's")
     await _finish(6)
-    assert _by(6) == {"report.html": "made_here", "later.tmp": "unknown"}
+    assert _by(6) == {"export/report.html": "made_here", "paper.pdf": "unknown", "later.tmp": "unknown"}
 
 
 async def test_an_attached_file_the_run_made_is_named(ws):
@@ -188,75 +194,153 @@ async def test_a_run_recorded_before_v0166_keeps_its_list_and_its_undo(ws):
 
 @pytest.mark.parametrize("command, may_write", [
     ("ls -la", False), ("cat a.txt", False), ("find . -name x", False), ("grep -r foo .", False),
-    ("git status", False), ("find . -name x -delete", True), ("find . -exec rm {} ;", True),
-    ("cat a > b", True), ("curl -o v.mp4 https://example.invalid", True), ("python3 tool.py", True),
+    ("git status", False), ("sed -n p history.log", False), ("jq . data.json", False), 
+    ("sort a.txt", False), ("diff a b", False), ("shasum a.txt", False), ("open report.pdf", False),
+    ("tar -tf a.tar", False), ("find . -name x -delete", True), ("find . -exec rm {} ;", True), ("cat a > b", True),
+    ("sed -i '' s/a/b/ notes.md", True), ("sort -o out.txt a.txt", True), ("tar -cf a.tar src", True),
+    ("cp a.txt b.txt", True), ("curl -o v.mp4 https://example.invalid", True), ("python3 tool.py", True),
     ("echo 'unclosed", True),
+    ("awk '{print NR}' a.txt", True),        # the policy doesn't read awk programs (system(), print >): may write
 ])
 def test_what_reads_as_only_reading(command, may_write):
-    assert checkpoints._command_names(command)[0] is may_write
+    assert checkpoints._read_command(command)["may_write"] is may_write
 
 
-async def test_an_undo_that_left_paths_can_take_them_later(ws):
-    """Audit P2: a partial undo doesn't close the run. What it left (here a formatter's unnamed edit) can still be picked
-    by a later undo, path by path, each still checked against how the run left it; the run is undone once nothing is left."""
-    (ws / "style.css").write_text("a{}")
-    await checkpoints.ensure(20, [ws], written=ws / "notes.md")
-    (ws / "notes.md").write_text("mine")
-    (ws / "style.css").write_text("a { }")                       # a formatter run through a script, unnamed
-    await _finish(20)
-    first = await checkpoints.restore_files(20)
-    assert first["runs"][0]["restored"] == ["notes.md"] and first["runs"][0]["left"] == ["style.css"]
-    data = checkpoints.manifest(20)
-    assert data.get("partly_restored_at") and not data.get("restored_at")
-    summary = checkpoints.summary(20, 0)
-    assert summary["partly"] is True and (summary["changed"], summary["other_count"]) == (0, 1)
-    assert [(p["path"], p.get("undone")) for p in checkpoints.changes(20, 0)["paths"]] == [("notes.md", True),
-                                                                                         ("style.css", None)]
-    second = await checkpoints.restore_files(20, "turn", [(str(ws), "style.css")])
-    assert second["runs"][0]["restored"] == ["style.css"] and (ws / "style.css").read_text() == "a{}"
-    assert (ws / "notes.md").read_text() == "before"                       # not put back twice
-    assert checkpoints.manifest(20).get("restored_at")
-    with pytest.raises(checkpoints.Refused):
-        await checkpoints.restore_files(20)                                # now it is undone
+@pytest.mark.parametrize("command, names", [
+    ("sort -o out.txt in.txt", ["out.txt"]), ("tar -cf a.tar src", ["a.tar"]), ("cp src.txt dst.txt", ["dst.txt"]),
+    ("rsync -a src/ dst/", ["dst/"]), ("sed -n p history.log > out.txt", ["out.txt"]), ("xxd -r dump.hex out.bin", ["out.bin"]),
+])
+def test_readers_name_only_what_they_write(command, names):
+    assert checkpoints._read_command(command)["names"] == names
 
 
-async def test_a_replace_that_fails_puts_the_replaced_version_back(ws, tmp_path, monkeypatch):
-    await checkpoints.ensure(21, [ws], written=ws / "notes.md")
+# ── #1094 max review ─────────────────────────────────────────────────────────────────────────────────────────────
+
+async def test_the_reported_case_end_to_end(ws, tmp_path):
+    """The turn only downloaded a video; three existing files no step touched changed during that long step (another
+    program on the Mac). They are listed as not tied to the turn and "Undo this turn" leaves them as that program left
+    them; the video goes to the Trash."""
+    for name in ("history.db", "snapshot.json", "sync.log"):
+        (ws / "sub" / name).write_text("v1")
+
+    def download_while_something_else_writes():
+        (ws / "video.mp4").write_bytes(b"movie")
+        for name in ("history.db", "snapshot.json", "sync.log"):
+            (ws / "sub" / name).write_text("v2 from another program")
+    await checkpoints.ensure(30, [ws])
+    await _command(30, ws, "curl -L -o video.mp4 https://example.invalid/v", during=download_while_something_else_writes)
+    await _finish(30)
+    assert _by(30) == {"video.mp4": "named", "sub/history.db": "unknown", "sub/snapshot.json": "unknown",
+                       "sub/sync.log": "unknown"}
+    out = await checkpoints.restore_files(30)
+    assert out["runs"][0]["trashed"] == ["video.mp4"] and not (ws / "video.mp4").exists()
+    assert all((ws / "sub" / n).read_text() == "v2 from another program" for n in ("history.db", "snapshot.json", "sync.log"))
+    assert _trash(tmp_path) == ["Arslan undo video.mp4"]
+
+
+async def test_a_glob_names_what_it_matched(ws):
+    """`mkdir Images && mv *.jpg Images/`: the moved photos come back and their copies in Images go to the Trash."""
+    for name in ("a.jpg", "b.jpg"):
+        (ws / name).write_bytes(b"photo " + name.encode())
+
+    def move():
+        (ws / "Images").mkdir()
+        for name in ("a.jpg", "b.jpg"):
+            (ws / name).rename(ws / "Images" / name)
+    await checkpoints.ensure(31, [ws])
+    await _command(31, ws, "mkdir Images && mv *.jpg Images/", during=move)
+    await _finish(31)
+    assert _by(31) == {"a.jpg": "named", "b.jpg": "named", "Images/a.jpg": "named", "Images/b.jpg": "named"}
+    await checkpoints.restore_files(31)
+    assert (ws / "a.jpg").read_bytes() == b"photo a.jpg" and not (ws / "Images").exists()
+
+
+async def test_a_deletion_is_timed_by_the_command_that_names_it(ws):
+    """`rm old.txt` then a later write in the same folder (its ctime moves on); `rm -rf data`; `rm *.log`."""
+    (ws / "old.txt").write_text("o")
+    (ws / "data").mkdir()
+    (ws / "data" / "x.txt").write_text("x")
+    (ws / "a.log").write_text("l")
+    await checkpoints.ensure(32, [ws])
+    await _command(32, ws, "rm old.txt", during=lambda: (ws / "old.txt").unlink())
+    await _command(32, ws, "rm -rf data", during=lambda: __import__("shutil").rmtree(ws / "data"))
+    await _command(32, ws, "rm *.log", during=lambda: (ws / "a.log").unlink())
+    _pause()
+    (ws / "later.txt").write_text("another program, later, in the same folder")
+    await _finish(32)
+    by = _by(32)
+    assert (by["old.txt"], by["data/x.txt"], by["a.log"], by["later.txt"]) == ("named", "named", "named", "unknown")
+
+
+async def test_a_git_command_that_changes_the_tree_goes_back_with_git(ws):
+    """`git stash` moves uncommitted work into `.git` and puts the tree back at HEAD. The tree's change and `.git` are
+    one unit: undoing restores both, so the work is back where it was (#1094 review, P9b)."""
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "gc.auto=0",
+                        "-c", "maintenance.auto=false", *args], cwd=ws, check=True, capture_output=True)
+    git("init", "-q")
+    git("add", "notes.md")
+    git("commit", "-qm", "base")
+    (ws / "notes.md").write_text("uncommitted work")
+    await checkpoints.ensure(33, [ws])
+    await _command(33, ws, "git stash", during=lambda: git("stash", "-q"))
+    await _finish(33)
+    by = _by(33)
+    assert by["notes.md"] == "named" and all(label == "named" for rel, label in by.items() if rel.startswith(".git"))
+    assert "notes.md" in checkpoints.manifest(33)["roots"][0]["units"][0]
+    out = await checkpoints.restore_files(33)
+    assert (ws / "notes.md").read_text() == "uncommitted work" and out["runs"][0]["git"] == "restored"
+
+
+@pytest.mark.parametrize("command, reads", [
+    ("sed -n p history.log", "history.log"), ("jq . history.log", "history.log"),
+    ("cp history.log copy.log", "history.log"), ("tar -cf logs.tar history.log", "history.log"),
+])
+async def test_a_file_a_command_only_reads_stays_unknown_even_changed_inside_its_window(ws, command, reads):
+    (ws / reads).write_text("v1")
+
+    def run():
+        (ws / reads).write_text("v2 from another program, during the command")
+        for out in ("copy.log", "logs.tar"):
+            if out in command:
+                (ws / out).write_text("the command's output")
+    await checkpoints.ensure(34, [ws])
+    await _command(34, ws, command, during=run)
+    await _finish(34)
+    by = _by(34)
+    assert by[reads] == "unknown"
+    assert all(label == "named" for rel, label in by.items() if rel != reads)
+
+
+async def test_a_trash_move_that_fails_never_lets_the_replace_go_on(ws, monkeypatch):
+    await checkpoints.ensure(35, [ws], written=ws / "notes.md")
     (ws / "notes.md").write_text("the turn's")
-    await _finish(21)
+    await _finish(35)
 
-    real_replace = checkpoints.os.replace
-
-    def fails(src, dst, *args, **kwargs):          # only the undo's own temp file; the manifest's save still works
-        if str(src).endswith(".undo"):
-            raise OSError("disk said no")
-        return real_replace(src, dst, *args, **kwargs)
-    monkeypatch.setattr(checkpoints.os, "replace", fails)
-    out = await checkpoints.restore_files(21)
-    assert out["runs"][0]["failed"] == ["notes.md"] and out["runs"][0]["in_trash"] == {}
-    assert (ws / "notes.md").read_text() == "the turn's" and _trash(tmp_path) == []
+    def no_trash(root, rel):
+        raise OSError("the Trash said no")
+    monkeypatch.setattr(checkpoints, "_trash_inside", no_trash)
+    out = await checkpoints.restore_files(35)
+    assert out["runs"][0]["failed"] == ["notes.md"] and (ws / "notes.md").read_text() == "the turn's"
 
 
-async def test_a_replace_that_fails_with_no_way_back_says_where_the_version_is(ws, tmp_path, monkeypatch):
-    await checkpoints.ensure(22, [ws], written=ws / "notes.md")
+async def test_a_folder_swapped_under_the_undo_stops_it(ws, monkeypatch):
+    await checkpoints.ensure(36, [ws], written=ws / "notes.md")
     (ws / "notes.md").write_text("the turn's")
-    await _finish(22)
-    real_move = checkpoints.shutil.move
+    await _finish(36)
+    monkeypatch.setattr(checkpoints, "_same_folder", lambda path, opened: False)
+    out = await checkpoints.restore_files(36)
+    assert out["runs"][0]["failed"] == ["notes.md"] and (ws / "notes.md").read_text() == "the turn's"
 
-    real_replace = checkpoints.os.replace
 
-    def fails(src, dst, *args, **kwargs):          # only the undo's own temp file; the manifest's save still works
-        if str(src).endswith(".undo"):
-            raise OSError("disk said no")
-        return real_replace(src, dst, *args, **kwargs)
-
-    def back_fails(src, dst, *a, **k):
-        if "Trash" in str(src):
-            raise OSError("no way back")
-        return real_move(src, dst, *a, **k)
-    monkeypatch.setattr(checkpoints.os, "replace", fails)
-    monkeypatch.setattr(checkpoints.shutil, "move", back_fails)
-    out = await checkpoints.restore_files(22)
-    where = out["runs"][0]["in_trash"]["notes.md"]
-    assert out["runs"][0]["failed"] == ["notes.md"] and where.endswith("Arslan undo notes.md")
-    assert open(where).read() == "the turn's"
+async def test_a_long_name_still_goes_to_the_trash(ws, tmp_path):
+    name = "n" * 240 + ".txt"                                      # 244 bytes: with the prefix, over 255
+    await checkpoints.ensure(37, [ws], written=ws / name)
+    (ws / name).write_text("made by the turn")
+    await _finish(37)
+    out = await checkpoints.restore_files(37)
+    assert out["runs"][0]["trashed"] == [name] and out["runs"][0]["failed"] == []
+    (kept,) = _trash(tmp_path)
+    assert len(kept.encode()) <= 255 and kept.startswith("Arslan undo nnn")

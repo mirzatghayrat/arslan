@@ -841,7 +841,8 @@ async def run_changes(run_id: int, db: AsyncSession = Depends(get_session)) -> d
         # Only a call that ran saves the folder: a failed write_file or edit_file, or a refused command, never does.
         state = "expired" if any(isinstance(ref, dict) and ref.get("tool") in _SAVING_TOOLS and ref.get("ok") for ref in tools) else "none"
     if state == "kept":
-        return {"state": "kept", "undone": found["undone"], "paths": found["paths"], "conversation_id": run.conversation_id}
+        return {"state": "kept", "undone": found["undone"], "paths": found["paths"], "conversation_id": run.conversation_id,
+                "legacy": found.get("legacy", False)}                 # v0.1.66: the list is everything (RunInspector)
     return {"state": state, **base}
 
 

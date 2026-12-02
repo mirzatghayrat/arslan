@@ -503,14 +503,43 @@ def _claim(data: dict, path: Path) -> bool:
     return False
 
 
-def _command_names(command: str) -> tuple[bool, list[str], list[str]]:
-    """(may it write, the words it names). Only reading when the policy reads all of it (`terminal_policy.reading`
-    not refused), it redirects into no file, every simple command is LOW for `command_policy.classify` (its
-    read-only programs, git's reading verbs) and no `find` writes or runs anything. Its words then name nothing:
-    a listing never makes a file the run's. Anything the reading can't place may write. Also its programs' names."""
+#: Programs that only read their operands (their output goes to the terminal, or a redirection the reading lists).
+_READERS = frozenset({"jq", "diff", "cmp", "md5", "md5sum", "shasum", "sha1sum", "sha256sum", "open", "cat", "less",
+                      "more", "head", "tail", "wc"})
+#: git verbs that change the working tree: what changes during one, `.git` and the files together, is one unit.
+_GIT_TREE = frozenset({"stash", "reset", "checkout", "switch", "restore", "merge", "pull", "rebase", "cherry-pick",
+                       "revert", "apply", "am", "clean"})
+#: Options whose value is a folder a command writes into.
+_OUT_DIR_OPTS = frozenset({"-C", "--directory", "--output-dir", "--target-directory", "-t", "-P", "--directory-prefix"})
+
+
+def _operands(args: list[str]) -> list[str]:
+    return [a for a in args if a and not a.startswith("-")]
+
+
+def _after(args: list[str], options: frozenset[str] | set[str]) -> list[str]:
+    """The values of `options` (`-o x`, `--output=x`)."""
+    out = []
+    for i, a in enumerate(args):
+        if a in options and i + 1 < len(args):
+            out.append(args[i + 1])
+        elif "=" in a and a.split("=", 1)[0] in options:
+            out.append(a.split("=", 1)[1])
+    return out
+
+
+def _read_command(command: str) -> dict:
+    """What a command line may write, read from the policy's own reading (`terminal_policy.reading`):
+    `may_write`; `names`, the words that name what it writes (globs kept as patterns); `removes`, what it removes with
+    everything under it (`rm -r`, `rmdir`, `mv`'s sources); `dirs`, folders it names as its output (`-C`, a copy's
+    destination); `git`, a git verb that writes; `git_tree`, one that changes the working tree (`_GIT_TREE`).
+    A line that only reads names nothing, so a listing never makes a file the run's. Readers name only their outputs
+    (`sort -o`, `tar -cf`, a copy's destination), never what they read. Anything the reading can't place may write,
+    and all its words name."""
     import shlex
 
     from server.services import command_policy, terminal_policy
+    out = {"may_write": False, "names": [], "removes": [], "dirs": [], "git": False, "git_tree": False}
     try:
         reading = terminal_policy.reading(command)
     except Exception:  # noqa: BLE001 — an unreadable line may write
@@ -520,37 +549,96 @@ def _command_names(command: str) -> tuple[bool, list[str], list[str]]:
             words = shlex.split(command)
         except ValueError:
             words = command.split()
-        return True, words[:_NAMES_MAX], [os.path.basename(words[0])] if words else []
-    may_write = bool(reading.writes)
-    words = [file for file, _ in reading.writes]
-    programs: list[str] = []
+        git = bool(words) and os.path.basename(words[0]) == "git"
+        out.update(may_write=True, names=words[:_NAMES_MAX], git=git, git_tree=git and bool(_GIT_TREE & set(words)))
+        return out
+    if reading.writes:
+        out["may_write"] = True
+        out["names"].extend(file for file, _ in reading.writes)
     for argv in reading.commands:
         if not argv:
             continue
         program, args = os.path.basename(argv[0]), list(argv[1:])
-        programs.append(program)
-        if command_policy.classify(program, args) != "LOW" or (program == "find" and _FIND_WRITES & set(args)):
-            may_write = True
-        words.extend(args)
-    return may_write, (words[:_NAMES_MAX] if may_write else []), sorted(set(programs))
+        ops, names, writes = _operands(args), out["names"], True
+        if program in ("sed", "gsed"):
+            if writes := any(a == "-i" or a.startswith("-i") or a.startswith("--in-place") for a in args):
+                names.extend(ops)
+        elif program in ("awk", "gawk"):
+            if writes := any(">" in a for a in args):
+                names.extend(ops)
+        elif program == "sort":
+            if writes := bool(_after(args, {"-o", "--output"})):
+                names.extend(_after(args, {"-o", "--output"}))
+        elif program == "xxd":
+            if writes := len(ops) >= 2:
+                names.append(ops[1])
+        elif program == "tar":
+            mode = (args[0].lstrip("-") if args and not args[0].startswith("--") else "") + "".join(
+                a[1:] for a in args[1:] if a.startswith("-") and not a.startswith("--"))
+            # `tar -cf a.tar src`: the archive follows the option bundle; `tar cf a.tar src`: the bundle is an operand.
+            archive = _after(args, {"-f", "--file"}) or (
+                (ops[:1] if args and args[0].startswith("-") else ops[1:2]) if "f" in mode else [])
+            if "c" in mode or "r" in mode or "u" in mode:
+                names.extend(archive)
+            if "x" in mode:
+                out["dirs"].extend(_after(args, {"-C", "--directory"}))
+            writes = bool(set(mode) & set("cruxd"))
+        elif program in ("cp", "rsync", "ditto"):
+            if ops:
+                names.append(ops[-1])
+                out["dirs"].append(ops[-1])
+        elif program == "mv":
+            names.extend(ops)
+            out["removes"].extend(ops[:-1])
+            out["dirs"].extend(ops[-1:])
+        elif program in ("rm", "unlink", "trash"):
+            names.extend(ops)
+            if any(a in ("-r", "-R", "--recursive") or (a.startswith("-") and not a.startswith("--")
+                                                         and set(a[1:]) & {"r", "R"}) for a in args):
+                out["removes"].extend(ops)
+        elif program == "rmdir":
+            names.extend(ops)
+            out["removes"].extend(ops)
+        elif program in _READERS:
+            writes = False
+        elif program == "find":
+            if writes := bool(_FIND_WRITES & set(args)):
+                names.extend(args)
+        elif program == "git":
+            writes = command_policy.classify(program, args) != "LOW"
+            if writes:
+                names.extend(args)
+                out["git"] = True
+                out["git_tree"] = out["git_tree"] or bool(ops) and ops[0] in _GIT_TREE
+        elif command_policy.classify(program, args) == "LOW":
+            writes = False
+        else:
+            names.extend(args)
+        if writes:
+            out["may_write"] = True
+            out["dirs"].extend(_after(args, _OUT_DIR_OPTS) if program not in ("cp", "rsync", "ditto", "mv", "tar") else [])
+    if not out["may_write"]:
+        out.update(names=[], removes=[], dirs=[])
+    for key in ("names", "removes", "dirs"):
+        out[key] = out[key][:_NAMES_MAX]
+    return out
 
 
 async def note_command(run_id: int | None, cwd, started: float, ended: float, command: str) -> None:
     """A command of the run ran from `started` to `ended` (the process's own time, not a card's wait) in `cwd`:
-    the window `finish` reads changes against. When it may write, up to _NAMES_MAX of its words are kept with it, in
+    the window `finish` reads changes against. When it may write, up to _NAMES_MAX of its words (`_read_command`) are kept with it, in
     the manifest under the data folder (closed to sandboxed commands); the run's own record already holds the whole
     command, so this keeps nothing new."""
     if run_id is None or int(run_id) not in _live:
         return
-    may_write, names, programs = _command_names(command)
+    read = _read_command(command)
     lock = _locks.setdefault(int(run_id), asyncio.Lock())
     async with lock:
         data = manifest(int(run_id))
         if data is None:
             return
         data.setdefault("commands", []).append({"cwd": str(Path(cwd).resolve()), "start": float(started),
-                                                "end": float(ended), "may_write": may_write, "names": names,
-                                                "git": may_write and "git" in programs})
+                                                "end": float(ended), **read})
         await asyncio.to_thread(_save, int(run_id), data)
 
 
@@ -720,28 +808,65 @@ def _in_window(when: float, command: dict) -> bool:
     return command["start"] - WINDOW_SLACK_S <= when <= command["end"] + WINDOW_SLACK_S
 
 
+def _word_path(word: str, cwd: Path) -> str | None:
+    """A command's word as a path from its folder (`--opt=value` gives its value); None for an option."""
+    if word.startswith("-") and "=" in word:
+        word = word.split("=", 1)[1]
+    if not word or word.startswith("-"):
+        return None
+    given = Path(os.path.expanduser(word))
+    return os.path.normpath(given if given.is_absolute() else cwd / given)
+
+
+def _is(word: str, cwd: Path, target: Path, *, by_name: bool = True) -> bool:
+    """The word is `target`: the same path from its folder, a glob matching it there (`*.jpg`, `logs/*.log`; a
+    wildcard never matches `/` nor a leading dot, as the shell), or (`by_name`) the same file name as a whole word,
+    at least 4 characters or with a dot, so `a` or `log` alone never matches."""
+    import fnmatch
+    if not isinstance(word, str):
+        return False
+    path = _word_path(word, cwd)
+    if path is None:
+        return False
+    if path == os.path.normpath(target):
+        return True
+    if any(ch in word for ch in "*?["):
+        want, have = Path(path).parts, Path(os.path.normpath(target)).parts
+        return len(want) == len(have) and all(
+            fnmatch.fnmatchcase(h, w) and (w.startswith(".") or not h.startswith(".")) for w, h in zip(want, have))
+    name = Path(path).name
+    return by_name and name == target.name and (len(name) >= 4 or "." in name)
+
+
 def _names(command: dict, target: Path) -> bool:
-    """A word of the command is the path: the same path from its folder, or the same file name (a whole word,
-    at least 4 characters or with a dot, so `a` or `log` alone never matches). `--opt=value` gives its value."""
+    """The command names `target` as something it writes, or `target` is in a folder it names as its output."""
     cwd = Path(command["cwd"])
-    for word in command.get("names") or ():
-        if not isinstance(word, str):
-            continue
-        if word.startswith("-") and "=" in word:
-            word = word.split("=", 1)[1]
-        if not word or word.startswith("-"):
-            continue
-        given = Path(os.path.expanduser(word))
-        if os.path.normpath(given if given.is_absolute() else cwd / given) == os.path.normpath(target):
-            return True
-        name = given.name
-        if name == target.name and (len(name) >= 4 or "." in name):
+    if any(_is(w, cwd, target) for w in command.get("names") or ()):
+        return True
+    for word in command.get("dirs") or ():
+        folder = _word_path(word, cwd) if isinstance(word, str) else None
+        # Its own folder is never "an output folder": that would take in everything written there meanwhile.
+        if folder is not None and Path(folder) != cwd and Path(folder) in target.parents:
             return True
     return False
 
 
+def _removes(command: dict, target: Path) -> bool:
+    """The command removes `target` with a folder above it (`rm -r`, `rmdir`, `mv`'s source)."""
+    cwd = Path(command["cwd"])
+    return any(_is(w, cwd, folder, by_name=False) for w in command.get("removes") or () for folder in target.parents)
+
+
+def _born(path: Path) -> float | None:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return getattr(st, "st_birthtime", st.st_ctime_ns / 1e9)
+
+
 def _label(data: dict, entry: dict, attached: list[str]) -> None:
-    """`by` for every path `finish` listed (TURN_LABELS's comment)."""
+    """`by` for every path `finish` listed (TURN_LABELS's comment), and the units that go back together (`units`)."""
     root = Path(entry["path"])
     claimed = set(entry.get("claimed", []))
     others: set[str] = set()
@@ -753,11 +878,15 @@ def _label(data: dict, entry: dict, attached: list[str]) -> None:
     for raw in attached:
         given = Path(os.path.expanduser(raw))
         sent.add(os.path.normpath(given if given.is_absolute() else root / given))
-    by = {}
+    # Folders the run made, and when each came to be: a new file under one made during a command is that command's.
+    made_folders = {root / rel: _born(root / rel) for rel in entry.get("folders_made") or ()}
+    by, git_unit = {}, []
     for rel, state in (entry.get("finished") or {}).items():
-        target, made = root / rel, state.get("saved") is None
+        target, made, deleted = root / rel, state.get("saved") is None, state.get("now") is None
         if _in_git(rel):              # `.git` goes back whole: one label, from whether the run ran git
             by[rel] = "named" if any(c.get("git") for c in commands) else "unknown"
+            if by[rel] == "named":
+                git_unit.append(rel)
             continue
         when = _changed_at(root, rel, state)
         during = [c for c in commands if when is not None and _in_window(when, c)]
@@ -765,13 +894,22 @@ def _label(data: dict, entry: dict, attached: list[str]) -> None:
             by[rel] = "wrote"
         elif rel in others:
             by[rel] = "other_run"
-        elif (made and os.path.normpath(target) in sent) or any(_names(c, target) for c in during):
+        elif made and os.path.normpath(target) in sent:
             by[rel] = "named"
-        elif made and any(target.is_relative_to(c["cwd"]) for c in during):
+        elif deleted and any(_names(c, target) or _removes(c, target) for c in commands):
+            by[rel] = "named"         # timed by the command that names it (a folder's ctime moves on with later writes)
+        elif not deleted and any(_names(c, target) for c in during):
+            by[rel] = "named"
+        elif any(c.get("git_tree") for c in during):
+            by[rel] = "named"         # git changed the working tree with `.git`: one unit (`units`)
+            git_unit.append(rel)
+        elif made and any(target.is_relative_to(folder) and born is not None and _in_window(born, c)
+                          for folder, born in made_folders.items() for c in during):
             by[rel] = "made_here"
         else:
             by[rel] = "unknown"
     entry["by"] = by
+    entry["units"] = [sorted(git_unit)] if any(_in_git(rel) for rel in git_unit) else []
 
 
 def _own_bytes(run_id: int, data: dict) -> int:
@@ -1090,7 +1228,11 @@ def _selected(data: dict, entry: dict, scope: str, picked: list[tuple[str, str]]
         return None
     finished, by = entry.get("finished") or {}, entry.get("by") or {}
     mine = {rel for rel in finished if by.get(rel, "unknown") in TURN_LABELS}
-    return mine | {rel for folder, rel in picked if folder == entry["path"] and rel in finished}
+    chosen = mine | {rel for folder, rel in picked if folder == entry["path"] and rel in finished}
+    for unit in entry.get("units") or ():      # a working-tree git command's files go back with `.git`, or neither does
+        if chosen & set(unit):
+            chosen |= set(unit) & set(finished)
+    return chosen
 
 
 def _later(run_id: int, roots: set[str]) -> list[tuple[int, dict]]:
@@ -1241,7 +1383,14 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> bool:
                     replaced = True
                 except FileNotFoundError:
                     replaced = False
-                trashed = _trash_inside(root, rel) if replaced else None
+                # The Trash move goes by path, the replace by the opened folder: the same folder before and after
+                # (#1094 review), so the version moved away is the one this replace takes the place of.
+                same = os.fstat(folder)
+                trashed = _trash_inside(root, rel) if replaced and _same_folder(root / rel, same) else None
+                if replaced and (trashed is None or not _same_folder(root / rel, same)):
+                    if trashed is not None:
+                        shutil.move(str(trashed), str(root / rel))
+                    raise OSError(errno.ESTALE, "the folder changed during the undo", rel)
                 try:
                     os.replace(tmp, parts[-1], src_dir_fd=folder, dst_dir_fd=folder)
                 except OSError:
@@ -1269,15 +1418,45 @@ class _LeftInTrash(OSError):
         self.where = where
 
 
-def _trash_inside(root: Path, rel: str) -> Path | None:
-    """To the Trash (moved, never deleted), only when no folder of the path is a link. Where it went."""
-    from server.services import capability_install
+#: A name in the Trash stays under the file system's 255 bytes: a long one is cut and given a short hash (#1094 review).
+_TRASH_NAME_MAX = 200
+
+
+def _same_folder(path: Path, opened: os.stat_result) -> bool:
+    try:
+        now = os.lstat(path.parent)
+    except OSError:
+        return False
+    return (now.st_dev, now.st_ino) == (opened.st_dev, opened.st_ino)
+
+
+def _trash_name(name: str) -> str:
+    whole = f"Arslan undo {name}"
+    raw = whole.encode()
+    if len(raw) <= _TRASH_NAME_MAX:
+        return whole
+    return raw[:_TRASH_NAME_MAX - 12].decode(errors="ignore") + f"… {hashlib.sha256(raw).hexdigest()[:8]}"
+
+
+def _trash_inside(root: Path, rel: str) -> Path:
+    """To the Trash (moved, never deleted), only when no folder of the path is a link. Where it went; OSError when
+    nothing was moved (never a quiet success)."""
     if not _contained(rel):
         raise ValueError(f"not a path inside the folder: {rel}")
     parent = (root / rel).parent
     if os.path.realpath(parent) != str(parent):
         raise OSError(errno.ELOOP, "a folder of the path is a link", rel)
-    return capability_install.to_trash(root / rel, prefix="Arslan undo")
+    if not os.path.lexists(root / rel):
+        raise FileNotFoundError(errno.ENOENT, "nothing to move to the Trash", rel)
+    trash = Path.home() / ".Trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    base = _trash_name((root / rel).name)
+    target, n = trash / base, 1
+    while os.path.lexists(target):
+        n += 1
+        target = trash / f"{base} {n}"
+    shutil.move(str(root / rel), str(target))
+    return target
 
 
 def _git_hashes(git: Path) -> dict | None:

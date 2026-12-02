@@ -179,3 +179,35 @@ def test_the_window_survives_a_long_output_on_the_step():  # noqa: F811
         RunRecorder._merge_tool_trace(None, steps)
     assert '"ran"' not in steps[0]["detail"]["result_raw"]                 # cut away with the long output
     assert steps[0]["detail"]["ran"] == {"started": 10.0, "ended": 12.5}
+
+
+async def test_a_stopped_command_still_records_its_window(ws, monkeypatch):  # noqa: F811
+    """#1094 review: Stop cancels the command mid-run; what it wrote before is still its own."""
+    import asyncio
+
+    from server.orchestrator import run_trace
+    started = asyncio.Event()
+
+    async def run(command, *, cwd, **kw):
+        (ws / "partial.bin").write_bytes(b"half a download")
+        started.set()
+        await asyncio.Event().wait()                 # until the user stops it
+    monkeypatch.setattr(terminal_exec, "run", run)
+    await checkpoints.ensure(26, [ws])
+
+    async def go():
+        with execution_context.bind_run(26):
+            await RunCommandExecutor().execute({"command": "curl -o partial.bin https://example.invalid/big"})
+    task = asyncio.create_task(go())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    for _ in range(50):                              # the window's note is shielded from the cancel
+        if checkpoints.manifest(26).get("commands"):
+            break
+        await asyncio.sleep(0.01)
+    assert len(checkpoints.manifest(26)["commands"]) == 1
+    with run_trace.collecting():
+        await checkpoints.finish(26)
+    assert checkpoints.manifest(26)["roots"][0]["by"] == {"partial.bin": "named"}
