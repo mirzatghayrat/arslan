@@ -2246,7 +2246,8 @@ _HEREDOC_IN_SUBSTITUTION = re.compile(r"""(?:\$\((?!\()|[<>]\()[^)]*(?<!<)<<-?\s
 def heredoc_in_substitution(command: str) -> bool:
     """A here-document inside `$( )`, `<( )` or `>( )`. Misses one after a `)` in the same substitution, which text
     inside the body can't write."""
-    return bool(_HEREDOC_IN_SUBSTITUTION.search(str(command or "")))
+    from server.services import shell_grammar
+    return bool(_HEREDOC_IN_SUBSTITUTION.search(shell_grammar.literal_heredocs(str(command or ""))))
 
 
 def other_osa_language(command: str) -> bool:

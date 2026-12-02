@@ -929,6 +929,31 @@ def _read_commands(text: str, out: _Out) -> PrefixReading:
                          carriers=frozenset(out.carriers), named_unreadable=out.named_unreadable)
 
 
+#: v0.1.66 (restriction review, item 10): the one here-document inside `$( )` read as text: `"$(cat <<'TAG'` (or
+#: `<<"TAG"`, so nothing inside expands), its body, the line `TAG`, then `)"`, in double quotes, with nothing else in the
+#: substitution. It is how agents write a multi-line commit message (`git commit -m "$(cat <<'EOF' … EOF)"`).
+_LITERAL_HEREDOC = re.compile(r'"\$\(\s*cat\s+<<\s*([\'"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n(.*?)\n\2\n\s*\)"', re.S)
+#: A body bash 3.2 reads back exactly inside `$( )` (measured on macOS's /bin/bash 3.2.57, which runs commands): it
+#: tracks quotes and parentheses in the body there, so a `(`, `)`, `'`, `"` or backtick in it ends or breaks the
+#: substitution, and the rest can run as commands. Also no `\` or `$`, so the body reads the same in double quotes.
+_LITERAL_BODY = re.compile(r"[^()'\"`\\$]*\Z")
+
+
+def literal_heredocs(text):
+    """`text` with each such substitution written as the text it gives (its body, trailing newlines cut, as `$( )`
+    cuts them), so the command is read like `git commit -m "<text>"`. Anything else is left as it is: another command
+    in the substitution, an unquoted delimiter, a body with a character bash 3.2 misreads there, or a body holding the
+    delimiter's line (bash ends the here-document at the first one)."""
+    def literal(match: re.Match) -> str:
+        delimiter, body = match.group(2), match.group(3)
+        if not _LITERAL_BODY.match(body) or delimiter in body.split("\n"):
+            return match.group(0)
+        return '"' + body.rstrip("\n") + '"'
+    if not isinstance(text, str):
+        return text                                  # the reader refuses anything but text itself
+    return _LITERAL_HEREDOC.sub(literal, text)
+
+
 def _read_prefix(text: str) -> PrefixReading:
     """Prefix mode has no folder-tracking side effects, including in nested readers."""
     return _read_commands(text, _Out())
@@ -936,7 +961,7 @@ def _read_prefix(text: str) -> PrefixReading:
 
 def read_prefix(text: str) -> PrefixReading:
     """Read commands before a refusal for additive policy checks only."""
-    return _read_prefix(text)
+    return _read_prefix(literal_heredocs(text))
 
 
 def read(text: str, *, fold_partial: bool = True,
@@ -948,6 +973,7 @@ def read(text: str, *, fold_partial: bool = True,
     candidates using the first reading's effect scopes. Filesystem checks belong to that
     optional policy callback; the default reader remains filesystem-free.
     """
+    text = literal_heredocs(text)            # item 10: `"$(cat <<'EOF' … EOF)"` is its text
     out = _Out(fold_partial, fold_guard, track_folders=True)
     prefix = _read_commands(text, out)
     if prefix.refused:
