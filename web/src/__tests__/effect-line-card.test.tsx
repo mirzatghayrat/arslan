@@ -48,6 +48,15 @@ describe("the card to leave the sandbox states the effect in Arslan's words", ()
     expect(screen.queryByTestId("runcmd-show-command")).toBeNull();
   });
 
+  it.each(["git push origin main", "rm -rf build"])("always shows the whole command, even one read with certainty (%s)",
+    (pretty) => {
+      // the user's decision (2026-12-02): the card to leave the sandbox never folds the command
+      card(pretty, { sandbox: "outside", why: "ship it", summary: serverSummary(pretty) });
+      expect(serverSummary(pretty).unsure).toBe(false);
+      expect(screen.getByTestId("runcmd-command")).toHaveTextContent(pretty);
+      expect(screen.queryByTestId("runcmd-show-command")).toBeNull();
+    });
+
   it("in the sandbox an unreadable rule leaves the card as it was (only the card that leaves unfolds)", () => {
     const pretty = 'ssh box "uptime';
     card(pretty, { why: "check the box", rules: ["unreadable", "remote-shell"], unreadable: "quoting",

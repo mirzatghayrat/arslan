@@ -91,9 +91,10 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   // model's words, never as the title. Every other card keeps SMART-8's order (the 2026-11-07 calibration).
   const outside = sandbox === "outside";
   // #1080 review: the server always sends a summary, and for a line it can't read that is `run <first word>`. On the
-  // card to leave the sandbox such a line says it wasn't read whole and shows the command unfolded.
+  // card to leave the sandbox such a line says it wasn't read whole. The user's decision (2026-12-02): that card
+  // always shows the whole command, never folded, since the click on it is the boundary.
   const notRead = outside && matched.includes("unreadable");
-  const unfolded = summary.unsure || !read || notRead;
+  const unfolded = summary.unsure || !read || outside;
   const said = (why ?? "").trim();
   const shownPurpose = notRead && summary.purpose.key === "run" ? { ...summary.purpose, key: "notAllRead" } : summary.purpose;
   const reading = purposeText(t, deletePurpose(shownPurpose, deleteMode)) + (summary.more ? t("runcmd.purpose.more", { count: summary.more }) : "");
