@@ -696,6 +696,9 @@ class Run:
     # conversation's grants; an `unknown` host is refused as `outside_only` is (`admits`), and the card follows the run
     unread: bool = False
     refused: list[str] = field(default_factory=list)       # what the proxy refused it, for its note and card
+    #: #1104 audit follow-up: (host, case) for each allowed site whose connection the proxy closed because of what it
+    #: sent (`UNREAD_CLOSED`), for its note only: the site was allowed, so there is no card
+    closed: list[tuple[str, str]] = field(default_factory=list)
     granted: set[str] = field(default_factory=set)         # what a grant let through (one ledger row each)
     remembered: set[int] = field(default_factory=set)      # remembered sites' rules that let it through (one row each)
     #: the remembered sites as `start_run` read them, for every connection of this run (the #1103 audit: the proxy
@@ -824,6 +827,38 @@ async def _grant(conversation_id: str | None, name: str):
 
 
 # ── what the command and the user are told ───────────────────────────────────
+
+#: #1104 audit follow-up: why the proxy closed a connection of a command Arslan can't read to a site it allowed, by
+#: case, so the model reads which case happened instead of retrying blindly (`closed_note`).
+UNREAD_CLOSED: dict[str, str] = {
+    "ech": "its TLS hello hid the site's name (Encrypted Client Hello or ESNI). Chromium-based browsers send ECH by "
+           "default, so a browser a script starts is refused on every site until ECH is off (for Chromium, "
+           "`--disable-features=EncryptedClientHello`)",
+    "unreadable": "its TLS hello wasn't one whole ClientHello in the first record (split across records, or "
+                  "malformed), which is all the proxy reads",
+    "another host": "its TLS hello named another site than the one it connected to",
+    "not tls": "it sent something other than TLS inside the tunnel",
+    "host header": "its plain-HTTP request didn't have exactly one Host header naming the site it asked for",
+    "body": "its plain-HTTP request body was chunked, or framed so the proxy couldn't forward it whole",
+}
+
+
+def note_closed(run: Run, host: str, case: str) -> None:
+    """The proxy closed `run`'s connection to `host` (a site it allowed) for `case` (`UNREAD_CLOSED`): kept once each,
+    as `refused` is."""
+    entry = (normalize(host) or host.lower(), case)
+    if entry not in run.closed and len(run.closed) < _REFUSED_KEPT:
+        run.closed.append(entry)
+
+
+def closed_note(closed) -> str:
+    """What a run's result says for each (host, case) the proxy closed (`note_closed`)."""
+    if not closed:
+        return ""
+    return " ".join(f"The connection to {host} was closed: {UNREAD_CLOSED[case]}." for host, case in closed) + (
+        " Arslan couldn't read this command, so its connections must show the site they go to; retrying the same way "
+        "is closed again.")
+
 
 def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False) -> str:
     """What a refused run's result says, one sentence a host. `asks`: someone can answer the card (None: this turn
