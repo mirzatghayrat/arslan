@@ -76,7 +76,7 @@ async def test_a_skill_saved_after_outside_content_keeps_its_mark_but_reads_unfr
     await _save(read_outside=True)
     assert await _category() == skill_forge.AUTHORED_OUTSIDE
     result, asker, _ = await _later_turn(monkeypatch, s64.NOTE_ADD, s64.COMMAND)
-    assert asker.frames == [] and s64._note_status(result) == "active"
+    assert asker.frames == [] and (await s64._note_status(result)) == "active"
 
 
 async def test_a_skill_saved_from_a_clean_conversation_reads_as_arslans_own(memory, monkeypatch):  # noqa: F811
@@ -84,7 +84,7 @@ async def test_a_skill_saved_from_a_clean_conversation_reads_as_arslans_own(memo
     await _save(read_outside=False)
     assert await _category() == skill_forge.AUTHORED
     result, asker, _ = await _later_turn(monkeypatch, s64.NOTE_ADD, s64.COMMAND)
-    assert asker.frames == [] and s64._note_status(result) == "active"
+    assert asker.frames == [] and (await s64._note_status(result)) == "active"
 
 
 async def test_read_skill_frames_no_skill(execution_db):
