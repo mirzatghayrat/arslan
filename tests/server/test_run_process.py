@@ -220,8 +220,9 @@ def test_a_legacy_argv_call_is_titled_and_shown_from_what_ran():
 # ── v0.1.66 plan card (the cloud audit's points) ─────────────────────────────────────────────────────────────────
 
 def test_a_command_step_splits_the_wait_for_a_click_from_its_run():
-    detail = {"args_full": '{"command": "rm -rf build"}', "result_raw": json.dumps(
-        {"exit_code": 0, "ran": {"started": 100.0, "ended": 101.25}})}
+    # #1094 keeps the window whole on the step (`detail.ran`); result_raw, cut at 2000, has lost it on a long output
+    detail = {"args_full": '{"command": "rm -rf build"}', "result_raw": '{"exit_code": 0, "stdout": "' + "x" * 1990,
+              "ran": {"started": 100.0, "ended": 101.25}}
     rows = [RunStep(run_id=1, seq=0, kind="tool_call", ref={"tool": "run_command", "ok": True}, detail=detail, duration_ms=9000)]
     entry = run_process.entries(rows, raw=False)[0]
     assert entry["run_ms"] == 1250 and entry["wait_ms"] == 7750

@@ -162,12 +162,12 @@ def _purpose(command: str) -> dict:
     return json.loads(_reading(command))       # a fresh dict each time: the cached value is never shared
 
 
-def _wait_and_run(span_ms: int | None, result: dict) -> dict:
+def _wait_and_run(span_ms: int | None, ran: Any) -> dict:
     """v0.1.66 (user, 2026-12-02): the time a step waited for the user's click apart from the time it ran. The run
     window is the command's own (`ran`: {started, ended} in epoch seconds, set around the process by the executor,
-    #1094, the one field the Changes attribution reads too); the wait is the rest of the step's span. {} when the
-    step carries no window (other tools, runs recorded before it)."""
-    ran = result.get("ran")
+    #1094, the one field the Changes attribution reads too), read from the step's `detail.ran`, which keeps it whole:
+    result_raw is cut at 2000 characters and `ran` is its last key, so a long output loses it there. The wait is the
+    rest of the step's span. {} when the step carries no window (other tools, runs recorded before #1094)."""
     if not isinstance(ran, dict) or not isinstance(span_ms, int):
         return {}
     started, ended = ran.get("started"), ran.get("ended")
@@ -252,7 +252,7 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
         if detail.get("narration"):
             out.append({"kind": "note", "text": detail["narration"]})
         entry = {"kind": "tool", "tool": tool, "ok": ok, "ms": s.duration_ms, "at": utc(s.started_at),
-                 **_wait_and_run(s.duration_ms, _result(detail)),
+                 **_wait_and_run(s.duration_ms, detail.get("ran")),
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
                  "detail": plain(tool, _args(detail), _result(detail), ok=ok, summary=detail.get("summary") or "")}
         if ref.get("refused"):
