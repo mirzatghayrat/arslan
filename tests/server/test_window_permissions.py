@@ -90,7 +90,9 @@ def _waiters(call_id: str) -> int:
 
 def test_a_rule_card_offers_scopes_and_this_conversation_holds_on_a_new_socket(app_client, monkeypatch):
     _enable_shell(app_client, policy="ask_risky")
-    _stub_tool_loop_adapter(monkeypatch, "rm", ["-f", "build/out.txt"])
+    # A delete straight in the working folder, through no folder: #1109 reads a delete outside the sandbox through a
+    # folder that isn't there (`build/` doesn't exist here) as deleting outside, a rule card offered once only.
+    _stub_tool_loop_adapter(monkeypatch, "rm", ["-f", "out.txt"])
     executor = _stub_run_command_executor(monkeypatch)
     with app_client.websocket_connect("/ws/arslan/conv-a") as ws:
         ws.receive_json()
@@ -101,7 +103,7 @@ def test_a_rule_card_offers_scopes_and_this_conversation_holds_on_a_new_socket(a
         ws.send_json({"type": "confirm_run_command", "call_id": card["call_id"], "scope": "conversation"})
         _collect_until(ws, "stream_end")
     # The scripted model calls its tool once; the next turn gets a fresh script.
-    _stub_tool_loop_adapter(monkeypatch, "rm", ["-f", "build/out.txt"])
+    _stub_tool_loop_adapter(monkeypatch, "rm", ["-f", "out.txt"])
     with app_client.websocket_connect("/ws/arslan/conv-a") as ws2:        # a new socket, same conversation
         ws2.receive_json()
         ws2.send_json({"type": "user_message", "content": "again"})
@@ -109,7 +111,7 @@ def test_a_rule_card_offers_scopes_and_this_conversation_holds_on_a_new_socket(a
         assert "propose_run_command" not in [f.get("type") for f in frames]
     assert len(executor.calls) == 2
     # ...and only there: another conversation is asked again.
-    _stub_tool_loop_adapter(monkeypatch, "rm", ["-f", "build/out.txt"])
+    _stub_tool_loop_adapter(monkeypatch, "rm", ["-f", "out.txt"])
     with app_client.websocket_connect("/ws/arslan/conv-other") as ws3:
         ws3.receive_json()
         ws3.send_json({"type": "user_message", "content": "clean the build"})
