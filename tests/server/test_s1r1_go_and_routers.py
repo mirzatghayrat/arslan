@@ -364,3 +364,42 @@ async def test_only_a_strictly_literal_temp_path_goes(gate, command):
     cards = []
     await _check(command, cards)
     assert len(cards) == 1, command
+
+
+# ── S1-R1 follow-up ───────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("command", [
+    'rm -rf "$TMPDIR/l/"', 'rm -rf "${TMPDIR}/l/"', 'rm -rf "$TMPDIR/"', 'rm -rf "$TMPDIR/r/l"',
+    'tar -x -C "$TMPDIR" -f ./a.tar && rm -rf "$TMPDIR/l/"',
+    'git clone https://example.com/r.git "$TMPDIR/r" && rm -rf "$TMPDIR/r/l/"',
+    'rm -rf "$TMPDIR/."'])
+async def test_a_temp_delete_is_go_only_for_one_name_with_no_trailing_slash(gate, command):
+    """A: on macOS `rm -rf link/` removes what a link points to, and a deeper path can pass through a link the same line
+    plants; only one name under the temp folder, with no trailing slash, goes."""
+    cards = []
+    await _check(command, cards)
+    assert len(cards) == 1, command
+
+
+async def test_the_cache_path_written_out_follows_the_same_rule(gate, monkeypatch):
+    from server.services import run_temp
+    cache = "/zz/arslan-cache/commands"
+    monkeypatch.setattr(run_temp, "cache", lambda preset: cache)
+    for command, cards_expected in ((f"rm -rf {cache}/x", 0), (f"rm -rf {cache}/x/", 1), (f"rm -rf {cache}/a/b", 1)):
+        cards = []
+        await _check(command, cards)
+        assert len(cards) == cards_expected, command
+
+
+async def test_a_routed_card_names_a_part_arslan_cant_read(execution_db, gate):
+    """B: `unreadable` is dropped once a named rule matched, so the routed card would list only the router; the click
+    runs the unread part outside too, so the card says it."""
+    from server.services import command_confirm
+    asker = _Asker()
+    with permissions.asking_with(asker):
+        await command_confirm.Confirmations("c-s1r1").command("pbpaste; " + UNREAD_CURL, [], sandbox="outside",
+                                                             once=True)
+    assert {"screen-clipboard", "unreadable"} <= set(asker.frames[0]["rules"]), asker.frames[0]["rules"]
+    cards = []
+    await _check("pbpaste; " + UNREAD_CURL, cards)
+    assert [c.get("sandbox") for c in cards] == ["outside"]       # routed, never run in the sandbox with no card

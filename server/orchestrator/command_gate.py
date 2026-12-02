@@ -844,8 +844,15 @@ ROUTED_NOTE = ("This command can't work inside the sandbox ({rules}); only the u
 #: (`_deletes_only_in_run_temp`).
 _RUN_TEMP_STAND_IN = "./.arslan-run-temp"
 #: #1085 review LOW 3: the one form of the run's temp folder this reads, strictly literal: `"$TMPDIR"`, `"${TMPDIR}"`,
-#: or either followed by a path of plain names (no `$`, glob, escape or `..`), in double quotes, then a word's end.
-_TMPDIR_LITERAL = re.compile(r'"\$(?:\{TMPDIR\}|TMPDIR)((?:/(?!\.\.?(?:/|"))[A-Za-z0-9_.+@-]+)*)/?"(?=$|[\s;&|)])')
+#: or either followed by one plain name (no `$`, glob, escape, `.` or `..`), in double quotes, then a word's end.
+#: S1-R1 follow-up A: one name and no trailing slash. On macOS `rm -rf link/` removes what a link points to, and a
+#: deeper path can pass through a link the same line plants (`tar -x -C "$TMPDIR" … && rm -rf "$TMPDIR/r/l/x"`); a
+#: single name, even a link's, removes only that entry.
+_TMPDIR_LITERAL = re.compile(r'"\$(?:\{TMPDIR\}|TMPDIR)((?:/(?!\.\.?")[A-Za-z0-9_.+@-]+)?)"(?=$|[\s;&|)])')
+#: Every path the stand-in reaches after the substitutions (the cache and run-temp paths written out too): at most one
+#: plain name under it, with no trailing slash (as `_TMPDIR_LITERAL`).
+_STAND_IN_PATH = re.compile(re.escape(_RUN_TEMP_STAND_IN) + r"""([^\s"';&|)]*)""")
+_ONE_NAME = re.compile(r"(?:/(?!\.\.?$)[A-Za-z0-9_.+@-]+)?")
 #: What the rest of the line (the temp paths taken out) may not hold: any other expansion, a glob, an escape or a
 #: quote trick, and a word that sets, reads in or sources the environment or moves a file into the temp folder.
 _NOT_LITERAL = re.compile(r"""[$\\`'*?\[\]{}]|\bBASH_ENV\b|\bENV=|\bTMPDIR\b"""
@@ -870,6 +877,8 @@ def _deletes_only_in_run_temp(command: str, cwd) -> bool:
         stand_in = stand_in.replace(folder, _RUN_TEMP_STAND_IN)
     if stand_in == text or _NOT_LITERAL.search(stand_in) or ".." in stand_in:
         return False
+    if not all(_ONE_NAME.fullmatch(m.group(1)) for m in _STAND_IN_PATH.finditer(stand_in)):
+        return False                    # follow-up A: a deeper path or a trailing slash keeps its card
     return terminal_policy.ask_rules(stand_in, cwd=cwd) <= {"force-kill"}
 
 

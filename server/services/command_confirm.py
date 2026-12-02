@@ -108,6 +108,10 @@ class Confirmations:
             # #1085 review LOW 2: `outside-reach` is named only when no other rule matched, so a card that leaves the
             # sandbox with a launchctl verb in it says so (and Full access still asks), whatever else matched.
             rules = rules | {"outside-reach"}
+        if outside and terminal_policy.reading(shell).refused:
+            # S1-R1 follow-up B: `unreadable` is dropped once a named rule matched (`ask_rules`), so a routed card
+            # (`pbpaste; <a line Arslan can't read>`) would list only the router; the click runs all of it outside.
+            rules = rules | {terminal_policy.UNREADABLE}
         rules = sorted(rules)
         unreadable = UNREADABLE.get(verdict.reason, "") if verdict.rule == terminal_policy.UNREADABLE else ""
         pushed = await _pushed_ci(shell, cwd) if "git-push" in rules and not remote_host else []     # HR-2b
