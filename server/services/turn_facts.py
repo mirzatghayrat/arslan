@@ -263,6 +263,7 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
     from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
     from server.services import fact_dedup, memory_merge, personal_context
     from server.services.memory_repository import repository
+    from server.services.memory_tools_v2 import _shows
 
     ctx = personal_context.current()
     if ctx is None or ctx.no_learning or ctx.temporary:
@@ -289,7 +290,10 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
                     if merged.get("proposal_id"):
                         result.append(_saved(merged, content=content, status="proposed"))
                     continue
-                result.append(_saved(await repo.create(write, actor), content=content))
+                # As for the tools: a repeat never revives an entry this context can't show (review of #1071: a noticed
+                # repeat brought a quarantined or superseded entry back at version 2).
+                result.append(_saved(await repo.create(write, actor, shows=lambda entry_id: _shows(repo, ctx, entry_id)),
+                                     content=content))
         except MemoryError as exc:
             if exc.code not in {"credentials_not_memory", "memory_source_deleted", "memory_previously_deleted"}:
                 raise

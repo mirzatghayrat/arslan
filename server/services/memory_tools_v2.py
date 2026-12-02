@@ -336,12 +336,16 @@ async def note(args, caller):
     try:
         async with repository() as repo:
             current = await _note_set(repo, ctx.owner_id, member)
-            # With memory off the model is shown nothing of the set (`_listing`: no count, no size), so its entries take
-            # no room in this check either; otherwise a refused add would bound their size (review of #1064). The
-            # memory block still keeps each set within its budget (`personal_context._core`), newest first.
-            used = sum(len(row["text"]) for row in current if row["status"] == "active") if pc.may_show_memory(ctx) else 0
+            used = sum(len(row["text"]) for row in current if row["status"] == "active")
             listing = await _listing(repo, ctx, member, cap, used, current)
-            if action == "add" and used + len(text) > cap and not (match and await _shows(repo, ctx, match.id)):
+            # With memory off the model is shown nothing of the set (`_listing`: no count, no size), so a full set is not
+            # refused there: a refusal would bound the hidden entries' size (review of #1064). An add that doesn't fit
+            # waits for the user ("To sort") instead of taking effect, so it never pushes the user's older entries out
+            # of the memory block, which keeps each set newest first within its budget (review of #1071). The model is
+            # answered as for an add that fits (`_answer`: a write its context can't show answers as a fresh one).
+            full = action == "add" and used + len(text) > cap
+            hold = full and not pc.may_show_memory(ctx)
+            if full and not hold and not (match and await _shows(repo, ctx, match.id)):
                 # A merge into an entry the model can't see meets the check a fresh add meets (review of #1064): only
                 # one into an entry it sees, which takes no new room, goes past a full set.
                 return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full",
@@ -355,13 +359,13 @@ async def note(args, caller):
                 if member == "about_you" and merged.get("proposal_id"):
                     _tell_the_window(ctx, {"ok": True, **merged})
             elif action == "add":
-                if used + len(text) > cap:
+                if full and not hold:
                     return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full",
                                                                        "next_action": "replace or remove an entry by id, "
                                                                                       "then add"}))
                 result = await repo.create(MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"),
                                                        core=member, sensitivity=_flagged(args)), actor,
-                                           shows=lambda entry_id: _shows(repo, ctx, entry_id))
+                                           shows=lambda entry_id: _shows(repo, ctx, entry_id), wait=hold)
                 if member == "about_you":
                     _tell_the_window(ctx, {"ok": True, **result})
             else:

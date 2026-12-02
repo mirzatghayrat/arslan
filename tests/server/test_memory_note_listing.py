@@ -34,8 +34,10 @@ async def full_set(memory, monkeypatch):  # noqa: F811
 
 
 async def _listed(ctx):
-    out = await _write("memory_note", "Prefers tea", ctx=ctx)
-    assert out["code"] == "core_set_full", out
+    """The set's listing, through a replace aimed at no entry (a full set's refusal lists it too, but with memory off a
+    full add is held for the user instead, review of #1071)."""
+    out = await _write("memory_note", "Prefers tea", ctx=ctx, action="replace", entry={"id": "not-in-the-set"})
+    assert out["code"] == "memory_note_not_in_set", out
     return sorted(row["text"] for row in out["entries"]), out.get("withheld")
 
 
@@ -57,11 +59,14 @@ async def test_the_listing_shows_only_what_the_memory_block_could(full_set, ctx,
 
 
 async def test_the_probe_a_sensitive_waiting_entry_never_reaches_a_cloud_model_with_memory_off(full_set):
-    out = await _write("memory_note", "Prefers tea",
-                       ctx=dataclasses.replace(_ctx(), model_is_local=False, no_memory=True, allow_sensitive=True))
+    ctx = dataclasses.replace(_ctx(), model_is_local=False, no_memory=True, allow_sensitive=True)
+    out = await _write("memory_note", "Prefers tea", ctx=ctx)
+    # With memory off a full set is not refused (a refusal would bound the hidden entries' size): the add is held for
+    # the user, and the answer lists nothing of the set (review of #1071).
     assert "Lyon" not in str(out) and "pills" not in str(out)
-    assert out["entries"] == [] and "withheld" not in out and "used_chars" not in out
-    assert "ask the user" in out["next_action"]
+    assert "entries" not in out and "withheld" not in out and "used_chars" not in out
+    listed = await _write("memory_note", "Prefers tea", ctx=ctx, action="replace", entry={"id": "not-in-the-set"})
+    assert listed["entries"] == [] and "withheld" not in listed and "used_chars" not in listed
 
 
 # -- round 1 (max review) ------------------------------------------------------------------------------
