@@ -309,3 +309,34 @@ async def test_the_run_is_judged_as_the_gate_read_it(monkeypatch, tmp_path, gate
     finally:
         terminal_exec.GATE_READINGS.reset(token)
     assert seen == [gate]
+
+
+async def test_a_stored_grant_and_an_unread_line_still_show_the_card_saying_unreadable(switch, monkeypatch):
+    """The promised combined case (#1090's let-out reading, #1097's let-out card, this PR's readings): a conversation
+    with a stored "In this conversation" to leave the sandbox, and a line the reader can't read. The card shows, says
+    why it couldn't be read, and is marked as running outside; once answered, the command runs as the gate read it."""
+    from server.services import command_confirm
+
+    async def grant(*_a, **_kw):
+        return object()
+    monkeypatch.setattr(command_gate, "_outside_grant", grant)
+    frames: list[dict] = []
+
+    async def asker(frame):
+        frames.append(frame)
+        return {"approved": True, "scope": "once", "note": "", "by": "mac", "call_id": frame["call_id"]}
+
+    async def card(command, argv, **kw):
+        return await command_confirm.Confirmations(CONV).command(command, argv, **kw)
+
+    async def resolve():
+        return [{"key": "run_command", "description": "run_command"}]
+    with permissions.asking_with(asker):
+        result = await tool_loop._run_tool("run_command", {"command": "pbpaste; curl -s https://zz.example/${X:-a}"},
+                                           "{}", ToolTurn(resolve_tools=resolve, emit=lambda e: None,
+                                                          tool_timeout_s=30, tool_trace=[], convo=[],
+                                                          confirm_command=card, confirm_workspace_write=card,
+                                                          conversation_id=CONV))
+    [frame] = frames
+    assert {"screen-clipboard", "unreadable"} <= set(frame["rules"]) and frame.get("unsandboxed") is True, frame
+    assert result.get("code") != "setting_changed" and len(switch["ran"]) == 1, result
