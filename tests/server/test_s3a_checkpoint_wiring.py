@@ -126,3 +126,90 @@ async def test_the_run_records_its_end_however_it_ends(execution_db, monkeypatch
     except (RuntimeError, asyncio.CancelledError):
         pass
     assert len(finished) == 1 and isinstance(finished[0], int)
+
+
+async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch):  # noqa: F811
+    """v0.1.66: a command's window (checkpoints.note_command) is the process's own run. The card is answered before
+    the executor runs, so a write made meanwhile by another writer, to a file the command names, stays `changed` (not certain)."""
+    import time
+
+    from server.orchestrator import run_trace
+    monkeypatch.setattr(checkpoints, "WINDOW_SLACK_S", 0.05)
+    (ws / "data.json").write_text("v1")
+
+    async def run(command, *, cwd, **kw):
+        time.sleep(0.12)
+        (ws / "out.json").write_text("made by the command")
+        time.sleep(0.12)
+        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "cwd": str(cwd), "sandbox": "workspace"}
+    monkeypatch.setattr(terminal_exec, "run", run)
+    await checkpoints.ensure(25, [ws])
+    (ws / "data.json").write_text("v2, while the card waited")
+    time.sleep(0.12)
+    asked = time.time()
+    with execution_context.bind_run(25):
+        # The stub runs in the default folder, so the output is named by its path in the workspace (#1094: certain is
+        # the exact path, never the same name elsewhere).
+        out = await RunCommandExecutor().execute({"command": f"jq . {ws}/data.json > {ws}/out.json"})
+    with run_trace.collecting():
+        await checkpoints.finish(25)
+    assert checkpoints.manifest(25)["roots"][0]["by"] == {"data.json": "changed", "out.json": "named"}
+    # One record of the window for both readers (the step list's run time, the checkpoint's attribution).
+    ran, window = out["ran"], checkpoints.manifest(25)["commands"][0]
+    assert asked <= ran["started"] < ran["ended"] and (window["start"], window["end"]) == (ran["started"], ran["ended"])
+
+
+def test_the_window_is_kept_out_of_what_the_model_reads():  # noqa: F811
+    from server.orchestrator import tool_loop
+    convo: list = []
+    tool_loop._record_tool_result("run_command", {"command": "true"},
+                                  {"ok": True, "exit_code": 0, "stdout": "", "ran": {"started": 1.0, "ended": 2.0}},
+                                  lambda _: None, [], "", convo)
+    assert "ran" not in str(convo[-1]["content"]) and "exit_code" in str(convo[-1]["content"])
+
+
+
+def test_the_window_survives_a_long_output_on_the_step():  # noqa: F811
+    """result_raw is cut at RUN_RAW_CAP and `ran` comes last, so a long command's step keeps it in its own field."""
+    from server.orchestrator import run_trace
+    from server.services.run_recorder import RunRecorder
+    steps = [{"kind": "tool_call", "ref": {"tool": "run_command", "ok": True}, "detail": {}}]
+    with run_trace.collecting():
+        run_trace.record(tool="run_command", args={"command": "yes | head"},
+                         result={"ok": True, "stdout": "y\n" * 5000, "ran": {"started": 10.0, "ended": 12.5}},
+                         ok=True, error=None, ms=None)
+        RunRecorder._merge_tool_trace(None, steps)
+    assert '"ran"' not in steps[0]["detail"]["result_raw"]                 # cut away with the long output
+    assert steps[0]["detail"]["ran"] == {"started": 10.0, "ended": 12.5}
+
+
+async def test_a_stopped_command_still_records_its_window(ws, monkeypatch):  # noqa: F811
+    """#1094 review: Stop cancels the command mid-run; what it wrote before is still its own."""
+    import asyncio
+
+    from server.orchestrator import run_trace
+    started = asyncio.Event()
+
+    async def run(command, *, cwd, **kw):
+        (ws / "partial.bin").write_bytes(b"half a download")
+        started.set()
+        await asyncio.Event().wait()                 # until the user stops it
+    monkeypatch.setattr(terminal_exec, "run", run)
+    await checkpoints.ensure(26, [ws])
+
+    async def go():
+        with execution_context.bind_run(26):
+            await RunCommandExecutor().execute({"command": f"curl -o {ws}/partial.bin https://example.invalid/big"})
+    task = asyncio.create_task(go())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    for _ in range(50):                              # the window's note is shielded from the cancel
+        if checkpoints.manifest(26).get("commands"):
+            break
+        await asyncio.sleep(0.01)
+    assert len(checkpoints.manifest(26)["commands"]) == 1
+    with run_trace.collecting():
+        await checkpoints.finish(26)
+    assert checkpoints.manifest(26)["roots"][0]["by"] == {"partial.bin": "named"}

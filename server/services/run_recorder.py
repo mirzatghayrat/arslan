@@ -511,6 +511,8 @@ class RunRecorder:
                             "result_raw": entry["result_raw"], "error": entry.get("error")}
             if entry.get("paths"):
                 s["detail"]["paths"] = entry["paths"]      # INB6: run_trace.record
+            if entry.get("ran"):
+                s["detail"]["ran"] = entry["ran"]          # v0.1.66: the process's window, whatever result_raw kept
             if entry.get("card_wait_ms") is not None and entry.get("tool") == s["ref"].get("tool"):
                 s["detail"]["card_wait_ms"] = entry["card_wait_ms"]   # v0.1.66: run_trace.note_card_wait
             # SBX-7: the denial code only lands on a step of the same tool (a guard from pairing by order).

@@ -71,11 +71,12 @@ async def test_each_turn_lists_its_paths_and_what_happened_to_them_newest_first(
     b = await _turn(client, ws, lambda: (ws / "new.txt").write_text("newer!"))
     body = (await _changes(client)).json()
     assert [t["run_id"] for t in body["turns"]] == [b, a]
+    # v0.1.66: written by no tool and named by no command of the run: changed while it ran (`by`: changed).
     assert body["turns"][1]["paths"] == [
-        {"folder": str(ws), "path": "new.txt", "kind": "made"},
-        {"folder": str(ws), "path": "notes.md", "kind": "edited"},
-        {"folder": str(ws), "path": "old.txt", "kind": "deleted"}]
-    assert body["turns"][0]["paths"] == [{"folder": str(ws), "path": "new.txt", "kind": "edited"}]
+        {"folder": str(ws), "path": "new.txt", "kind": "made", "by": "changed", "group": "changed"},
+        {"folder": str(ws), "path": "notes.md", "kind": "edited", "by": "changed", "group": "changed"},
+        {"folder": str(ws), "path": "old.txt", "kind": "deleted", "by": "changed", "group": "changed"}]
+    assert body["turns"][0]["paths"] == [{"folder": str(ws), "path": "new.txt", "kind": "edited", "by": "changed", "group": "changed"}]
     assert body["turns"][0]["undone"] is False and body["turns"][0]["at"]
 
 
