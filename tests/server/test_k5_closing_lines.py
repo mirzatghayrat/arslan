@@ -32,7 +32,7 @@ async def test_after_two_tool_steps_the_next_request_asks_for_the_four_lines(mon
     assert all(CLOSING not in str(c["system"]) for c in calls)
     note = _status(calls[2])
     # v0.1.66 (restriction inventory item 5): one line, only when something is unverified, in the reply's language
-    assert "one short line" in note and "If everything was checked, add nothing" in note
+    assert "one short line" in note and "If everything was done and checked, add nothing" in note
     assert "in the reply's language" in note and "unverified: …" in note and "未核对" in note and "没查到" not in note
     assert "four" not in note
 
