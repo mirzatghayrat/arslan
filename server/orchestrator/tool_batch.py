@@ -122,6 +122,13 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
     # answer, never spoken, not on the phone (the Bridge maps no `note`).
     for update in _progress_updates(a, resp):
         emit({"type": "note", "text": update[:400]})
+    # resp.content is narration — surface it as an ephemeral note ONLY, never final. K8a: unless it
+    # passed the window and went out as the answer, where it stays (and in the stored answer).
+    # v0.1.66: before the calls it introduces, not after the batch ran: "I'll check X first" reads before
+    # "Ran X", live and in the run record (run_recorder._derive_steps puts a note on the next call).
+    narration = agent_status.strip_echo((resp.content or "").strip())
+    if narration and not (stream is not None and stream.released):
+        emit({"type": "note", "text": narration[:400]})
     # A reply cut by the output limit may carry incomplete arguments in
     # ANY of its calls: execute none of them (0.1.49 S6).
     cut_off = getattr(resp, "finish_reason", None) == "length"
@@ -166,11 +173,6 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
     if steerable and steer_box and not cut_off:
         # The boundary after the batch: what waits joins the turn (no await between take and read).
         _read_steers(steering.take(steer_box), convo, state.steers)
-    # resp.content is narration — surface it as an ephemeral note ONLY, never final. K8a: unless it
-    # passed the window and went out as the answer, where it stays (and in the stored answer).
-    narration = agent_status.strip_echo((resp.content or "").strip())
-    if narration and not (stream is not None and stream.released):
-        emit({"type": "note", "text": narration[:400]})
     state.pending_feedback = len(convo) - history_start
     return None
 
