@@ -348,8 +348,20 @@ _SECRETS = (".ssh", "Library/Keychains", ".aws", ".config/gcloud", ".kube", ".do
             # install: cargo publish (`credentials`, `credentials.toml`), gem push, git's credential store under XDG,
             # dart pub publish, Terraform Cloud, and the GitLab and hub CLIs (as gh's). `.npmrc`, `.pypirc`,
             # `.docker/config.json` and `.netrc` are above.
-            ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".config/git/credentials",
+            ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".local/share/gem/credentials",
+            ".config/git/credentials",
             ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub")
+
+
+#: v0.1.66 (#1110 review): build configs that can hold a publish token but that installs and builds read, so a command
+#: Arslan reads keeps reading them; closed for a command it can't read (#1104 hands `unread` to the profile): Yarn 2+'s
+#: `npmAuthToken` (publishes to the npm and Yarn registries), Composer's tokens (private package hosts, GitHub).
+_UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.json")
+
+
+def unread_secrets() -> list[Path]:
+    """The files closed to a command Arslan can't read, on top of `user_secrets` (`_UNREAD_SECRETS`, resolved)."""
+    return _resolved(Path.home() / name for name in _UNREAD_SECRETS)
 
 
 def user_secrets() -> list[Path]:

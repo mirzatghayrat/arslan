@@ -12,7 +12,8 @@ import pytest
 
 from server.services import command_sandbox, terminal_exec
 
-NEW = (".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".config/git/credentials",
+NEW = (".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".local/share/gem/credentials",
+       ".config/git/credentials",
        ".pub-cache/credentials.json", ".terraform.d/credentials.tfrc.json", ".config/glab-cli/config.yml",
        ".config/hub")
 ALREADY = (".npmrc", ".pypirc", ".docker/config.json", ".netrc")
@@ -48,3 +49,15 @@ async def test_a_sandboxed_command_cant_read_any_of_them(home, tmp_path):
     control.write_text(f"{STAND_IN}\n")
     assert STAND_IN in (await terminal_exec.run(f"cat {control}", cwd=work, sandbox=True, offline=True,
                                                 timeout_s=30))["stdout"]
+
+
+def test_the_build_configs_that_hold_tokens_are_closed_only_for_a_command_arslan_cant_read(home):
+    """#1110 review: Yarn 2+'s and Composer's configs, which installs read: listed for the unread profile (#1104), not
+    in `user_secrets`, so a command Arslan reads keeps them."""
+    unread = {command_sandbox._real(home / name) for name in (".yarnrc.yml", ".composer/auth.json",
+                                                             ".config/composer/auth.json")}
+    for path in unread:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{STAND_IN}\n")
+    assert unread <= set(command_sandbox.unread_secrets())
+    assert not unread & set(command_sandbox.user_secrets())
