@@ -102,7 +102,9 @@ def _instance_calls(data_dir: str | None) -> list[dict] | None:
         except ValueError:
             continue
         out.append({"tool": str(ref.get("tool")), "ok": bool(ref.get("ok")),
-                    "args": str(detail.get("args_full") or detail.get("args_summary") or "")})
+                    "args": str(detail.get("args_full") or detail.get("args_summary") or ""),
+                    "result": f'{detail.get("result_raw") or ""} {detail.get("error") or ""}'.strip(),
+                    "denial": ref.get("denial")})        # SBX-7: "eperm" / "proxy", kept whole however long the output
     return out or None
 
 
@@ -126,13 +128,14 @@ def calls(run: str, data_dir: str | None = None) -> list[dict] | None:
             continue
         if f.get("type") == "tool_call":
             out.append({"tool": str(f.get("tool")), "args": str(f.get("args_summary") or f.get("args") or ""),
-                        "ok": None})
+                        "ok": None, "result": ""})
         elif f.get("type") == "propose_run_command":
-            out.append({"tool": "command_card", "args": str(f.get("command") or ""), "ok": True})
+            out.append({"tool": "command_card", "args": str(f.get("command") or ""), "ok": True, "result": ""})
         elif f.get("type") == "tool_result":
             pending = next((c for c in out if c["ok"] is None and c["tool"] == str(f.get("tool"))), None)
             if pending is not None:
                 pending["ok"] = bool(f.get("ok"))
+                pending["result"] = f'{f.get("summary") or ""} {f.get("error") or ""}'.strip()   # cut by the frame
     return out
 
 

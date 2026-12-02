@@ -68,6 +68,7 @@ def test_outside_floor(T, A, monkeypatch):
 (deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
+(deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}
 (allow file-read* (literal "<T>/copy.txt"))
 """
@@ -78,6 +79,7 @@ def test_outside_floor(T, A, monkeypatch):
 (deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
+(deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}
 """
     # SBX-5 CAP6b: the plugin folder, once CAP7 names it, closes with the skills.

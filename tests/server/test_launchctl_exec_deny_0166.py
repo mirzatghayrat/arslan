@@ -131,11 +131,34 @@ def gate(monkeypatch):
 @pytest.mark.parametrize("command", ["launchctl bootout gui/501/ai.arslan.helper",   # first: an agent Arslan may add
                                      "launchctl disable gui/501/zz.example", "launchctl unload -w x.plist",
                                      "launchctl bootout gui/501/zz.example", "ls && launchctl remove zz.example"])
-async def test_an_acting_verb_in_the_sandbox_is_refused_before_any_card(gate, command):
+async def test_an_acting_verb_in_the_sandbox_goes_straight_to_the_card_that_leaves_it(gate, command):
+    """S1-R1 replaced #1052's refusal before any card with routing; the outcome is the same: it runs only outside, after
+    that card, with no reason of the model's on it, and launchctl starts there only on the user's own click (this stub's
+    yes isn't one, so the floor still holds it: `holds_launchctl`)."""
     cards = []
-    result = await command_gate.check("run_command", {"command": command}, _turn(cards))
-    assert result["error"] == command_gate.LAUNCHCTL_REFUSAL and result["note"] == command_gate.LAUNCHCTL_NOTE
-    assert result["executed"] is False and cards == []
+    plan = await command_gate.check("run_command", {"command": command, "why": "stand-in reason"}, _turn(cards))
+    assert isinstance(plan, command_gate.CommandPlan) and plan.run_outside and plan.holds_launchctl
+    assert [kw.get("sandbox") for kw in cards] == ["outside"] and not cards[0].get("why")
+
+
+@pytest.mark.parametrize("command", ["launchctl disable gui/501/zz.example", "ls && launchctl remove zz.example"])
+async def test_with_nobody_to_click_or_in_a_sub_session_it_never_runs(gate, monkeypatch, command):
+    import dataclasses
+    refused = await command_gate.check("run_command", {"command": command},
+                                       dataclasses.replace(_turn([]), confirm_command=None))
+    assert refused["executed"] is False and refused["ok"] is False
+    assert command_gate.ROUTED_NOTE.split("(")[0] in refused["note"]
+    monkeypatch.setattr(settings_service, "run_sub_folder", lambda: ("stand-in",))
+    sub = await command_gate.check("run_command", {"command": command}, _turn([]))
+    assert sub["executed"] is False and "sub-session" in sub["error"]
+
+
+def test_full_access_still_asks_for_it():
+    """#1052's guarantee under S1-R1: the card it is routed to names its rules, so Full access never answers it."""
+    from server.services import permissions as perms
+    request = perms.Request(kind="outside", target="*", title="t", detail="launchctl disable gui/501/zz.example",
+                            frame={"rules": ["outside-reach"]})
+    assert not perms._widened(request, "full_access")
 
 
 async def test_asked_to_leave_the_sandbox_it_gets_the_outside_card(gate):

@@ -1314,6 +1314,13 @@ def runs_launchctl(command: str) -> bool:
     return bool(_launchctl_words(_command_words(str(command or ""))))
 
 
+def runs_crontab(command: str) -> bool:
+    """S1-R1: one of the reader's commands is crontab (any form). `login-items` routes to the card that leaves the
+    sandbox for launchd and `defaults`, and keeps its own card for crontab (the S1 table: crontab isn't measured)."""
+    return any(words and words[0].rsplit("/", 1)[-1].lower() == "crontab"
+               for words in _command_words(str(command or "")))
+
+
 def launchctl_acts(command: str) -> bool:
     """A launchctl command the reader reads, with a verb that isn't a read (`_launchctl_words`)."""
     return _reaches_outside(_launchctl_words(_command_words(str(command or ""))))
