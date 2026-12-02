@@ -172,3 +172,31 @@ describe("live and reloaded agree", () => {
     expect(planOf(many)).toHaveLength(12);
   });
 });
+
+
+describe("#1093 round 2 follow-ups", () => {
+  const tt = (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k);
+
+  it("says a failed command with no exit code didn't finish, and reads a code from the summary", async () => {
+    const { stepWords } = await import("../lib/process");
+    const cancelled = stepWords({ tool: "run_command", status: "error", argsSummary: '{"command": "python3 x.py"}' }, tt);
+    expect(cancelled).toContain("process.notFinished");
+    const exited = stepWords({ tool: "run_command", status: "error", argsSummary: '{"command": "ls"}', summary: "exit 2" }, tt);
+    expect(exited).toContain('process.exit:{"code":2}');
+  });
+
+  it("reads a legacy {command, argv} live step as what ran", async () => {
+    const { stepWords } = await import("../lib/process");
+    const live = stepWords({ tool: "run_command", status: "ok",
+      argsSummary: JSON.stringify({ command: "git", argv: ["commit", "-m", "fix it"] }) }, tt);
+    expect(live).toBe(`process.t_run_command_x:${JSON.stringify({ x: "git commit -m 'fix it'" })}`);
+  });
+
+  it("leaves note steps out of the replay's timed rows", async () => {
+    const { toUiRun } = await import("../api/adapters");
+    const step = (seq: number, kind: string, ref: Record<string, unknown> = {}) => ({ seq, kind, ref, detail: {}, duration_ms: 0 });
+    const ui = toUiRun({ run: { id: 1 } as never, evaluations: [], artifacts: [],
+      steps: [step(0, "tool_call", { tool: "read_file", ok: true }), step(1, "note")] } as never, tt);
+    expect(ui.steps.map((s) => s.kind)).toEqual(["tool_call"]);
+  });
+});
