@@ -990,7 +990,8 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     said = card_purpose.shown_name(args.get("why"), 300)
     approved = await confirm_command(command, argv, **({"why": said} if said else {}), **d.net_kw,
                                      **_delete_kw(d, d.run_outside), **d.out_kw,
-                                     **({"run_later": d.later_line} if d.lift and d.later_line else {}))
+                                     **({"run_later": d.later_line} if d.lift and d.later_line else {}),
+                                     **({"let_out": True} if d.outside else {}))   # v0.1.66: it runs outside already
     if not approved:
         result = {"ok": False, "error": _declined("user declined this command", "this command")}
         return result
