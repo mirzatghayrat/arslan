@@ -99,3 +99,15 @@ def test_the_windows_confirm_command_hands_let_out_on():
     assert {k.arg: ast.unparse(k.value) for k in call.keywords}.get("let_out") == "let_out"
 
 
+
+
+async def test_a_let_out_card_is_read_and_titled_as_running_outside(execution_db, gate):
+    """#1097 review: `let_out` reads the command as running outside (as `outside` does), so the phone's heading says
+    so first ("No sandbox · …") and the rules read the outside way."""
+    from server.services import command_confirm
+    asker = _Asker()
+    with permissions.asking_with(asker):
+        await command_confirm.Confirmations("c-let-out").command("git push origin main", [], why="ship it",
+                                                                let_out=True)
+    frame = asker.frames[0]
+    assert frame["title"].startswith("No sandbox · ") and frame["unsandboxed"] is True, frame["title"]

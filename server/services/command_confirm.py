@@ -92,7 +92,8 @@ class Confirmations:
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
-        outside = outside or sandbox == "outside"   # S2a-3 step 5: it runs outside the sandbox, so read it that way
+        # S2a-3 step 5: it runs outside the sandbox, so read it that way; so does a command already let out (#1097 review)
+        outside = outside or sandbox == "outside" or let_out
         risk = effective_risk(remote_host, command, argv, outside=outside)
         shell = terminal_policy.as_shell(command, argv)
         # S2a-3 step 4b: read from the folder the gate read (another machine's folder is not known here)

@@ -421,6 +421,8 @@ async def _dispatch(monkeypatch, command, executor, cards, **args):
         return False
     monkeypatch.setattr(command_gate, "_sandbox_enabled", yes)
     monkeypatch.setattr(command_gate, "_asks_for_everything", no)
+    # a Mac where seatbelt starts, on every runner (on Linux it can't, and every command there would run let out)
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
     monkeypatch.setitem(tool_loop.EXECUTORS, "run_command", executor)
     return await tool_loop._run_tool(
         "run_command", {"command": command, **args}, "{}", ToolTurn(resolve_tools=resolve, emit=lambda e: None,
@@ -914,9 +916,7 @@ async def test_after_outside_content_a_bare_shortcut_asks_for_the_network_this_t
             await _dispatch(monkeypatch, 'shortcuts run "Morning"', ex, cards)
     finally:
         untrusted.end_turn(seen)
-    # no second, network-only card; `let_out` where seatbelt can't start (a Linux CI runner), as it runs outside there
-    assert [{k: v for k, v in c.items() if k != "let_out"} for c in cards.calls] == [{"network": True}]
-    assert asker.frames == []
+    assert cards.calls == [{"network": True}] and asker.frames == []      # no second, network-only card
     assert ex.runs == ([(True, True)] if approve else [])
 
 

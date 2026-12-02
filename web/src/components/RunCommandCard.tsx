@@ -97,7 +97,9 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   // card to leave the sandbox such a line says it wasn't read whole. The user's decision (2026-12-02): that card
   // always shows the whole command, never folded, since the click on it is the boundary.
   const notRead = leadsWithReading && matched.includes("unreadable");
-  const unfolded = summary.unsure || !read || outside || notRead;
+  // The user's decision (2026-12-02): a card for a command that runs outside the sandbox (leaving it, or let out
+  // already) always shows the whole command; another card keeps SMART-8's fold.
+  const unfolded = summary.unsure || !read || leadsWithReading;
   const said = (why ?? "").trim();
   const shownPurpose = notRead && summary.purpose.key === "run" ? { ...summary.purpose, key: "notAllRead" } : summary.purpose;
   const reading = purposeText(t, deletePurpose(shownPurpose, deleteMode)) + (summary.more ? t("runcmd.purpose.more", { count: summary.more }) : "");

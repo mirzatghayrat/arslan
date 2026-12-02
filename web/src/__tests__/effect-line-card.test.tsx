@@ -135,6 +135,14 @@ describe("a card for a command already let out of the sandbox reads like the car
     expect(screen.getByTestId("runcmd-why")).toHaveTextContent("ship the fix");
   });
 
+  it("shows the whole command, even one read with certainty (the user's decision)", () => {
+    const pretty = "git push origin main";
+    card(pretty, { why: "ship the fix", unsandboxed: true, rules: ["git-push"], summary: serverSummary(pretty) });
+    expect(serverSummary(pretty).unsure).toBe(false);
+    expect(screen.getByTestId("runcmd-command")).toHaveTextContent(pretty);
+    expect(screen.queryByTestId("runcmd-show-command")).toBeNull();
+  });
+
   it("an unread line there says so and shows the command", () => {
     const pretty = 'ssh box "uptime';
     card(pretty, { why: "check", unsandboxed: true, rules: ["unreadable", "remote-shell"], summary: serverSummary(pretty) });
