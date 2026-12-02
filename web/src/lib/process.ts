@@ -89,7 +89,8 @@ function liveCommand(argsSummary: string | undefined): string {
     const args = JSON.parse(argsSummary ?? "") as { command?: unknown; argv?: unknown };
     if (typeof args.command === "string") {
       const argv = Array.isArray(args.argv) ? args.argv.map(String) : [];
-      return [args.command, ...argv].map((w, i) => (i === 0 || /^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`)).join(" ");
+      if (!argv.length) return args.command;                         // as_shell: a plain line stays as written
+      return [args.command, ...argv].map((w) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`)).join(" ");
     }
   } catch { /* cut at 200: the command alone */ }
   return argValue(argsSummary, "command");
@@ -177,7 +178,8 @@ export function fromSteps(steps: ToolStep[] | undefined): ProcessEntry[] {
 /** The footer row from entries (live) — the same count the server gives a reloaded reply. */
 export function summarize(entries: ProcessEntry[], ms: number | null, usage?: StreamUsage | null): ProcessSummary {
   const tools = entries.filter((e) => e.kind === "tool");
-  return { steps: tools.length, failed: tools.filter((e) => e.status === "error").length, ms, usage: usage ?? null };
+  return { steps: tools.length, failed: tools.filter((e) => e.status === "error").length, ms, usage: usage ?? null,
+    plan: tools.some((e) => e.tool === "update_plan" && e.status === "ok") };
 }
 
 /** Consecutive finished steps of a reading/searching family fold into one expandable line. */

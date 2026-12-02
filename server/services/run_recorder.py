@@ -260,6 +260,9 @@ class RunRecorder:
                     detail["review"] = ev["review"]        # the phone's quick review (tool_review)
                 if call_ev.get("narration"):
                     detail["narration"] = call_ev["narration"]
+                if isinstance(ev.get("plan"), list):
+                    # v0.1.66 plan card: the accepted list whole (args_full is cut at 2000; 12 items of 160 aren't)
+                    detail["plan"] = ev["plan"]
                 add("tool_call", {"tool": ev.get("tool"), "ok": bool(ev.get("ok"))}, detail, call_ts, ts, call_idx,
                     call=self._event_calls.get(call_idx))
                 pending_tool = None

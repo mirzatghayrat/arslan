@@ -164,6 +164,8 @@ export interface ProcessSummary {
   steps: number;
   failed: number;
   ms: number | null;
+  /** v0.1.66: the turn kept a plan (update_plan), so its reply opens with the plan card showing. */
+  plan?: boolean;
   usage?: StreamUsage | null;
 }
 

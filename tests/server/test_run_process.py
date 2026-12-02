@@ -234,3 +234,21 @@ def test_a_command_that_left_the_sandbox_is_marked_so():
     view = run_process.plain("run_command", {"command": "brew install jq", "why": "Install jq."},
                              {"exit_code": 0, "sandbox": "outside"}, ok=True)
     assert view["outside"] is True and view["why"] == "Install jq."
+
+
+def test_a_long_plan_survives_reload_as_the_live_frame_showed_it():
+    """#1096 review: 12 items of 160 characters is past args_full's 2000-character cap, so the plan's JSON no longer
+    parses there. The recorder keeps the frame's list on the step, and the reloaded card reads that."""
+    from server.orchestrator.turn_plan import items_of
+    args = {"items": [{"text": f"{i:02d} " + "x" * 157, "status": "done" if i < 3 else "pending"} for i in range(12)]}
+    frame_plan = items_of(args)                                       # what tool_loop puts on the live frame
+    full = json.dumps(args)
+    assert len(full) > 2000 and len(frame_plan) == 12
+    steps = _recorder([
+        {"type": "tool_call", "tool": "update_plan", "args_summary": full[:200]},
+        {"type": "tool_result", "tool": "update_plan", "ok": True, "summary": "3/12 done", "plan": frame_plan},
+    ])._derive_steps("answer")
+    step = [s for s in steps if s["kind"] == "tool_call"][0]
+    step["detail"]["args_full"] = full[:2000]                          # as run_trace._cap leaves it
+    rows = [RunStep(run_id=1, seq=0, kind="tool_call", ref=step["ref"], detail=step["detail"])]
+    assert run_process.entries(rows, raw=False)[0]["detail"]["items"] == frame_plan

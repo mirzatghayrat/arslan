@@ -129,7 +129,10 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                "count": result.get("count") if isinstance(result.get("count"), int) else len(result.get("hits") or result.get("results") or [])}
     elif tool == "update_plan":
         from server.orchestrator.turn_plan import items_of
-        out = {"view": "plan", "items": items_of(args)}
+        # The step's own list (the frame's, kept whole by the recorder) first: args_full is cut at 2000 characters
+        # and a plan of 12 items of 160 is longer, so its JSON no longer parses there (#1096 review).
+        kept = result.get("_plan")
+        out = {"view": "plan", "items": items_of({"items": kept}) if isinstance(kept, list) else items_of(args)}
     elif tool.startswith("mcp_"):
         out = {"view": "mcp", "args": _kv(args), "head": _head(_mcp_text(result))}
     else:
@@ -254,7 +257,8 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
         entry = {"kind": "tool", "tool": tool, "ok": ok, "ms": s.duration_ms, "at": utc(s.started_at),
                  **_wait_and_run(s.duration_ms, detail.get("ran")),
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
-                 "detail": plain(tool, _args(detail), _result(detail), ok=ok, summary=detail.get("summary") or "")}
+                 "detail": plain(tool, _args(detail), _result(detail) | ({"_plan": detail["plan"]} if isinstance(
+                     detail.get("plan"), list) else {}), ok=ok, summary=detail.get("summary") or "")}
         if ref.get("refused"):
             entry["refused"] = str(ref["refused"])          # RL1: refused before it ran, with the refusal's code
         if raw:
@@ -283,6 +287,8 @@ async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
         usd = item_usd(run.model, run.tokens_in, run.tokens_out, bool(run.tokens_estimated), run.provider)
         out[run_id] = {
             "steps": steps, "failed": failed, "ms": run.total_ms,
+            # v0.1.66: the turn kept a plan, so its reply opens with the plan card showing (the approved mock)
+            "plan": any(tool == "update_plan" and ok for tool, ok in per.get(run_id, [])),
             "usage": {"tokens_in": run.tokens_in, "tokens_out": run.tokens_out, "tokens_total": run.task_tokens or 0,
                       "estimated": bool(run.tokens_estimated), "usd": usd,
                       "models": [{"model": run.model, "provider": run.provider}] if run.model else []},
