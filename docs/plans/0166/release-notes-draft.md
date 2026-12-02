@@ -11,6 +11,10 @@ this into `docs/releases/v0.1.66.md`.
 - A call refused before it ran now shows as a failed step (#1073).
 - The card that asks to run a command outside the sandbox leads with what Arslan read from the command, and shows the
   whole command (#1080).
+- Copies of the same memory now show as one row in Memory, and deleting it deletes every copy. Before, a copy Arslan
+  had kept apart could stay after you deleted the one you saw (#1116).
+- After you edit a memory, an older copy with the old wording may appear as its own row; delete it if it's wrong
+  (#1116).
 - When Anthropic refuses requests carrying newer options (HTTP 403) but answers without them, Claude no longer fails
   every request. Arslan sends them again without those options. If that happens in two separate turns, it keeps using
   its basic mode for that model and key, and says so once: old tool results then aren't cleared on Anthropic's side,
