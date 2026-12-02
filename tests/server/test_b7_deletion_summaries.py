@@ -71,10 +71,10 @@ async def _run(db, conversation, *, status="completed", tools=()):
     return run
 
 
-async def _forget(entry):
+async def _forget(entry, copies=1):
     async with repository() as repo:
         current = await repo.get(entry["id"])
-        await repo.delete_entry(current.id, current.version, USER)
+        await repo.delete_entry(current.id, current.version, USER, expected_copies=copies)
 
 
 async def _left(db):
@@ -226,7 +226,7 @@ async def test_a_memory_that_reached_a_deleted_parent_clears_every_summary(store
 
 async def test_remember_landing_on_a_paused_entry_hands_nothing_back_and_cites_nothing(store):
     """The same words as an entry the user paused: the model is answered as for a fresh write (#1064), so nothing of
-    that entry reached the conversation: no receipt cites it, and the conversation keeps its summary."""
+    that entry reached the conversation: no receipt cites it. Its repeat is a copy beside it, deleted with it."""
     from server.orchestrator.tool_caller import ToolCaller, reset_caller, set_caller
     from server.registry.memory_executors import RememberExecutor
     from server.services import personal_context as pc
@@ -244,9 +244,11 @@ async def test_remember_landing_on_a_paused_entry_hands_nothing_back_and_cites_n
             out = await RememberExecutor().execute({"kind": "fact", "action": "append", "content": "Prefers green tea"})
     finally:
         reset_caller(token)
-    assert out["id"] == paused["id"] and out["version"] == 1 and out["status"] != "paused"
-    await _forget(paused)
-    assert await _left(store) == ["remembered", "untouched"]
+    assert out["id"] != paused["id"] and out["version"] == 1 and out["status"] != "paused"      # #1071, I2
+    await _forget(paused, copies=2)
+    # Deleting the paused entry also deletes the copy the model's repeat made beside it (I5, the user, 2026-12-03:
+    # one row, deleted together), and that copy came from "remembered": its summary may hold it, so it goes.
+    assert await _left(store) == ["untouched"]
 
 
 # -- round 2 (max review) ------------------------------------------------------------------------------
@@ -316,3 +318,21 @@ async def test_a_landing_on_an_entry_the_context_cannot_show_is_never_cited(stor
         cited = [(ref["id"], ref.get("revision")) for row in (await db.scalars(select(ContextReceiptRecord))).all()
                  for ref in row.receipt.get("used", []) if ref.get("kind") == "memory"]
     assert (stored["id"], stored["version"]) not in cited
+
+
+@pytest.mark.parametrize("tool", ["remember", "memory_note"])
+async def test_a_landing_on_an_entry_the_context_shows_is_cited(store, tool):
+    """The other side of the test above: a repeat that lands on an entry the model is shown is receipted by id, so the
+    conversation's summary goes when that entry is deleted. `memory_note` did not cite (review of #1058); `remember`'s
+    cite had no test (review of #1064: a `cite = False` mutant survived)."""
+    from tests.server.test_inb2_about_you_direct import _write
+    async with repository() as repo:
+        stored = await repo.create(MemoryWrite(content="Prefers green tea", kind="preference",
+                                               core="about_you" if tool == "memory_note" else None,
+                                               scope=MemoryScope(kind="global")), USER)
+    out = await _write(tool, "Prefers green tea")
+    assert out["id"] == stored["id"]
+    async with store() as db:
+        cited = [ref["id"] for row in (await db.scalars(select(ContextReceiptRecord))).all()
+                 for ref in row.receipt.get("used", []) if ref.get("kind") == "memory"]
+    assert stored["id"] in cited

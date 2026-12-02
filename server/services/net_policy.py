@@ -76,6 +76,9 @@ from arslan.aio import within
 #: Package registries and code hosts every sandboxed command may reach. github.com stays (⓪Plan Q2): a push already
 #: gets HR-2b's once-only push card, which nothing answers automatically, and the sandbox closes ~/.ssh and gh's
 #: credentials, so a command there can fetch but not sign in.
+#: v0.1.66 (#1104 review): package hosts that fetch from any origin a request names (Go's module proxy and checksum
+#: database relay `go get <any host>/…`), so a command Arslan can't read doesn't reach them unasked.
+UNREAD_RELAYS = frozenset({"proxy.golang.org", "sum.golang.org"})
 PACKAGE_HOSTS = frozenset({
     "pypi.org", "files.pythonhosted.org", "registry.npmjs.org", "registry.yarnpkg.com", "crates.io",
     "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "github.com", "codeload.github.com",
@@ -637,16 +640,17 @@ async def judge(host: str, conversation_id: str | None, *, turn_seen: bool = Fal
     return (await _judged(host, conversation_id, turn_seen=turn_seen))[0]
 
 
-async def _judged(host: str, conversation_id: str | None, *, turn_seen: bool = False) -> tuple[str, int | None]:
+async def _judged(host: str, conversation_id: str | None, *, turn_seen: bool = False,
+                  unread: bool = False, sites: dict[str, int] | None = None) -> tuple[str, int | None]:
     """`judge`, and the remembered site's rule when that rule is what let it through (#1103 review P2: its use is
     counted): judged without the remembered sites first; one that covers it turns any other verdict into `allow`, and
     is named only when that verdict was `outside_only`, the one the proxy refuses (`admits`)."""
     verdict = await _judged_without_rules(host, conversation_id, turn_seen=turn_seen)
     name = normalize(host)
     if verdict != "allow" and name is not None:
-        for remembered, rule_id in (await _remembered_rules()).items():
+        for remembered, rule_id in (sites if sites is not None else await _remembered_rules()).items():
             if _covers([remembered], name):
-                return "allow", rule_id if verdict == "outside_only" else None
+                return "allow", rule_id if verdict == "outside_only" or (unread and verdict == "unknown") else None
     return verdict, None
 
 
@@ -688,9 +692,15 @@ class Run:
     seen: Callable[[], bool]                # its turn's outside-content mark as it stands (`untrusted.turn_so_far`)
     asks: bool                              # someone can be asked here: only then does a grant count (S1)
     judged: bool                            # off: an MCP server (design item 7), or every run with the switch off
+    # v0.1.66 (loosening 2): a command Arslan can't read, run online: it may reach only `allow` hosts or this
+    # conversation's grants; an `unknown` host is refused as `outside_only` is (`admits`), and the card follows the run
+    unread: bool = False
     refused: list[str] = field(default_factory=list)       # what the proxy refused it, for its note and card
     granted: set[str] = field(default_factory=set)         # what a grant let through (one ledger row each)
     remembered: set[int] = field(default_factory=set)      # remembered sites' rules that let it through (one row each)
+    #: the remembered sites as `start_run` read them, for every connection of this run (the #1103 audit: the proxy
+    #: doesn't open the database per connection); None: read each time (a run not judged)
+    sites: dict[str, int] | None = None
     root: int | None = None                 # its process, once started (`bind`): the token works for its run only
     started: asyncio.Event = field(default_factory=asyncio.Event)       # set with `root`
     connections: set = field(default_factory=set)          # the proxy's connections of it (their tasks): `end_run`
@@ -702,14 +712,16 @@ _REFUSED_KEPT = 8
 _START_WAIT_S = 5
 
 
-async def start_run(command: str = "", *, judged: bool | None = None) -> Run:
+async def start_run(command: str = "", *, judged: bool | None = None, unread: bool = False) -> Run:
     """A run's token, registered until `end_run`, with what the proxy judges it by: this turn's conversation and job,
     its outside-content mark, and whether someone can be asked. `judged` None: the switch says."""
     from server.orchestrator import untrusted
     from server.services import background_jobs, permissions, tool_outputs
     run = Run(secrets.token_hex(16), tool_outputs.conversation.get(), background_jobs._inside_job.get(),
               command[:300], untrusted.turn_so_far(), permissions.current_asker() is not None,
-              await judging() if judged is None else judged)
+              await judging() if judged is None else judged, unread=unread)
+    if run.judged:
+        run.sites = await _remembered_rules()      # once a run: a rule given or taken back meanwhile counts next run
     _runs[run.token] = run
     return run
 
@@ -749,13 +761,20 @@ async def owns(run: Run, client, server) -> bool:
 
 async def admits(run: Run, host: str) -> bool:
     """The proxy's question for one connection of `run` to `host`: refused only when `host` is `outside_only` in its
-    conversation and no grant of that conversation lets it through; then it is kept on the run (`refused`)."""
+    conversation and no grant of that conversation lets it through; then it is kept on the run (`refused`).
+    v0.1.66 (loosening 2): for a command Arslan can't read (`run.unread`) an `unknown` host is refused the same way: a
+    send in a spelling the reader can't read reaches only sites the user approved (`allow`: package registries,
+    Settings › Sites, sites named in the conversation, remembered sites) or granted for this conversation. A
+    remembered site's use is counted where its rule decided (#1103 P2): for an unread run, an `unknown` it allowed too."""
     if not run.judged:
         return True
-    verdict, rule_id = await _judged(host, run.conversation_id, turn_seen=run.seen())
+    verdict, rule_id = await _judged(host, run.conversation_id, turn_seen=run.seen(), unread=run.unread,
+                                     sites=run.sites)
+    if run.unread and verdict == "allow" and _covers(UNREAD_RELAYS, normalize(host) or host.lower()):
+        verdict, rule_id = "unknown", None   # #1104 review: a relay to any host a module path names, not for unread
     if rule_id is not None:
         await _remembered_use(run, normalize(host) or host.lower(), rule_id)
-    if verdict != "outside_only":
+    if verdict == "allow" or (verdict == "unknown" and not run.unread):
         return True
     name = normalize(host) or host.lower()
     if run.asks and await _granted(run, name):
@@ -806,15 +825,19 @@ async def _grant(conversation_id: str | None, name: str):
 
 # ── what the command and the user are told ───────────────────────────────────
 
-def refusal_note(hosts, *, asks: bool | None = None) -> str:
+def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False) -> str:
     """What a refused run's result says, one sentence a host. `asks`: someone can answer the card (None: this turn
     says, `permissions.current_asker`). With nobody to ask (a scheduled run) the card was refused by policy, and a
-    scheduled run's Inbox entry offers no grant (S1), so the model is pointed to Settings' list instead."""
+    scheduled run's Inbox entry offers no grant (S1), so the model is pointed to Settings' list instead. `unread`
+    (#1104 review): a command Arslan couldn't read, refused a site nobody approved, outside content or not."""
     from server.services import permissions
     if asks is None:
         asks = permissions.current_asker() is not None
     then = (" The user can allow it for this conversation." if asks else
             " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites.")
+    if unread:
+        return " ".join(f"{host} was refused: Arslan couldn't read this command, so it may reach only sites the user "
+                        "approved, and this isn't one." + then for host in hosts)
     return " ".join(
         f"{host} was refused: " + ("after this conversation read outside content, only an address the user named or "
                                    "listed is allowed." if _address_like(normalize(host)) else
@@ -833,14 +856,17 @@ def _in_sub_session() -> bool:
     return isinstance(permissions.current_asker(), approvals.SubSessionAsker) or settings_service.run_sub_folder() != ()
 
 
-def request(host: str, command: str, *, before: bool = False, lang: str = "en", sub: bool = False):
+def request(host: str, command: str, *, before: bool = False, lang: str = "en", unread: bool = False,
+            sub: bool = False):
     """The card for one site (`offer` after a refused run, `preflight` before one: `before`), and what a grant's use
     records: only what is known, the site and the command (none, for the Inbox's answer: `allow_from_inbox`), never
     what it would send (the proxy doesn't see it). NET-b (net-design §4, §12): what was blocked, why, what to do.
     ACM (SMART-8): its heading in `lang`, the user's (the web shows a `network` title as already in it); the model's
     texts name it in English."""
     from server.services import card_purpose, permissions
-    why = (f"the address {host}, which you didn't name, after this conversation read outside content"
+    why = (f"{host}, a site you haven't approved: Arslan can't fully read this command, so it may reach only sites you "
+           "named, listed or remembered" if unread else
+           f"the address {host}, which you didn't name, after this conversation read outside content"
            if _address_like(normalize(host)) else
            f"{host}, a site that appeared only in outside content this conversation read (a page, a file or a tool's "
            "output), not one you named")
@@ -932,7 +958,7 @@ async def preflight(command: str, conversation_id: str | None) -> dict:
                                   f"it makes to {names} is refused."}
 
 
-async def offer(hosts, command: str, conversation_id: str | None) -> str:
+async def offer(hosts, command: str, conversation_id: str | None, *, unread: bool = False) -> str:
     """NET-a's card after a run the proxy refused sites in: one card for up to three, "In this conversation" (one
     `network:<host>` grant each), "Always" on the Mac where each is listable (a rule each, v0.1.66), or no. What the model is told of the answer. With nobody to ask (a
     scheduled run) the card goes where every card goes there (Codex round 1, F7): refused by policy, with nothing
@@ -943,20 +969,21 @@ async def offer(hosts, command: str, conversation_id: str | None) -> str:
         return ""
     names = ", ".join(shown)
     decisions = await _card(shown, command, permissions.Context(conversation_id,
-                                                                job_id=background_jobs._inside_job.get()))
+                                                                job_id=background_jobs._inside_job.get()), unread=unread)
     refused = next((decision for decision in decisions if not decision.allowed), None)
     if refused is None:
         return f"The user allowed {names} for this conversation: run the command again."
     return refused.model_text or f"The user did not allow {names}."
 
 
-async def _card(sites: list[str], command: str, context, *, before: bool = False) -> list:
+async def _card(sites: list[str], command: str, context, *, before: bool = False, unread: bool = False) -> list:
     """The card itself, asked before the run (`preflight`), after it (`offer`), or answered from the Inbox
     (`allow_from_inbox`)."""
     from server.services import card_purpose, permissions
     lang, names = await card_purpose.language(), ", ".join(sites)
     sub = _in_sub_session()
-    return await permissions.decide_many([request(site, command, before=before, lang=lang, sub=sub) for site in sites],
+    return await permissions.decide_many([request(site, command, before=before, lang=lang, unread=unread, sub=sub)
+                                          for site in sites],
                                          context, title=card_purpose.heading("netConnect", lang, host=names),
                                          model_title=card_purpose.heading("netConnect", "en", host=names))
 

@@ -270,3 +270,31 @@ async def test_a_card_asked_through_a_sub_sessions_asker_offers_no_always(execut
     with permissions.asking_with(Asker("c-parent", "c-sub")):
         await net_policy.offer([HOST], "curl https://evil.example/x", "c-sub")
     assert frames[0]["options"] == ["conversation"]
+
+
+async def test_a_run_reads_the_remembered_sites_once_however_many_connections(execution_db, monkeypatch):
+    """The #1103 audit: the proxy doesn't open the database per connection. A rule taken back while a run is going
+    counts from that run's next start."""
+    net_policy.note_outside("c-other", f"see https://{HOST}/x")
+    await _answer("c-given", "always")
+    reads = []
+    real = net_policy._remembered_rules
+
+    async def counted():
+        reads.append(1)
+        return await real()
+    monkeypatch.setattr(net_policy, "_remembered_rules", counted)
+    run = await net_policy.start_run("curl", judged=True)
+    run.conversation_id = "c-other"
+    for _ in range(20):
+        assert await net_policy.admits(run, HOST)
+    assert len(reads) == 1
+    from server.db import session as db_session
+    [rule] = await _rules()
+    async with db_session.AsyncSessionLocal() as db:
+        await permission_store.delete_rule(db, rule.id)
+        await db.commit()
+    assert await net_policy.admits(run, HOST)                         # this run: as it started
+    again = await net_policy.start_run("curl", judged=True)
+    again.conversation_id = "c-other"
+    assert not await net_policy.admits(again, HOST)                   # the next: taken back

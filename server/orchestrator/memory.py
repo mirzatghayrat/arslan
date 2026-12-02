@@ -67,23 +67,62 @@ async def turn_budget(conversation_id: str | None, *, has_images: bool = False) 
     from arslan.execution_budget import current
     from server.orchestrator import context_window
     fixed = _fixed_budget()
+    server_trims = False
     if fixed is not None:
         window, source, budget = None, "fixed", fixed
     else:
         try:
             from server.orchestrator import tool_loop
             adapter = await tool_loop._adapter_for_turn(has_images=has_images, conversation_id=conversation_id)
-            # report_provider, not provider_name: presets map ollama onto the "openai" wire protocol.
-            provider = getattr(adapter, "report_provider", None) or getattr(adapter, "provider_name", None)
-            window, source = context_window.window_for(getattr(adapter, "model", None), provider=provider,
-                                                       base_url=getattr(adapter, "base_url", "") or "")
-            budget = context_window.history_budget(window)
+            window, source, server_trims = _window_of(adapter)
+            # v0.1.66 (7): the raises only where the provider clears old tool results itself (limits_for's comment).
+            budget = context_window.history_budget(window, server_trims=server_trims)
         except Exception:  # noqa: BLE001 — the budget is never a reason for a turn to fail
             window, source, budget = None, "unresolved", context_window.FLOOR
+    # v0.1.66 (7): the turn's other limits by the same window (today's when it is unknown or fixed). The tool loop sets
+    # them again from the model that actually answers (limits_for_adapter), which wins.
+    context_window.use(context_window.limits_for(window, server_trims=server_trims))
     run_budget = current()
     if run_budget is not None:
         run_budget.note_history(window=window, source=source, budget=budget)
     return budget
+
+
+class _FreshTurn:
+    """A turn's recovery state before its first step: no fallback to the legacy path yet (model_step._server_trims)."""
+    legacy = False
+
+
+def _window_of(adapter) -> tuple[int, str, bool]:
+    """(window, its source, whether the provider clears old tool results itself) for an adapter."""
+    from server.orchestrator import context_window
+    from server.orchestrator.model_step import _server_trims
+    # report_provider, not provider_name: presets map ollama onto the "openai" wire protocol.
+    provider = getattr(adapter, "report_provider", None) or getattr(adapter, "provider_name", None)
+    base_url = getattr(adapter, "base_url", "") or ""
+    window, source = context_window.window_for(getattr(adapter, "model", None), provider=provider, base_url=base_url)
+    trims = _server_trims(adapter, _FreshTurn())
+    if not trims and context_window._self_hosted(base_url):
+        # #1112 round 2: a "claude" id at a self-hosted address keeps Claude's window only where the provider clears old
+        # tool results itself. Off that path the window buys only history (3,276 -> 24,000), which is exactly where a
+        # local model behind a "claude" alias would overflow, so it keeps the local guess there.
+        window, source = context_window.LOCAL_WINDOW, "local"
+    return window, source, trims
+
+
+def limits_for_adapter(adapter):
+    """v0.1.66 (7), the audit: the turn's limits by the model that actually answers, set where the tool loop picks it.
+    `turn_budget` resolves the model on its own (and a run started inside a turn inherits the outer turn's limits), so
+    a run on a smaller model must never keep limits sized for a bigger one. A pinned budget or an adapter that can't be
+    read gets today's limits."""
+    from server.orchestrator import context_window
+    if _fixed_budget() is not None:
+        return context_window.Limits()
+    try:
+        window, _source, server_trims = _window_of(adapter)
+    except Exception:  # noqa: BLE001 — the limits are never a reason for a turn to fail
+        return context_window.Limits()
+    return context_window.limits_for(window, server_trims=server_trims)
 
 
 def _summary_token_cap() -> int:

@@ -324,9 +324,26 @@ async def run_folder():
 OFFLINE_UNREAD_NOTE = ("ran offline in the sandbox: Arslan can't fully read this command ({why}), so it ran with no "
                        "network and no card. If it needs the network, call run_command again with network: true; "
                        "the user is asked first.")
+#: v0.1.66 (loosening 2): what the model reads when an unread command ran online, judged by destination.
+UNREAD_ONLINE_NOTE = ("ran in the sandbox with no card, online through Arslan's proxy: Arslan can't fully read this "
+                      "command ({why}), so it may reach only sites the user approved (package registries, Settings › "
+                      "Sites, sites named in this conversation, remembered sites). Any other site it tried is refused, "
+                      "and the user is asked about it after the run.")
 
 
-async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: bool, outside_grant, cwd=None) -> bool:
+async def _unread_goes_online(d) -> bool:
+    """v0.1.66 (the restriction review's loosening 2, docs/plans/0166/unread-commands-online.md): an unread command
+    with no card runs online, judged by destination (`net_policy.Run.unread`), where a card can follow its run:
+    NET-a's "judge each site" is on, someone can be asked (not a scheduled fire), and it isn't a sub-session's. Plan
+    mode stays offline on its own path (B5's read-only plan); so does wrap-up (#1104 review: its offline mark,
+    `terminal_exec.OFFLINE`, is read here, so the gate doesn't say it ran online). A scheduled fire has nobody to ask."""
+    from server.services import net_policy, permissions, terminal_exec
+    return (not d.own and permissions.current_asker() is not None and not terminal_exec.OFFLINE.get()
+            and await net_policy.judging())
+
+
+async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: bool, outside_grant, cwd=None,
+                               online: bool = False, can_ask: bool = True) -> bool:
     """S2a-3 step 3 (design point 1): a command whose only rule is `unreadable` runs in the sandbox, offline, with no
     card, when all of these hold: the sandbox is on and can start; no "ask for every command"; the working folder is
     not home and does not hold it; the call has no `network: true` (that call gets today's card); and the
@@ -334,8 +351,11 @@ async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: b
     card callback takes this branch too (ruling 5)."""
     from server.services import terminal_policy
     # Hidden option commands intentionally share this shortcut: the sandbox kernel bounds their offline run.
+    # v0.1.66 (the audit): where it can go online, `network: true` takes the same path (the flag never makes it worse);
+    # so it does with nobody to ask (#1104 review), where its card would only be refused: it runs offline as without it
     return (verdict.level == "ask" and terminal_policy.ask_rules(command, cwd=cwd) == {terminal_policy.UNREADABLE}
-            and confined and outside_grant is None and args.get("network") is not True
+            and confined and outside_grant is None
+            and (online or args.get("network") is not True or not can_ask)
             and not await _asks_for_everything() and not await _work_folder_holds_home())
 
 
@@ -508,6 +528,8 @@ class CommandPlan:
     deletes_outside: bool = False
     confined: bool = False
     offline_reason: str = ""        # S2a-3 step 3: why it runs offline with no card (`unreadable`), for SBX-8's count
+    #: v0.1.66 (loosening 2): an unread command with no card runs online, judged by destination (`net_policy.Run.unread`)
+    unread_online: bool = False
     # HR-1 (ruling 2): out under the grant with no click on its own card, so the outside floor keeps the run-later
     # files unwritable. Only the user's click on this command's own card lifts that.
     holds_run_later: bool = False
@@ -695,6 +717,7 @@ class _Draft:
     kept_wrapped: bool = False
     network: dict = field(default_factory=dict)   # S2a-1 piece 2: {"offline", "note"} after outside content
     offline_reason: str = ""           # S2a-3 step 3: an unread command runs offline in the sandbox, with no card
+    unread_online: bool = False        # v0.1.66 (loosening 2): it runs online instead, judged by destination
 
     def _kept_for_comment(self) -> bool:
         """#1001 review MF2: in a sub-session even a plain script stays sandboxed (SUB5c, `_own_folder_holds`), so
@@ -707,7 +730,7 @@ class _Draft:
                            sandbox_on=self.sandbox_on, unwrapped=self.unwrapped, kept_wrapped=self.kept_wrapped,
                            kept_for_comment=self._kept_for_comment(),
                            network=self.network, deletes_outside=self.deletes_outside, confined=self.confined,
-                           offline_reason=self.offline_reason,
+                           offline_reason=self.offline_reason, unread_online=self.unread_online,
                            holds_run_later=self.run_outside and self.by_grant and not self.clicked,
                            holds_launchctl=(self.run_outside or not self.sandbox_on) and not self.clicked)
 
@@ -844,8 +867,14 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
     from server.services import command_sandbox, terminal_policy
     if d.wants_out and not d.run_outside:
         return await _outside_card(d, args, confirm_command, conversation_id)
+    online = await _unread_goes_online(d)
     if await _runs_offline_unread(d.command, args, d.verdict, confined=d.confined, outside_grant=d.outside_grant,
-                                  cwd=d.cwd):
+                                  cwd=d.cwd, online=online, can_ask=confirm_command is not None):
+        if online:
+            # v0.1.66 (loosening 2): no card, in the sandbox, online through the proxy, reaching only approved sites
+            d.unread_online = True
+            d.network = {"note": UNREAD_ONLINE_NOTE.format(why=d.verdict.reason[:200])}
+            return None
         # S2a-3 step 3: no card, in the sandbox, offline. The note says why and how to ask for the network.
         d.offline_reason = terminal_policy.UNREADABLE
         d.network = {"offline": True, "note": OFFLINE_UNREAD_NOTE.format(why=d.verdict.reason[:200])}
@@ -1107,9 +1136,12 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
 async def _network(d: _Draft, args: dict, conversation_id: str | None) -> dict | None:
     """The last stage: the network after outside content, unless the card's click answered it."""
     if not d.offline_reason:     # an unread command already runs offline: nothing after outside content can add to it
+        kept = d.network.get("note") if d.unread_online else None      # v0.1.66: the unread-online note stays
         d.network = {} if d.net_clicked else await _network_after_outside_content(
             d.command, args, sandbox_on=d.sandbox_on, run_outside=d.run_outside, unwrapped=d.unwrapped,
             conversation_id=conversation_id, cwd=d.cwd)
+        if kept:
+            d.network = {**d.network, "note": " ".join(filter(None, (kept, d.network.get("note"))))}
     if d.network.get("refused"):
         result = {"ok": False, "error": d.network["refused"]}
         return result

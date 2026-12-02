@@ -139,6 +139,7 @@ describe("every settings field the UI can edit is mappable", () => {
       voice_input_locale: { voiceInputLocale: "zh-CN" },
       voice_mode: { voiceMode: "conversation" },
       voice_endpoint_silence_ms: { voiceEndpointSilenceMs: 1200 },
+      tool_timeout_s: { toolTimeoutS: 45 },
     };
 
     const unmappable: string[] = [];

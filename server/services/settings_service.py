@@ -65,7 +65,9 @@ _PLAIN_KEYS = (
                # sites every sandboxed command may reach, a JSON list of hosts (default empty), checked and kept in one
                # spelling when PUT /settings saves it (SettingsIn). NET-b: Settings › Sandbox › Sites edits it (SandboxNetworkPanel).
                "sandbox_net_judgement", "sandbox_allowed_sites",
-               "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms")
+               "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms",
+               # v0.1.66 (7): seconds a tool may run when it declares no limit of its own (default 20; 10-120).
+               "tool_timeout_s")
 # Integer keys, handled like _PLAIN_KEYS but round-tripped through int() on read.
 _INT_KEYS = ("run_debug_retention_days",)
 # Secret keys stored encrypted, returned masked.
@@ -394,6 +396,16 @@ def default_workspace():
 
     override = "" if getattr(sys, "frozen", False) else os.environ.get("ARSLAN_DEFAULT_WORKSPACE", "").strip()
     return Path(override).expanduser() if override else Path.home() / "Arslan"
+
+
+async def tool_timeout_s(session: AsyncSession) -> float:
+    """v0.1.66 (7): the user's time limit for a tool that declares none, clamped to 10-120 s; 20 s unset or unreadable."""
+    from server.orchestrator.turn_state import TOOL_TIMEOUT_S
+    try:
+        value = float(await _get_raw(session, "tool_timeout_s") or 0)
+    except ValueError:
+        return TOOL_TIMEOUT_S
+    return min(120.0, max(10.0, value)) if value > 0 else TOOL_TIMEOUT_S
 
 
 async def workspace_dir(session: AsyncSession):

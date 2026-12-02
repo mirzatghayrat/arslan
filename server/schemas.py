@@ -88,6 +88,7 @@ class SettingsIn(BaseModel):
     voice_input_locale: str | None = None
     voice_mode: str | None = None
     voice_endpoint_silence_ms: str | None = None
+    tool_timeout_s: str | None = None        # v0.1.66 (7): seconds, 10-120 (clamped when read)
 
     @field_validator("sandbox_allowed_sites")
     @classmethod
@@ -167,6 +168,7 @@ class SettingsOut(BaseModel):
     voice_input_locale: str = ""
     voice_mode: str = ""
     voice_endpoint_silence_ms: str = ""
+    tool_timeout_s: str = ""
 
 
 class AccessTokenOut(BaseModel):

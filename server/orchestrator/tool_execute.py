@@ -7,7 +7,7 @@ import asyncio
 from arslan.aio import within
 from arslan.execution_budget import BudgetExceeded
 from server.orchestrator import command_gate, parallel_reads
-from server.orchestrator.turn_state import ToolTurn
+from server.orchestrator.turn_state import TOOL_TIMEOUT_S, ToolTurn
 
 # 0.1.62 F1: run_command's backstop stops this much before the turn's own timeout, so the order
 # is fixed: the command's limit first (with its output), this backstop next, the turn last.
@@ -73,7 +73,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 timeout = (max(0.0, min(float(own), budget.remaining_seconds() - _RUN_COMMAND_BACKSTOP_RESERVE_S))
                            if budget else float(own))
             else:
-                timeout = max(tool_timeout_s, float(own)) if isinstance(own, (int, float)) else tool_timeout_s
+                # v0.1.66 (7): a tool's own limit wins over the user's setting, as Settings says; the setting is for the
+                # rest. Its floor is the loop's limit capped at the built-in default: a tool's own limit under it gets
+                # that, as before, and a raised setting doesn't stretch a tool that declares less.
+                timeout = (max(min(tool_timeout_s, TOOL_TIMEOUT_S), float(own)) if isinstance(own, (int, float))
+                           else tool_timeout_s)
             return await within(executor.execute(admitted_args), timeout=timeout)
         runtime = current_task()
 
@@ -87,6 +91,7 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             git_config = terminal_exec.GIT_CONFIG.set(not outside and plan.git_config)   # HR-1b: the sandbox only
             once = terminal_exec.OPEN_ONCE.set(None if outside else plan.open_once)       # SBX-5b: the sandbox only
             only = terminal_exec.SANDBOX_ONLY.set(plan.sandbox_only)                # ASK1-b G2: a fire's command
+            unread = terminal_exec.UNREAD.set(tool_key == "run_command" and plan.unread_online)   # v0.1.66
             # v0.1.66: the settings the gate read; none where no gate ran (`NOT_A_COMMAND`)
             switch = terminal_exec.GATE_READINGS.set(plan.readings if tool_key == "run_command" else None)
             # B5: a plan-mode command runs read-only; the executor reads this conversation's mode again as it starts.
@@ -108,6 +113,7 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 terminal_exec.CONVERSATION.reset(whose)
                 terminal_exec.READ_ONLY.reset(read_only)
                 terminal_exec.SANDBOX_ONLY.reset(only)
+                terminal_exec.UNREAD.reset(unread)
                 terminal_exec.GATE_READINGS.reset(switch)
                 terminal_exec.OPEN_ONCE.reset(once)
                 terminal_exec.GIT_CONFIG.reset(git_config)
@@ -148,7 +154,8 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 from server.services import net_policy
                 asked = set(network.get("preflight_refused") or ())
                 answer = await net_policy.offer([host for host in result.pop("net_refused") if host not in asked],
-                                                command or result.get("command", ""), conversation_id)
+                                                command or result.get("command", ""), conversation_id,
+                                                unread=plan.unread_online)
                 if answer:
                     result["network_note"] = f"{result.get('network_note') or ''} {answer}".strip()
         # A stop goes back to the model with its note, to find another way (the calibration of 2026-11-07).

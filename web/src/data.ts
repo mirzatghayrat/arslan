@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceInputLocale: "",        // "" = follow the interface language
   voiceMode: 'push_to_talk',   // always-on listening is a choice, not a default
   voiceEndpointSilenceMs: 900, // measured default; see the V2 spec §3.1
+  toolTimeoutS: 20,            // v0.1.66 (7): a tool that declares no limit of its own
   language: 'en',
   theme: 'dark',
   telemetry: false,

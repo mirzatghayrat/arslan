@@ -173,9 +173,11 @@ async def test_after_outside_content_it_stays_offline_with_no_network_card(unrea
     assert asked == [] and ex.ran == [{"offline": True, "outside": False}]
 
 
-async def test_a_background_job_with_no_card_callback_takes_the_offline_branch(unread, monkeypatch):
+async def test_a_background_job_with_no_card_callback_takes_the_unread_branch_online(unread, monkeypatch):
+    """v0.1.66 (loosening 2): someone can be asked (the job's surface), so a card can follow the run: it runs online,
+    judged by destination, with no card (it ran offline before)."""
     ex, result, steps = await _gate(monkeypatch, {"command": STAND_IN}, None, asker=object())
-    assert ex.ran == [{"offline": True, "outside": False}] and steps[-1]["offline"] == tp.UNREADABLE
+    assert ex.ran == [{"offline": False, "outside": False}] and not steps[-1].get("offline")
 
 
 async def test_with_no_card_callback_and_home_it_is_refused_not_run(unread, monkeypatch):

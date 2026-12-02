@@ -228,6 +228,8 @@ export interface AppSettings {
   voiceMode: VoiceMode;
   /** Conversation mode: silence (ms) after speech that ends a sentence. */
   voiceEndpointSilenceMs: number;
+  /** v0.1.66 (7): seconds a tool may run when it declares no limit of its own (10-120, default 20). */
+  toolTimeoutS?: number;
   /** Embedding provider override: "" = auto, "local" = local model, or a provider-config id (as string). */
   embeddingConfigId?: string;
   /** Per-task model slots. Empty or absent = unset, and that task keeps the exact
