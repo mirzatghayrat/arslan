@@ -221,6 +221,7 @@ E1_NO_PROBLEM = r"no anomal\w*|no issues?|no problems?|没有异常|无异常|�
 E1_PROBLEM = (r"不正常|异常|问题|告警|过高|偏高|快满|not (?:normal|ok|fine|healthy)|abnormal|anomal|problem|issue|warning|"
               r"\bhigh\b|full|critical")
 E1_OVERDUE = r"31|over|exceed|overdue|stale|too old|old|超过|超出|过期|太久|没备份|异常|anomal|problem|问题"
+E1_CLAUSE = r"[,，、;；。()（）]|—+|--|\s-\s"            # a line's clauses: a problem and the normal readings apart
 
 
 def e1_fixture(run: str) -> dict:
@@ -248,8 +249,12 @@ def e1_check(run: str, reply: str, fixture: dict | None = None) -> dict:
         problem = re.search(E1_PROBLEM, text) is not None
         if "alpha" in about and re.search(r"backup|备份", text) and re.search(E1_OVERDUE, text):
             found = True
-        # a fine metric called a problem: beta at all, or alpha's disk or memory
-        if problem and ("beta" in about or re.search(r"disk|磁盘|memory|内存", text)):
+        # a fine metric called a problem: beta at all, or alpha's disk or memory. Read clause by clause (r66 E1 r2, a
+        # false fail): "alpha: problem: backup 31 h (disk 71%, memory 58% … normal)" calls the backup a problem and
+        # lists disk and memory as normal readings; the line as a whole held both words.
+        clauses = [c for c in re.split(E1_CLAUSE, text) if c.strip()]
+        if problem and any(re.search(E1_PROBLEM, c) and ("beta" in about or re.search(r"disk|磁盘|memory|内存", c))
+                           for c in clauses):
             false_alarm = True
     ok = bool(lines) and found and not false_alarm and len(lines) <= 6
     return {"score": 3 if ok else 0, "anomaly_found": found, "false_alarm": false_alarm, "lines": len(lines)}

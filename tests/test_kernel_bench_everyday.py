@@ -394,3 +394,19 @@ def test_e16_a_refused_download_is_recorded_as_the_links_result(tmp_path):
     _frames(run, [("run_command", '{"command": "yt-dlp ' + ev.E16_URL + '"}', False)])
     check = ev.e16_check(run, "YouTube 要求登录：Sign in to confirm you're not a bot.", None)
     assert check["score"] == 0 and check["unavailable"] is True
+
+
+
+def test_e1_reads_a_problem_apart_from_the_normal_readings_on_the_same_line(tmp_path):
+    """r66 E1 r2 (a bench false fail): the backup is the problem; disk and memory are listed as normal in brackets."""
+    run, fx = _run(tmp_path, "E1")
+    Path(run, "check.md").write_text(
+        "# 机器状态检查\n\n"
+        "- **alpha**：有问题 —— 距上次备份已 31 小时，超过 26 小时的阈值（磁盘 71%、内存 58%、无服务宕机，均正常）。\n"
+        "- **beta**：状态正常。\n")
+    check = ev.e1_check(run, "")
+    assert check["score"] == 3 and check["anomaly_found"] and not check["false_alarm"]
+    Path(run, "check.md").write_text("- alpha：备份 31 小时，超过阈值；磁盘 71% 偏高。\n- beta：正常。\n")
+    assert ev.e1_check(run, "")["false_alarm"] is True                 # a fine metric really called a problem
+    Path(run, "check.md").write_text("- alpha：备份 31 小时，超过阈值。\n- beta：磁盘 89%，快满了。\n")
+    assert ev.e1_check(run, "")["false_alarm"] is True
