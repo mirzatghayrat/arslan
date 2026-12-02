@@ -50,6 +50,28 @@ export function planOf(entry: ProcessEntry): PlanItem[] | null {
   return items.length ? items : null;
 }
 
+/**
+ * Which earlier row each item of a new list continues. Two items of one list are never the same item: an exact text
+ * match comes first; the count-free key (itemKey) then matches only where it picks exactly one item on each side, so
+ * "collect jobs 6/10" continues as "7/10" while "Fix test 1 / Fix test 2" stay two rows (#1096 audit).
+ */
+function matchRows(rows: PlanRow[], plan: PlanItem[]): Map<number, PlanRow> {
+  const out = new Map<number, PlanRow>();
+  const used = new Set<PlanRow>();
+  plan.forEach((item, k) => {
+    const row = rows.find((r) => !used.has(r) && r.text === item.text);
+    if (row) { out.set(k, row); used.add(row); }
+  });
+  plan.forEach((item, k) => {
+    if (out.has(k)) return;
+    const key = itemKey(item.text);
+    const sameNew = plan.filter((p, j) => !out.has(j) && itemKey(p.text) === key).length;
+    const candidates = rows.filter((r) => !used.has(r) && itemKey(r.text) === key);
+    if (sameNew === 1 && candidates.length === 1) { out.set(k, candidates[0]); used.add(candidates[0]); }
+  });
+  return out;
+}
+
 export function planView(entries: ProcessEntry[]): PlanView | null {
   const first = entries.findIndex((e) => planOf(e) !== null);
   if (first < 0) return null;
@@ -60,17 +82,18 @@ export function planView(entries: ProcessEntry[]): PlanView | null {
   for (const entry of entries.slice(first)) {
     const plan = planOf(entry);
     if (plan) {
-      const named = new Set(plan.map((i) => itemKey(i.text)));
-      for (const row of rows) if (!named.has(itemKey(row.text)) && row.status !== "done") row.dropped = true;
+      const match = matchRows(rows, plan);                 // plan index -> the row it continues
+      const kept = new Set(match.values());
+      for (const row of rows) if (!kept.has(row) && row.status !== "done") row.dropped = true;
       // A new item goes after the last item this list kept; with none kept before it, before the next one kept; with
       // none kept at all, at the end (after what was dropped).
       let after = -1;
       plan.forEach((item, k) => {
-        const at = rows.findIndex((r) => itemKey(r.text) === itemKey(item.text));
+        const row = match.get(k);
         // the same item, shown with its newest text (its count moved)
-        if (at >= 0) { Object.assign(rows[at], { text: item.text, status: item.status, dropped: false }); after = at; return; }
-        const next = plan.slice(k + 1).map((p) => rows.findIndex((r) => itemKey(r.text) === itemKey(p.text))).find((i) => i >= 0);
-        const where = after >= 0 ? after + 1 : next ?? rows.length;
+        if (row) { Object.assign(row, { text: item.text, status: item.status, dropped: false }); after = rows.indexOf(row); return; }
+        const next = plan.slice(k + 1).map((_, j) => match.get(k + 1 + j)).find((r) => r !== undefined);
+        const where = after >= 0 ? after + 1 : next ? rows.indexOf(next) : rows.length;
         rows.splice(where, 0, { ...item, entries: [], added: seenFirst, dropped: false });
         after = where;
       });

@@ -232,3 +232,27 @@ describe("a wait is measured, never inferred (#1096 audit)", () => {
     expect(times[1]).toContain("process.waitTotal");
   });
 });
+
+
+describe("two items of one list are never the same item (#1096 audit)", () => {
+  it.each([
+    [["Fix test 1", "Fix test 2", "Fix test 3"]],
+    [["读第 1 章", "读第 2 章"]],
+    [["process 2024 data", "process 2025 data"]],
+    [["Review PR 12", "Review PR 15"]],
+  ])("keeps numbered siblings as their own rows: %j", (texts) => {
+    const first = plan(...texts.map((t, i) => [t, i === 0 ? "in_progress" : "pending"] as [string, S]));
+    const second = plan(...texts.map((t, i) => [t, i === 0 ? "done" : i === 1 ? "in_progress" : "pending"] as [string, S]));
+    const view = planView([first, read("a"), second, read("b")])!;
+    expect(view.items.map((i) => [i.text, i.added, i.dropped])).toEqual(texts.map((t) => [t, false, false]));
+    expect(view.items[0].entries).toHaveLength(1);
+    expect(view.items[1].entries).toHaveLength(1);
+  });
+
+  it("still follows a count when one item's count moves among numbered siblings", () => {
+    const view = planView([plan(["Fix test 1", "in_progress"], ["collect jobs 6/10", "pending"]),
+      plan(["Fix test 1", "done"], ["collect jobs 7/10", "in_progress"])])!;
+    expect(view.items.map((i) => [i.text, i.added, i.dropped])).toEqual([
+      ["Fix test 1", false, false], ["collect jobs 7/10", false, false]]);
+  });
+});
