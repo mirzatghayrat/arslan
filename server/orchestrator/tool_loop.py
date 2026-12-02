@@ -1187,9 +1187,6 @@ async def _step_notes(request: TurnRequest, state: TurnState, mode: StepMode) ->
             "turn_long", await runtime_messages.selected_locale(), minutes=LONG_TURN_S // 60)})
     if tool_steps >= 2 and _host_turn(caller, progress_lane) and await _did_work(tool_trace, work):
         notes.append(_CLOSING_NOTE)
-    if _reads_sources(request, tool_trace) and not _evidence_kept(state):
-        from server.orchestrator.answer_rules import EVIDENCE_RULES
-        notes.append(EVIDENCE_RULES)
     state.finish_steps, state.long_turn_told = finish_steps, long_turn_told
     return notes, wrap_up
 
@@ -1206,6 +1203,15 @@ def _evidence_kept(state: TurnState) -> bool:
         return False
     return any(isinstance(m, dict) and m.get("_status") and head in str(m.get("content") or "")
                for m in state.convo or [])
+
+
+def _add_evidence(request: TurnRequest, state: TurnState, notes: list[str], at: int) -> None:
+    """The evidence rules join this step's notes (at `at`: after the step's own notes, before the fit's) when the
+    turn reads sources and no kept status block still carries them. Decided after `_fit_history` (#1115 round 2):
+    decided before it, the step whose fit trimmed away the kept copy went out with none, and it could be the answer."""
+    if _reads_sources(request, state.tool_trace) and not _evidence_kept(state):
+        from server.orchestrator.answer_rules import EVIDENCE_RULES
+        notes.insert(at, EVIDENCE_RULES)
 
 
 def _fit_history(state: TurnState, notes: list[str]) -> None:
@@ -1368,7 +1374,9 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
     for step in range(state.request_ceiling):
         mode = _step_mode(request, state, step)
         notes, wrap_up = await _step_notes(request, state, mode)
+        at = len(notes)
         _fit_history(state, notes)
+        _add_evidence(request, state, notes, at)
         reply = await _request(request, state, mode, notes)
         if isinstance(reply, dict):
             return reply

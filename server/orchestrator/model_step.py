@@ -334,6 +334,7 @@ async def _recover(call: _Call, exc) -> bool | None:
     from server.services import ocr_fallback
     a, convo, state, step = call.a, call.convo, call.state, call.step
     relaxed = False
+    had_evidence = _carries_evidence(call)
     if step is not None and step.released:
         raise TextShown(exc.excerpt) from exc
     # First: an image refusal can also look like a protocol rejection; switching protocols
@@ -354,11 +355,13 @@ async def _recover(call: _Call, exc) -> bool | None:
         state.legacy, state.reason = True, f"endpoint rejected native history: {exc.excerpt[:200]}"
         state.note("switched to the legacy tool protocol")
         logger.warning("native tool protocol degraded to legacy: %s", exc.excerpt[:200])
+        _keep_evidence(call, had_evidence)
     elif exc.kind == "context" and not state.context_retry_used and not state.exhausted:
         state.context_retry_used = True
         convo[:], _ = bounded_history(convo, max_chars=max(8_000, _rendered_size(convo) // 2),
                                       size_of=_rendered_size)
         call.messages = call.build_messages()
+        _keep_evidence(call, had_evidence)
         state.note("compacted context")
         if _SENT_IS_FINAL.get():
             # K1b: the one edit of sent history this path allows; thinking blocks after it drop.
@@ -368,6 +371,31 @@ async def _recover(call: _Call, exc) -> bool | None:
     else:
         return None
     return relaxed
+
+
+def _carries_evidence(call: _Call) -> bool:
+    """Whether the request as it will go carries the evidence rules (answer_rules.EVIDENCE_RULES): natively with the
+    status kept in the trajectory, anywhere in the messages; otherwise in this step's status, which the request
+    attaches (the legacy rendering skips the kept status blocks)."""
+    from server.orchestrator.answer_rules import EVIDENCE_RULES
+    head = EVIDENCE_RULES[:80]
+    if call.native and call.status_record is not None:
+        return any(head in str(m.get("content") or "") for m in call.messages if isinstance(m, dict))
+    return head in (call.status or "")
+
+
+def _keep_evidence(call: _Call, had: bool) -> None:
+    """#1115 round 2: the retry after a protocol switch or a compaction keeps the evidence rules the refused request
+    carried. Kept in an earlier step's status block, they are gone once the legacy rendering skips those blocks or the
+    compaction drops them; they go back into this step's status, which is not accepted by the provider yet (as
+    relax() edits it)."""
+    if not had or _carries_evidence(call):
+        return
+    from server.orchestrator.answer_rules import EVIDENCE_RULES
+    call.status = (f"{call.status}\n\n" if call.status else "") + EVIDENCE_RULES
+    if call.status_record is not None:
+        call.status_record["content"] = call.status
+    call.messages = call.build_messages()
 
 
 def _once_shown(make, step: "_StepStream | None"):
