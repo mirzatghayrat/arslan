@@ -87,10 +87,13 @@ function IncludedList({ info }: { info: RunCheckpoint }) {
       <summary className="cursor-pointer text-[12.5px] text-primary-text">{t("process.undoIncludedShow", { count })}</summary>
       {rows}
     </details>}
+    {/* #1094 audit: another app's or the user's save during a command is in this list too, said before the click. */}
+    <p className="text-[12.5px] leading-normal text-warning" data-testid="undo-included-note">{t("process.undoIncludedNote")}</p>
   </div>;
 }
 
-/** Up to this many included files are listed open; more are folded, always openable. */
+/** Up to this many included files are listed open; more are folded, always openable. The server lists at most 200
+ *  (`included`); the rest are counted as "N more" (`included_count`). */
 const INCLUDED_OPEN = 8;
 
 /**

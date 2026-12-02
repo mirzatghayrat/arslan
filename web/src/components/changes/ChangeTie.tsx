@@ -11,11 +11,12 @@ import { useTranslation } from "react-i18next";
  * in its folder (`legacy`).
  */
 export type ChangeBy = "wrote" | "named" | "sent" | "in_command_folder" | "in_named_folder" | "named_maybe"
-  | "extracted" | "made_during" | "move" | "repository" | "other_run" | "unknown" | "unsorted";
+  | "extracted" | "made_during" | "move" | "repository" | "in_repository_folder" | "other_run" | "unknown"
+  | "unsorted";
 export type ChangeGroup = "certain" | "included" | "unrelated";
 const CERTAIN: ReadonlySet<string> = new Set(["wrote", "named", "sent"]);
 const INCLUDED: ReadonlySet<string> = new Set(["in_command_folder", "in_named_folder", "named_maybe", "extracted",
-  "made_during", "move", "repository"]);
+  "made_during", "move", "repository", "in_repository_folder"]);
 
 /** The path's group: the server's when given, else from `by`. A path with no `by` (a legacy run) counts as certain,
  *  as it did before v0.1.66. */

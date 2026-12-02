@@ -167,7 +167,7 @@ async def test_a_straggler_next_to_git_stash_never_blocks_the_repository(ws):
     await _command(5, ws, "git stash", during=stash)
     await _finish(5)
     by = _by(5)
-    assert by["notes.md"] == "repository" and by["loop.log"] == "repository"
+    assert by["notes.md"] == "repository" and by["loop.log"] == "in_command_folder"     # says where it changed
     (unit,) = _units(5)
     assert unit["kind"] == "repository" and "notes.md" in unit["paths"] and "loop.log" not in unit["paths"]
     (ws / "loop.log").write_text("v3, the loop goes on after the turn")
@@ -257,6 +257,119 @@ async def test_an_older_clients_counts_are_exactly_what_the_default_undo_puts_ba
     assert out["left"] == ["sub/a.txt"] and box["certain"] == 2 and box["included_count"] == 1
 
 
+# ── #1094 max review, round 1 ────────────────────────────────────────────────────────────────────────────────────
+
+async def test_a_generator_with_no_folder_argument_goes_back_whole(ws):
+    """MUST 1: `ng generate` makes a component in a new folder and edits the module that imports it. The module is in
+    the folder the command made a folder in, so both go back."""
+    (ws / "src" / "app").mkdir(parents=True)
+    (ws / "src" / "app" / "app.module.ts").write_text("import {} from './a';\n")
+
+    def generate():
+        (ws / "src" / "app" / "foo").mkdir()
+        (ws / "src" / "app" / "foo" / "foo.component.ts").write_text("export class Foo {}\n")
+        (ws / "src" / "app" / "app.module.ts").write_text("import {} from './a';\nimport { Foo } from './foo';\n")
+    await checkpoints.ensure(40, [ws])
+    await _command(40, ws, "npx ng generate component foo", during=generate)
+    await _finish(40)
+    by = _by(40)
+    assert by["src/app/app.module.ts"] == "in_command_folder" and by["src/app/foo/foo.component.ts"] == "made_during"
+    await checkpoints.restore_files(40)
+    assert (ws / "src" / "app" / "app.module.ts").read_text() == "import {} from './a';\n"
+    assert not (ws / "src" / "app" / "foo").exists()
+
+
+async def test_a_script_that_renames_and_edits_goes_back_whole(ws):
+    (ws / "docs").mkdir()
+    (ws / "docs" / "draft.md").write_text("draft text, long enough to be a real document")
+
+    def tidy():
+        (ws / "docs" / "draft.md").rename(ws / "docs" / "final.md")
+        (ws / "docs" / "final.md").write_text("final text, edited after the rename")
+    await checkpoints.ensure(41, [ws])
+    await _command(41, ws, "python3 tidy.py", during=tidy)
+    await _finish(41)
+    assert _by(41) == {"docs/draft.md": "in_command_folder", "docs/final.md": "made_during"}
+    await checkpoints.restore_files(41)
+    assert (ws / "docs" / "draft.md").read_text() == "draft text, long enough to be a real document"
+    assert not (ws / "docs" / "final.md").exists()
+
+
+async def test_a_script_that_runs_git_checkout_takes_the_repository_back(ws):
+    """MUST 1: `./update.sh` changes `.git` during its run, so its window is git's: HEAD, the files git moved and the
+    new tracked module all go back."""
+    _repo(ws)
+    first = subprocess.run(["git", "branch", "--show-current"], cwd=ws, capture_output=True, text=True).stdout.strip()
+    (ws / "app.py").write_text("import old\n")
+    _git(ws, "add", "app.py")
+    _git(ws, "commit", "-qm", "app")
+    _git(ws, "checkout", "-qb", "next")
+    (ws / "app.py").write_text("import new_mod\n")
+    (ws / "new_mod.py").write_text("x = 1\n")
+    _git(ws, "add", "app.py", "new_mod.py")
+    _git(ws, "commit", "-qm", "next")
+    _git(ws, "checkout", "-q", first)
+    await checkpoints.ensure(42, [ws])
+    await _command(42, ws, "./update.sh", during=lambda: _git(ws, "checkout", "-q", "next"))
+    await _finish(42)
+    by = _by(42)
+    assert by["app.py"] == by["new_mod.py"] == "repository"
+    out = (await checkpoints.restore_files(42))["runs"][0]
+    assert out["git"] == "restored" and (ws / "app.py").read_text() == "import old\n" and not (ws / "new_mod.py").exists()
+    head = subprocess.run(["git", "branch", "--show-current"], cwd=ws, capture_output=True, text=True).stdout.strip()
+    assert head == first
+
+
+async def test_a_stopped_rewrite_goes_back_with_what_it_made(ws):
+    (ws / "src").mkdir()
+    (ws / "src" / "code.py").write_text("print('before')\n")
+
+    def rewrite_then_stop():
+        (ws / "src" / "out.bin").write_bytes(b"\0" * 64)
+        (ws / "src" / "code.py").write_text("print('half')\n")
+    await checkpoints.ensure(43, [ws])
+    await _command(43, ws, "python3 rewrite.py", during=rewrite_then_stop)
+    await _finish(43)
+    assert _by(43)["src/code.py"] == "in_command_folder"
+    await checkpoints.restore_files(43)
+    assert (ws / "src" / "code.py").read_text() == "print('before')\n" and not (ws / "src" / "out.bin").exists()
+
+
+async def test_empty_files_never_pair_as_a_move(ws):
+    """MUST 2: `rm -rf pkg` while another program empties a log. The empty `__init__.py` and the emptied log share a
+    hash but are no move; the package comes back whole even when the log changes again."""
+    (ws / "pkg").mkdir()
+    (ws / "pkg" / "__init__.py").write_text("")
+    (ws / "pkg" / "core.py").write_text("def run():\n    return 'the package works'\n")
+    (ws / "app.log").write_text("old lines\n")
+
+    def remove_while_the_log_empties():
+        shutil.rmtree(ws / "pkg")
+        (ws / "app.log").write_text("")
+    await checkpoints.ensure(44, [ws])
+    await _command(44, ws, "rm -rf pkg", during=remove_while_the_log_empties)
+    await _finish(44)
+    assert _units(44) == []
+    (ws / "app.log").write_text("the program goes on\n")
+    await checkpoints.restore_files(44)
+    assert (ws / "pkg" / "__init__.py").exists() and (ws / "pkg" / "core.py").exists()
+
+
+async def test_an_untracked_file_git_clean_removed_says_where_it_changed(ws):
+    _repo(ws)
+    (ws / "sub" / "keep.txt").write_text("tracked")
+    _git(ws, "add", "sub/keep.txt")
+    _git(ws, "commit", "-qm", "keep")
+    (ws / "sub" / "scratch.log").write_text("untracked")
+    await checkpoints.ensure(45, [ws])
+    await _command(45, ws, "git clean -fq", during=lambda: _git(ws, "clean", "-fq"))
+    await _finish(45)
+    by = _by(45)
+    assert by["sub/scratch.log"] == "in_repository_folder" and checkpoints.group(by["sub/scratch.log"]) == "included"
+    await checkpoints.restore_files(45)
+    assert (ws / "sub" / "scratch.log").read_text() == "untracked"
+
+
 # ── certain ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 async def test_a_file_the_turn_only_read_listed_or_attached_is_never_overwritten(ws):
@@ -296,7 +409,7 @@ async def test_an_output_is_certain_and_what_changed_after_the_command_is_not(ws
 
 
 async def test_a_rename_names_both_paths_and_is_one_move(ws):
-    (ws / "a.txt").write_text("a")
+    (ws / "a.txt").write_text("a file long enough to pair as a move")
     await checkpoints.ensure(13, [ws])
     await _command(13, ws, "mv a.txt b.txt", during=lambda: (ws / "a.txt").rename(ws / "b.txt"))
     await _finish(13)
@@ -467,7 +580,7 @@ async def test_git_reset_hard_goes_back_with_the_work_it_dropped(ws, tmp_path):
     await _command(25, ws, "git reset --hard", during=reset)
     await _finish(25)
     by = _by(25)
-    assert by["notes.md"] == "repository" and by["untracked.log"] == "repository"
+    assert by["notes.md"] == "repository" and by["untracked.log"] == "in_command_folder"
     assert "untracked.log" not in _units(25)[0]["paths"]
     out = (await checkpoints.restore_files(25))["runs"][0]
     assert (ws / "notes.md").read_text() == "uncommitted work" and out["git"] == "restored"
@@ -492,7 +605,7 @@ async def test_a_repository_changed_since_stays_whole(ws):
 async def test_a_loop_of_moves_goes_back_as_moves(ws):
     """A loop: each move pairs by hash (the new path holds the gone path's saved content)."""
     for name in ("one.txt", "two.txt"):
-        (ws / name).write_text(f"content of {name}")
+        (ws / name).write_text(f"content of {name}, long enough to pair as a move")
 
     def loop():
         (ws / "done").mkdir()
@@ -504,34 +617,38 @@ async def test_a_loop_of_moves_goes_back_as_moves(ws):
     assert {checkpoints.group(label) for label in _by(27).values()} <= {"certain", "included"}
     assert sorted(u["paths"] for u in _units(27)) == [["done/one.txt", "one.txt"], ["done/two.txt", "two.txt"]]
     await checkpoints.restore_files(27)
-    assert (ws / "one.txt").read_text() == "content of one.txt" and not (ws / "done").exists()
+    assert (ws / "one.txt").read_text() == "content of one.txt, long enough to pair as a move" and not (ws / "done").exists()
 
 
-def test_identical_files_pair_one_each():
+def test_identical_files_pair_one_each_and_tiny_ones_never():
     finished = {"a.jpg": {"saved": "s", "now": None}, "b.jpg": {"saved": "s", "now": None},
-                "Images/a.jpg": {"saved": None, "now": {"sha256": "s"}},
-                "Images/b.jpg": {"saved": None, "now": {"sha256": "s"}}}
+                "Images/a.jpg": {"saved": None, "now": {"sha256": "s", "size": 4096}},
+                "Images/b.jpg": {"saved": None, "now": {"sha256": "s", "size": 4096}}}
     pairs = checkpoints._moves(finished)
     assert len(pairs) == 2 and len({t for t, _ in pairs}) == 2 and len({g for _, g in pairs}) == 2
+    for state in finished.values():
+        if state["now"]:
+            state["now"]["size"] = checkpoints.MOVE_MIN_BYTES - 1
+    assert checkpoints._moves(finished) == []
 
 
 async def test_a_move_onto_an_existing_file_brings_both_back(ws, tmp_path):
     (ws / "Images").mkdir()
-    (ws / "Images" / "a.jpg").write_bytes(b"the user's older photo")
-    (ws / "a.jpg").write_bytes(b"the new photo")
+    (ws / "Images" / "a.jpg").write_bytes(b"the user's older photo, as many bytes as a photo")
+    (ws / "a.jpg").write_bytes(b"the new photo, also as many bytes as a photo")
     await checkpoints.ensure(28, [ws])
     await _command(28, ws, 'for f in *.jpg; do mv -f "$f" Images/; done',
                    during=lambda: (ws / "a.jpg").replace(ws / "Images" / "a.jpg"))
     await _finish(28)
     assert _units(28) == [{"kind": "move", "paths": ["Images/a.jpg", "a.jpg"]}]
     await checkpoints.restore_files(28)
-    assert (ws / "Images" / "a.jpg").read_bytes() == b"the user's older photo"
-    assert (ws / "a.jpg").read_bytes() == b"the new photo"
+    assert (ws / "Images" / "a.jpg").read_bytes() == b"the user's older photo, as many bytes as a photo"
+    assert (ws / "a.jpg").read_bytes() == b"the new photo, also as many bytes as a photo"
 
 
 async def test_a_move_not_tied_to_the_turn_is_one_tick_and_goes_back_whole(ws):
     """Another program renamed a file while no command ran: listed once as a unit; ticking either path takes both."""
-    (ws / "draft.txt").write_text("draft")
+    (ws / "draft.txt").write_text("a draft long enough to pair as a move")
     await checkpoints.ensure(29, [ws], written=ws / "notes.md")
     (ws / "notes.md").write_text("mine")
     (ws / "draft.txt").rename(ws / "final.txt")
@@ -542,12 +659,12 @@ async def test_a_move_not_tied_to_the_turn_is_one_tick_and_goes_back_whole(ws):
     first = await checkpoints.restore_files(29)
     assert (ws / "final.txt").exists() and not (ws / "draft.txt").exists() and "draft.txt" in first["runs"][0]["left"]
     await checkpoints.restore_files(29, "turn", [(str(ws), "final.txt")])
-    assert (ws / "draft.txt").read_text() == "draft" and not (ws / "final.txt").exists()
+    assert (ws / "draft.txt").read_text() == "a draft long enough to pair as a move" and not (ws / "final.txt").exists()
 
 
 async def test_a_saved_copy_not_as_hashed_keeps_the_unit_whole(ws):
     """Both sides are checked before any member is touched: a saved copy that no longer has its hash stops the move."""
-    (ws / "a.txt").write_text("a")
+    (ws / "a.txt").write_text("a file long enough to pair as a move")
     await checkpoints.ensure(30, [ws])
     await _command(30, ws, "mv a.txt b.txt", during=lambda: (ws / "a.txt").rename(ws / "b.txt"))
     await _finish(30)
@@ -555,7 +672,7 @@ async def test_a_saved_copy_not_as_hashed_keeps_the_unit_whole(ws):
     (clone / "a.txt").write_text("not what was saved")
     run = (await checkpoints.restore_files(30))["runs"][0]
     assert run["kept_whole"] == [{"paths": ["a.txt", "b.txt"], "changed_since": [], "copy_changed": ["a.txt"]}]
-    assert (ws / "b.txt").read_text() == "a" and not (ws / "a.txt").exists()
+    assert (ws / "b.txt").read_text() == "a file long enough to pair as a move" and not (ws / "a.txt").exists()
 
 
 async def test_a_folder_that_cant_be_labelled_is_one_unsorted_unit(ws, monkeypatch):
@@ -602,6 +719,22 @@ def test_the_index_reader_lists_what_git_tracks(ws, version):
     listed = subprocess.run(["git", "-c", "core.quotePath=false", "ls-files", "-z"], cwd=ws, check=True,
                             capture_output=True).stdout.decode().split("\0")
     assert checkpoints._index_paths(ws / ".git") == {p for p in listed if p}
+
+
+def test_the_index_reader_reads_a_sha256_repository(ws):
+    """MUST 3: 32-byte object ids, told from the trailing checksum."""
+    sha = ws / "sha"
+    sha.mkdir()
+    subprocess.run(["git", "init", "-q", "--object-format=sha256"], cwd=sha, check=True)
+    for rel in ("a.txt", "deep/b.txt"):
+        (sha / rel).parent.mkdir(parents=True, exist_ok=True)
+        (sha / rel).write_text(rel)
+    _git(sha, "add", ".")
+    assert checkpoints._index_paths(sha / ".git") == {"a.txt", "deep/b.txt"}
+    data = bytearray((sha / ".git" / "index").read_bytes())
+    data[-1] ^= 0xFF                                         # the checksum no longer holds
+    (sha / ".git" / "index").write_bytes(bytes(data))
+    assert checkpoints._index_paths(sha / ".git") is None
 
 
 def test_the_index_reader_fails_closed(ws, tmp_path):

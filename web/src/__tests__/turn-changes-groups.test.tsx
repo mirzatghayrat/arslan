@@ -94,6 +94,7 @@ describe("the undo sheet", () => {
     expect(screen.getByTestId("undo-included").textContent).toContain("Reports/daily.log");
     expect(screen.getByTestId("undo-included-by").dataset.by).toBe("in_command_folder");
     expect(screen.queryByTestId("undo-included-fold")).toBeNull();
+    expect(screen.getByTestId("undo-included-note").textContent).toBe("process.undoIncludedNote");
     cleanup();
     const many = Array.from({ length: 12 }, (_, i) => ({ folder: "/w", path: `Reports/r${i}.csv`, kind: "edited" as const,
       by: "in_command_folder" as const }));
@@ -128,8 +129,8 @@ describe("the changes lists' pieces", () => {
   it("sorts every reason into its group; an old run's paths count as before", () => {
     expect(["wrote", "named", "sent", undefined].map((by) => groupOf({ by: by as never }))).toEqual(
       ["certain", "certain", "certain", "certain"]);
-    expect(["in_command_folder", "in_named_folder", "named_maybe", "extracted", "made_during", "move", "repository"]
-      .map((by) => groupOf({ by: by as never }))).toEqual(Array(7).fill("included"));
+    expect(["in_command_folder", "in_named_folder", "named_maybe", "extracted", "made_during", "move", "repository",
+      "in_repository_folder"].map((by) => groupOf({ by: by as never }))).toEqual(Array(8).fill("included"));
     expect(["other_run", "unknown", "unsorted"].map((by) => isTurns({ by: by as never }))).toEqual([false, false, false]);
     expect(groupOf({ by: "unknown", group: "included" })).toBe("included");          // the server's word wins
   });
@@ -155,14 +156,16 @@ describe("the changes lists' pieces", () => {
     const p = (processMessages as Record<string, Record<string, string>>)[lang];
     const w = (workbenchMessages as Record<string, Record<string, string>>)[lang];
     for (const key of ["undoLegacy", "undoOtherH", "undoOtherNote", "undoOtherAll", "undoOtherNone", "undoReplacedTrash", "undoPartly", "undoInTrash",
-      "undoRepository", "undoMove", "undoSplit", "undoSplitCertain", "undoIncludedShow", "undoUnsorted"]) {
+      "undoRepository", "undoMove", "undoSplit", "undoSplitCertain", "undoIncludedShow", "undoIncludedNote", "undoUnsorted"]) {
       expect(p[key]).toBeTruthy();
     }
     expect(p.undoOtherH).toContain("{{count}}");
     expect(p.undoSplit).toContain("{{certain}}");
     expect(p.undoSplit).toContain("{{count}}");
     for (const by of ["wrote", "named", "sent", "in_command_folder", "in_named_folder", "named_maybe", "extracted",
-      "made_during", "move", "repository", "other_run", "unknown", "unsorted"]) expect(w[`by_${by}`]).toBeTruthy();
+      "made_during", "move", "repository", "in_repository_folder", "other_run", "unknown", "unsorted"]) {
+      expect(w[`by_${by}`]).toBeTruthy();
+    }
     for (const key of ["certainH", "includedH", "includedNote", "notTiedH", "notTiedNote", "legacyNote"]) expect(w[key]).toBeTruthy();
     expect(w.by_made_here).toBeUndefined();
   });
