@@ -434,8 +434,11 @@ async def memory_status(entry_id: str, body: MemoryStatus, repo=Depends(_reposit
 
 
 @router.delete("/memory/entries/{entry_id}")
-async def delete_memory(entry_id: str, expected_version: int = Query(..., ge=1), repo=Depends(_repository, scope="function")):
-    return await repo.delete_entry(entry_id, expected_version, USER)
+async def delete_memory(entry_id: str, expected_version: int = Query(..., ge=1),
+                        expected_copies: int = Query(1, ge=1), repo=Depends(_repository, scope="function")):
+    # I5: how many entries the user was told go (the Memory row's `copies`); a caller naming none deletes one entry
+    # only, or is refused, so the chat line's Undo never takes a copy it didn't make.
+    return await repo.delete_entry(entry_id, expected_version, USER, expected_copies=expected_copies)
 
 
 @router.get("/memory/entries/{entry_id}/history")

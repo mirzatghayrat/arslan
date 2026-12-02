@@ -106,6 +106,86 @@ describe("about you", () => {
     await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
     expect(del.mock.calls[0][0].id).toBe("a");
   });
+
+  it("I5: a row that stands for copies says how many go, and the request names that number", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "a", content: "Answers first", copies: 3 })]);
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetched);
+    render(<><MemoryList /><ConfirmHost /></>);
+    const row = await screen.findByTestId("memory-a");
+    fireEvent.click(within(row).getByText("companion.remove"));
+    expect((await screen.findAllByText("memoryPage.deleteBodyCopies:3")).length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByTestId("confirm-action"));
+    await waitFor(() => expect(fetched.mock.calls.some(([url]) => String(url).includes("/memory/entries/a?"))).toBe(true));
+    const url = String(fetched.mock.calls.find(([u]) => String(u).includes("/memory/entries/a?"))![0]);
+    expect(url).toContain("expected_copies=3");
+    vi.unstubAllGlobals();
+  });
+
+  it("I5: the tag warns with the strictest copy, and keep-in-view sends the row's own values", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "c", content: "Answers first", copies: 2,
+      sensitivity: "normal", strictest_sensitivity: "sensitive", use_policy: "cloud_allowed" })]);
+    const edit = vi.spyOn(companionApi, "editMemory").mockResolvedValue({} as never);
+    render(<MemoryList />);
+    const row = await screen.findByTestId("memory-c");
+    expect(within(row).getByText("memoryPage.sensitive")).toBeInTheDocument();
+    fireEvent.click(within(row).getByText("companion.keepInView"));
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+    expect(edit.mock.calls[0][1]).toMatchObject({ sensitivity: "normal", use_policy: "cloud_allowed", core: "about_you" });
+  });
+
+  it("I5 round 3: the tags say what the copies have in effect, not the lead's own values", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "d", content: "Answers first", copies: 2,
+      core: null, use_policy: "local_only", in_view: "about_you", loosest_use: "cloud_allowed", copies_differ: true,
+      in_view_copies: [entry({ id: "d2", version: 4, content: "Answers first", core: "about_you", use_policy: "local_only" })] })]);
+    render(<MemoryList />);
+    const row = await screen.findByTestId("memory-d");
+    expect(within(row).getByText("memoryPage.inViewTag")).toBeInTheDocument();
+    expect(within(row).queryByText("memoryPage.localOnly")).toBeNull();
+    expect(within(row).getByText("memoryPage.copiesDiffer")).toBeInTheDocument();
+    expect(within(row).getByText("companion.takeOutOfView")).toBeInTheDocument();
+  });
+
+  it("I5 round 3: Take out of view sends every in-view copy back with its own values", async () => {
+    const one = entry({ id: "e1", version: 2, content: "Answers first", core: "about_you", sensitivity: "sensitive", use_policy: "local_only" });
+    const two = entry({ id: "e2", version: 5, content: "Answers first", core: "about_you", sensitivity: "normal", use_policy: "cloud_allowed" });
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ ...two, copies: 2, in_view: "about_you",
+      loosest_use: "cloud_allowed", in_view_copies: [one, two] })]);
+    const edit = vi.spyOn(companionApi, "editMemory").mockResolvedValue({} as never);
+    render(<MemoryList />);
+    fireEvent.click(within(await screen.findByTestId("memory-e2")).getByText("companion.takeOutOfView"));
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
+    expect(edit.mock.calls.map(([copy, write]) => [copy.id, copy.version, write.sensitivity, write.use_policy, write.core]))
+      .toEqual([["e1", 2, "sensitive", "local_only", null], ["e2", 5, "normal", "cloud_allowed", null]]);
+  });
+
+  it("I5: Pause reaches every active copy; Resume only the row's own", async () => {
+    const one = entry({ id: "p1", version: 3, content: "Answers first" });
+    const two = entry({ id: "p2", version: 7, content: "Answers first" });
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ ...two, copies: 2, active_copies: [one, two] }),
+      entry({ id: "q", content: "Paused one", status: "paused", copies: 2, active_copies: [] })]);
+    const status = vi.spyOn(companionApi, "setMemoryStatus").mockResolvedValue({} as never);
+    render(<MemoryList />);
+    fireEvent.click(within(await screen.findByTestId("memory-p2")).getByText("companion.pause"));
+    await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+    expect(status.mock.calls.map(([copy, value]) => [copy.id, copy.version, value])).toEqual([["p1", 3, "paused"], ["p2", 7, "paused"]]);
+    status.mockClear();
+    fireEvent.click(within(await screen.findByTestId("memory-q")).getByText("companion.resume"));
+    await waitFor(() => expect(status).toHaveBeenCalledWith(expect.objectContaining({ id: "q" }), "active"));
+    expect(status.mock.calls.map(([copy, value]) => [copy.id, value])).toEqual([["q", "active"]]);
+  });
+
+  it("a single entry keeps the plain confirmation and names one copy", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "b", content: "Answers first" })]);
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetched);
+    render(<><MemoryList /><ConfirmHost /></>);
+    fireEvent.click(within(await screen.findByTestId("memory-b")).getByText("companion.remove"));
+    expect((await screen.findAllByText("memoryPage.deleteBody")).length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByTestId("confirm-action"));
+    await waitFor(() => expect(fetched.mock.calls.some(([u]) => String(u).includes("expected_copies=1"))).toBe(true));
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("待整理 (to sort): what was not remembered directly (INB2)", () => {

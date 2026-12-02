@@ -71,6 +71,8 @@ async def is_active(db=None) -> bool:
 
 _SENSITIVITY = ("normal", "unknown", "sensitive", "secret")
 _USE = ("cloud_allowed", "local_only", "never")
+# Which copy a Memory-list row shows (`list_entries`): the most exposed one, most live status first.
+_LEAD = {status: rank for rank, status in enumerate(("active", "paused", "proposed", "quarantined", "superseded"))}
 
 
 def _stricter(order: tuple[str, ...], kept: str | None, new: str) -> str:
@@ -683,12 +685,66 @@ class MemoryRepository:
             query = query.where(MemoryEntry.status != "deleted")
         if scope:
             query = query.where(MemoryEntry.scope_kind == scope.kind, MemoryEntry.scope_id == scope.id)
-        entries = (await self.db.execute(query.order_by(MemoryEntry.updated_at.desc(), MemoryEntry.id)
-                                        .limit(min(max(limit, 1), 500)).offset(max(offset, 0)))).scalars().all()
+        # I5, the user's side (the user, 2026-12-03): one row per statement. Copies of the same words of the same kind
+        # in the same scope are one row, newest first by their newest copy; `delete_entry` takes them all.
+        # #1116 round 3 (P3 redesign; design note in the PR): no single copy can stand for a row, so its tags are
+        # aggregates over its copies (`_aggregate`), and the copy it shows (the lead, `_exposure`) is only what Edit,
+        # Keep in view and Pause act on: that copy's own `sensitivity`, `use_policy` and `core` stay on the row for
+        # them, and the tags never read those three on a collapsed row.
+        rows = (await self.db.execute(query.order_by(MemoryEntry.updated_at.desc(), MemoryEntry.id))).scalars().all()
+        groups: dict = {}
+        for entry in rows:
+            key = (entry.kind, entry.scope_kind, entry.scope_id, entry.normalized_hash) if entry.normalized_hash else entry.id
+            groups.setdefault(key, []).append(entry)
+        start = max(offset, 0)
+        page = list(groups.values())[start:start + min(max(limit, 1), 500)]
         # 0.1.55 §13: "used N times this week", counted from the turn receipts.
         from server.services.memory_stats import usage
         used, _totals = await usage(self.db, owner_id=owner_id)
-        return [await self.present(entry, **self._usage(used.get(entry.id))) for entry in entries]
+        out = []
+        for copies in page:
+            core = await self._cores(copies)
+            lead = min(copies, key=self._exposure(core))
+            out.append({**await self.present(lead, **self._usage(used.get(lead.id))),
+                        **await self._aggregate(copies, lead, core)})
+        return out
+
+    async def _cores(self, copies) -> dict:
+        """Each copy's always-in-view set ("about_you", "notes") or None, by id."""
+        core = {}
+        for row in copies:
+            revision = await self.db.get(MemoryRevision, row.current_revision_id)
+            core[row.id] = (revision.structured_value or {}).get("core") if revision else None
+        return core
+
+    @staticmethod
+    def _exposure(core):
+        """The lead order, least first: status (`_LEAD`), in view before not, the loosest use, then the newest (`copies`
+        come newest first and `min` keeps the first of a tie)."""
+        use = {value: rank for rank, value in enumerate(_USE)}
+        return lambda row: (_LEAD.get(row.status, len(_LEAD)), not core[row.id], use.get(row.use_policy, len(_USE)))
+
+    async def _aggregate(self, copies, lead, core) -> dict:
+        """A Memory-list row's tags, from its copies (#1116 round 3). Over the effective copies (the active ones, or the
+        lead alone when none is): `in_view`, the set when ANY is in view; `loosest_use`, the loosest use, what is in
+        effect, so "Local only" only when every one is local only or never. Over all copies: `strictest_sensitivity`, a
+        warning; `copies_differ`, when they differ in use or in view. `in_view_copies`: each effective in-view copy as
+        presented (its own values, id and version), which "Take out of view" sends back one by one; `active_copies`:
+        each active copy, which Pause pauses one by one (the audit on round 3: pausing the lead alone left the statement
+        in effect). Both empty for a single entry, whose row is itself."""
+        effective = [row for row in copies if row.status == "active"] or [lead]
+        sensitivity, use = lead.sensitivity, None
+        for row in copies:
+            sensitivity = _stricter(_SENSITIVITY, sensitivity, row.sensitivity)
+        for row in effective:
+            use = row.use_policy if use is None else min(use, row.use_policy, key=lambda v: _USE.index(v) if v in _USE else len(_USE))
+        in_view = [row for row in effective if core[row.id]]
+        return {"copies": len(copies), "strictest_sensitivity": sensitivity, "loosest_use": use,
+                "in_view": core[in_view[0].id] if in_view else None,
+                "in_view_copies": [await self.present(row) for row in in_view] if len(copies) > 1 else [],
+                "active_copies": [await self.present(row) for row in copies if row.status == "active"]
+                if len(copies) > 1 else [],
+                "copies_differ": len({(row.use_policy, core[row.id]) for row in copies}) > 1}
 
     @staticmethod
     def _usage(seen: dict | None) -> dict:
@@ -719,7 +775,16 @@ class MemoryRepository:
                                        **(merged if isinstance(merged, dict) else {})}})
         return sorted(out, key=lambda row: row["created_at"] or "", reverse=True)
 
-    async def delete_entry(self, entry_id: str, expected_version: int, actor: MemoryActor) -> dict:
+    async def delete_entry(self, entry_id: str, expected_version: int, actor: MemoryActor, *,
+                           expected_copies: int = 1) -> dict:
+        """Delete (Forget) an entry and, with it, every other copy of the same words of the same kind in the same
+        scope: I5, the user's side (the user, 2026-12-03: delete them together). The Memory list shows those copies as
+        one row (`list_entries`), so one Delete has to take them all, or the same sentence would stay in memory, maybe
+        still in view. Each copy is erased in full, as one entry is (`_erase`).
+        `expected_copies`: how many entries the user was told go (the row's `copies`, its confirmation says the
+        number: the audit, 2026-12-03). Any other number now, a copy made or gone since, is a version conflict, so the
+        delete never removes more than it said. A caller naming none (the chat line's Undo, any internal caller) means
+        one: it deletes one entry only, or is refused."""
         if actor.origin != "user":
             raise MemoryError("user_confirmation_required")
         entry = await self.get(entry_id, owner_id=actor.owner_id)
@@ -727,12 +792,33 @@ class MemoryRepository:
             raise MemoryError("memory_version_conflict")
         if entry.status == "deleted":
             return {"id": entry.id, "status": "deleted", "version": entry.version}
+        copies = (await self.db.execute(select(MemoryEntry).where(
+            MemoryEntry.owner_id == entry.owner_id, MemoryEntry.id != entry.id, MemoryEntry.kind == entry.kind,
+            MemoryEntry.scope_kind == entry.scope_kind, MemoryEntry.scope_id == entry.scope_id,
+            MemoryEntry.normalized_hash == entry.normalized_hash, MemoryEntry.status != "deleted",
+        ).order_by(MemoryEntry.id))).scalars().all() if entry.normalized_hash else []
+        if expected_copies != 1 + len(copies):
+            raise MemoryError("memory_version_conflict")
+        state = await self.state()
+        state.deletion_epoch += 1
+        for row in (entry, *copies):
+            await self._erase(row, state)
+        # Run prompts are still all cleared, as the user decided (B7, 2026-12-01: keep wiping them all).
+        await self.db.execute(update(Run).values(system_prompt=None, injected_kb=None))
+        await self.db.refresh(entry)
+        self.deletions_changed = True
+        return {"id": entry_id, "status": "deleted", "version": entry.version,
+                "deletion_epoch": state.deletion_epoch, "copies_deleted": [row.id for row in copies]}
+
+    async def _erase(self, entry: MemoryEntry, state) -> None:
+        """One entry's full erase (Delete): a deletion record per digest it ever had, its sources' suppressions, the
+        entry emptied to a `deleted` revision, its sources, revisions, proposals' candidates and judge rows gone, the
+        summaries that may hold it cleared, its memory v1 copy erased."""
+        entry_id, version = entry.id, entry.version
         revisions = (await self.db.execute(select(MemoryRevision).where(
             MemoryRevision.entry_id == entry_id))).scalars().all()
         sources = (await self.db.execute(select(MemorySource).where(
             MemorySource.entry_id == entry_id))).scalars().all()
-        state = await self.state()
-        state.deletion_epoch += 1
         digests = {await self.digest(row.content) for row in revisions if row.content}
         if entry.normalized_hash:
             digests.add(entry.normalized_hash)
@@ -749,13 +835,13 @@ class MemoryRepository:
                                           entry_id=entry_id, cutoff_at=now))
         revision_id = _id()
         result = await self.db.execute(update(MemoryEntry).where(
-            MemoryEntry.id == entry_id, MemoryEntry.version == expected_version,
-        ).values(status="deleted", version=expected_version + 1, current_revision_id=revision_id,
+            MemoryEntry.id == entry_id, MemoryEntry.version == version,
+        ).values(status="deleted", version=version + 1, current_revision_id=revision_id,
                  normalized_hash=None, dedup_key=None, confirmed_at=None, confirmation_kind=None,
                  updated_at=now).execution_options(synchronize_session=False))
         if result.rowcount != 1:
             raise MemoryError("memory_version_conflict")
-        self.db.add(MemoryRevision(id=revision_id, entry_id=entry_id, version=expected_version + 1,
+        self.db.add(MemoryRevision(id=revision_id, entry_id=entry_id, version=version + 1,
                                   content=None, previous_version=None, change_reason="deleted"))
         await self.db.flush()
         await self.db.execute(delete(MemorySource).where(MemorySource.entry_id == entry_id))
@@ -770,14 +856,8 @@ class MemoryRepository:
         stale = await self._summaries_that_may_hold(entry_id, suppressions)
         if stale:
             await self.db.execute(delete(ArslanSummary).where(ArslanSummary.id.in_(stale)))
-        # Run prompts are still all cleared, as the user decided (B7, 2026-12-01: keep wiping them all).
-        await self.db.execute(update(Run).values(system_prompt=None, injected_kb=None))
         await self._erase_v1_copy(entry_id)
         await self._sync_index(entry_id)
-        await self.db.refresh(entry)
-        self.deletions_changed = True
-        return {"id": entry_id, "status": "deleted", "version": entry.version,
-                "deletion_epoch": state.deletion_epoch}
 
     async def _erase_v1_copy(self, entry_id):
         """An install 0104 held (some v1 row had no copy) still has memory v1 and its map: erase this entry's v1 row
