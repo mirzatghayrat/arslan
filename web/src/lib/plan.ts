@@ -35,7 +35,7 @@ const STATUSES = new Set<PlanStatus>(["pending", "in_progress", "done"]);
  * model to keep counts in the text ("collect jobs 6/10"), so "6/10" becoming "7/10" is the same item, not a new one
  * (#1096 audit). Digits, "n/m", percentages and brackets around them are dropped; case and spacing too. */
 export function itemKey(text: string): string {
-  return text.toLowerCase().replace(/[(（[【]?\s*\d+(?:[.,]\d+)?\s*(?:\/\s*\d+|%|％)?\s*[)）\]】]?/g, " ")
+  return text.toLowerCase().replace(/[(\uFF08[\u3010]?\s*\d+(?:[.,]\d+)?\s*(?:\/\s*\d+|%|\uFF05)?\s*[)\uFF09\]\u3011]?/g, " ")
     .replace(/\s+/g, " ").trim();
 }
 const MAX_ITEMS = 12;            // turn_plan.MAX_ITEMS: the frame never carries more
