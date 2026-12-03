@@ -1,4 +1,5 @@
 """Unified-memory implementation of legacy recall/remember tool names."""
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -147,6 +148,16 @@ async def recall(args, caller):
             "receipt": result.receipt.model_dump(mode="json")}
 
 
+# How the memory block shows an entry (`[<id> vN]`); remember's description points the model at it (#1117).
+_SHOWN_TARGET = re.compile(r"\[?\s*([^\s\[\]]+)\s+v(\d+)\s*\]?")
+
+
+def _target(raw: str) -> tuple[str, int | None]:
+    """The id, and the version a bracket names (None for a bare id). Anything else is a bare id, unknown if wrong."""
+    shown = _SHOWN_TARGET.fullmatch(raw.strip())
+    return (shown[1], int(shown[2])) if shown else (raw.strip(), None)
+
+
 async def remember(args, caller):
     from server.orchestrator import untrusted
     ctx = _context(caller)
@@ -189,7 +200,8 @@ async def remember(args, caller):
                 target = args.get("target_id")
                 if not isinstance(target, str) or not target.strip():
                     return {"ok": False, "code": "memory_target_required"}
-                entry = await repo.get(target.strip(), owner_id=ctx.owner_id)
+                target, shown_version = _target(target)
+                entry = await repo.get(target, owner_id=ctx.owner_id)
                 if not await _shows(repo, ctx, entry.id) or entry.kind != kind:
                     # An id the model may not see answers exactly as an unknown one, before any scope or version
                     # check, and nothing is proposed against it (review of #1064); so does a learning by a fact's id,
@@ -198,6 +210,12 @@ async def remember(args, caller):
                 if (entry.scope_kind, entry.scope_id) != (scope.kind, scope.id):
                     return {"ok": False, "code": "memory_scope_denied"}
                 expected = args.get("expected_version")
+                if shown_version is not None:
+                    # The bracket's version stands for expected_version; the two disagreeing is refused, never
+                    # resolved by picking one.
+                    if expected is not None and (type(expected) is not int or expected != shown_version):
+                        raise MemoryError("memory_version_conflict")
+                    expected = shown_version
                 if not isinstance(expected, int) or isinstance(expected, bool):
                     return {"ok": False, "code": "memory_version_required"}
                 revision = await repo.db.get(MemoryRevision, entry.current_revision_id)

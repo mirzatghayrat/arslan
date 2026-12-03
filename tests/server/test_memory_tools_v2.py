@@ -80,3 +80,56 @@ async def test_supersede_is_a_versioned_proposal(active_memory):
     result = await execute({**args, "expected_version": 1})
     assert (await became(result)) == "proposed"
     assert (await active_contents())[0] == "Use short replies"
+
+
+# The memory block shows an entry as `[<id> vN]`, and remember's description says "target_id: [<id> vN]": a model may
+# pass the whole bracket. It resolves as the bare id would, its version standing for expected_version.
+
+@pytest.mark.parametrize("form", ["[{id} v1]", "{id} v1", " [ {id}  v1 ] "])
+async def test_a_bracketed_target_resolves_as_the_bare_id(active_memory, form):
+    fact = await add_manual_fact("Use short replies")
+    args = {"kind": "fact", "action": "supersede", "content": "Use long replies"}
+    bare = await execute({**args, "target_id": fact.id, "expected_version": 1})
+    assert (await became(bare)) == "proposed"
+    bracketed = await execute({**args, "target_id": form.format(id=fact.id)})
+    assert bracketed["id"] == bare["id"] and (await became(bracketed)) == "proposed"
+    assert (await active_contents())[0] == "Use short replies"
+
+
+async def test_a_bracket_with_the_matching_version_also_given_resolves(active_memory):
+    fact = await add_manual_fact("Use short replies")
+    result = await execute({"kind": "fact", "action": "supersede", "content": "Use long replies",
+                            "target_id": f"[{fact.id} v1]", "expected_version": 1})
+    assert (await became(result)) == "proposed"
+
+
+@pytest.mark.parametrize("target, expected", [("[{id} v2]", None), ("[{id} v1]", 2), ("[{id} v2]", 1),
+                                              ("[{id} v1]", True), ("[{id} v1]", "1")])
+async def test_a_bracket_whose_version_does_not_match_is_refused(active_memory, target, expected):
+    """A stale bracket is refused as a stale expected_version is; a bracket and an expected_version that disagree are
+    refused, never resolved by picking one."""
+    fact = await add_manual_fact("Use short replies")
+    args = {"kind": "fact", "action": "supersede", "content": "Use long replies", "target_id": target.format(id=fact.id)}
+    if expected is not None:
+        args["expected_version"] = expected
+    assert await execute(args) == {"ok": False, "code": "memory_version_conflict"}
+    assert await active_contents() == ["Use short replies"]
+
+
+@pytest.mark.parametrize("target", ["[missing v1]", "[]", "[{id}]", "[ v1]", "[{id} v]", "[{id} 1]", "[{id} v1] extra"])
+async def test_a_bracket_naming_no_entry_answers_as_an_unknown_id(active_memory, target):
+    fact = await add_manual_fact("Use short replies")
+    result = await execute({"kind": "fact", "action": "supersede", "content": "Use long replies",
+                            "target_id": target.format(id=fact.id), "expected_version": 1})
+    assert result == {"ok": False, "code": "memory_not_found"}
+
+
+@pytest.mark.parametrize("target, expected", [("{id}", 1), ("[{id} v1]", None), ("[{id} v1]", 2), ("[{id} v2]", None)])
+async def test_a_bracket_on_an_entry_the_model_may_not_see_answers_as_an_unknown_id(active_memory, target, expected):
+    """Before any version check, as a bare id does (review of #1064)."""
+    fact = await add_manual_fact("Private local preference")           # local only: a cloud context may not see it
+    args = {"kind": "fact", "action": "supersede", "content": "Use long replies", "target_id": target.format(id=fact.id)}
+    if expected is not None:
+        args["expected_version"] = expected
+    cloud = pc.TaskMemoryContext(task_id="task-a", run_id="run-a")
+    assert await execute(args, context=cloud) == {"ok": False, "code": "memory_not_found"}
