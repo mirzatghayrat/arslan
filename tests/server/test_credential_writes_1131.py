@@ -330,3 +330,18 @@ def test_the_new_names_in_script_text_are_no_card(script):
 def test_a_script_naming_an_older_protected_name_still_asks():
     script = "python3 -c \"open(os.path.expanduser('~/.zshrc'), 'a')\""
     assert "protected-write" in terminal_policy.ask_rules(script, outside=True)
+
+
+@pytest.mark.parametrize("rel", [".claude/CLAUDE.md", ".claude/skills/notes/SKILL.md", ".codex/AGENTS.md",
+                                 ".gemini/GEMINI.md"])
+async def test_another_ais_instruction_files_ask_their_own_card_under_full_access(home, rel):
+    """The user's decision (2026-12-03): writing another AI tool's instruction files at home keeps its once-only card,
+    Full access included, as `protected-write` asks for a command writing them. In a project folder they stay
+    ordinary files (run_later's ruling)."""
+    await _mode("full_access")
+    asker = Asker(approve=False)
+    assert (await _call("write_file", str(home / rel), home, asker))["ok"] is False
+    assert _kinds(asker) == ["run_later"] and not (home / rel).exists()
+    project = Asker()
+    assert (await _call("write_file", str(home / "work" / "CLAUDE.md"), home, project))["ok"] is True
+    assert not project.frames
