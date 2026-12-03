@@ -739,7 +739,9 @@ function makeActions(set: SetState, get: GetState) {
         case "note": {
           // 0.1.58 §1: Arslan's narration before its next tool call — a line between steps.
           const text = (frame.text ?? "").trim();
-          if (text) set({ activitySteps: [...state.activitySteps, { kind: "note", tool: "", argsSummary: "", status: "ok", text }] });
+          // #1128: working text a stream_restart just folded into a draft comes next as this note; the draft shows it.
+          const folded = state.streamingDrafts[state.streamingDrafts.length - 1]?.text === text;
+          if (text && !folded) set({ activitySteps: [...state.activitySteps, { kind: "note", tool: "", argsSummary: "", status: "ok", text }] });
           break;
         }
         case "tool_result": {

@@ -201,13 +201,16 @@ async def test_a_long_bookkeeping_block_is_held_until_it_closes(turn):
     assert "agent_status" not in joined and "looked at the folder" not in joined and joined == result["final"]
 
 
-async def test_text_that_went_out_before_a_tool_call_stays_in_the_answer_not_a_note(turn):
+async def test_text_that_went_out_before_a_tool_call_leaves_the_answer_as_a_note(turn):
+    """#1128 (the user's decision, 2026-12-03, reversing K8a Q1 here): until then this text stayed in the answer.
+    A step that calls tools is working text at any length: it goes out, then a restart takes it back as a note."""
     result, chunks, events, _ = await turn([_reply(PROSE, tool=("web_search", {"query": "q"})),
                                             _reply("And the search agrees. " * 8)],
                                            tools=("web_search",), executors={"web_search": _Search()})
-    joined = "".join(chunks)
-    assert joined.startswith(PROSE[:100]) and joined == result["final"]
-    assert not any(e.get("type") == "note" and "river" in e.get("text", "") for e in events)
+    assert "".join(chunks).startswith(PROSE[:100])                     # it went out while it was written
+    assert [e["keep"] for e in events if e["type"] == "stream_restart"] == [""]
+    assert result["final"].strip() == ("And the search agrees. " * 8).strip() and "river" not in result["final"]
+    assert any(e.get("type") == "note" and "river" in e.get("text", "") for e in events)
 
 
 async def test_an_error_that_is_not_retried_after_text_went_out_also_ends_interrupted(turn, monkeypatch):

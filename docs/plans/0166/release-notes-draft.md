@@ -41,6 +41,11 @@ this into `docs/releases/v0.1.66.md`.
   apply. The cause can be the account or the network route. When a 403 persists, the error names the model, the usual
   causes (the account's or workspace's policy, the network's region, or an identity verification) and the provider's
   own message; a 404 says the account has no such model (#1120).
+- What Arslan writes while it is still working (before it runs a tool) is no longer part of its answer. It still
+  appears as it is written. Once Arslan runs the tool, it folds into "Working notes, not part of the answer" above the
+  answer and shows in the steps. The saved reply is Arslan's final answer alone. Before, a long working note, such as
+  Claude's "I need to save my progress…" on a long task, stayed at the top of the reply. When a task stopped at its
+  limit, that note could be the whole reply; now the reply says what was done and what is left (#1128).
 
 ### Known issues
 
