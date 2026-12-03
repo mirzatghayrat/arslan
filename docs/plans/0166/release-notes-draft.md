@@ -31,3 +31,9 @@ this into `docs/releases/v0.1.66.md`.
   where it lands: a link made earlier in the line, a `..` in a `cd`, a folder that isn't there, or any other command
   that isn't read-only. In a conversation allowed to run commands outside the sandbox, a line that both does something
   and deletes something asks every time, and that delete is permanent (#1109).
+- When Anthropic refuses requests carrying newer options (HTTP 403) but answers without them, Claude no longer fails
+  every request. Arslan sends them again without those options. If that happens in two separate turns, it keeps using
+  its basic mode for that model and key, and says so once: old tool results then aren't cleared on Anthropic's side,
+  so the standard limits apply. The cause can be the account or the network route. When a 403 persists, the error
+  names the model, the usual causes (the account's or workspace's policy, the network's region, or an identity
+  verification) and the provider's own message; a 404 says the account has no such model (#1120).

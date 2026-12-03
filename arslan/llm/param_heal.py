@@ -26,6 +26,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextvars import ContextVar
 from typing import Any, TypeVar
 
 import httpx
@@ -47,6 +48,13 @@ _BETA_OF = {"block_binding": "thinking-binding-controls-2026-08-01",
             "context_management": "context-management-2025-06-27",
             # K8b: Claude's progress updates (thinking.display "updates"); without them the blocks are empty
             "display": "thinking-display-updates-2026-08-18"}
+# v0.1.66 (Exec's bench): an Anthropic organization not entitled to one of those betas answers the native request
+# 403 `forbidden` ("Request not allowed") or `permission_error`, naming none of them. Every beta and its field go at
+# once, in one resend. Learned only on a second strike (the audit): answered without them in two separate turns
+# (`TURN`); the turn of the first strike sends no betas again, the next turn tries them once more. A request that
+# carried no beta
+# (the legacy one) is never resent: its 403 is the key's or the organization's, as before.
+_FORBIDDEN = ("forbidden", "permission_error")
 # OpenAI's reasoning models: "Use 'max_completion_tokens' instead." Renamed only
 # when the error itself names the new key, so the budget is kept, never lost.
 _RENAMES = {"max_tokens": "max_completion_tokens"}
@@ -58,18 +66,53 @@ _REFUSED = re.compile(
     r"not allowed|not permitted|only the default|unknown (?:parameter|field|argument|name)|"
     r"unrecognized|extra (?:inputs|fields) are not permitted|cannot find field|unexpected value", re.I)
 
+#: v0.1.66 (#1120 review): an error a streamed reply sent after it started (anthropic_stream's `error` frame), marked
+#: on its stand-in response. The request was accepted and output may be out already: never healed, never resent.
+IN_STREAM = "arslan_in_stream"
+
 _learned: dict[str, dict[str, str | None]] = {}
+#: v0.1.66: per endpoint+model, the betas a 403 took away, until the turn that learned it tells the user (`take_notice`).
+_notices: dict[str, list[str]] = {}
+#: v0.1.66 (the audit, P2-a): the turn a request belongs to, set by the tool loop for each turn. One stray 403 (a route
+#: or a region blip) costs only its turn; the betas are learned refused once two turns saw 403 then an answer.
+TURN: ContextVar[object | None] = ContextVar("param_heal_turn", default=None)
+_strikes: dict[str, list[object]] = {}
 
 
 def forget() -> None:
     """Tests only: drop everything learned in this process."""
     _learned.clear()
+    _notices.clear()
+    _strikes.clear()
+
+
+def _struck_this_turn(fingerprint: str) -> bool:
+    token = TURN.get()
+    return token is not None and any(seen is token for seen in _strikes.get(fingerprint, ()))
+
+
+def in_stream(exc: BaseException | None) -> bool:
+    """Whether `exc`, or an error it was raised from, came inside a streamed reply (`IN_STREAM`)."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        response = getattr(exc, "response", None)
+        if isinstance(response, httpx.Response) and response.extensions.get(IN_STREAM):
+            return True
+        exc = exc.__cause__
+    return False
+
+
+def take_notice(fingerprint: str) -> list[str]:
+    """The fields this endpoint+model's organization refused with a 403 (`_FORBIDDEN`), once: for the user's note."""
+    return _notices.pop(fingerprint, [])
 
 
 def refused(fingerprint: str, key: str) -> bool:
-    """Whether this endpoint+model is known to refuse `key` (it is left out of every request)."""
+    """Whether this endpoint+model is known to refuse `key` (it is left out of every request), or, for a beta's field,
+    refused it once in this turn (left out for the rest of the turn)."""
     learned = _learned.get(fingerprint, {})
-    return key in learned and learned[key] is None
+    return (key in learned and learned[key] is None) or (key in _BETA_OF and _struck_this_turn(fingerprint))
 
 
 def _containers(payload: dict[str, Any]):
@@ -117,9 +160,14 @@ def _change(payload: dict[str, Any], key: str, new: str | None) -> bool:
 
 
 def prepare(fingerprint: str, payload: dict[str, Any]) -> None:
-    """Apply what this endpoint+model already refused, before the first send."""
+    """Apply what this endpoint+model already refused, before the first send (and, in a turn that saw its betas
+    refused once, the betas: not sent again in that turn)."""
     for key, new in _learned.get(fingerprint, {}).items():
         _change(payload, key, new)
+    if payload.get("_betas") and _struck_this_turn(fingerprint):
+        for key in _BETA_OF:
+            _change(payload, key, None)
+        payload.pop("_betas", None)
 
 
 def _reason(response: httpx.Response) -> tuple[str, str | None]:
@@ -141,6 +189,16 @@ def _reason(response: httpx.Response) -> tuple[str, str | None]:
             param if isinstance(param, str) else None)
 
 
+def _error_type(response: httpx.Response) -> str:
+    """The error's type (Anthropic: error.type, "forbidden" or "permission_error" on a 403), or ""."""
+    try:
+        err = json.loads(response.text or "").get("error")
+    except Exception:  # noqa: BLE001 — an unreadable or non-JSON body names no type
+        return ""
+    kind = err.get("type") if isinstance(err, dict) else None
+    return kind if isinstance(kind, str) else ""
+
+
 def _position(key: str, text: str) -> int | None:
     found = re.search(rf"(?<!\w){re.escape(key)}(?!\w)", text)
     return found.start() if found else None
@@ -151,7 +209,9 @@ class Heals:
 
     def __init__(self) -> None:
         self.pending: tuple[str, str | None] | None = None
+        self.forbidden: list[str] | None = None        # v0.1.66: the betas a 403 took away, pending
         self.kept: list[tuple[str, str | None]] = []
+        self.struck: list[str] = []                    # v0.1.66: answered without them: one strike (`settle`)
 
     def judge(self, message: str | None) -> None:
         """The answer after the last heal: None = success, else its message."""
@@ -159,11 +219,22 @@ class Heals:
             if message is None or _position(self.pending[0], message) is None:
                 self.kept.append(self.pending)
             self.pending = None
+        if self.forbidden is not None:
+            # A strike only if this request is answered (`settle`): a 403 after the drop is raised, never settled.
+            self.struck += self.forbidden
+            self.forbidden = None
 
 
 def recover(exc: httpx.HTTPStatusError, payload: dict[str, Any], heals: Heals) -> bool:
     """True when `payload` was changed and should be sent again."""
-    if exc.response.status_code not in (400, 422):
+    if in_stream(exc):
+        heals.judge("")
+        return False
+    status = exc.response.status_code
+    if status == 403:
+        heals.judge("")
+        return _drop_betas(exc.response, payload, heals)
+    if status not in (400, 422):
         heals.judge("")
         return False
     message, param = _reason(exc.response)
@@ -199,9 +270,31 @@ def recover(exc: httpx.HTTPStatusError, payload: dict[str, Any], heals: Heals) -
     return True
 
 
+def _drop_betas(response: httpx.Response, payload: dict[str, Any], heals: Heals) -> bool:
+    """v0.1.66: a 403 refusal (`_FORBIDDEN`) of a request that carried betas: every beta field and header value goes,
+    once (no `_betas` is left, so a second 403 is raised)."""
+    if not payload.get("_betas") or _error_type(response) not in _FORBIDDEN:
+        return False
+    sent = _sent(payload)
+    heals.forbidden = [key for key in _BETA_OF if key in sent and _change(payload, key, None)]
+    payload.pop("_betas", None)          # a beta with no field of its own goes too: the refusal names none
+    logger.warning("Model endpoint refused the request's betas (403); sending again without them")
+    return True
+
+
 def settle(fingerprint: str, heals: Heals) -> None:
     """The request succeeded: remember the heals that earned it."""
     heals.judge(None)
+    if heals.struck:
+        token = TURN.get() or object()              # outside a turn, each request is its own
+        strikes = _strikes.setdefault(fingerprint, [])
+        if not any(seen is token for seen in strikes):
+            strikes.append(token)
+        if len(strikes) >= 2:                       # the second turn: learned, and the user is told
+            _learned.setdefault(fingerprint, {}).update({key: None for key in heals.struck})
+            _notices[fingerprint] = sorted({*_notices.get(fingerprint, []), *heals.struck})
+            del _strikes[fingerprint]
+        heals.struck = []
     if heals.kept:
         _learned.setdefault(fingerprint, {}).update(heals.kept)
         logger.info("Remembered for this model endpoint: %s", ", ".join(
