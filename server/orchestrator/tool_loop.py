@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 
 from arslan.execution_budget import BudgetExceeded, governed
 from arslan.llm import tool_names, trajectory, usage_sink
@@ -379,9 +380,12 @@ _LONG_TURN_NOTE = (f"This turn has been working for {LONG_TURN_S // 60} minutes.
 #: v0.1.64 SMART-5: and only once the turn did work (a call that succeeded and is not a read): the bench found the
 #: lines on answers to questions (two reads, then a one-line answer and four lines of footer), against "These rules are
 #: for reports, not for chatting".
-_CLOSING_NOTE = ("This turn used tools in several steps. End your final reply with four short lines, in the "
-                 "reply's language: what you did; how you checked it; what you did not check (call it "
-                 "unverified, in the reply's language, e.g. 未核对 in Chinese); what the user should watch. Skip them "
+#: v0.1.66 (restriction inventory item 6, the user's "reply padding"): the lines come only where they add something.
+#: Four fixed lines after any two working steps padded short jobs that worked and were checked; now each line is
+#: written only when it has something to say, and none for a small change that worked and was checked.
+_CLOSING_NOTE = ("This turn used tools in several steps. If anything you did is unverified, end your final reply with "
+                 "one short line naming it, in the reply's language (unverified: … in English, 未核对：… in Chinese); the same "
+                 "for anything that failed or was left undone. If everything was done and checked, add nothing. Skip it "
                  "if the user asked a question and you only looked things up to answer it.")
 
 
@@ -389,6 +393,55 @@ _CLOSING_NOTE = ("This turn used tools in several steps. End your final reply wi
 #: search, find or probe and change nothing. For the closing lines only (#701 review). find_tools is how a turn reaches
 #: my_status (itself a read), so a version question is two steps of looking (SMART-5 round 2).
 _LOOKS_ONLY = frozenset({"conversation_search", "find_capability", "find_tools", "scan_local_network", "ssh_probe"})
+
+
+#: Files whose content an answer may make claims from (CLAIMS_MATCH_SOURCES's document and table rules); code isn't.
+_SOURCE_DOCS = (".md", ".txt", ".pdf", ".csv", ".tsv", ".xlsx", ".xls", ".docx", ".doc", ".html", ".htm", ".json", ".rtf")
+#: A web read an earlier turn's <turn_tools> block records as having worked (turn_tools._line: a failed one ends ": failed:
+#: <code>"), so carried history and this turn's trace agree that only a read that worked counts.
+_CARRIED_WEB = re.compile(r"(?m)^- (?:web_search|web_extract|browser_\w+|mcp_\w+)\b(?!.*: failed:).*$")
+_ATTACHED = "[Attached material]"
+
+
+def _attached(user_content) -> bool:
+    """Whether the user's own part of the request (turn_context.users_words: without the host's <turn_context> block)
+    carries an attachment: build_user_blocks starts its text with "[Attached material]", the first text block when the
+    turn has images."""
+    from server.orchestrator import turn_context
+    words = turn_context.users_words(user_content)
+    if isinstance(words, list):
+        words = next((b.get("text") for b in words if isinstance(b, dict) and b.get("type") == "text"), "")
+    return str(words or "").startswith(_ATTACHED)
+
+
+def _reads_sources(request: TurnRequest, tool_trace: list) -> bool:
+    """v0.1.66 (restriction inventory item 5): whether this turn reads something it might make claims from, so the
+    evidence rules (answer_rules.EVIDENCE_RULES) join its status block. Once true it stays true: each test reads what
+    only grows (the trace) or doesn't change (the message, the history).
+    - a web read that worked this turn (untrusted.from_the_web: web_search, web_extract, browser_*, mcp_*);
+    - an attached document (the user's part of the message starts "[Attached material]", _attached);
+    - a read of a document or data file (_SOURCE_DOCS), never code;
+    - research carried from earlier: a recall or conversation_search that returned a link, or a history turn whose
+      tool block shows a web read ("so which one is cheaper?" after last turn's search).
+    A link in the user's message on its own is not one (audit): "download this video <link>" acts on it, cites nothing.
+    Not counted: a page fetched with curl through run_command (a command, not a web read: from_the_web leaves it out),
+    and a web read that failed (WEB_EMPTY_RESULT, how to report that, stays in the stable prefix)."""
+    from server.orchestrator.untrusted import from_the_web
+    for call in tool_trace:
+        result = call.get("result") if isinstance(call.get("result"), dict) else {}
+        if result.get("ok") is not True:
+            continue
+        tool, args = str(call.get("tool") or ""), call.get("args") if isinstance(call.get("args"), dict) else {}
+        if tool != "run_command" and from_the_web(tool, args):
+            return True
+        if tool == "read_file" and str(args.get("path") or "").lower().endswith(_SOURCE_DOCS):
+            return True
+        if tool in ("recall", "conversation_search") and "http" in json.dumps(result, ensure_ascii=False, default=str):
+            return True
+    if _attached(request.user_content):
+        return True
+    return any(isinstance(m.get("content"), str) and "<turn_tools>" in m["content"] and _CARRIED_WEB.search(m["content"])
+               for m in request.history or [] if isinstance(m, dict))
 
 
 async def _did_work(tool_trace: list, work: dict) -> bool:
@@ -1166,6 +1219,30 @@ async def _step_notes(request: TurnRequest, state: TurnState, mode: StepMode) ->
     return notes, wrap_up
 
 
+def _evidence_kept(state: TurnState) -> bool:
+    """#1115 review: whether an earlier step's status block that carries the evidence rules is still in this turn's
+    trajectory. A provider with APPENDS_STATUS (Claude, Gemini) keeps every step's status there (K1), so adding the
+    rules each step would stack a copy per step (about 1.2k tokens each); once is enough while that block is kept. The
+    legacy rendering drops kept blocks and attaches only the current status, so there they go every step; and if
+    fitting the history dropped the block that had them, they go again. The whole rules, never a head of them: a
+    status block also holds model-written text (an update_plan item, a saved file's name), which can start like them
+    (#1115 review round 5)."""
+    from server.orchestrator.answer_rules import EVIDENCE_RULES
+    if getattr(state.recovery, "legacy", False):    # model_call.TurnRecovery: this turn fell back to legacy
+        return False
+    return any(isinstance(m, dict) and m.get("_status") and EVIDENCE_RULES in str(m.get("content") or "")
+               for m in state.convo or [])
+
+
+def _add_evidence(request: TurnRequest, state: TurnState, notes: list[str], at: int) -> None:
+    """The evidence rules join this step's notes (at `at`: after the step's own notes, before the fit's) when the
+    turn reads sources and no kept status block still carries them. Decided after `_fit_history` (#1115 round 2):
+    decided before it, the step whose fit trimmed away the kept copy went out with none, and it could be the answer."""
+    if _reads_sources(request, state.tool_trace) and not _evidence_kept(state):
+        from server.orchestrator.answer_rules import EVIDENCE_RULES
+        notes.insert(at, EVIDENCE_RULES)
+
+
 def _fit_history(state: TurnState, notes: list[str]) -> None:
     """LOOP1 c3: the in-turn history fitted to its bound before the request, and the notes that go with it. The
     trajectory may come back as a new list, so `state.convo` is rebound here and read again after."""
@@ -1344,7 +1421,9 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
     for step in range(state.request_ceiling):
         mode = _step_mode(request, state, step)
         notes, wrap_up = await _step_notes(request, state, mode)
+        at = len(notes)
         _fit_history(state, notes)
+        _add_evidence(request, state, notes, at)
         reply = await _request(request, state, mode, notes)
         if isinstance(reply, dict):
             return reply

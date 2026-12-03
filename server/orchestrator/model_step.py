@@ -381,6 +381,8 @@ async def _prepare(call: _Call) -> None:
     """The first stage: screenshots read as text for a model known not to take them, the native protocol where the
     history validates, and the step's status as its own block where the provider keeps it there."""
     a, convo, state = call.a, call.convo, call.state
+    had_evidence = _rules_in(call.status) or any(              # before the native decision (#1115 review round 5)
+        isinstance(m, dict) and m.get("_status") and _rules_in(m.get("content")) for m in convo)
     if trajectory.image_count(convo) and _model_key(a) in _REFUSES_IMAGES:
         await _images_to_text(convo)          # known not to take images: read them first
     call.messages = call.build_messages()
@@ -397,6 +399,11 @@ async def _prepare(call: _Call) -> None:
             # same trajectory is always well-formed. Sticky for this turn.
             state.legacy, state.reason = True, f"invalid trajectory: {exc}"
             logger.warning("native tool protocol degraded to legacy: %s", exc)
+    if not call.native:
+        # tool_loop._add_evidence decided while the turn was native and a kept status block held the rules; the legacy
+        # rendering skips kept blocks, so this step's status carries them (an endpoint another run just had refused,
+        # or a history that no longer validates).
+        _keep_evidence(call, had_evidence)
     # 0.1.63 K1: a provider that must never see history edited (Claude's preserved thinking; Gemini
     # too) keeps each step's status in the trajectory, as its own block after the step's results,
     # instead of having it glued onto the last message for one request and gone the next.
@@ -415,6 +422,7 @@ async def _recover(call: _Call, exc) -> bool | None:
     from server.services import ocr_fallback
     a, convo, state, step = call.a, call.convo, call.state, call.step
     relaxed = False
+    had_evidence = _carries_evidence(call)
     if step is not None and step.released:
         raise TextShown(exc.excerpt) from exc
     # First: an image refusal can also look like a protocol rejection; switching protocols
@@ -440,16 +448,19 @@ async def _recover(call: _Call, exc) -> bool | None:
         state.legacy, state.reason = True, f"account refused the native request: {exc.excerpt[:200]}"
         state.note("switched to the legacy tool protocol (403 on the native request)")
         logger.warning("native request refused (403), sending the legacy one: %s", exc.excerpt[:200])
+        _keep_evidence(call, had_evidence)       # #1115 audit round 4: the legacy resend skips the kept status
     elif exc.kind == "protocol" and call.native and not state.exhausted:
         call.native = False
         state.legacy, state.reason = True, f"endpoint rejected native history: {exc.excerpt[:200]}"
         state.note("switched to the legacy tool protocol")
         logger.warning("native tool protocol degraded to legacy: %s", exc.excerpt[:200])
+        _keep_evidence(call, had_evidence)
     elif exc.kind == "context" and not state.context_retry_used and not state.exhausted:
         state.context_retry_used = True
         convo[:], _ = bounded_history(convo, max_chars=max(8_000, _rendered_size(convo) // 2),
                                       size_of=_rendered_size)
         call.messages = call.build_messages()
+        _keep_evidence(call, had_evidence)
         state.note("compacted context")
         if _SENT_IS_FINAL.get():
             # K1b: the one edit of sent history this path allows; thinking blocks after it drop.
@@ -459,6 +470,37 @@ async def _recover(call: _Call, exc) -> bool | None:
     else:
         return None
     return relaxed
+
+
+def _carries_evidence(call: _Call) -> bool:
+    """Whether the request as it will go carries the evidence rules (answer_rules.EVIDENCE_RULES): natively with the
+    status kept in the trajectory, in a status block (`_status`, as tool_loop._evidence_kept reads it;
+    a tool result quoting the rules is data and never counts, #1115 audit round 4); otherwise in this step's status,
+    which the request attaches (the legacy rendering skips the kept status blocks)."""
+    if call.native and call.status_record is not None:
+        return any(isinstance(m, dict) and m.get("_status") and _rules_in(m.get("content")) for m in call.convo or [])
+    return _rules_in(call.status)
+
+
+def _rules_in(text) -> bool:
+    """The whole evidence rules, never a head of them: a status block also holds model-written text (an update_plan
+    item, a saved file's name), which can start like them (#1115 review round 5)."""
+    from server.orchestrator.answer_rules import EVIDENCE_RULES
+    return EVIDENCE_RULES in str(text or "")
+
+
+def _keep_evidence(call: _Call, had: bool) -> None:
+    """#1115 round 2: the retry after a protocol switch, a compaction or a native 403 (round 4), and a step `_prepare`
+    sends as legacy (round 5), keep the evidence rules the request carried. Kept in an earlier step's status block,
+    they are gone once the legacy rendering skips those blocks or the compaction drops them; they go back into this
+    step's status, which is not accepted by the provider yet (as relax() edits it)."""
+    if not had or _carries_evidence(call):
+        return
+    from server.orchestrator.answer_rules import EVIDENCE_RULES
+    call.status = (f"{call.status}\n\n" if call.status else "") + EVIDENCE_RULES
+    if call.status_record is not None:
+        call.status_record["content"] = call.status
+    call.messages = call.build_messages()
 
 
 def _once_shown(make, step: "_StepStream | None"):

@@ -31,22 +31,32 @@ def _safe(url):
         return None
 
 
-def source_link_footer(provided: str, trace: list[dict], *, language="en") -> str:
-    labels = LABELS.get((language or "en").split("-")[0], LABELS["en"])
-    links = {}
-    for source, _ in admitted_sources(trace).values():
-        safe = _safe(source.url)
-        if safe:
-            links[safe] = labels[3] if source.truncated else labels[1]
-    # Only inspect bounded user-supplied context, never model-written links.
+def _supplied(provided: str) -> set[str]:
+    """The links the user gave (their message and attached context, bounded), as _safe writes them."""
+    out = set()
     for match in _URL.finditer(provided[:200_000]):
         candidate = match.group().rstrip(".,;:!?，。；：！？")
         pairs = {")": "(", "]": "[", "}": "{"}
         while candidate and candidate[-1] in pairs and candidate.count(candidate[-1]) > candidate.count(pairs[candidate[-1]]):
             candidate = candidate[:-1]
         safe = _safe(candidate)
-        if safe and safe not in links:
-            links[safe] = labels[2]
+        if safe:
+            out.add(safe)
+    return out
+
+
+def source_link_footer(provided: str, trace: list[dict], *, language="en") -> str:
+    """v0.1.66 (restriction inventory item 6): the footer only where it adds something, i.e. web content this turn read
+    that the user didn't give. A link in the user's own message is never repeated back to them (it was added
+    whenever their message held any URL); a page read this turn from such a link isn't either. Only admitted
+    receipts count (research.admitted_sources), never a model-written link."""
+    labels = LABELS.get((language or "en").split("-")[0], LABELS["en"])
+    given = _supplied(provided)
+    links = {}
+    for source, _ in admitted_sources(trace).values():
+        safe = _safe(source.url)
+        if safe and safe not in given:
+            links[safe] = labels[3] if source.truncated else labels[1]
         if len(links) >= 12:
             break
     if not links:
