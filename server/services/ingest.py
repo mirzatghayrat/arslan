@@ -325,8 +325,9 @@ IMAGE_MAX_PAYLOAD_BYTES = 12 * 1024 * 1024
 _FIRST_FRAME_NOTE = "[Image input: only the first frame/page was read.]"
 
 
-def _vision_png(data: bytes) -> tuple[bytes, bool]:
-    """Decode actual bytes, not the filename/MIME claim, into bounded PNG.
+def _vision_png(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[bytes, bool]:
+    """Decode actual bytes, not the filename/MIME claim, into bounded PNG. `formats` pins the decoders Pillow may
+    try (read_file passes the one its sniff found, #1135); None tries every one, as attachments do.
 
     Missing host codecs (notably HEIC) fail before adapter construction. This
     does not change the model-refusal-only OCR fallback. Byte and pixel limits
@@ -336,7 +337,7 @@ def _vision_png(data: bytes) -> tuple[bytes, bool]:
 
     if not data or len(data) > IMAGE_MAX_INPUT_BYTES:
         raise ValueError("image input byte limit exceeded or empty input")
-    with Image.open(io.BytesIO(data)) as original:
+    with Image.open(io.BytesIO(data), formats=formats) as original:
         if original.width * original.height > IMAGE_MAX_PIXELS:
             raise ValueError("image input pixel limit exceeded")
         # Probe only the second frame, rather than enumerating an entire TIFF.

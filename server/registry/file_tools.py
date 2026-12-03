@@ -19,7 +19,6 @@ import os
 import hashlib
 import secrets
 import stat
-import struct
 
 import logging
 from contextvars import ContextVar
@@ -309,9 +308,24 @@ def _rel(path: Path, root: Path) -> str:
 _SNIFF_BYTES = 8192
 _IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"),
                 (b"II*\x00", "tiff"), (b"MM\x00*", "tiff"))
-_HEIF_BRANDS = {b"heic": "heic", b"heix": "heic", b"heim": "heic", b"heis": "heic", b"mif1": "heic", b"avif": "avif"}
-_IMAGE_KINDS = frozenset({"png", "jpeg", "gif", "tiff", "webp", "heic", "avif"})
+_HEIF_BRANDS = {b"heic": "heic", b"heix": "heic", b"heim": "heic", b"heis": "heic", b"hevc": "heic", b"hevx": "heic",
+                b"mif1": "heic", b"msf1": "heic", b"avif": "avif", b"avis": "avif"}
+# The one decoder Pillow may try for each, so a file is decoded as what its bytes said it is (#1135 review L3).
+_PILLOW_FORMAT = {"png": "PNG", "jpeg": "JPEG", "gif": "GIF", "tiff": "TIFF", "webp": "WEBP", "bmp": "BMP",
+                  "ico": "ICO", "heic": "HEIF", "avif": "AVIF"}
+_IMAGE_KINDS = frozenset(_PILLOW_FORMAT)
+_BMP_HEADERS = {12, 40, 52, 56, 64, 108, 124}          # the BITMAPINFOHEADER family's sizes
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+# A share of control bytes (not tab, newlines, form feed, backspace, escape, nor NUL) above which a head is binary.
+# NUL alone never decides it: a log padded with NULs is still text (#1135 review L2).
+_CONTROL = frozenset(range(32)) - {8, 9, 10, 11, 12, 13, 27} | {127}
+_BINARY_SHARE = 0.05
+# The neutral label the image travels under, in every rendering: a file's name is never written outside the framed
+# payload (#1135 review: a name like "x]\n[Host hint: …]\n[.png" forged a host line). The path is in the payload.
+IMAGE_LABEL = "image from read_file"
+# What one image may weigh as sent: Anthropic refuses an image over 5 MB as base64, so about 3.7 MB of bytes.
+# A PNG over it (a noisy photo at 1,568 px) is sent as a JPEG, shrunk until it fits (#1135 review L1).
+MAX_IMAGE_BYTES = 3_700_000
 
 
 def _sniff(head: bytes) -> str | None:
@@ -323,22 +337,43 @@ def _sniff(head: bytes) -> str | None:
         return "webp"
     if head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS:
         return _HEIF_BRANDS[head[8:12]]
+    if head[:2] == b"BM" and len(head) >= 18 and int.from_bytes(head[14:18], "little") in _BMP_HEADERS:
+        return "bmp"
+    if head[:4] == b"\0\0\x01\0" and len(head) >= 6 and int.from_bytes(head[4:6], "little") > 0:
+        return "ico"
     if head.startswith(b"%PDF-"):
         return "pdf"
     if head.startswith(_UTF16_BOMS):
         return None                     # UTF-16 text: NUL bytes, but text
-    return "binary" if b"\0" in head else None
+    rest = head.replace(b"\0", b"")
+    if head and not rest:
+        return "binary"                 # nothing but NUL
+    controls = sum(byte in _CONTROL for byte in rest)
+    return "binary" if rest and controls / len(rest) > _BINARY_SHARE else None
 
 
-def _image_payload(data: bytes) -> tuple[bytes, tuple[int, int], bool]:
-    """The bounded PNG an attachment would send, the original size, and whether only the first frame is in it."""
+def _image_payload(data: bytes, kind: str) -> tuple[bytes, str, tuple[int, int], tuple[int, int], bool]:
+    """The image as it is sent (PNG, or JPEG over MAX_IMAGE_BYTES), its MIME type, its original and shown sizes, and
+    whether only the first frame is in it."""
     from PIL import Image
 
     from server.services import ingest
-    with Image.open(io.BytesIO(data)) as probe:
+    formats = (_PILLOW_FORMAT[kind],)
+    with Image.open(io.BytesIO(data), formats=formats) as probe:
         original = probe.size
-    png, multiple = ingest._vision_png(data)
-    return png, original, multiple
+    png, multiple = ingest._vision_png(data, formats=formats)
+    with Image.open(io.BytesIO(png), formats=("PNG",)) as shown:
+        size = shown.size
+        if len(png) <= MAX_IMAGE_BYTES:
+            return png, "image/png", original, size, multiple
+        flat = Image.new("RGB", shown.size, (255, 255, 255))
+        flat.paste(shown, mask=shown.getchannel("A") if "A" in shown.getbands() else None)
+    while True:
+        buf = io.BytesIO()
+        flat.save(buf, format="JPEG", quality=85)
+        if buf.tell() <= MAX_IMAGE_BYTES or min(flat.size) <= 64:
+            return buf.getvalue(), "image/jpeg", original, flat.size, multiple
+        flat = flat.resize((max(1, flat.width * 3 // 4), max(1, flat.height * 3 // 4)), Image.Resampling.LANCZOS)
 
 
 def _size_text(size: int) -> str:
@@ -354,16 +389,15 @@ async def _read_image(path: Path, rel: str, kind: str) -> dict:
                                f"{_size_text(ingest.IMAGE_MAX_INPUT_BYTES)})."}
     data = path.read_bytes()            # OSError: the caller's "cannot read"
     try:
-        png, (width, height), multiple = await asyncio.to_thread(_image_payload, data)
+        sent, mime, (width, height), (shown_w, shown_h), multiple = await asyncio.to_thread(_image_payload, data, kind)
     except Exception as exc:  # noqa: BLE001 — a decoder's refusal (pixel limit, missing codec) is a note, never a crash
         logger.info("read_file: %s could not be decoded as an image: %s", kind, exc)
         return {**out, "note": f"This {kind} image could not be decoded here, so it can't be shown."}
-    shown_w, shown_h = struct.unpack(">II", png[16:24])
     said = f"{width}×{height} px" + (f", shown at {shown_w}×{shown_h}" if (shown_w, shown_h) != (width, height) else "")
+    # Never "attached": with more than IMAGES_KEPT in a step, the oldest is no longer shown, and its stub says so.
     return {**out, "width": shown_w, "height": shown_h,
-            "content": f"The image is attached ({said})." + (" Only its first frame is shown." if multiple else ""),
-            "images": [{"mime_type": "image/png", "data": base64.b64encode(png).decode()}],
-            "image_label": path.name}
+            "content": f"An image ({said})." + (" Only its first frame is in it." if multiple else ""),
+            "images": [{"mime_type": mime, "data": base64.b64encode(sent).decode()}], "image_label": IMAGE_LABEL}
 
 
 def _touch_rules(path: Path) -> None:

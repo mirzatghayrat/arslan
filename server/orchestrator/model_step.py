@@ -176,7 +176,10 @@ def _refused_tool(a, sent: list[dict], text: str) -> str | None:
     return max(sorted(mentioned), key=mentioned.get) if mentioned else None
 
 
-async def _images_to_text(convo: list[dict]) -> int:
+_NAMES_IMAGE = re.compile(r"\bimages?\b", re.I)
+
+
+async def _images_to_text(convo: list[dict], why: str = "this model cannot take images") -> int:
     """Tier 2 (spec §4.4, server/services/ocr_fallback.py): every screenshot in this turn becomes
     the text macOS Vision reads off it, framed as untrusted like the window it came from.
     In place; returns how many were read."""
@@ -201,8 +204,8 @@ async def _images_to_text(convo: list[dict]) -> int:
             texts.append(text)
             read += 1
         body = "\n".join(t for t in texts if t) or "(no text could be read off it)"
-        message["content"] = (f"{message.get('content', '')}\n[screenshot of {label}: this model cannot take "
-                              f"images; the text this Mac read off it follows]\n{wrap_external(body)}")
+        message["content"] = (f"{message.get('content', '')}\n[screenshot of {label}: {why}; the text this Mac "
+                              f"read off it follows]\n{wrap_external(body)}")
     return read
 
 
@@ -438,6 +441,15 @@ async def _recover(call: _Call, exc) -> bool | None:
         await _images_to_text(convo)
         call.messages = call.build_messages()
         state.note("read screenshots as text (this model cannot take images)")
+    elif (trajectory.image_count(convo) and not state.images_read_locally and exc.status is not None
+          and 400 <= exc.status < 500 and exc.status not in (401, 403, 429) and _NAMES_IMAGE.search(f"{exc.excerpt}")):
+        # #1135 review M2: a 4xx about the image in words vision_errors doesn't know ("No endpoints found that support
+        # image input", "image input is not supported", an over-size image). This turn's images are read as text once
+        # instead of losing the turn; the model is not remembered, because it may well see (an over-size image).
+        state.images_read_locally = True
+        await _images_to_text(convo, why="the request with it was refused")
+        call.messages = call.build_messages()
+        state.note("read images as text (the request with them was refused)")
     elif await call.relax(exc):
         relaxed = True
     elif (exc.kind == "auth" and exc.status == 403 and _FORBIDDEN.search(f"{exc.excerpt} {exc}") and call.native
