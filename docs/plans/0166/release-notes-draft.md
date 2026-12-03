@@ -59,6 +59,9 @@ this into `docs/releases/v0.1.66.md`.
 - Arslan can now look at a picture on your Mac when it opens one: a screenshot or photo goes to the model as an
   image instead of unreadable text, so comparing two screenshots no longer takes a dozen text-recognition steps.
   Other files that aren't text, such as a PDF or a zip, get a short note instead of their bytes (#1135).
+- Reports and HTML pages now come out as one compact page by default: a title, a line on scope and a table per
+  finding. Ask for a designed report to get the full design; a `design.md` in your project, a report skill of your
+  own, or telling Arslan once that you prefer designed reports changes the default (#1144).
 
 ### Known issues
 

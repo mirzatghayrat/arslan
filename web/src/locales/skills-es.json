@@ -5,6 +5,10 @@
   },
   "designed-html-report": {
     "name": "Informes HTML diseñados",
-    "description": "Crea informes, resúmenes o propuestas extensos en un único HTML con sistema de diseño, no en Markdown simple."
+    "description": "Un informe o página con un sistema de diseño completo, solo si pides una versión diseñada."
+  },
+  "html-report": {
+    "name": "Informes HTML",
+    "description": "Informes y páginas HTML como una sola página compacta: la opción predeterminada."
   }
 }

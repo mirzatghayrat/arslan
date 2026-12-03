@@ -5,6 +5,10 @@
   },
   "designed-html-report": {
     "name": "Rapports HTML mis en forme",
-    "description": "Créez rapports, synthèses ou propositions longs dans un seul HTML doté d’un système de design, plutôt qu’en simple Markdown."
+    "description": "Un rapport ou une page avec un système de design complet, seulement si vous demandez une version mise en forme."
+  },
+  "html-report": {
+    "name": "Rapports HTML",
+    "description": "Rapports et pages HTML en une seule page compacte : le choix par défaut."
   }
 }
