@@ -531,6 +531,14 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 (#1131 audit): read_file and search_files read a working folder saved in another spelling of its folder
+# (letter case, NFC for NFD and the reverse, /System/Volumes/Data, /tmp for /private/tmp): the read roots are judged by
+# identity.
+["server/test_read_root_spellings_1131.py"]
+markers = 4
+cases = 5
+xfail = 0
+
 ["server/test_s2a1_sandbox.py"]
 markers = 5
 cases = 6

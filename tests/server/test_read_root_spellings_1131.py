@@ -53,6 +53,7 @@ def _expect_read(read, found):
     assert found["ok"] is True and len(found["matches"]) == 1, found
 
 
+@pytest.mark.macos
 async def test_a_root_saved_in_another_letter_case(tmp_path, read_as):
     real = tmp_path / "work"
     real.mkdir()
@@ -64,6 +65,7 @@ async def test_a_root_saved_in_another_letter_case(tmp_path, read_as):
     _expect_read(*await _both(saved))
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize("on_disk, saved_as", [(CAFE_NFD, CAFE_NFC), (CAFE_NFC, CAFE_NFD)])
 async def test_a_root_saved_in_another_unicode_form(tmp_path, read_as, on_disk, saved_as):
     real = tmp_path / on_disk
@@ -76,6 +78,7 @@ async def test_a_root_saved_in_another_unicode_form(tmp_path, read_as, on_disk, 
     _expect_read(*await _both(saved))
 
 
+@pytest.mark.macos
 async def test_a_root_saved_through_the_data_volume(tmp_path, read_as):
     real = tmp_path / "work"
     real.mkdir()
@@ -87,6 +90,7 @@ async def test_a_root_saved_through_the_data_volume(tmp_path, read_as):
     _expect_read(*await _both(saved))
 
 
+@pytest.mark.macos
 async def test_a_root_saved_under_tmp_for_private_tmp(read_as):
     real = Path(tempfile.mkdtemp(prefix="arslan-1131-", dir="/private/tmp"))
     try:
