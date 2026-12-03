@@ -74,16 +74,17 @@ this into `docs/releases/v0.1.66.md`.
   an app. An app Arslan may use can also open files on its own (its Open dialog, its recent files, a link in a
   document), and what to do about that is still being designed (#1138). Meanwhile you can turn off "Let Arslan
   use Mac apps" in Settings › Arslan Hands — Mac apps, or add an app to "Also never touch" there.
-- A command in the sandbox can reach any port on this Mac that a local program listens on, as it can a local dev
-  server. If you run a proxy that doesn't set itself as the Mac's proxy (Tor, `ssh -D`, a proxy app in TUN mode),
+- A command in the sandbox can reach any port on this Mac that a local program listens on, a local proxy included,
+  as it can a local dev server. If you run a proxy that doesn't set itself as the Mac's proxy (Tor, `ssh -D`, a proxy app in TUN mode),
   a command can reach the internet through it, including sites Arslan would otherwise refuse after reading a web
   page. This holds in every mode but Plan, where commands run offline. Meanwhile, quit such a proxy while Arslan
   works, or set it as the Mac's proxy in System Settings (a proxy set there is closed to commands). How to fix it
   is being decided (#1111).
 - With your home folder (or a folder holding it) as the working folder, Arslan's file tools can read credential
   files its commands can't: `read_file` reads `~/.npmrc`, `~/.netrc`, `~/.aws/credentials`, `~/.ssh/config` and the
-  like, in every mode, with no card, and `search_files` finds text in those at the top of your home folder. Editing
-  one asks on its own card first. Arslan's own data is refused. Meanwhile, use a project folder rather than your
+  like, in every mode, with no card, and `search_files` finds text in those at the top of your home folder. An
+  image in such a folder is shown to Arslan as an image, as `read_file` now shows images (#1135). Files named like
+  keys (`id_rsa`, `*.pem`, `.env`) stay refused. Editing one asks on its own card first. Arslan's own data is refused. Meanwhile, use a project folder rather than your
   whole home folder as the working folder. How to fix it is being decided (#1113).
 - Outside the sandbox, `rsync --delete` into a folder outside the working folder deletes files there with no card
   that says so: under Full access with no card at all, and under "Ask only when risky" once the conversation may
