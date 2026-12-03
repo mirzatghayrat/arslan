@@ -202,13 +202,16 @@ class AnthropicProvider(BaseLLMProvider):
         budget = for_endpoint(self.base_url, model)
         self.max_tokens = budget.initial
         self.output_ceiling = max(self.max_tokens, budget.ceiling)
-        # v0.1.66 (Exec's E4 cost breakdown): Claude 4 and later on Anthropic's host open at the ceiling. A
-        # file write cut at 8,192 was sent again whole at 16,384 (a cut tool call can't be continued), so the
-        # first attempt was wasted: 27% of one run. All of them write at least 32k, and there the reply
-        # streams. Another Anthropic-protocol endpoint, whose limits are unknown, keeps the opening budget.
+        # v0.1.66 (Exec's E4 cost breakdown): a streamed request from Claude 4 and later on Anthropic's host
+        # opens at the ceiling. A file write cut at 8,192 was sent again whole at 16,384 (a cut tool call can't
+        # be continued), so the first attempt was wasted: 27% of one run. All of them write at least 32k. Only a
+        # streamed request (the turn's own steps, `chat_trajectory` where `streams_tool_calls`) reads under the
+        # idle watchdog; a non-streamed one (`LLMAdapter.chat`: helper roles, the legacy rollback) waits for its
+        # first byte under httpx's 300 s and keeps `max_tokens`. Another Anthropic-protocol endpoint, whose
+        # limits are unknown, keeps it too.
         version = _claude_version(model.lower())
-        if version is not None and version >= (4, 0) and self._clears_server_side():
-            self.max_tokens = self.output_ceiling
+        self.streamed_max_tokens = (self.output_ceiling if version is not None and version >= (4, 0)
+                                    and self._clears_server_side() else self.max_tokens)
 
     @property
     def provider_name(self) -> str:
@@ -557,6 +560,8 @@ class AnthropicProvider(BaseLLMProvider):
             payload["tool_choice"] = {"type": "none"}
         if max_tokens:
             payload["max_tokens"] = max_tokens
+        elif stream and payload["max_tokens"] == self.max_tokens:      # not a bounded critique's short cap
+            payload["max_tokens"] = self.streamed_max_tokens
         payload["max_tokens"] = model_request(payload["max_tokens"])
         from arslan.execution_checkpoint import save
         await save("before_model")

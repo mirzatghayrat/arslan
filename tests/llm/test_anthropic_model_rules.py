@@ -181,11 +181,9 @@ async def test_output_budget_matches_the_other_providers_and_can_be_raised():
     so the old flat 4096 could be spent before the answer or a tool call was
     written. Same opening budget and length-cut ceiling as the OpenAI-compatible
     path (output_budget.py); tool_loop._recover_truncation raises a cut request
-    through chat(max_tokens=...). On Anthropic's own host Claude opens at that ceiling
-    (v0.1.66, tests/llm/test_claude_opens_at_ceiling.py)."""
+    through chat(max_tokens=...)."""
     sent: list = []
-    p = AnthropicProvider(model="claude-sonnet-5-5", api_key="sk-ant-test", base_url="https://api.example.test/anthropic",
-                          transport=httpx.MockTransport(_fake_api(sent)))
+    p = _provider("claude-sonnet-5-5", sent)
     assert p.max_tokens == 8192 and p.output_ceiling == 16384
     await p.chat(_PING)
     assert sent[-1]["max_tokens"] == 8192
@@ -212,8 +210,11 @@ async def test_non_streamed_reply_gets_the_same_first_byte_timeout_as_openai():
     # Another Anthropic-protocol endpoint opens at 8,192: a cut is re-sent at the ceiling, then continued.
     ("https://api.example.test/anthropic", [("Hel", "max_tokens"), ("Hello wor", "max_tokens"), ("ld.", "end_turn")],
      [8192, 16384, 16384]),
-    # Anthropic's host opens at the ceiling (v0.1.66, E4): a cut is continued, never re-sent whole.
+    # Anthropic's host streams the turn's steps, which open at the ceiling (v0.1.66, E4): a cut is continued,
+    # never re-sent whole (tests/llm/test_claude_opens_at_ceiling.py).
     ("", [("Hello wor", "max_tokens"), ("ld.", "end_turn")], [16384, 16384]),
+    # The legacy-protocol rollback on Anthropic's host is not streamed: it opens at 8,192 and is raised.
+    ("legacy", [("Hel", "max_tokens"), ("Hello wor", "max_tokens"), ("ld.", "end_turn")], [8192, 16384, 16384]),
 ])
 async def test_a_cut_reply_is_raised_then_continued_through_the_real_loop(monkeypatch, base_url, replies, caps):
     """End to end through run_native (the legacy rendering Anthropic gets): a
@@ -225,6 +226,12 @@ async def test_a_cut_reply_is_raised_then_continued_through_the_real_loop(monkey
 
     replies = list(replies)
     sent: list = []
+    if base_url == "legacy":
+        monkeypatch.setenv("ARSLAN_TOOL_PROTOCOL", "legacy")
+        base_url = ""
+        streamed = False
+    else:
+        streamed = base_url == ""
 
     def handler(request):
         sent.append(json.loads(request.content))
@@ -249,4 +256,5 @@ async def test_a_cut_reply_is_raised_then_continued_through_the_real_loop(monkey
                                          resolve_tools=tools)
     assert out["final"] == "Hello world."
     assert [b["max_tokens"] for b in sent] == caps
+    assert all(bool(b.get("stream")) == streamed for b in sent)
     assert not any("temperature" in b for b in sent)

@@ -96,7 +96,7 @@ V0162_SHA256 = "2ce79afa9d5bc4e5a6603a4f6f8c21859409a6d9b39ee4bfab34f13d915a8960
 
 
 def test_the_golden_differs_from_v0162_by_the_k3_guard_sentence_k4as_wrap_up_point_and_k5s_research_rules_only():
-    """And, since v0.1.66, by web_search's `num_results` parameter and Claude's opening output cap."""
+    """And, since v0.1.66, by web_search's `num_results` parameter."""
     import hashlib
     import json
     import re
@@ -117,10 +117,7 @@ def test_the_golden_differs_from_v0162_by_the_k3_guard_sentence_k4as_wrap_up_poi
     num_results = re.compile(r'\n *"num_results": \{\n *"maximum": 10,\n *"minimum": 1,\n *"type": "integer"\n *\},')
     assert len(num_results.findall(text)) == 4
     text = num_results.sub("", text)
-    # v0.1.66 (E4): Claude on Anthropic's host opens at its 16,384 ceiling (test_claude_opens_at_ceiling.py), was 8192.
-    assert text.count('"max_tokens": 16384') == 2 and '"max_tokens": 8192' not in text
     before = (text.replace(now, then).replace(K3_GUARD_SENTENCE, "")
               .replace("(wrap-up at 80)", "(wrap-up at 24)")
-              .replace('"maxOutputTokens": 32768', '"maxOutputTokens": 8192')
-              .replace('"max_tokens": 16384', '"max_tokens": 8192'))
+              .replace('"maxOutputTokens": 32768', '"maxOutputTokens": 8192'))
     assert hashlib.sha256(before.encode()).hexdigest() == V0162_SHA256

@@ -1,10 +1,10 @@
 {
  "anthropic/claude-opus-5-5": {
-  "max_tokens": 16384,
+  "max_tokens": 8192,
   "output_ceiling": 16384,
   "payloads": [
    {
-    "max_tokens": 16384,
+    "max_tokens": 8192,
     "messages": [
      {
       "content": "ping",
@@ -15,7 +15,7 @@
     "system": "SYS"
    },
    {
-    "max_tokens": 16384,
+    "max_tokens": 8192,
     "messages": [
      {
       "content": "ping",
@@ -79,11 +79,11 @@
   ]
  },
  "anthropic/claude-sonnet-5-5": {
-  "max_tokens": 16384,
+  "max_tokens": 8192,
   "output_ceiling": 16384,
   "payloads": [
    {
-    "max_tokens": 16384,
+    "max_tokens": 8192,
     "messages": [
      {
       "content": "ping",
@@ -94,7 +94,7 @@
     "system": "SYS"
    },
    {
-    "max_tokens": 16384,
+    "max_tokens": 8192,
     "messages": [
      {
       "content": "ping",
