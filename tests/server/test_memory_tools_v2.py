@@ -3,6 +3,7 @@ import hashlib
 import pytest
 
 from arslan.companion.content_policy import normalized_memory
+from arslan.companion.memory import MemoryScope, MemoryWrite
 from tests.server.memory_seed import active_contents, add_manual_fact
 from server.orchestrator.tool_caller import ToolCaller, set_caller, reset_caller
 from server.registry.memory_executors import RecallExecutor, RememberExecutor
@@ -85,7 +86,18 @@ async def test_supersede_is_a_versioned_proposal(active_memory):
 # The memory block shows an entry as `[<id> vN]`, and remember's description says "target_id: [<id> vN]": a model may
 # pass the whole bracket. It resolves as the bare id would, its version standing for expected_version.
 
-@pytest.mark.parametrize("form", ["[{id} v1]", "{id} v1", " [ {id}  v1 ] "])
+async def _pending(target_id) -> int:
+    """Proposals waiting against that entry: a refused edit leaves none."""
+    from sqlalchemy import func, select
+
+    from server.db.models import MemoryProposal
+    from server.services.memory_repository import repository
+    async with repository() as repo:
+        return await repo.db.scalar(select(func.count()).select_from(MemoryProposal).where(
+            MemoryProposal.target_entry_id == target_id, MemoryProposal.status == "pending"))
+
+
+@pytest.mark.parametrize("form", ["[{id} v1]", "{id} v1", "  [{id} v1]  "])
 async def test_a_bracketed_target_resolves_as_the_bare_id(active_memory, form):
     fact = await add_manual_fact("Use short replies")
     args = {"kind": "fact", "action": "supersede", "content": "Use long replies"}
@@ -96,6 +108,13 @@ async def test_a_bracketed_target_resolves_as_the_bare_id(active_memory, form):
     assert (await active_contents())[0] == "Use short replies"
 
 
+async def test_a_bare_id_with_spaces_around_it_resolves(active_memory):
+    fact = await add_manual_fact("Use short replies")
+    result = await execute({"kind": "fact", "action": "supersede", "content": "Use long replies",
+                            "target_id": f" {fact.id}\n", "expected_version": 1})
+    assert (await became(result)) == "proposed" and await _pending(fact.id) == 1
+
+
 async def test_a_bracket_with_the_matching_version_also_given_resolves(active_memory):
     fact = await add_manual_fact("Use short replies")
     result = await execute({"kind": "fact", "action": "supersede", "content": "Use long replies",
@@ -104,32 +123,59 @@ async def test_a_bracket_with_the_matching_version_also_given_resolves(active_me
 
 
 @pytest.mark.parametrize("target, expected", [("[{id} v2]", None), ("[{id} v1]", 2), ("[{id} v2]", 1),
-                                              ("[{id} v1]", True), ("[{id} v1]", "1")])
+                                              ("[{id} v1]", True), ("[{id} v1]", "1"), ("[{id} v1]", 1.5),
+                                              ("[{id} v999999999]", None)])
 async def test_a_bracket_whose_version_does_not_match_is_refused(active_memory, target, expected):
     """A stale bracket is refused as a stale expected_version is; a bracket and an expected_version that disagree are
-    refused, never resolved by picking one."""
+    refused, never resolved by picking one. Nothing is proposed."""
     fact = await add_manual_fact("Use short replies")
     args = {"kind": "fact", "action": "supersede", "content": "Use long replies", "target_id": target.format(id=fact.id)}
     if expected is not None:
         args["expected_version"] = expected
     assert await execute(args) == {"ok": False, "code": "memory_version_conflict"}
-    assert await active_contents() == ["Use short replies"]
+    assert await _pending(fact.id) == 0
 
 
-@pytest.mark.parametrize("target", ["[missing v1]", "[]", "[{id}]", "[ v1]", "[{id} v]", "[{id} 1]", "[{id} v1] extra"])
+# Exactly `[<id> vN]` or `<id> vN`: ASCII digits from 1 with at most nine of them, one ASCII space, paired brackets or
+# none. Anything else is read as a bare id, so it names no entry; a version too long to read is never an error.
+MALFORMED = ["[missing v1]", "[]", "[{id}]", "[ v1]", "[{id} v]", "[{id} 1]", "[{id} v1] extra", "[{id} v1",
+             "{id} v1]", "[[{id} v1]]", "[{id} v1 v1]", "[ {id} v1 ]", "[{id}  v1]", "[{id}\u00a0v1]", "{id}\nv1",
+             "[{id} V1]", "[{id} v-1]", "[{id} v0]", "[{id} v01]", "[{id} v\u0661]", "[{id} v\uff11]", "[{id} v1\u0661]", "[{id} v1\uff11]",
+             "[{id} v1234567890]", pytest.param("[{id} v" + "1" * 4301 + "]", id="4301-digit-version")]
+
+
+@pytest.mark.parametrize("target", MALFORMED)
 async def test_a_bracket_naming_no_entry_answers_as_an_unknown_id(active_memory, target):
     fact = await add_manual_fact("Use short replies")
     result = await execute({"kind": "fact", "action": "supersede", "content": "Use long replies",
                             "target_id": target.format(id=fact.id), "expected_version": 1})
     assert result == {"ok": False, "code": "memory_not_found"}
+    assert await _pending(fact.id) == 0
 
 
-@pytest.mark.parametrize("target, expected", [("{id}", 1), ("[{id} v1]", None), ("[{id} v1]", 2), ("[{id} v2]", None)])
+@pytest.mark.parametrize("target, expected", [("{id}", 1), ("[{id} v1]", None), ("[{id} v1]", 2), ("[{id} v2]", None),
+                                              ("[{id} v2]", 2)])
 async def test_a_bracket_on_an_entry_the_model_may_not_see_answers_as_an_unknown_id(active_memory, target, expected):
-    """Before any version check, as a bare id does (review of #1064)."""
-    fact = await add_manual_fact("Private local preference")           # local only: a cloud context may not see it
+    """Before any version check, as a bare id does (review of #1064): no existence or version oracle. The context may
+    show cloud memory, so the entry's own `local_only` is what hides it (the per-entry check, not memory being off)."""
+    fact = await add_manual_fact("Private local preference")           # local only
     args = {"kind": "fact", "action": "supersede", "content": "Use long replies", "target_id": target.format(id=fact.id)}
     if expected is not None:
         args["expected_version"] = expected
-    cloud = pc.TaskMemoryContext(task_id="task-a", run_id="run-a")
+    cloud = pc.TaskMemoryContext(task_id="task-a", run_id="run-a", cloud_memory_default=True)
+    assert pc.may_show_memory(cloud)
     assert await execute(args, context=cloud) == {"ok": False, "code": "memory_not_found"}
+    assert await _pending(fact.id) == 0
+
+
+async def test_that_context_sees_a_cloud_allowed_entry_by_the_same_bracket(active_memory):
+    """The control for the test above: there, only the entry's `local_only` hides it."""
+    from arslan.companion.memory import MemoryActor
+    from server.services.memory_repository import repository
+    async with repository() as repo:
+        made = await repo.create(MemoryWrite(content="Use short replies", scope=MemoryScope(kind="global"),
+                                             use_policy="cloud_allowed"), MemoryActor(origin="user"))
+    cloud = pc.TaskMemoryContext(task_id="task-a", run_id="run-a", cloud_memory_default=True)
+    result = await execute({"kind": "fact", "action": "supersede", "content": "Use long replies",
+                            "target_id": f"[{made['id']} v1]"}, context=cloud)
+    assert (await became(result)) == "proposed" and await _pending(made["id"]) == 1

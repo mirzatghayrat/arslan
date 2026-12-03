@@ -148,14 +148,19 @@ async def recall(args, caller):
             "receipt": result.receipt.model_dump(mode="json")}
 
 
-# How the memory block shows an entry (`[<id> vN]`); remember's description points the model at it (#1117).
-_SHOWN_TARGET = re.compile(r"\[?\s*([^\s\[\]]+)\s+v(\d+)\s*\]?")
+# How the memory block shows an entry, `[<id> vN]`; remember's description points the model at it (#1117). Exactly that,
+# or without the brackets: an ASCII id, one ASCII space, an ASCII version from 1 with at most nine digits (so reading
+# it never fails).
+_SHOWN_TARGET = re.compile(r"([0-9A-Za-z-]+) v([1-9][0-9]{0,8})")
 
 
 def _target(raw: str) -> tuple[str, int | None]:
-    """The id, and the version a bracket names (None for a bare id). Anything else is a bare id, unknown if wrong."""
-    shown = _SHOWN_TARGET.fullmatch(raw.strip())
-    return (shown[1], int(shown[2])) if shown else (raw.strip(), None)
+    """The id, and the version the shown form names (None for a bare id). Anything else is a bare id, unknown if
+    wrong."""
+    raw = raw.strip()
+    inner = raw[1:-1] if raw[:1] == "[" and raw[-1:] == "]" else raw
+    shown = _SHOWN_TARGET.fullmatch(inner)
+    return (shown[1], int(shown[2])) if shown else (raw, None)
 
 
 async def remember(args, caller):
