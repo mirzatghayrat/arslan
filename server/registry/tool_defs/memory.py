@@ -15,8 +15,8 @@ MEMORY = (
           "required": ["query"]},
          traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
     Tool("remember",
-         "Memory: a fact/learning/note worth keeping; target_id = id in [<id> vN]. "
-         "Pasted list: import_memories.",
+         # #1117: the one note that a write may wait (the answer says only "recorded"), within main's length (K7).
+         "Keep a fact/learning/note (may wait in To sort). target_id: [<id> vN]. Pasted list: import_memories.",
          {"type": "object",
           "properties": {
               "kind": {"type": "string",
@@ -47,8 +47,9 @@ MEMORY = (
          "lasting facts and preferences about the user; set \"notes\": what you learned about this "
          "Mac and setup (paths, tools, quirks). args: {action: add|replace|remove, set, id?, text?, "
          "sensitive?}. Keep entries short. Add sensitive: true for anything private (health, beliefs, "
-         "relationships, money); the user is asked first. Changes apply from the next turn; a full set "
-         "returns its entries so you can replace or remove one.",
+         "relationships, money); the user is asked first. A recorded entry may wait for the user in "
+         "Memory > To sort; one in effect applies next turn. A full set returns its entries so you "
+         "can replace or remove one.",
          {"type": "object",
           "properties": {"action": {"type": "string", "enum": ["add", "replace", "remove"]},
                          "set": {"type": "string", "enum": ["about_you", "notes"]},

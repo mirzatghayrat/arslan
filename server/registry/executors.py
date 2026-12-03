@@ -321,7 +321,7 @@ class WebSearchExecutor:
         if not query:
             return {"ok": False, "error": "missing 'query'"}
         try:
-            num_results = int(args.get("num_results") or 5)
+            num_results = min(10, max(1, int(args.get("num_results") or 5)))     # v0.1.66 (7): 1-10, default 5
         except (TypeError, ValueError):
             return {"ok": False, "error": "invalid 'num_results'"}
         resolved = await _search_provider()

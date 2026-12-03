@@ -46,4 +46,6 @@ async def test_invalid_file_args_are_not_reported_as_user_decline(monkeypatch, k
 
 
 def test_missing_numeric_values_are_not_assumed_positive():
-    assert "do not assume zero, a positive sign, or a lower/upper bound" in arslan._WEB_TOOL_GUIDANCE
+    # v0.1.66: in the evidence rules, which join a turn that reads sources (tool_loop._reads_sources)
+    from server.orchestrator.answer_rules import EVIDENCE_RULES
+    assert "do not assume zero, a positive sign, or a lower/upper bound" in EVIDENCE_RULES

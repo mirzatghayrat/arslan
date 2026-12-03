@@ -336,6 +336,13 @@ class _Refused(Exception):
         self.answer = answer
 
 
+class _Unread(_Refused):
+    """#1104 audit follow-up: an unread command's tunnel closed for `case` (`net_policy.UNREAD_CLOSED`)."""
+    def __init__(self, case: str):
+        super().__init__(f"an unread command's tunnel: {case}")
+        self.case = case
+
+
 def _answer(exc: Exception) -> tuple[int, str]:
     if isinstance(exc, _Refused):
         return exc.answer
@@ -500,10 +507,14 @@ class LocalProxy:
                         # was judged for, so a CDN in front of an allowed host isn't asked for another (fronting by
                         # SNI). The Host header inside TLS can't be read here: named in SECURITY.md (U1).
                         established = True                        # past the 200: no HTTP refusal into the tunnel
-                        hello = await within(_client_hello(reader), 10)
-                        if hello is None or not _same_host(hello[1], host):
-                            raise _Refused("a TLS hello this proxy can't read whole, or for another site")
-                        upstream.write(hello[0])
+                        try:
+                            record, name = await within(_client_hello(reader), 10)
+                            if not _same_host(name, host):
+                                raise _Unread("another host")
+                        except _Unread as exc:            # #1104 audit: the run's note names the case
+                            net_policy.note_closed(run, host, exc.case)
+                            raise
+                        upstream.write(record)
                         await upstream.drain()
                 else:
                     url = urlsplit(target)
@@ -515,12 +526,17 @@ class LocalProxy:
                     if run.unread and (len(named) != 1 or not _same_host(named[0].rsplit(":", 1)[0]
                                                                          if not named[0].startswith("[") else
                                                                          named[0], host)):
+                        net_policy.note_closed(run, host, "host header")
                         raise _Refused("a Host header for another site than the one asked for")
                     path = (url.path or "/") + (f"?{url.query}" if url.query else "")
                     kept = [h for h in headers.split("\r\n") if h and not re.match(
                         r"(?i)(proxy-[\w-]*|connection|keep-alive)\s*:", h)]
                     head = "\r\n".join([f"{method} {path} HTTP/1.1", *kept, "Connection: close"]) + "\r\n\r\n"
-                    body = await within(_one_body(reader, kept), 30) if run.unread else None
+                    try:
+                        body = await within(_one_body(reader, kept), 30) if run.unread else None
+                    except _Refused:
+                        net_policy.note_closed(run, host, "body")
+                        raise
                     remote, upstream = await self._open(host, port, head.encode("latin-1"))
                     if body is not None:
                         # #1104 review round 2: one request for a command Arslan can't read, then nothing more from
@@ -620,23 +636,30 @@ _TLS_RECORD_MAX = 1 << 14
 _HIDDEN_NAME = frozenset({0xFE0D, 0xFFCE})                # encrypted_client_hello, the ESNI draft's
 
 
-async def _client_hello(reader) -> tuple[bytes, str] | None:
-    """The client's first TLS record and the one host name its ClientHello asks for, or None when that record isn't
-    one whole ClientHello naming exactly one host with nothing hidden (`_hello_name`)."""
+async def _client_hello(reader) -> tuple[bytes, str]:
+    """The client's first TLS record and the one host name its ClientHello asks for. `_Unread` when that record isn't
+    a TLS handshake ("not tls") or one whole ClientHello naming exactly one host with nothing hidden (`_hello_read`)."""
     head = await reader.readexactly(5)
     if head[0] != 0x16 or head[1] != 0x03:
-        return None
+        raise _Unread("not tls")
     length = int.from_bytes(head[3:5], "big")
     if not 4 <= length <= _TLS_RECORD_MAX:
-        return None
+        raise _Unread("unreadable")
     record = head + await reader.readexactly(length)
-    name = _hello_name(record[5:])
-    return (record, name) if name is not None else None
+    return record, _hello_read(record[5:])
 
 
 def _hello_name(body: bytes) -> str | None:
+    """`_hello_read`'s name, or None for anything it refuses."""
+    try:
+        return _hello_read(body)
+    except _Unread:
+        return None
+
+
+def _hello_read(body: bytes) -> str:
     """The server name of a ClientHello handshake message that is `body` exactly (no more, no less), read with every
-    length checked; None for anything else."""
+    length checked. `_Unread("ech")` when an extension hides the name, `_Unread("unreadable")` for anything else."""
     def take(at: int, size: int) -> tuple[bytes, int]:
         if size < 0 or at + size > len(body):
             raise ValueError("short")
@@ -649,50 +672,54 @@ def _hello_name(body: bytes) -> str | None:
         kind, at = number(0, 1)
         size, at = number(at, 3)
         if kind != 0x01 or size != len(body) - 4:
-            return None                                   # not a ClientHello, or not all of it in this record
+            raise _Unread("unreadable")                    # not a ClientHello, or not all of it in this record
         _, at = take(at, 2 + 32)                          # version, random
         sid, at = number(at, 1)
         if sid > 32:
-            return None
+            raise _Unread("unreadable")
         _, at = take(at, sid)
         suites, at = number(at, 2)
         if suites < 2 or suites % 2:
-            return None
+            raise _Unread("unreadable")
         _, at = take(at, suites)
         methods, at = number(at, 1)
         if methods < 1:
-            return None
+            raise _Unread("unreadable")
         _, at = take(at, methods)
         total, at = number(at, 2)
         if at + total != len(body):
-            return None                                   # extensions must end exactly where the message does
+            raise _Unread("unreadable")                    # extensions must end exactly where the message does
         names, seen = [], set()
         while at < len(body):
             ext, at = number(at, 2)
             ext_size, at = number(at, 2)
             data, at = take(at, ext_size)
-            if ext in seen or ext in _HIDDEN_NAME:
-                return None
+            if ext in _HIDDEN_NAME:
+                raise _Unread("ech")
+            if ext in seen:
+                raise _Unread("unreadable")
             seen.add(ext)
             if ext == 0:
                 listed = int.from_bytes(data[:2], "big") if len(data) >= 2 else -1
                 if listed != len(data) - 2:
-                    return None
+                    raise _Unread("unreadable")
                 where = 2
                 while where < len(data):
                     if where + 3 > len(data) or data[where] != 0:
-                        return None
+                        raise _Unread("unreadable")
                     name_size = int.from_bytes(data[where + 1:where + 3], "big")
                     if where + 3 + name_size > len(data) or name_size == 0:
-                        return None
+                        raise _Unread("unreadable")
                     names.append(data[where + 3:where + 3 + name_size])
                     where += 3 + name_size
         if len(names) != 1:
-            return None
+            raise _Unread("unreadable")
         name = names[0].decode("ascii")
-        return name if name and all(c.isalnum() or c in "-." for c in name) else None
+        if not name or not all(c.isalnum() or c in "-." for c in name):
+            raise _Unread("unreadable")
+        return name
     except (ValueError, UnicodeDecodeError):
-        return None
+        raise _Unread("unreadable") from None
 
 
 async def _one_body(reader, headers: list[str]) -> bytes:

@@ -555,6 +555,8 @@
     "voiceModeConversation": "Conversation",
     "labelVoiceEndpointSilence": "Fin de phrase (ms)",
     "voiceEndpointSilenceDesc": "Durée de la pause avant l'envoi de ce que vous avez dit. 900 ms correspondent à une respiration normale ; moins vous coupe, plus paraît lent.",
+    "labelToolTimeout": "Délai des outils (s)",
+    "toolTimeoutDesc": "Combien de temps un outil sans limite propre peut tourner avant d’être arrêté. Les commandes gardent la leur. 20 s par défaut ; 10–120.",
     "navGeneral": "Général",
     "navAbilities": "Ce qu’Arslan peut faire",
     "navBackground": "Arrière-plan",

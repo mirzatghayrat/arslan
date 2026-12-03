@@ -21,6 +21,7 @@ from server.services import memory_merge
 from server.services.memory_repository import VERSION_NOTE_REVIEW_DAYS, repository
 from tests.server.test_inb2_about_you_direct import _write, memory  # noqa: F401  (the fixture)
 from tests.server.test_s64_0_outside_content_gaps import judge  # noqa: F401  (the fixture)
+from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 FIRST = "The user prefers short answers"
 SAME = "The user likes brief replies"
@@ -50,7 +51,7 @@ async def test_a_contradiction_waits_against_the_older_entry_and_the_users_yes_r
     judge.answers["memory.contradicts"] = _pair(FIRST, OPPOSITE)
     first = await _write(tool, FIRST)
     out = await _write(tool, OPPOSITE)
-    assert (out["status"], out["id"]) == ("proposed", first["id"])
+    assert ((await became(out)), out["id"]) == ("proposed", first["id"])
     [entry] = await _live(memory)                                   # nothing added, nothing replaced yet
     async with repository() as repo:
         assert (await repo.present(entry))["content"] == FIRST
@@ -343,7 +344,7 @@ async def test_a_contradicted_entry_that_is_not_active_takes_no_proposal(memory,
     judge.answers["memory.contradicts"] = _pair(FIRST, OPPOSITE)
     first = await _write("remember", FIRST)
     async with repository() as repo:
-        await repo.set_status(first["id"], first["version"], "paused", USER)
+        await repo.set_status(first["id"], (await version_of(first)), "paused", USER)
     out = await _write("remember", OPPOSITE)
     assert out["id"] != first["id"] and await _pending(memory, first["id"]) == []
 

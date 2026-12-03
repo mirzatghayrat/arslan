@@ -48,8 +48,12 @@ def test_the_default_window_is_small_and_the_cap_bounds_cost():
 
 
 class _Adapter:
+    """v0.1.66 (7): a provider that clears old tool results itself (Claude's native path), where the history budget's
+    48k cap applies; one that doesn't keeps 24k (test_limits_scale_with_model)."""
     def __init__(self, model):
         self.model = model
+        self.native_trajectory = lambda: True
+        self._provider = type("P", (), {"trims_context_server_side": staticmethod(lambda: True)})()
 
 
 async def test_the_turn_budget_follows_the_turns_model(execution_db, monkeypatch):

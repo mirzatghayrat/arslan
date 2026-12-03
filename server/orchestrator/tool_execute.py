@@ -7,7 +7,7 @@ import asyncio
 from arslan.aio import within
 from arslan.execution_budget import BudgetExceeded
 from server.orchestrator import command_gate, parallel_reads
-from server.orchestrator.turn_state import ToolTurn
+from server.orchestrator.turn_state import TOOL_TIMEOUT_S, ToolTurn
 
 # 0.1.62 F1: run_command's backstop stops this much before the turn's own timeout, so the order
 # is fixed: the command's limit first (with its output), this backstop next, the turn last.
@@ -73,7 +73,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 timeout = (max(0.0, min(float(own), budget.remaining_seconds() - _RUN_COMMAND_BACKSTOP_RESERVE_S))
                            if budget else float(own))
             else:
-                timeout = max(tool_timeout_s, float(own)) if isinstance(own, (int, float)) else tool_timeout_s
+                # v0.1.66 (7): a tool's own limit wins over the user's setting, as Settings says; the setting is for the
+                # rest. Its floor is the loop's limit capped at the built-in default: a tool's own limit under it gets
+                # that, as before, and a raised setting doesn't stretch a tool that declares less.
+                timeout = (max(min(tool_timeout_s, TOOL_TIMEOUT_S), float(own)) if isinstance(own, (int, float))
+                           else tool_timeout_s)
             return await within(executor.execute(admitted_args), timeout=timeout)
         runtime = current_task()
 

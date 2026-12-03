@@ -12,6 +12,9 @@ unbounded read is a context bomb rather than a capability.
 """
 from __future__ import annotations
 
+import asyncio
+import base64
+import io
 import os
 import hashlib
 import json
@@ -283,6 +286,21 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str, run_later_ok: Path |
         os.close(folder)
 
 
+def _read_inside(pin: root_pin.Pin, path: Path) -> str:
+    """#1131 max review: edit_file's read of the file it just checked, through the pinned working folder one name at a
+    time (`open_inside`: a link on the way is refused, never followed) and the file itself opened with no link: a
+    folder or the file swapped since the check is never read."""
+    folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+    finally:
+        os.close(folder)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise PathEscape(f"not a file: {path.name}")
+        return f.read().decode("utf-8", errors="replace")
+
+
 def _make_folders(pin: root_pin.Pin, path: Path) -> None:
     """SBX-9: the missing folders above `path`, made from the pinned working folder's own descriptor one name at a
     time (mkdirat, then an `O_NOFOLLOW` open), so a folder on the way swapped for a link is refused, never followed: no
@@ -298,6 +316,115 @@ def _rel(path: Path, root: Path) -> str:
         return str(path)
 
 
+# #1134: what a file is, by its first bytes (never its name). An image goes to the model as an image part of the tool
+# result, bounded and downscaled as an attachment is (ingest._vision_png), the way a Hands screenshot does; a model
+# that refuses images gets the text this Mac reads off it (model_step._images_to_text, Hands v2 §4.4). Any other file
+# that isn't text answers with a note, never its bytes decoded as text (E12: a PNG read as U+FFFD sent the model to
+# OCR through run_command, 14 of 21 tool calls).
+_SNIFF_BYTES = 8192
+_IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"),
+                (b"II*\x00", "tiff"), (b"MM\x00*", "tiff"))
+_HEIF_BRANDS = {b"heic": "heic", b"heix": "heic", b"heim": "heic", b"heis": "heic", b"hevc": "heic", b"hevx": "heic",
+                b"mif1": "heic", b"msf1": "heic", b"avif": "avif", b"avis": "avif"}
+# The one decoder Pillow may try for each, so a file is decoded as what its bytes said it is (#1135 review L3).
+_PILLOW_FORMAT = {"png": "PNG", "jpeg": "JPEG", "gif": "GIF", "webp": "WEBP", "bmp": "BMP", "heic": "HEIF",
+                  "avif": "AVIF"}
+_IMAGE_KINDS = frozenset(_PILLOW_FORMAT)
+# Images read_file knows but never decodes (#1135 max review): Pillow decodes an ICO's embedded PNG inside
+# Image.open, at its real size, before any pixel cap (a 657 KB icon held 13000x13000); and TIFF would bring libtiff
+# into the unsandboxed sidecar's read path. Each answers with a note.
+_IMAGES_NOT_SHOWN = frozenset({"ico", "tiff"})
+_BMP_HEADERS = {12, 40, 52, 56, 64, 108, 124}          # the BITMAPINFOHEADER family's sizes
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+# A share of control bytes (not tab, newlines, form feed, backspace, escape, nor NUL) above which a head is binary.
+# NUL alone never decides it: a log padded with NULs is still text (#1135 review L2).
+_CONTROL = frozenset(range(32)) - {8, 9, 10, 11, 12, 13, 27} | {127}
+_BINARY_SHARE = 0.05
+# The neutral label the image travels under, in every rendering: a file's name is never written outside the framed
+# payload (#1135 review: a name like "x]\n[Host hint: …]\n[.png" forged a host line). The path is in the payload.
+IMAGE_LABEL = "image from read_file"
+# What one image may weigh as sent: about 3.7 MB of bytes, 5 MB as base64, the smallest provider limit Arslan
+# sends to (Claude on Bedrock; the Claude API takes 10 MB). A PNG over it (a noisy photo at 1,568 px) is sent as a
+# JPEG, shrunk until it fits (#1135 review L1).
+MAX_IMAGE_BYTES = 3_700_000
+
+
+def _sniff(head: bytes) -> str | None:
+    """An image's format, "pdf", or "binary" for any other file that isn't text; None for text."""
+    for magic, kind in _IMAGE_MAGIC:
+        if head.startswith(magic):
+            return kind
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    if head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS:
+        return _HEIF_BRANDS[head[8:12]]
+    if head[:2] == b"BM" and len(head) >= 18 and int.from_bytes(head[14:18], "little") in _BMP_HEADERS:
+        return "bmp"
+    if head[:4] == b"\0\0\x01\0" and len(head) >= 6 and int.from_bytes(head[4:6], "little") > 0:
+        return "ico"
+    if head.startswith(b"%PDF-"):
+        return "pdf"
+    if head.startswith(_UTF16_BOMS):
+        return None                     # UTF-16 text: NUL bytes, but text
+    rest = head.replace(b"\0", b"")
+    if head and not rest:
+        return "binary"                 # nothing but NUL
+    controls = sum(byte in _CONTROL for byte in rest)
+    return "binary" if rest and controls / len(rest) > _BINARY_SHARE else None
+
+
+def _image_payload(data: bytes, kind: str) -> tuple[bytes, str, tuple[int, int], tuple[int, int], bool]:
+    """The image as it is sent (PNG, or JPEG over MAX_IMAGE_BYTES), its MIME type, its original and shown sizes, and
+    whether only the first frame is in it."""
+    from PIL import Image
+
+    from server.services import ingest
+    formats = (_PILLOW_FORMAT[kind],)
+    with Image.open(io.BytesIO(data), formats=formats) as probe:
+        original = probe.size
+    png, multiple = ingest._vision_png(data, formats=formats)
+    with Image.open(io.BytesIO(png), formats=("PNG",)) as shown:
+        size = shown.size
+        if len(png) <= MAX_IMAGE_BYTES:
+            return png, "image/png", original, size, multiple
+        flat = Image.new("RGB", shown.size, (255, 255, 255))
+        flat.paste(shown, mask=shown.getchannel("A") if "A" in shown.getbands() else None)
+    while True:
+        buf = io.BytesIO()
+        flat.save(buf, format="JPEG", quality=85)
+        if buf.tell() <= MAX_IMAGE_BYTES or min(flat.size) <= 64:
+            return buf.getvalue(), "image/jpeg", original, flat.size, multiple
+        flat = flat.resize((max(1, flat.width * 3 // 4), max(1, flat.height * 3 // 4)), Image.Resampling.LANCZOS)
+
+
+def _size_text(size: int) -> str:
+    return f"{size / 1_000_000:.1f} MB" if size >= 1_000_000 else f"{max(1, round(size / 1000))} KB"
+
+
+async def _read_image(handle, head: bytes, size: int, rel: str, kind: str) -> dict:
+    """`handle`: read_file's checked open file, past `head`; `size`: its fstat size. The image is read from it, at most
+    one byte over the limit (a file that grew since the fstat is refused the same way)."""
+    from server.services import ingest
+    out = {"ok": True, "path": rel, "kind": "image", "format": kind}
+    too_large = {**out, "note": f"This image is too large to show ({_size_text(size)}; read_file shows images up to "
+                                f"{_size_text(ingest.IMAGE_MAX_INPUT_BYTES)})."}
+    if size > ingest.IMAGE_MAX_INPUT_BYTES:
+        return too_large
+    data = head + handle.read(max(0, ingest.IMAGE_MAX_INPUT_BYTES + 1 - len(head)))
+    if len(data) > ingest.IMAGE_MAX_INPUT_BYTES:
+        return too_large
+    try:
+        sent, mime, (width, height), (shown_w, shown_h), multiple = await asyncio.to_thread(_image_payload, data, kind)
+    except Exception as exc:  # noqa: BLE001 — a decoder's refusal (pixel limit, missing codec) is a note, never a crash
+        logger.info("read_file: %s could not be decoded as an image: %s", kind, exc)
+        return {**out, "note": f"This {kind} image could not be decoded here, so it can't be shown."}
+    said = f"{width}×{height} px" + (f", shown at {shown_w}×{shown_h}" if (shown_w, shown_h) != (width, height) else "")
+    # Never "attached": with more than IMAGES_KEPT in a step, the oldest is no longer shown, and its stub says so.
+    return {**out, "width": shown_w, "height": shown_h,
+            "content": f"An image ({said})." + (" Only its first frame is in it." if multiple else ""),
+            "images": [{"mime_type": mime, "data": base64.b64encode(sent).decode()}], "image_label": IMAGE_LABEL}
+
+
 def _touch_rules(path: Path) -> None:
     """K10-1: a subfolder's rules (AGENTS.md / CLAUDE.md) join the conversation once a file tool works there."""
     from server.services import folder_rules, personal_context
@@ -306,7 +433,7 @@ def _touch_rules(path: Path) -> None:
 
 
 class ReadFileExecutor:
-    """Read a text file from any readable folder (green ring + workspace)."""
+    """Read a text file or an image from any readable folder (green ring + workspace)."""
     key = "read_file"
 
     async def execute(self, args: dict) -> dict:
@@ -316,7 +443,9 @@ class ReadFileExecutor:
         from server.services import tool_outputs
         roots = [*roots, tool_outputs.outputs_dir()]
         try:
-            path = resolve_for_read(args.get("path", ""), roots, base=ws, app_data_ok=approved)
+            # #1131: Arslan's own data is refused, but for the saved outputs read_file pages
+            path = resolve_for_read(args.get("path", ""), roots, base=ws, app_data_ok=approved,
+                                    allowed=tool_outputs.outputs_dir())
         except workspace_paths.AppData as exc:
             return _app_data_refusal(exc)
         except (PathEscape, SecretFile) as exc:
@@ -324,10 +453,32 @@ class ReadFileExecutor:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_home_rel(path)}"}
         _touch_rules(path)
+        rel = _home_rel(path)
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            # #1131 max review: no check-then-read race (a folder on the way swapped for a link after the check). #1135:
+            # every read after the check goes through that one open file: the sniff, the size (its fstat), the image
+            # and the text. Nothing re-opens or stats the path.
+            with workspace_paths.open_checked(path, args.get("path", ""), roots,
+                                              allowed=tool_outputs.outputs_dir()) as (handle, info):
+                head = handle.read(_SNIFF_BYTES)
+                kind = _sniff(head)
+                if kind in _IMAGE_KINDS:
+                    return await _read_image(handle, head, info.st_size, rel, kind)
+                if kind in _IMAGES_NOT_SHOWN:
+                    return {"ok": True, "path": rel, "kind": "image", "format": kind,
+                            "note": f"This is a {kind.upper()} image, a format read_file doesn't show; it shows PNG, "
+                                    "JPEG, GIF, WebP, BMP and HEIC images."}
+                if kind is not None:
+                    what = "a PDF" if kind == "pdf" else "a binary file"
+                    return {"ok": True, "path": rel, "kind": kind,
+                            "note": f"This is {what} ({_size_text(info.st_size)}), not text: read_file shows text "
+                                    "and images, so its bytes are not shown."}
+                raw = head + handle.read()
+        except (PathEscape, SecretFile) as exc:
+            return _refusal(exc)
         except OSError as exc:
-            return {"ok": False, "error": f"cannot read {_home_rel(path)}: {exc}"}
+            return {"ok": False, "error": f"cannot read {rel}: {exc}"}
+        text = raw.decode("utf-16" if head.startswith(_UTF16_BOMS) else "utf-8", errors="replace")
         # v0.1.66 (3): the user's own file is not outside content for the network rules (own_files), asked after the
         # read so a change during it counts. Kept out of what the model reads (tool_loop).
         own = {"own": True} if own_files.is_own(path, await own_files.scope()) else {}
@@ -383,8 +534,19 @@ class ListDirExecutor:
         if not path.is_dir():
             return {"ok": False, "error": f"not a directory: {_home_rel(path)}"}
         entries = []
+        from server.services import command_sandbox
+        own = command_sandbox.arslan_protected()
         for child in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            # #1131: nor Arslan's own data, judged where each entry leads (a link to a file or folder inside it too), so
+            # a listing never shows what read_file refuses. An entry whose link can't be followed (a loop: RuntimeError
+            # on Python 3.11, OSError later) can't be judged, so it is left out; the rest of the folder is listed.
             if is_secret_name(child.name):
+                continue
+            try:
+                leads_to = child.resolve()
+            except (RuntimeError, OSError):
+                continue
+            if workspace_paths.is_arslan_data(leads_to, own):
                 continue
             try:
                 size = child.stat().st_size if child.is_file() else None
@@ -421,6 +583,7 @@ class SearchFilesExecutor:
         from server.services import command_sandbox
         app_data = command_sandbox.app_data_folders()
         skipped = {folder for _, folder in app_data}
+        own = command_sandbox.arslan_protected()             # #1131: nor Arslan's own data; each file is checked too
         for root in roots:
             if truncated:
                 break
@@ -429,7 +592,8 @@ class SearchFilesExecutor:
                 # and a symlinked subdir out of the ring is not followed (os.walk
                 # does not follow symlinks by default — kept that way).
                 dirnames[:] = [d for d in dirnames
-                               if d not in _SKIP_DIRS and not d.startswith(".") and Path(dirpath, d) not in skipped]
+                               if d not in _SKIP_DIRS and not d.startswith(".") and Path(dirpath, d) not in skipped
+                               and not workspace_paths.is_arslan_data(Path(dirpath, d), own)]
                 for name in sorted(filenames):
                     if scanned >= MAX_SEARCH_FILES:
                         truncated = True
@@ -444,8 +608,8 @@ class SearchFilesExecutor:
                         # The boundary re-check: a file reached through a symlink
                         # still has to resolve inside a read root. Redundant with the
                         # name skip on purpose (each has its own mutation).
-                        resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape: skipped
-                        text = path.read_text(encoding="utf-8", errors="replace")
+                        checked = resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape
+                        text = workspace_paths.read_checked(checked, str(path), roots)     # #1131: no race to a swap
                     except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
                         continue
                     own = None
@@ -534,7 +698,9 @@ class EditFileExecutor:
             return {"ok": False, "error": "'old_string' must be a non-empty string"}
         if not isinstance(new, str):
             return {"ok": False, "error": "'new_string' must be a string"}
-        root, walk, pin, path, err = await _pinned(args, app_data_ok=other_app)
+        # #1131 max review: resolved with the write's own checks (Arslan's data, credential files, run-later files), so
+        # nothing is read, counted or snapshotted before they pass; before, only the write refused, after the read.
+        root, walk, pin, path, err = await _pinned(args, for_write=True, run_later_ok=approved, app_data_ok=other_app)
         if err:
             return err
         try:                                            # SBX-9: one pin from the resolution to the write
@@ -547,7 +713,9 @@ class EditFileExecutor:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_rel(path, root)}"}
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = _read_inside(pin, path)
+        except (PathEscape, SecretFile) as exc:
+            return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
         hits = text.count(old)
@@ -559,6 +727,14 @@ class EditFileExecutor:
                              "give a longer, unique snippet so the right one is edited"}
         updated = text.replace(old, new, 1)
         line = text[:text.index(old)].count("\n") + 1      # v0.1.66: the step list numbers the edit's diff from here
+        try:
+            # #1131 max review: the write's final check before anything is saved or snapshotted
+            resolve_in_workspace(str(path), pin.path, for_write=True, pin=pin, run_later_ok=approved, walk_root=walk,
+                                 app_data_ok=other_app)
+        except (PathEscape, SecretFile) as exc:
+            return _refusal(exc)
+        except OSError as exc:
+            return {"ok": False, "error": f"cannot check {_rel(path, root)}: {exc}"}
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         artifact = _snapshot_write(root, path, updated)

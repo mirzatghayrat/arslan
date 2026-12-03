@@ -20,9 +20,9 @@ def _readable(offer: Offer) -> bool:
 
 FILES = (
     Tool("read_file",
-         "Read a text file. args: {path, offset?, limit?} — an absolute or ~/ "
+         "Read a text file or image. args: {path, offset?, limit?} — an absolute or ~/ "
          "path in the user's Desktop, Documents, Downloads, or workspace. A "
-         "long file comes back truncated; page through it with offset and limit "
+         "long file comes back truncated; page with offset and limit "
          "(in lines). Saved tool outputs are read this way too.",
          {"type": "object", "properties": {
              "path": {"type": "string", "minLength": 1,

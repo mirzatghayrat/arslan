@@ -42,6 +42,11 @@ export function readTaskUsdCap(raw: string | number | undefined): number {
   return Number.isFinite(n) && n > 0 ? Math.min(100, n) : 2;
 }
 
+/** v0.1.66 (7): a tool's time limit in seconds, 10-120; 20 when unset or unreadable (the server clamps the same way). */
+export function clampToolTimeoutS(raw: string | number | undefined): number {
+  const n = typeof raw === "number" ? Math.trunc(raw) : Number.parseInt(raw ?? "", 10);
+  return Number.isNaN(n) || n <= 0 ? 20 : Math.min(120, Math.max(10, n));
+}
 export function clampEndpointSilenceMs(raw: string | number | undefined): number {
   const n = typeof raw === "number" ? Math.trunc(raw) : Number.parseInt(raw ?? "", 10);
   return Number.isNaN(n) || n <= 0 ? 900 : Math.min(3000, Math.max(300, n));
@@ -101,6 +106,7 @@ export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "th
     voiceMode: (["off", "push_to_talk", "conversation"].includes(backend.voice_mode ?? "")
       ? backend.voice_mode : "push_to_talk") as AppSettings["voiceMode"],
     voiceEndpointSilenceMs: clampEndpointSilenceMs(backend.voice_endpoint_silence_ms),
+    toolTimeoutS: clampToolTimeoutS(backend.tool_timeout_s),
     taskUsdCap: readTaskUsdCap(backend.task_usd_cap),
     taskUsdCapEnabled: backend.task_usd_cap_enabled ?? true,
     embeddingConfigId: backend.embedding_config_id ?? "",
@@ -159,6 +165,7 @@ const SETTINGS_WIRE: Record<string, { key: keyof BackendAppSettings; to?: (v: un
   voiceInputLocale: { key: "voice_input_locale", to: (v) => String(v) },
   voiceMode: { key: "voice_mode", to: (v) => String(v) },
   voiceEndpointSilenceMs: { key: "voice_endpoint_silence_ms", to: (v) => String(v) },
+  toolTimeoutS: { key: "tool_timeout_s", to: (v) => String(v) },
   embeddingConfigId: { key: "embedding_config_id", to: (v) => (v as string) ?? "" },
   routerConfigId: { key: "router_config_id", to: (v) => (v as string) ?? "" },
   visionConfigId: { key: "vision_config_id", to: (v) => (v as string) ?? "" },

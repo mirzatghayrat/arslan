@@ -18,9 +18,20 @@ MESSAGES = {
         "limit_artifact_bytes": "file size",
         "limit_usd": "dollar limit",                          # K4a
         "turn_long": "This turn has been working for {minutes} minutes; if what is left is long, Arslan may continue it in the background.",  # K4b
+        "basic_mode": "{provider} refused requests carrying newer options ({options}; HTTP 403) and answered without them, so Arslan is using its basic mode with this model: old tool results aren't cleared on {provider}'s side, so the standard limits apply. The cause can be the account or the network route.",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} refused this request for {model} (403). The usual causes are the account's or workspace's policy, the network's region, or an identity verification that isn't done yet.",  # v0.1.66: a 403 that persists without them
+        "model_access": "The provider refused this request (403). The usual causes are the account's or workspace's policy, the network's region, or an identity verification that isn't done yet.",
+        "model_missing_named": "{provider} has no model {model} for this account (404). Choose another model for this chat, or check the model's name and the account's access in the provider's console.",
+        "model_missing": "The provider has no such model for this account (404). Choose another model, or check the model's name and the account's access in the provider's console.",
+        "provider_said": "The provider said: \"{text}\"",
+        "basic_mode_block_binding": "keeping the model's reasoning across steps",
+        "basic_mode_context_management": "clearing old tool results on Anthropic's side",
+        "basic_mode_display": "progress updates between steps",
+        "basic_mode_native": "the native step format",
         "model_retried": "(Arslan tried {attempts} times over {seconds}s before stopping.)",
         "stream_interrupted": "(The answer was interrupted. Ask me to continue.)",  # K8a
         "stream_correction": "Earlier draft, replaced: part of it was not right.",  # K8a
+        "card_credential_write": "Write {name}? It holds sign-in details or settings that another program loads.",  # #1131
         "stream_unverified_note": "Note: part of the answer above couldn’t be checked, so it may not be right.",  # K8a (#694 review)
         "links_not_verified": "These links were not verified: {links}",  # K8a
         "image_refused": "The model you configured could not read the image. It may not support image input. Choose a model with image support, or describe the picture in words.",
@@ -119,9 +130,20 @@ MESSAGES = {
         "limit_artifact_bytes": "文件大小",
         "limit_usd": "美元上限",                          # K4a
         "turn_long": "这一轮已经做了 {minutes} 分钟；剩下的如果很长，Arslan 可能转到后台继续。",  # K4b
+        "basic_mode": "{provider} 拒绝了带有较新选项（{options}；HTTP 403）的请求，去掉这些选项后正常应答，所以 Arslan 对这个模型改用基础模式：旧的工具结果不再由 {provider} 一侧清理，因此按标准上限处理。原因可能在账号，也可能在网络线路。",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} 拒绝了对 {model} 的这次请求（403）。常见原因是账号或工作区的策略、网络所在地区，或尚未完成的身份验证。",  # v0.1.66: a 403 that persists without them
+        "model_access": "服务商拒绝了这次请求（403）。常见原因是账号或工作区的策略、网络所在地区，或尚未完成的身份验证。",
+        "model_missing_named": "{provider} 对这个账号没有 {model} 这个模型（404）。请为这个对话换一个模型，或在服务商控制台检查模型名称和账号的权限。",
+        "model_missing": "服务商对这个账号没有这个模型（404）。请换一个模型，或在服务商控制台检查模型名称和账号的权限。",
+        "provider_said": "服务商的原话：“{text}”",
+        "basic_mode_block_binding": "跨步骤保留模型的推理",
+        "basic_mode_context_management": "由 Anthropic 一侧清理旧的工具结果",
+        "basic_mode_display": "步骤之间的进度说明",
+        "basic_mode_native": "原生步骤格式",
         "model_retried": "(Arslan 已尝试 {attempts} 次、历时 {seconds} 秒后停止。)",
         "stream_interrupted": "(回答中断了。请让我继续。)",  # K8a
         "stream_correction": "较早的草稿，已替换：其中有一部分不对。",  # K8a
+        "card_credential_write": "要写入 {name} 吗？它保存着登录凭据，或另一个程序会加载的设置。",  # #1131
         "stream_unverified_note": "注：上面的回答有一部分没能核实，可能不对。",  # K8a (#694 review)
         "links_not_verified": "这些链接未经验证：{links}",  # K8a
         "image_refused": "当前模型无法读取这张图片，可能不支持图片输入。请选择支持图片的模型，或用文字描述图片。",
@@ -214,9 +236,20 @@ MESSAGES = {
         "limit_artifact_bytes": "ファイルサイズ",
         "limit_usd": "ドル上限",                          # K4a
         "turn_long": "このターンは {minutes} 分続いています。残りが長ければ、Arslan はバックグラウンドで続けることがあります。",  # K4b
+        "basic_mode": "{provider} は新しいオプション（{options}、HTTP 403）を含むリクエストを拒否し、それらを外すと応答しました。そのため Arslan はこのモデルで基本モードを使っています。古いツール結果は {provider} 側で消去されないため、標準の上限が適用されます。原因はアカウントかネットワーク経路の可能性があります。",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} が {model} へのこのリクエストを拒否しました（403）。よくある原因は、アカウントやワークスペースのポリシー、ネットワークの地域、または未完了の本人確認です。",  # v0.1.66: a 403 that persists without them
+        "model_access": "プロバイダーがこのリクエストを拒否しました（403）。よくある原因は、アカウントやワークスペースのポリシー、ネットワークの地域、または未完了の本人確認です。",
+        "model_missing_named": "{provider} にはこのアカウントで使えるモデル {model} がありません（404）。この会話を別のモデルに切り替えるか、プロバイダーのコンソールでモデル名とアカウントのアクセスを確認してください。",
+        "model_missing": "プロバイダーにはこのアカウントで使えるこのモデルがありません（404）。別のモデルを選ぶか、プロバイダーのコンソールでモデル名とアカウントのアクセスを確認してください。",
+        "provider_said": "プロバイダーのメッセージ：「{text}」",
+        "basic_mode_block_binding": "ステップをまたいでモデルの推論を保持すること",
+        "basic_mode_context_management": "古いツール結果を Anthropic 側で消去すること",
+        "basic_mode_display": "ステップ間の進捗メモ",
+        "basic_mode_native": "ネイティブのステップ形式",
         "model_retried": "(Arslan は {seconds} 秒間に {attempts} 回試してから停止しました。)",
         "stream_interrupted": "(回答が中断されました。続けるよう声をかけてください。)",  # K8a
         "stream_correction": "以前の下書き（差し替え済み）：一部が正しくありませんでした。",  # K8a
+        "card_credential_write": "{name} に書き込みますか？ログイン情報、または別のプログラムが読み込む設定が入っています。",  # #1131
         "stream_unverified_note": "注：上の回答の一部は確認できなかったため、正しくない可能性があります。",  # K8a (#694 review)
         "links_not_verified": "次のリンクは検証されていません：{links}",  # K8a
         "image_refused": "設定したモデルは画像を読み取れませんでした。画像入力に対応していない可能性があります。画像対応モデルを選ぶか、画像の内容を文章で説明してください。",
@@ -309,9 +342,20 @@ MESSAGES = {
         "limit_artifact_bytes": "tamaño de archivo",
         "limit_usd": "límite en dólares",                          # K4a
         "turn_long": "Este turno lleva {minutes} minutos trabajando; si lo que queda es largo, Arslan puede continuarlo en segundo plano.",  # K4b
+        "basic_mode": "{provider} rechazó las solicitudes con opciones más nuevas ({options}; HTTP 403) y respondió sin ellas, así que Arslan usa su modo básico con este modelo: los resultados antiguos de herramientas no se borran del lado de {provider}, así que se aplican los límites estándar. La causa puede ser la cuenta o la ruta de red.",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} rechazó esta solicitud para {model} (403). Las causas habituales son la política de la cuenta o del espacio de trabajo, la región de la red o una verificación de identidad pendiente.",  # v0.1.66: a 403 that persists without them
+        "model_access": "El proveedor rechazó esta solicitud (403). Las causas habituales son la política de la cuenta o del espacio de trabajo, la región de la red o una verificación de identidad pendiente.",
+        "model_missing_named": "{provider} no tiene el modelo {model} para esta cuenta (404). Cambia este chat a otro modelo o revisa el nombre del modelo y el acceso de la cuenta en la consola del proveedor.",
+        "model_missing": "El proveedor no tiene ese modelo para esta cuenta (404). Elige otro modelo o revisa el nombre del modelo y el acceso de la cuenta en la consola del proveedor.",
+        "provider_said": "El proveedor dijo: «{text}»",
+        "basic_mode_block_binding": "conservar el razonamiento del modelo entre pasos",
+        "basic_mode_context_management": "borrar los resultados antiguos de herramientas del lado de Anthropic",
+        "basic_mode_display": "notas de progreso entre pasos",
+        "basic_mode_native": "el formato nativo de pasos",
         "model_retried": "(Arslan lo intentó {attempts} veces durante {seconds} s antes de detenerse.)",
         "stream_interrupted": "(La respuesta se interrumpió. Pídeme que continúe.)",  # K8a
         "stream_correction": "Borrador anterior, reemplazado: una parte no era correcta.",  # K8a
+        "card_credential_write": "¿Escribir {name}? Guarda datos de inicio de sesión o ajustes que carga otro programa.",  # #1131
         "stream_unverified_note": "Nota: una parte de la respuesta anterior no se pudo comprobar, así que puede no ser correcta.",  # K8a (#694 review)
         "links_not_verified": "Estos enlaces no se verificaron: {links}",  # K8a
         "image_refused": "El modelo configurado no pudo leer la imagen. Es posible que no admita imágenes. Elige un modelo compatible o describe la imagen con palabras.",
@@ -404,9 +448,20 @@ MESSAGES = {
         "limit_artifact_bytes": "Dateigröße",
         "limit_usd": "Dollar-Limit",                          # K4a
         "turn_long": "Dieser Durchgang läuft seit {minutes} Minuten; wenn noch viel übrig ist, kann Arslan im Hintergrund weitermachen.",  # K4b
+        "basic_mode": "{provider} hat Anfragen mit neueren Optionen abgelehnt ({options}; HTTP 403) und ohne sie geantwortet, daher nutzt Arslan mit diesem Modell den Basismodus: Alte Werkzeugergebnisse werden nicht auf der Seite von {provider} gelöscht, daher gelten die Standardgrenzen. Die Ursache kann das Konto oder der Netzwerkweg sein.",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} hat diese Anfrage für {model} abgelehnt (403). Übliche Ursachen sind die Richtlinie des Kontos oder Workspaces, die Region des Netzwerks oder eine noch nicht abgeschlossene Identitätsprüfung.",  # v0.1.66: a 403 that persists without them
+        "model_access": "Der Anbieter hat diese Anfrage abgelehnt (403). Übliche Ursachen sind die Richtlinie des Kontos oder Workspaces, die Region des Netzwerks oder eine noch nicht abgeschlossene Identitätsprüfung.",
+        "model_missing_named": "{provider} hat für dieses Konto kein Modell {model} (404). Stelle diesen Chat auf ein anderes Modell um oder prüfe den Modellnamen und den Zugriff des Kontos in der Konsole des Anbieters.",
+        "model_missing": "Der Anbieter hat dieses Modell für dieses Konto nicht (404). Wähle ein anderes Modell oder prüfe den Modellnamen und den Zugriff des Kontos in der Konsole des Anbieters.",
+        "provider_said": "Der Anbieter schreibt: „{text}“",
+        "basic_mode_block_binding": "das Denken des Modells über Schritte hinweg behalten",
+        "basic_mode_context_management": "alte Werkzeugergebnisse auf Anthropics Seite löschen",
+        "basic_mode_display": "Fortschrittsnotizen zwischen Schritten",
+        "basic_mode_native": "das native Schrittformat",
         "model_retried": "(Arslan hat es {attempts}-mal über {seconds} s versucht und dann aufgehört.)",
         "stream_interrupted": "(Die Antwort wurde unterbrochen. Bitte mich, weiterzumachen.)",  # K8a
         "stream_correction": "Früherer Entwurf, ersetzt: Ein Teil davon war nicht richtig.",  # K8a
+        "card_credential_write": "{name} schreiben? Die Datei enthält Anmeldedaten oder Einstellungen, die ein anderes Programm lädt.",  # #1131
         "stream_unverified_note": "Hinweis: Ein Teil der Antwort oben ließ sich nicht prüfen und ist vielleicht nicht richtig.",  # K8a (#694 review)
         "links_not_verified": "Diese Links wurden nicht geprüft: {links}",  # K8a
         "image_refused": "Das konfigurierte Modell konnte das Bild nicht lesen. Möglicherweise unterstützt es keine Bildeingaben. Wähle ein Modell mit Bildunterstützung oder beschreibe das Bild mit Worten.",
@@ -499,9 +554,20 @@ MESSAGES = {
         "limit_artifact_bytes": "taille de fichier",
         "limit_usd": "plafond en dollars",                          # K4a
         "turn_long": "Ce tour travaille depuis {minutes} minutes ; s'il reste beaucoup à faire, Arslan peut continuer en arrière-plan.",  # K4b
+        "basic_mode": "{provider} a refusé les requêtes portant des options récentes ({options} ; HTTP 403) et a répondu sans elles ; Arslan utilise donc son mode de base avec ce modèle : les anciens résultats d'outils ne sont pas effacés côté {provider}, donc les limites standard s'appliquent. La cause peut être le compte ou l'itinéraire réseau.",  # v0.1.66: a 403 on newer request options
+        "model_access_named": "{provider} a refusé cette requête pour {model} (403). Les causes habituelles sont la politique du compte ou de l'espace de travail, la région du réseau, ou une vérification d'identité pas encore faite.",  # v0.1.66: a 403 that persists without them
+        "model_access": "Le fournisseur a refusé cette requête (403). Les causes habituelles sont la politique du compte ou de l'espace de travail, la région du réseau, ou une vérification d'identité pas encore faite.",
+        "model_missing_named": "{provider} n'a pas de modèle {model} pour ce compte (404). Passez cette conversation à un autre modèle, ou vérifiez le nom du modèle et l'accès du compte dans la console du fournisseur.",
+        "model_missing": "Le fournisseur n'a pas ce modèle pour ce compte (404). Choisissez un autre modèle, ou vérifiez le nom du modèle et l'accès du compte dans la console du fournisseur.",
+        "provider_said": "Le fournisseur a répondu : « {text} »",
+        "basic_mode_block_binding": "conserver le raisonnement du modèle d'une étape à l'autre",
+        "basic_mode_context_management": "effacer les anciens résultats d'outils côté Anthropic",
+        "basic_mode_display": "les notes de progression entre les étapes",
+        "basic_mode_native": "le format natif des étapes",
         "model_retried": "(Arslan a essayé {attempts} fois pendant {seconds} s avant de s'arrêter.)",
         "stream_interrupted": "(La réponse a été interrompue. Demandez-moi de continuer.)",  # K8a
         "stream_correction": "Brouillon précédent, remplacé : une partie n’était pas juste.",  # K8a
+        "card_credential_write": "Écrire {name} ? Ce fichier contient des identifiants ou des réglages qu’un autre programme charge.",  # #1131
         "stream_unverified_note": "Remarque : une partie de la réponse ci-dessus n’a pas pu être vérifiée ; elle n’est peut-être pas juste.",  # K8a (#694 review)
         "links_not_verified": "Ces liens n’ont pas été vérifiés : {links}",  # K8a
         "image_refused": "Le modèle configuré n’a pas pu lire l’image. Il ne prend peut-être pas en charge les images. Choisis un modèle compatible ou décris l’image avec des mots.",
@@ -602,3 +668,16 @@ async def selected_locale():
 
 def render(key, locale, **values):
     return MESSAGES[normalize(locale)][key].format(**values)
+
+
+#: How the note names a provider whose id is one of these; any other id is shown as it is (SMART-3 shows ids too).
+_PROVIDER_SHOWN = {"anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter", "deepseek": "DeepSeek",
+                   "gemini": "Gemini", "google": "Google", "ollama": "Ollama"}
+
+
+def basic_mode_note(refused, locale, *, provider: str = "") -> str:
+    """v0.1.66: the user's note for what the provider's account refused (model_step's `basic_mode_owed`), each named."""
+    named = [render(f"basic_mode_{what}", locale) for what in refused if f"basic_mode_{what}" in MESSAGES["en"]]
+    shown = _PROVIDER_SHOWN.get(provider.casefold(), provider) or _PROVIDER_SHOWN["anthropic"]
+    return render("basic_mode", locale, provider=shown,
+                  options=("、" if normalize(locale) in ("zh", "ja") else ", ").join(named))

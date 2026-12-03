@@ -3,6 +3,28 @@
 Every lane appends its user-facing lines here, in plain English, one per change, with its PR. The release step turns
 this into `docs/releases/v0.1.66.md`.
 
+### Security fixes
+
+- Outside the sandbox (a conversation allowed to run commands outside it, Full access, or the sandbox off), a delete
+  through a link made earlier in the same line landed where the link pointed, with no card: `ln -s ~/Documents d &&
+  rm -rf d/*` read as a delete inside the working folder. Such a line now asks, as a delete outside the working folder
+  does. Found by the audit on v0.1.65 (#1109).
+- With your home folder as the working folder, Arslan's file tools reached files its commands can't:
+  - They could read and change Arslan's own keys and settings (`~/.arslan`, the signing backup, Arslan Hands'
+    folder), under Full access with no card. They now refuse those in every mode, as the commands do.
+  - They could write your credential and settings files (`~/.ssh/authorized_keys`, `~/.aws/credentials` and the
+    like) after one card for the folder, or under Full access with no card. Each such write now asks on its own
+    card, in every mode, as a command naming the file from your home folder does (#1131).
+- A command that writes one of the files the sandbox closes as your secrets, named as a path from your home folder
+  (`cp a ~/.cargo/credentials.toml`), now asks on its own card, as it already did for `~/.ssh` and the like.
+  Before, some of them could be written that way outside the sandbox with no card (#1131). Other spellings and
+  programs still can; see Known issues.
+- Arslan now asks before changing another AI's instruction files in its own folder (`~/.claude/CLAUDE.md` and
+  its skills, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`), every time, Full access included. In a project folder
+  they're ordinary files (#1131).
+
+### Changes
+
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
   the command. Phones on the current App Store build show no reason on these cards until the v0.1.66 iOS update, which
   ships with this release (#1089).
@@ -11,3 +33,50 @@ this into `docs/releases/v0.1.66.md`.
 - A call refused before it ran now shows as a failed step (#1073).
 - The card that asks to run a command outside the sandbox leads with what Arslan read from the command, and shows the
   whole command (#1080).
+- Copies of the same memory now show as one row in Memory, and deleting it deletes every copy. Before, a copy Arslan
+  had kept apart could stay after you deleted the one you saw (#1116).
+- After you edit a memory, an older copy with the old wording may appear as its own row; delete it if it's wrong
+  (#1116).
+- In the sandbox, a delete after a `cd` to the working folder written as its full path (`cd <work folder> && rm -rf x`)
+  no longer asks "deletes outside the working folder"; it reads like `cd sub` does. Not when the working folder is your
+  home folder or holds it (#1109).
+- Outside the sandbox, a delete reads as possibly outside the working folder whenever the same line could have changed
+  where it lands: a link made earlier in the line, a `..` in a `cd`, a folder that isn't there, or any other command
+  that isn't read-only. In a conversation allowed to run commands outside the sandbox, a line that both does something
+  and deletes something asks every time, and that delete is permanent (#1109).
+- Arslan is told only that a memory write was recorded. Anything that waits for you is in Memory › To sort (#1117).
+- When Arslan edits a memory it names the way it is listed to Arslan (`[<id> vN]`), the edit now waits for you in
+  Memory › To sort; before, it failed as an unknown memory (#1125).
+- When Anthropic refuses requests carrying newer options (HTTP 403) but answers without them, Claude no longer fails
+  every request. Arslan sends them again without those options. If it happens again in a later turn, begun after the
+  first one ended, with no request carrying those options accepted in between, it keeps using its basic mode for that
+  model and key, and says so once: old tool results then aren't cleared on Anthropic's side, so the standard limits
+  apply. The cause can be the account or the network route. When a 403 persists, the error names the model, the usual
+  causes (the account's or workspace's policy, the network's region, or an identity verification) and the provider's
+  own message; a 404 says the account has no such model (#1120).
+- With Claude on Anthropic's own API, a long file Arslan writes is no longer cut off at about 8,000 tokens and
+  written again from the start, which cost time and money (#1132).
+- Arslan can now look at a picture on your Mac when it opens one: a screenshot or photo goes to the model as an
+  image instead of unreadable text, so comparing two screenshots no longer takes a dozen text-recognition steps.
+  Other files that aren't text, such as a PDF or a zip, get a short note instead of their bytes (#1135).
+
+### Known issues
+
+- Outside the sandbox (Full access, a conversation allowed to run commands outside it, or the sandbox off), some
+  commands can still write your credential files with no card, because Arslan reads how the command spells the
+  path, not where it writes: `curl -o`, `tar -C`, `unzip -d` or `git clone` into `~/.aws`, `~/.netrc`,
+  `~/.kube` and the like, a path relative to your home folder when it is the working folder (`cp a
+  .aws/credentials`), a redirect to a path with a quoted part (`> ~/".aws"/credentials`), or one through `~/./` or
+  `../`. In the sandbox these files stay closed. Arslan's file tools already ask for these files. The fix comes in beta.2
+  (#1140).
+- In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
+  see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it
+  can tell that something it can't see held back an earlier write of its own. The fix comes in beta.2. The three cases:
+  - Arslan writes something that contradicts a memory it wrote earlier, and that memory was held back: Arslan gets a
+    new id instead of the earlier memory's id.
+  - Arslan removes a memory it wrote that was held back: it is told the memory isn't in the set.
+  - Arslan rewrites one of its notes into the same words as another note of its own that was held back: whether the
+    write is accepted or refused depends on the hidden copy.
+- In long tasks, rarely, a working note Arslan writes to itself, for example about saving its progress, can appear as
+  part of its reply. When the task then stops at its limit, that note can be the whole reply. The fix comes in beta.2
+  (#1128).

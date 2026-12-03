@@ -555,6 +555,8 @@
     "voiceModeConversation": "Conversación",
     "labelVoiceEndpointSilence": "Fin de frase (ms)",
     "voiceEndpointSilenceDesc": "Cuánto debes pausar antes de que se envíe lo dicho. 900 ms es una respiración normal; menos te corta, más parece lento.",
+    "labelToolTimeout": "Límite de tiempo de las herramientas (s)",
+    "toolTimeoutDesc": "Cuánto puede correr una herramienta sin límite propio antes de detenerla. Los comandos mantienen el suyo. 20 s por defecto; 10–120.",
     "navGeneral": "General",
     "navAbilities": "Lo que Arslan puede hacer",
     "navBackground": "En segundo plano",

@@ -117,7 +117,7 @@ async def test_finding_a_tool_and_reading_arslans_own_state_are_not_work():
 def test_the_closing_lines_step_aside_for_an_answer():
     """A command can't always be told from a read (a GET with curl), so the note says so itself (tasks 3, 4 and 5)."""
     from server.orchestrator import tool_loop
-    assert "Skip them if the user asked a question and you only looked things up to answer it" in tool_loop._CLOSING_NOTE
+    assert "Skip it if the user asked a question and you only looked things up to answer it" in tool_loop._CLOSING_NOTE
 
 
 def _report_rule() -> str:
