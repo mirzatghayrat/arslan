@@ -315,7 +315,9 @@ class ReadFileExecutor:
         from server.services import tool_outputs
         roots = [*roots, tool_outputs.outputs_dir()]
         try:
-            path = resolve_for_read(args.get("path", ""), roots, base=ws, app_data_ok=approved)
+            # #1131: Arslan's own data is refused, but for the saved outputs read_file pages
+            path = resolve_for_read(args.get("path", ""), roots, base=ws, app_data_ok=approved,
+                                    allowed=tool_outputs.outputs_dir())
         except workspace_paths.AppData as exc:
             return _app_data_refusal(exc)
         except (PathEscape, SecretFile) as exc:
@@ -379,8 +381,11 @@ class ListDirExecutor:
         if not path.is_dir():
             return {"ok": False, "error": f"not a directory: {_home_rel(path)}"}
         entries = []
+        from server.services import command_sandbox
+        own = command_sandbox.arslan_protected()
         for child in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-            if is_secret_name(child.name):
+            # #1131: nor Arslan's own data (by identity: a link to it too), so a listing never shows what it refuses
+            if is_secret_name(child.name) or workspace_paths.is_arslan_data(child, own):
                 continue
             try:
                 size = child.stat().st_size if child.is_file() else None
@@ -415,6 +420,7 @@ class SearchFilesExecutor:
         from server.services import command_sandbox
         app_data = command_sandbox.app_data_folders()
         skipped = {folder for _, folder in app_data}
+        own = command_sandbox.arslan_protected()             # #1131: nor Arslan's own data; each file is checked too
         for root in roots:
             if truncated:
                 break
@@ -423,7 +429,8 @@ class SearchFilesExecutor:
                 # and a symlinked subdir out of the ring is not followed (os.walk
                 # does not follow symlinks by default — kept that way).
                 dirnames[:] = [d for d in dirnames
-                               if d not in _SKIP_DIRS and not d.startswith(".") and Path(dirpath, d) not in skipped]
+                               if d not in _SKIP_DIRS and not d.startswith(".") and Path(dirpath, d) not in skipped
+                               and not workspace_paths.is_arslan_data(Path(dirpath, d), own)]
                 for name in sorted(filenames):
                     if scanned >= MAX_SEARCH_FILES:
                         truncated = True

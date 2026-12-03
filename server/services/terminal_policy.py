@@ -53,7 +53,7 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from server.services import run_later, shell_grammar, shell_text
+from server.services import command_sandbox, run_later, shell_grammar, shell_text
 
 MAX_COMMAND_CHARS = 8000
 
@@ -191,6 +191,19 @@ _PROTECTED_NAME = (r"(?:\.ssh(?=/|\b)|\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|
                    # other agents' settings start programs (hooks, MCP servers) the next time they run
                    r"|\.(?:cursor|codex|claude|gemini|hermes|continue)/|\.claude\.json\b"
                    r"|Library/Application Support/Claude/)")
+#: #1131: every file the commands sandbox closes as the user's secrets (`command_sandbox._SECRETS`), so a command writing
+#: one asks this time only as the names above do, and the file tools answer the same list (`protected_home_name`).
+_SECRET_NAMES = "|".join(re.escape(name) for name in command_sandbox._SECRETS)
+_PROTECTED_NAME = _PROTECTED_NAME[:-1] + r"|(?:" + _SECRET_NAMES + r")(?=/|(?![\w.-])))"
+_PROTECTED_REL_C = re.compile(_PROTECTED_NAME, re.I)
+
+
+def protected_home_name(relative: str) -> bool:
+    """#1131: whether a path relative to the home folder (folded: casefold, NFC) is one `protected-write` holds: a
+    command writing it asks this time only, and so does a file tool (`workspace_paths.CredentialFile`)."""
+    return _PROTECTED_REL_C.match(relative) is not None
+
+
 _PROTECTED_PATH = (r"[\"']?(?:(?:~|\$HOME|\$\{HOME\}|/Users/[^/\s'\"]+)/" + _PROTECTED_NAME
                    + r"|/(?:private/)?etc/|/Library/(?:LaunchAgents|LaunchDaemons|StartupItems)(?=/|\b))")
 _ASK = [

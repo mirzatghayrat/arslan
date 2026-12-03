@@ -8,8 +8,12 @@ from __future__ import annotations
 import re
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from server.orchestrator.turn_state import ToolTurn
+
+if TYPE_CHECKING:
+    from server.services.workspace_paths import RunLater
 
 
 def _declined(refused: str, subject: str) -> str:
@@ -73,9 +77,10 @@ async def file_arguments(tool_key, args, turn: ToolTurn) -> dict | None:
     return None
 
 
-async def _held_for_later(args) -> Path | None:
-    """HR-2a: the resolved path when this write is into a file that runs later, else None (an ordinary write, or
-    one the executor refuses on its own). `workspace_paths.held_for_later`, the test `hard_rules` uses too; its
+async def _held_for_later(args) -> RunLater | None:
+    """HR-2a: the hold when this write is into a file that runs later (its `path` is what the card names; #1131: a
+    CredentialFile for a credential or settings file), else None (an ordinary write, or one the executor refuses on its
+    own). `workspace_paths.held_for_later`, the test `hard_rules` uses too; its
     RunLaterUnknown (an unreadable git config) propagates, for the gate to refuse before any card.
     SBX-10 parity: in a sub-session the commander's workspace is walked too (`file_tools._write_roots`, the executor's
     own); one that isn't known, can't be pinned or doesn't hold the sub-session's folder is RunLaterUnknown."""
@@ -89,7 +94,7 @@ async def _held_for_later(args) -> Path | None:
         return None
     if root is None:
         return None
-    return workspace_paths.held_for_later(args.get("path"), root, walk_root=walk)
+    return workspace_paths.held_write(args.get("path"), root, walk_root=walk)
 
 
 #: ACM: how much of the text a run-later card quotes from one argument of edit_file (the text it replaces).
@@ -178,7 +183,7 @@ def _run_later_detail(path: Path, tool_key: str, args: dict) -> str:
 
 
 async def _run_later_card(path: Path, conversation_id: str | None, tool_key: str = "write_file",
-                          args: dict | None = None) -> dict | None:
+                          args: dict | None = None, title: str | None = None) -> dict | None:
     """HR-2a: a once-only `run_later` card for this one write, in every folder (Arslan's own too) and whatever grant
     exists: no grant or rule answers the kind. A yes gives this call's executor the path (`approve_run_later`), which
     it checks again as it writes. With nobody to ask, `decide` refuses and lists it in the Inbox. ACM: the card
@@ -187,7 +192,7 @@ async def _run_later_card(path: Path, conversation_id: str | None, tool_key: str
     from server.services import background_jobs, permissions
     decision = await permissions.decide(permissions.Request(
         kind="run_later", target=str(path), detail=_run_later_detail(path, tool_key, args or {}), once_only=True,
-        title=f"Write {path.name}? Another program runs it or loads it as settings later."),
+        title=title or f"Write {path.name}? Another program runs it or loads it as settings later."),
         permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()))
     if not decision.allowed:
         return {"ok": False, "error": _declined(f"the user declined writing {path.name}", f"writing {path.name}")}
@@ -268,7 +273,13 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
         # call; closed: no card, no write.
         return {"ok": False, "error": f"cannot check {args.get('path')}: {exc}"}
     if held is not None:
-        return await _run_later_card(held, conversation_id, tool_key, args)
+        title = None
+        if isinstance(held, workspace_paths.CredentialFile):
+            # #1131: a credential or settings file, as `protected-write` asks for a command: the same once-only card
+            from server.services import runtime_messages
+            title = runtime_messages.render("card_credential_write", await runtime_messages.selected_locale(),
+                                            name=held.path.name)
+        return await _run_later_card(held.path, conversation_id, tool_key, args, title=title)
     # T1 workspace writes (P1b): ONE grant per session, not per file. The unit
     # differs from run_command deliberately — a user approving "Arslan may write
     # in my workspace" is answering a question about a capability, not about a

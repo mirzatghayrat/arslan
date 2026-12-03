@@ -54,7 +54,9 @@ Please read these before exposing Arslan beyond a trusted local machine:
     - Writing beside those folders still works.
   - *Arslan's file tools* (write and edit):
     - They refuse the skill and plugin folders and all of Arslan's own data (its data folder, `~/.arslan` with its keys, the signing backup, Arslan Hands' folder) by any spelling (letter case, Unicode form, another path to the same folder), and refuse a path they can't check. That holds in every mode, Full access included, and comes before any card (v0.1.66, #1131: before, with your home folder as the working folder, only the data folder was refused).
-    - Credential-shaped file names are a separate rule. They don't refuse your caches or credential folders as such.
+    - Their reading tools (read, list, search) refuse Arslan's own data too, except the saved tool outputs `read_file` pages; a listing leaves it out, and an absent path there is refused as a present one is (v0.1.66, #1131).
+    - Writing one of your credential or settings files asks on a card of its own every time, in every mode, Full access included, as a command writing it does (its this-time-only `protected-write` rule): one list for both, which since v0.1.66 (#1131) covers every file the sandbox closes as your secrets. No earlier answer for the working folder covers it. Reading them is unchanged (#1113).
+    - Credential-shaped file names are a separate rule. They don't refuse your caches as such.
   - *What a path rule can't catch*:
     - A hard link to one of those files, made by something else running as you in a folder a command, an MCP server or `run_python` may write, reaches the original.
     - An MCP server's folder is checked for such links when it starts, and the server doesn't start when one is found or the check can't read a folder or entry; but a link added while or after it checks isn't caught.

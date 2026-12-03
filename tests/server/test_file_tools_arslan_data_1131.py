@@ -189,3 +189,57 @@ def test_a_write_request_into_it_is_never_automatic_and_never_raises(home):
     from server.services import hard_rules
     request = Request(kind="workspace_write", target=str(home), title="write?", detail=str(home / ".arslan/secret_key"))
     assert hard_rules.never_auto(request) is True
+
+
+# ── reads (the audit's run: read_file, list_dir and search_files reached it with the home folder as a read root) ──
+
+async def _read(tool, args):
+    executor = {"read_file": file_tools.ReadFileExecutor, "list_dir": file_tools.ListDirExecutor,
+                "search_files": file_tools.SearchFilesExecutor}[tool]()
+    return await executor.execute(args)
+
+
+@pytest.mark.parametrize("rel", [".arslan/secret_key", ".arslan/absent.txt", "arslan-signing-backup/notes.txt",
+                                 "Library/Application Support/Arslan/settings.json",
+                                 "Library/Application Support/Arslan Hands/state.json"])
+async def test_read_file_refuses_it_and_says_the_same_whether_or_not_it_exists(home, rel):
+    result = await _read("read_file", {"path": str(home / rel)})
+    assert result["ok"] is False and "Arslan's own data" in result["error"], (rel, result)
+    assert "original" not in str(result) and "not found" not in result["error"]
+
+
+@pytest.mark.parametrize("route", ["{home}/via-link/secret_key", "{home}/.ARSLAN/secret_key",
+                                   "{home}/work/../.arslan/secret_key", "{home}/work/../.arslan"])
+async def test_no_read_route_reaches_it(home, route):
+    (home / "via-link").symlink_to(home / ".arslan", target_is_directory=True)
+    path = route.format(home=home)
+    for tool in ("read_file", "list_dir"):
+        result = await _read(tool, {"path": path})
+        assert result["ok"] is False and "original" not in str(result), (tool, route, result)
+
+
+async def test_list_dir_refuses_it_and_leaves_it_out_of_a_listing(home):
+    assert (await _read("list_dir", {"path": str(home / ".arslan")}))["ok"] is False
+    listed = await _read("list_dir", {"path": str(home)})
+    names = {e["name"] for e in listed["entries"]}
+    assert ".arslan" not in names and "arslan-signing-backup" not in names and "work" in names
+    support = await _read("list_dir", {"path": str(home / "Library/Application Support")})
+    assert support["ok"] is True and not {e["name"] for e in support["entries"]} & {"Arslan", "Arslan Hands"}
+
+
+async def test_search_files_finds_nothing_in_it(home):
+    (home / "work/notes.txt").write_text("needle in the user's notes")
+    for rel in (".arslan/secret_key", "Library/Application Support/Arslan/settings.json",
+                "Library/Application Support/Arslan Hands/state.json", "arslan-signing-backup/notes.txt"):
+        (home / rel).write_text("original needle")
+    found = await _read("search_files", {"query": "needle"})
+    assert [m["path"] for m in found["matches"]] == ["~/work/notes.txt"], found
+
+
+async def test_a_saved_tool_output_stays_readable(home):
+    """read_file pages a long result from Arslan's data folder (`tool_outputs`): that one folder stays readable."""
+    from server.services import tool_outputs
+    saved = tool_outputs.outputs_dir(create=True) / "abc.txt"
+    saved.write_text("the whole output")
+    result = await _read("read_file", {"path": str(saved)})
+    assert result["ok"] is True and "the whole output" in str(result), result
