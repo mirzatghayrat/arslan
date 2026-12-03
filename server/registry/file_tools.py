@@ -285,6 +285,21 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str, run_later_ok: Path |
         os.close(folder)
 
 
+def _read_inside(pin: root_pin.Pin, path: Path) -> str:
+    """#1131 max review: edit_file's read of the file it just checked, through the pinned working folder one name at a
+    time (`open_inside`: a link on the way is refused, never followed) and the file itself opened with no link: a
+    folder or the file swapped since the check is never read."""
+    folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+    finally:
+        os.close(folder)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise PathEscape(f"not a file: {path.name}")
+        return f.read().decode("utf-8", errors="replace")
+
+
 def _make_folders(pin: root_pin.Pin, path: Path) -> None:
     """SBX-9: the missing folders above `path`, made from the pinned working folder's own descriptor one name at a
     time (mkdirat, then an `O_NOFOLLOW` open), so a folder on the way swapped for a link is refused, never followed: no
@@ -381,14 +396,18 @@ def _size_text(size: int) -> str:
     return f"{size / 1_000_000:.1f} MB" if size >= 1_000_000 else f"{max(1, round(size / 1000))} KB"
 
 
-async def _read_image(path: Path, rel: str, kind: str) -> dict:
+async def _read_image(handle, head: bytes, size: int, rel: str, kind: str) -> dict:
+    """`handle`: read_file's checked open file, past `head`; `size`: its fstat size. The image is read from it, at most
+    one byte over the limit (a file that grew since the fstat is refused the same way)."""
     from server.services import ingest
-    size = path.stat().st_size
     out = {"ok": True, "path": rel, "kind": "image", "format": kind}
+    too_large = {**out, "note": f"This image is too large to show ({_size_text(size)}; read_file shows images up to "
+                                f"{_size_text(ingest.IMAGE_MAX_INPUT_BYTES)})."}
     if size > ingest.IMAGE_MAX_INPUT_BYTES:
-        return {**out, "note": f"This image is too large to show ({_size_text(size)}; read_file shows images up to "
-                               f"{_size_text(ingest.IMAGE_MAX_INPUT_BYTES)})."}
-    data = path.read_bytes()            # OSError: the caller's "cannot read"
+        return too_large
+    data = head + handle.read(max(0, ingest.IMAGE_MAX_INPUT_BYTES + 1 - len(head)))
+    if len(data) > ingest.IMAGE_MAX_INPUT_BYTES:
+        return too_large
     try:
         sent, mime, (width, height), (shown_w, shown_h), multiple = await asyncio.to_thread(_image_payload, data, kind)
     except Exception as exc:  # noqa: BLE001 — a decoder's refusal (pixel limit, missing codec) is a note, never a crash
@@ -419,7 +438,9 @@ class ReadFileExecutor:
         from server.services import tool_outputs
         roots = [*roots, tool_outputs.outputs_dir()]
         try:
-            path = resolve_for_read(args.get("path", ""), roots, base=ws, app_data_ok=approved)
+            # #1131: Arslan's own data is refused, but for the saved outputs read_file pages
+            path = resolve_for_read(args.get("path", ""), roots, base=ws, app_data_ok=approved,
+                                    allowed=tool_outputs.outputs_dir())
         except workspace_paths.AppData as exc:
             return _app_data_refusal(exc)
         except (PathEscape, SecretFile) as exc:
@@ -427,21 +448,28 @@ class ReadFileExecutor:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_home_rel(path)}"}
         _touch_rules(path)
+        rel = _home_rel(path)
         try:
-            with path.open("rb") as handle:
+            # #1131 max review: no check-then-read race (a folder on the way swapped for a link after the check). #1135:
+            # every read after the check goes through that one open file: the sniff, the size (its fstat), the image
+            # and the text. Nothing re-opens or stats the path.
+            with workspace_paths.open_checked(path, args.get("path", ""), roots,
+                                              allowed=tool_outputs.outputs_dir()) as (handle, info):
                 head = handle.read(_SNIFF_BYTES)
-            kind = _sniff(head)
-            if kind in _IMAGE_KINDS:
-                return await _read_image(path, _home_rel(path), kind)
-            if kind is not None:
-                what = "a PDF" if kind == "pdf" else "a binary file"
-                return {"ok": True, "path": _home_rel(path), "kind": kind,
-                        "note": f"This is {what} ({_size_text(path.stat().st_size)}), not text: read_file shows text "
-                                "and images, so its bytes are not shown."}
-            encoding = "utf-16" if head.startswith(_UTF16_BOMS) else "utf-8"
-            text = path.read_text(encoding=encoding, errors="replace")
+                kind = _sniff(head)
+                if kind in _IMAGE_KINDS:
+                    return await _read_image(handle, head, info.st_size, rel, kind)
+                if kind is not None:
+                    what = "a PDF" if kind == "pdf" else "a binary file"
+                    return {"ok": True, "path": rel, "kind": kind,
+                            "note": f"This is {what} ({_size_text(info.st_size)}), not text: read_file shows text "
+                                    "and images, so its bytes are not shown."}
+                raw = head + handle.read()
+        except (PathEscape, SecretFile) as exc:
+            return _refusal(exc)
         except OSError as exc:
-            return {"ok": False, "error": f"cannot read {_home_rel(path)}: {exc}"}
+            return {"ok": False, "error": f"cannot read {rel}: {exc}"}
+        text = raw.decode("utf-16" if head.startswith(_UTF16_BOMS) else "utf-8", errors="replace")
         offset, limit = args.get("offset"), args.get("limit")
         if offset is not None or limit is not None:
             if (offset is not None and (type(offset) is not int or offset < 0)) or \
@@ -494,8 +522,19 @@ class ListDirExecutor:
         if not path.is_dir():
             return {"ok": False, "error": f"not a directory: {_home_rel(path)}"}
         entries = []
+        from server.services import command_sandbox
+        own = command_sandbox.arslan_protected()
         for child in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            # #1131: nor Arslan's own data, judged where each entry leads (a link to a file or folder inside it too), so
+            # a listing never shows what read_file refuses. An entry whose link can't be followed (a loop: RuntimeError
+            # on Python 3.11, OSError later) can't be judged, so it is left out; the rest of the folder is listed.
             if is_secret_name(child.name):
+                continue
+            try:
+                leads_to = child.resolve()
+            except (RuntimeError, OSError):
+                continue
+            if workspace_paths.is_arslan_data(leads_to, own):
                 continue
             try:
                 size = child.stat().st_size if child.is_file() else None
@@ -530,6 +569,7 @@ class SearchFilesExecutor:
         from server.services import command_sandbox
         app_data = command_sandbox.app_data_folders()
         skipped = {folder for _, folder in app_data}
+        own = command_sandbox.arslan_protected()             # #1131: nor Arslan's own data; each file is checked too
         for root in roots:
             if truncated:
                 break
@@ -538,7 +578,8 @@ class SearchFilesExecutor:
                 # and a symlinked subdir out of the ring is not followed (os.walk
                 # does not follow symlinks by default — kept that way).
                 dirnames[:] = [d for d in dirnames
-                               if d not in _SKIP_DIRS and not d.startswith(".") and Path(dirpath, d) not in skipped]
+                               if d not in _SKIP_DIRS and not d.startswith(".") and Path(dirpath, d) not in skipped
+                               and not workspace_paths.is_arslan_data(Path(dirpath, d), own)]
                 for name in sorted(filenames):
                     if scanned >= MAX_SEARCH_FILES:
                         truncated = True
@@ -553,8 +594,8 @@ class SearchFilesExecutor:
                         # The boundary re-check: a file reached through a symlink
                         # still has to resolve inside a read root. Redundant with the
                         # name skip on purpose (each has its own mutation).
-                        resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape: skipped
-                        text = path.read_text(encoding="utf-8", errors="replace")
+                        checked = resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape
+                        text = workspace_paths.read_checked(checked, str(path), roots)     # #1131: no race to a swap
                     except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
                         continue
                     for i, line in enumerate(text.splitlines(), start=1):
@@ -632,7 +673,9 @@ class EditFileExecutor:
             return {"ok": False, "error": "'old_string' must be a non-empty string"}
         if not isinstance(new, str):
             return {"ok": False, "error": "'new_string' must be a string"}
-        root, walk, pin, path, err = await _pinned(args, app_data_ok=other_app)
+        # #1131 max review: resolved with the write's own checks (Arslan's data, credential files, run-later files), so
+        # nothing is read, counted or snapshotted before they pass; before, only the write refused, after the read.
+        root, walk, pin, path, err = await _pinned(args, for_write=True, run_later_ok=approved, app_data_ok=other_app)
         if err:
             return err
         try:                                            # SBX-9: one pin from the resolution to the write
@@ -645,7 +688,9 @@ class EditFileExecutor:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_rel(path, root)}"}
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = _read_inside(pin, path)
+        except (PathEscape, SecretFile) as exc:
+            return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
         hits = text.count(old)
@@ -657,6 +702,14 @@ class EditFileExecutor:
                              "give a longer, unique snippet so the right one is edited"}
         updated = text.replace(old, new, 1)
         line = text[:text.index(old)].count("\n") + 1      # v0.1.66: the step list numbers the edit's diff from here
+        try:
+            # #1131 max review: the write's final check before anything is saved or snapshotted
+            resolve_in_workspace(str(path), pin.path, for_write=True, pin=pin, run_later_ok=approved, walk_root=walk,
+                                 app_data_ok=other_app)
+        except (PathEscape, SecretFile) as exc:
+            return _refusal(exc)
+        except OSError as exc:
+            return {"ok": False, "error": f"cannot check {_rel(path, root)}: {exc}"}
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         artifact = _snapshot_write(root, path, updated)

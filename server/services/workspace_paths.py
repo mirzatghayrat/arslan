@@ -24,6 +24,8 @@ Rules, each one load-bearing:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import fnmatch
 import os
 import stat
@@ -49,6 +51,19 @@ class RunLater(PathEscape):
         self.path = path
 
 
+class CredentialFile(RunLater):
+    """#1131: the path is one of the user's credential or settings files, by the commands' own list
+    (`terminal_policy.protected_home_name`, which covers every `command_sandbox.user_secrets()` name): a command
+    writing it asks this time only, so a file tool's write needs the user's click on this call's own card too, in every
+    mode, Full access included. A RunLater, so it rides HR-2a's card and token: no grant answers it, and the executor
+    writes only the path that card named."""
+
+    def __init__(self, user_path, path: Path):
+        PathEscape.__init__(self, "refusing to write a file that holds sign-in details or settings another program "
+                                  f"loads without your OK on its own card: {user_path}")
+        self.path = path
+
+
 class AppData(PathEscape):
     """SBX-5b: the path is at or inside another app's private data folder on the commands sandbox's named list
     (`command_sandbox.app_data_folders`): a read or write needs the user's click on this call's own once-only
@@ -59,6 +74,13 @@ class AppData(PathEscape):
         super().__init__(f"refusing {user_path}: it is {app}'s private data, which needs your OK on its own card "
                          "each time")
         self.path, self.app, self.folder = path, app, folder
+
+
+class ArslanData(PathEscape):
+    """#1131: the path is at or inside Arslan's own data (`command_sandbox.arslan_protected()`: its data folder, its
+    keys, Hands' folder) or the skill and plugin folders (CAP6b). No file tool writes there, in any mode, Full access
+    included (SECURITY.md's "Absolute" list), as commands are forbidden it. A PathEscape, so every writer refuses it;
+    `held_for_later` passes it on, so the gate refuses it before any card."""
 
 
 class RunLaterUnknown(PathEscape):
@@ -149,11 +171,16 @@ def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
             probe = probe.parent
         # SBX-9 (Astra #855 delta): the pinned root is already its own real path; never resolve it again.
         parent = root if probe == root else probe.resolve()
+        resolved = parent.joinpath(*reversed(missing), candidate.name)
+        # #1131 max review: where the bytes would land is judged against Arslan's own data first, before the checks
+        # below refuse it another way (outside the folder, a credential-shaped link name), so the gate always sees
+        # ArslanData and refuses before any card, and edit_file never reads it (it resolves with these checks).
+        _refuse_arslan_data(resolved.resolve() if resolved.is_symlink() else resolved, user_path, [root],
+                            verb="write")
         if not parent.is_dir():
             raise PathEscape(f"parent directory does not exist: {candidate.parent}")
         if not _contained(parent, root):
             raise PathEscape(f"path is outside the workspace: {user_path}")
-        resolved = parent.joinpath(*reversed(missing), candidate.name)
         if resolved.is_symlink():
             # 0.1.62 F4b (R1): the last segment may itself be a link (is_symlink, not exists: a
             # dangling one would still create its target outside). Judge, and write, its target;
@@ -165,6 +192,7 @@ def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
                 raise PathEscape(f"path is outside the workspace: {user_path}")
     else:
         resolved = candidate.resolve()
+        _refuse_arslan_data(resolved, user_path, [root], verb="read")      # #1131: first, as for a write
         if not _contained(resolved, root):
             raise PathEscape(f"path is outside the workspace: {user_path}")
 
@@ -181,6 +209,12 @@ def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
 
 
 def held_for_later(user_path, ws_root: Path | None, *, walk_root: Path | None = None) -> Path | None:
+    """`held_write`'s path (the run-later card's), or None."""
+    held = held_write(user_path, ws_root, walk_root=walk_root)
+    return None if held is None else held.path
+
+
+def held_write(user_path, ws_root: Path | None, *, walk_root: Path | None = None) -> RunLater | None:
     """HR-2a: the path a write of `user_path` in `ws_root` would land on, when it is a file that runs later (what
     its card names), else None: an ordinary write, or one the executor refuses for another reason. The one test the
     gate (`tool_gates`) and `hard_rules.never_auto` share. RunLaterUnknown propagates: it can't be told.
@@ -188,9 +222,9 @@ def held_for_later(user_path, ws_root: Path | None, *, walk_root: Path | None = 
     `run_command`'s profile walks it; one that can't be pinned or doesn't hold `ws_root` is RunLaterUnknown."""
     try:
         resolve_in_workspace(user_path, ws_root, for_write=True, make_parents=True, walk_root=walk_root)
-    except RunLater as held:
-        return held.path
-    except RunLaterUnknown:
+    except RunLater as held:                # #1131: a CredentialFile too, which its card names as such
+        return held
+    except (RunLaterUnknown, ArslanData):
         raise
     except (PathEscape, SecretFile):
         return None
@@ -247,6 +281,30 @@ def _refuse_run_later(path: Path, candidate: Path, root: Path, user_path, approv
             or any(_within(path, h) for h in hooks))
     if held and path != approved:
         raise RunLater(user_path, path)
+    # #1131: the commands' list, on where the write lands and on the path as written through each link (the command
+    # text `~/.ssh/config` asks even when ~/.ssh is a link), judged from the home folder by identity.
+    if path != approved and any(_credential(p) for p in (*(read for _, read in hops), candidate, path)):
+        raise CredentialFile(user_path, path)
+
+
+def _credential(path: Path) -> bool:
+    """#1131: whether `path` is a credential or settings file: one the commands sandbox closes as the user's secrets
+    (by real path), or at the home folder's top by the commands' own list (`terminal_policy.protected_home_name`). The home folder is found by identity among `path`'s ancestors (another
+    letter case, NFD, /System/Volumes/Data's spelling); what follows it is folded (casefold, NFC) as written."""
+    from server.services import command_sandbox, terminal_policy
+    # #1131 max review: the sandbox closes each user secret by its real path (`user_secrets()` resolves links), so a
+    # write by that real name (~/.kube -> ~/dotfiles/kube, then ~/dotfiles/kube/config) is one too.
+    if any(_within(path, secret) for secret in command_sandbox.user_secrets()):
+        return True
+    home = _identity(Path.home())
+    if home is None:
+        return False
+    names: list[str] = []
+    for above in (path, *path.parents):
+        if _identity(above) == home:
+            return terminal_policy.protected_home_name("/".join(_folded(reversed(names))))
+        names.append(above.name)
+    return False
 
 
 def _pin_walk_root(walk_root: Path, root: Path):
@@ -459,25 +517,93 @@ def _same_spelling(path: Path, parts: list[str]) -> None:
 
 
 def _refuse_cap6b(path: Path, root: Path, user_path) -> None:
-    """SBX-5 CAP6b: write_file and edit_file never write the skill or plugin folders, nor Arslan's data folder
-    (it holds the MCP config, runtimes, capabilities' code), even when the working folder contains them or is
-    inside them. One folder is exempt: `<data>/workspace`, where an eval puts its profile's working folder
-    (evals/companion/stable_recovery.py); Arslan keeps nothing of its own there.
+    """SBX-5 CAP6b: write_file and edit_file never write the skill or plugin folders, even when the working folder
+    contains them or is inside them (Arslan's own data, the data folder included, is `_resolve`'s first check:
+    `_refuse_arslan_data`). SBX-5a (#772 review): judged by what is on disk (`_within`), not by spelling, since APFS
+    folds case and Unicode normalization: `~/.agents/SKILLS` is the skills folder. A path whose identity can't be read
+    (an error other than "not there") is refused, not taken as absent. #1131: ArslanData, so the gate refuses it before
+    any card."""
+    from server.services import command_sandbox
+    for folder in command_sandbox.cap6b_folders():
+        if _within(path, folder):
+            raise ArslanData(f"refusing to write {user_path}: it is Arslan's own data (its keys, settings, skills, "
+                             "plugins or data folder), which Arslan's file tools never change, in any mode")
 
-    SBX-5a (#772 review): judged by what is on disk (`_within`), not by spelling, since APFS folds case and
-    Unicode normalization: `~/.agents/SKILLS` is the skills folder. The exemption goes by the same identity, and
-    only for a real folder at `<data>/workspace`: a link there would exempt whatever it points at, the runtimes or
-    the whole data folder (#772 delta review). A path whose identity can't be read (an error other than "not
-    there") is refused, not taken as absent."""
+
+def _refuse_arslan_data(path: Path, user_path, roots, *, verb: str, allowed: Path | None = None) -> None:
+    """#1131: Arslan's own data (`command_sandbox.arslan_protected()`: its data folder, ~/.arslan with the secret key,
+    the signing backup, Hands' folder), which commands are forbidden in every mode and SECURITY.md lists as absolute:
+    no file tool reads or writes it, in any mode. Before, with the home folder as the working folder or a read root,
+    the file tools reached all of it but the data folder (whose writes CAP6b refused), under Full access with no card.
+    Judged by identity (`_within`), and by name for folders a write would make, so an absent path is refused as a
+    present one is. Two exemptions: `allowed` (read_file's saved tool outputs, which it pages), and the eval's marked
+    folder (`<data>/workspace`, a real folder, not a link: #772 delta review) for a working folder inside it, lifted
+    only inside that folder itself."""
     from server import config
     from server.services import command_sandbox
+    if allowed is not None and _within(path, allowed):
+        return
     data = Path(config.data_dir()).resolve()
     marker = _stat(data / "workspace", follow=False)
     marked = (marker.st_dev, marker.st_ino) if marker is not None and stat.S_ISDIR(marker.st_mode) else None
-    exempt = marked is not None and any(_identity(a) == marked for a in (root, *root.parents))
-    for folder in [*command_sandbox.cap6b_folders(), *([] if exempt else [data])]:
+    if (marked is not None and any(_identity(a) == marked for root in roots for a in (root, *root.parents))
+            and _within(path, data / "workspace")):
+        return
+    for folder in command_sandbox.arslan_protected():
         if _within(path, folder):
-            raise PathEscape(f"refusing to write Arslan's skills, plugins or data: {user_path}")
+            what = "its keys, settings, skills, plugins or data folder" if verb == "write" else "its keys or settings"
+            raise ArslanData(f"refusing to {verb} {user_path}: it is Arslan's own data ({what}), which Arslan's file "
+                             "tools never read or change, in any mode")
+
+
+def fd_path(fd: int) -> Path | None:
+    """Where an open descriptor's file is now (macOS's F_GETPATH; /proc elsewhere), or None when it can't be told."""
+    import fcntl
+    try:
+        if hasattr(fcntl, "F_GETPATH"):
+            return Path(os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]))
+        return Path(os.readlink(f"/proc/self/fd/{fd}"))
+    except OSError:
+        return None
+
+
+@contextmanager
+def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
+    """#1131 max review: open `path` (already through `resolve_for_read`) without a check-then-read race: opened with no
+    link anywhere on it (O_NOFOLLOW_ANY where there is one), then judged again where the open file actually is (its
+    descriptor's path): inside a read root (by identity) and not Arslan's own data. Yields the open file (binary, at its
+    start) and its fstat; every read after the check goes through it (#1135: read_file's sniff, image and text).
+    PathEscape (ArslanData) or OSError otherwise."""
+    fd = os.open(path, os.O_RDONLY | (getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW))
+    try:
+        real = fd_path(fd)
+        info = os.fstat(fd)
+        if real is None or not stat.S_ISREG(info.st_mode):
+            raise PathEscape(f"refusing to read {user_path}: can't tell what was opened")
+        _refuse_arslan_data(real, user_path, roots, verb="read", allowed=allowed)
+        # By identity, not spelling: the descriptor's path is the disk's spelling, and a root may be saved in another
+        # (letter case, Unicode form, /System/Volumes/Data's) on a volume that folds them (#1131 audit).
+        if not any(_within(real, root) for root in roots) and not (allowed is not None and _within(real, allowed)):
+            raise PathEscape(f"path is outside the readable folders: {user_path}")
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            yield f, info
+    finally:
+        os.close(fd)
+
+
+def read_checked(path: Path, user_path, roots, *, allowed: Path | None = None) -> str:
+    """`open_checked`'s whole file, decoded as UTF-8 with replacements."""
+    with open_checked(path, user_path, roots, allowed=allowed) as (f, _info):
+        return f.read().decode("utf-8", errors="replace")
+
+
+def is_arslan_data(path: Path, own: list[Path]) -> bool:
+    """#1131: whether `path` is in `own` (`command_sandbox.arslan_protected()`, read once by a caller that checks many
+    paths: a listing, a search), by identity. A path that can't be checked counts as yes."""
+    try:
+        return any(_within(path, folder) for folder in own)
+    except PathEscape:
+        return True
 
 
 def _stat(path: Path, *, follow: bool = True) -> os.stat_result | None:
@@ -580,7 +706,7 @@ def read_roots(ws_root: Path | None, *, default_read: bool) -> list[Path]:
 
 
 def resolve_for_read(user_path: str, roots: list[Path], *, base: Path | None = None,
-                     app_data_ok: Path | None = None, app_data=None) -> Path:
+                     app_data_ok: Path | None = None, app_data=None, allowed: Path | None = None) -> Path:
     """Absolute, symlink-resolved path contained in ONE of `roots`, or raise.
 
     Path forms:
@@ -612,5 +738,6 @@ def resolve_for_read(user_path: str, roots: list[Path], *, base: Path | None = N
         raise PathEscape(f"path is outside the readable folders: {user_path}")
     if is_secret_name(resolved.name):
         raise SecretFile(f"refusing to read a credential-shaped file: {resolved.name}")
+    _refuse_arslan_data(resolved, user_path, roots, verb="read", allowed=allowed)
     _refuse_app_data(resolved, user_path, app_data_ok, app_data)
     return resolved

@@ -166,7 +166,7 @@ async def test_every_rendering_carries_the_image(provider):
 async def test_a_utf16_text_file_reads_as_text(ws):  # noqa: F811
     (ws / "export.txt").write_bytes("名单\r\nline two\r\n".encode("utf-16"))
     result = await read("export.txt")
-    assert result["ok"] and result["content"] == "名单\nline two\n" and "kind" not in result     # newlines as for UTF-8
+    assert result["ok"] and result["content"] == "名单\r\nline two\r\n" and "kind" not in result   # decoded as read (#1131)
 
 
 class _TextOnly:
@@ -478,3 +478,116 @@ async def test_after_an_unknown_wording_refusal_every_later_image_this_turn_is_r
         assert model_step._REFUSES_IMAGES == set()
     finally:
         model_step._REFUSES_IMAGES.clear()
+
+
+# ── after #1133 (#1131): every read after the check goes through one checked open file ───────────────────────────
+
+from tests.server.test_file_tools_arslan_data_1131 import _read as _read_1131  # noqa: E402
+from tests.server.test_file_tools_arslan_data_1131 import home  # noqa: E402,F401  (the fixture)
+
+
+@pytest.mark.parametrize("rel", [".arslan/pic.png", "Library/Application Support/Arslan/pic.png",
+                                 "Library/Application Support/Arslan Hands/pic.png", "arslan-signing-backup/pic.png"])
+async def test_an_image_in_arslans_own_data_is_refused_and_never_shown(home, rel):  # noqa: F811
+    (home / rel).parent.mkdir(parents=True, exist_ok=True)
+    (home / rel).write_bytes(_png())
+    (home / "work/link.png").symlink_to(home / rel)
+    for path in (home / rel, home / "work/link.png", home / "work/../" / rel):
+        result = await _read_1131("read_file", {"path": str(path)})
+        assert result["ok"] is False and "images" not in result and "Arslan's own data" in result["error"], result
+
+
+@pytest.mark.parametrize("name, body", [("shot.png", "image"), ("notes.txt", "text")])
+async def test_a_swap_after_the_check_never_reads_arslans_data(home, monkeypatch, name, body):  # noqa: F811
+    """The checked file's folder becomes a link to ~/.arslan holding a file of the same name (an image or text), between
+    resolve_for_read and the read: the one open refuses it, and nothing of it is read or shown."""
+    secret = _png(30, 30, (0, 0, 255)) if body == "image" else b"needle original secret"
+    (home / "work" / name).write_bytes(_png() if body == "image" else b"the user's notes")
+    real = file_tools.resolve_for_read
+
+    def swapped(raw, roots, **kw):
+        path = real(raw, roots, **kw)
+        if path.name == name and not (home / "work.kept").exists():
+            (home / ".arslan" / name).write_bytes(secret)
+            (home / "work").rename(home / "work.kept")
+            (home / "work").symlink_to(home / ".arslan", target_is_directory=True)
+        return path
+    monkeypatch.setattr(file_tools, "resolve_for_read", swapped)
+    result = await _read_1131("read_file", {"path": str(home / "work" / name)})
+    assert result["ok"] is False and "images" not in result and "secret" not in str(result), result
+    assert (home / "work.kept").exists()                  # the swap happened
+
+
+async def test_the_size_note_reads_the_open_files_size_not_the_paths(home, monkeypatch):  # noqa: F811
+    """A file swapped for a bigger one after the open: the note and the limit go by what was opened (fstat)."""
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_INPUT_BYTES", 5_000)
+    target = home / "work/shot.png"
+    target.write_bytes(_png())
+    stats = []
+    real_open = workspace_paths_open = file_tools.workspace_paths.open_checked
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def spying(path, *a, **kw):
+        with real_open(path, *a, **kw) as (handle, info):
+            stats.append(info.st_size)
+            target.unlink()
+            target.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 50_000)        # the path now names something else
+            yield handle, info
+    monkeypatch.setattr(file_tools.workspace_paths, "open_checked", spying)
+    result = await _read_1131("read_file", {"path": str(target)})
+    assert stats and result["ok"] and result["images"] and workspace_paths_open is real_open
+
+
+async def test_an_image_that_grows_after_its_fstat_is_capped_and_refused(home, monkeypatch):  # noqa: F811
+    """The opened file itself grows past the limit after the fstat: at most limit + 1 bytes are read, and it is
+    answered as too large, never decoded."""
+    from contextlib import contextmanager
+
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_INPUT_BYTES", 20_000)
+    target = home / "work/shot.png"
+    target.write_bytes(_png())
+    real_open, read = file_tools.workspace_paths.open_checked, []
+
+    class Counting:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def read(self, n=-1):
+            data = self.handle.read(n)
+            read.append(len(data))
+            return data
+
+    @contextmanager
+    def growing(path, *a, **kw):
+        with real_open(path, *a, **kw) as (handle, info):
+            with open(target, "ab") as same:              # the same inode, longer now
+                same.write(b"\0" * 50_000)
+            yield Counting(handle), info
+    monkeypatch.setattr(file_tools.workspace_paths, "open_checked", growing)
+    result = await _read_1131("read_file", {"path": str(target)})
+    assert result["ok"] and "images" not in result and "too large" in result["note"]
+    assert sum(read) <= 20_001
+
+
+@pytest.mark.parametrize("name, body", [("shot.png", "image"), ("notes.txt", "text")])
+async def test_a_swap_after_the_check_to_a_folder_outside_the_roots_is_refused(home, monkeypatch, tmp_path, name, body):  # noqa: F811
+    """As above, but the link leads outside every read root (not Arslan's data): refused, nothing of it read."""
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / name).write_bytes(_png(30, 30, (0, 0, 255)) if body == "image" else b"needle outside secret")
+    (home / "work" / name).write_bytes(_png() if body == "image" else b"the user's notes")
+    real = file_tools.resolve_for_read
+
+    def swapped(raw, roots, **kw):
+        path = real(raw, roots, **kw)
+        if path.name == name and not (home / "work.kept").exists():
+            (home / "work").rename(home / "work.kept")
+            (home / "work").symlink_to(outside, target_is_directory=True)
+        return path
+    monkeypatch.setattr(file_tools, "resolve_for_read", swapped)
+    result = await _read_1131("read_file", {"path": str(home / "work" / name)})
+    assert result["ok"] is False and "images" not in result and "secret" not in str(result), result
