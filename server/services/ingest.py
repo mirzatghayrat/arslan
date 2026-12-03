@@ -340,15 +340,10 @@ def _vision_png(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[by
     with Image.open(io.BytesIO(data), formats=formats) as original:
         if original.width * original.height > IMAGE_MAX_PIXELS:
             raise ValueError("image input pixel limit exceeded")
-        # Probe only the second frame, rather than enumerating an entire TIFF.
-        try:
-            original.seek(1)
-            multiple = True
-        except EOFError:
-            multiple = False
-        original.seek(0)
-        # Again after the seeks: a GIF's later frame can widen the canvas, and seek(0) keeps it (#1135 max review: a
-        # 120-byte GIF reached 13000x13000).
+        # Whether there is a second frame, without building it: seek(1) built a GIF's disposal canvas at the frame's
+        # own extent (about +677 MB for a crafted one) before any cap, and a frame that widened the canvas kept it
+        # after seek(0). `is_animated` probes without decoding (#1135 max review), so the size stays frame 0's.
+        multiple = bool(getattr(original, "is_animated", False))
         if original.width * original.height > IMAGE_MAX_PIXELS:
             raise ValueError("image input pixel limit exceeded")
         with ImageOps.exif_transpose(original) as oriented:

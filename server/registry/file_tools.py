@@ -291,7 +291,9 @@ def _read_inside(pin: root_pin.Pin, path: Path) -> str:
     folder or the file swapped since the check is never read."""
     folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
     try:
-        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+        # O_NONBLOCK: a FIFO swapped in after the check opens at once and S_ISREG refuses it, instead of blocking the
+        # event loop (#1135 max review round 2).
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
     finally:
         os.close(folder)
     with os.fdopen(fd, "rb") as f:
@@ -396,6 +398,18 @@ def _image_payload(data: bytes, kind: str) -> tuple[bytes, str, tuple[int, int],
         flat = flat.resize((max(1, flat.width * 3 // 4), max(1, flat.height * 3 // 4)), Image.Resampling.LANCZOS)
 
 
+_FORMAT_NAMES = {"png": "PNG", "jpeg": "JPEG", "gif": "GIF", "webp": "WebP", "bmp": "BMP", "heic": "HEIC",
+                 "avif": "AVIF"}
+
+
+def _shown_formats() -> str:
+    """The formats this Mac can decode, in words: HEIC and AVIF only where Pillow has their decoders."""
+    from PIL import Image
+    Image.init()
+    names = [name for kind, name in _FORMAT_NAMES.items() if _PILLOW_FORMAT[kind] in Image.OPEN]
+    return ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 1 else "".join(names)
+
+
 def _size_text(size: int) -> str:
     return f"{size / 1_000_000:.1f} MB" if size >= 1_000_000 else f"{max(1, round(size / 1000))} KB"
 
@@ -464,9 +478,10 @@ class ReadFileExecutor:
                 if kind in _IMAGE_KINDS:
                     return await _read_image(handle, head, info.st_size, rel, kind)
                 if kind in _IMAGES_NOT_SHOWN:
+                    article = "an" if kind == "ico" else "a"
                     return {"ok": True, "path": rel, "kind": "image", "format": kind,
-                            "note": f"This is a {kind.upper()} image, a format read_file doesn't show; it shows PNG, "
-                                    "JPEG, GIF, WebP, BMP and HEIC images."}
+                            "note": f"This is {article} {kind.upper()} image, a format read_file doesn't show; it shows "
+                                    f"{_shown_formats()} images."}
                 if kind is not None:
                     what = "a PDF" if kind == "pdf" else "a binary file"
                     return {"ok": True, "path": rel, "kind": kind,
