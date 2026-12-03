@@ -61,6 +61,13 @@ class AppData(PathEscape):
         self.path, self.app, self.folder = path, app, folder
 
 
+class ArslanData(PathEscape):
+    """#1131: the path is at or inside Arslan's own data (`command_sandbox.arslan_protected()`: its data folder, its
+    keys, Hands' folder) or the skill and plugin folders (CAP6b). No file tool writes there, in any mode, Full access
+    included (SECURITY.md's "Absolute" list), as commands are forbidden it. A PathEscape, so every writer refuses it;
+    `held_for_later` passes it on, so the gate refuses it before any card."""
+
+
 class RunLaterUnknown(PathEscape):
     """HR-2a: whether the write is into a file that runs later can't be told (the repository's git config, or a
     folder on the way, can't be read), so it is refused: the gate refuses it before any card (`tool_gates`)."""
@@ -190,7 +197,7 @@ def held_for_later(user_path, ws_root: Path | None, *, walk_root: Path | None = 
         resolve_in_workspace(user_path, ws_root, for_write=True, make_parents=True, walk_root=walk_root)
     except RunLater as held:
         return held.path
-    except RunLaterUnknown:
+    except (RunLaterUnknown, ArslanData):
         raise
     except (PathEscape, SecretFile):
         return None
@@ -468,16 +475,24 @@ def _refuse_cap6b(path: Path, root: Path, user_path) -> None:
     Unicode normalization: `~/.agents/SKILLS` is the skills folder. The exemption goes by the same identity, and
     only for a real folder at `<data>/workspace`: a link there would exempt whatever it points at, the runtimes or
     the whole data folder (#772 delta review). A path whose identity can't be read (an error other than "not
-    there") is refused, not taken as absent."""
+    there") is refused, not taken as absent.
+
+    #1131: the rest of Arslan's own data too (`command_sandbox.arslan_protected()`: ~/.arslan with the secret key,
+    the signing backup, Hands' folder), which commands are forbidden in every mode; with the home folder as the
+    working folder these were written, under Full access with no card. The exemption lifts them only inside the
+    eval's marked folder itself (a data folder set inside ~/.arslan leaves the secret key beside it refused)."""
     from server import config
     from server.services import command_sandbox
     data = Path(config.data_dir()).resolve()
     marker = _stat(data / "workspace", follow=False)
     marked = (marker.st_dev, marker.st_ino) if marker is not None and stat.S_ISDIR(marker.st_mode) else None
     exempt = marked is not None and any(_identity(a) == marked for a in (root, *root.parents))
-    for folder in [*command_sandbox.cap6b_folders(), *([] if exempt else [data])]:
+    lifted = exempt and _within(path, data / "workspace")
+    own = [] if lifted else command_sandbox.arslan_protected()
+    for folder in [*command_sandbox.cap6b_folders(), *([] if exempt else [data]), *own]:
         if _within(path, folder):
-            raise PathEscape(f"refusing to write Arslan's skills, plugins or data: {user_path}")
+            raise ArslanData(f"refusing to write {user_path}: it is Arslan's own data (its keys, settings, skills, "
+                             "plugins or data folder), which Arslan's file tools never change, in any mode")
 
 
 def _stat(path: Path, *, follow: bool = True) -> os.stat_result | None:

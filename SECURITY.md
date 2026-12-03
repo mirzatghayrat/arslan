@@ -53,7 +53,7 @@ Please read these before exposing Arslan beyond a trusted local machine:
     - A command you let out of the sandbox is held that way only above the skill and plugin folders and Arslan's own folders, not above your credential folders or caches.
     - Writing beside those folders still works.
   - *Arslan's file tools* (write and edit):
-    - They refuse the skill and plugin folders and Arslan's data folder by any spelling (letter case, Unicode form, another path to the same folder), and refuse a path they can't check.
+    - They refuse the skill and plugin folders and all of Arslan's own data (its data folder, `~/.arslan` with its keys, the signing backup, Arslan Hands' folder) by any spelling (letter case, Unicode form, another path to the same folder), and refuse a path they can't check. That holds in every mode, Full access included, and comes before any card (v0.1.66, #1131: before, with your home folder as the working folder, only the data folder was refused).
     - Credential-shaped file names are a separate rule. They don't refuse your caches or credential folders as such.
   - *What a path rule can't catch*:
     - A hard link to one of those files, made by something else running as you in a folder a command, an MCP server or `run_python` may write, reaches the original.

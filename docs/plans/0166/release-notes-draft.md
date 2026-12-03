@@ -9,6 +9,9 @@ this into `docs/releases/v0.1.66.md`.
   through a link made earlier in the same line landed where the link pointed, with no card: `ln -s ~/Documents d &&
   rm -rf d/*` read as a delete inside the working folder. Such a line now asks, as a delete outside the working folder
   does. Found by the audit on v0.1.65 (#1109).
+- With your home folder as the working folder, Arslan's file tools could change Arslan's own keys and settings
+  outside its data folder (`~/.arslan`, the signing backup, Arslan Hands' folder): after the folder's card, or under
+  Full access with no card. They now refuse those in every mode, as Arslan's commands already did (#1131).
 
 ### Changes
 

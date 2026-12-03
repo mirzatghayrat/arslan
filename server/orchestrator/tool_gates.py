@@ -259,6 +259,9 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
     except workspace_paths.RunLaterUnknown as exc:
         # HR-2a review 4: refused here, before the folder's card, which would ask for a write that is refused anyway.
         return {"ok": False, "error": str(exc)}
+    except workspace_paths.ArslanData as exc:
+        # #1131: Arslan's own data, in every mode (Full access too), before any card, as commands are forbidden it.
+        return {"ok": False, "code": "arslan_data", "error": str(exc)}
     except (OSError, RuntimeError, ValueError) as exc:
         # HR-2a review (⓪Plan 4): a path the check can't read (a folder at mode 000, a link loop, a NUL byte in the
         # path: ValueError) is a tool error, as the executor reported it on main, never an exception out of the tool
