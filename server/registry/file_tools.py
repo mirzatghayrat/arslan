@@ -282,6 +282,21 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str, run_later_ok: Path |
         os.close(folder)
 
 
+def _read_inside(pin: root_pin.Pin, path: Path) -> str:
+    """#1131 max review: edit_file's read of the file it just checked, through the pinned working folder one name at a
+    time (`open_inside`: a link on the way is refused, never followed) and the file itself opened with no link: a
+    folder or the file swapped since the check is never read."""
+    folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+    finally:
+        os.close(folder)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise PathEscape(f"not a file: {path.name}")
+        return f.read().decode("utf-8", errors="replace")
+
+
 def _make_folders(pin: root_pin.Pin, path: Path) -> None:
     """SBX-9: the missing folders above `path`, made from the pinned working folder's own descriptor one name at a
     time (mkdirat, then an `O_NOFOLLOW` open), so a folder on the way swapped for a link is refused, never followed: no
@@ -326,7 +341,10 @@ class ReadFileExecutor:
             return {"ok": False, "error": f"file not found: {_home_rel(path)}"}
         _touch_rules(path)
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            # #1131 max review: no check-then-read race (a folder on the way swapped for a link after the check)
+            text = workspace_paths.read_checked(path, args.get("path", ""), roots, allowed=tool_outputs.outputs_dir())
+        except (PathEscape, SecretFile) as exc:
+            return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_home_rel(path)}: {exc}"}
         offset, limit = args.get("offset"), args.get("limit")
@@ -384,8 +402,9 @@ class ListDirExecutor:
         from server.services import command_sandbox
         own = command_sandbox.arslan_protected()
         for child in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-            # #1131: nor Arslan's own data (by identity: a link to it too), so a listing never shows what it refuses
-            if is_secret_name(child.name) or workspace_paths.is_arslan_data(child, own):
+            # #1131: nor Arslan's own data, judged where each entry leads (a link to a file or folder inside it too), so
+            # a listing never shows what read_file refuses
+            if is_secret_name(child.name) or workspace_paths.is_arslan_data(child.resolve(), own):
                 continue
             try:
                 size = child.stat().st_size if child.is_file() else None
@@ -445,8 +464,8 @@ class SearchFilesExecutor:
                         # The boundary re-check: a file reached through a symlink
                         # still has to resolve inside a read root. Redundant with the
                         # name skip on purpose (each has its own mutation).
-                        resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape: skipped
-                        text = path.read_text(encoding="utf-8", errors="replace")
+                        checked = resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape
+                        text = workspace_paths.read_checked(checked, str(path), roots)     # #1131: no race to a swap
                     except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
                         continue
                     for i, line in enumerate(text.splitlines(), start=1):
@@ -524,7 +543,9 @@ class EditFileExecutor:
             return {"ok": False, "error": "'old_string' must be a non-empty string"}
         if not isinstance(new, str):
             return {"ok": False, "error": "'new_string' must be a string"}
-        root, walk, pin, path, err = await _pinned(args, app_data_ok=other_app)
+        # #1131 max review: resolved with the write's own checks (Arslan's data, credential files, run-later files), so
+        # nothing is read, counted or snapshotted before they pass; before, only the write refused, after the read.
+        root, walk, pin, path, err = await _pinned(args, for_write=True, run_later_ok=approved, app_data_ok=other_app)
         if err:
             return err
         try:                                            # SBX-9: one pin from the resolution to the write
@@ -537,7 +558,9 @@ class EditFileExecutor:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_rel(path, root)}"}
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = _read_inside(pin, path)
+        except (PathEscape, SecretFile) as exc:
+            return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
         hits = text.count(old)
@@ -549,6 +572,14 @@ class EditFileExecutor:
                              "give a longer, unique snippet so the right one is edited"}
         updated = text.replace(old, new, 1)
         line = text[:text.index(old)].count("\n") + 1      # v0.1.66: the step list numbers the edit's diff from here
+        try:
+            # #1131 max review: the write's final check before anything is saved or snapshotted
+            resolve_in_workspace(str(path), pin.path, for_write=True, pin=pin, run_later_ok=approved, walk_root=walk,
+                                 app_data_ok=other_app)
+        except (PathEscape, SecretFile) as exc:
+            return _refusal(exc)
+        except OSError as exc:
+            return {"ok": False, "error": f"cannot check {_rel(path, root)}: {exc}"}
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         artifact = _snapshot_write(root, path, updated)

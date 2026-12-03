@@ -277,8 +277,11 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
         if isinstance(held, workspace_paths.CredentialFile):
             # #1131: a credential or settings file, as `protected-write` asks for a command: the same once-only card
             from server.services import runtime_messages
+            from server.orchestrator import untrusted
+            # #1131 max review: the model chose the name; cleaned as the detail's path is (no control or bidi
+            # characters, no line of its own), and capped
             title = runtime_messages.render("card_credential_write", await runtime_messages.selected_locale(),
-                                            name=held.path.name)
+                                            name=untrusted.clean_name(held.path.name, _LINE_MAX))
         return await _run_later_card(held.path, conversation_id, tool_key, args, title=title)
     # T1 workspace writes (P1b): ONE grant per session, not per file. The unit
     # differs from run_command deliberately — a user approving "Arslan may write

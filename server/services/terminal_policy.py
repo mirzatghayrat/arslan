@@ -192,10 +192,12 @@ _PROTECTED_NAME = (r"(?:\.ssh(?=/|\b)|\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|
                    r"|\.(?:cursor|codex|claude|gemini|hermes|continue)/|\.claude\.json\b"
                    r"|Library/Application Support/Claude/)")
 #: #1131: every file the commands sandbox closes as the user's secrets (`command_sandbox._SECRETS`), so a command writing
-#: one asks this time only as the names above do, and the file tools answer the same list (`protected_home_name`).
+#: one asks this time only as the names above do, and the file tools answer the same list (`protected_home_name`). Only
+#: as a path from home (`_PROTECTED_PATH`): never searched for in a script's text (`_PROTECTED_NAME_C`), where a name
+#: such as `private_keys` or `Library/Safari` is ordinary code (max review, finding 4).
 _SECRET_NAMES = "|".join(re.escape(name) for name in command_sandbox._SECRETS)
-_PROTECTED_NAME = _PROTECTED_NAME[:-1] + r"|(?:" + _SECRET_NAMES + r")(?=/|(?![\w.-])))"
-_PROTECTED_REL_C = re.compile(_PROTECTED_NAME, re.I)
+_PROTECTED_HOME_NAME = _PROTECTED_NAME[:-1] + r"|(?:" + _SECRET_NAMES + r")(?=/|(?![\w.-])))"
+_PROTECTED_REL_C = re.compile(_PROTECTED_HOME_NAME, re.I)
 
 
 def protected_home_name(relative: str) -> bool:
@@ -204,7 +206,7 @@ def protected_home_name(relative: str) -> bool:
     return _PROTECTED_REL_C.match(relative) is not None
 
 
-_PROTECTED_PATH = (r"[\"']?(?:(?:~|\$HOME|\$\{HOME\}|/Users/[^/\s'\"]+)/" + _PROTECTED_NAME
+_PROTECTED_PATH = (r"[\"']?(?:(?:~|\$HOME|\$\{HOME\}|/Users/[^/\s'\"]+)/" + _PROTECTED_HOME_NAME
                    + r"|/(?:private/)?etc/|/Library/(?:LaunchAgents|LaunchDaemons|StartupItems)(?=/|\b))")
 _ASK = [
     # F4a: first, so a card for a script that also uploads names the app it drives

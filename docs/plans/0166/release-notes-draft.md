@@ -14,9 +14,11 @@ this into `docs/releases/v0.1.66.md`.
     folder), under Full access with no card. They now refuse those in every mode, as the commands do.
   - They could write your credential and settings files (`~/.ssh/authorized_keys`, `~/.aws/credentials` and the
     like) after one card for the folder, or under Full access with no card. Each such write now asks on its own
-    card, in every mode, as a command writing it does (#1131).
-- A command writing any file the sandbox closes as your secrets now asks on its own card. Before, some of them
-  (for example `~/.cargo/credentials.toml`) could be written outside the sandbox with no card (#1131).
+    card, in every mode, as a command naming the file from your home folder does (#1131).
+- A command that writes one of the files the sandbox closes as your secrets, named as a path from your home folder
+  (`cp a ~/.cargo/credentials.toml`), now asks on its own card, as it already did for `~/.ssh` and the like.
+  Before, some of them could be written that way outside the sandbox with no card. Other spellings and
+  programs aren't read this way (SECURITY.md lists them) (#1131).
 
 ### Changes
 

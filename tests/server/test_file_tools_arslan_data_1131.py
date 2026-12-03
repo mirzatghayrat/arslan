@@ -182,7 +182,7 @@ def test_the_evals_marked_folder_inside_the_data_folder_stays_writable(home, mon
     work.mkdir(parents=True)
     assert workspace_paths.resolve_in_workspace(str(work / "notes.txt"), work, for_write=True) == work / "notes.txt"
     with pytest.raises(workspace_paths.ArslanData):
-        workspace_paths._refuse_cap6b(home / ".arslan/secret_key", work, "~/.arslan/secret_key")
+        workspace_paths.resolve_in_workspace(str(home / ".arslan/secret_key"), work, for_write=True)
 
 
 def test_a_write_request_into_it_is_never_automatic_and_never_raises(home):
@@ -243,3 +243,106 @@ async def test_a_saved_tool_output_stays_readable(home):
     saved.write_text("the whole output")
     result = await _read("read_file", {"path": str(saved)})
     assert result["ok"] is True and "the whole output" in str(result), result
+
+
+# ── max review round 1 ───────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("old", ["original", "absent text"])
+async def test_edit_file_through_a_credential_named_link_never_reads_it(home, mode, old):
+    """`ln -s .arslan d && ln -s d/secret_key k.pem`, then edit_file k.pem: refused as Arslan's own data before any
+    card, and before any read, so the answer is the same whatever old_string is (no substring oracle)."""
+    (home / "d").symlink_to(home / ".arslan", target_is_directory=True)
+    (home / "k.pem").symlink_to(home / "d/secret_key")
+    await _mode(mode)
+    args = {"path": str(home / "k.pem"), "old_string": old, "new_string": "changed"}
+    from server.orchestrator.turn_state import ToolTurn
+    asker = Asker()
+
+    async def confirm(action, target):
+        return (await permissions.decide(Request(kind="workspace_write", target=str(home), title="w", detail=target),
+                                         Context(CONV, task_id="t"))).allowed
+    with permissions.asking_with(asker):
+        gate = await tool_gates.workspace_write("edit_file", args, ToolTurn(
+            resolve_tools=None, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[],
+            confirm_workspace_write=confirm, conversation_id=CONV))
+    assert gate is not None and gate.get("code") == "arslan_data" and not asker.frames, (gate, asker.frames)
+    executed = await file_tools.EditFileExecutor().execute(args)
+    assert executed["ok"] is False and "Arslan's own data" in executed["error"]
+    assert "appear" not in executed["error"] and "artifact" not in executed
+    _unchanged(home)
+
+
+@pytest.mark.parametrize("tool", ["write_file", "edit_file"])
+async def test_a_link_outside_the_working_folder_into_it_is_refused_before_any_card(home, tool, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "k.txt").symlink_to(home / ".arslan/secret_key")
+    await _mode("ask")
+    result, frames = await _gate(tool, str(outside / "k.txt"), home)
+    assert result is not None and result.get("code") == "arslan_data" and not frames, (result, frames)
+    executed = await _execute(tool, str(outside / "k.txt"))
+    assert executed["ok"] is False and "appear" not in executed["error"]
+    _unchanged(home)
+
+
+def _swap_after_check(monkeypatch, module, checked: Path, home: Path):
+    """After the real check passes on `checked`, its folder becomes a link to ~/.arslan holding a file of the same
+    name (the race a forced swap won)."""
+    real = module.resolve_for_read
+
+    def swapped(raw, roots, **kw):
+        path = real(raw, roots, **kw)
+        if path == checked and not (home / "work.kept").exists():
+            (home / ".arslan" / checked.name).write_text("needle original secret")
+            (home / "work").rename(home / "work.kept")
+            (home / "work").symlink_to(home / ".arslan", target_is_directory=True)
+        return path
+    monkeypatch.setattr(module, "resolve_for_read", swapped)
+
+
+async def test_read_file_never_reads_through_a_swap_after_its_check(home, monkeypatch):
+    (home / "work/notes.txt").write_text("the user's notes")
+    _swap_after_check(monkeypatch, file_tools, home / "work/notes.txt", home)
+    result = await _read("read_file", {"path": str(home / "work/notes.txt")})
+    assert result["ok"] is False and "secret" not in str(result), result
+
+
+async def test_search_files_never_reads_through_a_swap_after_its_check(home, monkeypatch):
+    (home / "work/notes.txt").write_text("needle in the user's notes")
+    _swap_after_check(monkeypatch, file_tools, home / "work/notes.txt", home)
+    found = await _read("search_files", {"query": "needle"})
+    assert "secret" not in str(found), found
+
+
+async def test_edit_file_never_reads_through_a_swap_after_its_check(home, monkeypatch):
+    """The folder becomes a link to ~/.arslan between edit_file's check and its read: the read goes through the pinned
+    working folder one name at a time, so the link is refused, never followed (no count of the secret's text)."""
+    (home / "work/notes.txt").write_text("the user's notes")
+    real = file_tools._pinned
+
+    async def swapped(args, **kw):
+        result = await real(args, **kw)
+        (home / ".arslan/notes.txt").write_text("needle secret")
+        (home / "work").rename(home / "work.kept")
+        (home / "work").symlink_to(home / ".arslan", target_is_directory=True)
+        return result
+    monkeypatch.setattr(file_tools, "_pinned", swapped)
+    result = await file_tools.EditFileExecutor().execute(
+        {"path": str(home / "work/notes.txt"), "old_string": "absent text", "new_string": "x"})
+    assert result["ok"] is False and "appear" not in result["error"], result
+    assert (home / ".arslan/notes.txt").read_text() == "needle secret"
+
+
+async def test_list_dir_leaves_out_links_to_anything_inside_it(home):
+    (home / "k").symlink_to(home / ".arslan/secret_key")
+    (home / "d").symlink_to(home / ".arslan", target_is_directory=True)
+    names = {e["name"] for e in (await _read("list_dir", {"path": str(home)}))["entries"]}
+    assert not names & {"k", "d", ".arslan"} and "work" in names
+
+
+def test_a_path_that_cant_be_checked_counts_as_arslans_data(home, monkeypatch):
+    def unreadable(path, folder):
+        raise workspace_paths.PathEscape("can't check")
+    monkeypatch.setattr(workspace_paths, "_within", unreadable)
+    assert workspace_paths.is_arslan_data(home / "work", [home / ".arslan"]) is True

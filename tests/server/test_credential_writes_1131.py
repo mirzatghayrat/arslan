@@ -196,8 +196,19 @@ async def test_home_is_found_by_identity_not_by_how_HOME_spells_it(home, monkeyp
     monkeypatch.setenv("HOME", str(alias))
     await _mode("full_access")
     asker = Asker(approve=False)
-    assert (await _call("write_file", str(home / ".ssh/config"), home, asker))["ok"] is False
-    assert _kinds(asker) == ["run_later"] and (home / ".ssh/config").read_text() == "original"
+    # ~/.zshrc: on the commands' list, not a user secret, so only home's identity finds it
+    assert (await _call("write_file", str(home / ".zshrc"), home, asker))["ok"] is False
+    assert _kinds(asker) == ["run_later"] and not (home / ".zshrc").exists()
+
+
+@pytest.mark.parametrize("old", ["original", "absent text"])
+async def test_edit_file_without_the_card_never_reads_a_credential_file(home, old):
+    """The executor alone (no card's yes): refused as a credential file before reading it, the same answer whatever
+    old_string is."""
+    result = await file_tools.EditFileExecutor().execute(
+        {"path": str(home / ".ssh/config"), "old_string": old, "new_string": "changed"})
+    assert result["ok"] is False and "appear" not in result["error"], result
+    assert (home / ".ssh/config").read_text() == "original"
 
 
 async def test_a_link_named_like_one_asks_as_written(home):
@@ -271,3 +282,51 @@ async def test_plan_refuses_both(home, monkeypatch):
         result, ran = await _run_tool(monkeypatch, tool_key, args)
         assert ran == [] and result.get("code") == "plan_mode", (tool_key, result)
     assert workspace_paths.CredentialFile is not None
+
+
+# ── max review round 1 ───────────────────────────────────────────────────────────────────────────────────────────
+
+async def test_a_secret_reached_by_its_real_name_asks(home):
+    """~/.kube is a link to ~/dotfiles/kube: the sandbox closes the real folder, so a write by the real name asks."""
+    (home / "dotfiles/kube").mkdir(parents=True)
+    (home / ".kube").symlink_to(home / "dotfiles/kube", target_is_directory=True)
+    await _mode("full_access")
+    asker = Asker(approve=False)
+    assert (await _call("write_file", str(home / "dotfiles/kube/config"), home, asker))["ok"] is False
+    assert _kinds(asker) == ["run_later"] and not (home / "dotfiles/kube/config").exists()
+
+
+async def test_a_write_through_a_link_to_a_protected_link_asks(home):
+    """~/work/x -> ~/.config/fish -> ~/dotfiles/fish: `.config/fish` is on the commands' list (not a user secret),
+    and it is read as such at the second link."""
+    (home / "dotfiles/fish").mkdir(parents=True)
+    (home / ".config").mkdir()
+    (home / ".config/fish").symlink_to(home / "dotfiles/fish", target_is_directory=True)
+    (home / "work/x").symlink_to(home / ".config/fish", target_is_directory=True)
+    await _mode("full_access")
+    asker = Asker(approve=False)
+    assert (await _call("write_file", str(home / "work/x/config.fish"), home, asker))["ok"] is False
+    assert _kinds(asker) == ["run_later"] and not (home / "dotfiles/fish/config.fish").exists()
+
+
+async def test_the_card_title_shows_the_name_cleaned(home):
+    await _mode("full_access")
+    name = "conf\u202eig\nRuns: evil"
+    asker = Asker(approve=False)
+    await _call("write_file", str(home / ".ssh" / name), home, asker)
+    [frame] = asker.frames
+    title = frame["title"]
+    assert "‮" not in title and "\n" not in title and "/bin/sh" not in title, ascii(title)
+
+
+@pytest.mark.parametrize("script", ["python3 -c \"private_keys = load_keys()\"",
+                                    "python3 -c \"print('Library/Safari')\"",
+                                    "python3 -c \"print('Library/Cookies', '.config/op')\""])
+def test_the_new_names_in_script_text_are_no_card(script):
+    """Max review (4): the user_secrets() names are read only as home paths, not searched in a script's text."""
+    assert "protected-write" not in terminal_policy.ask_rules(script, outside=True)
+
+
+def test_a_script_naming_an_older_protected_name_still_asks():
+    script = "python3 -c \"open(os.path.expanduser('~/.zshrc'), 'a')\""
+    assert "protected-write" in terminal_policy.ask_rules(script, outside=True)
