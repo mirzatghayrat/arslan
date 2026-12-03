@@ -567,6 +567,13 @@ def fd_path(fd: int) -> Path | None:
         return None
 
 
+def blocking(fd: int) -> None:
+    """Clear O_NONBLOCK on a descriptor opened with it only to refuse a FIFO without waiting: a regular file's reads
+    are then whole, also on a network or cloud volume (#1143 max review)."""
+    import fcntl
+    fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
+
+
 @contextmanager
 def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
     """#1131 max review: open `path` (already through `resolve_for_read`) without a check-then-read race: opened with no
@@ -587,6 +594,7 @@ def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
         # (letter case, Unicode form, /System/Volumes/Data's) on a volume that folds them (#1131 audit).
         if not any(_within(real, root) for root in roots) and not (allowed is not None and _within(real, allowed)):
             raise PathEscape(f"path is outside the readable folders: {user_path}")
+        blocking(fd)
         with os.fdopen(fd, "rb", closefd=False) as f:
             yield f, info
     finally:
