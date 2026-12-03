@@ -71,6 +71,31 @@ this into `docs/releases/v0.1.66.md`.
   .aws/credentials`), a redirect to a path with a quoted part (`> ~/".aws"/credentials`), or one through `~/./` or
   `../`. In the sandbox these files stay closed. Arslan's file tools already ask for these files. The fix comes in beta.2
   (#1140).
+- Opening a file in an app goes around the file tools' rules. Once you've let Arslan use an app (TextEdit, say), it
+  can open any file in that app with no further card, Arslan's own keys (`~/.arslan/secret_key`) and your
+  `~/.ssh` files included, and then read it by looking at the window. Under Full access even the first card is
+  skipped. The card that does ask names only the file, not its folder. Asking to open a file that isn't there
+  also tells Arslan, with no card, whether any path on your Mac exists. Beta.2 fixes how Arslan opens a file in
+  an app. An app Arslan may use can also open files on its own (its Open dialog, its recent files, a link in a
+  document), and what to do about that is still being designed (#1138). Meanwhile you can turn off "Let Arslan
+  use Mac apps" in Settings › Arslan Hands — Mac apps, or add an app to "Also never touch" there.
+- A command in the sandbox can reach any port on this Mac that a local program listens on, a local proxy included,
+  as it can a local dev server. If you run a proxy that doesn't set itself as the Mac's proxy (Tor, `ssh -D`, a proxy app in TUN mode),
+  a command can reach the internet through it, including sites Arslan would otherwise refuse after reading a web
+  page. This holds in every mode but Plan, where commands run offline. Meanwhile, quit such a proxy while Arslan
+  works, or set it as the Mac's proxy in System Settings (a proxy set there is closed to commands). How to fix it
+  is being decided (#1111).
+- With your home folder (or a folder holding it) as the working folder, Arslan's file tools can read credential
+  files its commands can't: `read_file` reads `~/.npmrc`, `~/.netrc`, `~/.aws/credentials`, `~/.ssh/config` and the
+  like, in every mode, with no card, and `search_files` finds text in those at the top of your home folder. An
+  image in such a folder is shown to Arslan as an image, as `read_file` now shows images (#1135). Files named like
+  keys (`id_rsa`, `*.pem`, `.env`) stay refused. Editing one asks on its own card first. Arslan's own data is refused. Meanwhile, use a project folder rather than your
+  whole home folder as the working folder. How to fix it is being decided (#1113).
+- Outside the sandbox, `rsync --delete` into a folder outside the working folder deletes files there with no card
+  that says so: under Full access with no card at all, and under "Ask only when risky" once the conversation may
+  run commands outside the sandbox. In the sandbox it can't. A separate `mv` of files out of such a folder isn't
+  read as a delete either. Meanwhile, keep such work in the sandbox, or use "Ask every step", where every command
+  shows its card. How to fix it is being decided (#1114).
 - In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
   see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it
   can tell that something it can't see held back an earlier write of its own. The fix comes in beta.2. The three cases:
