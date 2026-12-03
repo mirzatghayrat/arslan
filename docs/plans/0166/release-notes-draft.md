@@ -41,11 +41,8 @@ this into `docs/releases/v0.1.66.md`.
   apply. The cause can be the account or the network route. When a 403 persists, the error names the model, the usual
   causes (the account's or workspace's policy, the network's region, or an identity verification) and the provider's
   own message; a 404 says the account has no such model (#1120).
-- What Arslan writes while it is still working (before it runs a tool) is no longer part of its answer. It still
-  appears as it is written. Once Arslan runs the tool, it folds into "Working notes, not part of the answer" above the
-  answer and shows in the steps. The saved reply is Arslan's final answer alone. Before, a long working note, such as
-  Claude's "I need to save my progress…" on a long task, stayed at the top of the reply. When a task stopped at its
-  limit, that note could be the whole reply; now the reply says what was done and what is left (#1129).
+- With Claude on Anthropic's own API, a long file Arslan writes is no longer cut off at about 8,000 tokens and
+  written again from the start, which cost time and money (#1132).
 
 ### Known issues
 
@@ -57,3 +54,6 @@ this into `docs/releases/v0.1.66.md`.
   - Arslan removes a memory it wrote that was held back: it is told the memory isn't in the set.
   - Arslan rewrites one of its notes into the same words as another note of its own that was held back: whether the
     write is accepted or refused depends on the hidden copy.
+- In long tasks, rarely, a working note Arslan writes to itself, for example about saving its progress, can appear as
+  part of its reply. When the task then stops at its limit, that note can be the whole reply. The fix comes in beta.2
+  (#1128).
