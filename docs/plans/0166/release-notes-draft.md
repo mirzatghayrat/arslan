@@ -62,8 +62,9 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
-- Once a model refuses one picture in a task, the rest of that task's pictures, Hands screenshots included, go to
-  it as the text this Mac reads off them. The next task sends pictures again (#1135).
+- Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
+  as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
+  remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
 - Outside the sandbox (Full access, a conversation allowed to run commands outside it, or the sandbox off), some
   commands can still write your credential files with no card, because Arslan reads how the command spells the
   path, not where it writes: `curl -o`, `tar -C`, `unzip -d` or `git clone` into `~/.aws`, `~/.netrc`,

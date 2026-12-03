@@ -296,10 +296,17 @@ def _read_inside(pin: root_pin.Pin, path: Path) -> str:
         fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
     finally:
         os.close(folder)
-    with os.fdopen(fd, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+    try:
+        # Checked on the descriptor before fdopen: a folder swapped in made fdopen raise first, and the descriptor
+        # leaked (#1143 max review). Then blocking again, so a short read on a network or cloud volume can't cut
+        # the text edit_file writes back.
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PathEscape(f"not a file: {path.name}")
-        return f.read().decode("utf-8", errors="replace")
+        workspace_paths.blocking(fd)
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read().decode("utf-8", errors="replace")
+    finally:
+        os.close(fd)
 
 
 def _make_folders(pin: root_pin.Pin, path: Path) -> None:
@@ -380,10 +387,8 @@ def _image_payload(data: bytes, kind: str) -> tuple[bytes, str, tuple[int, int],
     from PIL import Image
 
     from server.services import ingest
-    formats = (_PILLOW_FORMAT[kind],)
-    with Image.open(io.BytesIO(data), formats=formats) as probe:
-        original = probe.size
-    png, multiple = ingest._vision_png(data, formats=formats)
+    # One decode of the original (#1143 max review: a separate probe kept its canvas alive while the second was built).
+    png, multiple, original = ingest._vision_image(data, formats=(_PILLOW_FORMAT[kind],))
     with Image.open(io.BytesIO(png), formats=("PNG",)) as shown:
         size = shown.size
         if len(png) <= MAX_IMAGE_BYTES:
@@ -403,10 +408,12 @@ _FORMAT_NAMES = {"png": "PNG", "jpeg": "JPEG", "gif": "GIF", "webp": "WebP", "bm
 
 
 def _shown_formats() -> str:
-    """The formats this Mac can decode, in words: HEIC and AVIF only where Pillow has their decoders."""
-    from PIL import Image
+    """The formats this Mac can decode, in words. WebP and AVIF by Pillow's own features; HEIC by its plugin
+    (pillow-heif, not a Pillow feature) being registered (#1143 max review)."""
+    from PIL import Image, features
     Image.init()
-    names = [name for kind, name in _FORMAT_NAMES.items() if _PILLOW_FORMAT[kind] in Image.OPEN]
+    can = {"webp": features.check("webp"), "avif": features.check("avif"), "heic": "HEIF" in Image.OPEN}
+    names = [name for kind, name in _FORMAT_NAMES.items() if can.get(kind, True)]
     return ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 1 else "".join(names)
 
 
