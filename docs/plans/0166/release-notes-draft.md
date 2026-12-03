@@ -41,3 +41,14 @@ this into `docs/releases/v0.1.66.md`.
   apply. The cause can be the account or the network route. When a 403 persists, the error names the model, the usual
   causes (the account's or workspace's policy, the network's region, or an identity verification) and the provider's
   own message; a 404 says the account has no such model (#1120).
+
+### Known issues
+
+- In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
+  see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it
+  can tell that something it can't see held back an earlier write of its own. The fix comes in beta.2. The three cases:
+  - Arslan writes something that contradicts a memory it wrote earlier, and that memory was held back: Arslan gets a
+    new id instead of the earlier memory's id.
+  - Arslan removes a memory it wrote that was held back: it is told the memory isn't in the set.
+  - Arslan rewrites one of its notes into the same words as another note of its own that was held back: whether the
+    write is accepted or refused depends on the hidden copy.
