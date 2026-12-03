@@ -159,19 +159,23 @@ async def test_after_one_strike_the_rest_of_the_turn_sends_no_betas_and_the_next
 
     def payload():
         return {"_betas": ["context-management-2025-06-27"], "context_management": {"edits": []}, "model": MODEL}
-    first_turn = param_heal.TURN.set(object())
+    first_run = param_heal.Run()
+    first_turn = param_heal.TURN.set(first_run)
     try:
         await param_heal.send("fp", payload(), attempt)
         assert param_heal.refused("fp", "context_management")     # for the rest of this turn (#1112's limits too)
         await param_heal.send("fp", payload(), attempt)          # a later step of the same turn
     finally:
+        first_run.end()
         param_heal.TURN.reset(first_turn)
     assert [bool(p.get("_betas")) for p in sent] == [True, False, False]
     assert param_heal.take_notice("fp") == [] and not param_heal.refused("fp", "context_management")
-    second_turn = param_heal.TURN.set(object())
+    second_run = param_heal.Run()
+    second_turn = param_heal.TURN.set(second_run)
     try:
         await param_heal.send("fp", payload(), attempt)
     finally:
+        second_run.end()
         param_heal.TURN.reset(second_turn)
     assert [bool(p.get("_betas")) for p in sent[3:]] == [True, False]
     assert param_heal.refused("fp", "context_management") and param_heal.take_notice("fp") == ["context_management"]
@@ -544,11 +548,13 @@ async def test_a_request_answered_without_the_betas_clears_no_strike():
         return {"model": MODEL, "_betas": ["context-management-2025-06-27"], "context_management": {"edits": []}}
 
     async def turn(*requests):
-        token = param_heal.TURN.set(object())
+        run = param_heal.Run()
+        token = param_heal.TURN.set(run)
         try:
             for attempt, body in requests:
                 await param_heal.send("fp", body, attempt)
         finally:
+            run.end()
             param_heal.TURN.reset(token)
     await turn((refusing, payload()), (answered, payload()))    # a strike, then a step sent without the betas
     await turn((answered, payload(betas=False)))                # a turn whose request carries no beta at all
@@ -569,12 +575,14 @@ async def test_a_streamed_answer_with_the_betas_clears_a_stray_strike_too(empty)
 
     async def turn(refusing):
         state["refusing"] = refusing
-        token = param_heal.TURN.set(object())
+        run = param_heal.Run()
+        token = param_heal.TURN.set(run)
         try:
             body = {"model": MODEL, "_betas": ["context-management-2025-06-27"], "context_management": {"edits": []}}
             async for _item in param_heal.stream("fp", body, attempt):
                 pass
         finally:
+            run.end()
             param_heal.TURN.reset(token)
     for refusing in (True, False, True):
         await turn(refusing)
@@ -598,18 +606,132 @@ async def test_a_long_message_from_the_provider_is_shown_clipped():
 
 
 async def test_a_run_inside_a_turn_has_its_own_turn_and_gives_the_outer_one_back():
-    """A run_native started inside a turn (awaited in the same task) counts strikes as its own turn, never the outer
-    one's, and the outer turn's token is back when it ends."""
-    outer = object()
+    """A run_native started inside a turn (awaited in the same task) counts strikes as its own run, never the outer
+    one's, and the outer turn's run is back when it ends. The two overlap, so their strikes are one (#1124 review): the
+    outer run's strike and the nested run's teach nothing; a run after both ended is the second."""
+    outer = param_heal.Run()
     token = param_heal.TURN.set(outer)
     api = _Api(_refuses_betas())
     adapter = _adapter(api)
     fingerprint = adapter._provider.endpoint_fingerprint()
     try:
         param_heal._strikes[fingerprint] = [outer]               # the outer turn already saw one strike
-        await _turn(adapter)                                     # the nested run: its own strike, the second
+        _result, notes = await _turn(adapter)                    # the nested run: its own strike, at the same time
         assert param_heal.TURN.get() is outer
         assert _betas(api.sent[0])                              # it tried the betas: not the outer turn's strike
+        assert notes == []
     finally:
+        outer.end()
         param_heal.TURN.reset(token)
-    assert param_heal.refused(fingerprint, "context_management")
+    assert not param_heal.refused(fingerprint, "context_management")      # outside both runs: nothing learned
+    _result, notes = await _turn(adapter)
+    assert notes == [NOTE] and param_heal.refused(fingerprint, "context_management")
+
+
+# ── #1124 review: one blip seen by two runs at once is one strike ───────────────────────────────────────────────────
+
+def _overlapping(rule, runs: int = 2):
+    """An API whose first `runs` requests are held until all of them have arrived: the runs overlap for certain."""
+    import asyncio
+    arrived, held = [0], asyncio.Event()
+    sent: list[dict] = []
+
+    async def handler(request):
+        body = json.loads(request.content)
+        sent.append({"body": body, "headers": dict(request.headers)})
+        arrived[0] += 1
+        if arrived[0] <= runs:
+            if arrived[0] == runs:
+                held.set()
+            await held.wait()
+        refused = rule(body, request.headers)
+        return httpx.Response(*refused[:1], json=refused[1]) if refused is not None else httpx.Response(200, json=DONE)
+    return handler, sent
+
+
+@pytest.mark.parametrize("what", ["betas", "native"])
+async def test_two_runs_at_once_under_one_refusal_are_one_strike(what):
+    """The audit's run: two turns on one endpoint started together under one refusal sent four requests and learned.
+    A second strike counts only if its run began after the first strike's run ended: these two overlap, so nothing is
+    learned and nothing said; the next run that strikes, after both ended, is the second."""
+    import asyncio
+    rule = _refuses_betas() if what == "betas" else (lambda body, headers: (403, FORBIDDEN) if _native(body) else None)
+    handler, sent = _overlapping(rule)
+    adapter = _adapter(handler)
+    fingerprint = adapter._provider.endpoint_fingerprint()
+    (first, first_notes), (second, second_notes) = await asyncio.gather(_turn(adapter), _turn(adapter))
+    assert first["final"] == second["final"] == "Done."
+    assert first_notes == second_notes == []
+    assert _trims(adapter) and model_step._REFUSES_NATIVE == set()
+    assert not param_heal.refused(fingerprint, "context_management")
+    _result, notes = await _turn(adapter)                       # back to back with them: the second strike
+    assert len(notes) == 1 and not _trims(adapter)
+
+
+def _beta_payload() -> dict:
+    return {"model": MODEL, "_betas": ["context-management-2025-06-27"], "context_management": {"edits": []}}
+
+
+async def _refusing_attempt(payload):
+    if payload.get("_betas"):
+        raise _forbidden_error()
+    return DONE
+
+
+async def test_a_run_that_began_before_the_first_strikes_run_ended_is_not_its_second():
+    """The order, exactly: the first run strikes and ends, but the second had already begun, so its strike is the same
+    blip. Only a run begun after the end counts."""
+    async def strike_in(run):
+        token = param_heal.TURN.set(run)
+        try:
+            await param_heal.send("fp", _beta_payload(), _refusing_attempt)
+        finally:
+            param_heal.TURN.reset(token)
+    first, second = param_heal.Run(), param_heal.Run()
+    await strike_in(first)
+    first.end()
+    await strike_in(second)
+    second.end()
+    assert not param_heal.refused("fp", "context_management")
+    third = param_heal.Run()
+    await strike_in(third)
+    third.end()
+    assert param_heal.refused("fp", "context_management")
+
+
+async def test_requests_outside_a_run_are_runs_of_their_own():
+    """Outside the tool loop each request is its own run, from its send to its answer: two at once are one strike, two
+    one after the other are two."""
+    import asyncio
+    held, arrived = asyncio.Event(), [0]
+
+    async def held_refusal(payload):
+        if payload.get("_betas"):
+            arrived[0] += 1
+            if arrived[0] == 2:
+                held.set()
+            await held.wait()
+            raise _forbidden_error()
+        return DONE
+    await asyncio.gather(param_heal.send("fp", _beta_payload(), held_refusal),
+                         param_heal.send("fp", _beta_payload(), held_refusal))
+    assert not param_heal.refused("fp", "context_management")
+    await param_heal.send("fp", _beta_payload(), _refusing_attempt)
+    assert param_heal.refused("fp", "context_management")
+
+
+async def test_a_model_call_outside_a_run_is_a_run_of_its_own():
+    """model_step's native strike outside the tool loop (a caller with no `TURN`): each call is its own run, ended when
+    counted, so two calls one after the other are two strikes."""
+    from server.orchestrator import model_call as mc
+    api = _Api(lambda body, headers: (403, FORBIDDEN) if _native(body) else None)
+    adapter = _adapter(api)
+
+    async def call():
+        request = {"role": "user", "content": "hello"}
+        return await tool_loop._model_call(adapter, "S", [request], request, tools=None, schemas=[], forced=False,
+                                           state=mc.TurnRecovery())
+    await call()
+    assert model_step._REFUSES_NATIVE == set()
+    await call()
+    assert model_step._REFUSES_NATIVE == {adapter._provider.endpoint_fingerprint()}

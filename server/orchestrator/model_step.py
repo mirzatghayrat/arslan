@@ -36,10 +36,11 @@ def _server_trims(a, state) -> bool:
 # v0.1.66 (Exec's bench): endpoints (model and key, `endpoint_fingerprint`) whose native request got a 403 even without
 # its betas (param_heal drops those first), and then answered the legacy one, in two separate turns (`_NATIVE_STRIKES`,
 # the audit's second strike: one stray 403 costs only its turn). The two turns must follow each other: an answered
-# native request clears the strike (the audit's read of #1120). Their later turns start legacy, this process; a new
+# native request clears the strike (the audit's read of #1120), and runs at once are one strike
+# (`param_heal.counts_as_second`, #1124 review). Their later turns start legacy, this process; a new
 # key or model is tried natively again.
 _REFUSES_NATIVE: set[str] = set()
-_NATIVE_STRIKES: dict[str, list[object]] = {}
+_NATIVE_STRIKES: dict[str, list] = {}      # param_heal.Run each (imported where it's used)
 #: The 403 types a refusal of a request option comes as (param_heal's `_FORBIDDEN`); a key's isn't one.
 _FORBIDDEN = re.compile(r'"type"\s*:\s*"(?:forbidden|permission_error)"')
 
@@ -267,11 +268,11 @@ def _note_basic_mode(call: _Call) -> None:
     if call.native:                                    # answered natively: an earlier strike was a stray one
         _NATIVE_STRIKES.pop(_endpoint(a), None)
     if call.native_refused:
-        token = param_heal.TURN.get() or object()      # outside a turn, each request is its own
-        strikes = _NATIVE_STRIKES.setdefault(_endpoint(a), [])
-        if not any(seen is token for seen in strikes):
-            strikes.append(token)
-        if len(strikes) >= 2:                          # the second turn: learned, and the user is told
+        own = param_heal.Run() if param_heal.TURN.get() is None else None   # outside a turn, its own run
+        second = param_heal.counts_as_second(_NATIVE_STRIKES.setdefault(_endpoint(a), []), own or param_heal.TURN.get())
+        if own is not None:
+            own.end()
+        if second:                                     # learned, and the user is told
             _REFUSES_NATIVE.add(_endpoint(a))
             del _NATIVE_STRIKES[_endpoint(a)]
             refused.append("native")

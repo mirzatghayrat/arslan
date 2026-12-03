@@ -802,7 +802,8 @@ async def run_native(**kwargs) -> dict:
     copies_of = tool_outputs.conversation.set(request.conversation_id)
     # v0.1.66 (#1120 audit): the turn a refused request option is counted in (param_heal's second strike).
     from arslan.llm import param_heal
-    this_turn = param_heal.TURN.set(object())
+    this_run = param_heal.Run()
+    this_turn = param_heal.TURN.set(this_run)
     try:
         result = await _run_native(request, state)
         if isinstance(result, dict):
@@ -850,6 +851,7 @@ async def run_native(**kwargs) -> dict:
     finally:
         # First, so a raise below (end_turn, record_outside) can't leak this run's limits or turn into the run around it.
         context_window.leave(outer_limits)
+        this_run.end()                 # #1124 review: a later run's strike counts as a second only after this
         param_heal.TURN.reset(this_turn)
         # K9b: a message read after the last batch that no request carried (the turn stopped, hit its limit
         # or failed first) goes back to its sender, to run once as a turn of its own.
