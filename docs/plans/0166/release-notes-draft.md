@@ -52,3 +52,6 @@ this into `docs/releases/v0.1.66.md`.
   - Arslan removes a memory it wrote that was held back: it is told the memory isn't in the set.
   - Arslan rewrites one of its notes into the same words as another note of its own that was held back: whether the
     write is accepted or refused depends on the hidden copy.
+- In long tasks, rarely, a working note Arslan writes to itself, for example about saving its progress, can appear as
+  part of its reply. When the task then stops at its limit, that note can be the whole reply. The fix comes in beta.2
+  (#1128).
