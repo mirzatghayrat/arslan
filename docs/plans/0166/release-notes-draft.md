@@ -9,6 +9,19 @@ this into `docs/releases/v0.1.66.md`.
   through a link made earlier in the same line landed where the link pointed, with no card: `ln -s ~/Documents d &&
   rm -rf d/*` read as a delete inside the working folder. Such a line now asks, as a delete outside the working folder
   does. Found by the audit on v0.1.65 (#1109).
+- With your home folder as the working folder, Arslan's file tools reached files its commands can't:
+  - They could read and change Arslan's own keys and settings (`~/.arslan`, the signing backup, Arslan Hands'
+    folder), under Full access with no card. They now refuse those in every mode, as the commands do.
+  - They could write your credential and settings files (`~/.ssh/authorized_keys`, `~/.aws/credentials` and the
+    like) after one card for the folder, or under Full access with no card. Each such write now asks on its own
+    card, in every mode, as a command naming the file from your home folder does (#1131).
+- A command that writes one of the files the sandbox closes as your secrets, named as a path from your home folder
+  (`cp a ~/.cargo/credentials.toml`), now asks on its own card, as it already did for `~/.ssh` and the like.
+  Before, some of them could be written that way outside the sandbox with no card (#1131). Other spellings and
+  programs still can; see Known issues.
+- Arslan now asks before changing another AI's instruction files in its own folder (`~/.claude/CLAUDE.md` and
+  its skills, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`), every time, Full access included. In a project folder
+  they're ordinary files (#1131).
 
 ### Changes
 
@@ -46,6 +59,13 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
+- Outside the sandbox (Full access, a conversation allowed to run commands outside it, or the sandbox off), some
+  commands can still write your credential files with no card, because Arslan reads how the command spells the
+  path, not where it writes: `curl -o`, `tar -C`, `unzip -d` or `git clone` into `~/.aws`, `~/.netrc`,
+  `~/.kube` and the like, a path relative to your home folder when it is the working folder (`cp a
+  .aws/credentials`), a redirect to a path with a quoted part (`> ~/".ssh"/config`), or one through `~/./` or
+  `../`. In the sandbox these files stay closed. Arslan's file tools already ask for these files. The fix comes in beta.2
+  (#1140).
 - In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
   see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it
   can tell that something it can't see held back an earlier write of its own. The fix comes in beta.2. The three cases:

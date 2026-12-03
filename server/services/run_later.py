@@ -3,8 +3,11 @@
 The user's test for a name on this list: another program runs it, or loads it as configuration. A write to one of
 these, made by a sandboxed command or an MCP server now, would run later outside the sandbox: a git hook, an editor
 task, an agent's hooks and MCP servers, a package manager's settings. Instruction files (AGENTS.md, CLAUDE.md,
-CLAUDE.local.md, GEMINI.md, .cursorrules and any other instruction `.md`) are ordinary files, by the user's ruling:
-Claude Code and Codex don't guard them separately either. Package scripts and Makefiles are out of scope (HR's
+CLAUDE.local.md, GEMINI.md, .cursorrules and any other instruction `.md`) are ordinary files here, by the user's
+ruling: Claude Code and Codex don't guard them separately either. #1131 (the user's decision, 2026-12-03): the ones at
+home in another AI tool's own folder (~/.claude/CLAUDE.md, its skills, ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md) do ask
+on a once-only card, Full access included, through `terminal_policy`'s `protected-write` list, which holds those
+folders for commands too (`workspace_paths.CredentialFile`); in a project folder they stay ordinary. Package scripts and Makefiles are out of scope (HR's
 design). CI files are recognised (`CI_FILES`, `is_ci_file`) but not denied, by the user's list decision: a CI job
 runs on the CI service after a push, so their guard is the push card (HR-2b).
 
