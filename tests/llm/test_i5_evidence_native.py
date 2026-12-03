@@ -136,3 +136,68 @@ async def test_a_tool_result_quoting_the_rules_does_not_count_as_carrying_them(m
     result, sent, _ = await claude_turn(monkeypatch, replies, search=QuotingSearch())
     assert result["final"] == "Done."
     assert host_copies(sent) == [0, 1, 1, 1, 1, 1]
+
+
+# ── #1115 review round 5: a step _prepare sends as legacy, and model text inside the host's status block ───────────
+
+from arslan.llm import trajectory as _trajectory           # noqa: E402
+from server.orchestrator import model_step                  # noqa: E402
+
+
+class SwitchingSearch(k1.Search):
+    """Runs a search; on the `at`-th one, makes the next request go legacy from `_prepare` (`how`)."""
+    def __init__(self, at, how, monkeypatch):
+        super().__init__()
+        self.n, self.at, self.how, self.mp = 0, at, how, monkeypatch
+
+    async def execute(self, args):
+        self.n += 1
+        if self.n == self.at:
+            if self.how == "refuses_native":     # a concurrent run on the same endpoint took the second 403 strike
+                model_step._REFUSES_NATIVE.add(model_step._endpoint(tool_loop._get_adapter()))
+            else:                                  # the native history no longer validates
+                def invalid(messages):
+                    raise _trajectory.TrajectoryError("synthetic: unpaired tool_use")
+                self.mp.setattr(model_step.trajectory, "validate", invalid)
+        return await super().execute(args)
+
+
+@pytest.mark.parametrize("how", ["refuses_native", "invalid_trajectory"])
+@pytest.mark.asyncio
+async def test_a_step_prepare_sends_as_legacy_still_carries_them(monkeypatch, how):
+    """The review: `_add_evidence` decides while the turn is native and an earlier kept status block holds the rules;
+    then `_prepare` goes legacy, whose rendering skips kept blocks, and the step (maybe the answer) went out with none:
+    [0,1,1,0]."""
+    monkeypatch.setattr(model_step, "_REFUSES_NATIVE", set())
+    replies = [tool_reply(("toolu_01", "one")), tool_reply(("toolu_02", "two")), tool_reply(("toolu_03", "three")),
+               END]
+    result, sent, _ = await claude_turn(monkeypatch, replies, search=SwitchingSearch(3, how, monkeypatch))
+    assert result["final"] == "Done."
+    assert copies(sent) == [0, 1, 1, 1]
+    assert not sent[-1]["system"] or not isinstance(sent[-1]["system"], list) or not any(
+        "cache_control" in b for b in sent[-1]["system"])          # the last request really went legacy
+
+
+def test_a_plan_item_that_starts_like_the_rules_is_not_the_rules():
+    """The review: an update_plan item (up to 160 chars) or a saved file name sits inside the host's status block; one
+    starting with the rules' first 80 chars counted as the rules, and the whole turn carried none ([0,0,0,0]). Only the
+    full rules count."""
+    from server.orchestrator import agent_status
+    item = (EVIDENCE_RULES[:80] + " then write the table")[:160]
+    block = agent_status.render(workspace=None, writers=[], own_folder=False, saved=[], plan=f"[in_progress] {item}",
+                                tool_calls=2, model_calls=2, wrap_up_at=None, notes=[])
+    convo = [{"role": "user", "content": "Find two sources"}, _trajectory.status(block)]
+
+    class State:
+        recovery = None
+    state = State()
+    state.convo = convo
+    assert not tool_loop._evidence_kept(state)
+    state.convo = convo + [_trajectory.status(block + "\n" + EVIDENCE_RULES)]
+    assert tool_loop._evidence_kept(state)
+    from types import SimpleNamespace
+    for native in (True, False):          # the retry's check, kept natively or in this step's (legacy) status
+        call = SimpleNamespace(native=native, status_record=convo[-1], convo=convo, status=block)
+        assert not model_step._carries_evidence(call)
+        call.convo, call.status = state.convo, block + "\n" + EVIDENCE_RULES
+        assert model_step._carries_evidence(call)

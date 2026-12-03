@@ -1224,12 +1224,13 @@ def _evidence_kept(state: TurnState) -> bool:
     trajectory. A provider with APPENDS_STATUS (Claude, Gemini) keeps every step's status there (K1), so adding the
     rules each step would stack a copy per step (about 1.2k tokens each); once is enough while that block is kept. The
     legacy rendering drops kept blocks and attaches only the current status, so there they go every step; and if
-    fitting the history dropped the block that had them, they go again."""
+    fitting the history dropped the block that had them, they go again. The whole rules, never a head of them: a
+    status block also holds model-written text (an update_plan item, a saved file's name), which can start like them
+    (#1115 review round 5)."""
     from server.orchestrator.answer_rules import EVIDENCE_RULES
-    head = EVIDENCE_RULES[:80]
     if getattr(state.recovery, "legacy", False):    # model_call.TurnRecovery: this turn fell back to legacy
         return False
-    return any(isinstance(m, dict) and m.get("_status") and head in str(m.get("content") or "")
+    return any(isinstance(m, dict) and m.get("_status") and EVIDENCE_RULES in str(m.get("content") or "")
                for m in state.convo or [])
 
 
