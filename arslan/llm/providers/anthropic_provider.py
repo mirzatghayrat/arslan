@@ -202,6 +202,13 @@ class AnthropicProvider(BaseLLMProvider):
         budget = for_endpoint(self.base_url, model)
         self.max_tokens = budget.initial
         self.output_ceiling = max(self.max_tokens, budget.ceiling)
+        # v0.1.66 (Exec's E4 cost breakdown): Claude 4 and later on Anthropic's host open at the ceiling. A
+        # file write cut at 8,192 was sent again whole at 16,384 (a cut tool call can't be continued), so the
+        # first attempt was wasted: 27% of one run. All of them write at least 32k, and there the reply
+        # streams. Another Anthropic-protocol endpoint, whose limits are unknown, keeps the opening budget.
+        version = _claude_version(model.lower())
+        if version is not None and version >= (4, 0) and self._clears_server_side():
+            self.max_tokens = self.output_ceiling
 
     @property
     def provider_name(self) -> str:
