@@ -18,6 +18,7 @@ from server.db.models import ArslanMessage, ArslanSummary, ContextReceiptRecord,
 from server.services.memory_activation import activate_sync
 from server.services.memory_migration import migrate_legacy_sync
 from server.services.memory_repository import repository
+from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 T0 = datetime(2026, 11, 1)
 NEW = T0 + timedelta(hours=1)
@@ -244,7 +245,7 @@ async def test_remember_landing_on_a_paused_entry_hands_nothing_back_and_cites_n
             out = await RememberExecutor().execute({"kind": "fact", "action": "append", "content": "Prefers green tea"})
     finally:
         reset_caller(token)
-    assert out["id"] != paused["id"] and out["version"] == 1 and out["status"] != "paused"      # #1071, I2
+    assert out["id"] != paused["id"] and (await version_of(out)) == 1 and (await became(out)) != "paused"      # #1071, I2
     await _forget(paused, copies=2)
     # Deleting the paused entry also deletes the copy the model's repeat made beside it (I5, the user, 2026-12-03:
     # one row, deleted together), and that copy came from "remembered": its summary may hold it, so it goes.

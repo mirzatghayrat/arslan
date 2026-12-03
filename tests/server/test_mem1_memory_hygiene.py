@@ -22,6 +22,7 @@ from server.services import turn_facts
 from server.services import personal_context as pc
 from tests.server.test_inb2_about_you_direct import _ctx, _run, _write, memory  # noqa: F401  (the fixture)
 from tests.server.test_s64_0_outside_content_gaps import judge  # noqa: F401  (the fixture)
+from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 FIRST = "The user prefers short answers"
 SAME = "The user likes brief replies"                      # the same meaning, other words
@@ -121,7 +122,7 @@ async def test_a_candidate_that_would_wait_never_refreshes_an_active_entry(memor
         before.version, before.current_revision_id, before.updated_at, before.sensitivity)
     assert len(await _sources(memory, after.id)) == 1                         # nothing of the page's turn added
     [proposal] = await _proposals(memory, after.id)                          # it waits, against the entry
-    assert out["status"] == "proposed" and proposal.reason == "external_seen" and proposal.status == "pending"
+    assert (await became(out)) == "proposed" and proposal.reason == "external_seen" and proposal.status == "pending"
 
 
 async def test_the_same_waiting_candidate_again_joins_its_proposal(memory, judge):  # noqa: F811
@@ -330,7 +331,7 @@ async def test_merge_into_itself_refuses_an_explicit_request(memory):  # noqa: F
     digest = hashlib.sha256(normalized_memory(SAME).encode()).hexdigest()
     actor = _ctx(explicit_save_ref="message:9", explicit_save_digest=digest, allow_global_save=True).actor("host")
     async with repository() as repo:
-        merged = await repo.merge_into(first["id"], first["version"], MemoryWrite(
+        merged = await repo.merge_into(first["id"], (await version_of(first)), MemoryWrite(
             content=SAME, scope=MemoryScope(kind="global")), actor)
     assert merged is None                                                    # the caller stores it as its own
 
