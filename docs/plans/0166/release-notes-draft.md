@@ -32,6 +32,8 @@ this into `docs/releases/v0.1.66.md`.
   that isn't read-only. In a conversation allowed to run commands outside the sandbox, a line that both does something
   and deletes something asks every time, and that delete is permanent (#1109).
 - Arslan is told only that a memory write was recorded. Anything that waits for you is in Memory › To sort (#1117).
+- When Arslan changes a memory it names the way Memory lists it to Arslan (`[<id> vN]`), the change goes through; before, it
+  failed as an unknown memory (#1125).
 - When Anthropic refuses requests carrying newer options (HTTP 403) but answers without them, Claude no longer fails
   every request. Arslan sends them again without those options. If that happens in two separate turns, it keeps using
   its basic mode for that model and key, and says so once: old tool results then aren't cleared on Anthropic's side,
