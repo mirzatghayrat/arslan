@@ -70,7 +70,10 @@ this into `docs/releases/v0.1.66.md`.
   can open any file in that app with no further card, Arslan's own keys (`~/.arslan/secret_key`) and your
   `~/.ssh` files included, and then read it by looking at the window. Under Full access even the first card is
   skipped. The card that does ask names only the file, not its folder. Asking to open a file that isn't there
-  also tells Arslan, with no card, whether any path on your Mac exists. The fix comes in beta.2 (#1138).
+  also tells Arslan, with no card, whether any path on your Mac exists. Beta.2 fixes how Arslan opens a file in
+  an app. An app Arslan may use can also open files on its own (its Open dialog, its recent files, a link in a
+  document), and what to do about that is still being designed (#1138). Meanwhile you can turn off "Let Arslan
+  use Mac apps" in Settings › Arslan Hands — Mac apps, or add an app to "Also never touch" there.
 - In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
   see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it
   can tell that something it can't see held back an earlier write of its own. The fix comes in beta.2. The three cases:
