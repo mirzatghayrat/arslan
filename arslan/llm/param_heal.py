@@ -51,9 +51,9 @@ _BETA_OF = {"block_binding": "thinking-binding-controls-2026-08-01",
 # v0.1.66 (Exec's bench): an Anthropic organization not entitled to one of those betas answers the native request
 # 403 `forbidden` ("Request not allowed") or `permission_error`, naming none of them. Every beta and its field go at
 # once, in one resend. Learned only on a second strike (the audit): answered without them in two separate turns
-# (`TURN`); the turn of the first strike sends no betas again, the next turn tries them once more. A request that
-# carried no beta
-# (the legacy one) is never resent: its 403 is the key's or the organization's, as before.
+# (`TURN`); the turn of the first strike sends no betas again, the next turn tries them once more. The two turns must
+# follow each other (the audit's read of #1120): a request answered while carrying the betas clears the strike. A request
+# that carried no beta (the legacy one) is never resent: its 403 is the key's or the organization's, as before.
 _FORBIDDEN = ("forbidden", "permission_error")
 # OpenAI's reasoning models: "Use 'max_completion_tokens' instead." Renamed only
 # when the error itself names the new key, so the budget is kept, never lost.
@@ -282,9 +282,12 @@ def _drop_betas(response: httpx.Response, payload: dict[str, Any], heals: Heals)
     return True
 
 
-def settle(fingerprint: str, heals: Heals) -> None:
-    """The request succeeded: remember the heals that earned it."""
+def settle(fingerprint: str, heals: Heals, *, carried_betas: bool = False) -> None:
+    """The request succeeded: remember the heals that earned it. Answered while still carrying its betas, it shows the
+    account takes them: an earlier strike was a stray one and is forgotten (only strikes in a row are learned)."""
     heals.judge(None)
+    if carried_betas:
+        _strikes.pop(fingerprint, None)
     if heals.struck:
         token = TURN.get() or object()              # outside a turn, each request is its own
         strikes = _strikes.setdefault(fingerprint, [])
@@ -315,7 +318,7 @@ async def send(fingerprint: str, payload: dict[str, Any],
             if recover(exc, payload, heals):
                 continue
             raise
-        settle(fingerprint, heals)
+        settle(fingerprint, heals, carried_betas=bool(payload.get("_betas")))
         return result
 
 
@@ -331,12 +334,12 @@ async def stream(fingerprint: str, payload: dict[str, Any],
             async for item in attempt(payload):
                 if not started:
                     started = True
-                    settle(fingerprint, heals)
+                    settle(fingerprint, heals, carried_betas=bool(payload.get("_betas")))
                 yield item
         except httpx.HTTPStatusError as exc:
             if not started and recover(exc, payload, heals):
                 continue
             raise
         if not started:
-            settle(fingerprint, heals)
+            settle(fingerprint, heals, carried_betas=bool(payload.get("_betas")))
         return
