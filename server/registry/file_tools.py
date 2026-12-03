@@ -12,10 +12,14 @@ unbounded read is a context bomb rather than a capability.
 """
 from __future__ import annotations
 
+import asyncio
+import base64
+import io
 import os
 import hashlib
 import secrets
 import stat
+import struct
 
 import logging
 from contextvars import ContextVar
@@ -297,6 +301,71 @@ def _rel(path: Path, root: Path) -> str:
         return str(path)
 
 
+# #1134: what a file is, by its first bytes (never its name). An image goes to the model as an image part of the tool
+# result, bounded and downscaled as an attachment is (ingest._vision_png), the way a Hands screenshot does; a model
+# that refuses images gets the text this Mac reads off it (model_step._images_to_text, Hands v2 §4.4). Any other file
+# that isn't text answers with a note, never its bytes decoded as text (E12: a PNG read as U+FFFD sent the model to
+# OCR through run_command, 14 of 21 tool calls).
+_SNIFF_BYTES = 8192
+_IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"),
+                (b"II*\x00", "tiff"), (b"MM\x00*", "tiff"))
+_HEIF_BRANDS = {b"heic": "heic", b"heix": "heic", b"heim": "heic", b"heis": "heic", b"mif1": "heic", b"avif": "avif"}
+_IMAGE_KINDS = frozenset({"png", "jpeg", "gif", "tiff", "webp", "heic", "avif"})
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+
+
+def _sniff(head: bytes) -> str | None:
+    """An image's format, "pdf", or "binary" for any other file that isn't text; None for text."""
+    for magic, kind in _IMAGE_MAGIC:
+        if head.startswith(magic):
+            return kind
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    if head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS:
+        return _HEIF_BRANDS[head[8:12]]
+    if head.startswith(b"%PDF-"):
+        return "pdf"
+    if head.startswith(_UTF16_BOMS):
+        return None                     # UTF-16 text: NUL bytes, but text
+    return "binary" if b"\0" in head else None
+
+
+def _image_payload(data: bytes) -> tuple[bytes, tuple[int, int], bool]:
+    """The bounded PNG an attachment would send, the original size, and whether only the first frame is in it."""
+    from PIL import Image
+
+    from server.services import ingest
+    with Image.open(io.BytesIO(data)) as probe:
+        original = probe.size
+    png, multiple = ingest._vision_png(data)
+    return png, original, multiple
+
+
+def _size_text(size: int) -> str:
+    return f"{size / 1_000_000:.1f} MB" if size >= 1_000_000 else f"{max(1, round(size / 1000))} KB"
+
+
+async def _read_image(path: Path, rel: str, kind: str) -> dict:
+    from server.services import ingest
+    size = path.stat().st_size
+    out = {"ok": True, "path": rel, "kind": "image", "format": kind}
+    if size > ingest.IMAGE_MAX_INPUT_BYTES:
+        return {**out, "note": f"This image is too large to show ({_size_text(size)}; read_file shows images up to "
+                               f"{_size_text(ingest.IMAGE_MAX_INPUT_BYTES)})."}
+    data = path.read_bytes()            # OSError: the caller's "cannot read"
+    try:
+        png, (width, height), multiple = await asyncio.to_thread(_image_payload, data)
+    except Exception as exc:  # noqa: BLE001 — a decoder's refusal (pixel limit, missing codec) is a note, never a crash
+        logger.info("read_file: %s could not be decoded as an image: %s", kind, exc)
+        return {**out, "note": f"This {kind} image could not be decoded here, so it can't be shown."}
+    shown_w, shown_h = struct.unpack(">II", png[16:24])
+    said = f"{width}×{height} px" + (f", shown at {shown_w}×{shown_h}" if (shown_w, shown_h) != (width, height) else "")
+    return {**out, "width": shown_w, "height": shown_h,
+            "content": f"The image is attached ({said})." + (" Only its first frame is shown." if multiple else ""),
+            "images": [{"mime_type": "image/png", "data": base64.b64encode(png).decode()}],
+            "image_label": path.name}
+
+
 def _touch_rules(path: Path) -> None:
     """K10-1: a subfolder's rules (AGENTS.md / CLAUDE.md) join the conversation once a file tool works there."""
     from server.services import folder_rules, personal_context
@@ -305,7 +374,7 @@ def _touch_rules(path: Path) -> None:
 
 
 class ReadFileExecutor:
-    """Read a text file from any readable folder (green ring + workspace)."""
+    """Read a text file or an image from any readable folder (green ring + workspace)."""
     key = "read_file"
 
     async def execute(self, args: dict) -> dict:
@@ -324,7 +393,18 @@ class ReadFileExecutor:
             return {"ok": False, "error": f"file not found: {_home_rel(path)}"}
         _touch_rules(path)
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            with path.open("rb") as handle:
+                head = handle.read(_SNIFF_BYTES)
+            kind = _sniff(head)
+            if kind in _IMAGE_KINDS:
+                return await _read_image(path, _home_rel(path), kind)
+            if kind is not None:
+                what = "a PDF" if kind == "pdf" else "a binary file"
+                return {"ok": True, "path": _home_rel(path), "kind": kind,
+                        "note": f"This is {what} ({_size_text(path.stat().st_size)}), not text: read_file shows text "
+                                "and images, so its bytes are not shown."}
+            encoding = "utf-16" if head.startswith(_UTF16_BOMS) else "utf-8"
+            text = path.read_text(encoding=encoding, errors="replace")
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_home_rel(path)}: {exc}"}
         offset, limit = args.get("offset"), args.get("limit")
