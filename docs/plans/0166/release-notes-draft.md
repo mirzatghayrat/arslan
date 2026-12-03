@@ -45,7 +45,7 @@ this into `docs/releases/v0.1.66.md`.
   appears as it is written. Once Arslan runs the tool, it folds into "Working notes, not part of the answer" above the
   answer and shows in the steps. The saved reply is Arslan's final answer alone. Before, a long working note, such as
   Claude's "I need to save my progress…" on a long task, stayed at the top of the reply. When a task stopped at its
-  limit, that note could be the whole reply; now the reply says what was done and what is left (#1128).
+  limit, that note could be the whole reply; now the reply says what was done and what is left (#1129).
 
 ### Known issues
 
