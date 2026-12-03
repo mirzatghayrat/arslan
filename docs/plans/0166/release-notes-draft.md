@@ -66,6 +66,11 @@ this into `docs/releases/v0.1.66.md`.
   .aws/credentials`), a redirect to a path with a quoted part (`> ~/".ssh"/config`), or one through `~/./` or
   `../`. In the sandbox these files stay closed. Arslan's file tools already ask for these files. The fix comes in beta.2
   (#1140).
+- Opening a file in an app goes around the file tools' rules. Once you've let Arslan use an app (TextEdit, say), it
+  can open any file in that app with no further card, Arslan's own keys (`~/.arslan/secret_key`) and your
+  `~/.ssh` files included, and then read it by looking at the window. Under Full access even the first card is
+  skipped. The card that does ask names only the file, not its folder. Asking to open a file that isn't there
+  also tells Arslan, with no card, whether any path on your Mac exists. The fix comes in beta.2 (#1138).
 - In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
   see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it
   can tell that something it can't see held back an earlier write of its own. The fix comes in beta.2. The three cases:
