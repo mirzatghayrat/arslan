@@ -613,6 +613,8 @@ class AnthropicProvider(BaseLLMProvider):
                         provider_errors.with_body(_exc),
                         request=_exc.request, response=_exc.response) from None
                 await request_evidence.acknowledge(evidence)
+                # #1124 review: accepted with its betas, whatever its stream does next (param_heal settles only after).
+                param_heal.accepted(self.endpoint_fingerprint(), carried_betas=bool(betas))
                 if "text/event-stream" not in response.headers.get("content-type", ""):
                     await response.aread()
                     return response.json()

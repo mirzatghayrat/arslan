@@ -318,8 +318,7 @@ def settle(fingerprint: str, heals: Heals, *, carried_betas: bool = False, run: 
     """The request succeeded: remember the heals that earned it. Answered while still carrying its betas, it shows the
     account takes them: an earlier strike was a stray one and is forgotten (only strikes in a row are learned)."""
     heals.judge(None)
-    if carried_betas:
-        _strikes.pop(fingerprint, None)
+    accepted(fingerprint, carried_betas=carried_betas)
     if heals.struck:
         run = run or TURN.get() or Run()            # outside a turn, each request is its own run (`send`)
         if counts_as_second(_strikes.setdefault(fingerprint, []), run):     # learned, and the user is told
@@ -332,6 +331,14 @@ def settle(fingerprint: str, heals: Heals, *, carried_betas: bool = False, run: 
         logger.info("Remembered for this model endpoint: %s", ", ".join(
             f"{key} -> {new}" if new else f"no {key}" for key, new in heals.kept))
         heals.kept = []
+
+
+def accepted(fingerprint: str, *, carried_betas: bool) -> None:
+    """The API accepted a request (its status was 2xx): one that carried the betas shows the account takes them, so an
+    earlier strike was a stray one and is forgotten. Called by `settle`, and by a streamed send as soon as its stream
+    starts (#1124 review): a stream that fails after that was still accepted with its betas."""
+    if carried_betas:
+        _strikes.pop(fingerprint, None)
 
 
 async def send(fingerprint: str, payload: dict[str, Any],

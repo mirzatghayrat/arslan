@@ -735,3 +735,34 @@ async def test_a_model_call_outside_a_run_is_a_run_of_its_own():
     assert model_step._REFUSES_NATIVE == set()
     await call()
     assert model_step._REFUSES_NATIVE == {adapter._provider.endpoint_fingerprint()}
+
+
+@pytest.mark.parametrize("kind", ["overloaded_error", "invalid_request_error"])
+async def test_a_request_accepted_with_the_betas_clears_the_strike_even_if_its_stream_then_fails(kind, monkeypatch):
+    """#1124 review: on the native streamed path the reply is assembled before param_heal settles it. A request that
+    carried the betas, got 200 and started its stream, was accepted with them, even if the stream then fails: the
+    strike before it was a stray one, and the next stray 403 is a first strike again."""
+    from server.orchestrator import model_call as mc
+
+    async def no_wait(_seconds):
+        return None
+    monkeypatch.setattr(mc, "sleep", no_wait)
+    failing = _sse([_START, ("error", {"type": "error", "error": {"type": kind, "message": "try again"}})])
+    phase = {"now": "refuse"}
+
+    def api(request):
+        if phase["now"] == "refuse" and request.headers.get("anthropic-beta"):
+            return httpx.Response(403, json=FORBIDDEN)
+        if phase["now"] == "fail":
+            return httpx.Response(200, text=failing, headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json=DONE)
+    adapter = _adapter(api)
+    fingerprint = adapter._provider.endpoint_fingerprint()
+    await _turn(adapter)                                        # a stray 403: the first strike
+    phase["now"] = "fail"
+    with pytest.raises(Exception):
+        await _turn(adapter)                                    # accepted with the betas, then failed in its stream
+    phase["now"] = "refuse"
+    _result, notes = await _turn(adapter)                       # another stray 403: a first strike again
+    assert notes == [] and _trims(adapter)
+    assert not param_heal.refused(fingerprint, "context_management")
