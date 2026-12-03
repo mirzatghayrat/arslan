@@ -346,3 +346,14 @@ def test_a_path_that_cant_be_checked_counts_as_arslans_data(home, monkeypatch):
         raise workspace_paths.PathEscape("can't check")
     monkeypatch.setattr(workspace_paths, "_within", unreadable)
     assert workspace_paths.is_arslan_data(home / "work", [home / ".arslan"]) is True
+
+
+async def test_list_dir_lists_a_folder_holding_a_link_loop(home):
+    """Max review round 2: resolving each entry raised on a link loop (RuntimeError on Python 3.11), and the whole
+    listing failed; main listed it. The entry that can't be resolved is left out, the rest is listed."""
+    (home / "work/loop-a").symlink_to(home / "work/loop-b")
+    (home / "work/loop-b").symlink_to(home / "work/loop-a")
+    (home / "work/notes.txt").write_text("the user's notes")
+    listed = await _read("list_dir", {"path": str(home / "work")})
+    assert listed["ok"] is True, listed
+    assert "notes.txt" in {e["name"] for e in listed["entries"]}

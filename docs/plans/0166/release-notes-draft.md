@@ -62,8 +62,9 @@ this into `docs/releases/v0.1.66.md`.
 - Outside the sandbox (Full access, a conversation allowed to run commands outside it, or the sandbox off), some
   commands can still write your credential files with no card, because Arslan reads how the command spells the
   path, not where it writes: `curl -o`, `tar -C`, `unzip -d` or `git clone` into `~/.aws`, `~/.netrc`,
-  `~/.kube` and the like, a path with a quoted part (`~/".aws"/credentials`), or one through `~/./` or `../`. In the
-  sandbox these files stay closed. Arslan's file tools already ask for these files. The fix comes in beta.2
+  `~/.kube` and the like, a path relative to your home folder when it is the working folder (`cp a
+  .aws/credentials`), a redirect to a path with a quoted part (`> ~/".ssh"/config`), or one through `~/./` or
+  `../`. In the sandbox these files stay closed. Arslan's file tools already ask for these files. The fix comes in beta.2
   (#1140).
 - In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
   see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it

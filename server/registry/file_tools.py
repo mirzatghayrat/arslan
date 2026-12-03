@@ -403,8 +403,15 @@ class ListDirExecutor:
         own = command_sandbox.arslan_protected()
         for child in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
             # #1131: nor Arslan's own data, judged where each entry leads (a link to a file or folder inside it too), so
-            # a listing never shows what read_file refuses
-            if is_secret_name(child.name) or workspace_paths.is_arslan_data(child.resolve(), own):
+            # a listing never shows what read_file refuses. An entry whose link can't be followed (a loop: RuntimeError
+            # on Python 3.11, OSError later) can't be judged, so it is left out; the rest of the folder is listed.
+            if is_secret_name(child.name):
+                continue
+            try:
+                leads_to = child.resolve()
+            except (RuntimeError, OSError):
+                continue
+            if workspace_paths.is_arslan_data(leads_to, own):
                 continue
             try:
                 size = child.stat().st_size if child.is_file() else None
