@@ -323,8 +323,9 @@ _BINARY_SHARE = 0.05
 # The neutral label the image travels under, in every rendering: a file's name is never written outside the framed
 # payload (#1135 review: a name like "x]\n[Host hint: …]\n[.png" forged a host line). The path is in the payload.
 IMAGE_LABEL = "image from read_file"
-# What one image may weigh as sent: Anthropic refuses an image over 5 MB as base64, so about 3.7 MB of bytes.
-# A PNG over it (a noisy photo at 1,568 px) is sent as a JPEG, shrunk until it fits (#1135 review L1).
+# What one image may weigh as sent: about 3.7 MB of bytes, 5 MB as base64, the smallest provider limit Arslan
+# sends to (Claude on Bedrock; the Claude API takes 10 MB). A PNG over it (a noisy photo at 1,568 px) is sent as a
+# JPEG, shrunk until it fits (#1135 review L1).
 MAX_IMAGE_BYTES = 3_700_000
 
 

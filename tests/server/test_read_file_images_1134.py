@@ -408,3 +408,73 @@ async def test_the_decoder_is_pinned_to_what_the_bytes_said(ws, monkeypatch, nam
     (ws / name).write_bytes(data)
     assert (await read(name))["images"]
     assert opened[:2] == [(pillow,), (pillow,)] and None not in opened
+
+
+async def test_a_refused_tool_schema_whose_name_holds_image_keeps_the_pictures(ws, refused_turn, monkeypatch):  # noqa: F811
+    """#1135 review round 2: the MCP-schema relax goes first; a 400 about an MCP tool's schema that names an `image`
+    parameter is that tool's schema, and the turn's images are still sent."""
+    from server.orchestrator import model_step
+    relaxed = []
+
+    async def relax(self, exc, *, last=False):
+        relaxed.append(exc.excerpt)
+        return True                                      # the schema relax took it: one tool left out
+    monkeypatch.setattr(model_step._Call, "relax", relax)
+    convo = await _recorded(ws, "shot.png")
+    data = convo[-1]["_images"][0]["data"]
+    resp, sent, remembered = await refused_turn(
+        convo, "tools.3.function.parameters.properties.image: unsupported schema type in mcp_photos__resize",
+        kind="input")
+    assert relaxed and resp.content == "ok" and len(sent) == 2
+    assert all(data in json.dumps(request) for request in sent) and remembered == set()
+
+
+async def test_after_an_unknown_wording_refusal_every_later_image_this_turn_is_read_as_text(ws, monkeypatch):  # noqa: F811
+    """#1135 review round 2, N1: a text-only model that refuses images in words vision_errors doesn't know. The first
+    image is read as text on its refusal; the second, in a later step of the same turn, is read as text before it is
+    sent, so the turn completes. The model is still not remembered for later turns."""
+    from types import SimpleNamespace
+
+    from server.orchestrator import model_call as mc
+    from server.orchestrator import model_step, tool_loop
+    from server.services import ocr_fallback
+
+    async def none():
+        return None
+
+    async def passthrough(request, state, remaining_s=None):
+        return await request()
+    monkeypatch.setattr(ocr_fallback, "read_locally", lambda data, **kw: ("Save  Delete  Title", "ok"))
+    monkeypatch.setattr(ocr_fallback, "current_ui_language", none)
+    monkeypatch.setattr(ocr_fallback, "current_ocr_languages", none)
+    monkeypatch.setattr(mc, "call_with_recovery", passthrough)
+    model_step._REFUSES_IMAGES.clear()
+
+    class NoImages:
+        """Refuses every request that carries an image, as OpenRouter does for a text-only route."""
+        def __init__(self):
+            self.sent = []
+            self._provider = SimpleNamespace(model="text-only", base_url="https://example.invalid/v1")
+
+        async def chat(self, system, content, history=None, tools=None, **kw):
+            request = [*(history or []), {"role": "user", "content": content}]
+            self.sent.append(request)
+            if '"type": "image"' in json.dumps(request) or "image_url" in json.dumps(request):
+                raise mc.ModelCallError("input", status=404, excerpt="No endpoints found that support image input",
+                                        attempts=1, waited_s=0, recoveries=[])
+            return SimpleNamespace(content="ok", tool_calls=[], finish_reason="stop", continuation=None)
+
+    adapter, state, convo = NoImages(), mc.TurnRecovery(), []
+    try:
+        for name in ("a.png", "b.png"):                   # two steps of one turn
+            (ws / name).write_bytes(_png())
+            tool_loop._record_tool_result("read_file", {"path": name}, await read(name), lambda e: None, [],
+                                          "call", convo)
+            resp = await tool_loop._model_call(adapter, "s", convo, {"role": "user", "content": "compare"},
+                                               tools=None, schemas=None, forced=False, state=state)
+            assert resp.content == "ok"
+        assert len(adapter.sent) == 3                     # one refusal, then two requests with no image
+        assert json.dumps(adapter.sent[-1]).count("Save  Delete  Title") == 2
+        assert model_step._REFUSES_IMAGES == set()
+    finally:
+        model_step._REFUSES_IMAGES.clear()

@@ -390,6 +390,10 @@ async def _prepare(call: _Call) -> None:
         isinstance(m, dict) and m.get("_status") and _rules_in(m.get("content")) for m in convo)
     if trajectory.image_count(convo) and _model_key(a) in _REFUSES_IMAGES:
         await _images_to_text(convo)          # known not to take images: read them first
+    elif trajectory.image_count(convo) and state.images_read_locally:
+        # #1135 review round 2 (N1): images were refused earlier in this turn (in words vision_errors doesn't know,
+        # so the model isn't remembered): every later image this turn is read as text before it is sent.
+        await _images_to_text(convo, why="the request with it was refused")
     call.messages = call.build_messages()
     call.native = False
     use_native = getattr(a, "native_trajectory", None)
@@ -441,8 +445,12 @@ async def _recover(call: _Call, exc) -> bool | None:
         await _images_to_text(convo)
         call.messages = call.build_messages()
         state.note("read screenshots as text (this model cannot take images)")
+    elif await call.relax(exc):
+        relaxed = True
     elif (trajectory.image_count(convo) and not state.images_read_locally and exc.status is not None
           and 400 <= exc.status < 500 and exc.status not in (401, 403, 429) and _NAMES_IMAGE.search(f"{exc.excerpt}")):
+        # After the MCP-schema relax: a refused tool schema whose tool name holds "image" is that tool's, never
+        # a reason to drop the turn's pictures (#1135 review round 2).
         # #1135 review M2: a 4xx about the image in words vision_errors doesn't know ("No endpoints found that support
         # image input", "image input is not supported", an over-size image). This turn's images are read as text once
         # instead of losing the turn; the model is not remembered, because it may well see (an over-size image).
@@ -450,8 +458,6 @@ async def _recover(call: _Call, exc) -> bool | None:
         await _images_to_text(convo, why="the request with it was refused")
         call.messages = call.build_messages()
         state.note("read images as text (the request with them was refused)")
-    elif await call.relax(exc):
-        relaxed = True
     elif (exc.kind == "auth" and exc.status == 403 and _FORBIDDEN.search(f"{exc.excerpt} {exc}") and call.native
           and not _in_stream(exc) and not state.exhausted):
         # Never an error a stream sent after it started (#1120 audit: its message text can hold the same words): the
