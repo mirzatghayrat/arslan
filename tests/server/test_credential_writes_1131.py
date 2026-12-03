@@ -13,6 +13,7 @@ ran outside the sandbox with no card). It now covers every name there, so both t
 
 Driven through the real gate, permissions and executors in a scratch HOME with fake files.
 """
+import sys
 import unicodedata
 from pathlib import Path
 
@@ -166,25 +167,30 @@ def _nfd_home(home):
 
 
 @pytest.mark.parametrize("route", [
-    "{home}/.SSH/Config",                                   # another letter case (APFS folds it)
     "{home}/work/../.ssh/config",                           # a `..` out and back
     "{home}/to-ssh/config",                                 # a link in the working folder to ~/.ssh
     "{home}/.config/op/new/deeper.json",                    # folders the write makes
-    "{nfd}/.ssh/config",                                    # the home folder's name in NFD
-    "/System/Volumes/Data{home}/.ssh/config",               # macOS's data volume spelling
 ])
 async def test_every_route_to_it_asks(home, route):
     (home / "to-ssh").symlink_to(home / ".ssh", target_is_directory=True)
     path = route.format(home=home, nfd=_nfd_home(home))
-    if route.startswith("/System") and not Path(path).parent.exists():
-        pytest.skip("no data-volume spelling here")
-    if ".SSH" in route and not (home / ".SSH").exists():
-        pytest.skip("this volume is case-sensitive")
     await _mode("full_access")
     asker = Asker(approve=False)
     result = await _call("write_file", path, home, asker)
     assert result["ok"] is False and (home / ".ssh/config").read_text() == "original", (route, result)
     assert not (home / ".config/op").exists()
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS volumes fold letter case and Unicode form")
+@pytest.mark.parametrize("route", [
+    "{home}/.SSH/Config",                                   # another letter case (APFS folds it)
+    "{nfd}/.ssh/config",                                    # the home folder's name in NFD
+    "/System/Volumes/Data{home}/.ssh/config",               # macOS's data volume spelling
+])
+async def test_every_macos_spelling_of_it_asks(home, route):
+    """The same file by spellings only macOS's volumes fold: the macOS job runs them."""
+    await test_every_route_to_it_asks(home, route)
 
 
 async def test_home_is_found_by_identity_not_by_how_HOME_spells_it(home, monkeypatch, tmp_path):

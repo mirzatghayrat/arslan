@@ -409,6 +409,12 @@ markers = 9
 cases = 9
 xfail = 0
 
+# v0.1.66 (#1131 audit): a credential file by a letter-case, NFD or /System/Volumes/Data spelling asks.
+["server/test_credential_writes_1131.py"]
+markers = 1
+cases = 3
+xfail = 0
+
 # 0.1.63 D4 follow-up: osacompile (macOS-only) tells a real AppleScript syntax error from a
 # script that only prints one, without running it. Appended boundary case.
 # 0.1.64 (#979): a second, test_osacompile_confirms_the_t1_r3_chain_does_not_compile_and_the_blocks_do,
@@ -426,6 +432,12 @@ xfail = 0
 ["server/test_extract_api.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# v0.1.66 (#1131 audit): ~/.ARSLAN is ~/.arslan on a case-folding volume: refused in every mode.
+["server/test_file_tools_arslan_data_1131.py"]
+markers = 1
+cases = 3
 xfail = 0
 
 # 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec

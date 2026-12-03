@@ -9,6 +9,7 @@ Arslan Hands' folder): after the folder's card, or with no card at all under Ful
 
 Driven through the real gate (`tool_gates.workspace_write`) and the real executors in a scratch HOME with fake files.
 """
+import sys
 from pathlib import Path
 
 import pytest
@@ -125,7 +126,6 @@ async def test_arslans_own_data_is_refused_before_any_card_in_every_mode(home, m
 @pytest.mark.parametrize("route", [
     "{home}/work/../.arslan/secret_key",                        # a `..` out of a folder and back in
     "work/../.arslan/secret_key",                               # the same, relative to the working folder
-    "{home}/.ARSLAN/secret_key",                                # another letter case (APFS folds it)
     "{home}/Arslan-Signing-Backup/notes.txt",
     "{home}/via-link/secret_key",                               # a link in the working folder to ~/.arslan
     "{home}/via-link/sub/new.txt",                              # a folder made under it
@@ -136,14 +136,20 @@ async def test_no_route_reaches_it(home, mode, route):
     (home / "via-link").symlink_to(home / ".arslan", target_is_directory=True)
     await _mode(mode)
     path = route.format(home=home)
-    if "ARSLAN" in route and not (home / ".ARSLAN").exists():
-        pytest.skip("this volume is case-sensitive")
     result, frames = await _gate("write_file", path, home)
     assert result is not None and result["ok"] is False and not frames, (route, result, frames)
     executed = await _execute("write_file", path)
     assert executed["ok"] is False and "Arslan's own data" in executed["error"], (route, executed)
     _unchanged(home)
     assert not (home / ".arslan/deeper").exists() and not (home / ".arslan/sub").exists()
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS volumes fold letter case")
+@pytest.mark.parametrize("mode", MODES)
+async def test_no_route_reaches_it_in_another_letter_case(home, mode):
+    """`~/.ARSLAN/secret_key` is ~/.arslan's key on a volume that folds case (macOS's default): the macOS job runs it."""
+    await test_no_route_reaches_it(home, mode, "{home}/.ARSLAN/secret_key")
 
 
 @pytest.mark.parametrize("mode", MODES)
