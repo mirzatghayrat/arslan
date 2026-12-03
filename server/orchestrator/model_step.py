@@ -441,6 +441,7 @@ async def _recover(call: _Call, exc) -> bool | None:
         state.legacy, state.reason = True, f"account refused the native request: {exc.excerpt[:200]}"
         state.note("switched to the legacy tool protocol (403 on the native request)")
         logger.warning("native request refused (403), sending the legacy one: %s", exc.excerpt[:200])
+        _keep_evidence(call, had_evidence)       # #1115 audit round 4: the legacy resend skips the kept status
     elif exc.kind == "protocol" and call.native and not state.exhausted:
         call.native = False
         state.legacy, state.reason = True, f"endpoint rejected native history: {exc.excerpt[:200]}"
@@ -466,17 +467,19 @@ async def _recover(call: _Call, exc) -> bool | None:
 
 def _carries_evidence(call: _Call) -> bool:
     """Whether the request as it will go carries the evidence rules (answer_rules.EVIDENCE_RULES): natively with the
-    status kept in the trajectory, anywhere in the messages; otherwise in this step's status, which the request
-    attaches (the legacy rendering skips the kept status blocks)."""
+    status kept in the trajectory, in a status block the host wrote (`_status`, as tool_loop._evidence_kept reads it;
+    a tool result quoting the rules is data and never counts, #1115 audit round 4); otherwise in this step's status,
+    which the request attaches (the legacy rendering skips the kept status blocks)."""
     from server.orchestrator.answer_rules import EVIDENCE_RULES
     head = EVIDENCE_RULES[:80]
     if call.native and call.status_record is not None:
-        return any(head in str(m.get("content") or "") for m in call.messages if isinstance(m, dict))
+        return any(isinstance(m, dict) and m.get("_status") and head in str(m.get("content") or "")
+                   for m in call.convo or [])
     return head in (call.status or "")
 
 
 def _keep_evidence(call: _Call, had: bool) -> None:
-    """#1115 round 2: the retry after a protocol switch or a compaction keeps the evidence rules the refused request
+    """#1115 round 2: the retry after a protocol switch, a compaction or a native 403 (round 4) keeps the evidence rules the refused request
     carried. Kept in an earlier step's status block, they are gone once the legacy rendering skips those blocks or the
     compaction drops them; they go back into this step's status, which is not accepted by the provider yet (as
     relax() edits it)."""

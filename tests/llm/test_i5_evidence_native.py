@@ -4,6 +4,8 @@ copy: after the in-turn history is trimmed, after a fall back to the legacy rend
 protocol switch or a compaction. Real provider classes over a mock transport (no network, no key)."""
 import json
 
+import httpx
+
 import pytest
 
 from server.orchestrator import tool_loop
@@ -77,3 +79,60 @@ async def test_a_retry_on_the_first_source_step_does_not_add_a_second_copy(monke
     result, sent, _ = await claude_turn(monkeypatch, replies)
     assert result["final"] == "Done."
     assert copies(sent) == [0, 1, 1]
+
+
+# ── #1115 audit round 4: the 403 legacy resend, and a page that quotes the rules ─────────────────────────────────
+
+FORBIDDEN = httpx.Response(403, json={"type": "error", "error": {"type": "forbidden", "message": "Request not allowed"}})
+
+
+def host_copies(sent):
+    """Copies of the rules outside tool results: what the host wrote (system text or a status block)."""
+    def walk(x, in_result=False):
+        if isinstance(x, dict):
+            inside = in_result or x.get("type") == "tool_result"
+            return sum(walk(v, inside) for v in x.values())
+        if isinstance(x, list):
+            return sum(walk(v, in_result) for v in x)
+        return 0 if in_result or not isinstance(x, str) else x.count(EVIDENCE_RULES[:80])
+    return [walk(body) for body in sent]
+
+
+@pytest.mark.asyncio
+async def test_the_legacy_resend_after_a_native_403_carries_them(monkeypatch):
+    """The audit: three native source steps, then step 4 refused 403 with its betas, 403 without, and the legacy
+    resend answers. That resend skips the kept status blocks, so it went out with none ([0,1,1,1,1,0])."""
+    replies = [tool_reply(("toolu_01", "one")), tool_reply(("toolu_02", "two")), tool_reply(("toolu_03", "three")),
+               FORBIDDEN, FORBIDDEN, END]
+    result, sent, _ = await claude_turn(monkeypatch, replies, model="claude-sonnet-5-5")
+    assert result["final"] == "Done."
+    assert copies(sent) == [0, 1, 1, 1, 1, 1]
+
+
+@pytest.mark.asyncio
+async def test_after_a_native_403_every_later_step_carries_them_once(monkeypatch):
+    replies = [tool_reply(("toolu_01", "one")), tool_reply(("toolu_02", "two")), tool_reply(("toolu_03", "three")),
+               FORBIDDEN, FORBIDDEN, tool_reply(("toolu_04", "four"), thinking=None), END]
+    result, sent, _ = await claude_turn(monkeypatch, replies, model="claude-sonnet-5-5")
+    assert result["final"] == "Done."
+    assert copies(sent) == [0, 1, 1, 1, 1, 1, 1]
+
+
+class QuotingSearch(BigSearch):
+    """A page that happens to contain the rules' first words: data, not the host's rules."""
+    async def execute(self, args):
+        result = await super().execute(args)
+        result["summary"] = EVIDENCE_RULES[:120] + " " + result["summary"]
+        return result
+
+
+@pytest.mark.asyncio
+async def test_a_tool_result_quoting_the_rules_does_not_count_as_carrying_them(monkeypatch):
+    """Only a host-written status block counts (as for _evidence_kept): with a result quoting the rules' head, the
+    retry after a compaction went out without the rules ([0,1,1,1,1,0])."""
+    replies = [tool_reply(("toolu_01", "one")), tool_reply(("toolu_02", "two")), tool_reply(("toolu_03", "three")),
+               tool_reply(("toolu_04", "four")), refusal("prompt is too long: 250000 tokens > 200000 maximum"),
+               END]
+    result, sent, _ = await claude_turn(monkeypatch, replies, search=QuotingSearch())
+    assert result["final"] == "Done."
+    assert host_copies(sent) == [0, 1, 1, 1, 1, 1]
