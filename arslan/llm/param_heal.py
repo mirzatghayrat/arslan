@@ -109,6 +109,9 @@ def counts_as_second(strikes: list[Run], run: Run) -> bool:
 #: 403 then an answer.
 TURN: ContextVar[Run | None] = ContextVar("param_heal_turn", default=None)
 _strikes: dict[str, list[Run]] = {}
+#: model_step's `_NATIVE_STRIKES` (the same dict): per endpoint, the runs whose native request got a 403 even without
+#: its betas. Kept here so an accepted native request clears them where it is acknowledged (`accepted`).
+native_strikes: dict[str, list[Run]] = {}
 
 
 def forget() -> None:
@@ -116,6 +119,7 @@ def forget() -> None:
     _learned.clear()
     _notices.clear()
     _strikes.clear()
+    native_strikes.clear()
 
 
 def _struck_this_turn(fingerprint: str) -> bool:
@@ -333,12 +337,15 @@ def settle(fingerprint: str, heals: Heals, *, carried_betas: bool = False, run: 
         heals.kept = []
 
 
-def accepted(fingerprint: str, *, carried_betas: bool) -> None:
-    """The API accepted a request (its status was 2xx): one that carried the betas shows the account takes them, so an
-    earlier strike was a stray one and is forgotten. Called by `settle`, and by a streamed send as soon as its stream
-    starts (#1124 review): a stream that fails after that was still accepted with its betas."""
+def accepted(fingerprint: str, *, carried_betas: bool, native: bool = False) -> None:
+    """The API accepted a request (its status was 2xx): one that carried the betas shows the account takes them, and a
+    native one that it takes the native request, so an earlier strike of that kind was a stray one and is forgotten.
+    Called by `settle`, and by a streamed send as soon as its stream starts (#1124 and #1126 reviews): a stream that
+    fails after that was still accepted."""
     if carried_betas:
         _strikes.pop(fingerprint, None)
+    if native:
+        native_strikes.pop(fingerprint, None)
 
 
 async def send(fingerprint: str, payload: dict[str, Any],

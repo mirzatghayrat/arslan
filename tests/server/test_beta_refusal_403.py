@@ -766,3 +766,33 @@ async def test_a_request_accepted_with_the_betas_clears_the_strike_even_if_its_s
     _result, notes = await _turn(adapter)                       # another stray 403: a first strike again
     assert notes == [] and _trims(adapter)
     assert not param_heal.refused(fingerprint, "context_management")
+
+
+@pytest.mark.parametrize("kind", ["overloaded_error", "invalid_request_error"])
+async def test_a_native_request_accepted_then_failed_in_its_stream_clears_the_native_strike(kind, monkeypatch):
+    """#1126 review, the native side of the test above: a native request that got 200 and started its stream was
+    accepted natively, even if the stream then fails and the turn with it. The native strike before it was a stray one;
+    the next stray native 403 is a first strike again, not "two in a row"."""
+    from server.orchestrator import model_call as mc
+
+    async def no_wait(_seconds):
+        return None
+    monkeypatch.setattr(mc, "sleep", no_wait)
+    failing = _sse([_START, ("error", {"type": "error", "error": {"type": kind, "message": "try again"}})])
+    phase = {"now": "refuse"}
+
+    def api(request):
+        native = _native(json.loads(request.content))
+        if phase["now"] == "refuse" and native:
+            return httpx.Response(403, json=FORBIDDEN)
+        if phase["now"] == "fail":
+            return httpx.Response(200, text=failing, headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json=DONE)
+    adapter = _adapter(api)
+    await _turn(adapter)                                        # a stray native 403: answered as legacy, strike 1
+    phase["now"] = "fail"
+    with pytest.raises(Exception):
+        await _turn(adapter)                                    # accepted natively, then failed in its stream
+    phase["now"] = "refuse"
+    _result, notes = await _turn(adapter)                       # another stray native 403: a first strike again
+    assert notes == [] and model_step._REFUSES_NATIVE == set() and _trims(adapter)

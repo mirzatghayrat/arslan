@@ -9,7 +9,7 @@ import re
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from arslan.llm import tool_names, trajectory
+from arslan.llm import param_heal, tool_names, trajectory
 from arslan.runtime_policy import bounded_history
 
 from server.orchestrator import turn_context
@@ -40,7 +40,7 @@ def _server_trims(a, state) -> bool:
 # (`param_heal.counts_as_second`, #1124 review). Their later turns start legacy, this process; a new
 # key or model is tried natively again.
 _REFUSES_NATIVE: set[str] = set()
-_NATIVE_STRIKES: dict[str, list] = {}      # param_heal.Run each (imported where it's used)
+_NATIVE_STRIKES = param_heal.native_strikes    # #1126 review: cleared where an accepted native request is acknowledged
 #: The 403 types a refusal of a request option comes as (param_heal's `_FORBIDDEN`); a key's isn't one.
 _FORBIDDEN = re.compile(r'"type"\s*:\s*"(?:forbidden|permission_error)"')
 

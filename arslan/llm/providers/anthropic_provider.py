@@ -554,14 +554,14 @@ class AnthropicProvider(BaseLLMProvider):
         from arslan.execution_checkpoint import save
         await save("before_model")
         # A resend (param_heal) follows an error status, raised before any body is read: no text first.
-        send = (lambda p: self._chat_streamed(p, on_text)) if stream else self._post
+        native = any(m.get(_TRAJECTORY) for m in messages if m.get("role") == "system")
+        send = (lambda p: self._chat_streamed(p, on_text, native=native)) if stream else self._post
         data = await param_heal.send(self.endpoint_fingerprint(), payload, send)
         response = self._parse_response(data)
         # K8b: the request that was answered asked for progress updates (param_heal may have dropped them on
         # the way): its thinking blocks are updates, never reasoning. tool_loop shows them only then.
         if response.continuation is not None and (payload.get("thinking") or {}).get("display") == "updates":
             response.continuation["updates"] = True
-        native = any(m.get(_TRAJECTORY) for m in messages if m.get("role") == "system")
         _note_context(response.input_transformations, data.get("context_management"),
                       clearing_off=native and self._clears_server_side() and not self.trims_context_server_side(),
                       ttl_off=native and self._long_cache()
@@ -591,8 +591,8 @@ class AnthropicProvider(BaseLLMProvider):
             await request_evidence.acknowledge(evidence)
             return response.json()
 
-    async def _chat_streamed(self, payload: dict[str, Any],
-                             on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
+    async def _chat_streamed(self, payload: dict[str, Any], on_text: Callable[[str], None] | None = None, *,
+                             native: bool = False) -> dict[str, Any]:
         """K8b: one streamed send, assembled into the reply a non-streamed send returns."""
         from arslan.llm import stream_assembly
         betas = payload.get("_betas") or []
@@ -614,7 +614,7 @@ class AnthropicProvider(BaseLLMProvider):
                         request=_exc.request, response=_exc.response) from None
                 await request_evidence.acknowledge(evidence)
                 # #1124 review: accepted with its betas, whatever its stream does next (param_heal settles only after).
-                param_heal.accepted(self.endpoint_fingerprint(), carried_betas=bool(betas))
+                param_heal.accepted(self.endpoint_fingerprint(), carried_betas=bool(betas), native=native)
                 if "text/event-stream" not in response.headers.get("content-type", ""):
                     await response.aread()
                     return response.json()

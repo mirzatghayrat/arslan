@@ -850,8 +850,8 @@ async def run_native(**kwargs) -> dict:
         raise
     finally:
         # First, so a raise below (end_turn, record_outside) can't leak this run's limits or turn into the run around it.
-        context_window.leave(outer_limits)
         this_run.end()                 # #1124 review: a later run's strike counts as a second only after this
+        context_window.leave(outer_limits)
         param_heal.TURN.reset(this_turn)
         # K9b: a message read after the last batch that no request carried (the turn stopped, hit its limit
         # or failed first) goes back to its sender, to run once as a turn of its own.
