@@ -543,6 +543,14 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
+# tests (an image and a text file each) run on both platforms; the macOS job runs them against O_NOFOLLOW_ANY and
+# F_GETPATH. An image in ~/.ARSLAN is Arslan's data only on a volume that folds letter case.
+["server/test_read_file_images_1134.py"]
+markers = 3
+cases = 5
+xfail = 0
+
 # v0.1.66 (#1131 audit): read_file and search_files read a working folder saved in another spelling of its folder
 # (letter case, NFC for NFD and the reverse, /System/Volumes/Data, /tmp for /private/tmp): the read roots are judged by
 # identity.

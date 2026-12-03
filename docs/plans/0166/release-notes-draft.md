@@ -56,6 +56,9 @@ this into `docs/releases/v0.1.66.md`.
   own message; a 404 says the account has no such model (#1120).
 - With Claude on Anthropic's own API, a long file Arslan writes is no longer cut off at about 8,000 tokens and
   written again from the start, which cost time and money (#1132).
+- Arslan can now look at a picture on your Mac when it opens one: a screenshot or photo goes to the model as an
+  image instead of unreadable text, so comparing two screenshots no longer takes a dozen text-recognition steps.
+  Other files that aren't text, such as a PDF or a zip, get a short note instead of their bytes (#1135).
 
 ### Known issues
 
@@ -63,7 +66,7 @@ this into `docs/releases/v0.1.66.md`.
   commands can still write your credential files with no card, because Arslan reads how the command spells the
   path, not where it writes: `curl -o`, `tar -C`, `unzip -d` or `git clone` into `~/.aws`, `~/.netrc`,
   `~/.kube` and the like, a path relative to your home folder when it is the working folder (`cp a
-  .aws/credentials`), a redirect to a path with a quoted part (`> ~/".ssh"/config`), or one through `~/./` or
+  .aws/credentials`), a redirect to a path with a quoted part (`> ~/".aws"/credentials`), or one through `~/./` or
   `../`. In the sandbox these files stay closed. Arslan's file tools already ask for these files. The fix comes in beta.2
   (#1140).
 - Opening a file in an app goes around the file tools' rules. Once you've let Arslan use an app (TextEdit, say), it

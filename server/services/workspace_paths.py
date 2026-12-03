@@ -24,6 +24,8 @@ Rules, each one load-bearing:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import fnmatch
 import os
 import stat
@@ -565,15 +567,20 @@ def fd_path(fd: int) -> Path | None:
         return None
 
 
-def read_checked(path: Path, user_path, roots, *, allowed: Path | None = None) -> str:
-    """#1131 max review: read `path` (already through `resolve_for_read`) without a check-then-read race: opened with no
+@contextmanager
+def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
+    """#1131 max review: open `path` (already through `resolve_for_read`) without a check-then-read race: opened with no
     link anywhere on it (O_NOFOLLOW_ANY where there is one), then judged again where the open file actually is (its
-    descriptor's path): inside a read root (by identity) and not Arslan's own data. PathEscape (ArslanData) or OSError
-    otherwise."""
-    fd = os.open(path, os.O_RDONLY | (getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW))
+    descriptor's path): inside a read root (by identity) and not Arslan's own data. Yields the open file (binary, at its
+    start) and its fstat; every read after the check goes through it (#1135: read_file's sniff, image and text).
+    PathEscape (ArslanData) or OSError otherwise."""
+    # O_NONBLOCK: a FIFO swapped in after the caller's is_file opens at once (S_ISREG then refuses it) instead of
+    # blocking the event loop until a writer comes (#1135 max review). A regular file's reads are unaffected.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW))
     try:
         real = fd_path(fd)
-        if real is None or not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if real is None or not stat.S_ISREG(info.st_mode):
             raise PathEscape(f"refusing to read {user_path}: can't tell what was opened")
         _refuse_arslan_data(real, user_path, roots, verb="read", allowed=allowed)
         # By identity, not spelling: the descriptor's path is the disk's spelling, and a root may be saved in another
@@ -581,9 +588,15 @@ def read_checked(path: Path, user_path, roots, *, allowed: Path | None = None) -
         if not any(_within(real, root) for root in roots) and not (allowed is not None and _within(real, allowed)):
             raise PathEscape(f"path is outside the readable folders: {user_path}")
         with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read().decode("utf-8", errors="replace")
+            yield f, info
     finally:
         os.close(fd)
+
+
+def read_checked(path: Path, user_path, roots, *, allowed: Path | None = None) -> str:
+    """`open_checked`'s whole file, decoded as UTF-8 with replacements."""
+    with open_checked(path, user_path, roots, allowed=allowed) as (f, _info):
+        return f.read().decode("utf-8", errors="replace")
 
 
 def is_arslan_data(path: Path, own: list[Path]) -> bool:
