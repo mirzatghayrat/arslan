@@ -970,3 +970,109 @@ async def test_reads_after_the_check_are_blocking(home, monkeypatch):  # noqa: F
     assert (await _read_1131("read_file", {"path": str(target)}))["content"] == "the user's notes"
     edited = await file_tools.EditFileExecutor().execute({"path": str(target), "old_string": "absent", "new_string": "x"})
     assert edited["ok"] is False and len(flags) >= 2 and not any(flags), (flags, edited)
+
+
+# ── #1145 max review: the GIF header walk must read frame 0 exactly as Pillow does, or refuse ─────────────────────
+
+# The reviewer's 71-byte repro: a stray 0x07 between the graphic control extension and the image descriptor. Pillow
+# skips it and builds a 13000x13000 frame; a walk that stopped at the first non-0x21 byte saw no descriptor.
+STRAY = bytes.fromhex("4749463839611000100080000000000000000021f9040900000000072c00000000c832c83240081d0003081c48b0a0c1"
+                      "8308132a5cc8b0a1c38710234a9c48b1a2c5810101003b")
+
+
+def _small_gif() -> bytearray:
+    buf = io.BytesIO()
+    Image.new("P", (16, 16), 1).save(buf, format="GIF", disposal=2, transparency=0)
+    return bytearray(buf.getvalue())
+
+
+def _with_extension_before_the_image(raw: bytes) -> bytes:
+    data = _small_gif()
+    at = _first_descriptor(data)
+    return bytes(data[:at] + raw + data[at:])
+
+
+@pytest.mark.parametrize("data", [
+    STRAY,
+    _with_extension_before_the_image(b"\x07"),                                    # a stray byte
+    _with_extension_before_the_image(b"\x21\x01\x00"),                            # an empty first sub-block
+    _with_extension_before_the_image(b"\x21\xff\x0bNETSCAPE2.0\x00"),             # NETSCAPE with no data sub-block
+    _with_extension_before_the_image(b"\x3b"),                                     # the trailer before any image
+], ids=["reviewer-71-bytes", "stray-byte", "empty-first-sub-block", "netscape-no-data", "trailer-first"])
+def test_a_gif_layout_pillow_could_read_differently_is_refused_unopened(monkeypatch, data):
+    """Fail closed: a stray byte between blocks, or an extension whose first sub-block is empty, is a layout where
+    Pillow's walk and this one can disagree (Pillow skips the byte; Pillow reads one length past the terminator)."""
+    from server.services import ingest
+    with pytest.raises(ValueError):
+        ingest._gif_frame0(data)
+
+
+@pytest.mark.parametrize("screen, frame, refused", [
+    ((16, 16), (0, 0, 16, 16), False),
+    ((4000, 4000), (0, 0, 16, 16), True),         # the screen alone over the cap
+    ((16, 16), (3990, 3990, 10, 10), True),       # a small frame far out: the canvas grows to its far corner
+    ((16, 16), (0, 0, 4000, 4000), True),
+], ids=["ordinary", "screen", "offset", "frame"])
+def test_the_frame_0_canvas_is_measured_as_pillow_builds_it(monkeypatch, screen, frame, refused):
+    """Pillow's frame-0 canvas is max(x1, screen width) x max(y1, screen height)."""
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
+    data = _small_gif()
+    struct.pack_into("<HH", data, 6, *screen)
+    struct.pack_into("<HHHH", data, _first_descriptor(data) + 1, *frame)
+    if refused:
+        with pytest.raises(ValueError, match="pixel limit"):
+            ingest._gif_frame0(bytes(data))
+    else:
+        assert ingest._gif_frame0(bytes(data)) == (16, 16, 0, 0, 16, 16)
+
+
+def test_parity_whenever_the_walk_accepts_pillow_reads_the_same_frame_0():
+    """Fuzz: insert 1-3 random bytes somewhere after the screen and set random small extents. Whenever the walk
+    accepts, the frame Pillow builds at open is the one the walk read (its canvas size and dispose extent)."""
+    import random
+
+    from server.services import ingest
+    rng = random.Random(1145)
+    disagree = []
+    for case in range(2000):
+        data = _small_gif()
+        at = _first_descriptor(data)
+        struct.pack_into("<HHHH", data, at + 1, rng.randrange(0, 40), rng.randrange(0, 40), rng.randrange(1, 60),
+                         rng.randrange(1, 60))
+        where = rng.randrange(13, len(data))
+        data[where:where] = bytes(rng.randrange(256) for _ in range(rng.randrange(1, 4)))
+        data = bytes(data)
+        try:
+            read = ingest._gif_frame0(data)
+        except ValueError:
+            continue
+        try:
+            with Image.open(io.BytesIO(data), formats=("GIF",)) as im:
+                pillow = (im.size, getattr(im, "dispose_extent", None))
+        except Exception:  # noqa: BLE001 — Pillow refusing it is no disagreement
+            continue
+        sw, sh, x0, y0, x1, y1 = read
+        if pillow != ((max(x1, sw), max(y1, sh)), (x0, y0, x1, y1)):
+            disagree.append((case, data.hex(), read, pillow))
+    assert not disagree, f"{len(disagree)} accepted layouts read differently; first: {disagree[0]}"
+
+
+async def test_the_note_leaves_out_webp_when_pillow_cant_read_it(ws, monkeypatch):  # noqa: F811
+    from PIL import features
+    real = features.check
+    monkeypatch.setattr(features, "check", lambda name: False if name == "webp" else real(name))
+    (ws / "icon.ico").write_bytes(struct.pack("<HHH", 0, 1, 1) + b"\0" * 64)
+    note = (await read("icon.ico"))["note"]
+    assert "WebP" not in note and "PNG" in note, note
+
+
+@pytest.mark.parametrize("raw", [b"\x21\xfe\x00", b"\x21\xfe\x03abc\x00", b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"],
+                         ids=["empty-comment", "comment", "netscape-loop"])
+def test_layouts_pillow_reads_the_same_are_accepted_and_agree(raw):
+    """An empty comment ends where Pillow ends it; an ordinary comment and a NETSCAPE loop block are read whole."""
+    from server.services import ingest
+    data = _with_extension_before_the_image(raw)
+    read = ingest._gif_frame0(data)
+    with Image.open(io.BytesIO(data), formats=("GIF",)) as im:
+        assert read == (16, 16, 0, 0, 16, 16) and im.size == (16, 16) and im.dispose_extent == (0, 0, 16, 16)

@@ -325,25 +325,51 @@ IMAGE_MAX_PAYLOAD_BYTES = 12 * 1024 * 1024
 _FIRST_FRAME_NOTE = "[Image input: only the first frame/page was read.]"
 
 
-def _gif_extent_ok(data: bytes) -> None:
-    """A GIF's logical screen and first frame, read from its header before Pillow opens it: Image.open builds frame
-    0's canvas (disposal with transparency) at the frame's own extent before any pixel cap (#1143 max review: +169 MB
-    for a 13000x13000 one). ValueError past IMAGE_MAX_PIXELS; a header too short to read is left to Pillow."""
-    if data[:6] not in (b"GIF87a", b"GIF89a") or len(data) < 13:
-        return
+def _gif_frame0(data: bytes) -> tuple[int, int, int, int, int, int] | None:
+    """A GIF's logical screen and first frame (screen width, height, frame x0, y0, x1, y1), read from its header before
+    Pillow opens it: Image.open builds frame 0's canvas, max(x1, screen width) by max(y1, screen height), and its
+    disposal canvas at the frame's own extent, before any pixel cap (#1143 max review: +169 MB for 13000x13000).
+    None for a file that isn't a GIF. ValueError past IMAGE_MAX_PIXELS, and for any layout where Pillow's walk
+    (GifImagePlugin._seek) could read frame 0 differently: fail closed (#1145 max review). So: a stray byte between
+    blocks (Pillow skips it and goes on), an extension other than a comment whose first sub-block is empty (Pillow
+    reads one length past its terminator), a NETSCAPE2.0 block with no data sub-block (the same), or no image."""
+    if data[:6] not in (b"GIF87a", b"GIF89a"):
+        return None
+    unsure = ValueError("a GIF laid out in a way this check can't be sure Pillow reads the same")
+    if len(data) < 13:
+        raise unsure
     screen_w, screen_h = int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
-    if screen_w * screen_h > IMAGE_MAX_PIXELS:
-        raise ValueError("image input pixel limit exceeded")
     at = 13 + (3 << ((data[10] & 7) + 1) if data[10] & 0x80 else 0)
-    while at < len(data) and data[at] == 0x21:          # extensions: a label, then sub-blocks up to a zero length
-        at += 2
-        while at < len(data) and data[at]:
-            at += data[at] + 1
-        at += 1
-    if at + 9 <= len(data) and data[at] == 0x2C:
-        left, top, width, height = (int.from_bytes(data[at + 1 + 2 * i:at + 3 + 2 * i], "little") for i in range(4))
-        if width * height > IMAGE_MAX_PIXELS or (left + width) * (top + height) > IMAGE_MAX_PIXELS:
-            raise ValueError("image input pixel limit exceeded")
+    while True:
+        if at >= len(data) or data[at] not in (0x21, 0x2C):
+            raise unsure                                # a stray byte, the trailer, or the end before any image
+        if data[at] == 0x2C:
+            if at + 10 > len(data):
+                raise unsure
+            x0, y0, width, height = (int.from_bytes(data[at + 1 + 2 * i:at + 3 + 2 * i], "little") for i in range(4))
+            x1, y1 = x0 + width, y0 + height
+            if max(x1, screen_w) * max(y1, screen_h) > IMAGE_MAX_PIXELS:
+                raise ValueError("image input pixel limit exceeded")
+            return screen_w, screen_h, x0, y0, x1, y1
+        if at + 2 >= len(data):
+            raise unsure
+        label, first = data[at + 1], data[at + 2]
+        if first == 0:
+            if label != 0xFE:
+                raise unsure                            # Pillow would read a length past this terminator
+            at += 3                                     # an empty comment: Pillow stops here too
+            continue
+        block = data[at + 3:at + 3 + first]
+        at += 3 + first
+        if label == 0xFF and block.startswith(b"NETSCAPE2.0") and (at >= len(data) or data[at] == 0):
+            raise unsure                                # its data sub-block is empty: the same over-read
+        while True:                                     # the rest of the sub-blocks, to the zero length
+            if at >= len(data):
+                raise unsure
+            length = data[at]
+            at += 1 + length
+            if length == 0:
+                break
 
 
 def _vision_png(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[bytes, bool]:
@@ -365,7 +391,7 @@ def _vision_image(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[
 
     if not data or len(data) > IMAGE_MAX_INPUT_BYTES:
         raise ValueError("image input byte limit exceeded or empty input")
-    _gif_extent_ok(data)
+    _gif_frame0(data)
     with Image.open(io.BytesIO(data), formats=formats) as original:
         size = original.size
         if original.width * original.height > IMAGE_MAX_PIXELS:
