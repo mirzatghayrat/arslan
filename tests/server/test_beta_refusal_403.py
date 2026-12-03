@@ -4,7 +4,8 @@ an auth failure and every native Claude request failed.
 
 - param_heal drops every beta and its field at once and sends again. Answered, that is one strike: the rest of that
   turn sends no betas, the next turn tries them once more, and a second strike in another turn is learned for the
-  endpoint (model and key) and told (the audit: one stray 403, a route or region blip, costs only its turn).
+  endpoint (model and key) and told (the audit: one stray 403, a route or region blip, costs only its turn). Only
+  strikes in a row: a request answered while carrying the betas (or natively) clears the strike before it.
 - Refused even without them, a native request is sent once more as the legacy one, with the same second strike.
 - Never for an error inside a stream (the request was accepted), a 401, a 403 of another type, or a 403 the legacy
   request gets too: that stays the failure it was, said with the model's name and the provider's own words.
@@ -486,3 +487,129 @@ async def test_a_learned_refusal_starts_the_next_turn_at_todays_limits(monkeypat
     assert memory.limits_for_adapter(adapter) == context_window.Limits()
     assert await memory.turn_budget("c-403") == 24_000
     assert context_window.current() == context_window.Limits()
+
+
+# ── #1120 audit read: strikes in a row only, the provider's long words, a nested run's turn ─────────────────────────
+
+async def test_two_stray_403s_with_answered_turns_between_them_teach_nothing():
+    """The audit's run: a stray 403, clean turns that carried the betas and were answered, then another stray 403.
+    An answered request that carried the betas clears the strike: only two strikes in a row are learned."""
+    rule = {"now": _refuses_betas()}
+    api = _Api(lambda body, headers: rule["now"](body, headers))
+    adapter = _adapter(api)
+    fingerprint = adapter._provider.endpoint_fingerprint()
+    told = []
+    for refusing in (True, False, False, True):
+        rule["now"] = _refuses_betas() if refusing else (lambda body, headers: None)
+        result, notes = await _turn(adapter)
+        assert result["final"] == "Done."
+        told += notes
+    assert told == [] and _trims(adapter) and not param_heal.refused(fingerprint, "context_management")
+    assert _betas(api.sent[-2]) and _betas(api.sent[-1]) == []       # the last stray: refused, then answered without
+    rule["now"] = _refuses_betas()                                   # and the strike right after it is the second
+    _result, notes = await _turn(adapter)
+    assert notes == [NOTE] and param_heal.refused(fingerprint, "context_management")
+
+
+async def test_two_stray_native_403s_with_answered_native_turns_between_them_teach_nothing():
+    rule = {"refusing": True}
+    api = _Api(lambda body, headers: (403, FORBIDDEN) if rule["refusing"] and _native(body) else None)
+    adapter = _adapter(api)
+    told = []
+    for refusing in (True, False, False, True):
+        rule["refusing"] = refusing
+        result, notes = await _turn(adapter)
+        assert result["final"] == "Done."
+        told += notes
+    assert told == [] and model_step._REFUSES_NATIVE == set() and _trims(adapter)
+    assert [_native(s["body"]) for s in api.sent[-3:]] == [True, True, False]
+    _result, notes = await _turn(adapter)                            # the strike right after it is the second
+    assert len(notes) == 1 and "the native step format" in notes[0] and not _trims(adapter)
+
+
+async def test_a_request_answered_without_the_betas_clears_no_strike():
+    """Only an answered request that CARRIED the betas says the account takes them: one the turn's strike sent without
+    them (or one that never had any) proves nothing."""
+    async def answered(payload):
+        return DONE
+
+    async def refusing(payload):
+        if payload.get("_betas"):
+            raise _forbidden_error()
+        return DONE
+
+    def payload(betas=True):
+        if not betas:
+            return {"model": MODEL}
+        return {"model": MODEL, "_betas": ["context-management-2025-06-27"], "context_management": {"edits": []}}
+
+    async def turn(*requests):
+        token = param_heal.TURN.set(object())
+        try:
+            for attempt, body in requests:
+                await param_heal.send("fp", body, attempt)
+        finally:
+            param_heal.TURN.reset(token)
+    await turn((refusing, payload()), (answered, payload()))    # a strike, then a step sent without the betas
+    await turn((answered, payload(betas=False)))                # a turn whose request carries no beta at all
+    await turn((refusing, payload()))                           # the second strike in a row
+    assert param_heal.refused("fp", "context_management")
+
+
+@pytest.mark.parametrize("empty", [False, True], ids=["a reply", "an empty reply"])
+async def test_a_streamed_answer_with_the_betas_clears_a_stray_strike_too(empty):
+    """As the turn test above, for param_heal.stream: settled at its first item, or at its end when it has none."""
+    state = {"refusing": True}
+
+    async def attempt(payload):
+        if state["refusing"] and payload.get("_betas"):
+            raise _forbidden_error()
+        if not empty:
+            yield "Done."
+
+    async def turn(refusing):
+        state["refusing"] = refusing
+        token = param_heal.TURN.set(object())
+        try:
+            body = {"model": MODEL, "_betas": ["context-management-2025-06-27"], "context_management": {"edits": []}}
+            async for _item in param_heal.stream("fp", body, attempt):
+                pass
+        finally:
+            param_heal.TURN.reset(token)
+    for refusing in (True, False, True):
+        await turn(refusing)
+    assert not param_heal.refused("fp", "context_management")
+    await turn(True)
+    assert param_heal.refused("fp", "context_management")
+
+
+async def test_a_long_message_from_the_provider_is_shown_clipped():
+    """The audit's run: a ~440-character message pushed the body past the 500-character excerpt, and the note showed
+    none of it. It is read from the whole body, then cut at SAID_CAP."""
+    words = "Your organization's policy does not allow this request. " * 8
+    long = {"type": "error", "error": {"type": "forbidden", "message": words.strip()}}
+    api = _Api(lambda body, headers: (403, long))
+    with pytest.raises(Exception) as failed:
+        await _turn(_adapter(api))
+    from server.orchestrator import llm_errors
+    shown = (await llm_errors.error_frame(failed.value))["message"]
+    assert 'The provider said: "Your organization\'s policy does not allow this request.' in shown, shown
+    assert shown.endswith('…"'), shown
+
+
+async def test_a_run_inside_a_turn_has_its_own_turn_and_gives_the_outer_one_back():
+    """A run_native started inside a turn (awaited in the same task) counts strikes as its own turn, never the outer
+    one's, and the outer turn's token is back when it ends."""
+    outer = object()
+    token = param_heal.TURN.set(outer)
+    api = _Api(_refuses_betas())
+    adapter = _adapter(api)
+    fingerprint = adapter._provider.endpoint_fingerprint()
+    try:
+        param_heal._strikes[fingerprint] = [outer]               # the outer turn already saw one strike
+        await _turn(adapter)                                     # the nested run: its own strike, the second
+        assert param_heal.TURN.get() is outer
+        assert _betas(api.sent[0])                              # it tried the betas: not the outer turn's strike
+    finally:
+        param_heal.TURN.reset(token)
+    assert param_heal.refused(fingerprint, "context_management")
