@@ -347,6 +347,10 @@ def _vision_png(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[by
         except EOFError:
             multiple = False
         original.seek(0)
+        # Again after the seeks: a GIF's later frame can widen the canvas, and seek(0) keeps it (#1135 max review: a
+        # 120-byte GIF reached 13000x13000).
+        if original.width * original.height > IMAGE_MAX_PIXELS:
+            raise ValueError("image input pixel limit exceeded")
         with ImageOps.exif_transpose(original) as oriented:
             oriented.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE), Image.Resampling.LANCZOS)
             with oriented.convert("RGBA") as normalized:

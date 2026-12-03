@@ -448,9 +448,10 @@ async def _recover(call: _Call, exc) -> bool | None:
     elif await call.relax(exc):
         relaxed = True
     elif (trajectory.image_count(convo) and not state.images_read_locally and exc.status is not None
-          and 400 <= exc.status < 500 and exc.status not in (401, 403, 429) and _NAMES_IMAGE.search(f"{exc.excerpt}")):
+          and exc.kind != "context" and 400 <= exc.status < 500 and exc.status not in (401, 403, 429) and _NAMES_IMAGE.search(f"{exc.excerpt}")):
         # After the MCP-schema relax: a refused tool schema whose tool name holds "image" is that tool's, never
-        # a reason to drop the turn's pictures (#1135 review round 2).
+        # a reason to drop the turn's pictures (#1135 review round 2). Never a context overflow: compaction takes that
+        # (#1135 max review).
         # #1135 review M2: a 4xx about the image in words vision_errors doesn't know ("No endpoints found that support
         # image input", "image input is not supported", an over-size image). This turn's images are read as text once
         # instead of losing the turn; the model is not remembered, because it may well see (an over-size image).

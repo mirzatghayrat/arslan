@@ -10,7 +10,12 @@ is synthetic.
 import base64
 import io
 import json
+import os
 import struct
+import sys
+import threading
+import zlib
+from contextlib import contextmanager
 
 import pytest
 from PIL import Image
@@ -365,8 +370,7 @@ def _saved(fmt: str) -> bytes:
     return buf.getvalue()
 
 
-@pytest.mark.parametrize("fmt, kind", [("GIF", "gif"), ("TIFF", "tiff"), ("WEBP", "webp"), ("BMP", "bmp"),
-                                       ("ICO", "ico")])
+@pytest.mark.parametrize("fmt, kind", [("GIF", "gif"), ("WEBP", "webp"), ("BMP", "bmp")])
 async def test_other_image_formats_come_back_as_images(ws, fmt, kind):  # noqa: F811
     (ws / f"pic.{kind}").write_bytes(_saved(fmt))
     result = await read(f"pic.{kind}")
@@ -497,6 +501,7 @@ async def test_an_image_in_arslans_own_data_is_refused_and_never_shown(home, rel
         assert result["ok"] is False and "images" not in result and "Arslan's own data" in result["error"], result
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize("name, body", [("shot.png", "image"), ("notes.txt", "text")])
 async def test_a_swap_after_the_check_never_reads_arslans_data(home, monkeypatch, name, body):  # noqa: F811
     """The checked file's folder becomes a link to ~/.arslan holding a file of the same name (an image or text), between
@@ -573,6 +578,7 @@ async def test_an_image_that_grows_after_its_fstat_is_capped_and_refused(home, m
     assert sum(read) <= 20_001
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize("name, body", [("shot.png", "image"), ("notes.txt", "text")])
 async def test_a_swap_after_the_check_to_a_folder_outside_the_roots_is_refused(home, monkeypatch, tmp_path, name, body):  # noqa: F811
     """As above, but the link leads outside every read root (not Arslan's data): refused, nothing of it read."""
@@ -591,3 +597,186 @@ async def test_a_swap_after_the_check_to_a_folder_outside_the_roots_is_refused(h
     monkeypatch.setattr(file_tools, "resolve_for_read", swapped)
     result = await _read_1131("read_file", {"path": str(home / "work" / name)})
     assert result["ok"] is False and "images" not in result and "secret" not in str(result), result
+
+
+# ── max review at 8a7555d4a (adapted from the reviewer's probes) ──────────────────────────────────────────────────
+
+def _swap_after_open(monkeypatch, home, name, secret: bytes):  # noqa: F811
+    """Inside read_file's checked open, the file's folder becomes a link to ~/.arslan holding `secret` under the same
+    name: any read after the open that goes by path reads the secret."""
+    real_open = file_tools.workspace_paths.open_checked
+
+    @contextmanager
+    def swapping(path, *a, **kw):
+        with real_open(path, *a, **kw) as (handle, info):
+            (home / ".arslan" / name).write_bytes(secret)
+            (home / "work").rename(home / "work.kept")
+            (home / "work").symlink_to(home / ".arslan", target_is_directory=True)
+            yield handle, info
+    monkeypatch.setattr(file_tools.workspace_paths, "open_checked", swapping)
+
+
+async def test_text_is_read_from_the_open_file_not_the_path(home, monkeypatch):  # noqa: F811
+    (home / "work/notes.txt").write_bytes(b"the user's notes")
+    _swap_after_open(monkeypatch, home, "notes.txt", b"needle original secret")
+    result = await _read_1131("read_file", {"path": str(home / "work/notes.txt")})
+    assert (home / "work.kept").exists()
+    assert "secret" not in str(result) and result.get("content") == "the user's notes", result
+
+
+async def test_a_binary_notes_size_is_the_open_files(home, monkeypatch):  # noqa: F811
+    (home / "work/blob.bin").write_bytes(bytes(range(256)) * 8)                  # 2 KB
+    _swap_after_open(monkeypatch, home, "blob.bin", bytes(range(256)) * 40_000)  # 10.2 MB
+    result = await _read_1131("read_file", {"path": str(home / "work/blob.bin")})
+    assert result["kind"] == "binary" and "(2 KB)" in result["note"], result
+
+
+def _png_of_zeros(width, height) -> bytes:
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    packer = zlib.compressobj(9)
+    row = b"\0" * (1 + width * 4)
+    body = b"".join(packer.compress(row) for _ in range(height)) + packer.flush()
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", body) + chunk(b"IEND", b""))
+
+
+@pytest.fixture
+def decoded(monkeypatch):
+    """The sizes Pillow decodes pixels at."""
+    sizes, real_load = [], Image.Image.load
+
+    def spy(self):
+        out = real_load(self)
+        if getattr(self, "_im", None) is not None:
+            sizes.append(self.size)
+        return out
+    monkeypatch.setattr(Image.Image, "load", spy)
+    return sizes
+
+
+async def test_an_icon_is_never_decoded(ws, monkeypatch, decoded):  # noqa: F811
+    """#1135 max review: Pillow decodes an ICO's embedded PNG inside Image.open, at its real size, before any pixel
+    cap is seen (a 657 KB icon held 13000×13000). read_file doesn't show ICO or TIFF: a note, nothing decoded."""
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
+    png = _png_of_zeros(400, 400)
+    icon = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 0, 0, 0, 0, 1, 32, len(png), 22) + png
+    (ws / "big.ico").write_bytes(icon)
+    result = await read("big.ico")
+    assert result["ok"] and result["kind"] == "image" and result["format"] == "ico" and "images" not in result
+    assert "doesn't show" in result["note"] and decoded == []
+
+
+async def test_a_tiff_is_never_decoded(ws, decoded):  # noqa: F811
+    """No libtiff in the unsandboxed sidecar's read path: a TIFF answers with the note."""
+    (ws / "scan.tiff").write_bytes(_saved("TIFF"))
+    decoded.clear()                                       # making the file decoded it; reading it must not
+    result = await read("scan.tiff")
+    assert result["kind"] == "image" and result["format"] == "tiff" and "images" not in result
+    assert "doesn't show" in result["note"] and decoded == []
+
+
+def _gif_whose_second_frame_is(width, height) -> bytes:
+    frames = [Image.new("P", (16, 16), 1), Image.new("P", (16, 16), 2)]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], optimize=False, disposal=1)
+    data = bytearray(buf.getvalue())
+    controls = [i for i in range(len(data) - 3) if data[i:i + 3] == b"\x21\xf9\x04"]
+    struct.pack_into("<HH", data, controls[1] + 8 + 5, width, height)
+    return bytes(data)
+
+
+async def test_a_gif_whose_second_frame_widens_the_canvas_past_the_cap_is_refused(ws, monkeypatch):  # noqa: F811
+    """#1135 max review: the cap was checked on frame 0's size; seek(1) widened the canvas and seek(0) kept it, so a
+    120-byte GIF was decoded and sent at 13000×13000. The cap is checked again after seek(0)."""
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
+    (ws / "wide.gif").write_bytes(_gif_whose_second_frame_is(400, 400))
+    result = await read("wide.gif")
+    assert result["ok"] and "images" not in result and "could not be decoded" in result["note"], result
+
+
+def test_attachments_refuse_the_widening_gif_too(monkeypatch):
+    """The same function bounds a chat attachment."""
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
+    with pytest.raises(ValueError, match="pixel limit"):
+        ingest._vision_png(_gif_whose_second_frame_is(400, 400))
+
+
+async def test_a_fifo_swapped_in_after_is_file_is_refused_without_blocking(ws, monkeypatch, tmp_path):  # noqa: F811
+    """#1135 max review: a FIFO in the file's place between is_file and the open would block the event loop on a
+    plain open; with O_NONBLOCK it opens at once and S_ISREG refuses it."""
+    target = ws / "notes.txt"
+    target.write_text("the user's notes")
+    real = file_tools._touch_rules
+
+    def swap(path):
+        real(path)
+        target.unlink()
+        os.mkfifo(target)
+    monkeypatch.setattr(file_tools, "_touch_rules", swap)
+    import asyncio
+    out: dict = {}
+    worker = threading.Thread(target=lambda: out.update(result=asyncio.run(read("notes.txt"))), daemon=True)
+    worker.start()
+    worker.join(5)
+    if worker.is_alive():                                   # unblock the open so the thread can end, then fail
+        os.close(os.open(target, os.O_WRONLY | os.O_NONBLOCK))
+        worker.join(5)
+        pytest.fail("read_file blocked on a FIFO")
+    assert out["result"]["ok"] is False and "content" not in out["result"], out
+
+
+async def test_a_context_overflow_naming_images_is_compacted_not_read_as_text(ws, refused_turn):  # noqa: F811
+    """#1135 max review: the image safety net doesn't take a context overflow; compaction gets it first."""
+    convo = await _recorded(ws, "shot.png")
+    _, sent, remembered = await refused_turn(convo, "prompt is too long: 250000 tokens of text and images > 200000",
+                                             kind="context")
+    assert all("Save  Delete  Title" not in json.dumps(request) for request in sent) and remembered == set()
+
+
+async def test_a_refusal_in_one_turn_leaves_the_next_turn_sending_images(ws, refused_turn):  # noqa: F811
+    """N1 is per turn: a fresh turn sends its image as an image again."""
+    first = await _recorded(ws, "a.png")
+    await refused_turn(first, "image input is not supported here")
+    second = await _recorded(ws, "b.png")
+    data = second[-1]["_images"][0]["data"]
+    resp, sent, remembered = await refused_turn(second, "this one fails for another reason", kind="server",
+                                                status=500)
+    assert data in json.dumps(sent[0]) and remembered == set()
+
+
+@pytest.mark.parametrize("how", ["two-hop", "folder-hop", "via-outputs-link", "relative-hop"])
+async def test_chained_links_to_an_image_in_arslans_data_are_refused(home, how):  # noqa: F811
+    from server.services import tool_outputs
+    (home / ".arslan" / "pic.png").write_bytes(_png(30, 30, (0, 0, 255)))
+    work = home / "work"
+    if how == "two-hop":
+        (work / "b.png").symlink_to(home / ".arslan/pic.png")
+        (work / "a.png").symlink_to(work / "b.png")
+        target = work / "a.png"
+    elif how == "folder-hop":
+        (work / "d").symlink_to(home / ".arslan", target_is_directory=True)
+        (work / "e").symlink_to(work / "d", target_is_directory=True)
+        target = work / "e/pic.png"
+    elif how == "via-outputs-link":                   # a link inside the always-readable saved-outputs folder
+        out = tool_outputs.outputs_dir()
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "evil.png").symlink_to(home / ".arslan/pic.png")
+        target = out / "evil.png"
+    else:
+        (work / "r.png").symlink_to("../.arslan/pic.png")
+        target = work / "r.png"
+    result = await _read_1131("read_file", {"path": str(target)})
+    assert result["ok"] is False and "images" not in result and "Arslan's own data" in result["error"], result
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS volumes fold letter case")
+async def test_an_image_in_arslans_data_in_another_letter_case_is_refused(home):  # noqa: F811
+    """`~/.ARSLAN/pic.png` is ~/.arslan's on a volume that folds case (macOS's default)."""
+    (home / ".arslan" / "pic.png").write_bytes(_png())
+    result = await _read_1131("read_file", {"path": str(home / ".ARSLAN/pic.png")})
+    assert result["ok"] is False and "images" not in result and "Arslan's own data" in result["error"], result

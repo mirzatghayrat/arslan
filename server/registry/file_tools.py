@@ -326,9 +326,13 @@ _IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF
 _HEIF_BRANDS = {b"heic": "heic", b"heix": "heic", b"heim": "heic", b"heis": "heic", b"hevc": "heic", b"hevx": "heic",
                 b"mif1": "heic", b"msf1": "heic", b"avif": "avif", b"avis": "avif"}
 # The one decoder Pillow may try for each, so a file is decoded as what its bytes said it is (#1135 review L3).
-_PILLOW_FORMAT = {"png": "PNG", "jpeg": "JPEG", "gif": "GIF", "tiff": "TIFF", "webp": "WEBP", "bmp": "BMP",
-                  "ico": "ICO", "heic": "HEIF", "avif": "AVIF"}
+_PILLOW_FORMAT = {"png": "PNG", "jpeg": "JPEG", "gif": "GIF", "webp": "WEBP", "bmp": "BMP", "heic": "HEIF",
+                  "avif": "AVIF"}
 _IMAGE_KINDS = frozenset(_PILLOW_FORMAT)
+# Images read_file knows but never decodes (#1135 max review): Pillow decodes an ICO's embedded PNG inside
+# Image.open, at its real size, before any pixel cap (a 657 KB icon held 13000x13000); and TIFF would bring libtiff
+# into the unsandboxed sidecar's read path. Each answers with a note.
+_IMAGES_NOT_SHOWN = frozenset({"ico", "tiff"})
 _BMP_HEADERS = {12, 40, 52, 56, 64, 108, 124}          # the BITMAPINFOHEADER family's sizes
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 # A share of control bytes (not tab, newlines, form feed, backspace, escape, nor NUL) above which a head is binary.
@@ -459,6 +463,10 @@ class ReadFileExecutor:
                 kind = _sniff(head)
                 if kind in _IMAGE_KINDS:
                     return await _read_image(handle, head, info.st_size, rel, kind)
+                if kind in _IMAGES_NOT_SHOWN:
+                    return {"ok": True, "path": rel, "kind": "image", "format": kind,
+                            "note": f"This is a {kind.upper()} image, a format read_file doesn't show; it shows PNG, "
+                                    "JPEG, GIF, WebP, BMP and HEIC images."}
                 if kind is not None:
                     what = "a PDF" if kind == "pdf" else "a binary file"
                     return {"ok": True, "path": rel, "kind": kind,

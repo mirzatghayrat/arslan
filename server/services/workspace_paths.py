@@ -574,7 +574,9 @@ def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
     descriptor's path): inside a read root (by identity) and not Arslan's own data. Yields the open file (binary, at its
     start) and its fstat; every read after the check goes through it (#1135: read_file's sniff, image and text).
     PathEscape (ArslanData) or OSError otherwise."""
-    fd = os.open(path, os.O_RDONLY | (getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW))
+    # O_NONBLOCK: a FIFO swapped in after the caller's is_file opens at once (S_ISREG then refuses it) instead of
+    # blocking the event loop until a writer comes (#1135 max review). A regular file's reads are unaffected.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW))
     try:
         real = fd_path(fd)
         info = os.fstat(fd)
