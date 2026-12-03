@@ -88,8 +88,9 @@ this into `docs/releases/v0.1.66.md`.
   whole home folder as the working folder. How to fix it is being decided (#1113).
 - Outside the sandbox, `rsync --delete` into a folder outside the working folder deletes files there with no card
   that says so: under Full access with no card at all, and under "Ask only when risky" once the conversation may
-  run commands outside the sandbox. In the sandbox it can't. Meanwhile, keep such work in the sandbox, or use "Ask
-  every step", where every command shows its card. How to fix it is being decided (#1114).
+  run commands outside the sandbox. In the sandbox it can't. A separate `mv` of files out of such a folder isn't
+  read as a delete either. Meanwhile, keep such work in the sandbox, or use "Ask every step", where every command
+  shows its card. How to fix it is being decided (#1114).
 - In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
   see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it
   can tell that something it can't see held back an earlier write of its own. The fix comes in beta.2. The three cases:
