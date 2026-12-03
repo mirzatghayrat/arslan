@@ -217,11 +217,12 @@ class MemoryRepository:
         (`_SENSITIVITY`; secret binds as unknown, the edit paths' spelling), in use (`_USE`), and in status (a match
         that waits, is paused, quarantined or superseded never yields an active entry: INB2's "a waiting one keeps
         waiting", the user's no, a review). I1 wins over I2.
-        I2, its result (fields, id, version, saved or waiting; `memory_tools_v2._answer`) never depends on an entry its
-        context can't show: it lands on a same-words entry it may see; else, unchanged, on the newest hidden one its
-        writer already holds (those match one for one whatever else is hidden); else it is a fresh entry, with no
-        `dedup_key` beside a same-words one. A hidden entry's id never reaches the writer. `wait` (an entry that would
-        take effect waits for the user, "To sort") and I1's binds set only a fresh entry's state."""
+        I2, what its writer is answered (`memory_tools_v2._answer`: that it was recorded, the id, and `waits` from its
+        own decision) never depends on an entry its context can't show: it lands on a same-words entry it may see;
+        else, unchanged, on the newest hidden one its writer already holds (those match one for one whatever else is
+        hidden); else it is a fresh entry, with no `dedup_key` beside a same-words one. A hidden entry's id never
+        reaches the writer. `wait` (an entry that would take effect waits for the user, "To sort") and I1's binds set
+        only a fresh entry's state."""
         if (write.kind == "experience" and actor.origin != "user" and write.review_at is None
                 and _NAMES_A_VERSION.search(write.content)):
             write = write.model_copy(update={"review_at": datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)})
@@ -485,6 +486,18 @@ class MemoryRepository:
             MemoryEntry.dedup_key == dedup_key, MemoryEntry.id != entry_id).limit(1))
         if holder is not None and shows is not None and not await shows(holder.id):
             dedup_key, holder = None, None                                               # I3
+            # The refusal below then follows what the writer sees, never which entry holds the key: an entry it sees
+            # with these words in this scope refuses as the holder would. One made beside a hidden entry has no key
+            # (`create`), so without this the hidden entry's presence decided the answer (#1117 round 4, the
+            # cross-writer differential: a replace onto the model's own words beside an expired entry).
+            for row in (await self.db.scalars(select(MemoryEntry).where(
+                    MemoryEntry.owner_id == actor.owner_id, MemoryEntry.id != entry_id, MemoryEntry.kind == write.kind,
+                    MemoryEntry.scope_kind == write.scope.kind, MemoryEntry.scope_id == write.scope.id,
+                    MemoryEntry.normalized_hash == digest, MemoryEntry.status != "deleted",
+            ).order_by(MemoryEntry.created_at))).all():
+                if await shows(row.id):
+                    holder = row
+                    break
         if holder is not None and digest == entry.normalized_hash and (write.kind, write.scope.kind, write.scope.id) == (
                 entry.kind, entry.scope_kind, entry.scope_id):
             # An edit that keeps the entry's own words, kind and scope while another entry holds their key (one made

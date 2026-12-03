@@ -27,6 +27,7 @@ from tests.server.test_s64_0_outside_content_gaps import judge  # noqa: F401  (t
 
 from arslan.companion.contracts import ResourceRef
 from arslan.companion.memory import MemoryActor, MemoryError, MemoryScope, MemoryWrite
+from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 CID = "c-inb2"
 HOST = ToolCaller(actor="host", spawn_id=None, conversation_id=CID)
@@ -96,10 +97,10 @@ async def _reason(db, entry_id) -> str:
 @pytest.mark.parametrize("tool", ["remember", "memory_note"])
 async def test_present_in_a_clean_conversation_an_ordinary_about_you_takes_effect(memory, tool):
     out = await _write(tool, "The user prefers short answers")
-    assert out["ok"] is True and out["status"] == "active" and out["saved"] is True
+    assert out["ok"] is True and (await became(out)) == "active"
     # Visible and undoable, like a fact noticed after a turn: the chat line reads "remembered … [Undo]".
     assert [(f["type"], f["entry_id"], f["version"]) for f in memory.frames] == [
-        ("fact_saved", out["id"], out["version"])]
+        ("fact_saved", out["id"], (await version_of(out)))]
 
 
 async def test_it_is_marked_as_arslans_about_you_and_follows_the_cloud_setting(memory):
@@ -115,12 +116,12 @@ async def test_it_is_marked_as_arslans_about_you_and_follows_the_cloud_setting(m
 
 async def test_another_conversation_reading_outside_content_does_not_matter(memory):
     await _run(memory, read_outside=True, cid="c-other")
-    assert (await _write("remember", "The user prefers short answers"))["status"] == "active"
+    assert (await became((await _write("remember", "The user prefers short answers")))) == "active"
 
 
 async def test_the_runs_own_row_is_not_counted_while_it_runs(memory):
     current = await _run(memory, read_outside=None)
-    assert (await _write("remember", "The user prefers short answers", ctx=_ctx(current)))["status"] == "active"
+    assert (await became((await _write("remember", "The user prefers short answers", ctx=_ctx(current))))) == "active"
 
 
 # -- waits: read outside content ---------------------------------------------------------------------
@@ -131,26 +132,26 @@ async def test_an_earlier_turn_that_read_outside_content_keeps_about_you_waiting
     and its "about you" still waits."""
     await _run(memory, read_outside=earlier)
     out = await _write("remember", "The user's company uses Jira")
-    assert out["status"] == "proposed" and out["requires_confirmation"] is True
+    assert (await became(out)) == "proposed" and (await became(out)) == "proposed"
     assert await _reason(memory, out["id"]) == "external_seen"
 
 
 async def test_this_turn_reading_outside_content_keeps_it_waiting(memory):
     out = await _write("memory_note", "The user's company uses Jira", outside=True)
-    assert out["status"] == "proposed" and await _reason(memory, out["id"]) == "external_seen"
+    assert (await became(out)) == "proposed" and await _reason(memory, out["id"]) == "external_seen"
 
 
 async def test_a_job_still_running_in_the_conversation_counts_as_outside(memory):
     """A job's run in the same conversation has no record until it ends."""
     await _run(memory, read_outside=None)
-    assert (await _write("remember", "The user prefers tea"))["status"] == "proposed"
+    assert (await became((await _write("remember", "The user prefers tea")))) == "proposed"
 
 
 # -- waits: nobody present -----------------------------------------------------------------------------
 
 async def test_a_turn_off_the_allowlist_keeps_about_you_waiting(memory):
     out = await _write("remember", "The user prefers short answers", present=False)
-    assert out["status"] == "proposed" and await _reason(memory, out["id"]) == "not_present"
+    assert (await became(out)) == "proposed" and await _reason(memory, out["id"]) == "not_present"
 
 
 def test_presence_is_off_unless_an_allowlisted_entry_turns_it_on():
@@ -186,14 +187,14 @@ async def test_a_background_job_reads_not_present_even_when_a_present_turn_start
 ])
 async def test_a_sensitive_about_you_waits_and_the_chat_line_asks_about_that_one(memory, text):
     out = await _write("remember", text)
-    assert out["status"] == "proposed" and await _reason(memory, out["id"]) == "sensitive"
+    assert (await became(out)) == "proposed" and await _reason(memory, out["id"]) == "sensitive"
     [frame] = memory.frames
     async with memory() as session:
         proposal = (await session.scalars(select(MemoryProposal).where(
             MemoryProposal.target_entry_id == out["id"]))).one()
     assert frame["type"] == "memory_proposed" and frame["proposal_id"] == proposal.id
     assert (frame["entry_id"], frame["version"], frame["content"], frame["reason"]) == (
-        out["id"], out["version"], text, "sensitive")
+        out["id"], (await version_of(out)), text, "sensitive")
 
 
 @pytest.mark.parametrize("present,outside,reason", [
@@ -207,7 +208,7 @@ async def test_a_sensitive_about_you_first_names_whatever_else_stopped_it(memory
     present, waits for that reason in 待整理, with no question in the chat: a page must never get a one-click
     keep under the reply."""
     out = await _write("remember", "The user's family visits on Sundays", present=present, outside=outside)
-    assert out["status"] == "proposed" and await _reason(memory, out["id"]) == reason
+    assert (await became(out)) == "proposed" and await _reason(memory, out["id"]) == reason
     [frame] = memory.frames
     assert (frame["type"], frame["reason"], frame["sensitive"]) == ("memory_proposed", reason, True)
 
@@ -241,10 +242,10 @@ def test_a_child_process_is_not_family():
 
 async def test_a_supersede_and_a_note_replace_stay_proposals(memory):
     first = await _write("memory_note", "The user prefers short answers")
-    assert first["status"] == "active"
+    assert (await became(first)) == "active"
     replaced = await _write("memory_note", "The user prefers very short answers", action="replace",
                             entry={"id": first["id"]})
-    assert replaced["status"] == "proposed"
+    assert (await became(replaced)) == "proposed"
 
 
 @pytest.mark.parametrize("flag", ["no_learning", "temporary"])
@@ -269,22 +270,22 @@ async def test_an_earlier_turn_of_the_same_run_that_read_outside_content_keeps_i
         untrusted.mark_external()
         run_trace.record_outside(untrusted.end_turn(token))
         out = await _write("remember", "The user prefers short answers")
-    assert out["status"] == "proposed" and await _reason(memory, out["id"]) == "external_seen"
+    assert (await became(out)) == "proposed" and await _reason(memory, out["id"]) == "external_seen"
 
 
 async def test_with_no_conversation_to_check_about_you_waits(memory):
     """F7: nothing to check means nothing is known to be clean."""
     out = await _write("remember", "The user prefers short answers", ctx=_ctx(cid=None))
-    assert out["status"] == "proposed"
+    assert (await became(out)) == "proposed"
 
 
 async def test_a_remember_supersede_in_a_present_clean_turn_stays_a_proposal(memory):
     """F6: only a new entry takes effect directly; Arslan's edit of one waits, present and clean or not."""
     first = await _write("remember", "The user prefers short answers")
-    assert first["status"] == "active"
+    assert (await became(first)) == "active"
     out = await _write("remember", "The user prefers very short answers", action="supersede",
-                       entry={"target_id": first["id"], "expected_version": first["version"]})
-    assert out["status"] == "proposed"
+                       entry={"target_id": first["id"], "expected_version": (await version_of(first))})
+    assert (await became(out)) == "proposed"
     assert await _entry(memory, first["id"]) == ("active", "normal", "local_only", "The user prefers short answers")
 
 
@@ -451,7 +452,7 @@ async def test_keeping_a_proposal_checks_its_own_version_as_well_as_the_one_show
     """#475 recheck, G3: the version the line showed is checked in addition to the proposal's own."""
     waiting = await _write("remember", "The user's family visits on Sundays")
     async with repository() as repo:
-        changed = await repo.revise(waiting["id"], waiting["version"], MemoryWrite(
+        changed = await repo.revise(waiting["id"], (await version_of(waiting)), MemoryWrite(
             content="The user's family visits on Saturdays", kind="preference", scope=MemoryScope(kind="global"),
             sensitive_acknowledged=True), USER)
     with pytest.raises(MemoryError, match="memory_version_conflict"):
@@ -464,14 +465,15 @@ async def test_the_chat_lines_no_is_refused_once_the_entry_changed(memory):
     """The chat line's two buttons name the version they showed: a "No" for an entry that changed since is
     refused (the line then points to Memory), and 待整理's own "No", which names none, works as before."""
     waiting = await _write("remember", "The user's family visits on Sundays")
+    shown = await version_of(waiting)                                 # the version the chat line showed
     async with repository() as repo:
-        await repo.revise(waiting["id"], waiting["version"],
+        await repo.revise(waiting["id"], shown,
                           MemoryWrite(content="The user's family visits on Saturdays", kind="preference",
                                       scope=MemoryScope(kind="global"), sensitive_acknowledged=True), USER)
     with pytest.raises(MemoryError, match="memory_version_conflict"):
         async with repository() as repo:
             await repo.resolve_proposal((await _proposal_id(memory, waiting["id"])), accept=False, actor=USER,
-                                        expected_version=waiting["version"])
+                                        expected_version=shown)
     assert await _pending(memory, waiting["id"]) == 1
     async with repository() as repo:
         await repo.resolve_proposal((await _proposal_id(memory, waiting["id"])), accept=False, actor=USER)
@@ -609,23 +611,23 @@ THERAPY = "The user sees a therapist on Tuesdays"           # no keyword catches
 @pytest.mark.parametrize("tool", ["remember", "memory_note"])
 async def test_arslans_sensitive_flag_makes_an_about_you_wait_and_ask(memory, tool):
     out = await _write(tool, THERAPY, entry={"sensitive": True})
-    assert out["status"] == "proposed" and await _reason(memory, out["id"]) == "sensitive"
+    assert (await became(out)) == "proposed" and await _reason(memory, out["id"]) == "sensitive"
     assert (await _entry(memory, out["id"]))[:3] == ("proposed", "sensitive", "local_only")
     # The chat line's one question, bound to this proposal.
     assert [(f["type"], f["sensitive"]) for f in memory.frames] == [("memory_proposed", True)]
 
 
 async def test_without_the_flag_the_same_words_take_effect(memory):
-    assert (await _write("memory_note", THERAPY))["status"] == "active"
+    assert (await became((await _write("memory_note", THERAPY)))) == "active"
 
 
 async def test_anything_but_false_counts_as_the_flag(memory):
-    assert (await _write("memory_note", THERAPY, entry={"sensitive": "yes"}))["status"] == "proposed"
+    assert (await became((await _write("memory_note", THERAPY, entry={"sensitive": "yes"})))) == "proposed"
 
 
 async def test_false_never_loosens_what_the_keywords_or_the_entry_say(memory):
     out = await _write("remember", "The user's daughter is called Ada", entry={"sensitive": False})
-    assert out["status"] == "proposed" and await _reason(memory, out["id"]) == "sensitive"
+    assert (await became(out)) == "proposed" and await _reason(memory, out["id"]) == "sensitive"
     async with repository() as repo:
         mine = await repo.create(MemoryWrite(content=THERAPY, kind="preference", scope=MemoryScope(kind="global"),
                                              sensitivity="sensitive", sensitive_acknowledged=True), USER)
@@ -639,7 +641,7 @@ async def test_false_never_loosens_what_the_keywords_or_the_entry_say(memory):
 
 async def test_the_flag_on_an_edit_makes_the_proposal_sensitive_and_the_users_yes_keeps_it(memory):
     first = await _write("memory_note", "The user is seeing someone")
-    assert first["status"] == "active"
+    assert (await became(first)) == "active"
     await _write("memory_note", "The user is seeing someone new", action="replace",
                  entry={"id": first["id"], "sensitive": True})
     async with memory() as session:
@@ -654,7 +656,7 @@ async def test_the_flag_on_an_edit_makes_the_proposal_sensitive_and_the_users_ye
 async def test_the_flag_on_a_remember_supersede_makes_the_proposal_sensitive(memory):
     first = await _write("remember", "The user is seeing someone")
     await _write("remember", "The user is seeing someone new", action="supersede",
-                 entry={"target_id": first["id"], "expected_version": first["version"], "sensitive": True})
+                 entry={"target_id": first["id"], "expected_version": (await version_of(first)), "sensitive": True})
     async with memory() as session:
         proposal = (await session.scalars(select(MemoryProposal).where(
             MemoryProposal.target_entry_id == first["id"], MemoryProposal.status == "pending"))).one()

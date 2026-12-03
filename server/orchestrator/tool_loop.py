@@ -853,6 +853,10 @@ async def run_native(**kwargs) -> dict:
     outer_limits = context_window.enter()
     # S2a-1 piece 5: the saved outputs of this turn belong to its conversation (a command may read them).
     copies_of = tool_outputs.conversation.set(request.conversation_id)
+    # v0.1.66 (#1120 audit): the turn a refused request option is counted in (param_heal's second strike).
+    from arslan.llm import param_heal
+    this_run = param_heal.Run()
+    this_turn = param_heal.TURN.set(this_run)
     try:
         result = await _run_native(request, state)
         if isinstance(result, dict):
@@ -898,8 +902,10 @@ async def run_native(**kwargs) -> dict:
             background_jobs.note_wall_closing(await _stop_records(request, state))
         raise
     finally:
-        # First, so a raise below (end_turn, record_outside) can't leak this run's limits into the run around it.
+        # First, so a raise below (end_turn, record_outside) can't leak this run's limits or turn into the run around it.
+        this_run.end()                 # #1124 review: a later run's strike counts as a second only after this
         context_window.leave(outer_limits)
+        param_heal.TURN.reset(this_turn)
         # K9b: a message read after the last batch that no request carried (the turn stopped, hit its limit
         # or failed first) goes back to its sender, to run once as a turn of its own.
         for steer in state.steers:
@@ -1357,6 +1363,19 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
                 "stop_reason": "model_error_after_text", "history_compacted": history_compacted}
     if stream is not None:
         stream.finish()
+    if not _server_trims(a, turn_state):
+        # v0.1.66 (#1120 with #1112): a refusal inside this call (a strike on the betas, the legacy switch) ends
+        # server-side trimming here, so this call's own tool results come at today's limits, not only the next step's.
+        from server.orchestrator import context_window
+        context_window.use(context_window.Limits())
+    from server.orchestrator import model_step
+    if (owed := model_step.basic_mode_owed(a)) is not None:
+        # v0.1.66: the account refused newer request options (a 403): said once per model, after an answered call
+        from server.services import runtime_messages
+        provider, refused = owed
+        request.emit({"type": "note", "text": runtime_messages.basic_mode_note(
+            refused, await runtime_messages.selected_locale(), provider=provider)})
+        model_step.basic_mode_told(a)
     if drops.changed:              # a refused MCP schema was left out: the rest of the turn too
         drops.changed = False
         wired = drops.keep(wired)
