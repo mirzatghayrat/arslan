@@ -46,18 +46,41 @@ _MESSAGE = re.compile(r'"message"\s*:\s*("(?:[^"\\]|\\.)*")')
 SAID_CAP = 200
 
 
-def _provider_said(raw: str) -> str:
-    """The provider's error.message from the body in `raw`, without control or format characters, spaces collapsed,
-    cut at SAID_CAP; "" when there is none."""
+def _body_message(exc: BaseException | None) -> str | None:
+    """error.message from the whole body of the provider's error, along the `raise ... from` chain (as `_call_of`).
+    The audit's read of #1120: the error's text holds only the first 500 characters (`model_call._excerpt`), so a long
+    message there has no closing quote and `_MESSAGE` finds nothing."""
+    import json
+    import httpx
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        response = getattr(exc, "response", None)
+        if isinstance(response, httpx.Response):
+            try:
+                err = json.loads(response.text or "").get("error")
+            except Exception:  # noqa: BLE001 — an unread, unreadable or non-JSON body: the text's excerpt instead
+                return None
+            message = err.get("message") if isinstance(err, dict) else None
+            return message if isinstance(message, str) else None
+        exc = exc.__cause__
+    return None
+
+
+def _provider_said(raw: str, exc: BaseException | None = None) -> str:
+    """The provider's error.message, from the whole body of `exc` where it has one, else from the body in `raw`, without
+    control or format characters, spaces collapsed, cut at SAID_CAP; "" when there is none."""
     import json
     import unicodedata
-    found = _MESSAGE.search(raw)
-    if found is None:
-        return ""
-    try:
-        text = json.loads(found.group(1))
-    except ValueError:
-        return ""
+    text = _body_message(exc)
+    if text is None:
+        found = _MESSAGE.search(raw)
+        if found is None:
+            return ""
+        try:
+            text = json.loads(found.group(1))
+        except ValueError:
+            return ""
     # Control characters (line breaks, tabs, escapes) become spaces; format ones (bidi overrides, zero-width) go.
     kept = (" " if unicodedata.category(ch) == "Cc" else ch for ch in str(text) if unicodedata.category(ch) != "Cf")
     text = " ".join("".join(kept).split())
@@ -167,7 +190,7 @@ async def error_frame(exc: Exception, *, code="LLM_ERROR", had_images=False) -> 
         if category:
             messages = {locale: provider.render(category, locale) for locale in provider.MESSAGES}
         elif (found := "model_access" if _ACCESS.search(raw) else "model_missing" if _MISSING.search(raw) else None):
-            said = _provider_said(raw)
+            said = _provider_said(raw, exc)
             messages = {locale: (runtime_messages.render(f"{found}_named", locale, model=call["model"],
                                                          provider=call["provider"]) if call
                                  else runtime_messages.render(found, locale))
