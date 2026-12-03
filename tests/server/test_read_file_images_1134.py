@@ -665,7 +665,7 @@ async def test_an_icon_is_never_decoded(ws, monkeypatch, decoded):  # noqa: F811
     (ws / "big.ico").write_bytes(icon)
     result = await read("big.ico")
     assert result["ok"] and result["kind"] == "image" and result["format"] == "ico" and "images" not in result
-    assert "doesn't show" in result["note"] and decoded == []
+    assert "doesn't show" in result["note"] and (400, 400) not in decoded   # other code may decode small palettes
 
 
 async def test_a_tiff_is_never_decoded(ws, decoded):  # noqa: F811
@@ -674,7 +674,7 @@ async def test_a_tiff_is_never_decoded(ws, decoded):  # noqa: F811
     decoded.clear()                                       # making the file decoded it; reading it must not
     result = await read("scan.tiff")
     assert result["kind"] == "image" and result["format"] == "tiff" and "images" not in result
-    assert "doesn't show" in result["note"] and decoded == []
+    assert "doesn't show" in result["note"] and (24, 16) not in decoded
 
 
 def _gif_whose_second_frame_is(width, height) -> bytes:
@@ -687,22 +687,22 @@ def _gif_whose_second_frame_is(width, height) -> bytes:
     return bytes(data)
 
 
-async def test_a_gif_whose_second_frame_widens_the_canvas_past_the_cap_is_refused(ws, monkeypatch):  # noqa: F811
-    """#1135 max review: the cap was checked on frame 0's size; seek(1) widened the canvas and seek(0) kept it, so a
-    120-byte GIF was decoded and sent at 13000×13000. The cap is checked again after seek(0)."""
+async def test_a_gif_whose_second_frame_widens_the_canvas_is_shown_at_frame_0s_size(ws, monkeypatch):  # noqa: F811
+    """#1135 max review: seek(1) widened the canvas and seek(0) kept it, so a 120-byte GIF was decoded and sent at
+    13000×13000. The frames are probed without seeking (`is_animated`): frame 0 is shown at its own size."""
     from server.services import ingest
     monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
     (ws / "wide.gif").write_bytes(_gif_whose_second_frame_is(400, 400))
     result = await read("wide.gif")
-    assert result["ok"] and "images" not in result and "could not be decoded" in result["note"], result
+    assert result["images"] and (result["width"], result["height"]) == (16, 16), result
 
 
-def test_attachments_refuse_the_widening_gif_too(monkeypatch):
+def test_attachments_decode_the_widening_gif_at_frame_0s_size_too(monkeypatch):
     """The same function bounds a chat attachment."""
     from server.services import ingest
     monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
-    with pytest.raises(ValueError, match="pixel limit"):
-        ingest._vision_png(_gif_whose_second_frame_is(400, 400))
+    png, multiple = ingest._vision_png(_gif_whose_second_frame_is(400, 400))
+    assert _size(png) == (16, 16) and multiple
 
 
 async def test_a_fifo_swapped_in_after_is_file_is_refused_without_blocking(ws, monkeypatch, tmp_path):  # noqa: F811
@@ -780,3 +780,90 @@ async def test_an_image_in_arslans_data_in_another_letter_case_is_refused(home):
     (home / ".arslan" / "pic.png").write_bytes(_png())
     result = await _read_1131("read_file", {"path": str(home / ".ARSLAN/pic.png")})
     assert result["ok"] is False and "images" not in result and "Arslan's own data" in result["error"], result
+
+
+# ── follow-up after #1135's max review round 2 ───────────────────────────────────────────────────────────────────
+
+def _gif_disposing_a_wide_second_frame(width, height) -> bytes:
+    """Two 16x16 frames; frame 1 disposes to the background (2) with transparency, and its extent is rewritten to
+    width x height: Pillow builds that disposal canvas when it seeks to the frame."""
+    frames = [Image.new("P", (16, 16), 1), Image.new("P", (16, 16), 2)]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], optimize=False, disposal=2,
+                   transparency=0)
+    data = bytearray(buf.getvalue())
+    controls = [i for i in range(len(data) - 3) if data[i:i + 3] == b"\x21\xf9\x04"]
+    struct.pack_into("<HH", data, controls[1] + 8 + 5, width, height)
+    return bytes(data)
+
+
+@pytest.fixture
+def allocated(monkeypatch):
+    """The sizes Pillow fills a canvas at (a GIF's disposal canvas is one)."""
+    import PIL.Image
+    sizes, real_fill = [], PIL.Image.core.fill
+
+    def spy(mode, size, *rest):
+        sizes.append(tuple(size))
+        return real_fill(mode, size, *rest)
+    monkeypatch.setattr(PIL.Image.core, "fill", spy)
+    return sizes
+
+
+async def test_a_gif_is_probed_for_frames_without_building_a_later_frames_canvas(ws, allocated):  # noqa: F811
+    """#1135 max review round 2: seek(1) built frame 1's disposal canvas (about +677 MB for a huge extent) before the
+    pixel re-check. `is_animated` probes without it; the image is shown at frame 0's size, and that is the size said."""
+    (ws / "wide.gif").write_bytes(_gif_disposing_a_wide_second_frame(4000, 4000))
+    allocated.clear()
+    result = await read("wide.gif")
+    assert all(w * h <= 16 * 16 for w, h in allocated), allocated
+    assert result["images"] and (result["width"], result["height"]) == (16, 16)
+    assert result["content"] == "An image (16×16 px). Only its first frame is in it."
+
+
+@pytest.mark.parametrize("decoders, listed, unlisted", [({"HEIF", "AVIF"}, ["HEIC", "AVIF"], []),
+                                                        ({"AVIF"}, ["AVIF"], ["HEIC"]),
+                                                        (set(), [], ["HEIC", "AVIF"])],
+                         ids=["both", "avif-only", "neither"])
+async def test_the_note_lists_only_the_formats_this_mac_shows(ws, monkeypatch, decoders, listed, unlisted):  # noqa: F811
+    from PIL import Image
+    Image.init()
+    kept = {k: v for k, v in Image.OPEN.items() if k not in ("HEIF", "AVIF")}
+    monkeypatch.setattr(Image, "OPEN", {**kept, **{k: Image.OPEN.get(k, (None, None)) for k in decoders}})
+    (ws / "icon.ico").write_bytes(struct.pack("<HHH", 0, 1, 1) + b"\0" * 64)
+    note = (await read("icon.ico"))["note"]
+    assert note.startswith("This is an ICO image") and all(name in note for name in ("PNG", "JPEG", "GIF", "WebP", "BMP"))
+    assert all(name in note for name in listed) and not any(name in note for name in unlisted), note
+
+
+async def test_a_tiff_note_says_a_tiff(ws):  # noqa: F811
+    (ws / "scan.tiff").write_bytes(b"II*\x00" + b"\0" * 64)
+    assert (await read("scan.tiff"))["note"].startswith("This is a TIFF image")
+
+
+async def test_edit_file_refuses_a_fifo_swapped_in_without_blocking(home, monkeypatch):  # noqa: F811
+    """#1135 max review round 2: edit_file's read (`_read_inside`) opened without O_NONBLOCK, so a FIFO swapped in
+    after its check hung the event loop."""
+    target = home / "work/notes.txt"
+    target.write_text("the user's notes")
+    real = file_tools.workspace_paths.open_inside
+
+    def swapped(pin, parts, **kw):                       # the folder is open; the file is opened right after this
+        folder = real(pin, parts, **kw)
+        if target.is_file() and not kw.get("make"):
+            target.unlink()
+            os.mkfifo(target)
+        return folder
+    monkeypatch.setattr(file_tools.workspace_paths, "open_inside", swapped)
+    import asyncio
+    out: dict = {}
+    args = {"path": str(target), "old_string": "the user's", "new_string": "x"}
+    worker = threading.Thread(target=lambda: out.update(result=asyncio.run(file_tools.EditFileExecutor().execute(args))),
+                              daemon=True)
+    worker.start()
+    worker.join(5)
+    if worker.is_alive():
+        os.close(os.open(target, os.O_WRONLY | os.O_NONBLOCK))
+        worker.join(5)
+        pytest.fail("edit_file blocked on a FIFO")
+    assert out["result"]["ok"] is False, out
