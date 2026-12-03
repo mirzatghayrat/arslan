@@ -256,7 +256,9 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
                 raise
             resp = await mc.call_with_recovery(_once_shown(call.request, step), state, remaining_s=remaining)
     _note_basic_mode(call)
-    return await _recover_truncation(a, resp, call.request, state, remaining, step)
+    provider = getattr(a, "_provider", None)
+    streamed = call.native and bool(getattr(provider, "streams_tool_calls", lambda: False)())
+    return await _recover_truncation(a, resp, call.request, state, remaining, step, streamed=streamed)
 
 
 def _note_basic_mode(call: _Call) -> None:
@@ -539,16 +541,20 @@ def _replaced(resp, **fields):
     return clone
 
 
-async def _recover_truncation(a, resp, request, state, remaining, step=None):
+async def _recover_truncation(a, resp, request, state, remaining, step=None, *, streamed=False):
     """finish_reason == "length": raise to the endpoint's ceiling once, then
     continue a cut answer. A cut caused by the work budget is not raised (that
     would spin: raise -> clamp -> cut). Per-turn caps live on `state`. Once the
-    answer was shown as it was written (K8a), only continuing it is allowed."""
+    answer was shown as it was written (K8a), only continuing it is allowed.
+    `streamed`: the request went through `chat_trajectory` to an endpoint that streams, so it opened at
+    the provider's `streamed_max_tokens` where it has one (Claude on Anthropic's host, v0.1.66)."""
     from server.orchestrator import model_call as mc
     if getattr(resp, "finish_reason", None) != "length" or _output_clamped():
         return resp
     provider = getattr(a, "_provider", None)
     ceiling, current_max = getattr(provider, "output_ceiling", None), getattr(provider, "max_tokens", None)
+    if streamed:
+        current_max = getattr(provider, "streamed_max_tokens", current_max)
     raise_to = ceiling if isinstance(ceiling, int) and isinstance(current_max, int) and ceiling > current_max else None
     if raise_to and state.output_raises < 2 and not state.exhausted and not (step is not None and step.released):
         state.output_raises += 1

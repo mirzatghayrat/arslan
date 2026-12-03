@@ -206,7 +206,17 @@ async def test_non_streamed_reply_gets_the_same_first_byte_timeout_as_openai():
     assert seen["read"] == 300.0 and seen["connect"] == 15.0
 
 
-async def test_a_cut_reply_is_raised_then_continued_through_the_real_loop(monkeypatch):
+@pytest.mark.parametrize("base_url, replies, caps", [
+    # Another Anthropic-protocol endpoint opens at 8,192: a cut is re-sent at the ceiling, then continued.
+    ("https://api.example.test/anthropic", [("Hel", "max_tokens"), ("Hello wor", "max_tokens"), ("ld.", "end_turn")],
+     [8192, 16384, 16384]),
+    # Anthropic's host streams the turn's steps, which open at the ceiling (v0.1.66, E4): a cut is continued,
+    # never re-sent whole (tests/llm/test_claude_opens_at_ceiling.py).
+    ("", [("Hello wor", "max_tokens"), ("ld.", "end_turn")], [16384, 16384]),
+    # The legacy-protocol rollback on Anthropic's host is not streamed: it opens at 8,192 and is raised.
+    ("legacy", [("Hel", "max_tokens"), ("Hello wor", "max_tokens"), ("ld.", "end_turn")], [8192, 16384, 16384]),
+])
+async def test_a_cut_reply_is_raised_then_continued_through_the_real_loop(monkeypatch, base_url, replies, caps):
     """End to end through run_native (the legacy rendering Anthropic gets): a
     reply cut at max_tokens is re-sent at the ceiling, then continued — before,
     this provider had no ceiling, so a cut reply stayed cut."""
@@ -214,8 +224,14 @@ async def test_a_cut_reply_is_raised_then_continued_through_the_real_loop(monkey
     from arslan.llm.adapter import LLMAdapter
     from server.orchestrator import model_call, tool_loop
 
-    replies = [("Hel", "max_tokens"), ("Hello wor", "max_tokens"), ("ld.", "end_turn")]
+    replies = list(replies)
     sent: list = []
+    if base_url == "legacy":
+        monkeypatch.setenv("ARSLAN_TOOL_PROTOCOL", "legacy")
+        base_url = ""
+        streamed = False
+    else:
+        streamed = base_url == ""
 
     def handler(request):
         sent.append(json.loads(request.content))
@@ -228,7 +244,7 @@ async def test_a_cut_reply_is_raised_then_continued_through_the_real_loop(monkey
         return None
     monkeypatch.setattr(model_call, "sleep", no_sleep)
     adapter = LLMAdapter("anthropic", "claude-sonnet-5-5", api_key="k")
-    adapter._provider = AnthropicProvider(model="claude-sonnet-5-5", api_key="k",
+    adapter._provider = AnthropicProvider(model="claude-sonnet-5-5", api_key="k", base_url=base_url,
                                           transport=httpx.MockTransport(handler))
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: adapter)
 
@@ -239,5 +255,6 @@ async def test_a_cut_reply_is_raised_then_continued_through_the_real_loop(monkey
                                          emit=lambda e: None, on_chunk=lambda c: None,
                                          resolve_tools=tools)
     assert out["final"] == "Hello world."
-    assert [b["max_tokens"] for b in sent] == [8192, 16384, 16384]
+    assert [b["max_tokens"] for b in sent] == caps
+    assert all(bool(b.get("stream")) == streamed for b in sent)
     assert not any("temperature" in b for b in sent)
