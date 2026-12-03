@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
 
-from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite, decide_write
+from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
 from server.db.companion_models import MemorySource
 from server.db.models import MemoryEntry, MemoryRevision
 from server.services import personal_context as pc
@@ -213,9 +213,9 @@ async def remember(args, caller):
                     expires_at=entry.expires_at.replace(tzinfo=UTC) if entry.expires_at else None,
                 ), replace(actor, explicit_save_ref=None, allow_global_save=False),
                     shows=lambda entry_id: _shows(repo, ctx, entry_id))
-            # The window's chat line reads the whole result (its words, sensitivity, proposal); the model's answer is
-            # only what became of its write (`_answer`).
-            out = await _answer(repo, ctx, result, write, actor)
+            # The window's chat line reads the whole result (its words, sensitivity, proposal); the model is answered
+            # only that its write was recorded (`_answer`).
+            out = _answer(result)
             # B7 (#1056): it landed on an existing entry this context may show: receipted by id. One it may not show is
             # never cited, so no receipt holds a hidden entry at its stored version (review of #1064).
             cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
@@ -272,15 +272,6 @@ async def _listing(repo, ctx, member: str, cap: int, current: list[dict]) -> dic
     return {"set": member, "limit_chars": cap, "used_chars": sum(len(row["text"]) for row in shown), "entries": shown}
 
 
-def _edit_takes_effect(write, actor, entry) -> bool:
-    """Whether a model's edit of `entry` would take effect: `revise`'s own decision (an edit is never INB2's "about you",
-    and it carries the entry's stricter sensitivity)."""
-    from server.services.memory_repository import _SENSITIVITY, _stricter
-    write = MemoryWrite.model_validate({**write.model_dump(), "sensitivity": _stricter(
-        _SENSITIVITY, {"secret": "unknown"}.get(entry.sensitivity, entry.sensitivity), write.sensitivity)})
-    return decide_write(write, replace(actor, user_present=False, conversation_clean=False)).status == "active"
-
-
 async def _lands(repo, ctx, entry_id) -> bool:
     """Whether a MEM1 match may take the write: an entry the model may see, or one it already holds (I2)."""
     return await _shows(repo, ctx, entry_id) or await _known(repo, ctx, entry_id)
@@ -306,21 +297,15 @@ async def _shows(repo, ctx, entry_id) -> bool:
     return await repo.db.scalar(eligible.with_only_columns(MemoryEntry.id).where(MemoryEntry.id == entry_id)) is not None
 
 
-async def _answer(repo, ctx, result: dict, write=None, actor=None) -> dict:
-    """What the model is told of its write: the entry's id, status and version, never its text (privacy fix A).
-    A write whose entry this context could not show answers exactly as a fresh write here would, with this write's own
-    decision at version 1, however it landed (the same words, the same meaning, an inactive or other-set duplicate):
-    the stored entry's status or version would tell the model it exists (v0.1.66, reviews of #1059 and #1064). A
-    proposal's id stays with the chat line."""
-    entry_id = result.get("id") or result.get("target_id")
-    status, version = result.get("status"), result.get("version") or result.get("target_version")
-    if write is not None and not await _shows(repo, ctx, entry_id):
-        # Any landing, not only a marked one: `create` also sends a repeat of an inactive entry, or one in another
-        # set, through `revise`, which marks nothing (review of #1064). A fresh entry the context can't show answers
-        # the same: its own decision, version 1.
-        status, version = decide_write(write, actor).status, 1
-    return {"ok": True, "id": entry_id, "status": status, "version": version, "saved": status == "active",
-            "requires_confirmation": status == "proposed"}
+def _answer(result: dict) -> dict:
+    """What the model is told of its write: that it was recorded, and the entry's id (I2 keeps that id the same with or
+    without entries it can't see). Nothing else, and the same fields whatever became of it: whether it took effect or
+    waits for the user (To sort) can depend on entries the model can't see (I1, the room, a same-words entry in another
+    set), so the answer never says which. No status, no version, no "saved", no "waits" (the audit's property after
+    #1071: a write the user didn't make is answered only with what is true in both worlds; `waits` was tried in #1117
+    and dropped after two failed rounds, the coordinator's call). The tools' descriptions say once that a recorded entry
+    may wait for the user. Its text never comes back (privacy fix A); a proposal's id stays with the chat line."""
+    return {"ok": True, "id": result.get("id") or result.get("target_id"), "recorded": True}
 
 
 def _full(listing: dict, answer: dict) -> dict:
@@ -415,20 +400,13 @@ async def note(args, caller):
                 editor = replace(actor, explicit_save_ref=None, allow_global_save=False)
                 result = await repo.revise(entry.id, entry.version, edit, editor, wait=hold,
                                            shows=lambda entry_id: _shows(repo, ctx, entry_id))
-            note_write = MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
-                                     sensitivity=_flagged(args)) if action == "add" else None
-            out = await _answer(repo, ctx, result, note_write, actor)
-            if action != "add" and hold and _edit_takes_effect(edit, editor, entry):
-                # Held for the room the model can't see: answered as the edit that fits (I2), at its next version.
-                out = {**out, "status": "active", "version": entry.version + 1, "saved": True,
-                       "requires_confirmation": False}
+            out = _answer(result)
             # B7, as for `remember`: a landing on an existing entry this context may show is receipted by id
             # (review of #1058; only `remember` did).
             cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
         if cite:            # after the write commits: the receipt's own session must not wait on this one's lock
             await pc.record_returned(ctx, [result])
-        return {**out, "note": "Takes effect from the next turn." if out["status"] == "active" else
-                "Proposed: the user confirms it in Brain."}
+        return out
     except MemoryError as exc:
         return {"ok": False, "code": exc.code}
     except ValidationError:

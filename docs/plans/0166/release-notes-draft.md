@@ -31,6 +31,7 @@ this into `docs/releases/v0.1.66.md`.
   where it lands: a link made earlier in the line, a `..` in a `cd`, a folder that isn't there, or any other command
   that isn't read-only. In a conversation allowed to run commands outside the sandbox, a line that both does something
   and deletes something asks every time, and that delete is permanent (#1109).
+- Arslan is told only that a memory write was recorded. Anything that waits for you is in Memory › To sort (#1117).
 - When Anthropic refuses requests carrying newer options (HTTP 403) but answers without them, Claude no longer fails
   every request. Arslan sends them again without those options. If it happens again in a later turn, begun after the
   first one ended, with no request carrying those options accepted in between, it keeps using its basic mode for that

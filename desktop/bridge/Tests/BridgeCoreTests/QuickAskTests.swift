@@ -485,9 +485,20 @@ final class QuickAskTests: XCTestCase {
 /// Answers requests to one port in-process, as `answer` says (tests only).
 final class StubBackend: URLProtocol {
     static let port = 9                                 // the discard port: nothing real listens there
-    static var answer: (status: Int, body: String) = (200, "{}")
+    /// `answer` and `failure` are set on the test's thread and read on CFNetwork's loader thread, so both go through
+    /// `lock` (a ThreadSanitizer data race on `answer`, 2026-12-03: CFNetwork's handoff isn't one TSan can see).
+    private static let lock = NSLock()
+    private static var _answer: (status: Int, body: String) = (200, "{}")
+    private static var _failure: URLError?
+    static var answer: (status: Int, body: String) {
+        get { lock.lock(); defer { lock.unlock() }; return _answer }
+        set { lock.lock(); _answer = newValue; lock.unlock() }
+    }
     /// When set, every request fails with it instead (no answer: a timeout, a lost connection).
-    static var failure: URLError?
+    static var failure: URLError? {
+        get { lock.lock(); defer { lock.unlock() }; return _failure }
+        set { lock.lock(); _failure = newValue; lock.unlock() }
+    }
     /// Each request as "METHOD path?query", in order.
     static let requests = Requests()
 
@@ -509,10 +520,11 @@ final class StubBackend: URLProtocol {
             client?.urlProtocol(self, didFailWithError: failure)
             return
         }
-        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: Self.answer.status, httpVersion: nil,
+        let answer = Self.answer                        // read once: the status and body of the same answer
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil,
                                                                     headerFields: ["Content-Type": "application/json"]) else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(Self.answer.body.utf8))
+        client?.urlProtocol(self, didLoad: Data(answer.body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}

@@ -76,6 +76,7 @@ async def test_the_probe_a_sensitive_waiting_entry_never_reaches_a_cloud_model_w
 from datetime import UTC, datetime, timedelta  # noqa: E402
 
 from tests.server.test_s64_0_outside_content_gaps import judge  # noqa: E402,F401  (the fixture)
+from tests.server.memory_outcome import became, version_of  # noqa: E402,F401
 
 
 async def _about_you(text, actor=USER, **fields):
@@ -125,13 +126,13 @@ async def test_remember_landing_on_a_paused_entry_does_not_hand_back_its_text(me
         await repo.set_status(paused["id"], paused["version"], "paused", USER)
     judge.answers["memory.same"] = True
     out = await _write("remember", "User's sister lives in Lyon", ctx=_ctx())
-    # Not "paused": the user's no is not something to tell the model; it answers as a fresh write here would, with a
-    # fresh entry's id (#1071 design note, I2), and that entry waits: the user's no binds it (I1).
-    assert out["id"] != paused["id"] and out["status"] == "active" and out["version"] == 1
+    # Not "paused": the user's no is not something to tell the model; it answers as any write is answered (recorded,
+    # with a fresh entry's id: #1071 design note, I2), and that entry waits: the user's no binds it (I1).
+    assert out["id"] != paused["id"] and (await became(out)) == "proposed" and (await version_of(out)) == 1
     async with repository() as repo:
         assert (await repo.get(out["id"])).status == "proposed"          # the matched entry's no binds it (I1)
     assert "0601020304" not in str(out) and "Exemple" not in str(out)
-    assert set(out) <= {"ok", "id", "status", "version", "saved", "requires_confirmation", "proposal_id"}
+    assert set(out) == {"ok", "id", "recorded"}
 
 
 async def test_remember_landing_on_a_waiting_entry_does_not_hand_back_its_text_or_sources(memory, judge):  # noqa: F811
@@ -200,8 +201,8 @@ async def test_a_withheld_id_answers_exactly_like_an_unknown_one(memory, action)
 async def test_a_proposal_answer_names_its_version(memory):  # noqa: F811
     first = await _write("remember", "Prefers green tea")
     out = await _write("remember", "Prefers coffee", action="supersede",
-                       entry={"target_id": first["id"], "expected_version": first["version"]})
-    assert out["status"] == "proposed" and out["version"] == first["version"]
+                       entry={"target_id": first["id"], "expected_version": (await version_of(first))})
+    assert (await became(out)) == "proposed" and (await version_of(out)) == (await version_of(first))
 
 
 async def test_waiting_entries_alone_do_not_send_the_model_to_the_user(memory, monkeypatch):  # noqa: F811
@@ -315,12 +316,12 @@ async def test_a_supersede_of_another_kinds_id_answers_like_an_unknown_one(memor
 
     async def supersede(target, kind):
         return await _write("remember", "Prefers coffee", action="supersede",
-                            entry={"kind": kind, "target_id": target, "expected_version": shown["version"]})
+                            entry={"kind": kind, "target_id": target, "expected_version": (await version_of(shown))})
     other_kind = await supersede(shown["id"], "learning")
     unknown = await supersede("00000000-0000-4000-8000-0000000000ff", "learning")
     assert other_kind == unknown and other_kind["code"] == "memory_not_found"
     assert await _pending(memory, shown["id"]) == 0
-    assert (await supersede(shown["id"], "preference"))["status"] == "proposed"      # the right kind still works
+    assert await became(await supersede(shown["id"], "preference")) == "proposed"      # the right kind still works
 
 
 async def test_a_merge_into_an_unseen_entry_meets_the_full_set_check(memory, judge, monkeypatch):  # noqa: F811
