@@ -568,14 +568,17 @@ def fd_path(fd: int) -> Path | None:
 def read_checked(path: Path, user_path, roots, *, allowed: Path | None = None) -> str:
     """#1131 max review: read `path` (already through `resolve_for_read`) without a check-then-read race: opened with no
     link anywhere on it (O_NOFOLLOW_ANY where there is one), then judged again where the open file actually is (its
-    descriptor's path): inside a read root and not Arslan's own data. PathEscape (ArslanData) or OSError otherwise."""
+    descriptor's path): inside a read root (by identity) and not Arslan's own data. PathEscape (ArslanData) or OSError
+    otherwise."""
     fd = os.open(path, os.O_RDONLY | (getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW))
     try:
         real = fd_path(fd)
         if real is None or not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PathEscape(f"refusing to read {user_path}: can't tell what was opened")
         _refuse_arslan_data(real, user_path, roots, verb="read", allowed=allowed)
-        if not any(_contained(real, root) for root in roots) and not (allowed is not None and _within(real, allowed)):
+        # By identity, not spelling: the descriptor's path is the disk's spelling, and a root may be saved in another
+        # (letter case, Unicode form, /System/Volumes/Data's) on a volume that folds them (#1131 audit).
+        if not any(_within(real, root) for root in roots) and not (allowed is not None and _within(real, allowed)):
             raise PathEscape(f"path is outside the readable folders: {user_path}")
         with os.fdopen(fd, "rb", closefd=False) as f:
             return f.read().decode("utf-8", errors="replace")
