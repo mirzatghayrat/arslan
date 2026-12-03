@@ -332,7 +332,10 @@ def _gif_frame0(data: bytes) -> tuple[int, int, int, int, int, int] | None:
     None for a file that isn't a GIF. ValueError past IMAGE_MAX_PIXELS, and for any layout where Pillow's walk
     (GifImagePlugin._seek) could read frame 0 differently: fail closed (#1145 max review). So: a stray byte between
     blocks (Pillow skips it and goes on), an extension other than a comment whose first sub-block is empty (Pillow
-    reads one length past its terminator), a NETSCAPE2.0 block with no data sub-block (the same), or no image."""
+    reads one length past its terminator), a NETSCAPE2.0 block with no data sub-block (the same), or no image.
+
+    It mirrors Pillow 13's GIF walk (GifImagePlugin._seek, frame 0). A Pillow version bump means re-running the parity
+    and decoy tests in tests/server/test_read_file_images_1134.py, and reading that walk again if either fails."""
     if data[:6] not in (b"GIF87a", b"GIF89a"):
         return None
     unsure = ValueError("a GIF laid out in a way this check can't be sure Pillow reads the same")

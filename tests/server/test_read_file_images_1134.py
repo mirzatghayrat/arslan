@@ -1076,3 +1076,64 @@ def test_layouts_pillow_reads_the_same_are_accepted_and_agree(raw):
     read = ingest._gif_frame0(data)
     with Image.open(io.BytesIO(data), formats=("GIF",)) as im:
         assert read == (16, 16, 0, 0, 16, 16) and im.size == (16, 16) and im.dispose_extent == (0, 0, 16, 16)
+
+
+# ── #1145 max review round 2: the decoy test (W5, W6) ─────────────────────────────────────────────────────────────
+
+# To a walk that reads the construct before it as shorter than Pillow does, this is a 16x16 image descriptor; to
+# Pillow, over-reading by one length byte, it is a 44-byte sub-block, and frame 0 is the big one after it.
+DECOY = b"\x2c" + (0).to_bytes(2, "little") * 2 + (16).to_bytes(2, "little") * 2 + b"\x00" * 36 + b"\x00"
+
+
+def _decoy_constructs() -> dict[str, bytes]:
+    constructs = {f"21 {label:02X} 00": bytes([0x21, label, 0x00]) for label in range(256)}   # empty first sub-block
+    for n in range(1, 9):
+        constructs[f"GCE size {n}"] = b"\x21\xf9" + bytes([n]) + b"\x08" + b"\x00" * (n - 1) + b"\x00"
+    constructs.update({
+        "NETSCAPE no data": b"\x21\xff\x0bNETSCAPE2.0\x00",
+        "NETSCAPE2.0xyz no data": b"\x21\xff\x0eNETSCAPE2.0xyz\x00",
+        "NETSCAPE with data": b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00",
+        "NETSCAPE data + extra": b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x02ab\x00",
+        "XMP app ext, no data": b"\x21\xff\x0bXMP DataXMP\x00",
+        "comment empty": b"\x21\xfe\x00",
+        "comment": b"\x21\xfe\x03abc\x00",
+        "comment, then empty comment": b"\x21\xfe\x03abc\x00\x21\xfe\x00",
+        "plain text": b"\x21\x01\x0c" + b"\x00" * 12 + b"\x00",
+        "label 2C with data": b"\x21\x2c\x02ab\x00",
+        "label 3B with data": b"\x21\x3b\x02ab\x00",
+        "label 21 with data": b"\x21\x21\x02ab\x00",
+    })
+    return constructs
+
+
+def test_no_construct_before_a_decoy_lets_a_frame_over_the_cap_through(monkeypatch, allocated):
+    """Each construct (every `21 xx 00`, the NETSCAPE, XMP and comment variants, GCE sizes 1-8, labels 2C/3B/21) is put
+    before the decoy and a frame 0 over the cap. A bypass: the walk accepts, and Pillow at open builds a canvas over the
+    cap or a frame other than the one the walk read. Catches an empty first sub-block accepted (W5) and the NETSCAPE
+    rule dropped (W6), which random insertions rarely build."""
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
+    base = _small_gif()
+    struct.pack_into("<HH", base, _first_descriptor(base) + 5, 400, 400)          # frame 0: 160,000 px
+    start = 13 + (3 << ((base[10] & 7) + 1) if base[10] & 0x80 else 0)          # the first block, before the GCE
+    constructs = _decoy_constructs()
+    assert len(constructs) == 276
+    bypasses, accepted = [], 0
+    for name, construct in constructs.items():
+        data = bytes(base[:start] + construct + DECOY + base[start:])
+        try:
+            walk = ingest._gif_frame0(data)
+        except ValueError:
+            continue
+        accepted += 1
+        allocated.clear()
+        try:
+            with Image.open(io.BytesIO(data), formats=("GIF",)) as im:
+                view = (im.size, im.dispose_extent)
+        except Exception as exc:  # noqa: BLE001 — Pillow refusing it is no bypass
+            view = f"fails {type(exc).__name__}"
+        sw, sh, _x0, _y0, x1, y1 = walk
+        if any(w * h > 10_000 for w, h in allocated) or (isinstance(view, tuple) and view[0] != (max(x1, sw), max(y1, sh))):
+            bypasses.append((name, walk, view))
+    assert not bypasses, f"{len(bypasses)} bypasses of {accepted} accepted: {bypasses[:5]}"
+    assert accepted                                       # the agreeing ones (comments, NETSCAPE with data) still pass
