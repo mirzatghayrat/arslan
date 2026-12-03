@@ -22,6 +22,7 @@ never learned. After a restart the first request re-learns with one rejected
 """
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import re
@@ -52,8 +53,10 @@ _BETA_OF = {"block_binding": "thinking-binding-controls-2026-08-01",
 # 403 `forbidden` ("Request not allowed") or `permission_error`, naming none of them. Every beta and its field go at
 # once, in one resend. Learned only on a second strike (the audit): answered without them in two separate turns
 # (`TURN`); the turn of the first strike sends no betas again, the next turn tries them once more. The two turns must
-# follow each other (the audit's read of #1120): a request answered while carrying the betas clears the strike. A request
-# that carried no beta (the legacy one) is never resent: its 403 is the key's or the organization's, as before.
+# follow each other (the audit's read of #1120): a request answered while carrying the betas clears the strike, and the
+# second run must have begun after the first one ended (`counts_as_second`: two runs at once under one blip are one
+# strike). A request that carried no beta (the legacy one) is never resent: its 403 is the key's or the organization's,
+# as before.
 _FORBIDDEN = ("forbidden", "permission_error")
 # OpenAI's reasoning models: "Use 'max_completion_tokens' instead." Renamed only
 # when the error itself names the new key, so the budget is kept, never lost.
@@ -73,10 +76,42 @@ IN_STREAM = "arslan_in_stream"
 _learned: dict[str, dict[str, str | None]] = {}
 #: v0.1.66: per endpoint+model, the betas a 403 took away, until the turn that learned it tells the user (`take_notice`).
 _notices: dict[str, list[str]] = {}
-#: v0.1.66 (the audit, P2-a): the turn a request belongs to, set by the tool loop for each turn. One stray 403 (a route
-#: or a region blip) costs only its turn; the betas are learned refused once two turns saw 403 then an answer.
-TURN: ContextVar[object | None] = ContextVar("param_heal_turn", default=None)
-_strikes: dict[str, list[object]] = {}
+_CLOCK = itertools.count()
+#: The most strikes kept per endpoint while none counts as a second (runs at once, each struck, none ended yet).
+_KEPT_STRIKES = 8
+
+
+class Run:
+    """One run's span: the tool loop's run_native (`TURN`), or a request outside one. Only the order matters, so it is
+    a counter, never a clock: `started` when it begins, `ended` when it ends (None while it runs)."""
+    __slots__ = ("started", "ended")
+
+    def __init__(self) -> None:
+        self.started, self.ended = next(_CLOCK), None
+
+    def end(self) -> None:
+        if self.ended is None:
+            self.ended = next(_CLOCK)
+
+
+def counts_as_second(strikes: list[Run], run: Run) -> bool:
+    """Record `run`'s strike in `strikes` (once per run); True when an earlier one makes it the second: a run that had
+    ENDED before this one began. Runs at once (two conversations, a chat turn and the job it started, a run nested in
+    another) see one blip together, and that is one strike (#1124 review)."""
+    if not any(seen is run for seen in strikes):
+        strikes.append(run)
+        del strikes[:-_KEPT_STRIKES]
+    return any(seen.ended is not None and seen.ended < run.started for seen in strikes)
+
+
+#: v0.1.66 (the audit, P2-a): the run a request belongs to, set by the tool loop for each run (`Run`). One stray 403 (a
+#: route or a region blip) costs only its turn; the betas are learned refused once two runs, one after the other, saw
+#: 403 then an answer.
+TURN: ContextVar[Run | None] = ContextVar("param_heal_turn", default=None)
+_strikes: dict[str, list[Run]] = {}
+#: model_step's `_NATIVE_STRIKES` (the same dict): per endpoint, the runs whose native request got a 403 even without
+#: its betas. Kept here so an accepted native request clears them where it is acknowledged (`accepted`).
+native_strikes: dict[str, list[Run]] = {}
 
 
 def forget() -> None:
@@ -84,6 +119,7 @@ def forget() -> None:
     _learned.clear()
     _notices.clear()
     _strikes.clear()
+    native_strikes.clear()
 
 
 def _struck_this_turn(fingerprint: str) -> bool:
@@ -282,18 +318,14 @@ def _drop_betas(response: httpx.Response, payload: dict[str, Any], heals: Heals)
     return True
 
 
-def settle(fingerprint: str, heals: Heals, *, carried_betas: bool = False) -> None:
+def settle(fingerprint: str, heals: Heals, *, carried_betas: bool = False, run: Run | None = None) -> None:
     """The request succeeded: remember the heals that earned it. Answered while still carrying its betas, it shows the
     account takes them: an earlier strike was a stray one and is forgotten (only strikes in a row are learned)."""
     heals.judge(None)
-    if carried_betas:
-        _strikes.pop(fingerprint, None)
+    accepted(fingerprint, carried_betas=carried_betas)
     if heals.struck:
-        token = TURN.get() or object()              # outside a turn, each request is its own
-        strikes = _strikes.setdefault(fingerprint, [])
-        if not any(seen is token for seen in strikes):
-            strikes.append(token)
-        if len(strikes) >= 2:                       # the second turn: learned, and the user is told
+        run = run or TURN.get() or Run()            # outside a turn, each request is its own run (`send`)
+        if counts_as_second(_strikes.setdefault(fingerprint, []), run):     # learned, and the user is told
             _learned.setdefault(fingerprint, {}).update({key: None for key in heals.struck})
             _notices[fingerprint] = sorted({*_notices.get(fingerprint, []), *heals.struck})
             del _strikes[fingerprint]
@@ -305,21 +337,36 @@ def settle(fingerprint: str, heals: Heals, *, carried_betas: bool = False) -> No
         heals.kept = []
 
 
+def accepted(fingerprint: str, *, carried_betas: bool, native: bool = False) -> None:
+    """The API accepted a request (its status was 2xx): one that carried the betas shows the account takes them, and a
+    native one that it takes the native request, so an earlier strike of that kind was a stray one and is forgotten.
+    Called by `settle`, and by a streamed send as soon as its stream starts (#1124 and #1126 reviews): a stream that
+    fails after that was still accepted."""
+    if carried_betas:
+        _strikes.pop(fingerprint, None)
+    if native:
+        native_strikes.pop(fingerprint, None)
+
+
 async def send(fingerprint: str, payload: dict[str, Any],
                attempt: Callable[[dict[str, Any]], Awaitable[T]]) -> T:
     """One request: `attempt(payload)` is a single HTTP send that raises
     httpx.HTTPStatusError (body readable) on an error status."""
     prepare(fingerprint, payload)
-    heals = Heals()
-    while True:
-        try:
-            result = await attempt(payload)
-        except httpx.HTTPStatusError as exc:
-            if recover(exc, payload, heals):
-                continue
-            raise
-        settle(fingerprint, heals, carried_betas=bool(payload.get("_betas")))
-        return result
+    heals, own = Heals(), (Run() if TURN.get() is None else None)       # outside a turn, this request is its run
+    try:
+        while True:
+            try:
+                result = await attempt(payload)
+            except httpx.HTTPStatusError as exc:
+                if recover(exc, payload, heals):
+                    continue
+                raise
+            settle(fingerprint, heals, carried_betas=bool(payload.get("_betas")), run=own)
+            return result
+    finally:
+        if own is not None:
+            own.end()
 
 
 async def stream(fingerprint: str, payload: dict[str, Any],
@@ -327,19 +374,23 @@ async def stream(fingerprint: str, payload: dict[str, Any],
     """As send(), for a streamed reply: resent only if it failed before its
     first item, and settled at that first item (a reader may stop early)."""
     prepare(fingerprint, payload)
-    heals = Heals()
-    while True:
-        started = False
-        try:
-            async for item in attempt(payload):
-                if not started:
-                    started = True
-                    settle(fingerprint, heals, carried_betas=bool(payload.get("_betas")))
-                yield item
-        except httpx.HTTPStatusError as exc:
-            if not started and recover(exc, payload, heals):
-                continue
-            raise
-        if not started:
-            settle(fingerprint, heals, carried_betas=bool(payload.get("_betas")))
-        return
+    heals, own = Heals(), (Run() if TURN.get() is None else None)       # outside a turn, this request is its run
+    try:
+        while True:
+            started = False
+            try:
+                async for item in attempt(payload):
+                    if not started:
+                        started = True
+                        settle(fingerprint, heals, carried_betas=bool(payload.get("_betas")), run=own)
+                    yield item
+            except httpx.HTTPStatusError as exc:
+                if not started and recover(exc, payload, heals):
+                    continue
+                raise
+            if not started:
+                settle(fingerprint, heals, carried_betas=bool(payload.get("_betas")), run=own)
+            return
+    finally:
+        if own is not None:
+            own.end()
