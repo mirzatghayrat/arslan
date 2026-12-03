@@ -51,6 +51,8 @@ this into `docs/releases/v0.1.66.md`.
   apply. The cause can be the account or the network route. When a 403 persists, the error names the model, the usual
   causes (the account's or workspace's policy, the network's region, or an identity verification) and the provider's
   own message; a 404 says the account has no such model (#1120).
+- With Claude on Anthropic's own API, a long file Arslan writes is no longer cut off at about 8,000 tokens and
+  written again from the start, which cost time and money (#1132).
 
 ### Known issues
 

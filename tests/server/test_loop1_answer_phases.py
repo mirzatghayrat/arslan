@@ -34,13 +34,15 @@ async def test_a_picture_reaches_the_request(maker, monkeypatch):  # noqa: F811
         {"type": "image", "mime_type": "image/png", "data": "QUJDRA=="}]
 
 
-async def test_an_attachments_links_reach_the_sources_footer(maker, monkeypatch):  # noqa: F811
+async def test_an_attachments_links_are_not_echoed_back_as_sources(maker, monkeypatch):  # noqa: F811
+    """v0.1.66 item 5: the footer lists only web content this turn read that the user didn't give; a link in their
+    message or attached context is theirs already (source_links._supplied)."""
     async def run_native(**_kwargs):
         return {"final": "Done.", "escalation": None, "tool_trace": []}
     monkeypatch.setattr(tool_loop, "run_native", run_native)
     reply = await arslan._handle_answer("main", "sum it up", lambda _frame: None,
                                         attached_context="From https://example.com/attached-source")
-    assert reply.startswith("Done.") and "https://example.com/attached-source" in reply
+    assert reply == "Done."
 
 
 async def test_a_choice_card_alone_closes_the_stream_without_a_bubble(maker, monkeypatch):  # noqa: F811

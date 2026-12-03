@@ -15,7 +15,7 @@ from server.orchestrator.tool_caller import ToolCaller
 from tests.server import test_trajectory_golden as golden
 from tests.server.test_agent_status_requests import PLAN, Resp, _research_turn, _run
 
-CLOSING = "End your final reply with four short lines"
+CLOSING = "If anything you did is unverified, end your final reply with one short line"
 
 
 def _status(call) -> str:
@@ -31,8 +31,10 @@ async def test_after_two_tool_steps_the_next_request_asks_for_the_four_lines(mon
     assert CLOSING not in _status(calls[1]) and CLOSING in _status(calls[2])
     assert all(CLOSING not in str(c["system"]) for c in calls)
     note = _status(calls[2])
-    assert "what you did" in note and "how you checked it" in note and "what the user should watch" in note
-    assert "未核对" in note and "没查到" not in note
+    # v0.1.66 (restriction inventory item 5): one line, only when something is unverified, in the reply's language
+    assert "one short line" in note and "If everything was done and checked, add nothing" in note
+    assert "in the reply's language" in note and "unverified: …" in note and "未核对" in note and "没查到" not in note
+    assert "four" not in note
 
 
 @pytest.mark.asyncio
