@@ -18,6 +18,11 @@ import pytest
 from server.services import capability_sandbox, code_sandbox, command_sandbox, ssh_exec
 from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text  # HR-1's denies, written out once there
 
+#: #1162: the base's and every preset's last two rules, the Trash closed (the home folder's is <T>/home/.Trash here).
+TRASH = ('(deny file-read* file-write* file-map-executable (subpath "<T>/home/.Trash") '
+         '(regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n'
+         '(deny network-outbound (subpath "<T>/home/.Trash") (regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n')
+
 
 @pytest.fixture
 def T(tmp_path):
@@ -73,7 +78,7 @@ def test_outside_floor(T, A, monkeypatch):
 (deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}
 (allow file-read* (literal "<T>/copy.txt"))
-"""
+{TRASH}"""
     assert _shown(command_sandbox.minimal_profile(), T) == f"""\
 (version 1)
 (allow default)
@@ -83,7 +88,7 @@ def test_outside_floor(T, A, monkeypatch):
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}
-"""
+{TRASH}"""
     # SBX-5 CAP6b: the plugin folder, once CAP7 names it, closes with the skills.
     assert ('(deny file-read* file-write* (subpath "<T>/home/.agents/skills") (subpath "<T>/plugins"))\n'
             in _shown(command_sandbox.minimal_profile(plugin_folder=A / "plugins"), T))
@@ -125,7 +130,7 @@ def test_run_python_and_artifact_checks(T, A):
 (deny appleevent-send)
 (deny user-preference-write)
 (deny network*)
-(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
+""" + TRASH + """(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
 (deny file-read-data file-write-data (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
 (deny file-ioctl (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
 (deny pseudo-tty)
@@ -142,7 +147,7 @@ def test_run_python_and_artifact_checks(T, A):
 (allow file-read* (literal "<T>/py/pyvenv.cfg"))
 (deny file-write* (subpath "<T>/refs"))
 (deny file-read* file-write* file-map-executable (subpath "<T>/home/.agents/skills"))
-"""
+""" + TRASH
     # The artifact checks pass no references: the same text without the references rule.
     refs = next(line for line in text.splitlines(True) if line.startswith('(deny file-write* (subpath "'))
     assert code_sandbox.computation_profile(python, A / "work") == text.replace(refs, "")
@@ -171,7 +176,7 @@ def test_run_python_in_a_venv_reached_through_a_link(T, A):
 (deny appleevent-send)
 (deny user-preference-write)
 (deny network*)
-(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
+""" + TRASH + """(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
 (deny file-read-data file-write-data (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
 (deny file-ioctl (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
 (deny pseudo-tty)
@@ -189,7 +194,7 @@ def test_run_python_in_a_venv_reached_through_a_link(T, A):
 (allow file-read* (literal "<T>/alias/venv/pyvenv.cfg"))
 (allow file-read* (literal "<T>/py/pyvenv.cfg"))
 (deny file-read* file-write* file-map-executable (subpath "<T>/home/.agents/skills"))
-"""
+""" + TRASH
 
 
 #: v0.1.66 (the per-profile launchctl follow-up): an MCP server's profile ends with the commands profile's exec deny.
@@ -229,7 +234,7 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (deny network-outbound (subpath "<T>/cache-commands"))
 (deny file-read* file-write* file-map-executable (subpath "<T>/prot") (literal "<T>/prot.key"))
 (deny network-outbound (subpath "<T>/prot") (literal "<T>/prot.key"))
-(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))
+""" + TRASH + """(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))
 (deny file-read-data file-write-data (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))
 (deny file-ioctl (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))
 (deny pseudo-tty)
@@ -239,7 +244,7 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (allow file-read* file-write* file-map-executable (subpath "<T>/mcp"))
 (deny file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-write* (subpath "<T>/home/Library/Caches") (subpath "<T>/home/.cache") (subpath "<T>/home/.npm"))
-""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL
+""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL + TRASH
     assert _shown(capability_sandbox.profile(root=A / "mcp", folders=[], network=False, read=[]), T) == """\
 (version 1)
 (deny default)
@@ -263,7 +268,7 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (deny network-outbound (subpath "<T>/cache-commands"))
 (deny file-read* file-write* file-map-executable (subpath "<T>/prot") (literal "<T>/prot.key"))
 (deny network-outbound (subpath "<T>/prot") (literal "<T>/prot.key"))
-(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))
+""" + TRASH + """(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))
 (deny file-read-data file-write-data (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))
 (deny file-ioctl (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))
 (deny pseudo-tty)
@@ -272,7 +277,7 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (allow file-read* file-write* file-map-executable (subpath "<T>/mcp"))
 (deny file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-write* (subpath "<T>/home/Library/Caches") (subpath "<T>/home/.cache") (subpath "<T>/home/.npm"))
-""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL
+""" + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL + TRASH
 
 
 def test_ssh():

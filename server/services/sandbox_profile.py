@@ -130,6 +130,34 @@ TTY_DEVICES = (literal("/dev/tty"), literal("/dev/ptmx"), '(regex #"^/dev/ttys[0
 BSD_PTYS = '(regex #"^/dev/(pty|tty)[p-w][0-9a-f]$")'
 
 
+#: #1162: a disk's Trash, `.Trashes` at its root, wherever the disk is mounted (`/.Trashes`, `/Volumes/<disk>/.Trashes`,
+#: or a mount point elsewhere): macOS keeps that name for a disk's Trash, so a folder of that name anywhere is closed.
+_DISK_TRASHES = r"/\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"
+#: What a closed Trash refuses: reading, writing (renaming in or out, and linking out, included) and mapping as code.
+TRASH_OPERATIONS = "file-read* file-write* file-map-executable"
+
+
+def trash_filters(home: Path | None = None) -> list[str]:
+    """#1162 (the user's option (a), 2026-12-04): every Trash a sandboxed process could reach. The home folder's
+    `.Trash`, as spelt and by its real path, and every disk's `.Trashes` (`_DISK_TRASHES`). These are the only places
+    `delete_to_trash.trash_folder` moves to: iCloud Drive is on the home folder's disk, so it gets `~/.Trash`.
+
+    Measured on macOS 27 under seatbelt with a scratch home folder: a deny on `subpath ~/.Trash` refuses `.TRASH` and
+    `.trash` too (the Mac's disk ignores case, and so does the match), a `/.vol/<dev>/<ino>` path, a symlink to it, a
+    hard link out of it, and renaming it or an item in it; with no Trash there yet, making one in another case is
+    refused as well. `.Trashes` is matched case by case in the pattern itself, so it doesn't rest on that."""
+    spelt = (Path.home() if home is None else home) / ".Trash"
+    return [*(subpath(p) for p in dict.fromkeys([spelt, real(spelt)])), regex(_DISK_TRASHES)]
+
+
+def close_trash(rules: Profile) -> None:
+    """Deny every Trash (`trash_filters`) to files, and to connecting to a socket left there. Each preset calls this
+    last, after all its own allows, so no grant reopens a Trash; the base does too (`default_deny_profile`)."""
+    filters = trash_filters()
+    rules.deny(TRASH_OPERATIONS, *filters)
+    rules.deny("network-outbound", *filters)
+
+
 class NetworkMode(str, Enum):
     NONE = "none"
     PROXY = "proxy"
@@ -268,4 +296,5 @@ def default_deny_profile(
         if filters:
             rules.deny("file-read* file-write* file-map-executable", *filters)
             rules.deny("network-outbound", *filters)
+    close_trash(rules)                  # #1162: every Trash, whatever is writable or readable above
     return rules.text()
