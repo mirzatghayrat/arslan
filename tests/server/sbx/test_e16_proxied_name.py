@@ -33,14 +33,15 @@ def _a_running_command(monkeypatch):
 @pytest.fixture
 def dns(monkeypatch) -> list[str]:
     """The polluted resolver. A literal resolves to itself (numeric, no DNS); a name not in the table can't be
-    resolved locally at all. Returns every name looked up, the fake-IP canary included."""
+    resolved locally at all. Returns every host passed to `getaddrinfo`, literals and the fake-IP canary included: a
+    literal handed to it with a trailing dot is a name to macOS, a blocking DNS query with no timeout (review F1)."""
     real = socket.getaddrinfo
     asked: list[str] = []
 
     def lookup(host, port, family=0, type=0, proto=0, flags=0):
+        asked.append(host)
         if net_pin._is_ip_literal(host):
             return real(host, port, family, type, proto, flags | socket.AI_NUMERICHOST)
-        asked.append(host)
         if host not in _POLLUTED:
             raise socket.gaierror(socket.EAI_NONAME, "not known")
         return [(socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port))
@@ -70,10 +71,10 @@ async def upstream():
     await server.wait_closed()
 
 
-def _system_proxy(monkeypatch, port: int | None) -> None:
+def _system_proxy(monkeypatch, port: int | None, bypass: tuple[str, ...] = ()) -> None:
     monkeypatch.setattr(sandbox_proxy.browser_proxy.net_pin, "getproxies",
                         lambda: {"https": f"http://127.0.0.1:{port}"} if port else {})
-    monkeypatch.setattr(sandbox_proxy.browser_proxy.net_pin, "proxy_bypass", lambda host: False)
+    monkeypatch.setattr(sandbox_proxy.browser_proxy.net_pin, "proxy_bypass", lambda host: host in bypass)
 
     async def trusted():
         return []
@@ -130,8 +131,11 @@ async def test_a_local_name_is_still_refused(monkeypatch, dns, upstream, host):
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "10.0.0.8", "192.168.1.1", "172.16.0.1", "169.254.169.254",
                                   "100.100.100.100", "0.0.0.0", "198.18.0.1", "[::1]", "[fe80::1]", "[2001::1]",
-                                  "[::ffff:127.0.0.1]", "0x7f000001", "2130706433", "127.1", "0177.0.0.1"])
+                                  "[::ffff:127.0.0.1]", "0x7f000001", "2130706433", "127.1", "0177.0.0.1",
+                                  "127.0.0.1.", "192.168.1.1.", "10.0.0.8."])
 async def test_a_private_or_reserved_literal_is_still_refused(monkeypatch, dns, upstream, host):
+    """Judged as an address, with nothing looked up: not even the literal, which macOS reads as a name when it ends
+    in a dot (review F1: a blocking lookup on the event loop)."""
     port, heads = upstream
     _system_proxy(monkeypatch, port)
     reply = await _ask(f"CONNECT {host}:443 HTTP/1.1")
@@ -139,11 +143,35 @@ async def test_a_private_or_reserved_literal_is_still_refused(monkeypatch, dns, 
     assert heads == [] and dns == []
 
 
-async def test_a_public_literal_still_goes_through(monkeypatch, dns, upstream):
+@pytest.mark.parametrize("host", ["1.1.1.1.", "93.184.216.34."])
+async def test_a_public_literal_with_a_trailing_dot_is_refused(monkeypatch, dns, upstream, host):
+    """Review F2: it would go upstream as spelled, and a proxy that trims the dot reads the address while this Mac's
+    resolver read a name. Only the plain spelling is the address both sides agree on."""
     port, heads = upstream
     _system_proxy(monkeypatch, port)
-    assert (await _ask("CONNECT 93.184.216.34:443 HTTP/1.1")).startswith(b"HTTP/1.1 200")
-    assert heads and heads[0].startswith(b"CONNECT 93.184.216.34:443 ")
+    reply = await _ask(f"CONNECT {host}:443 HTTP/1.1")
+    assert reply.startswith(b"HTTP/1.1 403 Forbidden by Arslan's sandbox: local or non-public"), reply
+    assert heads == [] and dns == []
+
+
+@pytest.mark.parametrize("host", ["93.184.216.34", "[2606:4700:4700::1111]"])
+async def test_a_public_literal_still_goes_through_with_nothing_looked_up(monkeypatch, dns, upstream, host):
+    port, heads = upstream
+    _system_proxy(monkeypatch, port)
+    assert (await _ask(f"CONNECT {host}:443 HTTP/1.1")).startswith(b"HTTP/1.1 200")
+    assert heads and heads[0].startswith(f"CONNECT {host}:443 ".encode())
+    assert dns == []
+
+
+@pytest.mark.parametrize("name", ["www.youtube.com", "lan-answer.example"])
+async def test_a_name_on_the_bypass_list_is_judged_as_with_no_system_proxy(monkeypatch, dns, upstream, name):
+    """The system proxy's exceptions send the name direct, to the address this Mac resolved, so every answer is
+    judged."""
+    port, heads = upstream
+    _system_proxy(monkeypatch, port, bypass=(name,))
+    reply = await _ask(f"CONNECT {name}:443 HTTP/1.1")
+    assert reply.startswith(b"HTTP/1.1 403 Forbidden by Arslan's sandbox: local or non-public"), reply
+    assert heads == [] and dns == [name]
 
 
 @pytest.mark.parametrize("request_line", ["CONNECT www.youtube.com:8443 HTTP/1.1",
@@ -186,7 +214,36 @@ def test_the_by_name_check_looks_nothing_up_for_a_public_name(dns, url):
     ("https://localhost/", net_pin._BlockedHost),
     ("https://[::1]/", net_pin._BlockedHost),
     ("https://./", net_pin._BlockedHost),
+    ("https://1.1.1.1./", net_pin._BlockedHost),           # review F2: a public address, but not as spelled
+    ("https://[2606:4700:4700::1111%25en0]/", net_pin._BlockedHost),  # a scope id: no address another host shares
 ])
 def test_the_by_name_check_still_refuses_what_is_not_a_public_name(dns, url, refusal):
     with pytest.raises(refusal):
         net_pin._judge_proxied_name(url)
+    assert dns == []
+
+
+@pytest.mark.parametrize("url", ["https://93.184.216.34/", "https://[2606:4700:4700::1111]/"])
+def test_the_by_name_check_reads_a_literal_without_a_lookup(dns, url):
+    """Review F1: it runs on the event loop, so a literal is read by `ipaddress`, never handed to `getaddrinfo`."""
+    net_pin._judge_proxied_name(url)
+    assert dns == []
+
+
+# ── web fetch through a system proxy: the same trailing-dot spelling ─────────
+
+@pytest.mark.parametrize("url", ["https://192.168.1.1./", "https://1.1.1.1./", "https://127.0.0.1./x"])
+async def test_a_delegated_web_fetch_refuses_a_literal_with_a_trailing_dot(monkeypatch, dns, url):
+    """`pinned_request`'s https-through-a-proxy branch sends the URL as spelled, so the review's F2 is there too: the
+    local resolver reads `192.168.1.1.` as a name while a dot-trimming proxy reads the address."""
+    monkeypatch.setattr(net_pin, "getproxies", lambda: {"https": "http://127.0.0.1:9"})
+    monkeypatch.setattr(net_pin, "proxy_bypass", lambda host: False)
+    sent: list[str] = []
+
+    async def no_request(self, method, url, **kwargs):
+        sent.append(str(url))
+        raise AssertionError("refused before any request")
+    monkeypatch.setattr(net_pin.httpx.AsyncClient, "request", no_request)
+    with pytest.raises(net_pin._BlockedHost):
+        await net_pin.pinned_request("GET", url)
+    assert sent == [] and dns == []

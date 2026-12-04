@@ -18,8 +18,9 @@ reach Arslan's own ports, a LAN host or a link-local service through it; a LAN h
 run outside the sandbox. A refusal names itself (`DENIED`), so the command's output tells the model why.
 With a system HTTP proxy set it chains through it. A tunnel to :443 goes by name, as `browser_proxy` does: the
 system proxy resolves the name and picks the real destination, so the public-address check is delegated to it there.
-Arslan still refuses a local name and a non-public literal first, but doesn't look the name up: this Mac's answer is
-never used there, and a polluted resolver's answer refused real sites (E16, v0.1.66, `net_pin._judge_proxied_name`).
+Arslan still refuses a local name and a non-public or respelled literal first, but doesn't look the name up or judge
+this Mac's answer: a polluted resolver's answer refused real sites (E16, v0.1.66, `net_pin._judge_proxied_name`, which
+touches no DNS, so it runs on the loop). A name on the system proxy's exception list goes direct and is judged.
 Everything else, plain http included, goes to the one address Arslan checked, so a second lookup upstream can't turn it
 into a LAN host or one of this Mac's ports.
 
@@ -414,8 +415,8 @@ class LocalProxy:
             remote, upstream = await within(_dial(device, port), 8, dispose=close_connection)
         elif chain is not None:
             if first is None and port == 443:
-                # E16: the system proxy resolves the name, so this Mac's answer isn't judged (or looked up): a local
-                # name and a non-public literal are still refused.
+                # E16: the system proxy reaches the name, so this Mac's answer isn't judged (or looked up): a local
+                # name and a non-public or respelled literal are still refused, from the text alone (no DNS).
                 _judge_proxied_name(url)
                 target = f"{host}:{port}"
                 browser_proxy._warn_once(("sandbox delegated", chain.host, chain.port),
