@@ -443,7 +443,8 @@ def _plain_literal(host: str, canon: str) -> ipaddress.IPv4Address | ipaddress.I
     if host != canon or "%" in canon:
         if _is_non_public(ip):
             raise _BlockedHost(f"{host} is a private or internal address, and not in its plain form")
-        raise _RespelledLiteral(f"{host} is not in its plain form: write it {ip}")
+        # The advice is the plain form, so a scope id is dropped from it (`str` of a scoped address keeps it).
+        raise _RespelledLiteral(f"{host} is not in its plain form: write it {ipaddress.ip_address(canon.split('%')[0])}")
     return ip
 
 

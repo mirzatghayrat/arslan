@@ -62,6 +62,9 @@ GUARD_HTTPS_ONLY = ("Arslan's own network guard refused this address, not the si
                     "source.")
 GUARD_REFUSED = ("Arslan's own network guard refused this address (it is on the local network or "
                  "not a valid public host). Don't retry it; use another source.")
+GUARD_RESPELLED = ("Arslan's own network guard refused how this address is written, not the address or the site. "
+                   "Retry once with the plain form of the address (no trailing dot, no %zone after an IPv6 "
+                   "address); otherwise use another source.")
 
 
 def _refused(cls_name: str) -> dict:
@@ -74,6 +77,7 @@ def _refused(cls_name: str) -> dict:
     ("_BlockedHost", GUARD_REFUSED),          # "blocked address (local network)"
     ("_InvalidHost", GUARD_REFUSED),
     ("_NotConfiguredHost", GUARD_REFUSED),
+    ("_RespelledLiteral", GUARD_RESPELLED),   # E16 #1153 review: a public address, refused for its spelling alone
 ])
 def test_the_guards_own_refusal_is_never_the_sites(cls_name, expected):
     hint = hint_for("web_extract", _refused(cls_name))
@@ -152,6 +156,7 @@ def test_a_refusal_code_with_no_hint_of_its_own_gets_the_site_sentence():
     pytest.param("url refused: behind fake-IP DNS only https:// on port 443 is fetched",
                  GUARD_HTTPS_ONLY, id="guard-https-only"),
     pytest.param("url refused: invalid host name", GUARD_REFUSED, id="guard-invalid-host"),
+    pytest.param("url refused: address not in its plain form", GUARD_RESPELLED, id="guard-respelled"),
     pytest.param("url refused: not the configured search host", GUARD_REFUSED,
                  id="guard-not-configured"),
     pytest.param("fetch failed: cannot resolve" + STEER, None, id="cannot-resolve"),

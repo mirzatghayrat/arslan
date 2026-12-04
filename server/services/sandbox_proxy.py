@@ -16,8 +16,10 @@ It speaks CONNECT, to any port, and plain-http forwarding (absolute-form request
 resolved once and every answer must be public (`net_pin`, as the browser's tunnel does), so a command can't
 reach Arslan's own ports, a LAN host or a link-local service through it; a LAN host needs a trusted device or a
 run outside the sandbox. A refusal names itself (`DENIED`), so the command's output tells the model why.
-With a system HTTP proxy set it chains through it. A tunnel to :443 goes by name, as `browser_proxy` does: the
-system proxy resolves the name and picks the real destination, so the public-address check is delegated to it there.
+With a system HTTPS proxy set (the "Secure Web Proxy" setting, or `HTTPS_PROXY`/`ALL_PROXY`, with an http:// address:
+`browser_proxy._upstream_proxy`) it chains through it; a Web Proxy (HTTP)-only setting, SOCKS or PAC goes direct. A
+tunnel to :443 goes by name, as `browser_proxy` does: the system proxy resolves the name and picks the real
+destination, so the public-address check is delegated to it there.
 Arslan still refuses a local name and a non-public or respelled literal first, but doesn't look the name up or judge
 this Mac's answer: a polluted resolver's answer refused real sites (E16, v0.1.66, `net_pin._judge_proxied_name`, which
 touches no DNS, so it runs on the loop). A name on the system proxy's exception list goes direct and is judged.

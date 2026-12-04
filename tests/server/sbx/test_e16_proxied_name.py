@@ -151,10 +151,15 @@ async def test_a_public_literal_with_a_trailing_dot_is_refused_for_its_spelling(
     plain form."""
     port, heads = upstream
     _system_proxy(monkeypatch, port)
-    reply = await _ask(f"CONNECT {host}:443 HTTP/1.1")
+    watch = sandbox_proxy.watch()
+    try:
+        reply = await _ask(f"CONNECT {host}:443 HTTP/1.1")
+    finally:
+        noted = sandbox_proxy.unwatch(watch)
     assert reply.startswith(b"HTTP/1.1 400 " + sandbox_proxy.RESPELLED[1].encode()), reply
     assert b"local or non-public" not in reply
     assert heads == [] and dns == []
+    assert noted == []          # #1153 review: not a refused destination, so no trusted-device card is offered
 
 
 @pytest.mark.parametrize("host", ["93.184.216.34", "[2606:4700:4700::1111]"])
@@ -241,6 +246,8 @@ def test_only_a_public_address_is_refused_for_its_spelling_alone(dns, url, spell
     assert isinstance(caught.value, net_pin._RespelledLiteral) is spelling_only
     assert net_pin.categorize(caught.value) == (
         "address not in its plain form" if spelling_only else "blocked address (local network)")
+    if spelling_only:                                              # #1153 review: the advice is the plain form
+        assert "%" not in str(caught.value).split("write it", 1)[1]
     assert dns == []
 
 
