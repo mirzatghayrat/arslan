@@ -75,6 +75,22 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
+- Undoing a turn, or allowing a delete outside the working folder, while any command is running or has left a process
+  running in the background, can move the wrong item, into the Trash or out of it. Such a process (a background job,
+  or a command in another conversation) can swap a folder at the right moment, so Arslan moves something other than
+  what it checked; moved to the Trash, that can be Arslan's whole data folder, its database and keys included.
+  Earlier versions have the same race. Meanwhile, while any command is running or has left a process running, don't
+  undo or allow a delete outside the working folder; wait for it, or end it first. A fix is planned for beta.2 (#1161).
+- The same kind of race can make Arslan move a file of yours from outside the working folder into its own quarantine
+  folder, where it puts a git hook a command added. The file isn't read or sent anywhere; it is moved. Meanwhile, the
+  same as above: wait for a running command, or end a process it left running, first. A fix is planned for beta.2
+  (#1161).
+- The sandbox doesn't close your Trash. Any command in it can read what's in your Trash, whatever its working folder,
+  and with your home folder (or a folder that holds it) as the working folder it can also add to it; that is the side
+  the race above needs. Files you allow Arslan to delete are moved there, including files from folders otherwise
+  closed to commands (an old key removed from `~/.ssh`, for example). macOS's own privacy protection on the Trash may
+  still refuse the read when Arslan doesn't have Full Disk Access; this part is not measured. Meanwhile, empty the
+  Trash after you allow a delete of a sensitive file. Closing the Trash to the sandbox is planned for beta.2 (#1162).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
