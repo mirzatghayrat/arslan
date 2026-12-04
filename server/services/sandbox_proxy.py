@@ -25,8 +25,9 @@ Known limits (SBX-6a review):
 - The denied loopback ports are a snapshot when a command starts. A listener Arslan opens later is reachable from a
   command already running, or from a process it left running. A browser tunnel serves only its own browser's
   processes (#1149 review, `browser_proxy.PublicTunnel`); an OAuth callback needs its state and PKCE. A command
-  Arslan can't read leaves nothing running in its process group (`terminal_exec`); one that starts a session of its
-  own escapes that.
+  Arslan can't read leaves nothing running in its process group (`terminal_exec`); a process that moves to a group or
+  session of its own (`set -m`, setpgid, setsid) escapes that. A browser's launch files are in Arslan's data, where no
+  command can write (round 2).
 - "Arslan's own ports" are this process's: a second copy of Arslan running on this Mac (a developer's) isn't one.
 - A local proxy this Mac doesn't announce (in the environment or `scutil`), such as Tor's SOCKS port or
   `ssh -D`, is reachable through loopback like any dev server (#1111). Nor is one announced only through a PAC file,

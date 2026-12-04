@@ -185,8 +185,9 @@ def wrap(command: str, args: list[str], env: dict, sandbox: dict) -> tuple[str, 
     from server.services import sandbox_proxy
     network, proxy_port = bool(sandbox.get("network")), sandbox.get("proxy_port")
     bound = sandbox_proxy.listening_ports() if network and proxy_port is not None else None
-    if bound is None:
-        proxy_port = None                                        # no proxy, or Arslan's ports unknown: offline
+    system = None if bound is None else sandbox_proxy.system_proxies()
+    if system is None:
+        proxy_port = None       # no proxy, or Arslan's ports or (#1149) the Mac's proxies unknown: offline
     from server.services import command_sandbox, root_pin
     env = {**env, "HOME": str(root / "home"), "TMPDIR": str(root / "tmp"),
            **command_sandbox.cache_environment(root / "cache")}     # SBX-5 §1c: this server's own cache
@@ -206,8 +207,7 @@ def wrap(command: str, args: list[str], env: dict, sandbox: dict) -> tuple[str, 
         folders = [str(p.path) for p in pins[2:]]
         with root_pin.pinned(pins):
             text = profile(root=pins[0].path, folders=folders, network=network, read=list(sandbox.get("read") or []),
-                           proxy_port=proxy_port, bound_ports=bound, cache=pins[1].path,
-                           system_proxies=None if bound is None else sandbox_proxy.system_proxies(),
+                           proxy_port=proxy_port, bound_ports=bound, cache=pins[1].path, system_proxies=system,
                            trust_service=bool(sandbox.get("trust_service")))
     except BaseException:
         root_pin.release(pins)

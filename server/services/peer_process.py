@@ -57,6 +57,24 @@ def held(root: int | None, client, server) -> bool:
     return False
 
 
+def started(pid: int) -> tuple[int, int] | None:
+    """When process `pid` started, as the kernel keeps it (macOS: seconds and microseconds; Linux: clock ticks since
+    boot, and 0), or None when it can't be read (no such process). #1149 round 2: a pid given to another process after
+    the first exited reads differently, so a holder of `pid` can be told from its successor."""
+    try:
+        if sys.platform == "darwin":
+            info = ctypes.create_string_buffer(_BSD_INFO_SIZE)
+            if _libproc().proc_pidinfo(pid, _BSD_INFO, 0, info, _BSD_INFO_SIZE) != _BSD_INFO_SIZE:
+                return None
+            return struct.unpack_from("=QQ", info.raw, _START)
+        if sys.platform.startswith("linux"):
+            with open(f"/proc/{pid}/stat", "rb") as stat:
+                return int(stat.read().rpartition(b")")[2].split()[19]), 0     # field 22, starttime
+    except (OSError, IndexError, ValueError):
+        return None
+    return None
+
+
 def members(table: dict[int, tuple[int, int]], root: int) -> set[int]:
     """The run of `root` in a process table of {pid: (parent pid, session id)}: `root`, its session, and every
     descendant of a process in either."""
@@ -81,6 +99,8 @@ _FD_SOCKET, _TCP = 2, 2                                                 # PROX_F
 #: the TCP socket's foreign and local ports (each an int, network order) at 264 and 268, and its foreign and local
 #: addresses (16 bytes each) at 296 and 312 (offsetof, macOS 26 SDK; the same layout on arm64 and x86_64).
 _SHORT_INFO_SIZE, _PARENT = 64, 4
+#: struct proc_bsdinfo (PROC_PIDTBSDINFO): 136 bytes, pbi_start_tvsec and pbi_start_tvusec (uint64 each) at 120.
+_BSD_INFO, _BSD_INFO_SIZE, _START = 3, 136, 120
 _SOCKET_INFO_SIZE, _KIND, _PORTS, _FOREIGN, _LOCAL = 792, 256, 264, 296, 312
 
 

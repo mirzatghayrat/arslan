@@ -155,11 +155,14 @@ async def _preview(url: str) -> dict:
     async with asyncio.timeout(45):
         # Unix-domain socket paths have a small platform limit; macOS's default
         # per-user temp prefix plus Chromium's singleton suffix can exceed it.
-        with tempfile.TemporaryDirectory(prefix="arslan-b-", dir="/tmp") as temp:
+        # #1149 round 2: its settings and pid file in a folder of Arslan's data, which no command can write (in /tmp,
+        # one whose work folder held /tmp could change them).
+        with (tempfile.TemporaryDirectory(prefix="arslan-b-", dir="/tmp") as temp,
+              browser_proxy.launch_folder() as launch):
             work = Path(temp)
             output = work / "output"
             output.mkdir()
-            cfg = work / "browser.json"
+            cfg = launch / "browser.json"
             cfg.write_text(json.dumps({"browser": {"launchOptions": {"args": [
                 "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                 "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
@@ -181,7 +184,7 @@ async def _preview(url: str) -> dict:
                         "--viewport-size", "1280x800",
                         "--timeout-navigation", "20000", "--timeout-action", "5000"]
                 # #1149 review: the tunnel serves this browser only; its pid is written as it starts
-                pidfile = work / "browser.pid"
+                pidfile = launch / "browser.pid"
                 args = browser_proxy.recorded(args, pidfile)
                 params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(work),
                     env={"PATH": "/usr/bin:/bin", "HOME": temp, "TMPDIR": temp,
@@ -190,7 +193,7 @@ async def _preview(url: str) -> dict:
                 async with stdio_client(params) as (read, write):
                     async with ClientSession(read, write) as client:
                         await client.initialize()
-                        proxy.root = browser_proxy.read_root(pidfile)     # written before its exec, so by now
+                        proxy.serve(browser_proxy.read_root(pidfile))     # written before its exec
                         for name, arguments in (
                             ("browser_navigate", {"url": url}),
                             ("browser_snapshot", {"filename": str(output / "snapshot.md"), "depth": 10}),

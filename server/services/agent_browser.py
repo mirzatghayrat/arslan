@@ -90,34 +90,36 @@ class _Worker:
                         "--image-responses", "omit", "--viewport-size", "1280x860",
                         "--timeout-navigation", "30000", "--timeout-action", "8000"]
                 # Unix socket paths are limited (~104 bytes on macOS); the data dir is
-                # too deep, so sockets and temp files go to a short /tmp directory.
-                short = tempfile.mkdtemp(prefix="arslan-ab-", dir="/tmp")
-                # #1149 review: the tunnel serves this browser only; its pid is written as it starts
-                pidfile = Path(short) / "browser.pid"
-                args = browser_proxy.recorded(args, pidfile)
-                params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(profile.parent),
-                    env={"PATH": "/usr/bin:/bin", "HOME": str(profile.parent), "TMPDIR": short,
-                         "PWTEST_SOCKETS_DIR": short, "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers")})
-                async with stdio_client(params) as (read, write):
-                    async with ClientSession(read, write) as client:
-                        await client.initialize()
-                        proxy.root = browser_proxy.read_root(pidfile)     # written before its exec, so by now
-                        ready.set_result(True)
-                        while True:
-                            tool, arguments, future = await self.queue.get()
-                            try:
-                                result = await client.call_tool(tool, arguments)
-                                text = " ".join(getattr(part, "text", "") for part in result.content)
-                                if result.isError:
-                                    future.set_exception(RuntimeError(text[:1500] or "browser action failed"))
-                                else:
-                                    found = _PAGE_URL.search(text)
-                                    if found:
-                                        self.url = found.group(1)
-                                    future.set_result(text)
-                            except Exception as exc:  # noqa: BLE001 — one failed call never kills the browser
-                                if not future.done():
-                                    future.set_exception(exc)
+                # too deep, so sockets and temp files go to a short /tmp directory, removed with the browser.
+                # #1149 review: the tunnel serves this browser only; its pid is written as it starts, in a folder of
+                # Arslan's data (round 2: no command can write it, as one could in /tmp).
+                with (tempfile.TemporaryDirectory(prefix="arslan-ab-", dir="/tmp") as short,
+                      browser_proxy.launch_folder() as launch):
+                    pidfile = launch / "browser.pid"
+                    args = browser_proxy.recorded(args, pidfile)
+                    params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(profile.parent),
+                        env={"PATH": "/usr/bin:/bin", "HOME": str(profile.parent), "TMPDIR": short,
+                             "PWTEST_SOCKETS_DIR": short, "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers")})
+                    async with stdio_client(params) as (read, write):
+                        async with ClientSession(read, write) as client:
+                            await client.initialize()
+                            proxy.serve(browser_proxy.read_root(pidfile))     # written before its exec
+                            ready.set_result(True)
+                            while True:
+                                tool, arguments, future = await self.queue.get()
+                                try:
+                                    result = await client.call_tool(tool, arguments)
+                                    text = " ".join(getattr(part, "text", "") for part in result.content)
+                                    if result.isError:
+                                        future.set_exception(RuntimeError(text[:1500] or "browser action failed"))
+                                    else:
+                                        found = _PAGE_URL.search(text)
+                                        if found:
+                                            self.url = found.group(1)
+                                        future.set_result(text)
+                                except Exception as exc:  # noqa: BLE001 — one failed call never kills the browser
+                                    if not future.done():
+                                        future.set_exception(exc)
         except Exception as exc:  # noqa: BLE001
             if not ready.done():
                 ready.set_exception(exc if isinstance(exc, BrowserUnavailable) else BrowserUnavailable(str(exc)))

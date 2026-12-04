@@ -67,7 +67,7 @@ async def test_the_tunnel_serves_a_process_of_its_browser(served):
     async with bp.PublicTunnel() as tunnel:
         proc = await asyncio.create_subprocess_exec(sys.executable, "-c", _ROOT, _CLIENT, str(tunnel.port),
                                                     stdout=asyncio.subprocess.PIPE, start_new_session=True)
-        tunnel.root = proc.pid
+        tunnel.serve(proc.pid)
         out, _ = await asyncio.wait_for(proc.communicate(), 30)
     assert served == ["https://example.com:443/"], out
 
@@ -77,7 +77,7 @@ async def test_the_tunnel_refuses_a_process_outside_its_browser(served):
     browser = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
     try:
         async with bp.PublicTunnel() as tunnel:
-            tunnel.root = browser.pid
+            tunnel.serve(browser.pid)
             reply = await _from([sys.executable, "-c", _CLIENT, str(tunnel.port)])
     finally:
         browser.kill()
@@ -138,7 +138,7 @@ async def test_a_command_in_the_sandbox_cant_use_a_tunnel_opened_after_it_starte
         if not prefix:
             pytest.skip("seatbelt can't start here")
         async with bp.PublicTunnel() as tunnel:
-            tunnel.root = browser.pid
+            tunnel.serve(browser.pid)
             reply = await _from([*prefix, "/usr/bin/python3", "-c", _CLIENT, str(tunnel.port)])
     finally:
         browser.kill()
@@ -198,6 +198,10 @@ async def test_the_page_preview_names_its_browser_to_its_tunnel(monkeypatch, tmp
     monkeypatch.setattr(managed_browser.spawn_env, "resolve_command", lambda name: "/fake/" + name)
     await managed_browser.preview("https://example.com")
     assert [t.root for t in tunnels] == [4242] and launched[0].args[3] == "/fake/node"
+    # round 2: the pid file and the browser's settings in a private folder of Arslan's data, gone afterwards
+    pidfile = Path(launched[0].args[2])
+    settings = Path(launched[0].args[launched[0].args.index("--config") + 1])
+    assert _in_arslans_data(pidfile) and settings.parent == pidfile.parent and not pidfile.parent.exists()
 
 
 async def test_the_agent_browser_names_its_browser_to_its_tunnel(monkeypatch, tmp_path):
@@ -212,8 +216,104 @@ async def test_the_agent_browser_names_its_browser_to_its_tunnel(monkeypatch, tm
     try:
         await worker.call("browser_snapshot", {})
         assert [t.root for t in tunnels] == [4242] and launched[0].args[3] == "/fake/node"
+        assert _in_arslans_data(Path(launched[0].args[2]))
     finally:
         await worker.close()
+    # round 2: its short folder for sockets and its launch folder go with it
+    assert not Path(launched[0].env["TMPDIR"]).exists() and not Path(launched[0].args[2]).parent.exists()
+
+
+def _in_arslans_data(path: Path) -> bool:
+    from server import config
+    return config.data_dir().resolve() in path.resolve().parents
+
+
+# ── round 2: the pid file, a reused pid, the budget ───────────────────────────────────────────────────────────────
+
+def test_the_launch_folder_is_private_in_arslans_data_and_goes():
+    with bp.launch_folder() as folder:
+        assert _in_arslans_data(folder) and (folder.stat().st_mode & 0o777) == 0o700
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize("planted", ["a link to a file", "a dangling link", "a file"])
+async def test_the_launch_never_writes_through_a_planted_pid_file(tmp_path, planted):
+    """Max round 2: a command that could write the folder planted the pid file; /bin/sh, outside the sandbox, wrote a
+    number through it. The launch refuses an existing name (noclobber) and doesn't start."""
+    target, pidfile = tmp_path / "target", tmp_path / "browser.pid"
+    if planted == "a link to a file":
+        target.write_text("keep")
+        pidfile.symlink_to(target)
+    elif planted == "a dangling link":
+        pidfile.symlink_to(target)
+    else:
+        pidfile.write_text("1234")
+    proc = await asyncio.create_subprocess_exec(*bp.recorded([sys.executable, "-c", "print('ran')"], pidfile),
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await proc.communicate()
+    assert out == b"" and proc.returncode != 0
+    assert (target.read_text() if target.exists() else None) == ("keep" if planted == "a link to a file" else None)
+    if planted == "a file":
+        assert pidfile.read_text() == "1234"
+
+
+def test_a_root_is_never_read_through_a_link(tmp_path):
+    (tmp_path / "elsewhere").write_text("4242")
+    (tmp_path / "browser.pid").symlink_to(tmp_path / "elsewhere")
+    assert bp.read_root(tmp_path / "browser.pid") is None
+
+
+def test_a_process_start_is_read_and_a_gone_one_is_none():
+    from server.services import peer_process
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        first = peer_process.started(child.pid)
+        assert first is not None and first == peer_process.started(child.pid)
+        assert peer_process.started(os.getpid()) not in (None, first)
+    finally:
+        child.kill()
+        child.wait()
+    assert peer_process.started(child.pid) is None
+
+
+async def test_the_tunnel_refuses_once_its_browsers_pid_is_another_process(served, monkeypatch):
+    """Max round 2: the browser's root exited and its pid went to another process; the tunnel is still open."""
+    from server.services import peer_process
+    async with bp.PublicTunnel() as tunnel:
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-c", _ROOT, _CLIENT, str(tunnel.port),
+                                                    stdout=asyncio.subprocess.PIPE, start_new_session=True)
+        tunnel.serve(proc.pid)
+        real = peer_process.started
+        monkeypatch.setattr(peer_process, "started", lambda pid: None if real(pid) is None else (1, 2))
+        out, _ = await asyncio.wait_for(proc.communicate(), 30)
+    assert served == [] and tunnel.blocked == 1, out
+
+
+async def test_a_browser_whose_start_cant_be_read_is_never_served(served, monkeypatch):
+    """A root that exited before it was named has no start time: nothing it named is served, whoever holds the pid."""
+    from server.services import peer_process
+    monkeypatch.setattr(peer_process, "started", lambda pid: None)
+    monkeypatch.setattr(peer_process, "held", lambda root, client, server: True)
+    async with bp.PublicTunnel() as tunnel:
+        tunnel.serve(os.getpid())
+        reply = await _from([sys.executable, "-c", _CLIENT, str(tunnel.port)])
+    assert reply.startswith("HTTP/1.1 403") and served == []
+
+
+async def test_refused_connections_dont_spend_the_browsers_budget(served):
+    """Max round 2: 33 refusals locked the real browser out of a 32-connection tunnel."""
+    browser = subprocess.Popen([sys.executable, "-c", _ROOT, _CLIENT, "0"], start_new_session=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    browser.kill()
+    browser.wait()
+    async with bp.PublicTunnel(connection_limit=2) as tunnel:
+        for _ in range(3):
+            assert (await _from([sys.executable, "-c", _CLIENT, str(tunnel.port)])).startswith("HTTP/1.1 403")
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-c", _ROOT, _CLIENT, str(tunnel.port),
+                                                    stdout=asyncio.subprocess.PIPE, start_new_session=True)
+        tunnel.serve(proc.pid)
+        await asyncio.wait_for(proc.communicate(), 30)
+    assert served == ["https://example.com:443/"] and tunnel.connections == 1
 
 
 # ── an unread command leaves nothing running ──────────────────────────────────────────────────────────────────────
@@ -246,9 +346,28 @@ async def test_an_unread_run_ends_what_it_left_running(tmp_path, monkeypatch, un
     left = int(result["stdout"].strip())
     try:
         assert _alive(left) is not unread_flag
+        # round 2: the model is told what was ended, and only then
+        assert (terminal_exec.UNREAD_LEFT_NOTE in result.get("note", "")) is unread_flag
     finally:
         if _alive(left):
             os.kill(left, signal.SIGKILL)
+
+
+async def test_an_unread_run_that_left_nothing_isnt_told_so(tmp_path, monkeypatch):
+    async def in_thread(build, *args, **kwargs):
+        return ["/usr/bin/env"]
+
+    async def no_port():
+        return None
+    monkeypatch.setattr(command_sandbox, "in_thread", in_thread)
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    monkeypatch.setattr(sandbox_proxy, "port", no_port)
+    token = terminal_exec.UNREAD.set(True)
+    try:
+        result = await terminal_exec.run("true", cwd=tmp_path, sandbox=True)
+    finally:
+        terminal_exec.UNREAD.reset(token)
+    assert terminal_exec.UNREAD_LEFT_NOTE not in result.get("note", "")
 
 
 # ── the Mac's proxy settings ──────────────────────────────────────────────────────────────────────────────────────

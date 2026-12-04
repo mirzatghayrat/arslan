@@ -64,8 +64,8 @@ this into `docs/releases/v0.1.66.md`.
   named in the conversation, and sites you remembered. Any other site is refused, and you're asked about it after
   the run. Before, it ran offline, and went online only after a card when it asked for the network. It can also
   reach servers on this Mac, such as a dev server or a local database, except Arslan's own ports and a proxy set in
-  System Settings; a local proxy that isn't set there is a known issue, below. Anything it leaves running in the
-  background is stopped when it ends (#1104, #1149).
+  System Settings; a local proxy that isn't set there is a known issue, below. When it ends, a background job it
+  started in its own process group is stopped, and Arslan is told so (#1104, #1149).
 
 ### Known issues
 

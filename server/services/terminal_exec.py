@@ -30,6 +30,10 @@ from server.mcp.spawn_env import child_environment, merged_path
 OFFLINE: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_offline", default=False)
 # v0.1.66 (loosening 2): set by the tool loop only, from the gate's plan: a command Arslan can't read, run online; its
 # proxy run reaches only approved sites (`net_policy.Run.unread`).
+#: #1149 round 2: what the model reads when a command Arslan can't read left something running and it was ended.
+UNREAD_LEFT_NOTE = ("What this command left running in the background was stopped when it ended: Arslan can't fully "
+                    "read it, so nothing it started outlives it. Run a job that must keep going in the foreground, "
+                    "within this command.")
 UNREAD: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unread", default=False)
 
 # 0.1.51 P3: set by the tool loop (never by the model), and only after the user
@@ -542,10 +546,12 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
         await _cancel(pending)
     left_running = await _end_group(proc) if git_config_ok else False      # HR-1b: before the put-back
+    unread_left = False
     if UNREAD.get() and not git_config_ok:
         # #1149 review: a command Arslan can't read leaves nothing running in its group, where it could later find a
-        # port Arslan opened after it started. One that starts a session of its own (setsid) escapes this.
-        await _end_group(proc)
+        # port Arslan opened after it started. One that moves to a group or session of its own (`set -m`, setpgid,
+        # setsid) escapes this.
+        unread_left = await _end_group(proc)
     full_out = out_buf.data().decode("utf-8", errors="replace")
     full_err = err_buf.data().decode("utf-8", errors="replace")
     stdout, cut_out = clip(fold_repeats(full_out))
@@ -574,10 +580,13 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["truncated"] = True
     if left_running and not timed_out:
         result["git_config_stopped"] = True
-    return explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
-                   hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
-                   net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only,
-                   temp=env.get("TMPDIR"), net_closed=tuple(net_run.closed) if net_run is not None else ())
+    result = explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
+                     hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
+                     net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only,
+                     temp=env.get("TMPDIR"), net_closed=tuple(net_run.closed) if net_run is not None else ())
+    if unread_left and not timed_out:       # #1149 round 2: told what was ended
+        result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
+    return result
 
 
 def _launchctl_refused(command: str, result: dict) -> bool:
