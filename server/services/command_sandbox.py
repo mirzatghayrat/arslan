@@ -951,7 +951,8 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     rules.deny("file-read* file-write*", *ours)
     rules.deny("network-outbound", *ours)
     # #1154 review P2: the browsers' Playwright control sockets, which drive the agent browser and its signed-in
-    # profile (closed above with Arslan's data), live in short /tmp folders; closed out here too, files and connects
+    # profile (closed above with Arslan's data), live in short /tmp folders; closed out here too, files and connects,
+    # at their own path only (`BROWSER_SOCKETS`: a socket moved off it is not held, #1156)
     rules.deny("file-read* file-write*", BROWSER_SOCKETS)
     rules.deny("network-outbound", BROWSER_SOCKETS)
     # SBX-5 CAP6b: the skill and plugin folders are closed outside too (CAP6a); the user's secrets stay open.

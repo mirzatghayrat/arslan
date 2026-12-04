@@ -156,8 +156,10 @@ async def _preview(url: str) -> dict:
         # Unix-domain socket paths have a small platform limit (104 bytes on macOS): Playwright's socket goes to a short
         # /tmp folder (PWTEST_SOCKETS_DIR). #1149 round 2: its settings and pid file in a folder of Arslan's data, which
         # no command can write (in /tmp, one whose work folder held /tmp could change them); round 3 (audit P2-5): its
-        # HOME and TMPDIR (its profile) there too. Measured: with the socket there, its path is too long on a Mac whose
-        # data folder is as long as most (`~/Library/Application Support/Arslan`), so only the socket stays in /tmp.
+        # HOME and TMPDIR there too (Playwright's temp files and this throwaway profile; Chromium's own temp files go to
+        # macOS's per-user temp folder, which ignores TMPDIR). Measured: with the socket there, its path is too long on
+        # a Mac whose data folder is as long as most (`~/Library/Application Support/Arslan`), so only the socket stays
+        # in /tmp.
         with (tempfile.TemporaryDirectory(prefix="arslan-b-", dir="/tmp") as temp,
               browser_proxy.launch_folder() as launch):
             work = Path(temp)

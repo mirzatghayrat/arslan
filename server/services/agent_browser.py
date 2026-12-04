@@ -89,7 +89,7 @@ class _Worker:
                         "--image-responses", "omit", "--viewport-size", "1280x860",
                         "--timeout-navigation", "30000", "--timeout-action", "8000"]
                 # Unix socket paths are limited (~104 bytes on macOS); the data dir is too deep, so Playwright's sockets go
-                # to a short /tmp directory, removed with the browser. Its temp files go to the launch folder (round 3,
+                # to a short /tmp directory, removed with the browser. Playwright's temp files go to the launch folder (round 3,
                 # audit P2-5: in /tmp a command whose work folder held /tmp could write them).
                 # #1149 review: the tunnel serves this browser only; its pid is written as it starts, in a folder of
                 # Arslan's data (round 2: no command can write it, as one could in /tmp).

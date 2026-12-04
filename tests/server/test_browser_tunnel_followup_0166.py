@@ -188,6 +188,22 @@ async def test_a_process_started_since_has_the_table_read_at_once(table):
     assert table["reads"] == 2 and table["holds"] == [1, 2] and tunnel.blocked == 2   # served, then the URL test
 
 
+async def test_a_process_started_while_the_table_is_read_has_it_read_again(table, monkeypatch):
+    """#1154 review round 2, mutant R4: the pids are listed before the table is read, so a process that starts in
+    between (in the table's pids now, not the listing's) makes the next check read the table again."""
+    def read():
+        table["reads"] += 1
+        table["pids"] = frozenset({1, 1 + table["reads"]})      # a process starts while the table is read
+        return {"read": table["reads"]}
+    monkeypatch.setattr(peer_process, "table", read)
+    table["held"] = lambda procs: procs["read"] >= 2
+    async with bp.PublicTunnel() as tunnel:
+        tunnel.serve(4242)
+        assert (await _ask(tunnel.port)).startswith(b"HTTP/1.1 403")
+        await _ask(tunnel.port)
+    assert table["reads"] == 2 and table["holds"] == [1, 2]
+
+
 async def test_a_table_older_than_a_moment_is_read_again(table):
     async with bp.PublicTunnel() as tunnel:
         tunnel.serve(4242)
@@ -363,6 +379,12 @@ def test_a_pid_file_that_is_a_fifo_reads_as_none(tmp_path):
     assert found == [None]
 
 
+def test_a_pid_file_that_is_a_folder_reads_as_none(tmp_path):
+    """#1154 review round 2, mutant R6: a folder opens for reading and only its read fails; a regular file only."""
+    (tmp_path / "browser.pid").mkdir()
+    assert bp.read_root(tmp_path / "browser.pid") is None
+
+
 def test_a_linked_launch_base_is_refused(data, tmp_path):
     """#1154 review P3-1: the sweep and the launch files never follow a link in Arslan's data to another folder."""
     outside = tmp_path / "outside"
@@ -509,7 +531,7 @@ async def test_the_agent_browsers_temp_is_in_its_launch_folder(monkeypatch, tmp_
 _UNIX_CLIENT = r"""
 import errno, os, socket, sys
 for label, path in zip(sys.argv[1::2], sys.argv[2::2]):
-    if label == "hard link":
+    if label == "make a hard link":
         try:
             os.link(path, "hard.sock")
             path = "hard.sock"
@@ -527,10 +549,12 @@ for label, path in zip(sys.argv[1::2], sys.argv[2::2]):
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
-def test_the_outside_floor_closes_the_browsers_control_socket(tmp_path):
+def test_the_outside_floor_closes_the_browsers_control_socket_at_its_path(tmp_path):
     """Measured by the review: from the outside floor, Playwright's client connected to the agent browser's socket,
-    drove its page and read its cookies. Every way to the socket is refused now; a socket in another /tmp folder isn't
-    (nothing wider is closed)."""
+    drove its page and read its cookies. Now a command under the floor can't connect to it at its own path (through
+    /tmp, the resolved path, a relative path or a link to its folder), nor make a hard link to it itself ("make a hard
+    link": only that the floor's own link is refused). A socket in another /tmp folder still connects (nothing wider is
+    closed). Not tested here, and not held: a socket moved off the path by another actor (#1156)."""
     import shutil
     import socket
     import tempfile
@@ -555,7 +579,7 @@ def test_the_outside_floor_closes_the_browsers_control_socket(tmp_path):
         ran = subprocess.run(
             ["/usr/bin/sandbox-exec", "-f", str(profile), sys.executable, "-I", "-c", _UNIX_CLIENT,
              "agent", agent, "resolved", os.path.realpath(agent), "relative", os.path.relpath(os.path.realpath(agent), work),
-             "link", str(links / "l" / "browser" / "b.sock"), "hard link", agent, "preview", preview, "other", other],
+             "link", str(links / "l" / "browser" / "b.sock"), "make a hard link", agent, "preview", preview, "other", other],
             capture_output=True, text=True, cwd=work, timeout=60)
         listed = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), "/bin/ls", str(folders[0])],
                                 capture_output=True, text=True)
@@ -565,6 +589,7 @@ def test_the_outside_floor_closes_the_browsers_control_socket(tmp_path):
         for folder in (*folders, links):
             shutil.rmtree(folder, ignore_errors=True)
     seen = dict(line.rsplit(" ", 1) for line in ran.stdout.splitlines())
-    assert seen == {"agent": "EPERM", "resolved": "EPERM", "relative": "EPERM", "link": "EPERM", "hard link": "EPERM",
+    assert seen == {"agent": "EPERM", "resolved": "EPERM", "relative": "EPERM", "link": "EPERM",
+                    "make a hard link": "EPERM",
                     "preview": "EPERM", "other": "CONNECTED"}, ran.stderr
     assert listed.returncode != 0 and "Operation not permitted" in listed.stderr

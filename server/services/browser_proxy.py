@@ -34,9 +34,10 @@ started for it, and its descendants: `peer_process.held`, the check Arslan's san
 connections). Until the browser is named every connection is refused.
 
 The follow-up (#1149 round 3): the process table that check reads is kept a moment (`_KEEP`), to refuse with only,
-while no process started or ended since (#1154 review); checks run one at a time, and past `_WAITING` waiting checks a connection is refused unchecked, so
-a process that floods the port can't make the tunnel read the table for each connection or fill the server's thread
-pool. A flood can still crowd out the browser's own connections while it lasts: that is a page that fails, not a way out.
+while no process started or ended since (#1154 review). Checks run one at a time, and past `_WAITING` waiting checks a
+connection is refused unchecked, so a flood can't fill the server's thread pool. A flood that keeps starting processes
+(a fork loop) still costs about one table read per refused connection (#1154 review round 2; a follow-up issue), and
+can crowd out the browser's own connections while it lasts: that is a page that fails, not a way out.
 """
 from __future__ import annotations
 
