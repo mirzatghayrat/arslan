@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 from contextlib import contextmanager, suppress
 import logging
 import os
@@ -242,6 +243,106 @@ def launch_folder():
         yield folder
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+#: #1156: where a browser's Playwright MCP makes its control socket (`browser.bind()`, which every MCP 0.0.80 launch we
+#: use calls) and records it, relative to the MCP's working folder, its launch folder (`mcp_place`). The socket's
+#: absolute path there is longer than a Unix socket path may be (104 bytes on macOS), so it is bound by this relative
+#: name and nothing may ever connect to it by its absolute path. These are Playwright's own settings
+#: (`PWTEST_SOCKETS_DIR`, `PWTEST_SERVER_REGISTRY`), pinned with the runtime's version.
+SOCKETS, REGISTRY = "s", "r"
+#: A record's size cap: it names one endpoint.
+_RECORD = 64 * 1024
+
+
+def mcp_place(launch: Path) -> dict[str, str]:
+    """The MCP's environment for its control socket: in `launch` (its working folder, which the caller sets), inside
+    Arslan's data, where no command in the sandbox, none under Arslan's floor, no MCP server and no computation can
+    reach it (#1156). Then `seal` takes its name."""
+    return {"PWTEST_SOCKETS_DIR": SOCKETS, "PWTEST_SERVER_REGISTRY": str(launch / REGISTRY)}
+
+
+class SocketLeft(RuntimeError):
+    """A browser's control socket isn't where `mcp_place` put it, or couldn't be unnamed: the browser is stopped."""
+
+
+def seal(launch: Path, *, first: bool = False) -> None:
+    """#1156: take the name of every control socket the MCP bound in `launch`, so after this no actor reaches it by
+    any name. Run once the browser is up (`first`: exactly one record, its socket there) and after every call (a
+    relaunch binds again).
+
+    The records are untrusted: each endpoint must resolve, by real path, to a name in a folder inside `launch` with no
+    link on the way, and be a socket with one name (`st_nlink` 1: none was hard-linked in the window); it is unlinked
+    through that folder, opened without following a link. Then `launch` holds no socket at all, which catches one no
+    record names. Any of this failing raises `SocketLeft`, a file that can't be read included."""
+    try:
+        _seal(os.path.realpath(launch), first)
+    except OSError as exc:
+        raise SocketLeft(f"the browser's control socket can't be checked ({type(exc).__name__})") from exc
+
+
+def _seal(base: str, first: bool) -> None:
+    folder = os.path.join(base, REGISTRY)
+    try:
+        held = os.lstat(folder)
+    except FileNotFoundError:
+        held = None
+    if held is not None and not stat.S_ISDIR(held.st_mode):
+        raise SocketLeft("the browser's socket record isn't a folder")
+    records = sorted(os.listdir(folder)) if held is not None else []
+    if first and len(records) != 1:
+        raise SocketLeft(f"the browser recorded {len(records)} control sockets, not one")
+    for name in records:
+        _unname(base, _endpoint(os.path.join(folder, name)), must_exist=first)
+    for root, dirs, files in os.walk(base):
+        for name in (*dirs, *files):
+            try:
+                mode = os.lstat(os.path.join(root, name)).st_mode
+            except FileNotFoundError:                              # a temporary file Playwright removed meanwhile
+                continue
+            if stat.S_ISSOCK(mode):
+                raise SocketLeft("a socket no record names is in the browser's launch folder")
+
+
+def _endpoint(record: str) -> str:
+    fd = os.open(record, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SocketLeft("a socket record isn't a file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            endpoint = json.loads(stream.read(_RECORD)).get("endpoint")
+    except (ValueError, AttributeError) as exc:
+        raise SocketLeft("a socket record can't be read") from exc
+    finally:
+        os.close(fd)
+    if not isinstance(endpoint, str) or not endpoint:
+        raise SocketLeft("a socket record names no endpoint")
+    return endpoint
+
+
+def _unname(base: str, endpoint: str, *, must_exist: bool) -> None:
+    path = os.path.normpath(os.path.join(base, endpoint))         # an absolute endpoint stays itself
+    parent, name = os.path.split(path)
+    if os.path.commonpath([base, parent]) != base or parent == base or os.path.realpath(parent) != parent:
+        raise SocketLeft("the browser's control socket isn't in its launch folder")
+    try:
+        fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        if must_exist:
+            raise SocketLeft("the browser's control socket isn't where it was recorded") from None
+        return
+    try:
+        try:
+            held = os.lstat(name, dir_fd=fd)
+        except FileNotFoundError:
+            if must_exist:
+                raise SocketLeft("the browser's control socket isn't where it was recorded") from None
+            return                                                 # unnamed before (a record outlives its socket)
+        if not stat.S_ISSOCK(held.st_mode) or held.st_nlink != 1:
+            raise SocketLeft("the browser's control socket isn't a socket with one name")
+        os.unlink(name, dir_fd=fd)
+    finally:
+        os.close(fd)
 
 
 def recorded(command: list[str], pidfile: Path) -> list[str]:

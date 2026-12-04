@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -26,7 +25,7 @@ import pytest
 
 from server.orchestrator import command_gate
 from server.services import browser_proxy as bp
-from server.services import command_sandbox, peer_process, sandbox_profile, sandbox_proxy, terminal_exec
+from server.services import command_sandbox, peer_process, sandbox_proxy, terminal_exec
 from tests.server import test_s2a3_wire as wire
 from tests.server.test_s2a3_wire import STAND_IN, _cards, _gate, unread  # noqa: F401  (a fixture)
 from tests.server.test_unread_loopback_review_0166 import _in_arslans_data, _stdio_fakes, served  # noqa: F401
@@ -488,14 +487,9 @@ def test_the_read_note_says_offline_and_not_unread():
 # ── P2-5: the browsers' HOME and TMPDIR are in their private launch folder; only Playwright's socket stays in /tmp ──
 
 def _browser_env(env, pidfile):
-    """HOME (the preview's) and TMPDIR in the launch folder; the socket folder short, in /tmp: a Unix socket path is at
-    most 104 bytes on macOS, and Playwright's own part of it is about 30."""
+    """HOME (the preview's) and TMPDIR in the launch folder; since #1156 its control socket too
+    (test_browser_socket_1156.py)."""
     assert _in_arslans_data(Path(env["TMPDIR"])) and Path(env["TMPDIR"]) == Path(pidfile).parent
-    assert env["PWTEST_SOCKETS_DIR"].startswith("/tmp/arslan-") and len(env["PWTEST_SOCKETS_DIR"]) < 40
-    # #1154 review P2: the folder the outside floor closes (`sandbox_profile.BROWSER_SOCKETS`)
-    pattern = re.search(r'#"(.*)"', sandbox_profile.BROWSER_SOCKETS).group(1)
-    # as macOS resolves it (/tmp is /private/tmp there, and seatbelt matches the resolved path; Linux CI has no link)
-    assert re.match(pattern, "/private/tmp/" + Path(env["PWTEST_SOCKETS_DIR"]).name)
 
 
 async def test_the_previews_home_and_temp_are_in_its_launch_folder(monkeypatch, tmp_path):
@@ -524,72 +518,3 @@ async def test_the_agent_browsers_temp_is_in_its_launch_folder(monkeypatch, tmp_
         _browser_env(launched[0].env, launched[0].args[2])
     finally:
         await worker.close()
-
-
-# ── #1154 review P2: the browsers' control socket is closed to a command let out of the sandbox ──────────────────────
-
-_UNIX_CLIENT = r"""
-import errno, os, socket, sys
-for label, path in zip(sys.argv[1::2], sys.argv[2::2]):
-    if label == "make a hard link":
-        try:
-            os.link(path, "hard.sock")
-            path = "hard.sock"
-        except OSError as exc:
-            print(label, errno.errorcode.get(exc.errno), flush=True)
-            continue
-    s = socket.socket(socket.AF_UNIX)
-    try:
-        s.connect(path)
-        print(label, "CONNECTED", flush=True)
-    except OSError as exc:
-        print(label, errno.errorcode.get(exc.errno), flush=True)
-"""
-
-
-@pytest.mark.macos
-@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
-def test_the_outside_floor_closes_the_browsers_control_socket_at_its_path(tmp_path):
-    """Measured by the review: from the outside floor, Playwright's client connected to the agent browser's socket,
-    drove its page and read its cookies. Now a command under the floor can't connect to it at its own path (through
-    /tmp, the resolved path, a relative path or a link to its folder), nor make a hard link to it itself ("make a hard
-    link": only that the floor's own link is refused). A socket in another /tmp folder still connects (nothing wider is
-    closed). Not tested here, and not held: a socket moved off the path by another actor (#1156)."""
-    import shutil
-    import socket
-    import tempfile
-    if not command_sandbox.available():
-        pytest.skip("seatbelt can't start here")
-    folders = [Path(tempfile.mkdtemp(prefix=prefix, dir="/tmp")) for prefix in ("arslan-ab-", "arslan-b-", "arslan-x-")]
-    links = Path(tempfile.mkdtemp(prefix="t-", dir="/tmp"))
-    servers = []
-    try:
-        for folder in folders:
-            (folder / "browser").mkdir()
-            server = socket.socket(socket.AF_UNIX)
-            server.bind(str(folder / "browser" / "b.sock"))
-            server.listen(8)
-            servers.append(server)
-        (links / "l").symlink_to(folders[0])
-        agent, preview, other = (str(folder / "browser" / "b.sock") for folder in folders)
-        profile = tmp_path / "floor.sb"
-        profile.write_text(command_sandbox.minimal_profile())
-        work = tmp_path / "work"
-        work.mkdir()
-        ran = subprocess.run(
-            ["/usr/bin/sandbox-exec", "-f", str(profile), sys.executable, "-I", "-c", _UNIX_CLIENT,
-             "agent", agent, "resolved", os.path.realpath(agent), "relative", os.path.relpath(os.path.realpath(agent), work),
-             "link", str(links / "l" / "browser" / "b.sock"), "make a hard link", agent, "preview", preview, "other", other],
-            capture_output=True, text=True, cwd=work, timeout=60)
-        listed = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), "/bin/ls", str(folders[0])],
-                                capture_output=True, text=True)
-    finally:
-        for server in servers:
-            server.close()
-        for folder in (*folders, links):
-            shutil.rmtree(folder, ignore_errors=True)
-    seen = dict(line.rsplit(" ", 1) for line in ran.stdout.splitlines())
-    assert seen == {"agent": "EPERM", "resolved": "EPERM", "relative": "EPERM", "link": "EPERM",
-                    "make a hard link": "EPERM",
-                    "preview": "EPERM", "other": "CONNECTED"}, ran.stderr
-    assert listed.returncode != 0 and "Operation not permitted" in listed.stderr

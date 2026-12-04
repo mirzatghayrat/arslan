@@ -1462,6 +1462,9 @@ def _trash_inside(root: Path, rel: str) -> Path:
     nothing was moved (never a quiet success)."""
     if not _contained(rel):
         raise ValueError(f"not a path inside the folder: {rel}")
+    from server.services import delete_to_trash
+    if delete_to_trash.touches_protected(root / rel):     # #1156: never Arslan's data, nor a folder that holds it
+        raise OSError(errno.EPERM, "Arslan's own data is never moved", rel)
     parent = (root / rel).parent
     if os.path.realpath(parent) != str(parent):
         raise OSError(errno.ELOOP, "a folder of the path is a link", rel)

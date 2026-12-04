@@ -150,23 +150,36 @@ async def test_a_command_in_the_sandbox_cant_use_a_tunnel_opened_after_it_starte
     assert reply.startswith("HTTP/1.1 403") and served == [], reply
 
 
+#: What the last `_stdio_fakes` saw: each call (its tool, arguments, and the tunnel's root then) and its bind stand-in.
+FAKES: dict = {}
+
+
 def _stdio_fakes(monkeypatch, module):
     """The MCP SDK's transport and session, faked: the launch writes a pid where `recorded` says, as /bin/sh would; the
-    tunnels the module opens are kept."""
+    first call binds the control socket as MCP 0.0.80 does (`browser_bind_fake`, #1156); the tunnels the module opens
+    are kept."""
     import json
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
     import mcp
     import mcp.client.stdio
+
+    from tests.server.browser_bind_fake import FakeBind
     launched, tunnels = [], []
+    fake, calls = FakeBind(), []
+    FAKES.clear()
+    FAKES.update(bind=fake, calls=calls)
 
     @asynccontextmanager
     async def transport(params):
         launched.append(params)
         assert params.command == "/bin/sh" and params.args[0] == "-c"
         Path(params.args[2]).write_text("4242\n")
-        yield None, None
+        try:
+            yield None, None
+        finally:
+            fake.close()
 
     class Client:
         def __init__(self, *args): pass
@@ -174,6 +187,9 @@ def _stdio_fakes(monkeypatch, module):
         async def __aexit__(self, *args): pass
         async def initialize(self): pass
         async def call_tool(self, name, args):
+            calls.append((name, args, tunnels[-1].root if tunnels else None))
+            if not fake.launches:
+                fake.bind(launched[-1])
             if "filename" in args:
                 Path(args["filename"]).write_text("page")
             return SimpleNamespace(isError=False, content=[])

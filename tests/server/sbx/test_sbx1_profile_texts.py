@@ -55,6 +55,8 @@ def _shown(text: str, T: Path) -> str:
 
 
 def test_outside_floor(T, A, monkeypatch):
+    from server.services import tool_outputs
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: Path(os.path.realpath(A)))  # #1156
     # arslan_protected() returns resolved paths; the floor writes them as given.
     ours = [Path(os.path.realpath(T / "data")), Path(os.path.realpath(T / "updater.key"))]
     monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: ours)
@@ -67,8 +69,6 @@ def test_outside_floor(T, A, monkeypatch):
 (deny network*)
 (deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
-(deny file-read* file-write* (regex #"^/private/tmp/arslan-(ab|b)-"))
-(deny network-outbound (regex #"^/private/tmp/arslan-(ab|b)-"))
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}
@@ -80,8 +80,6 @@ def test_outside_floor(T, A, monkeypatch):
 (deny appleevent-send)
 (deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
-(deny file-read* file-write* (regex #"^/private/tmp/arslan-(ab|b)-"))
-(deny network-outbound (regex #"^/private/tmp/arslan-(ab|b)-"))
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}

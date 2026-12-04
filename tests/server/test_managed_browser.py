@@ -20,6 +20,9 @@ async def test_preview_only_static_operations_renderer_sandbox_on(monkeypatch, t
     (tmp_path / ".ready.json").write_text(json.dumps({"browser": "/fake/pinned-browser"}))
     monkeypatch.setattr(browser.spawn_env, "resolve_command", lambda name: "/fake/" + name)
 
+    from tests.server.browser_bind_fake import FakeBind
+    fake = FakeBind()
+
     @asynccontextmanager
     async def transport(params):
         launched.append(params)
@@ -27,7 +30,10 @@ async def test_preview_only_static_operations_renderer_sandbox_on(monkeypatch, t
         options = cfg["browser"]["contextOptions"]
         assert options["javaScriptEnabled"] is False
         assert options["acceptDownloads"] is False and options["ignoreHTTPSErrors"] is False
-        yield None, None
+        try:
+            yield None, None
+        finally:
+            fake.close()
 
     class Client:
         def __init__(self, *args): pass
@@ -35,6 +41,8 @@ async def test_preview_only_static_operations_renderer_sandbox_on(monkeypatch, t
         async def __aexit__(self, *args): pass
         async def initialize(self): pass
         async def call_tool(self, name, args):
+            if not fake.launches:
+                fake.bind(launched[-1])           # #1156: MCP 0.0.80 binds its control socket at the first call
             calls.append(name)
             if "filename" in args:
                 Path(args["filename"]).write_text("Untrusted page text")
@@ -44,7 +52,8 @@ async def test_preview_only_static_operations_renderer_sandbox_on(monkeypatch, t
     monkeypatch.setattr(mcp, "ClientSession", Client)
     result = await browser.preview("https://example.com")
     assert result["scripts"] == "disabled" and result["text"] == "Untrusted page text"
-    assert calls == ["browser_navigate", "browser_snapshot", "browser_take_screenshot"]
+    # #1156: Arslan's own about:blank first, which starts the browser and lets its socket's name be taken
+    assert calls == ["browser_navigate", "browser_navigate", "browser_snapshot", "browser_take_screenshot"]
     args = launched[0].args
     assert "--sandbox" in args and "--no-sandbox" not in args
     assert "--isolated" in args and "--ignore-https-errors" not in args
