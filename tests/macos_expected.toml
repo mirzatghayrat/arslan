@@ -529,8 +529,8 @@ xfail = 0
 # v0.1.66 (#1161): Arslan's movers rename once and never move back; the folder swaps and the race run under
 # real seatbelt and renamex_np, which exist only on macOS.
 ["server/test_movers_once_1161.py"]
-markers = 9
-cases = 13
+markers = 13
+cases = 17
 xfail = 0
 
 ["server/test_ocr_fallback.py"]

@@ -511,6 +511,8 @@ def _neutralised_where(hook: Path) -> list[Path]:
             if p.name.startswith(".arslan-quarantined-") and p.name.endswith(f"-{hook.name}")]
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hook_on_another_disk_is_made_unable_to_run_where_it_is(tmp_path, monkeypatch, guard):
     """P1 (deterministic): the rename into the box fails across disks (EXDEV; exFAT's ENOTSUP the same). The hook is
     renamed in its own folder to a name git never reads, its executable bits off, and named; never reported as
@@ -595,6 +597,8 @@ def test_smart8_on_exfat_refuses_and_on_apfs_makes_its_trash_through_the_disk(im
     assert os.stat(apfs / ".Trashes" / uid).st_mode & 0o777 == 0o700
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hooks_folder_that_is_a_link_is_never_emptied(guard, scratch_home):
     """P2-2: with the home folder as the work folder, a new bare repository's `hooks` linked to ~/.ssh was judged by
     its real path (inside home) and emptied into the box. Now nothing in it moves: the link itself is renamed aside in
@@ -616,6 +620,8 @@ def test_a_hooks_folder_that_is_a_link_is_never_emptied(guard, scratch_home):
     assert aside in outcome.message()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_git_file_is_renamed_aside_in_the_folder_judged(tmp_path, guard, monkeypatch):
     """P2-1: the `.git` aside went by path, so a folder swapped for a link to the user's own repository outside the
     work folder got that repository's `.git` renamed. Now the rename goes through the folder held as judged: swapped
@@ -658,6 +664,8 @@ def test_a_git_file_is_renamed_aside_in_the_folder_judged(tmp_path, guard, monke
             assert outcome.aside and any(n.startswith(".git.arslan-aside-") for n in os.listdir(ws / "link")), when
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hooks_folder_reached_through_another_link_is_named_and_git_waits(guard, scratch_home):
     """P2-2, the other shape: `core.hooksPath` set to a link in the work folder that leads to ~/.ssh. Not the
     repository's own `hooks`, so nothing is renamed or moved; the folder is named and git there waits."""
