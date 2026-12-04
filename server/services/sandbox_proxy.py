@@ -16,8 +16,10 @@ It speaks CONNECT, to any port, and plain-http forwarding (absolute-form request
 resolved once and every answer must be public (`net_pin`, as the browser's tunnel does), so a command can't
 reach Arslan's own ports, a LAN host or a link-local service through it; a LAN host needs a trusted device or a
 run outside the sandbox. A refusal names itself (`DENIED`), so the command's output tells the model why.
-With a system HTTP proxy set it chains through it. A tunnel to :443 goes by name, as `browser_proxy` does: the
-system proxy resolves the name and picks the real destination, so the public-address check is delegated to it there.
+With a system HTTPS proxy set (the "Secure Web Proxy" setting, or `HTTPS_PROXY`/`ALL_PROXY`, with an http:// address:
+`browser_proxy._upstream_proxy`) it chains through it; a Web Proxy (HTTP)-only setting, SOCKS or PAC goes direct. A
+tunnel to :443 goes by name, as `browser_proxy` does: the system proxy resolves the name and picks the real
+destination, so the public-address check is delegated to it there.
 Arslan still refuses a local name and a non-public or respelled literal first, but doesn't look the name up or judge
 this Mac's answer: a polluted resolver's answer refused real sites (E16, v0.1.66, `net_pin._judge_proxied_name`, which
 touches no DNS, so it runs on the loop). A name on the system proxy's exception list goes direct and is judged.
@@ -57,7 +59,7 @@ import weakref
 
 from arslan.aio import close_connection, within
 from server.registry.net_pin import (_BlockedHost, _FakeIpOnlyHttps, _InvalidHost, _judge_proxied_name, _resolve_pinned,
-                                     _Unresolvable)
+                                     _RespelledLiteral, _Unresolvable)
 from server.services import browser_proxy, net_policy
 
 logger = logging.getLogger(__name__)
@@ -327,6 +329,9 @@ UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't
 #: challenge, so a client that sends credentials only when asked (git's default, curl --proxy-anyauth) sends them.
 NO_TOKEN = (407, "Proxy Authentication Required by Arslan's sandbox proxy")
 BAD_REQUEST = (400, "Bad Request: Arslan's sandbox proxy takes CONNECT and absolute plain-http requests")
+#: E16 review N3: a public IP address written another way (a trailing dot, a scope id), refused for its spelling alone
+#: (`net_pin._RespelledLiteral`). A 400, not DENIED: the destination isn't closed, and the plain form goes through.
+RESPELLED = (400, "Bad Request: Arslan's sandbox proxy takes an IP address only in its plain form")
 UNREACHABLE = (502, "Bad Gateway: Arslan's sandbox proxy could not resolve or reach the destination")
 BUSY = (503, "Service Unavailable: Arslan's sandbox proxy has too many open connections")
 _BASIC = re.compile(r"(?im)^proxy-authorization:[ \t]*basic[ \t]+([A-Za-z0-9+/=]+)[ \t]*\r?$")
@@ -370,6 +375,8 @@ def _answer(exc: Exception) -> tuple[int, str]:
         return UNREACHABLE
     if isinstance(exc, _InvalidHost):
         return BAD_REQUEST
+    if isinstance(exc, _RespelledLiteral):
+        return RESPELLED
     if isinstance(exc, _BlockedHost):                       # a local name, a non-public answer, fake-IP off :443
         return DENIED
     return BAD_REQUEST                                      # an unreadable request: a bad value, a short or long head

@@ -258,6 +258,12 @@ class _InvalidHost(_BlockedHost):
     """The host holds a C0 control character or DEL, so it is no host name at all."""
 
 
+class _RespelledLiteral(_BlockedHost):
+    """A PUBLIC address written in a form other than its plain one (a trailing dot, fullwidth digits, an IPv6 scope
+    id), refused where the host leaves as spelled (`_plain_literal`). Named apart by `categorize` and the sandbox
+    proxy (E16 review N3): the destination is fine, the spelling isn't, and the plain form would be fetched."""
+
+
 def _resolve_pinned(url: str, *, allow_host: str | None = None,
                     via_proxy: bool = False) -> tuple[str, str, int]:
     """Resolve ONCE, validate EVERY answer, and return the address we will connect to.
@@ -424,13 +430,21 @@ def _plain_literal(host: str, canon: str) -> ipaddress.IPv4Address | ipaddress.I
     the OS resolver and a proxy read in different ways), a spelling the canonical form changed (a trailing dot, which
     macOS takes for a name and a dot-trimming proxy for the address, review F2; fullwidth digits or an ideographic
     full stop), and an IPv6 scope id (an interface of this Mac, which means nothing to the proxy). Reads text only:
-    no lookup."""
+    no lookup.
+
+    A readable address refused for its spelling alone is `_RespelledLiteral` when it is public (N3: the plain form would
+    pass), and the plain `_BlockedHost` of a non-public address otherwise. A plain-form address of any kind is returned:
+    whether it may be reached is the caller's (`allow_host` widens it on `pinned_request`)."""
     try:
         ip = ipaddress.ip_address(canon)
     except ValueError:
-        ip = None
-    if ip is None or host != canon or "%" in canon:
-        raise _BlockedHost(f"{host} is an address in a spelling another parser may read differently")
+        # Which address it is depends on the parser, so it may be a local one: refused as such.
+        raise _BlockedHost(f"{host} is an address in a spelling another parser may read differently") from None
+    if host != canon or "%" in canon:
+        if _is_non_public(ip):
+            raise _BlockedHost(f"{host} is a private or internal address, and not in its plain form")
+        # The advice is the plain form, so a scope id is dropped from it (`str` of a scoped address keeps it).
+        raise _RespelledLiteral(f"{host} is not in its plain form: write it {ipaddress.ip_address(canon.split('%')[0])}")
     return ip
 
 
@@ -560,6 +574,8 @@ def categorize(exc: Exception) -> str:
         return "behind fake-IP DNS only https:// on port 443 is fetched"
     if isinstance(exc, _InvalidHost):
         return "invalid host name"
+    if isinstance(exc, _RespelledLiteral):
+        return "address not in its plain form"
     if isinstance(exc, _BlockedHost):
         # The guard's own refusal of an address or a local name: say so, instead of
         # "unexpected error" (0.1.61 §E3).

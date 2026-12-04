@@ -6,7 +6,8 @@ is public, except on a Mac whose DNS is fake-IP (a TUN-mode proxy, 0.1.61): ther
 name's stand-in in 198.18.0.0/15, which the TUN maps back to the name and routes, so the TUN
 decides the real destination. The tunnel only ever asks for https on port 443, the one request
 `net_pin` lets a faked name make, and TLS, checked by Chromium against the real name, bounds
-who can answer. With a system HTTP proxy set (0.1.61) the destination check still runs first,
+who can answer. With a system HTTPS proxy set (0.1.61; see `_upstream_proxy` for which settings
+count) the destination check still runs first,
 and the proxy then connects BY NAME, so the pinning is the proxy's and not ours (see the last
 paragraph).
 
@@ -16,7 +17,9 @@ NOT kernel-enforced egress isolation for the Node/Chromium parent processes.
 TLS remains end-to-end and certificate validation stays enabled in Chromium.
 This is a destination boundary, not HTTP-method filtering or a filesystem jail.
 
-With a system HTTP proxy set (0.1.61), the tunnel chains through it BY NAME: the proxy
+With a system HTTPS proxy set (0.1.61: the "Secure Web Proxy" setting, or HTTPS_PROXY or
+ALL_PROXY, with an http:// address; a Web Proxy (HTTP)-only setting, SOCKS or PAC goes
+direct), the tunnel chains through it BY NAME: the proxy
 resolves and connects, which is where fake-IP DNS lives, and dialling a fake address
 ourselves only works under a TUN. The destination check still runs first, so a local
 name or a real private answer is refused before the proxy is asked. The proxy then resolves

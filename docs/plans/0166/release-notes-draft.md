@@ -66,11 +66,11 @@ this into `docs/releases/v0.1.66.md`.
   reach servers on this Mac, such as a dev server or a local database, except Arslan's own ports and a proxy set in
   System Settings; a local proxy that isn't set there is a known issue, below. When it ends, a background job it
   started in its own process group is stopped, and Arslan is told so (#1104, #1149).
-- With an HTTP or HTTPS system proxy on your Mac (Clash and the like), commands in the sandbox reach sites such as
+- With a Secure Web Proxy (HTTPS) set on your Mac (Clash and the like), commands in the sandbox reach sites such as
   YouTube and Google when the Mac's own DNS gives wrong answers for them, as Tailscale's DNS or a polluted ISP resolver
   can. Arslan refused them as "local or non-public" because of the Mac's answer; on that path Arslan no longer judges
-  the Mac's answer and leaves the name to the proxy. A SOCKS-only or automatic (PAC) proxy setup still goes direct and
-  is judged as before. The trade-off: a name that really points into your local network, such as an intranet, VPN or
+  the Mac's answer and leaves the name to the proxy. With only a Web Proxy (HTTP), a SOCKS proxy or an automatic (PAC)
+  setup, commands still go direct and are judged as before. The trade-off: a name that really points into your local network, such as an intranet, VPN or
   tailnet name, is the system proxy's to stop on that path, not Arslan's (SECURITY.md) (#1148).
 
 ### Known issues
@@ -123,7 +123,7 @@ this into `docs/releases/v0.1.66.md`.
     write is accepted or refused depends on the hidden copy.
 - On a Mac whose DNS gives wrong answers for sites such as YouTube (Tailscale's DNS, a polluted ISP resolver), Arslan's
   own browser and its web fetch and search can still refuse those sites as local, with a system proxy too. Only
-  commands in the sandbox changed in this release (#1148).
+  commands in the sandbox got this fix (#1148).
 - In long tasks, rarely, a working note Arslan writes to itself, for example about saving its progress, can appear as
   part of its reply. When the task then stops at its limit, that note can be the whole reply. The fix comes in beta.2
   (#1128).
