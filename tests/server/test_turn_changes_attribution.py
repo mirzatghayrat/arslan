@@ -463,9 +463,10 @@ async def test_a_folder_swapped_under_the_undo_stops_it(ws, monkeypatch):
     assert out["runs"][0]["failed"] == ["notes.md"] and (ws / "notes.md").read_text() == "the turn's"
 
 
-async def test_a_folder_swapped_after_the_trash_move_gets_its_file_back_in_the_folder_it_came_from(ws, monkeypatch):
-    """#1094 high review 1: the version is in the Trash when the second check finds the folder swapped. It goes back
-    through the folder it was taken from (opened before), never into the folder put in its place."""
+async def test_a_folder_swapped_after_the_trash_move_leaves_the_version_in_the_trash(ws, monkeypatch, tmp_path):
+    """#1094 high review 1: the version is in the Trash when the second check finds the folder swapped. #1161: it is
+    never moved back out of the Trash (a rename by name moves whatever is there now); the result names where it is,
+    and neither folder gets anything."""
     await checkpoints.ensure(35, [ws], written=ws / "sub" / "a.txt")
     (ws / "sub" / "a.txt").write_text("the turn's")
     await _finish(35)
@@ -479,8 +480,10 @@ async def test_a_folder_swapped_after_the_trash_move_gets_its_file_back_in_the_f
         return real(path, opened)
     monkeypatch.setattr(checkpoints, "_same_folder", swap_on_the_second_check)
     out = (await checkpoints.restore_files(35))["runs"][0]
-    assert out["failed"] == ["sub/a.txt"] and out["in_trash"] == {}
-    assert (ws / "sub-moved" / "a.txt").read_text() == "the turn's" and not (ws / "sub" / "a.txt").exists()
+    trashed = tmp_path / "home" / ".Trash" / "Arslan undo a.txt"
+    assert out["failed"] == ["sub/a.txt"] and out["in_trash"] == {"sub/a.txt": str(trashed)}
+    assert trashed.read_text() == "the turn's"
+    assert not (ws / "sub-moved" / "a.txt").exists() and not (ws / "sub" / "a.txt").exists()
 
 
 async def test_a_version_that_cant_come_back_is_named_where_it_is_in_the_trash(ws, monkeypatch, tmp_path):
@@ -503,6 +506,49 @@ async def test_a_version_that_cant_come_back_is_named_where_it_is_in_the_trash(w
     assert out["in_trash"] == {"notes.md": str(tmp_path / "home" / ".Trash" / "Arslan undo notes.md")}
     assert (tmp_path / "home" / ".Trash" / "Arslan undo notes.md").read_text() == "the turn's"
     assert (ws / "notes.md").read_text() == "another writer, in the moment between"
+
+
+async def test_a_replace_that_fails_leaves_the_version_in_the_trash_and_moves_nothing_back(ws, monkeypatch, tmp_path):
+    """#1161 (the old `_move_back`): the put-back's replace fails after the version at the path went to the Trash. It
+    stays there, named in the result, and nothing is moved out of the Trash into the work folder."""
+    await checkpoints.ensure(37, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("the turn's")
+    await _finish(37)
+    real = os.replace
+
+    def the_put_back_fails(src, dst, *args, **kwargs):
+        if str(dst) == "notes.md":
+            raise OSError(5, "the disk said no")
+        return real(src, dst, *args, **kwargs)
+    monkeypatch.setattr(checkpoints.os, "replace", the_put_back_fails)
+    out = (await checkpoints.restore_files(37))["runs"][0]
+    trashed = tmp_path / "home" / ".Trash" / "Arslan undo notes.md"
+    assert out["failed"] == ["notes.md"] and out["in_trash"] == {"notes.md": str(trashed)}
+    assert trashed.read_text() == "the turn's" and not (ws / "notes.md").exists()
+
+
+async def test_an_unconfirmed_trash_move_stops_that_paths_undo(ws, monkeypatch, tmp_path):
+    """#1161, the audit's seam on undo: right after the rename, the item in the Trash is swapped for a foreign file.
+    The put-back fails closed (no replace), the result says the name is unconfirmed, and the work folder gets
+    nothing from the Trash."""
+    from server.services import delete_to_trash
+    await checkpoints.ensure(38, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("the turn's")
+    await _finish(38)
+    real = delete_to_trash._rename_excl
+
+    def rename_then_swap(src, name, dst, target):
+        real(src, name, dst, target)
+        trash = tmp_path / "home" / ".Trash"
+        os.rename(trash / target, trash / f"{target}-aside")
+        (trash / target).write_text("FOREIGN")
+    monkeypatch.setattr(delete_to_trash, "_rename_excl", rename_then_swap)
+    before = sorted(os.listdir(ws))
+    out = (await checkpoints.restore_files(38))["runs"][0]
+    trashed = os.path.realpath(tmp_path / "home") + "/.Trash/Arslan undo notes.md"
+    assert out["failed"] == ["notes.md"] and out["unconfirmed"] == {"notes.md": trashed} and out["in_trash"] == {}
+    assert "notes.md" not in out["restored"] and "notes.md" not in out["replaced"]
+    assert sorted(os.listdir(ws)) == [name for name in before if name != "notes.md"]    # no replace, nothing back
 
 
 async def test_a_long_name_still_goes_to_the_trash(ws, tmp_path):

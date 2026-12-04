@@ -1226,8 +1226,10 @@ def _later(run_id: int, roots: set[str]) -> list[tuple[int, dict]]:
 def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = None) -> dict:
     # `left`: what the user unticked, left as it is (v0.1.66). `replaced`: the paths whose version a put-back replaced;
     # `trash`: every version this undo moved to the Trash (a replaced one, a made file, `.git`), by its name there.
+    # `unconfirmed` (#1161): a failed path that did move to the Trash, where what is under that name now isn't the item
+    # checked before the move; nothing was moved back, and that path's undo went no further.
     out = {"run_id": run_id, "restored": [], "trashed": [], "user_changed": [], "failed": [], "not_saved": [],
-           "left": [], "replaced": [], "in_trash": {}, "trash": {}, "kept_whole": [], "git": None}
+           "left": [], "replaced": [], "in_trash": {}, "unconfirmed": {}, "trash": {}, "kept_whole": [], "git": None}
     done = set(data.get("restored_paths", []))       # put back by an earlier try that had failures
     for entry in data["roots"]:
         if entry["skipped"] is None:
@@ -1251,6 +1253,7 @@ def _root_ok(root: Path) -> bool:
 
 
 def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected: set[str] | None = None) -> None:
+    from server.services import delete_to_trash
     root, finished = Path(entry["path"]), entry["finished"]
     if selected is not None:          # v0.1.66: what the user unticked stays
         out["left"].extend(rel for rel in finished if rel not in selected and rel not in done and not _in_git(rel))
@@ -1312,6 +1315,8 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             out["failed"].append(rel)
             if isinstance(exc, _LeftInTrash):
                 out["in_trash"][rel] = exc.where
+            elif isinstance(exc, delete_to_trash.Unconfirmed):
+                out["unconfirmed"][rel] = str(exc.where)
     for rel in sorted(entry["folders_made"], reverse=True):  # deepest first, and only when empty
         if not _contained(rel) or _left_out(Path(rel).parts, root, marked, clone):
             continue
@@ -1326,8 +1331,10 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
     elif ".git" not in done and any(_in_git(rel) for rel in finished):
         try:
             out["git"] = _restore_git(root, clone, entry, out["trash"])
-        except OSError:
+        except OSError as exc:
             out["git"] = "failed"
+            if isinstance(exc, delete_to_trash.Unconfirmed):      # #1161: the saved `.git` is not moved in
+                out["unconfirmed"][".git"] = str(exc.where)
 
 
 def _copy_as_saved(clone: Path, rel: str, left: dict) -> bool:
@@ -1391,16 +1398,17 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> Path | None:
                 # The Trash move goes by path, the replace by the opened folder: the same folder before and after
                 # (#1094 review), so the version moved away is the one this replace takes the place of.
                 same = os.fstat(folder)
+                # #1161: an `Unconfirmed` move raises here, before the replace: that path's undo stops (fails closed)
                 trashed = _trash_inside(root, rel) if replaced and _same_folder(root / rel, same) else None
                 if replaced and (trashed is None or not _same_folder(root / rel, same)):
-                    if trashed is not None:     # back into the folder it came from, even if that moved
-                        _move_back(trashed, folder, parts[-1], rel)
+                    if trashed is not None:     # #1161: never moved back; said where it is
+                        raise _LeftInTrash(rel, str(trashed))
                     raise OSError(errno.ESTALE, "the folder changed during the undo", rel)
                 try:
                     os.replace(tmp, parts[-1], src_dir_fd=folder, dst_dir_fd=folder)
                 except OSError:
-                    if trashed is not None:     # the version it would have replaced goes back where it was
-                        _move_back(trashed, folder, parts[-1], rel)
+                    if trashed is not None:     # #1161: the version it would have replaced stays in the Trash
+                        raise _LeftInTrash(rel, str(trashed)) from None
                     raise
                 return trashed
             except BaseException:
@@ -1411,26 +1419,10 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> Path | None:
         os.close(folder)
 
 
-def _move_back(trashed: Path, folder: int, name: str, rel: str) -> None:
-    """A version this undo moved to the Trash, back as `name` in the folder it came from (its opened descriptor, so a
-    folder swapped since never receives it), never over anything there now. Raises _LeftInTrash, naming where it is,
-    when it can't (#1094 high review: never a file in the Trash that nothing names)."""
-    try:
-        rename_excl = getattr(_libc(), "renameatx_np", None)
-        if rename_excl is not None:
-            if rename_excl(-2, os.fsencode(trashed), folder, os.fsencode(name), 0x4) != 0:    # AT_FDCWD, RENAME_EXCL
-                raise OSError(ctypes.get_errno(), "can't move it back", rel)
-        else:
-            if os.path.lexists(os.path.join(f"/dev/fd/{folder}", name)):
-                raise FileExistsError(errno.EEXIST, "something is there now", rel)
-            os.rename(trashed, name, dst_dir_fd=folder)
-    except OSError:
-        raise _LeftInTrash(rel, str(trashed)) from None
-
-
 class _LeftInTrash(OSError):
-    """A put-back's replace failed after the version it replaced went to the Trash, and that version could not be
-    moved back: `where` is where it is now (said on the undo's failure line)."""
+    """A put-back moved the version at its path to the Trash and then couldn't replace it (the replace failed, or the
+    folder changed): `where` is where that version is now (said on the undo's failure line). #1161: it is never moved
+    back, since a rename out of the Trash by name moves whatever is there now; restoring it is the user's."""
 
     def __init__(self, rel: str, where: str) -> None:
         super().__init__(errno.EIO, "left in the Trash", rel)
@@ -1459,23 +1451,32 @@ def _trash_name(name: str) -> str:
 
 def _trash_inside(root: Path, rel: str) -> Path:
     """To the Trash (moved, never deleted), only when no folder of the path is a link. Where it went; OSError when
-    nothing was moved (never a quiet success)."""
+    nothing was moved (never a quiet success). #1158 review: through its folder, opened with no link in any component
+    of its path (`root_pin.open_folder`), and decided and moved there (`delete_to_trash.into_trash`), so a folder
+    swapped for a link after a check can't change what moves: never Arslan's data, nor a folder that holds it. On
+    another disk, that disk's Trash. #1161: one rename; `delete_to_trash.Unconfirmed` when what is in the Trash under
+    that name now isn't what was checked (nothing is moved back)."""
     if not _contained(rel):
         raise ValueError(f"not a path inside the folder: {rel}")
-    parent = (root / rel).parent
-    if os.path.realpath(parent) != str(parent):
-        raise OSError(errno.ELOOP, "a folder of the path is a link", rel)
-    if not os.path.lexists(root / rel):
-        raise FileNotFoundError(errno.ENOENT, "nothing to move to the Trash", rel)
-    trash = Path.home() / ".Trash"
-    trash.mkdir(parents=True, exist_ok=True)
-    base = _trash_name((root / rel).name)
-    target, n = trash / base, 1
-    while os.path.lexists(target):
-        n += 1
-        target = trash / f"{base} {n}"
-    shutil.move(str(root / rel), str(target))
-    return target
+    from server.services import delete_to_trash
+    from server.services import root_pin
+    parts = Path(rel).parts
+    try:            # no link in any component, the work folder's own path included (`root_pin.open_folder`)
+        folder = root_pin.open_folder(os.path.join(os.path.realpath(root), *parts[:-1]))
+    except OSError as exc:
+        if exc.errno == errno.ELOOP or isinstance(exc, NotADirectoryError):
+            raise OSError(errno.ELOOP, "a folder of the path is a link", rel) from None
+        raise
+    try:
+        try:
+            os.lstat(parts[-1], dir_fd=folder)
+        except FileNotFoundError:
+            raise FileNotFoundError(errno.ENOENT, "nothing to move to the Trash", rel) from None
+        base = _trash_name(parts[-1])
+        return delete_to_trash.into_trash(folder, parts[-1],
+                                          (base if n == 1 else f"{base} {n}" for n in range(1, 10_000)))
+    finally:
+        os.close(folder)
 
 
 def _git_hashes(git: Path) -> dict | None:

@@ -30,6 +30,12 @@ this into `docs/releases/v0.1.66.md`.
   browser is up and after every browser action. Only a program Arslan starts with no sandbox at all (an AppleScript or
   Shortcut you approve, a file you open, an MCP server you added yourself) could reach it in the moment before, and
   such a program can read the browser's profile anyway (#1156).
+- Undoing a turn, allowing a delete outside the working folder, or Arslan putting aside a git hook a command added,
+  while a command was running or had left a process running, could move the wrong item: a process that swapped a
+  folder at the right moment made Arslan move something other than what it checked, and that could be Arslan's whole
+  data folder, its database and keys included. Earlier versions had the same race. Arslan now checks and moves each
+  item through the folder it holds open, moves it once, and never moves anything back out of the Trash. If what lands
+  in the Trash isn't what it checked, it tells you the name there instead (#1161).
 
 ### Changes
 
@@ -83,16 +89,6 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
-- Undoing a turn, or allowing a delete outside the working folder, while any command is running or has left a process
-  running in the background, can move the wrong item, into the Trash or out of it. Such a process (a background job,
-  or a command in another conversation) can swap a folder at the right moment, so Arslan moves something other than
-  what it checked; moved to the Trash, that can be Arslan's whole data folder, its database and keys included.
-  Earlier versions have the same race. Meanwhile, while any command is running or has left a process running, don't
-  undo or allow a delete outside the working folder; wait for it, or end it first. A fix is planned for beta.2 (#1161).
-- The same kind of race can make Arslan move a file of yours from outside the working folder into its own quarantine
-  folder, where it puts a git hook a command added. The file isn't read or sent anywhere; it is moved. Meanwhile, the
-  same as above: wait for a running command, or end a process it left running, first. A fix is planned for beta.2
-  (#1161).
 - The sandbox doesn't close your Trash. Any command in it can read what's in your Trash, whatever its working folder,
   and with your home folder (or a folder that holds it) as the working folder it can also add to it; that is the side
   the race above needs. Files you allow Arslan to delete are moved there, including files from folders otherwise

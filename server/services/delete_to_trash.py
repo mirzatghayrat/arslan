@@ -16,7 +16,10 @@ copied and never followed: a link is moved itself. Arslan never deletes from the
 from __future__ import annotations
 
 import contextvars
+import ctypes
+import errno
 import os
+import sys
 import re
 import shlex
 import stat
@@ -134,7 +137,7 @@ def _volume_root(path: Path) -> Path:
 def trash_folder(path: Path) -> Path:
     """The Trash on the same volume as `path`: `~/.Trash`, or that disk's `.Trashes/<uid>`. Raises OSError when
     that volume has none (nothing is ever copied to another disk's Trash)."""
-    home_trash = _real_folder(Path.home() / ".Trash", create=True)
+    home_trash = _real_folder(Path(os.path.realpath(Path.home())) / ".Trash", create=True)   # the home: resolved once
     if os.lstat(path.parent).st_dev == os.lstat(home_trash).st_dev:
         return home_trash
     shared = _volume_root(path.parent) / ".Trashes"
@@ -199,15 +202,122 @@ def _taken(path: Path) -> bool:
     return True
 
 
+def _numbered(name: str):
+    """`name`, then `stem 2.ext`, `stem 3.ext`, ...: the names a Trash item may take."""
+    yield name
+    stem, dot, ext = name.partition(".") if not name.startswith(".") else (name, "", "")
+    for n in range(2, 10_000):
+        yield f"{stem} {n}{dot}{ext}"
+
+
 def _move(path: Path) -> Path:
-    folder = trash_folder(path)
-    target, n = folder / path.name, 1
-    while _taken(target):
-        n += 1
-        stem, dot, ext = path.name.partition(".") if not path.name.startswith(".") else (path.name, "", "")
-        target = folder / (f"{stem} {n}{dot}{ext}")
-    os.rename(path, target)           # same volume: atomic, never copies, moves a link itself
+    """#1158 review: through its folder opened with no link in any component of its path (`root_pin.open_folder`:
+    one that became a link since `_absolute` resolved it is refused, not followed), never by its path."""
+    from server.services import root_pin
+    folder = root_pin.open_folder(str(path.parent))
+    try:
+        return into_trash(folder, path.name, _numbered(path.name))
+    finally:
+        os.close(folder)
+
+
+def held_identity(entry: os.stat_result) -> bool:
+    """Whether `entry` (an lstat) is Arslan's data (`arslan_protected()`) or a folder that holds it, by identity."""
+    from server.services import command_sandbox
+    for protected in command_sandbox.arslan_protected():
+        for folder in (protected, *protected.parents):
+            mine = _identity(folder)
+            if mine is not None and os.path.samestat(mine, entry):
+                return True
+    return False
+
+
+def into_trash(folder: int, name: str, names=None) -> Path:
+    """`name` in the opened folder `folder` to the same volume's Trash, decided and moved through descriptors
+    (`move_held`); the Trash is opened with no link in any component of its path. #1158 review: both Trash movers had
+    checked a path and then moved by path, and a sandboxed process that swapped a folder of the path with a link to the
+    one holding Arslan's data won the window. Across disks it is refused: nothing is copied, then deleted. `names`: the
+    Trash names to try in turn (default: `name`, numbered). OSError when nothing moved."""
+    from server.services import root_pin, workspace_paths
+    where = workspace_paths.fd_path(folder)
+    if where is None:
+        raise OSError(errno.EPERM, "where its folder is can't be told, so nothing was moved", name)
+    trash = trash_folder(where / name)      # which Trash only: a wrong pick fails the rename (another disk)
+    # held as the source is: opened as `trash_folder` checked it, never resolved again, so a `.Trash` or `.Trashes`
+    # swapped for a link since is refused, not followed
+    into = root_pin.open_folder(str(trash))
+    try:
+        return trash / move_held(folder, name, into, names if names is not None else _numbered(name))
+    except Unconfirmed as exc:              # the path a person can find it at
+        raise Unconfirmed(name, trash / exc.where) from None
+    finally:
+        os.close(into)
+
+
+class Unconfirmed(OSError):
+    """#1161: a move happened, but what is at its new name now isn't the item that was checked. `where` is that name.
+    Nothing is moved back: a rename by name moves whatever is there now, which can't be bound to what was checked."""
+
+    def __init__(self, name: str, where) -> None:
+        super().__init__(errno.EAGAIN, f"moved as {where}, but what is there now isn't the item that was checked; "
+                                       "nothing was put back", name)
+        self.where = where
+
+
+def move_held(folder: int, name: str, into: int, names) -> str:
+    """The entry `name` of the open folder `folder` into the open folder `into`, under the first free name of
+    `names`; the name it took. Decided and moved through the descriptors, so whatever a path says now changes nothing:
+    refused (EPERM) when the folder's real place now (`F_GETPATH`) and `name` are, are inside, or hold Arslan's data
+    (`touches_protected`), or the entry by identity is that data or holds it. Moved with RENAME_EXCL (never over an
+    item there), once.
+
+    #1161 (the design approved after #1158's max round 2): exactly one rename, of the checked name in the held folder.
+    Afterwards the item at the new name is looked at again; if it isn't the one checked (the entry changed between the
+    check and the rename, or the item was swapped where it landed), `Unconfirmed` names where it went, and nothing is
+    moved again: a move back by name would move whatever is there now, from a folder a leftover process may write into
+    one it may not. Never a rename whose source is `into`."""
+    from server.services import workspace_paths
+    where = workspace_paths.fd_path(folder)
+    if where is None:
+        raise OSError(errno.EPERM, "where its folder is can't be told, so nothing was moved", name)
+    entry = os.lstat(name, dir_fd=folder)
+    if touches_protected(where / name) or held_identity(entry):
+        raise OSError(errno.EPERM, "it is or holds Arslan's own data, which Arslan never moves or deletes", name)
+    for target in names:
+        try:
+            _rename_excl(folder, name, into, target)
+        except FileExistsError:
+            continue
+        break
+    else:
+        raise OSError(errno.EEXIST, "no free name to move it to", name)
+    try:
+        moved = os.lstat(target, dir_fd=into)
+    except OSError:
+        moved = None
+    if moved is None or not os.path.samestat(moved, entry):     # reported, never moved back (#1161)
+        raise Unconfirmed(name, target)
     return target
+
+
+def _rename_excl(src: int, name: str, dst: int, target: str) -> None:
+    """renameat with RENAME_EXCL: `name` in folder `src` to `target` in folder `dst`, never over an existing item, the
+    entry itself (a link is moved, not followed). FileExistsError when `target` is taken.
+
+    The fallback below the macOS branch is for the Linux test platform only (Arslan runs on macOS): a check, then a
+    plain rename, which is not exclusive. Remove it if the tests stop running on Linux."""
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.renameatx_np(src, os.fsencode(name), dst, os.fsencode(target), 0x4) != 0:     # RENAME_EXCL
+            code = ctypes.get_errno()
+            raise (FileExistsError if code == errno.EEXIST else OSError)(code, os.strerror(code), name)
+        return
+    try:
+        os.lstat(target, dir_fd=dst)
+    except FileNotFoundError:
+        os.rename(name, target, src_dir_fd=src, dst_dir_fd=dst)
+        return
+    raise FileExistsError(errno.EEXIST, "taken", target)
 
 
 def move(command: str, cwd: Path) -> dict:
@@ -219,6 +329,7 @@ def move(command: str, cwd: Path) -> dict:
                 "error": "this delete can't be read with certainty, so it was not moved to the Trash; nothing ran"}
     moved: list[dict] = []
     errors: list[str] = []
+    unsure: list[str] = []
     for word in found.targets:
         try:
             path = _absolute(word, cwd)
@@ -233,18 +344,25 @@ def move(command: str, cwd: Path) -> dict:
             continue
         try:
             moved.append({"from": str(path), "to": str(_move(path))})
+        except Unconfirmed as exc:          # #1161: it moved; what is in the Trash under that name now is unknown
+            unsure.append(f"{word}: moved to the Trash as {exc.where}, but the item there now isn't the one that was "
+                          "checked; nothing was put back")
         except OSError as exc:
             errors.append(f"{word}: not moved to the Trash ({exc.strerror or exc}); nothing was deleted")
     stdout = "".join(f"Moved to the Trash: {m['from']}\n" for m in moved)
     note = ""
     if moved:
         note = "The user allowed this delete; what was moved is in the Trash, where the user can restore it."
+    if unsure:      # #1161: moved once, never moved back; said as it is
+        note += (" " if note else "") + "Moved, but not confirmed: " + "; ".join(unsure) + "."
     if errors:
         note += (" " if note else "") + "Not moved, and not deleted: " + "; ".join(errors) + "."
-    result = {"ok": not errors, "exit_code": 0 if not errors else 1, "stdout": stdout,
-              "stderr": "".join(f"{e}\n" for e in errors), "cwd": str(cwd), "trashed": moved, "note": note}
-    if errors:      # a failure partway says so: some targets may be in the Trash already (#686 review)
-        result["error"] = f"{len(moved)} moved to the Trash, {len(errors)} not moved"
+    failed = [*unsure, *errors]
+    result = {"ok": not failed, "exit_code": 0 if not failed else 1, "stdout": stdout,
+              "stderr": "".join(f"{e}\n" for e in failed), "cwd": str(cwd), "trashed": moved, "note": note}
+    if failed:      # a failure partway says so: some targets may be in the Trash already (#686 review)
+        result["error"] = f"{len(moved)} moved to the Trash, {len(unsure)} moved but not confirmed, " \
+                          f"{len(errors)} not moved" if unsure else f"{len(moved)} moved to the Trash, {len(errors)} not moved"
     return result
 
 

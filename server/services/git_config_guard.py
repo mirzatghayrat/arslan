@@ -37,7 +37,6 @@ import hashlib
 import os
 import re
 import secrets
-import shutil
 import stat
 import subprocess
 import tempfile
@@ -991,11 +990,12 @@ def _check_hooks(saved: Snapshot, seen: _Survey, outcome: Outcome, folder: Path)
                        if not name.casefold().endswith(".sample") and prior.get(name) != hook)
         if not fresh or where in skipped:
             continue
-        if not _inside(where, folder):
+        real = Path(os.path.realpath(where))     # #1158 audit: resolved once, here; the move opens this folder
+        if not (real == folder or folder in real.parents):
             outcome.outside.append(str(where))
             continue
         for name in fresh:
-            _quarantine(where / name, box)
+            _quarantine(real / name, box)
             outcome.quarantined.append(name)
     return box
 
@@ -1008,10 +1008,33 @@ def _quarantine(path: Path, box: list[Path]) -> None:
         base = QUARANTINE or Path(os.path.abspath(data_dir())) / "quarantine" / "git-hooks"
         box.append(base / f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(4)}")
         box[0].mkdir(parents=True, mode=0o700)
-    target = box[0] / f"{len(os.listdir(box[0]))}-{path.name}"
-    shutil.move(str(path), str(target))
-    if stat.S_ISREG(os.lstat(target).st_mode):
-        os.chmod(target, stat.S_IMODE(os.lstat(target).st_mode) & ~0o111)
+    from server.services import delete_to_trash, root_pin
+    # #1156 (the #1158 audit): `path` is in the work folder, which a process a command left running may write. Its
+    # folder is the one the caller judged inside the work folder, already resolved there: opened as it is, with no
+    # link in any component (one swapped in since is refused, not followed), and moved through it and the box
+    # (`move_held`), never by path.
+    # #1161: one rename, never back out of the box. When what is in the box under its name isn't what was checked
+    # (`Unconfirmed`), that item is made inert as any other, and the error goes on: the caller marks the check unfinished.
+    first = len(os.listdir(box[0]))
+    unconfirmed = None
+    folder = root_pin.open_folder(str(path.parent))
+    try:
+        into = root_pin.open_folder(os.path.realpath(box[0]))
+        try:
+            name = delete_to_trash.move_held(folder, path.name, into,
+                                             (f"{n}-{path.name}" for n in range(first, first + 10_000)))
+        except delete_to_trash.Unconfirmed as exc:
+            name, unconfirmed = exc.where, exc
+        finally:
+            os.close(into)
+    finally:
+        os.close(folder)
+    target = box[0] / name                  # in Arslan's data, which no profiled process writes
+    with contextlib.suppress(FileNotFoundError):
+        if stat.S_ISREG(os.lstat(target).st_mode):
+            os.chmod(target, stat.S_IMODE(os.lstat(target).st_mode) & ~0o111)
+    if unconfirmed is not None:
+        raise unconfirmed
 
 
 def _check_includes(saved: Snapshot, seen: _Survey, outcome: Outcome, box: list[Path], folder: Path) -> None:
@@ -1034,9 +1057,10 @@ def _check_includes(saved: Snapshot, seen: _Survey, outcome: Outcome, box: list[
                 changed.setdefault(path, set()).add(".".join(part for part in key if part is not None))
         for path, keys in sorted(changed.items()):
             said = f"{', '.join(sorted(keys))} in {_named(path, folder)}"
-            if _inside(path, folder):
+            parent = Path(os.path.realpath(path.parent))     # #1158 audit: resolved once, where it is judged
+            if _inside(path, folder) and (parent == folder or folder in parent.parents):
                 if path not in moved and os.path.lexists(path):
-                    _quarantine(path, box)
+                    _quarantine(parent / path.name, box)
                     moved.add(path)
                 outcome.includes_moved.append(said)
             else:
