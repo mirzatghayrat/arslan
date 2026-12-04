@@ -297,12 +297,10 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
             return _refused("copy_failed", f"the folder could not be copied: {exc}")
         out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online, sandbox=True,
                                       closed=closed, readable=[folder, *readable])
-    fell_back = False
-    if online:
-        # The commands profile is offline when Arslan's own listening ports can't be read (command_sandbox, SBX-6):
-        # read them as it does, so the result says what the run had, not what was allowed.
-        from server.services import sandbox_proxy
-        fell_back = await asyncio.to_thread(sandbox_proxy.listening_ports) is None
+    # The commands profile is offline when Arslan's own listening ports or the Mac's proxies can't be read (SBX-6,
+    # #1149): the runner says so (`fell_offline`, #1154 review), so the result says what the run had, not what was
+    # allowed. Read again here, they could differ from what the profile read.
+    fell_back = online and bool(out.pop("fell_offline", False))
     result = _result(plan, out, online and not fell_back)
     if fell_back:
         result["network"] = "off: allowed this once, but the sandbox could not open it for this run"

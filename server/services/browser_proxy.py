@@ -33,8 +33,8 @@ only when its client end is held by a process of the browser the tunnel was open
 started for it, and its descendants: `peer_process.held`, the check Arslan's sandbox proxy makes of a command's
 connections). Until the browser is named every connection is refused.
 
-The follow-up (#1149 round 3): the process table that check reads is kept a moment (`_KEEP`, and read again for a miss
-only after `_REREAD`), checks run one at a time, and past `_WAITING` waiting checks a connection is refused unchecked, so
+The follow-up (#1149 round 3): the process table that check reads is kept a moment (`_KEEP`), to refuse with only,
+while no process started or ended since (#1154 review); checks run one at a time, and past `_WAITING` waiting checks a connection is refused unchecked, so
 a process that floods the port can't make the tunnel read the table for each connection or fill the server's thread
 pool. A flood can still crowd out the browser's own connections while it lasts: that is a page that fails, not a way out.
 """
@@ -48,7 +48,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
+import threading
 import time
 from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
@@ -177,28 +179,33 @@ def _connect_request(host: str, proxy: _UpstreamProxy) -> bytes:
     return ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
 
 
-#: Whether this start of Arslan swept the launch folders an earlier one left (`_sweep`).
+#: Whether this start of Arslan swept the launch folders an earlier one left (`_sweep`), and the thread that does.
 _swept = False
+_sweeper: threading.Thread | None = None
 #: A launch folder younger than this may be another copy of Arslan's, starting, before its pid file is written.
 _STARTING = 60.0
 
 
 def _sweep(base: Path) -> None:
     """#1149 round 3: what an earlier start left in `base` (one killed with its browsers running, by SIGKILL, never ran
-    `launch_folder`'s cleanup). A folder whose pid file names a live process stays (a second copy of Arslan sharing this
-    data folder, or a browser that outlived its Arslan), as does one too young to have written its pid; a link is
-    removed, never followed. Best effort."""
+    `launch_folder`'s cleanup). A folder whose pid file names the live process that wrote it stays (a second copy of
+    Arslan sharing this data folder, or a browser that outlived its Arslan): #1154 review P3-3, a process given that
+    pid later (after a restart) started after the file was written, so its folder goes. One too young to have written
+    its pid stays too; a link is removed, never followed. In a thread of its own (a leftover holds a browser profile,
+    #1154 review P3-2). Best effort."""
+    from server.services import peer_process
     now = time.time()
     for path in list(base.iterdir()):
         try:
             if path.is_symlink() or not path.is_dir():
                 path.unlink()
                 continue
-            root = read_root(path / "browser.pid")
+            pidfile = path / "browser.pid"
+            root = read_root(pidfile)
             if root is not None:
-                with suppress(ProcessLookupError):
-                    os.kill(root, 0)
-                    continue                     # alive (or another user's, which Arslan didn't start either way)
+                began = peer_process.started_at(root)
+                if began is not None and began <= os.lstat(pidfile).st_mtime + 2:
+                    continue                     # the process that wrote it, still running
             elif now - path.stat().st_mtime < _STARTING:
                 continue
             shutil.rmtree(path, ignore_errors=True)
@@ -212,13 +219,20 @@ def launch_folder():
     in the sandbox can write (#1149 round 2: in /tmp, a command whose work folder held /tmp could replace the pid with
     its own, or plant a link the unsandboxed /bin/sh wrote through). Private to this user; removed afterwards. The
     first one after Arslan starts sweeps what an earlier start left (`_sweep`)."""
-    global _swept
+    global _swept, _sweeper
     from server import config
     base = config.data_dir() / "browser_launch"
-    base.mkdir(parents=True, exist_ok=True)
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    held = os.lstat(base)
+    # #1154 review P3-1: Arslan's own folder, never a link to another, and private
+    if stat.S_ISLNK(held.st_mode) or not stat.S_ISDIR(held.st_mode) or held.st_uid != os.getuid():
+        raise RuntimeError("The browser's launch folder in Arslan's data is not a folder of Arslan's own")
+    if stat.S_IMODE(held.st_mode) != 0o700:
+        os.chmod(base, 0o700)
     if not _swept:
         _swept = True
-        _sweep(base)
+        _sweeper = threading.Thread(target=_sweep, args=(base,), name="browser-launch-sweep", daemon=True)
+        _sweeper.start()
     folder = Path(tempfile.mkdtemp(dir=base))         # 0700
     try:
         yield folder
@@ -244,18 +258,21 @@ def write_launch_file(path: Path, text: str) -> None:
 def read_root(pidfile: Path) -> int | None:
     """The pid `recorded` wrote, or None (nothing written, a link, or not a process Arslan could have started)."""
     try:
-        fd = os.open(pidfile, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(pidfile, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)     # a FIFO never blocks (P3-2)
     except OSError:
+        return None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
         return None
     with os.fdopen(fd) as stream:
         text = stream.read(32).strip()
     return int(text) if text.isdigit() and int(text) > 1 else None
 
 
-#: #1149 round 3: how long the tunnel keeps the process table it read (seconds), and after how long a connection the
-#: table doesn't place in the browser has it read again (a browser process newer than the table). A flood of refusals
-#: then reads it at most once per `_REREAD`.
-_KEEP, _REREAD = 1.0, 0.25
+#: #1149 round 3: how long the tunnel keeps the process table it read (seconds). A kept table only refuses: a connection
+#: it places in the browser is decided on a table read then (#1154 review: a process given a browser helper's pid
+#: after the helper exited would otherwise pass for it), and it is kept only while no process started or ended since.
+_KEEP = 1.0
 #: Checks waiting at a tunnel, past which a connection is refused unchecked: they run one at a time.
 _WAITING = 64
 #: The tunnel's clock (a test sets it).
@@ -268,8 +285,9 @@ class PublicTunnel:
         #: served (#1149 review); until then, nothing is.
         self.root: int | None = None
         self.root_started: tuple[int, int] | None = None
-        #: The process table last read and when (`_clock`); checks waiting, and the lock they take in turn.
-        self._table: tuple[dict | None, float] = (None, 0.0)
+        #: The process table last read, the pids there were then, and when (`_clock`); checks waiting, and the lock
+        #: they take in turn.
+        self._table: tuple[dict | None, frozenset | None, float] = (None, None, 0.0)
         self._waiting = 0
         self._checking = asyncio.Lock()
         self.byte_limit = byte_limit
@@ -314,31 +332,38 @@ class PublicTunnel:
             self._waiting -= 1
 
     def _check(self, root: int, began: tuple[int, int], client, server) -> bool:
-        """In a thread, under `_checking`. The root's start time is read each time; the table is kept a moment."""
+        """In a thread, under `_checking`. The root's start time is read each time. A kept table refuses a connection
+        it doesn't place in the browser while it is under `_KEEP` old and no process started or ended since (a new
+        browser process is read at once); any other connection is decided on a table read now (#1154 review)."""
         from server.services import peer_process
         if peer_process.started(root) != began:
             return False
         now = _clock()
-        procs, read_at = self._table
-        if procs is None or now - read_at >= _KEEP:
-            procs, read_at = self._read(now)
-        if peer_process.held(root, client, server, table=procs):
-            return True
-        if now - read_at < _REREAD:
+        procs, listing, read_at = self._table
+        if (procs is not None and now - read_at < _KEEP and self._pids() == listing
+                and not peer_process.held(root, client, server, table=procs)):
             return False
-        procs, _ = self._read(now)
-        return peer_process.held(root, client, server, table=procs)
+        return peer_process.held(root, client, server, table=self._read(now))
 
-    def _read(self, now: float) -> tuple[dict, float]:
+    @staticmethod
+    def _pids() -> frozenset | None:
+        from server.services import peer_process
+        try:
+            return peer_process.pids()
+        except Exception:  # noqa: BLE001 — unknown: the table is read again
+            return None
+
+    def _read(self, now: float) -> dict:
         """The process table, read now and kept; what can't be read holds nothing (an empty table: refused)."""
         from server.services import peer_process
+        listing = self._pids()
         try:
             procs = peer_process.table()
         except Exception as exc:  # noqa: BLE001 — refused, as `peer_process.held` refuses what it can't read
             logger.warning("browser tunnel: can't read the process table (%s); the connection is refused", exc)
-            procs = {}
-        self._table = (procs, now)
-        return self._table
+            procs, listing = {}, None
+        self._table = (procs, listing, now)
+        return procs
 
     async def _copy(self, reader, writer):
         while block := await reader.read(16384):

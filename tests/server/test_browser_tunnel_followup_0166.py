@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -25,10 +26,10 @@ import pytest
 
 from server.orchestrator import command_gate
 from server.services import browser_proxy as bp
-from server.services import command_sandbox, peer_process, sandbox_proxy, terminal_exec
+from server.services import command_sandbox, peer_process, sandbox_profile, sandbox_proxy, terminal_exec
 from tests.server import test_s2a3_wire as wire
 from tests.server.test_s2a3_wire import STAND_IN, _cards, _gate, unread  # noqa: F401  (a fixture)
-from tests.server.test_unread_loopback_review_0166 import _in_arslans_data, _stdio_fakes
+from tests.server.test_unread_loopback_review_0166 import _in_arslans_data, _stdio_fakes, served  # noqa: F401
 
 
 # ── (a) the start time is the kernel's ────────────────────────────────────────────────────────────────────────────
@@ -142,9 +143,9 @@ async def _ask(port: int) -> bytes:
 
 @pytest.fixture
 def table(monkeypatch):
-    """The process table and the socket check, counted; the browser's root is alive and unchanged. Nothing is served:
-    a connection that passes the check is stopped at the URL check."""
-    seen = {"reads": 0, "holds": [], "held": False}
+    """The process table, the pids, and the socket check, counted; the browser's root is alive and unchanged. Nothing
+    is served: a connection that passes the check is stopped at the URL check."""
+    seen = {"reads": 0, "holds": [], "held": False, "pids": frozenset({1})}
 
     def read():
         seen["reads"] += 1
@@ -154,6 +155,7 @@ def table(monkeypatch):
         seen["holds"].append(table["read"])
         return seen["held"] if not callable(seen["held"]) else seen["held"](table)
     monkeypatch.setattr(peer_process, "table", read)
+    monkeypatch.setattr(peer_process, "pids", lambda: seen["pids"])
     monkeypatch.setattr(peer_process, "held", held)
     monkeypatch.setattr(peer_process, "started", lambda pid: (1, 2))
     monkeypatch.setattr(bp, "validate_url", lambda url: (_ for _ in ()).throw(ValueError("stopped by the test")))
@@ -165,7 +167,7 @@ def table(monkeypatch):
 
 async def test_a_flood_of_refusals_reads_the_table_once(table):
     """Round 3: each refusal read the whole process table (about 2 ms): a process a command left could keep the
-    tunnel's thread busy. Within a moment, the table read for the first is reused."""
+    tunnel's thread busy. While no process started or ended, the table read for the first refuses the rest."""
     async with bp.PublicTunnel() as tunnel:
         tunnel.serve(4242)
         for _ in range(40):
@@ -173,26 +175,90 @@ async def test_a_flood_of_refusals_reads_the_table_once(table):
     assert table["reads"] == 1 and len(table["holds"]) == 40 and tunnel.blocked == 40
 
 
-async def test_a_refusal_rereads_a_table_older_than_a_moment(table):
-    """A browser process newer than the table (a restarted network service) is served once the table is read again."""
+async def test_a_process_started_since_has_the_table_read_at_once(table):
+    """A browser process newer than the table (its network service, started at the first page) is served on a fresh
+    read, however young the kept table: a process connecting every moment can't keep a table that lacks it (#1154
+    review P3-4)."""
     table["held"] = lambda procs: procs["read"] >= 2
     async with bp.PublicTunnel() as tunnel:
         tunnel.serve(4242)
         assert (await _ask(tunnel.port)).startswith(b"HTTP/1.1 403")          # refused: the first table lacks it
-        table["now"][0] += bp._REREAD
+        table["pids"] = frozenset({1, 2})                                     # no time passes; a process started
         await _ask(tunnel.port)
-    assert table["reads"] == 2 and table["holds"] == [1, 1, 2] and tunnel.blocked == 2   # served, then the URL test
+    assert table["reads"] == 2 and table["holds"] == [1, 2] and tunnel.blocked == 2   # served, then the URL test
 
 
-async def test_a_table_is_never_kept_long(table):
-    """A process of the table may have exited and its pid gone to another: past `_KEEP` even a match reads anew."""
-    table["held"] = True
+async def test_a_table_older_than_a_moment_is_read_again(table):
     async with bp.PublicTunnel() as tunnel:
         tunnel.serve(4242)
         await _ask(tunnel.port)
         table["now"][0] += bp._KEEP
         await _ask(tunnel.port)
     assert table["reads"] == 2 and table["holds"] == [1, 2]
+
+
+async def test_a_kept_table_never_lets_a_connection_through(table):
+    """#1154 review P1: a match on a kept table is decided on a table read then. Every connection let through had the
+    table read for it."""
+    table["held"] = True
+    async with bp.PublicTunnel() as tunnel:
+        tunnel.serve(4242)
+        for _ in range(3):
+            await _ask(tunnel.port)
+    assert table["reads"] == 3 and table["holds"] == [1, 1, 2, 2, 3]
+
+
+_HOLDER = r"""
+import socket, sys
+sys.stdin.readline()
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=10)
+s.sendall(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+print(s.recv(200).split(b"\r\n")[0].decode(), flush=True)
+"""
+
+
+@pytest.mark.skipif(not (sys.platform == "darwin" or sys.platform.startswith("linux")), reason="no process table")
+async def test_a_process_a_kept_table_names_as_the_browsers_is_refused(served):  # noqa: F811
+    """The review's probe A, on the real process table: the kept table, half a second old, names an unrelated process
+    as a child of the browser's root (as after it was given the pid of a browser helper that exited). Admitted before;
+    refused now, since the table read for the check places it outside."""
+    root = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    try:
+        async with bp.PublicTunnel() as tunnel:
+            tunnel.serve(root.pid)
+            other = await asyncio.create_subprocess_exec(sys.executable, "-c", _HOLDER, str(tunnel.port),
+                                                         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+            live = peer_process.table()
+            assert live[other.pid][0] != root.pid
+            stale = {**live, other.pid: (root.pid, live[root.pid][1])}
+            tunnel._table = (stale, peer_process.pids(), bp._clock() - 0.5)
+            other.stdin.write(b"go\n")
+            await other.stdin.drain()
+            reply = (await asyncio.wait_for(other.stdout.readline(), 10)).decode()
+            await other.wait()
+    finally:
+        root.kill()
+        root.wait()
+    assert reply.startswith("HTTP/1.1 403") and served == [] and tunnel.connections == 0
+
+
+@pytest.mark.skipif(not (sys.platform == "darwin" or sys.platform.startswith("linux")), reason="no process table")
+async def test_a_browser_process_newer_than_the_kept_table_is_served(served):  # noqa: F811
+    """On the real process table: the table is kept (no time passes), then the browser starts a process, which
+    connects. It isn't in the kept table; a process started since, so the table is read again and it is served."""
+    from server.services import browser_proxy
+    clock = browser_proxy._clock()
+    async with bp.PublicTunnel() as tunnel:
+        tunnel.serve(os.getpid())                     # this test is the browser's root; its child connects
+        tunnel._table = (peer_process.table(), peer_process.pids(), clock)
+        child = await asyncio.create_subprocess_exec(sys.executable, "-c", _HOLDER, str(tunnel.port),
+                                                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        assert child.pid not in tunnel._table[0]
+        child.stdin.write(b"go\n")
+        await child.stdin.drain()
+        await asyncio.wait_for(child.stdout.readline(), 10)
+        await child.wait()
+    assert served == ["https://example.com:443/"] and tunnel.connections == 1
 
 
 async def test_checks_run_one_at_a_time_and_a_queue_past_the_cap_is_refused_unchecked(table, monkeypatch):
@@ -228,24 +294,44 @@ def _old(path: Path) -> Path:
     return path
 
 
-def test_the_first_launch_sweeps_what_an_earlier_start_left(monkeypatch, tmp_path):
+@pytest.fixture
+def data(monkeypatch, tmp_path):
     from server import config
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(bp, "_swept", False)
-    base = config.data_dir() / "browser_launch"
+    return config.data_dir()
+
+
+def _launch_and_sweep():
+    with bp.launch_folder() as folder:
+        bp._sweeper.join(10)
+        assert not bp._sweeper.is_alive()
+        return folder, {path.name for path in folder.parent.iterdir()}
+
+
+def test_the_first_launch_sweeps_what_an_earlier_start_left(data, tmp_path):
+    base = data / "browser_launch"
     base.mkdir(parents=True)
     gone = subprocess.Popen([sys.executable, "-c", ""])
     gone.wait()
+    reused = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     left = base / "tmpleft"                                 # its browser is gone
     left.mkdir()
     (left / "browser.pid").write_text(f"{gone.pid}\n")
     (left / "browser.json").write_text("{}")
+    again = base / "tmpreused"                              # its pid went to a process started since (P3-3)
+    again.mkdir()
+    (again / "browser.pid").write_text(f"{reused.pid}\n")
+    _old(again / "browser.pid")
     unwritten = base / "tmpunwritten"                       # left before its pid was written, an hour ago
     unwritten.mkdir()
+    piped = base / "tmppiped"                               # a FIFO for a pid file never hangs the sweep (P3-2)
+    piped.mkdir()
+    os.mkfifo(piped / "browser.pid")
     live = base / "tmplive"                                 # another copy of Arslan's running browser: kept
     live.mkdir()
     (live / "browser.pid").write_text(f"{os.getpid()}\n")
-    for path in (left, unwritten, live):
+    for path in (left, again, unwritten, piped, live):
         _old(path)
     starting = base / "tmpstarting"                         # a launch that hasn't written its pid yet: kept
     starting.mkdir()
@@ -253,16 +339,71 @@ def test_the_first_launch_sweeps_what_an_earlier_start_left(monkeypatch, tmp_pat
     outside.mkdir()
     (outside / "keep").write_text("keep")
     (base / "link").symlink_to(outside)
-    with bp.launch_folder() as folder:
-        names = {path.name for path in base.iterdir()}
+    try:
+        folder, names = _launch_and_sweep()
+    finally:
+        reused.kill()
+        reused.wait()
     assert names == {"tmplive", "tmpstarting", folder.name}
     assert (outside / "keep").read_text() == "keep"
-    again = base / "tmpagain"                               # swept once per start, not at every launch
-    again.mkdir()
-    _old(again)
+    later = base / "tmplater"                               # swept once per start, not at every launch
+    later.mkdir()
+    _old(later)
     with bp.launch_folder():
         pass
-    assert again.exists() and live.exists()
+    assert later.exists() and live.exists()
+
+
+def test_a_pid_file_that_is_a_fifo_reads_as_none(tmp_path):
+    os.mkfifo(tmp_path / "browser.pid")
+    found = []
+    reader = threading.Thread(target=lambda: found.append(bp.read_root(tmp_path / "browser.pid")), daemon=True)
+    reader.start()
+    reader.join(5)
+    assert found == [None]
+
+
+def test_a_linked_launch_base_is_refused(data, tmp_path):
+    """#1154 review P3-1: the sweep and the launch files never follow a link in Arslan's data to another folder."""
+    outside = tmp_path / "outside"
+    (outside / "tmpkeep").mkdir(parents=True)
+    data.mkdir(parents=True)
+    (data / "browser_launch").symlink_to(outside)
+    with pytest.raises(RuntimeError), bp.launch_folder():
+        pass
+    assert [path.name for path in outside.iterdir()] == ["tmpkeep"]
+
+
+def test_the_launch_base_is_made_private(data):
+    (data / "browser_launch").mkdir(parents=True, mode=0o755)
+    os.chmod(data / "browser_launch", 0o755)
+    with bp.launch_folder():
+        pass
+    assert (data / "browser_launch").stat().st_mode & 0o777 == 0o700
+
+
+async def test_the_agent_browsers_settings_are_created_in_its_launch_folder(monkeypatch, tmp_path):
+    """#1154 review P3-7: as the preview's (claim 2), never written through a name in its profile's folder."""
+    from server.services import agent_browser, managed_browser
+    launched, _, json = _stdio_fakes(monkeypatch, agent_browser)
+    monkeypatch.setattr(managed_browser, "status", lambda: {"ready": True})
+    monkeypatch.setattr(managed_browser, "runtime_root", lambda: tmp_path)
+    (tmp_path / ".ready.json").write_text(json.dumps({"browser": "/fake/pinned-browser"}))
+    monkeypatch.setattr(agent_browser, "profile_dir", lambda: tmp_path / "ab" / "profile")
+    monkeypatch.setattr(agent_browser.spawn_env, "resolve_command", lambda name: "/fake/" + name)
+    written = []
+    real = bp.write_launch_file
+    monkeypatch.setattr(bp, "write_launch_file", lambda path, text: (written.append(path), real(path, text)))
+    worker = agent_browser._Worker()
+    try:
+        await worker.call("browser_snapshot", {})
+        args = launched[0].args
+        settings = Path(args[args.index("--config") + 1])
+        assert written == [settings] and settings.parent == Path(args[2]).parent
+        assert json.loads(settings.read_text())["browser"]["contextOptions"]["acceptDownloads"] is False
+    finally:
+        await worker.close()
+    assert not (tmp_path / "ab" / "browser.json").exists()
 
 
 # ── the literal check is net_pin's ────────────────────────────────────────────────────────────────────────────────
@@ -329,6 +470,9 @@ def _browser_env(env, pidfile):
     most 104 bytes on macOS, and Playwright's own part of it is about 30."""
     assert _in_arslans_data(Path(env["TMPDIR"])) and Path(env["TMPDIR"]) == Path(pidfile).parent
     assert env["PWTEST_SOCKETS_DIR"].startswith("/tmp/arslan-") and len(env["PWTEST_SOCKETS_DIR"]) < 40
+    # #1154 review P2: the folder the outside floor closes (`sandbox_profile.BROWSER_SOCKETS`)
+    pattern = re.search(r'#"(.*)"', sandbox_profile.BROWSER_SOCKETS).group(1)
+    assert re.match(pattern, os.path.realpath(env["PWTEST_SOCKETS_DIR"]))
 
 
 async def test_the_previews_home_and_temp_are_in_its_launch_folder(monkeypatch, tmp_path):
@@ -357,3 +501,69 @@ async def test_the_agent_browsers_temp_is_in_its_launch_folder(monkeypatch, tmp_
         _browser_env(launched[0].env, launched[0].args[2])
     finally:
         await worker.close()
+
+
+# ── #1154 review P2: the browsers' control socket is closed to a command let out of the sandbox ──────────────────────
+
+_UNIX_CLIENT = r"""
+import errno, os, socket, sys
+for label, path in zip(sys.argv[1::2], sys.argv[2::2]):
+    if label == "hard link":
+        try:
+            os.link(path, "hard.sock")
+            path = "hard.sock"
+        except OSError as exc:
+            print(label, errno.errorcode.get(exc.errno), flush=True)
+            continue
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(path)
+        print(label, "CONNECTED", flush=True)
+    except OSError as exc:
+        print(label, errno.errorcode.get(exc.errno), flush=True)
+"""
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+def test_the_outside_floor_closes_the_browsers_control_socket(tmp_path):
+    """Measured by the review: from the outside floor, Playwright's client connected to the agent browser's socket,
+    drove its page and read its cookies. Every way to the socket is refused now; a socket in another /tmp folder isn't
+    (nothing wider is closed)."""
+    import shutil
+    import socket
+    import tempfile
+    if not command_sandbox.available():
+        pytest.skip("seatbelt can't start here")
+    folders = [Path(tempfile.mkdtemp(prefix=prefix, dir="/tmp")) for prefix in ("arslan-ab-", "arslan-b-", "arslan-x-")]
+    links = Path(tempfile.mkdtemp(prefix="t-", dir="/tmp"))
+    servers = []
+    try:
+        for folder in folders:
+            (folder / "browser").mkdir()
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(str(folder / "browser" / "b.sock"))
+            server.listen(8)
+            servers.append(server)
+        (links / "l").symlink_to(folders[0])
+        agent, preview, other = (str(folder / "browser" / "b.sock") for folder in folders)
+        profile = tmp_path / "floor.sb"
+        profile.write_text(command_sandbox.minimal_profile())
+        work = tmp_path / "work"
+        work.mkdir()
+        ran = subprocess.run(
+            ["/usr/bin/sandbox-exec", "-f", str(profile), sys.executable, "-I", "-c", _UNIX_CLIENT,
+             "agent", agent, "resolved", os.path.realpath(agent), "relative", os.path.relpath(os.path.realpath(agent), work),
+             "link", str(links / "l" / "browser" / "b.sock"), "hard link", agent, "preview", preview, "other", other],
+            capture_output=True, text=True, cwd=work, timeout=60)
+        listed = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), "/bin/ls", str(folders[0])],
+                                capture_output=True, text=True)
+    finally:
+        for server in servers:
+            server.close()
+        for folder in (*folders, links):
+            shutil.rmtree(folder, ignore_errors=True)
+    seen = dict(line.rsplit(" ", 1) for line in ran.stdout.splitlines())
+    assert seen == {"agent": "EPERM", "resolved": "EPERM", "relative": "EPERM", "link": "EPERM", "hard link": "EPERM",
+                    "preview": "EPERM", "other": "CONNECTED"}, ran.stderr
+    assert listed.returncode != 0 and "Operation not permitted" in listed.stderr

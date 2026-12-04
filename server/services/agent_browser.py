@@ -76,16 +76,15 @@ class _Worker:
             profile.mkdir(parents=True, exist_ok=True)
             output = profile.parent / "output"
             output.mkdir(exist_ok=True)
-            cfg = profile.parent / "browser.json"
-            cfg.write_text(json.dumps({"browser": {"launchOptions": {"args": [
+            settings = json.dumps({"browser": {"launchOptions": {"args": [
                 "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                 "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]},
-                "contextOptions": {"acceptDownloads": False, "ignoreHTTPSErrors": False}}}))
+                "contextOptions": {"acceptDownloads": False, "ignoreHTTPSErrors": False}}})
             async with PublicTunnel(byte_limit=2 * 1024 ** 3, connection_limit=100_000) as proxy:
                 node = await asyncio.to_thread(spawn_env.resolve_command, "node")
                 args = [node, str(root / "node_modules/@playwright/mcp/cli.js"),
                         "--sandbox", "--executable-path", chromium, "--user-data-dir", str(profile),
-                        "--config", str(cfg), "--proxy-server", f"http://127.0.0.1:{proxy.port}",
+                        "--proxy-server", f"http://127.0.0.1:{proxy.port}",
                         "--proxy-bypass", "<-loopback>", "--output-dir", str(output),
                         "--image-responses", "omit", "--viewport-size", "1280x860",
                         "--timeout-navigation", "30000", "--timeout-action", "8000"]
@@ -97,7 +96,10 @@ class _Worker:
                 with (tempfile.TemporaryDirectory(prefix="arslan-ab-", dir="/tmp") as short,
                       browser_proxy.launch_folder() as launch):
                     pidfile = launch / "browser.pid"
-                    args = browser_proxy.recorded(args, pidfile)
+                    # #1154 review P3-7: its settings created new in the launch folder, as the preview's
+                    cfg = launch / "browser.json"
+                    browser_proxy.write_launch_file(cfg, settings)
+                    args = browser_proxy.recorded([*args, "--config", str(cfg)], pidfile)
                     params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(profile.parent),
                         env={"PATH": "/usr/bin:/bin", "HOME": str(profile.parent), "TMPDIR": str(launch),
                              "PWTEST_SOCKETS_DIR": short, "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers")})

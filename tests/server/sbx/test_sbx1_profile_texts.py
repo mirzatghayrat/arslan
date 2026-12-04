@@ -67,6 +67,8 @@ def test_outside_floor(T, A, monkeypatch):
 (deny network*)
 (deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
+(deny file-read* file-write* (regex #"^/private/tmp/arslan-(ab|b)-"))
+(deny network-outbound (regex #"^/private/tmp/arslan-(ab|b)-"))
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}
@@ -78,6 +80,8 @@ def test_outside_floor(T, A, monkeypatch):
 (deny appleevent-send)
 (deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
+(deny file-read* file-write* (regex #"^/private/tmp/arslan-(ab|b)-"))
+(deny network-outbound (regex #"^/private/tmp/arslan-(ab|b)-"))
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
 (deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}

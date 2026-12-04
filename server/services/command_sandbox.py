@@ -42,8 +42,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.services import root_pin, run_later
-from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, default_deny_profile,
-                                             file_or_folder, literal, real as _real, regex, subpath)
+from server.services.sandbox_profile import (BROWSER_SOCKETS, BSD_PTYS, TTY_DEVICES, NetworkMode, Profile,
+                                             default_deny_profile, file_or_folder, literal, real as _real, regex,
+                                             subpath)
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's setting
@@ -949,6 +950,10 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     ours = [file_or_folder(p) for p in arslan_protected()]
     rules.deny("file-read* file-write*", *ours)
     rules.deny("network-outbound", *ours)
+    # #1154 review P2: the browsers' Playwright control sockets, which drive the agent browser and its signed-in
+    # profile (closed above with Arslan's data), live in short /tmp folders; closed out here too, files and connects
+    rules.deny("file-read* file-write*", BROWSER_SOCKETS)
+    rules.deny("network-outbound", BROWSER_SOCKETS)
     # SBX-5 CAP6b: the skill and plugin folders are closed outside too (CAP6a); the user's secrets stay open.
     rules.deny("file-read* file-write*", *(file_or_folder(p) for p in cap6b_folders(plugin_folder)))
     # SBX-5a (#772 review): everything is writable out here, so every folder above those is held. HR-1 (#813 review
