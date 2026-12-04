@@ -153,17 +153,20 @@ async def _preview(url: str) -> dict:
     from mcp.client.stdio import stdio_client
 
     async with asyncio.timeout(45):
-        # Unix-domain socket paths have a small platform limit; macOS's default
-        # per-user temp prefix plus Chromium's singleton suffix can exceed it.
-        # #1149 round 2: its settings and pid file in a folder of Arslan's data, which no command can write (in /tmp,
-        # one whose work folder held /tmp could change them).
+        # Unix-domain socket paths have a small platform limit (104 bytes on macOS): Playwright's socket goes to a short
+        # /tmp folder (PWTEST_SOCKETS_DIR). #1149 round 2: its settings and pid file in a folder of Arslan's data, which
+        # no command can write (in /tmp, one whose work folder held /tmp could change them); round 3 (audit P2-5): its
+        # HOME and TMPDIR there too (Playwright's temp files and this throwaway profile; Chromium's own temp files go to
+        # macOS's per-user temp folder, which ignores TMPDIR). Measured: with the socket there, its path is too long on
+        # a Mac whose data folder is as long as most (`~/Library/Application Support/Arslan`), so only the socket stays
+        # in /tmp.
         with (tempfile.TemporaryDirectory(prefix="arslan-b-", dir="/tmp") as temp,
               browser_proxy.launch_folder() as launch):
             work = Path(temp)
             output = work / "output"
             output.mkdir()
             cfg = launch / "browser.json"
-            cfg.write_text(json.dumps({"browser": {"launchOptions": {"args": [
+            browser_proxy.write_launch_file(cfg, json.dumps({"browser": {"launchOptions": {"args": [
                 "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                 "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
             ]}, "contextOptions": {
@@ -187,7 +190,8 @@ async def _preview(url: str) -> dict:
                 pidfile = launch / "browser.pid"
                 args = browser_proxy.recorded(args, pidfile)
                 params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(work),
-                    env={"PATH": "/usr/bin:/bin", "HOME": temp, "TMPDIR": temp,
+                    env={"PATH": "/usr/bin:/bin", "HOME": str(launch), "TMPDIR": str(launch),
+                         "PWTEST_SOCKETS_DIR": temp,
                          "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers")})
                 # Enter/exit the SDK's AnyIO scopes in the SAME task, never a cached cross-task stack.
                 async with stdio_client(params) as (read, write):

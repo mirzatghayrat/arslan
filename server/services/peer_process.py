@@ -15,7 +15,8 @@ launchd, outside the session): that one's connections are refused.
 macOS reads the process table and the candidates' sockets through libproc (the calls lsof and psutil make), Linux
 through /proc. Whatever can't be read holds nothing: the connection is refused.
 
-Known limit: the table is read anew for each connection, by pid. A pid whose process and session are gone could be
+Known limit: the table is read anew for each connection Arslan lets through, by pid (the browser tunnel keeps a table a
+moment, but only to refuse: a connection it would let through is decided on a table read then, #1154 review). A pid whose process and session are gone could be
 given to a new process; a command's run ends as its process exits, but an MCP server's run ends when its session
 notices, so for that while a new process given the pid would count as the server's (the kernel hands pids out in
 order, so it would take the whole range coming round first).
@@ -42,16 +43,43 @@ def _is_loopback(raw: bytes) -> bool:
     return raw[-4:] == _LOOPBACK and raw[:-4] in _PREFIXES
 
 
-def held(root: int | None, client, server) -> bool:
+def pids() -> frozenset[int]:
+    """The pids `table` reads, without reading each process (one call on macOS): a caller that kept a table tells from
+    it whether a process started or ended since (`browser_proxy.PublicTunnel`)."""
+    if sys.platform == "darwin":
+        lib = _libproc()
+        uid = os.getuid()
+        size = lib.proc_listpids(_UID_ONLY, uid, None, 0)
+        found = (ctypes.c_int * (max(size, 0) // 4 + 64))()
+        size = lib.proc_listpids(_UID_ONLY, uid, found, ctypes.sizeof(found))
+        return frozenset(pid for pid in found[:max(size, 0) // 4] if pid > 0)
+    if sys.platform.startswith("linux"):
+        return frozenset(int(name) for name in os.listdir("/proc") if name.isdigit())
+    return frozenset()
+
+
+def table() -> dict[int, tuple[int, int]]:
+    """The process table `held` reads, {pid: (parent pid, session id)}, for a caller that keeps it a moment to refuse
+    with (the browser tunnel, whose refusals would otherwise each read it: #1149 round 3). Empty where it can't be
+    read."""
+    if sys.platform == "darwin":
+        return _darwin_table()
+    if sys.platform.startswith("linux"):
+        return _linux_table()
+    return {}
+
+
+def held(root: int | None, client, server, table: dict[int, tuple[int, int]] | None = None) -> bool:
     """Whether the client end of the proxy's connection from `client` to `server` ((host, port) each, as the proxy's
-    socket names its peer and itself) is held by a process of the run whose root process is `root`."""
+    socket names its peer and itself) is held by a process of the run whose root process is `root`. `table`: a process
+    table read a moment ago (`table()`), else it is read now."""
     if not root or root <= 1 or not client or not server or client[0] != "127.0.0.1" or server[0] != "127.0.0.1":
         return False
     try:
         if sys.platform == "darwin":
-            return _darwin_holds(members(_darwin_table(), root), client[1], server[1])
+            return _darwin_holds(members(_darwin_table() if table is None else table, root), client[1], server[1])
         if sys.platform.startswith("linux"):
-            return _linux_holds(members(_linux_table(), root), client[1], server[1])
+            return _linux_holds(members(_linux_table() if table is None else table, root), client[1], server[1])
     except Exception as exc:  # noqa: BLE001 — what can't be read holds nothing: the connection is refused
         logger.warning("sandbox proxy: can't tell which process holds a connection (%s); it is refused", exc)
     return False
@@ -73,6 +101,21 @@ def started(pid: int) -> tuple[int, int] | None:
     except (OSError, IndexError, ValueError):
         return None
     return None
+
+
+def started_at(pid: int) -> float | None:
+    """`started` as seconds since the epoch (Linux: the boot time plus its ticks), or None."""
+    began = started(pid)
+    if began is None:
+        return None
+    if sys.platform == "darwin":
+        return began[0] + began[1] / 1e6
+    try:
+        with open("/proc/stat") as stat:
+            boot = next(int(line.split()[1]) for line in stat if line.startswith("btime "))
+    except (OSError, StopIteration, ValueError):
+        return None
+    return boot + began[0] / os.sysconf("SC_CLK_TCK")
 
 
 def members(table: dict[int, tuple[int, int]], root: int) -> set[int]:

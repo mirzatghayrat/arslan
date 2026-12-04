@@ -238,9 +238,22 @@ async def test_the_network_is_a_card_for_this_run_only(tmp_path, runs, cards):
 
 
 async def test_an_allowed_network_the_profile_could_not_open_is_reported_off(tmp_path, runs, cards, monkeypatch):
-    monkeypatch.setattr(sandbox_proxy, "listening_ports", lambda: None)   # the profile then falls back to offline
+    """The runner says the run fell offline (Arslan's ports or, #1154 review P3-6, the Mac's proxies unknown): the
+    result follows it, not a reading of its own."""
+    ran = terminal_exec.run
+
+    async def fell(command, **kwargs):
+        return {**await ran(command, **kwargs), "fell_offline": True}
+    monkeypatch.setattr(terminal_exec, "run", fell)
     out = await _verify(_project(tmp_path), network=True)
-    assert runs[0]["offline"] is False and out["network"].startswith("off")
+    assert runs[0]["offline"] is False and out["network"].startswith("off") and "fell_offline" not in out
+
+
+async def test_an_allowed_network_the_runner_opened_is_reported_on(tmp_path, runs, cards, monkeypatch):
+    """No reading of its own: Arslan's ports unknown now, but the run went online (the runner didn't say otherwise)."""
+    monkeypatch.setattr(sandbox_proxy, "listening_ports", lambda: None)
+    out = await _verify(_project(tmp_path), network=True)
+    assert out["network"] == "on, this once"
 
 
 async def test_a_no_on_the_network_card_runs_nothing(tmp_path, runs, cards):

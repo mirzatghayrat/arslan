@@ -336,6 +336,9 @@ UNREAD_ONLINE_NOTE = ("ran in the sandbox with no card, online through Arslan's 
 UNREAD_FELL_OFFLINE_NOTE = ("ran offline in the sandbox, with no card: Arslan can't fully read this command, and it "
                             "couldn't start its proxy or read which ports on this Mac to close, so the command had no "
                             "network. A network error in its output is that, not the site.")
+#: The follow-up to #1149 (audit P2-3): the same, for a command Arslan reads.
+FELL_OFFLINE_NOTE = ("ran offline in the sandbox: Arslan couldn't start its proxy or read which ports on this Mac to "
+                     "close, so the command had no network. A network error in its output is that, not the site.")
 
 
 async def _unread_goes_online(d) -> bool:

@@ -372,6 +372,13 @@ markers = 6
 cases = 30
 xfail = 0
 
+# v0.1.66 (the #1149 follow-up): the start time a browser tunnel checks is the kernel's, as `ps -o lstart` reads it;
+# the outside floor refuses a connect to the browsers' Playwright socket by every path (#1154 review), on seatbelt.
+["server/test_browser_tunnel_followup_0166.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
 ["server/test_cap10_verify.py"]
 markers = 2

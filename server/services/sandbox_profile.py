@@ -128,6 +128,13 @@ def _rule(verb: str, operations: str, filters: tuple[str, ...]) -> str:
 TTY_DEVICES = (literal("/dev/tty"), literal("/dev/ptmx"), '(regex #"^/dev/ttys[0-9]+$")')
 #: v0.1.66: the old BSD pty pairs (/dev/ptyp0 … /dev/ttywf), readable by default; closed with the ptys.
 BSD_PTYS = '(regex #"^/dev/(pty|tty)[p-w][0-9a-f]$")'
+#: #1154 review P2: the short /tmp folders that hold the Playwright control socket of Arslan's browsers
+#: (`agent_browser`'s arslan-ab-*, `managed_browser`'s arslan-b-*): the socket path is too long for Arslan's data folder.
+#: Matched by resolved path, so /tmp, a relative path and a link to the folder all are, and a hard link to the socket
+#: can't be made under it. It names a path, not the socket: moved off it (hard-linked elsewhere, renamed, trashed or
+#: pre-planted, by a command in the sandbox whose work folder holds /tmp or by Arslan's own Trash move) it holds
+#: nothing. #1156 is the fix.
+BROWSER_SOCKETS = '(regex #"^/private/tmp/arslan-(ab|b)-")'
 
 
 class NetworkMode(str, Enum):
