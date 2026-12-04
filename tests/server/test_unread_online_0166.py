@@ -308,6 +308,45 @@ def test_the_wrapper_builds_the_unread_profile(tmp_path, monkeypatch, unread_fla
     assert seen == [unread_flag]
 
 
+# ── loopback for an unread run (the profile, measured on the kernel) ───────────────────────────────────────────────
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+def test_an_unread_run_reaches_the_proxys_port_and_other_loopback_ports(tmp_path):
+    """#1104 review limited an unread run to the proxy's port; the user's decision on #1104 (2026-12-04, "open it
+    all the way") gives it loopback as a read command has, so a script can test a local service. The exclusions
+    (Arslan's own ports, the Mac's proxies) are measured in test_unread_loopback_0166.py."""
+    import socket
+    import subprocess
+    from server.services import command_sandbox
+    if not command_sandbox.available():
+        pytest.skip("seatbelt can't start here")
+    listeners = [socket.socket(), socket.socket()]
+    for each in listeners:
+        each.bind(("127.0.0.1", 0))
+        each.listen(4)
+    proxy, other = (each.getsockname()[1] for each in listeners)
+    work, temp = tmp_path / "work", tmp_path / "temp"
+    work.mkdir()
+    temp.mkdir()
+    probe = ("import socket\nfor p in (%d, %d):\n    s = socket.socket()\n    s.settimeout(2)\n"
+             "    print(p, s.connect_ex(('127.0.0.1', p)))\n" % (proxy, other))
+    seen = {}
+    for unread_run in (True, False):
+        text = command_sandbox.commands_profile(work, temp=temp, proxy_port=proxy, bound_ports=[], system_proxies=[],
+                                                unread=unread_run)
+        profile = temp / f"{unread_run}.sb"
+        profile.write_text(text)
+        ran = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), "/usr/bin/python3", "-c", probe],
+                             capture_output=True, text=True, cwd=work, timeout=30)
+        seen[unread_run] = dict(line.split() for line in ran.stdout.split("\n") if line)
+    for each in listeners:
+        each.close()
+    # Was {proxy: 0, other: 1} (EPERM) for an unread run until the user's 12-04 decision; now as a read command
+    assert seen[True] == {str(proxy): "0", str(other): "0"}
+    assert seen[False] == {str(proxy): "0", str(other): "0"}          # a read command: as before
+
+
 @pytest.mark.parametrize("unread_run", [True, False])
 async def test_the_proxys_refusal_and_the_runs_note_say_which_rule_refused(execution_db, unread_run):
     """The 403 an unread run gets, and the note the command's result carries (`explain`), name the unread rule; a read
