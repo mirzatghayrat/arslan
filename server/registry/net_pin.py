@@ -374,6 +374,43 @@ def _resolve_pinned(url: str, *, allow_host: str | None = None,
     return pinned, host, port
 
 
+def _judge_proxied_name(url: str) -> None:
+    """The check for a request that a system proxy resolves and connects BY NAME: the sandbox proxy's tunnel to :443
+    (E16, v0.1.66, the user's decision of 2026-12-04). Raises `_BlockedHost` (or a subclass) on refusal.
+
+    🔴 A public-looking NAME is not looked up here. The system proxy resolves it itself and never uses this Mac's
+    answer, so judging that answer refused real sites wherever this Mac's resolver is polluted while the proxy is what
+    reaches them (Tailscale MagicDNS answering www.youtube.com with a public A plus the reserved AAAA `2001::1`, ISP DNS
+    under a Clash-type proxy in system-proxy mode). The fake-IP canary isn't asked either: with no lookup there is no
+    fake answer to explain. The trade-off: a public name whose real answer is a LAN or loopback address is the system
+    proxy's to stop on this path, not Arslan's (SECURITY.md). Before E16 that check was already only as good as this
+    Mac's answer agreeing with the proxy's.
+
+    Still refused, as `_resolve_pinned` refuses them, judged in the canonical form: a host with a control character, a
+    local name (`_is_local_name`: localhost, *.local, a single label and the other private zones), an empty host, and
+    an address literal that isn't public. A literal is also refused when `ipaddress` can't read it as written
+    (`0177.0.0.1`, `0x7f000001`, `127.1`): it goes to the system proxy as spelled, and that proxy's parser may read the
+    spelling as another address than this Mac's resolver did. A public literal in plain form passes.
+
+    Every other path (no system proxy, a tunnel to another port, plain http) connects to the one address Arslan
+    checked and keeps `_resolve_pinned`."""
+    host = urlparse(url).hostname or ""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in host):
+        raise _InvalidHost(f"{host!r} is not a host name: it holds a control character")
+    canon = _canonical_host(host)
+    if not canon:
+        raise _BlockedHost("no host name")
+    if not _is_ip_literal(canon):
+        if _is_local_name(canon):
+            raise _BlockedHost(f"{host} is a local network name")
+        return
+    try:
+        ipaddress.ip_address(canon)
+    except ValueError:
+        raise _BlockedHost(f"{host} is an address in a spelling another parser may read differently") from None
+    _resolve_pinned(url)                                   # a literal: read locally, no DNS, and judged as an address
+
+
 def _ascii_host(host: str) -> str:
     """IDNA/punycode form, because the Host header and SNI are ASCII-only.
 

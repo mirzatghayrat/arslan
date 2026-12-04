@@ -59,6 +59,11 @@ this into `docs/releases/v0.1.66.md`.
 - Arslan can now look at a picture on your Mac when it opens one: a screenshot or photo goes to the model as an
   image instead of unreadable text, so comparing two screenshots no longer takes a dozen text-recognition steps.
   Other files that aren't text, such as a PDF or a zip, get a short note instead of their bytes (#1135).
+- With a system proxy on your Mac (Clash and the like), commands in the sandbox reach sites such as YouTube and
+  Google when the Mac's own DNS gives wrong answers for them, as Tailscale's DNS or a polluted ISP resolver
+  can. Arslan refused them as "local or non-public" because of an answer the proxy never uses; the proxy now looks
+  the name up itself. The trade-off: a public name that really points into your local network is the system proxy's
+  to stop on that path, not Arslan's (SECURITY.md) (E16).
 
 ### Known issues
 
