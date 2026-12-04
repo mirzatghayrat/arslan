@@ -274,10 +274,13 @@ def seal(launch: Path, *, first: bool = False) -> None:
     The records are untrusted: each endpoint must resolve, by real path, to a name in a folder inside `launch` with no
     link on the way, and be a socket with one name (`st_nlink` 1: none was hard-linked in the window); it is unlinked
     through that folder, opened without following a link. Then `launch` holds no socket at all, which catches one no
-    record names. Any of this failing raises `SocketLeft`, a file that can't be read included."""
+    record names. Any of this failing raises `SocketLeft`: whatever goes wrong (a file that can't be read, a record
+    with a NUL byte or nested past the parser's depth, #1158 audit P2-1), so every caller stops the browser."""
     try:
         _seal(os.path.realpath(launch), first)
-    except OSError as exc:
+    except SocketLeft:
+        raise
+    except Exception as exc:  # noqa: BLE001 — any failure is a socket that can't be shown to be gone
         raise SocketLeft(f"the browser's control socket can't be checked ({type(exc).__name__})") from exc
 
 
@@ -294,7 +297,7 @@ def _seal(base: str, first: bool) -> None:
         raise SocketLeft(f"the browser recorded {len(records)} control sockets, not one")
     for name in records:
         _unname(base, _endpoint(os.path.join(folder, name)), must_exist=first)
-    for root, dirs, files in os.walk(base):
+    for root, dirs, files in os.walk(base, onerror=_unlisted):    # a folder it can't list stops it (#1158 P3-4)
         for name in (*dirs, *files):
             try:
                 mode = os.lstat(os.path.join(root, name)).st_mode
@@ -302,6 +305,10 @@ def _seal(base: str, first: bool) -> None:
                 continue
             if stat.S_ISSOCK(mode):
                 raise SocketLeft("a socket no record names is in the browser's launch folder")
+
+
+def _unlisted(exc: OSError) -> None:
+    raise exc
 
 
 def _endpoint(record: str) -> str:

@@ -161,7 +161,8 @@ def test_a_socket_no_record_names_stops_the_browser(bound):
         stray.close()
 
 
-@pytest.mark.parametrize("record", ["not json", "[]", '{"endpoint": 3}', '{"endpoint": ""}'])
+@pytest.mark.parametrize("record", ["not json", "[]", '{"endpoint": 3}', '{"endpoint": ""}',
+                                    '{"endpoint": "s/browser/a\\u0000b.sock"}', "[" * 100_000 + "]" * 100_000])
 def test_a_record_that_cant_be_read_stops_the_browser(launch, record):
     (launch / "r").mkdir()
     (launch / "r" / "guid").write_text(record)
@@ -203,7 +204,7 @@ async def test_the_agent_browser_starts_on_about_blank_and_unnames_its_socket_fi
         assert calls[1][0] == "browser_snapshot" and calls[1][2] == tunnels[0].root == 4242
         assert worker.url is None
         assert not [p for p in launch.rglob("*") if p.is_socket()]
-        assert "PWTEST_SOCKETS_DIR" in launched[0].env and not str(launched[0].env["TMPDIR"]).startswith("/tmp")
+        assert launched[0].env["TMPDIR"] == str(launch)         # wherever the data folder is
     finally:
         await worker.close()
 
@@ -243,6 +244,40 @@ async def test_a_socket_that_cant_be_unnamed_stops_the_agent_browser(monkeypatch
         await worker.close()
 
 
+async def test_any_failure_of_the_check_stops_the_agent_browser(monkeypatch, tmp_path):
+    """#1158 audit P2-1: a record with a NUL byte raised ValueError, which the call loop's "one failed call never kills
+    the browser" swallowed: the relaunched socket kept its name and the browser went on serving."""
+    from server.services import agent_browser
+    launched, _ = _runtime(monkeypatch, tmp_path, agent_browser)
+    monkeypatch.setattr(agent_browser, "profile_dir", lambda: tmp_path / "ab" / "profile")
+    worker = agent_browser._Worker()
+    try:
+        await worker.call("browser_snapshot", {})
+        launch = Path(launched[0].args[2]).parent
+        (launch / "r" / "guid-relaunch").write_text(json.dumps({"endpoint": "s/browser/a\u0000b.sock"}))
+        with pytest.raises(agent_browser.BrowserUnavailable):
+            await worker.call("browser_snapshot", {})
+        await __import__("asyncio").sleep(0)
+        assert worker.task.done()
+    finally:
+        await worker.close()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a folder whatever its mode")
+def test_a_folder_the_check_cant_list_stops_the_browser(bound):
+    """#1158 P3-4: os.walk skipped what it couldn't list; a socket there would go unseen."""
+    launch, _, _ = bound
+    bp.seal(launch, first=True)
+    hidden = launch / "hidden"
+    hidden.mkdir()
+    hidden.chmod(0)
+    try:
+        with pytest.raises(bp.SocketLeft):
+            bp.seal(launch)
+    finally:
+        hidden.chmod(0o700)
+
+
 async def test_the_preview_starts_on_about_blank_and_unnames_its_socket_first(monkeypatch, tmp_path):
     from server.services import managed_browser
     launched, tunnels = _runtime(monkeypatch, tmp_path, managed_browser)
@@ -278,6 +313,10 @@ def connect(path, cwd):
         s.connect(path)
     return go
 out("connect", connect(os.path.relpath(sock, os.path.dirname(data)), os.path.dirname(data)))
+def through_a_link():
+    os.symlink(os.path.dirname(sock), os.path.join(work, "to-socket"))     # a link in its own folder to the socket's
+    connect(os.path.join("to-socket", "b.sock"), work)()
+out("connect-through-a-link", through_a_link)
 out("hard-link-out", lambda: os.link(sock, os.path.join(work, "linked.sock")))
 out("rename-out", lambda: os.rename(sock, os.path.join(work, "moved.sock")))
 out("unlink", lambda: os.unlink(sock))
@@ -440,6 +479,242 @@ def test_an_undo_never_moves_a_folder_that_holds_arslans_data(tmp_path, monkeypa
     with pytest.raises(OSError):
         checkpoints._trash_inside(tmp_path / "work", "made")
     assert data.is_dir()
+
+
+@pytest.fixture
+def scratch_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+def test_the_trash_move_refuses_what_is_inside_arslans_data(tmp_path, monkeypatch, scratch_home):
+    from server.services import delete_to_trash
+    data = Path(os.path.realpath(tmp_path)) / "Arslan"
+    (data / "browser_launch").mkdir(parents=True)
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(data))
+    folder = os.open(data, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(OSError):
+            delete_to_trash.into_trash(folder, "browser_launch")
+    finally:
+        os.close(folder)
+    assert (data / "browser_launch").is_dir() and not list((scratch_home / ".Trash").glob("*"))
+
+
+def test_what_changed_between_the_check_and_the_move_goes_back(tmp_path, monkeypatch, scratch_home):
+    """The entry checked is the entry moved: one swapped in after the check is put back, and nothing is moved."""
+    from server.services import delete_to_trash
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    work = Path(os.path.realpath(tmp_path)) / "work"
+    work.mkdir()
+    (work / "x").write_text("checked")
+    (work / "other").write_text("swapped in")
+    real = delete_to_trash._rename_excl
+    swapped = []
+
+    def swap_first(src, name, dst, target):
+        if not swapped:
+            swapped.append(True)
+            os.rename(work / name, work / "checked-aside")
+            os.rename(work / "other", work / name)
+        return real(src, name, dst, target)
+    monkeypatch.setattr(delete_to_trash, "_rename_excl", swap_first)
+    folder = os.open(work, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(OSError):
+            delete_to_trash.into_trash(folder, "x")
+    finally:
+        os.close(folder)
+    assert (work / "x").read_text() == "swapped in" and not list((scratch_home / ".Trash").glob("*"))
+
+
+def _swap(a: Path, b: Path) -> None:
+    """Exchange two names at once (renamex_np RENAME_SWAP), as the racing process does."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.renamex_np(os.fsencode(a), os.fsencode(b), 2) == 0, os.strerror(ctypes.get_errno())
+
+
+@pytest.fixture
+def swappable(tmp_path, monkeypatch, scratch_home):
+    """Arslan's data in S; the run's own folder `work/p/<its name>`; `work/q` a link to S."""
+    S = Path(os.path.realpath(tmp_path))
+    data = S / "Arslan"
+    (data / "agent_browser").mkdir(parents=True)
+    (data / "agent_browser" / "Cookies").write_text("session")
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(data))
+    work = S / "work"
+    (work / "p" / data.name).mkdir(parents=True)
+    os.symlink(S, work / "q")
+    return data, work
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="renamex_np is macOS-only")
+@pytest.mark.parametrize("mover", ["checkpoint undo", "SMART-8", "SMART-8, after its folder is opened"])
+def test_a_folder_swapped_between_the_check_and_the_move_never_moves_arslans_data(swappable, monkeypatch, mover):
+    """#1158 audit (deterministic): the swap is made at a fixed seam between the check and the move, not raced. The
+    old movers moved Arslan's data every time; now what moves is decided through the folder held from the check."""
+    from server.services import checkpoints, delete_to_trash
+    data, work = swappable
+    flip = lambda: _swap(work / "p", work / "q")                    # noqa: E731
+    if mover == "checkpoint undo":                                  # after every check, before the move
+        name = checkpoints._trash_name
+        monkeypatch.setattr(checkpoints, "_trash_name", lambda n: (flip(), name(n))[1])
+    else:
+        real, calls = delete_to_trash.touches_protected, []
+        swap_at = 1 if mover == "SMART-8" else 2                    # 2: inside the move, once its folder is held
+
+        def checked(path):
+            verdict = real(path)
+            calls.append(path)
+            if len(calls) == swap_at:
+                flip()
+            return verdict
+        monkeypatch.setattr(delete_to_trash, "touches_protected", checked)
+    try:
+        if mover == "checkpoint undo":
+            checkpoints._trash_inside(work, f"p/{data.name}")
+        else:
+            delete_to_trash.move(f"rm -rf {work}/p/{data.name}", Path("/"))
+    except OSError:
+        pass
+    assert data.is_dir() and (data / "agent_browser" / "Cookies").read_text() == "session"
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="renamex_np is macOS-only")
+def test_a_hooks_folder_swapped_before_the_quarantine_never_moves_arslans_keys(tmp_path, monkeypatch, scratch_home):
+    """#1158 audit, the other movers: git_config_guard quarantines a new hook from a hooks folder in the work folder,
+    which a leftover process may write. Named as Arslan's keys folder, with the hooks folder swapped for a link to the
+    home folder just before the move: the old move by path took ~/.arslan; through descriptors it is refused."""
+    from server.services import git_config_guard
+    keys = scratch_home / ".arslan"
+    keys.mkdir()
+    (keys / "secret_key").write_text("key")
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(git_config_guard, "QUARANTINE", tmp_path / "box")
+    work = Path(os.path.realpath(tmp_path)) / "work"
+    (work / "hooks" / ".arslan").mkdir(parents=True)              # the run's own "hook"
+    os.symlink(os.path.realpath(scratch_home), work / "elsewhere")
+    listdir = os.listdir
+
+    def swap_then_list(path):
+        if Path(path).parent == tmp_path / "box" and not getattr(swap_then_list, "done", False):
+            swap_then_list.done = True
+            _swap(work / "hooks", work / "elsewhere")
+        return listdir(path)
+    monkeypatch.setattr(git_config_guard.os, "listdir", swap_then_list)
+    try:
+        git_config_guard._quarantine(work / "hooks" / ".arslan", [])
+    except OSError:
+        pass
+    assert (keys / "secret_key").read_text() == "key"
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="renamex_np is macOS-only")
+def test_a_folder_swapped_for_a_link_elsewhere_is_refused_not_followed(tmp_path, monkeypatch, scratch_home):
+    """#1158 audit: a link at any component is refused, not followed, wherever it leads: swapped for a link to an
+    unrelated folder holding an item of the same name, nothing there moves (and nothing here)."""
+    from server.services import delete_to_trash
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    S = Path(os.path.realpath(tmp_path))
+    (S / "work" / "p" / "x").mkdir(parents=True)
+    (S / "unrelated" / "x").mkdir(parents=True)
+    os.symlink(S / "unrelated", S / "work" / "q")
+    real, done = delete_to_trash.touches_protected, []
+
+    def checked(path):
+        verdict = real(path)
+        if not done:
+            done.append(True)
+            _swap(S / "work" / "p", S / "work" / "q")
+        return verdict
+    monkeypatch.setattr(delete_to_trash, "touches_protected", checked)
+    out = delete_to_trash.move(f"rm -rf {S}/work/p/x", Path("/"))
+    assert not out["ok"] and (S / "unrelated" / "x").is_dir() and (S / "work" / "q" / "x").is_dir()
+
+
+_SWAPPER = r"""
+import ctypes, os, sys, time
+libc = ctypes.CDLL(None, use_errno=True)
+swap = libc.renamex_np
+swap.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+until, n = time.time() + float(sys.argv[1]), 0
+while time.time() < until:
+    n += swap(b"p", b"q", 2) == 0                           # RENAME_SWAP: `p` a real folder, then a link
+print(n, flush=True)
+"""
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt and renamex_np are macOS-only")
+@pytest.mark.parametrize("mover", ["checkpoint undo", "SMART-8"])
+def test_a_swapped_folder_never_makes_a_trash_move_take_arslans_data(tmp_path, monkeypatch, mover):
+    """#1158 review P2: a process under the real commands profile swaps the run's folder `p` with a link to the folder
+    that holds Arslan's data, while Arslan moves `p/<data's name>` (the run's own folder) to the Trash, again and again.
+    Both movers checked the path, then moved by path: the data went to the Trash on the 3rd to 14th try. Now each move
+    is decided and made through the folder it opened: the run's own folder moves, Arslan's data never does."""
+    from server.services import checkpoints, delete_to_trash
+    if not command_sandbox.available():
+        pytest.skip("seatbelt can't start here")
+    S = Path(os.path.realpath(tmp_path))
+    monkeypatch.setenv("HOME", str(S / "home"))              # its Trash is the test's
+    (S / "home").mkdir()
+    data = S / "Arslan"
+    (data / "agent_browser").mkdir(parents=True)
+    (data / "agent_browser" / "Cookies").write_text("session")
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(data))
+    work = S / "work"
+    (work / "p" / data.name).mkdir(parents=True)
+    os.symlink(S, work / "q")                               # the folder that holds Arslan's data
+    real = os.open(work / "p", os.O_RDONLY | os.O_DIRECTORY)
+    for name in ("temp", "cache"):
+        (S / name).mkdir()
+    profile = S / "swapper.sb"
+    profile.write_text(command_sandbox.commands_profile(work, temp=S / "temp", offline=True, cache=S / "cache"))
+    seconds = 8.0
+    swapper = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(profile), sys.executable, "-I", "-c", _SWAPPER,
+                                str(seconds)], cwd=work, stdout=subprocess.PIPE, text=True)
+    import time
+    moved = tries = 0
+    until = time.time() + seconds - 1
+    try:
+        time.sleep(0.3)
+        while time.time() < until and data.exists():
+            tries += 1
+            try:
+                if mover == "checkpoint undo":
+                    checkpoints._trash_inside(work, f"p/{data.name}")
+                    moved += 1
+                else:
+                    moved += bool(delete_to_trash.move(f"rm -rf {work}/p/{data.name}", Path("/"))["ok"])
+            except OSError:
+                pass
+            try:
+                os.mkdir(data.name, dir_fd=real)            # the run's own folder, made again
+            except FileExistsError:
+                pass
+    finally:
+        swaps = int(swapper.communicate(timeout=60)[0].strip() or 0)
+        os.close(real)
+    assert data.exists() and (data / "agent_browser" / "Cookies").read_text() == "session", (tries, moved)
+    assert swaps > 1000 and moved > 0, (swaps, tries, moved)  # the race ran, and moves happened
+
+
+def test_a_file_tool_write_never_takes_a_folder_that_holds_arslans_data(tmp_path, monkeypatch):
+    """#1158 P3-7 (defensive: no file tool moves a folder today): a write at a folder above Arslan's data is refused;
+    a read of it (listing a work folder that holds the data) is not."""
+    from server.services import workspace_paths
+    data = tmp_path / "above" / "Arslan"
+    data.mkdir(parents=True)
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(data))
+    with pytest.raises(workspace_paths.ArslanData):
+        workspace_paths._refuse_arslan_data(tmp_path / "above", "above", [tmp_path], verb="write")
+    workspace_paths._refuse_arslan_data(tmp_path / "above", "above", [tmp_path], verb="read")
 
 
 # ── what can reach a socket, and what starts processes ────────────────────────────────────────────────────────────

@@ -30,6 +30,10 @@ this into `docs/releases/v0.1.66.md`.
   browser is up and after every browser action. Only a program Arslan starts with no sandbox at all (an AppleScript or
   Shortcut you approve, a file you open, an MCP server you added yourself) could reach it in the moment before, and
   such a program can read the browser's profile anyway (#1156).
+- When you allow an `rm` outside the working folder, Arslan moves it to the Trash itself; it never moves Arslan's own
+  data. That check and the move happened in two steps by name, so a process a command left running could swap a folder
+  of the path for a link between them and get Arslan's whole data folder (its database and keys) moved to the Trash.
+  The move is now decided and made through the folder Arslan opened, so a swapped folder changes nothing (#1156).
 
 ### Changes
 
