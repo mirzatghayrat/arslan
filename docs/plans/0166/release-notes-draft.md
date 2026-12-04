@@ -31,17 +31,19 @@ this into `docs/releases/v0.1.66.md`.
   Shortcut you approve, a file you open, an MCP server you added yourself) could reach it in the moment before, and
   such a program can read the browser's profile anyway (#1156).
 - Commands could read your Trash, so files you allowed Arslan to delete were still within reach, including ones from
-  folders closed to commands (an old key removed from `~/.ssh`, for example). With your home folder as the working
-  folder they could also add to it. The Trash (`~/.Trash`, and every disk's `.Trashes`) is now closed to commands
-  in the sandbox, plugin hooks, commands under Arslan's floor outside it, the MCP servers it installed and Python
-  runs, for reading and writing (#1162).
+  folders closed to commands (an old key removed from `~/.ssh`, for example), and with your home folder as the working
+  folder they could also add to it. The Trash (`~/.Trash`, and every disk's `.Trashes`) is now closed to commands in
+  the sandbox, plugin hooks, commands under Arslan's floor outside it, the MCP servers it installed and Python runs:
+  they can't read, list, write, copy out of or run anything from it, and Arslan's `verify` won't copy it. Arslan's own
+  file tools, a program you start yourself and iCloud Drive's own Trash folders are not covered (#1162).
 
 ### Changes
 
-- A command that uses the Trash itself (a `trash` tool, `ls ~/.Trash`, a script moving files there or emptying it) is
-  now refused with "Operation not permitted", in the sandbox and under Arslan's floor outside it. A plain `rm` you
-  allow still goes to the Trash: Arslan moves it there itself, which this doesn't change. To empty the Trash, use the
-  Finder (#1162).
+- A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
+  now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
+  file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
+  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
+  use the Finder (#1162).
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
   the command. Phones on the current App Store build show no reason on these cards until the v0.1.66 iOS update, which
   ships with this release (#1089).

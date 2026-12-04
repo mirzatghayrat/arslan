@@ -334,8 +334,8 @@ def test_the_outside_profile_closes_arslans_own_paths_but_not_the_users_secrets(
     from server.services import tool_outputs              # #1156: a copy is a saved output, in their folder
     monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: tmp_path.resolve())
     opened = command_sandbox.minimal_profile(copies=[copy]).splitlines()
-    assert opened[-3] == f"(allow file-read* (literal {__import__('json').dumps(str(copy.resolve()))}))"
-    assert opened[-2].startswith("(deny file-read* file-write* file-map-executable ") and ".Trash" in opened[-2]
+    assert opened[-4] == f"(allow file-read* (literal {__import__('json').dumps(str(copy.resolve()))}))"
+    assert opened[-3].startswith("(deny file-read* file-read-metadata file-write* ") and ".Trash" in opened[-3]
 
 
 async def test_an_outside_run_gets_the_minimal_profile_and_an_exempt_one_none(tmp_path, monkeypatch):

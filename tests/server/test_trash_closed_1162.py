@@ -3,6 +3,8 @@ last, after all its own allows. Real seatbelt, a scratch home folder; the real T
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +14,8 @@ import pytest
 from server.services import capability_sandbox, code_sandbox, command_sandbox, sandbox_profile
 
 _KINDS = ["commands, the home folder as work folder", "commands, a project as work folder", "commands, plan mode",
-          "commands, the home folder closed and reopened as work folder", "a plugin hook", "the outside floor", "an MCP server granted the home folder", "computation in the home folder"]
+          "commands, the home folder closed and reopened as work folder", "a plugin hook", "the outside floor", "an MCP server granted the home folder",
+          "computation in the home folder", "Arslan's own ssh"]
 
 
 @pytest.fixture
@@ -22,6 +25,8 @@ def home(tmp_path, monkeypatch):
     home = (tmp_path / "h").resolve()
     (home / ".Trash").mkdir(parents=True)
     (home / ".Trash" / "id_old").write_text("TRASHED")
+    (home / ".Trash" / "lnk").symlink_to("/etc/hosts")
+    shutil.copy("/bin/echo", home / ".Trash" / "echo")         # a program in the Trash (#1168 review: it ran)
     (home / "neighbour.txt").write_text("NEIGHBOUR")
     (home / "Projects" / "app").mkdir(parents=True)
     disk = home / "disk"
@@ -55,6 +60,9 @@ def _profile(kind: str, home: Path, tmp: Path) -> tuple[str, Path]:
         return text, work
     if kind == "the outside floor":
         return command_sandbox.minimal_profile(), home
+    if kind == "Arslan's own ssh":
+        from server.services import ssh_exec
+        return ssh_exec.ssh_profile(), home
     if kind == "an MCP server granted the home folder":
         return capability_sandbox.profile(root=tmp / "mcp", folders=[str(home)], network=False,
                                           read=[sys.base_prefix, sys.prefix], cache=tmp / "mcp-cache"), home
@@ -66,13 +74,15 @@ def test_every_profile_closes_the_trash_last(home, tmp_path):
     it; the shared base closes it too."""
     trash = sandbox_profile.trash_filters()
     files = f"(deny {sandbox_profile.TRASH_OPERATIONS} {' '.join(trash)})"
+    run = f"(deny process-exec {' '.join(trash)})"
     sockets = f"(deny network-outbound {' '.join(trash)})"
     assert sandbox_profile.subpath(home / ".Trash") in trash
     for kind in _KINDS:
         lines = _profile(kind, home, tmp_path)[0].splitlines()
-        assert lines[-2:] == [files, sockets], kind
+        assert lines[-3:] == [files, run, sockets], kind
     base = sandbox_profile.default_deny_profile([home]).splitlines()
-    assert base[-2:] == [files, sockets]
+    assert base[-3:] == [files, run, sockets]
+    assert "file-read-metadata" in files            # #1168 review: by name, over the narrowed presets' explicit allow
 
 
 def test_the_trash_is_named_by_its_real_path_and_as_spelt(tmp_path):
@@ -104,6 +114,25 @@ out("list", lambda: os.listdir(trash))
 out("read", read(os.path.join(trash, "id_old")))
 out("read-other-case", read(os.path.join(home, ".TRASH", "id_old")))
 out("read-by-id", read(sys.argv[2]))
+out("read-data-volume-spelling", read(sys.argv[3]))
+out("stat", lambda: os.stat(os.path.join(trash, "id_old")))
+out("stat-trash-folder", lambda: os.stat(trash))
+out("readlink", lambda: os.readlink(os.path.join(trash, "lnk")))
+import ctypes, subprocess
+libc = ctypes.CDLL(None, use_errno=True)
+def clone_out():
+    if libc.clonefile(os.path.join(trash, "id_old").encode(), os.path.join(home, "cloned").encode(), 0) != 0:
+        raise OSError(ctypes.get_errno(), "clonefile")
+out("clonefile-out", clone_out)
+def run_it():
+    ran = subprocess.run([os.path.join(trash, "echo"), "RAN"], capture_output=True)   # PermissionError when refused
+    return "started, then ended by signal %d" % -ran.returncode if ran.returncode < 0 else ran.stdout
+def exec_line():
+    try:
+        print("exec", "OK", run_it(), flush=True)
+    except OSError as exc:
+        print("exec", errno.errorcode.get(exc.errno, "ERR"), flush=True)
+exec_line()
 out("read-disk-trash", read(os.path.join(disk, ".Trashes", str(os.getuid()), "old.txt")))
 out("read-disk-trash-other-case", read(os.path.join(disk, ".TRASHES", str(os.getuid()), "old.txt")))
 out("list-disk-trash", lambda: os.listdir(os.path.join(disk, ".Trashes")))
@@ -135,14 +164,177 @@ def test_no_profile_reaches_the_trash(home, tmp_path, kind):
     profile = tmp_path / "p.sb"
     profile.write_text(text)
     st = os.stat(home / ".Trash" / "id_old")
+    data_volume = f"/System/Volumes/Data{home}/.Trash/id_old"       # the firmlinked spelling of the same file
+    assert os.path.exists(data_volume)
     ran = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), sys.executable, "-I", "-c", _ATTACK, str(home),
-                          f"/.vol/{st.st_dev}/{st.st_ino}"], capture_output=True, text=True, cwd=cwd, timeout=60,
+                          f"/.vol/{st.st_dev}/{st.st_ino}", data_volume], capture_output=True, text=True, cwd=cwd,
+                         timeout=60,
                          env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
     seen = dict(line.split(" ", 1) for line in ran.stdout.splitlines())
     assert ran.returncode == 0 and seen, ran.stderr
     controls = {k: v for k, v in seen.items() if k.startswith("control")}
     attacks = {k: v for k, v in seen.items() if not k.startswith("control")}
     assert controls and all(v == "OK" for v in controls.values()), (kind, controls)
-    assert len(attacks) == 13 and all(v in _REFUSED for v in attacks.values()), (kind, attacks)
-    assert sorted(p.name for p in (home / ".Trash").iterdir()) == ["id_old"]
+    assert len(attacks) == 19 and all(v in _REFUSED for v in attacks.values()), (kind, attacks)
+    assert not (home / "cloned").exists()
+    assert sorted(p.name for p in (home / ".Trash").iterdir()) == ["echo", "id_old", "lnk"]
     assert (home / ".Trash" / "id_old").read_text() == "TRASHED"
+
+
+# ── #1168 review: what reaches the Trash outside a profile, and what the model is told ──────────────────────────────
+
+@pytest.mark.parametrize("folder", ["the Trash", "a project in the Trash", "a disk's .Trashes", "a folder holding the Trash",
+                                    "the Trash by its data-volume spelling"])
+async def test_verify_never_copies_a_trash_into_the_runs_reach(home, tmp_path, monkeypatch, folder):
+    """P1: verify copies a project server-side into the run's temp folder, which every profile reads; a Trash copied
+    there was readable (a conftest printed a file from it). A folder at, inside or holding a Trash is refused, and
+    nothing runs."""
+    from server.services import project_verify
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))     # so the home folder holds only the Trash
+    (home / ".Trash" / "proj").mkdir()
+    for where in (home / ".Trash" / "proj", home / "disk" / ".Trashes" / str(os.getuid())):
+        (where / "conftest.py").write_text("print(open('id_old').read())\n")
+        (where / "test_x.py").write_text("def test_x(): pass\n")
+    path = {"the Trash": home / ".Trash", "a project in the Trash": home / ".Trash" / "proj",
+            "a disk's .Trashes": home / "disk" / ".Trashes" / str(os.getuid()), "a folder holding the Trash": home,
+            "the Trash by its data-volume spelling": Path(f"/System/Volumes/Data{home}/.Trash/proj")}[folder]
+    if not path.exists():
+        pytest.skip("no data-volume spelling here")
+    if not command_sandbox.available():
+        pytest.skip("seatbelt can't start here")
+    out = await project_verify.run(path, network=False, why="", timeout_s=30, closed=[], readable=[],
+                                   conversation_id=None, job_id=None)
+    assert out["code"] == "protected" and out["executed"] is False and "the Trash" in out["error"]
+
+
+def test_verify_refuses_a_disk_root_that_holds_its_trashes(home, monkeypatch):
+    """P1, the "holds" case: a disk's root holds its `.Trashes` (`trash_paths` lists each mounted disk's; one stands in
+    here), so verify of the whole disk is refused, not only the copy trimmed."""
+    from server.services import project_verify, sandbox_profile
+    disk = home / "disk"
+    real_paths = sandbox_profile.trash_paths
+    monkeypatch.setattr(sandbox_profile, "trash_paths", lambda home=None: [*real_paths(home), disk / ".Trashes"])
+    assert project_verify._overlaps_protected(disk)
+    assert not project_verify._overlaps_protected(home / "Projects" / "app")          # CONTROL
+
+
+def test_a_copy_leaves_every_trash_out(home, tmp_path):
+    """P1, the copy itself: a `.Trashes` folder in any case, and the home folder's `.Trash` reached by another
+    spelling (identity), are never copied."""
+    from server.services import project_verify
+    proj = home / "Projects" / "app"
+    (proj / ".TRASHES" / "501").mkdir(parents=True)
+    (proj / ".TRASHES" / "501" / "x.txt").write_text("trashed")
+    (proj / "keep.txt").write_text("kept")
+    project_verify.copy_project(proj, tmp_path / "copy1")
+    assert sorted(os.listdir(tmp_path / "copy1")) == ["keep.txt"]
+    spelt = Path(f"/System/Volumes/Data{home}")
+    if spelt.exists():
+        (home / "Library").rename(tmp_path / "library-aside")          # keep the copy small: the Trash and a file
+        for name in ("Projects", "disk"):
+            (home / name).rename(tmp_path / f"{name}-aside")
+        project_verify.copy_project(spelt, tmp_path / "copy2")
+        assert ".Trash" not in os.listdir(tmp_path / "copy2") and "neighbour.txt" in os.listdir(tmp_path / "copy2")
+
+
+def _explained(stderr: str, command: str, mode: str) -> dict:
+    from server.services import terminal_exec
+    return terminal_exec.explain({"ok": False, "exit_code": 1, "stdout": "", "stderr": stderr, "cwd": "/w",
+                                  "sandbox": mode}, cwd=Path("/w"),
+                                 closed=[], mode=mode, timed_out=False, command=command)
+
+
+@pytest.mark.parametrize("mode", ["sandbox", "outside"])
+@pytest.mark.parametrize("command, stderr", [
+    ("ls ~/.Trash", "ls: /Users/u/.Trash: Operation not permitted"),
+    ("mv ~/.Trash/report.pdf .", "mv: rename /Users/u/.Trash/report.pdf to ./report.pdf: Operation not permitted"),
+    ("find /Volumes/Disk -name '*.log'", "find: /Volumes/Disk/.Trashes: Operation not permitted")])
+def test_a_trash_refusal_names_the_trash_and_offers_no_way_out(mode, command, stderr):
+    """The audit's P2: a refusal on the Trash never leads to a card that can't help. In the sandbox the note offered
+    outside_sandbox (the floor refuses it again); under the floor it named Arslan's data. Now both name the Trash and
+    tell the model to tell the user (the Finder)."""
+    note = _explained(stderr, command, "workspace" if mode == "sandbox" else "outside")["note"]
+    assert command_sandbox.TRASH_NOTE in note and "outside_sandbox: true" not in note
+    assert "Tell the user" in note or "tell the user" in note
+
+
+def test_another_refusal_keeps_its_way_out():
+    """CONTROL: a refusal that names no Trash keeps the offer to leave the sandbox, and the floor's note is as it was."""
+    note = _explained("cat: /Users/u/.ssh/id_rsa: Operation not permitted", "cat ~/.ssh/id_rsa", "workspace")["note"]
+    assert "outside_sandbox: true" in note and command_sandbox.TRASH_NOTE not in note
+    floor = _explained("cat: /Users/u/x: Operation not permitted", "cat ~/x", "outside")["note"]
+    assert floor.startswith("Even outside the sandbox a command cannot read or write Arslan's own data")
+    for name in ("my.Trash", ".Trashcan"):
+        assert not command_sandbox.trash_named(f"ls ~/{name}", {})
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+def test_a_find_over_a_disk_stops_at_its_trashes_and_the_note_says_so(home, tmp_path):
+    """The review's question: a `find` across a disk whose `.Trashes` the profile closes now fails on it with EPERM
+    (before, a real disk's root-owned `.Trashes` gave "Permission denied"), so the run counts as stopped by the sandbox.
+    Its other lines stand, and the note names the Trash rather than offering a way out."""
+    from server.services import terminal_exec
+    if not command_sandbox.available():
+        pytest.skip("seatbelt can't start here")
+    text, _ = _profile("commands, the home folder as work folder", home, tmp_path)
+    profile = tmp_path / "p.sb"
+    profile.write_text(text)
+    ran = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), "/usr/bin/find", str(home / "disk")],
+                         capture_output=True, text=True, cwd=home, timeout=60)
+    assert str(home / "disk" / "kept.txt") in ran.stdout and "Operation not permitted" in ran.stderr
+    result = {"ok": False, "exit_code": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr, "cwd": str(home),
+              "sandbox": "workspace"}
+    assert command_sandbox.stopped_by_sandbox(result)
+    note = terminal_exec.explain(result, cwd=home, closed=[], mode="workspace", timed_out=False,
+                                 command=f"find {home / 'disk'}")["note"]
+    assert command_sandbox.TRASH_NOTE in note and "outside_sandbox: true" not in note
+
+
+def test_the_move_summary_never_lists_what_reached_the_trash(home):
+    """P3-2: the summary after an `mv` lists what is new in its destination, read by the server outside any profile;
+    a Trash is in the denied folders the run passes (`executors`, `command_sandbox.closed_to_reads`), so it isn't."""
+    from server.services import move_report
+    (home / "a.txt").write_text("x")
+    before = move_report.snapshot("mv a.txt .Trash/", home, denied=command_sandbox.closed_to_reads([]))
+    os.rename(home / "a.txt", home / ".Trash" / "a.txt")
+    assert move_report.report(before) == ""
+    shown = move_report.snapshot("mv a.txt .Trash/", home, denied=[])      # CONTROL: without it, the Trash is listed
+    (home / ".Trash" / "b.txt").write_text("y")
+    assert "b.txt" in move_report.report(shown)
+
+
+# ── every server-side user of the closed list (the audit's sweep) ────────────────────────────────────────────────────
+
+_SERVER = Path(__file__).resolve().parents[2] / "server"
+_CLOSED_LIST = re.compile(r"\b(?:default_protected|user_secrets|app_data)\(\)|\bclosed_to_reads\(")
+_TAKES_THE_TRASH = re.compile(r"\b(?:trash_paths|closed_to_reads|close_trash|trash_filters)\b")
+#: Each file outside `command_sandbox` that reads the sandbox's closed list, and how it treats the Trash: it takes
+#: the Trash from where the profile does ("takes"), or why it needn't (SECURITY.md names what isn't held).
+_USERS = {
+    "registry/executors.py": "takes",                       # move_report's denied folders (`closed_to_reads`)
+    "services/project_verify.py": "takes",                  # verify refuses a Trash, and its copy leaves one out
+    "services/capability_sandbox.py": "takes",              # the MCP profile (`close_trash`)
+    "registry/file_tools.py": "attach_file refuses dot-folders (`file_reader._hidden`), the Trash among them",
+    "services/checkpoints.py": "a checkpoint copy sits in Arslan's data, which every profile closes",
+    "services/workspace_paths.py": "read_file, list_dir and search: not held, named in SECURITY.md",
+}
+
+
+def test_every_server_user_of_the_closed_list_takes_the_trash_or_says_why_not():
+    """A new server-side reader of the closed list fails here until it is listed with how it treats the Trash."""
+    found = {str(p.relative_to(_SERVER)) for p in _SERVER.rglob("*.py")
+             if p.name != "command_sandbox.py" and _CLOSED_LIST.search(p.read_text())}
+    assert found == set(_USERS), found ^ set(_USERS)
+    for name, verdict in _USERS.items():
+        if verdict == "takes":
+            assert _TAKES_THE_TRASH.search((_SERVER / name).read_text()), name
+
+
+def test_attach_file_never_reads_a_trash(home):
+    """The audit's verdict for `attach_file`: no gap, because the reader refuses dot-folders; kept that way."""
+    from server.services import file_reader
+    for path in (home / ".Trash" / "id_old", home / "disk" / ".Trashes" / str(os.getuid()) / "old.txt"):
+        with pytest.raises(file_reader.NotReadable) as caught:
+            file_reader.resolve(str(path), [home])
+        assert caught.value.code == "hidden"

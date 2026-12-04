@@ -146,7 +146,7 @@ def _shared_caches_read_only() -> str:
 
 
 def trash_closed() -> str:
-    """#1162: every preset's last two rules, the Trash closed to files and sockets (`sandbox_profile.close_trash`)."""
+    """#1162: every preset's last three rules, the Trash closed to files, programs and sockets (`close_trash`)."""
     rules = sandbox_profile.Profile("deny")
     sandbox_profile.close_trash(rules)
     return "".join(rules.text().splitlines(True)[2:])
@@ -195,7 +195,7 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     later = (RUN_LATER_TEXT + home_text().replace(os.path.realpath(home), "<H>")).splitlines()
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
     assert text.endswith(trash_closed())                    # #1162: the Trash, last; then what is checked below
-    shown = shown[:-2]
+    shown = shown[:-3]
     tail = shown[len(shown) - 6 - len(later):]
     assert tail[0] == '(allow file-read* file-write* file-map-executable (subpath "<H>/Desktop/ws"))'
     assert tail[1] == '(allow file-read* file-map-executable (subpath "<H>/Desktop/proj"))'

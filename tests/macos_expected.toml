@@ -653,8 +653,8 @@ xfail = 0
 # v0.1.66 (#1162, the user's option (a)): no profile Arslan writes reaches the Trash (~/.Trash, a disk's .Trashes),
 # measured on seatbelt with a scratch home folder, beside files next to it that still read.
 ["server/test_trash_closed_1162.py"]
-markers = 1
-cases = 8
+markers = 2
+cases = 10
 xfail = 0
 
 # v0.1.66 (#1104, the user's decision 2026-12-04): an unread command reaches a local service on 127.0.0.1 and

@@ -470,6 +470,13 @@ def app_data_folders() -> list[tuple[str, Path]]:
     return out
 
 
+def closed_to_reads(closed=()) -> list[Path]:
+    """The folders a sandboxed command can't read, for server code that reads for it (`move_report`'s summary): the
+    user's closed folders, the protected paths, other apps' data and (#1168 review) every Trash."""
+    from server.services.sandbox_profile import trash_paths
+    return [*closed, *default_protected(), *app_data(), *trash_paths()]
+
+
 def app_data() -> list[Path]:
     return [folder for _, folder in app_data_folders()]
 
@@ -1272,6 +1279,24 @@ def links_note(workspace: Path) -> str:
             "lets commands run again.")
 
 
+#: #1168 review (the audit): a refusal that names the Trash, in the command line or its output: `.Trash` or `.Trashes`
+#: as a path component (not `my.Trash` or `.Trashcan`).
+_TRASH_NAMED = re.compile(r"(?:^|[\s/'\"=:~])\.trash(?:es)?(?=$|[/\s'\":,)])", re.I | re.M)
+
+
+def trash_named(command: str, result: dict) -> bool:
+    """The command or its output names a Trash, which every profile closes, in the sandbox and under the floor alike."""
+    return bool(_TRASH_NAMED.search(f"{command}\n{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
+
+
+#: What the model reads when a command was refused on the Trash: leaving the sandbox doesn't help (the floor closes it
+#: too), so no `outside_sandbox` offer; the user does this in the Finder. Arslan's own delete is unaffected.
+TRASH_NOTE = ("The Trash (~/.Trash, and each disk's .Trashes) is closed to every command, inside the sandbox and "
+              "outside it, so running this again with outside_sandbox won't help; whatever else the command printed "
+              "stands. A delete the user allows still goes to the Trash (Arslan moves it there itself). To look in "
+              "the Trash, take something back out of it or empty it, tell the user to do it in the Finder.")
+
+
 def refused_outside(result: dict) -> bool:
     """A command under the minimal outside profile that failed with EPERM (piece 4)."""
     return bool(_DENIED.search(f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
@@ -1279,13 +1304,15 @@ def refused_outside(result: dict) -> bool:
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
          git_config: bool = False, read_only: bool = False, terminal: bool = False, refused: str = "",
-         temp: str | None = None) -> str:
+         temp: str | None = None, trash: bool = False) -> str:
     """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
     note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`).
     S1-R1 (run 766's note): `refused`, the run's output, names what the sandbox refused when it can: a write to /tmp
     (and the run's own temp folder, `temp`, to write in instead), or a credential folder from `_SECRETS` (and the tool
-    whose sign-in it holds, `SECRET_TOOLS`)."""
+    whose sign-in it holds, `SECRET_TOOLS`).
+    `trash` (#1168 review): the command or its output names the Trash: `TRASH_NOTE` takes the place of the offer to
+    leave the sandbox, which couldn't help."""
     if read_only:
         return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder, and "
                 "cannot read ~/.ssh, the keychain or Arslan's data." + _closed_line(closed)
@@ -1316,8 +1343,9 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
                       "closes: the user can allow it in Settings (\"Allow system certificate checks in the "
                       "sandbox\")." if trust else "")
             + " Find a way that works inside it if there is one."
+            + (" " + TRASH_NOTE if trash else "")
             # #1072 review: another terminal refused (`terminal`, TERMINAL_NOTE follows): no offer to leave the sandbox
-            + ("" if terminal else " If it really has to run outside, run it again with outside_sandbox: true and a "
+            + ("" if terminal or trash else " If it really has to run outside, run it again with outside_sandbox: true and a "
                "short why, which the user reads before deciding. That starts it over from the beginning, and whatever "
                "it already did stays.")
             + " Otherwise tell the user what you needed.")

@@ -18,9 +18,10 @@ import pytest
 from server.services import capability_sandbox, code_sandbox, command_sandbox, ssh_exec
 from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text  # HR-1's denies, written out once there
 
-#: #1162: the base's and every preset's last two rules, the Trash closed (the home folder's is <T>/home/.Trash here).
-TRASH = ('(deny file-read* file-write* file-map-executable (subpath "<T>/home/.Trash") '
+#: #1162: the base's and every preset's last three rules, the Trash closed (the home folder's is <T>/home/.Trash here).
+TRASH = ('(deny file-read* file-read-metadata file-write* file-map-executable (subpath "<T>/home/.Trash") '
          '(regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n'
+         '(deny process-exec (subpath "<T>/home/.Trash") (regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n'
          '(deny network-outbound (subpath "<T>/home/.Trash") (regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n')
 
 
@@ -280,10 +281,10 @@ def test_installed_mcp_server(T, A, monkeypatch):
 """ + RUN_LATER_TEXT + _shown(home_text(), T) + NO_LAUNCHCTL + TRASH
 
 
-def test_ssh():
-    assert ssh_exec.ssh_profile() == """\
+def test_ssh(T):
+    assert _shown(ssh_exec.ssh_profile(), T) == """\
 (version 1)
 (allow default)
 (deny network*)
 (allow network-outbound (remote tcp "*:22"))
-"""
+""" + TRASH
