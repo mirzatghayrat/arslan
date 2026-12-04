@@ -63,7 +63,7 @@ this into `docs/releases/v0.1.66.md`.
   Google when the Mac's own DNS gives wrong answers for them, as Tailscale's DNS or a polluted ISP resolver
   can. Arslan refused them as "local or non-public" because of an answer the proxy never uses; the proxy now looks
   the name up itself. The trade-off: a public name that really points into your local network is the system proxy's
-  to stop on that path, not Arslan's (SECURITY.md) (E16).
+  to stop on that path, not Arslan's (SECURITY.md) (#1148).
 
 ### Known issues
 
