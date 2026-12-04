@@ -49,7 +49,7 @@ import weakref
 
 from arslan.aio import close_connection, within
 from server.registry.net_pin import (_BlockedHost, _FakeIpOnlyHttps, _InvalidHost, _judge_proxied_name, _resolve_pinned,
-                                     _Unresolvable)
+                                     _RespelledLiteral, _Unresolvable)
 from server.services import browser_proxy, net_policy
 
 logger = logging.getLogger(__name__)
@@ -311,6 +311,9 @@ UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't
 #: challenge, so a client that sends credentials only when asked (git's default, curl --proxy-anyauth) sends them.
 NO_TOKEN = (407, "Proxy Authentication Required by Arslan's sandbox proxy")
 BAD_REQUEST = (400, "Bad Request: Arslan's sandbox proxy takes CONNECT and absolute plain-http requests")
+#: E16 review N3: a public IP address written another way (a trailing dot, a scope id), refused for its spelling alone
+#: (`net_pin._RespelledLiteral`). A 400, not DENIED: the destination isn't closed, and the plain form goes through.
+RESPELLED = (400, "Bad Request: Arslan's sandbox proxy takes an IP address only in its plain form")
 UNREACHABLE = (502, "Bad Gateway: Arslan's sandbox proxy could not resolve or reach the destination")
 BUSY = (503, "Service Unavailable: Arslan's sandbox proxy has too many open connections")
 _BASIC = re.compile(r"(?im)^proxy-authorization:[ \t]*basic[ \t]+([A-Za-z0-9+/=]+)[ \t]*\r?$")
@@ -354,6 +357,8 @@ def _answer(exc: Exception) -> tuple[int, str]:
         return UNREACHABLE
     if isinstance(exc, _InvalidHost):
         return BAD_REQUEST
+    if isinstance(exc, _RespelledLiteral):
+        return RESPELLED
     if isinstance(exc, _BlockedHost):                       # a local name, a non-public answer, fake-IP off :443
         return DENIED
     return BAD_REQUEST                                      # an unreadable request: a bad value, a short or long head

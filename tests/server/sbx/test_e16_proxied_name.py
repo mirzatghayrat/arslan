@@ -144,13 +144,16 @@ async def test_a_private_or_reserved_literal_is_still_refused(monkeypatch, dns, 
 
 
 @pytest.mark.parametrize("host", ["1.1.1.1.", "93.184.216.34."])
-async def test_a_public_literal_with_a_trailing_dot_is_refused(monkeypatch, dns, upstream, host):
+async def test_a_public_literal_with_a_trailing_dot_is_refused_for_its_spelling(monkeypatch, dns, upstream, host):
     """Review F2: it would go upstream as spelled, and a proxy that trims the dot reads the address while this Mac's
-    resolver read a name. Only the plain spelling is the address both sides agree on."""
+    resolver read a name. Only the plain spelling is the address both sides agree on. The address itself is public,
+    so the answer says it is the spelling (N3), not a local or non-public destination: the command can retry with the
+    plain form."""
     port, heads = upstream
     _system_proxy(monkeypatch, port)
     reply = await _ask(f"CONNECT {host}:443 HTTP/1.1")
-    assert reply.startswith(b"HTTP/1.1 403 Forbidden by Arslan's sandbox: local or non-public"), reply
+    assert reply.startswith(b"HTTP/1.1 400 " + sandbox_proxy.RESPELLED[1].encode()), reply
+    assert b"local or non-public" not in reply
     assert heads == [] and dns == []
 
 
@@ -223,6 +226,24 @@ def test_the_by_name_check_still_refuses_what_is_not_a_public_name(dns, url, ref
     assert dns == []
 
 
+@pytest.mark.parametrize(("url", "spelling_only"), [
+    ("https://1.1.1.1./", True),
+    ("https://[2606:4700:4700::1111%25en0]/", True),
+    ("https://127.0.0.1./", False),                  # not public either way: refused as non-public
+    ("https://[fe80::1%25en0]/", False),
+    ("https://0177.0.0.1/", False),                  # unreadable: which address it is depends on the parser
+])
+def test_only_a_public_address_is_refused_for_its_spelling_alone(dns, url, spelling_only):
+    """N3: `_RespelledLiteral` is the refusal of a PUBLIC address written another way; anything else stays the plain
+    `_BlockedHost` of a local or non-public destination."""
+    with pytest.raises(net_pin._BlockedHost) as caught:
+        net_pin._judge_proxied_name(url)
+    assert isinstance(caught.value, net_pin._RespelledLiteral) is spelling_only
+    assert net_pin.categorize(caught.value) == (
+        "address not in its plain form" if spelling_only else "blocked address (local network)")
+    assert dns == []
+
+
 @pytest.mark.parametrize("url", ["https://93.184.216.34/", "https://[2606:4700:4700::1111]/"])
 def test_the_by_name_check_reads_a_literal_without_a_lookup(dns, url):
     """Review F1: it runs on the event loop, so a literal is read by `ipaddress`, never handed to `getaddrinfo`."""
@@ -244,6 +265,7 @@ async def test_a_delegated_web_fetch_refuses_a_literal_with_a_trailing_dot(monke
         sent.append(str(url))
         raise AssertionError("refused before any request")
     monkeypatch.setattr(net_pin.httpx.AsyncClient, "request", no_request)
-    with pytest.raises(net_pin._BlockedHost):
+    with pytest.raises(net_pin._BlockedHost) as caught:
         await net_pin.pinned_request("GET", url)
+    assert isinstance(caught.value, net_pin._RespelledLiteral) is (url == "https://1.1.1.1./")      # N3
     assert sent == [] and dns == []
