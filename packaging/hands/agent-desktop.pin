@@ -5,8 +5,6 @@
 # monthly sync (ARSLAN-FORK.md in the fork), then the contract check and the smoke.
 REPOSITORY=https://github.com/mirzatghayrat/agent-desktop.git
 BRANCH=arslan/main-9d7ba42
-# 2026-12-03: pin-project-lite 0.2.16 was yanked; COMMIT re-vendors 0.2.19 (Cargo.lock and vendor/ only). It sits on
-# the fork's branch arslan/yanked-pin-project-lite until that is merged into BRANCH; drop this note then.
 COMMIT=630f778380256f9b457659e636bcecc0b0232b11
 UPSTREAM=lahfir/agent-desktop
 UPSTREAM_TAG=none (main after v0.9.4; spec 2026-10-08-0157 §15 A8)
