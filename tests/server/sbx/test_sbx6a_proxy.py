@@ -370,15 +370,15 @@ async def test_it_chains_through_a_system_http_proxy_by_name(monkeypatch, origin
     seen = []
     monkeypatch.setattr(sandbox_proxy.browser_proxy.net_pin, "getproxies", lambda: {"https": f"http://127.0.0.1:{port}"})
     monkeypatch.setattr(sandbox_proxy.browser_proxy.net_pin, "proxy_bypass", lambda host: False)
-    monkeypatch.setattr(sandbox_proxy, "_resolve_pinned",
-                        lambda url, **kw: seen.append((url, kw)) or ("198.18.0.9", "example.com", 443))
+    monkeypatch.setattr(sandbox_proxy, "_resolve_pinned", lambda url, **kw: seen.append(("resolved", url)))
+    monkeypatch.setattr(sandbox_proxy, "_judge_proxied_name", lambda url: seen.append(("by name", url)))
     p = sandbox_proxy.LocalProxy()
     await p.start()
     try:
         await _ask(p.port, b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
     finally:
         await p.close()
-    assert seen == [("https://example.com:443/", {"via_proxy": True})]
+    assert seen == [("by name", "https://example.com:443/")]          # E16: judged by name, this Mac's DNS unasked
     assert got[0].startswith(b"CONNECT example.com:443 HTTP/1.1\r\n")
 
 
@@ -443,15 +443,15 @@ def _table_dns(monkeypatch) -> list[str]:
 
 @pytest.mark.parametrize("name", ["lan.example", "mixed.example"])
 @pytest.mark.parametrize(("request_line", "public_target"), [
-    ("CONNECT {}:443 HTTP/1.1", b"public.example:443"),
     ("CONNECT {}:8443 HTTP/1.1", b"93.184.216.34:8443"),
     ("GET http://{}/ HTTP/1.1", b"93.184.216.34:80"),
     ("GET http://{}:443/ HTTP/1.1", b"93.184.216.34:443"),
 ])
 async def test_a_non_public_answer_is_refused_before_the_system_proxy(monkeypatch, origin, name, request_line,
                                                                       public_target):
-    """With a system proxy set, a refusal by the real check ends the request on either branch: the proxy is never
-    contacted, by name or otherwise. A public name on the same request does reach it, so the refusal is the check's."""
+    """With a system proxy set, a refusal by the real check ends a request that goes upstream at the checked address:
+    the proxy is never contacted. A public name on the same request does reach it, so the refusal is the check's. A
+    tunnel to :443 goes by name and isn't judged by this Mac's answers (E16: tests/server/sbx/test_e16_proxied_name.py)."""
     port, got = origin
     asked = _table_dns(monkeypatch)
     monkeypatch.setattr(sandbox_proxy.browser_proxy.net_pin, "getproxies", lambda: {"https": f"http://127.0.0.1:{port}"})
