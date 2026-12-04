@@ -168,6 +168,9 @@ def _stdio_fakes(monkeypatch, module):
     from tests.server.browser_bind_fake import FakeBind
     launched, tunnels = [], []
     fake, calls = FakeBind(), []
+    # The launch writes a pid no live process has: the startup sweep (`browser_proxy._sweep`, tested on its own) would
+    # take the launch folder in use for a dead browser's leftover, in its thread, whenever it ran after that write.
+    monkeypatch.setattr(bp, "_swept", True)
     FAKES.clear()
     FAKES.update(bind=fake, calls=calls)
 
