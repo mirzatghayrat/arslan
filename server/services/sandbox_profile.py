@@ -153,7 +153,6 @@ def default_deny_profile(
     denied_ports: Iterable[int] = (),
     ipc_prefix: str | None = None,
     terminals: bool = True,
-    loopback: bool = True,
 ) -> str:
     """SBX-2's candidate preset; no product entry point uses it yet.
 
@@ -233,10 +232,10 @@ def default_deny_profile(
         if network in modes:
             rules.allow("mach-lookup", f"(global-name {sbpl_string(name)})")
     if network != NetworkMode.NONE:
-        # v0.1.66 (#1104 review): `loopback` False, a command Arslan can't read: the proxy's port alone, no dev server
-        # and no local proxy round NET-a (a TUN-mode one doesn't announce itself, so `denied_ports` can't list it)
-        if loopback or network != NetworkMode.PROXY:
-            rules.allow("network-outbound", '(remote tcp "localhost:*")')
+        # v0.1.66 (the user's decision on #1104, 2026-12-04): every command, one Arslan can't read included, reaches
+        # loopback minus `denied_ports`, so a script can test a local service. A local proxy this Mac doesn't announce
+        # is reachable too (#1111, in SECURITY.md).
+        rules.allow("network-outbound", '(remote tcp "localhost:*")')
         if network == NetworkMode.PROXY:
             # Load-bearing with localhost:*: removing this can drop TCP denies.
             # https://github.com/mirzatghayrat/arslan/pull/570#issuecomment-6538778801
