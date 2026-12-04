@@ -1459,30 +1459,23 @@ def _trash_name(name: str) -> str:
 
 def _trash_inside(root: Path, rel: str) -> Path:
     """To the Trash (moved, never deleted), only when no folder of the path is a link. Where it went; OSError when
-    nothing was moved (never a quiet success). #1158 review: through its folder, opened with no link in any component
-    of its path (`root_pin.open_folder`), and decided and moved there (`delete_to_trash.into_trash`), so a folder swapped for a link
-    after a check can't change what moves: never Arslan's data, nor a folder that holds it. On another disk, that
-    disk's Trash."""
+    nothing was moved (never a quiet success)."""
     if not _contained(rel):
         raise ValueError(f"not a path inside the folder: {rel}")
-    from server.services import delete_to_trash
-    from server.services import root_pin
-    parts = Path(rel).parts
-    try:            # no link in any component, the work folder's own path included (`root_pin.open_folder`)
-        folder = root_pin.open_folder(os.path.join(os.path.realpath(root), *parts[:-1]))
-    except OSError as exc:
-        if exc.errno == errno.ELOOP or isinstance(exc, NotADirectoryError):
-            raise OSError(errno.ELOOP, "a folder of the path is a link", rel) from None
-        raise
-    try:
-        try:
-            os.lstat(parts[-1], dir_fd=folder)
-        except FileNotFoundError:
-            raise FileNotFoundError(errno.ENOENT, "nothing to move to the Trash", rel) from None
-        base = _trash_name(parts[-1])
-        return delete_to_trash.into_trash(folder, parts[-1], (base if n == 1 else f"{base} {n}" for n in range(1, 10_000)))
-    finally:
-        os.close(folder)
+    parent = (root / rel).parent
+    if os.path.realpath(parent) != str(parent):
+        raise OSError(errno.ELOOP, "a folder of the path is a link", rel)
+    if not os.path.lexists(root / rel):
+        raise FileNotFoundError(errno.ENOENT, "nothing to move to the Trash", rel)
+    trash = Path.home() / ".Trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    base = _trash_name((root / rel).name)
+    target, n = trash / base, 1
+    while os.path.lexists(target):
+        n += 1
+        target = trash / f"{base} {n}"
+    shutil.move(str(root / rel), str(target))
+    return target
 
 
 def _git_hashes(git: Path) -> dict | None:

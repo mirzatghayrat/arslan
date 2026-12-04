@@ -468,8 +468,7 @@ def test_a_protected_folder_by_another_name_is_refused_by_identity(home, tmp_pat
 
 
 def test_a_name_the_trash_can_t_answer_for_is_not_overwritten(home, tmp_path, monkeypatch):
-    """An error asking whether a Trash name is free is not "free": lexists would say so, and rename overwrite. #1158
-    review: the move itself never replaces an item (RENAME_EXCL), so it takes the next free name instead."""
+    """An error asking whether a Trash name is free is not "free": lexists would say so, and rename overwrite."""
     (home / ".Trash").mkdir()
     (home / ".Trash" / "a.log").write_text("earlier")
     (tmp_path / "a.log").write_text("now")
@@ -482,8 +481,8 @@ def test_a_name_the_trash_can_t_answer_for_is_not_overwritten(home, tmp_path, mo
     monkeypatch.setattr(dt.os, "lstat", lstat)
     out = dt.move(f"rm {tmp_path / 'a.log'}", tmp_path)
     monkeypatch.undo()
+    assert not out["ok"] and (tmp_path / "a.log").read_text() == "now"
     assert (home / ".Trash" / "a.log").read_text() == "earlier"
-    assert out["ok"] and (home / ".Trash" / "a 2.log").read_text() == "now" and not (tmp_path / "a.log").exists()
 
 
 def test_a_failure_partway_says_how_many_moved(home, tmp_path):

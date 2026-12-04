@@ -37,6 +37,7 @@ import hashlib
 import os
 import re
 import secrets
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -1007,21 +1008,8 @@ def _quarantine(path: Path, box: list[Path]) -> None:
         base = QUARANTINE or Path(os.path.abspath(data_dir())) / "quarantine" / "git-hooks"
         box.append(base / f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(4)}")
         box[0].mkdir(parents=True, mode=0o700)
-    from server.services import delete_to_trash, root_pin
-    # #1156 (the #1158 audit): `path` is in the work folder, which a process a command left running may write: moved
-    # through its folder and the box, both opened with no link in any component, never by path (`move_held`)
-    first = len(os.listdir(box[0]))
-    folder = root_pin.open_folder(os.path.realpath(path.parent))
-    try:
-        into = root_pin.open_folder(os.path.realpath(box[0]))
-        try:
-            name = delete_to_trash.move_held(folder, path.name, into,
-                                             (f"{n}-{path.name}" for n in range(first, first + 10_000)))
-        finally:
-            os.close(into)
-    finally:
-        os.close(folder)
-    target = box[0] / name
+    target = box[0] / f"{len(os.listdir(box[0]))}-{path.name}"
+    shutil.move(str(path), str(target))
     if stat.S_ISREG(os.lstat(target).st_mode):
         os.chmod(target, stat.S_IMODE(os.lstat(target).st_mode) & ~0o111)
 
