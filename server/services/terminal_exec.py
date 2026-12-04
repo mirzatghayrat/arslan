@@ -471,11 +471,12 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                                 offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
                                 hold_launchctl=hold_launchctl, read_only=read_only,
                                 git_config_ok=git_config_ok, net_run=run)
-        if (sandbox and prefix and UNREAD.get() and not offline and isinstance(result, dict)
+        if (sandbox and prefix and not offline and isinstance(result, dict)
                 and (proxy_port is None or decided.get("online") is False)):
             # #1149 review: no proxy, or Arslan's ports or the Mac's proxies unknown: it ran offline after all, and
-            # the tool loop tells the model so instead of the note for a run online (`command_gate`)
-            result["unread_offline"] = True
+            # the tool loop tells the model so (`command_gate`), for a command it reads as for one it can't (audit
+            # P2-3: a read one was told nothing)
+            result["fell_offline"] = True
         return result
     finally:
         net_policy.end_run(run)             # its connections too: none outlives it (Codex round 1, F2)

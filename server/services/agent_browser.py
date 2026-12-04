@@ -89,8 +89,9 @@ class _Worker:
                         "--proxy-bypass", "<-loopback>", "--output-dir", str(output),
                         "--image-responses", "omit", "--viewport-size", "1280x860",
                         "--timeout-navigation", "30000", "--timeout-action", "8000"]
-                # Unix socket paths are limited (~104 bytes on macOS); the data dir is
-                # too deep, so sockets and temp files go to a short /tmp directory, removed with the browser.
+                # Unix socket paths are limited (~104 bytes on macOS); the data dir is too deep, so Playwright's sockets go
+                # to a short /tmp directory, removed with the browser. Its temp files go to the launch folder (round 3,
+                # audit P2-5: in /tmp a command whose work folder held /tmp could write them).
                 # #1149 review: the tunnel serves this browser only; its pid is written as it starts, in a folder of
                 # Arslan's data (round 2: no command can write it, as one could in /tmp).
                 with (tempfile.TemporaryDirectory(prefix="arslan-ab-", dir="/tmp") as short,
@@ -98,7 +99,7 @@ class _Worker:
                     pidfile = launch / "browser.pid"
                     args = browser_proxy.recorded(args, pidfile)
                     params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(profile.parent),
-                        env={"PATH": "/usr/bin:/bin", "HOME": str(profile.parent), "TMPDIR": short,
+                        env={"PATH": "/usr/bin:/bin", "HOME": str(profile.parent), "TMPDIR": str(launch),
                              "PWTEST_SOCKETS_DIR": short, "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers")})
                     async with stdio_client(params) as (read, write):
                         async with ClientSession(read, write) as client:

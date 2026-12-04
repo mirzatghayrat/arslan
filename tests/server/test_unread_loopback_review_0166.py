@@ -426,7 +426,7 @@ def test_an_ipv6_proxy_on_this_mac_is_denied(monkeypatch, host):
 
 class _FellOffline(wire._Exec):
     async def execute(self, args):
-        return {**await super().execute(args), "unread_offline": True}
+        return {**await super().execute(args), "fell_offline": True}
 
 
 async def test_an_unread_run_that_fell_offline_isnt_told_it_ran_online(unread, monkeypatch):  # noqa: F811
@@ -434,28 +434,10 @@ async def test_an_unread_run_that_fell_offline_isnt_told_it_ran_online(unread, m
     _, result, _ = await _gate(monkeypatch, {"command": STAND_IN}, _cards([], True), asker=object())
     note = result["network_note"]
     assert "offline" in note and "only sites the user approved" not in note and "localhost" not in note
-    assert "unread_offline" not in result
+    assert "fell_offline" not in result
 
 
-@pytest.mark.parametrize("why", ["no proxy", "the profile offline"])
-async def test_the_runner_says_when_an_unread_run_fell_offline(tmp_path, monkeypatch, why):
-    """A stand-in sandbox prefix; the profile's decision (`decided`) as `commands_profile` makes it."""
-    async def in_thread(build, *args, **kwargs):
-        kwargs["decided"]["online"] = why != "the profile offline"
-        return ["/usr/bin/env"]
-
-    async def port():
-        return None if why == "no proxy" else 41000
-    monkeypatch.setattr(command_sandbox, "in_thread", in_thread)
-    monkeypatch.setattr(command_sandbox, "available", lambda: True)
-    monkeypatch.setattr(sandbox_proxy, "port", port)
-    for flag in (True, False):
-        token = terminal_exec.UNREAD.set(flag)
-        try:
-            result = await terminal_exec.run("true", cwd=tmp_path, sandbox=True)
-        finally:
-            terminal_exec.UNREAD.reset(token)
-        assert result.get("unread_offline", False) is flag, (why, flag)
+# The runner's flag for a run that fell offline, read and unread: test_browser_tunnel_followup_0166.py.
 
 
 async def test_the_runner_says_nothing_when_an_unread_run_went_online(tmp_path, monkeypatch):
@@ -473,7 +455,7 @@ async def test_the_runner_says_nothing_when_an_unread_run_went_online(tmp_path, 
         result = await terminal_exec.run("true", cwd=tmp_path, sandbox=True)
     finally:
         terminal_exec.UNREAD.reset(token)
-    assert "unread_offline" not in result
+    assert "fell_offline" not in result
 
 
 @pytest.mark.parametrize("why", ["ports unknown", "settings unknown", "online"])

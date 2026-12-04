@@ -32,13 +32,17 @@ reach any public site through it, past the proxy's check of the sites a command 
 only when its client end is held by a process of the browser the tunnel was opened for (`root`, the process Arslan
 started for it, and its descendants: `peer_process.held`, the check Arslan's sandbox proxy makes of a command's
 connections). Until the browser is named every connection is refused.
+
+The follow-up (#1149 round 3): the process table that check reads is kept a moment (`_KEEP`, and read again for a miss
+only after `_REREAD`), checks run one at a time, and past `_WAITING` waiting checks a connection is refused unchecked, so
+a process that floods the port can't make the tunnel read the table for each connection or fill the server's thread
+pool. A flood can still crowd out the browser's own connections while it lasts: that is a page that fails, not a way out.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
 from contextlib import contextmanager, suppress
-import ipaddress
 import logging
 import os
 from pathlib import Path
@@ -173,31 +177,48 @@ def _connect_request(host: str, proxy: _UpstreamProxy) -> bytes:
     return ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
 
 
-def _plain_literal_only(name: str) -> None:
-    """A literal host that goes to the system proxy as spelled must be written the one way every parser reads alike
-    (#1149, the F2 #1148 fixed in `net_pin`): `ipaddress` reads it, and the canonical form is the spelling. Refused: a
-    trailing dot (a NAME to macOS, the address to a dot-trimming proxy), `0177.0.0.1`, `0x8080808`, `8.8.2056` and an
-    IPv6 scope id, which this Mac and the proxy may read as different addresses. A name passes; text only, no lookup.
-    Delete it for `net_pin._refuse_respelled_literal` once #1148 is merged (v0.1.66)."""
-    canon = net_pin._canonical_host(name)
-    if not canon or not net_pin._is_ip_literal(canon):
-        return
-    try:
-        ipaddress.ip_address(canon)
-    except ValueError:
-        raise _BlockedHost(f"{name} is an address in a spelling another parser may read differently") from None
-    if name != canon or "%" in canon:
-        raise _BlockedHost(f"{name} is an address in a spelling another parser may read differently")
+#: Whether this start of Arslan swept the launch folders an earlier one left (`_sweep`).
+_swept = False
+#: A launch folder younger than this may be another copy of Arslan's, starting, before its pid file is written.
+_STARTING = 60.0
+
+
+def _sweep(base: Path) -> None:
+    """#1149 round 3: what an earlier start left in `base` (one killed with its browsers running, by SIGKILL, never ran
+    `launch_folder`'s cleanup). A folder whose pid file names a live process stays (a second copy of Arslan sharing this
+    data folder, or a browser that outlived its Arslan), as does one too young to have written its pid; a link is
+    removed, never followed. Best effort."""
+    now = time.time()
+    for path in list(base.iterdir()):
+        try:
+            if path.is_symlink() or not path.is_dir():
+                path.unlink()
+                continue
+            root = read_root(path / "browser.pid")
+            if root is not None:
+                with suppress(ProcessLookupError):
+                    os.kill(root, 0)
+                    continue                     # alive (or another user's, which Arslan didn't start either way)
+            elif now - path.stat().st_mtime < _STARTING:
+                continue
+            shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            continue
 
 
 @contextmanager
 def launch_folder():
     """A fresh folder for a browser's launch files (its pid file, its settings), in Arslan's own data, which no command
     in the sandbox can write (#1149 round 2: in /tmp, a command whose work folder held /tmp could replace the pid with
-    its own, or plant a link the unsandboxed /bin/sh wrote through). Private to this user; removed afterwards."""
+    its own, or plant a link the unsandboxed /bin/sh wrote through). Private to this user; removed afterwards. The
+    first one after Arslan starts sweeps what an earlier start left (`_sweep`)."""
+    global _swept
     from server import config
     base = config.data_dir() / "browser_launch"
     base.mkdir(parents=True, exist_ok=True)
+    if not _swept:
+        _swept = True
+        _sweep(base)
     folder = Path(tempfile.mkdtemp(dir=base))         # 0700
     try:
         yield folder
@@ -212,6 +233,14 @@ def recorded(command: list[str], pidfile: Path) -> list[str]:
     return ["/bin/sh", "-c", 'set -C && echo $$ > "$0" && exec "$@"', str(pidfile), *command]
 
 
+def write_launch_file(path: Path, text: str) -> None:
+    """A launch file (the preview's settings), created new and private: a name already there, a link included, isn't
+    written through (FileExistsError). #1149 round 3: the launch folder is fresh, so this holds only if it isn't."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(text)
+
+
 def read_root(pidfile: Path) -> int | None:
     """The pid `recorded` wrote, or None (nothing written, a link, or not a process Arslan could have started)."""
     try:
@@ -223,12 +252,26 @@ def read_root(pidfile: Path) -> int | None:
     return int(text) if text.isdigit() and int(text) > 1 else None
 
 
+#: #1149 round 3: how long the tunnel keeps the process table it read (seconds), and after how long a connection the
+#: table doesn't place in the browser has it read again (a browser process newer than the table). A flood of refusals
+#: then reads it at most once per `_REREAD`.
+_KEEP, _REREAD = 1.0, 0.25
+#: Checks waiting at a tunnel, past which a connection is refused unchecked: they run one at a time.
+_WAITING = 64
+#: The tunnel's clock (a test sets it).
+_clock = time.monotonic
+
+
 class PublicTunnel:
     def __init__(self, *, byte_limit: int = 50 * 1024 * 1024, connection_limit: int = 32):
         #: The process Arslan started for this tunnel's browser and when it started (`serve`). Only its processes are
         #: served (#1149 review); until then, nothing is.
         self.root: int | None = None
         self.root_started: tuple[int, int] | None = None
+        #: The process table last read and when (`_clock`); checks waiting, and the lock they take in turn.
+        self._table: tuple[dict | None, float] = (None, 0.0)
+        self._waiting = 0
+        self._checking = asyncio.Lock()
         self.byte_limit = byte_limit
         self.connection_limit = connection_limit
         self.bytes = 0
@@ -259,15 +302,43 @@ class PublicTunnel:
     async def _from_its_browser(self, writer) -> bool:
         """#1149 review: whether this connection's client end is held by a process of this tunnel's browser. Round 2:
         while that process is the one named, not another given its pid after it exited (its start time)."""
-        from server.services import peer_process
         root, began = self.root, self.root_started
-        if root is None or began is None:
+        if root is None or began is None or self._waiting >= _WAITING:
             return False
+        self._waiting += 1
+        try:
+            async with self._checking:      # one at a time: a flood waits here, not in the server's threads
+                return await asyncio.to_thread(self._check, root, began, writer.get_extra_info("peername"),
+                                               writer.get_extra_info("sockname"))
+        finally:
+            self._waiting -= 1
 
-        def check() -> bool:
-            return (peer_process.started(root) == began
-                    and peer_process.held(root, writer.get_extra_info("peername"), writer.get_extra_info("sockname")))
-        return await asyncio.to_thread(check)
+    def _check(self, root: int, began: tuple[int, int], client, server) -> bool:
+        """In a thread, under `_checking`. The root's start time is read each time; the table is kept a moment."""
+        from server.services import peer_process
+        if peer_process.started(root) != began:
+            return False
+        now = _clock()
+        procs, read_at = self._table
+        if procs is None or now - read_at >= _KEEP:
+            procs, read_at = self._read(now)
+        if peer_process.held(root, client, server, table=procs):
+            return True
+        if now - read_at < _REREAD:
+            return False
+        procs, _ = self._read(now)
+        return peer_process.held(root, client, server, table=procs)
+
+    def _read(self, now: float) -> tuple[dict, float]:
+        """The process table, read now and kept; what can't be read holds nothing (an empty table: refused)."""
+        from server.services import peer_process
+        try:
+            procs = peer_process.table()
+        except Exception as exc:  # noqa: BLE001 — refused, as `peer_process.held` refuses what it can't read
+            logger.warning("browser tunnel: can't read the process table (%s); the connection is refused", exc)
+            procs = {}
+        self._table = (procs, now)
+        return self._table
 
     async def _copy(self, reader, writer):
         while block := await reader.read(16384):
@@ -302,7 +373,7 @@ class PublicTunnel:
                 name = host.strip("[]").lower()
                 chain = _upstream_proxy(name)
                 if chain is not None:
-                    _plain_literal_only(name)        # it leaves as spelled (#1149; #1148's F2)
+                    net_pin._refuse_respelled_literal(url)      # it leaves as spelled: #1148's check (F2)
                     # The proxy resolves and connects; we still refuse a local name or a real
                     # private answer first (fake-IP answers pass: via_proxy).
                     await within(

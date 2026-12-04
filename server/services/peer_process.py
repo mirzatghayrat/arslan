@@ -42,16 +42,27 @@ def _is_loopback(raw: bytes) -> bool:
     return raw[-4:] == _LOOPBACK and raw[:-4] in _PREFIXES
 
 
-def held(root: int | None, client, server) -> bool:
+def table() -> dict[int, tuple[int, int]]:
+    """The process table `held` reads, {pid: (parent pid, session id)}, for a caller that keeps it a moment (the
+    browser tunnel, whose refusals would otherwise each read it: #1149 round 3). Empty where it can't be read."""
+    if sys.platform == "darwin":
+        return _darwin_table()
+    if sys.platform.startswith("linux"):
+        return _linux_table()
+    return {}
+
+
+def held(root: int | None, client, server, table: dict[int, tuple[int, int]] | None = None) -> bool:
     """Whether the client end of the proxy's connection from `client` to `server` ((host, port) each, as the proxy's
-    socket names its peer and itself) is held by a process of the run whose root process is `root`."""
+    socket names its peer and itself) is held by a process of the run whose root process is `root`. `table`: a process
+    table read a moment ago (`table()`), else it is read now."""
     if not root or root <= 1 or not client or not server or client[0] != "127.0.0.1" or server[0] != "127.0.0.1":
         return False
     try:
         if sys.platform == "darwin":
-            return _darwin_holds(members(_darwin_table(), root), client[1], server[1])
+            return _darwin_holds(members(_darwin_table() if table is None else table, root), client[1], server[1])
         if sys.platform.startswith("linux"):
-            return _linux_holds(members(_linux_table(), root), client[1], server[1])
+            return _linux_holds(members(_linux_table() if table is None else table, root), client[1], server[1])
     except Exception as exc:  # noqa: BLE001 — what can't be read holds nothing: the connection is refused
         logger.warning("sandbox proxy: can't tell which process holds a connection (%s); it is refused", exc)
     return False
