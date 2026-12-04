@@ -27,14 +27,27 @@ the name itself, so "resolve once, connect to that address" is delegated to it, 
 warning says so (once per proxy per 10 minutes; each name at DEBUG, so a page that mints
 fresh names cannot flood the log). Credentials in the proxy URL go out as
 `Proxy-Authorization: Basic` on the CONNECT and are never logged.
+
+v0.1.66 (#1149 review): the tunnel serves only its own browser's processes. Its port is a fresh loopback port, and
+since the user's decision on #1104 every command in the sandbox reaches loopback, minus the ports Arslan listened on
+when it started; a tunnel opened later isn't among them. A process a command left running could find the port and
+reach any public site through it, past the proxy's check of the sites a command may reach. So a connection is served
+only when its client end is held by a process of the browser the tunnel was opened for (`root`, the process Arslan
+started for it, and its descendants: `peer_process.held`, the check Arslan's sandbox proxy makes of a command's
+connections). Until the browser is named every connection is refused.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+import ipaddress
 import logging
+import os
+from pathlib import Path
 import re
+import shutil
+import tempfile
 import time
 from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
@@ -163,8 +176,62 @@ def _connect_request(host: str, proxy: _UpstreamProxy) -> bytes:
     return ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
 
 
+def _plain_literal_only(name: str) -> None:
+    """A literal host that goes to the system proxy as spelled must be written the one way every parser reads alike
+    (#1149, the F2 #1148 fixed in `net_pin`): `ipaddress` reads it, and the canonical form is the spelling. Refused: a
+    trailing dot (a NAME to macOS, the address to a dot-trimming proxy), `0177.0.0.1`, `0x8080808`, `8.8.2056` and an
+    IPv6 scope id, which this Mac and the proxy may read as different addresses. A name passes; text only, no lookup.
+    Delete it for `net_pin._refuse_respelled_literal` once #1148 is merged (v0.1.66)."""
+    canon = net_pin._canonical_host(name)
+    if not canon or not net_pin._is_ip_literal(canon):
+        return
+    try:
+        ipaddress.ip_address(canon)
+    except ValueError:
+        raise _BlockedHost(f"{name} is an address in a spelling another parser may read differently") from None
+    if name != canon or "%" in canon:
+        raise _BlockedHost(f"{name} is an address in a spelling another parser may read differently")
+
+
+@contextmanager
+def launch_folder():
+    """A fresh folder for a browser's launch files (its pid file, its settings), in Arslan's own data, which no command
+    in the sandbox can write (#1149 round 2: in /tmp, a command whose work folder held /tmp could replace the pid with
+    its own, or plant a link the unsandboxed /bin/sh wrote through). Private to this user; removed afterwards."""
+    from server import config
+    base = config.data_dir() / "browser_launch"
+    base.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(dir=base))         # 0700
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def recorded(command: list[str], pidfile: Path) -> list[str]:
+    """`command`, started through /bin/sh, which first writes its own pid to `pidfile` and then becomes `command`
+    (`exec` keeps the pid): for a launcher that doesn't say its process's pid (the MCP SDK's `stdio_client`). `set -C`
+    (noclobber): a name already there, a link included, isn't written through, and the command doesn't start."""
+    return ["/bin/sh", "-c", 'set -C && echo $$ > "$0" && exec "$@"', str(pidfile), *command]
+
+
+def read_root(pidfile: Path) -> int | None:
+    """The pid `recorded` wrote, or None (nothing written, a link, or not a process Arslan could have started)."""
+    try:
+        fd = os.open(pidfile, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(fd) as stream:
+        text = stream.read(32).strip()
+    return int(text) if text.isdigit() and int(text) > 1 else None
+
+
 class PublicTunnel:
     def __init__(self, *, byte_limit: int = 50 * 1024 * 1024, connection_limit: int = 32):
+        #: The process Arslan started for this tunnel's browser and when it started (`serve`). Only its processes are
+        #: served (#1149 review); until then, nothing is.
+        self.root: int | None = None
+        self.root_started: tuple[int, int] | None = None
         self.byte_limit = byte_limit
         self.connection_limit = connection_limit
         self.bytes = 0
@@ -186,6 +253,25 @@ class PublicTunnel:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
 
+    def serve(self, root: int | None) -> None:
+        """Name the browser this tunnel serves: the process Arslan started for it (None: nobody yet)."""
+        from server.services import peer_process
+        self.root = root
+        self.root_started = None if root is None else peer_process.started(root)
+
+    async def _from_its_browser(self, writer) -> bool:
+        """#1149 review: whether this connection's client end is held by a process of this tunnel's browser. Round 2:
+        while that process is the one named, not another given its pid after it exited (its start time)."""
+        from server.services import peer_process
+        root, began = self.root, self.root_started
+        if root is None or began is None:
+            return False
+
+        def check() -> bool:
+            return (peer_process.started(root) == began
+                    and peer_process.held(root, writer.get_extra_info("peername"), writer.get_extra_info("sockname")))
+        return await asyncio.to_thread(check)
+
     async def _copy(self, reader, writer):
         while block := await reader.read(16384):
             self.bytes += len(block)
@@ -201,6 +287,8 @@ class PublicTunnel:
         relays = []
         established = False
         try:
+            if not await self._from_its_browser(writer):        # first: a refusal spends no budget (round 2)
+                raise ValueError("Not this tunnel's browser")
             self.connections += 1
             if self.connections > self.connection_limit or self.bytes >= self.byte_limit:
                 raise ValueError("Page connection budget exhausted")
@@ -217,6 +305,7 @@ class PublicTunnel:
                 name = host.strip("[]").lower()
                 chain = _upstream_proxy(name)
                 if chain is not None:
+                    _plain_literal_only(name)        # it leaves as spelled (#1149; #1148's F2)
                     # The proxy resolves and connects; we still refuse a local name or a real
                     # private answer first (fake-IP answers pass: via_proxy).
                     await within(

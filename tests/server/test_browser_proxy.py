@@ -17,6 +17,15 @@ def no_system_proxy(monkeypatch):
     monkeypatch.setattr(net_pin, "getproxies", lambda: {})
 
 
+@pytest.fixture(autouse=True)
+def from_its_browser(monkeypatch):
+    """These tests connect from this process, which is no tunnel's browser: the tunnel serves its browser only
+    (#1149 review, tests/server/test_unread_loopback_review_0166.py)."""
+    async def yes(self, writer):
+        return True
+    monkeypatch.setattr(bp.PublicTunnel, "_from_its_browser", yes)
+
+
 def _addrinfo(ip: str, port: int = 0) -> list[tuple]:
     if ":" in ip:
         return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", (ip, port, 0, 0))]
@@ -218,6 +227,37 @@ async def test_tunnel_refuses_a_private_name_even_with_a_proxy(monkeypatch):
     await server.wait_closed()
     assert record == []                 # the upstream proxy was never asked
     assert proxy.blocked == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("literal", ["8.8.8.8.", "192.168.1.1.", "0177.0.0.1", "0x8080808", "8.8.2056"])
+async def test_tunnel_refuses_a_literal_the_system_proxy_may_read_differently(monkeypatch, literal):
+    """#1149 (the F2 #1148 fixed in net_pin): a literal goes to the system proxy as spelled, so it must be in the one
+    form every parser reads alike. A trailing-dot one is a NAME to macOS and the address to a dot-trimming proxy."""
+    record: list[bytes] = []
+    server, port = await _upstream(record)
+    _system_proxy(monkeypatch, port)
+    # However this Mac reads the spelling, a public address: the proxy may read it as another (a dot-trimming proxy
+    # reads `192.168.1.1.` as the router), so the check can't rest on this Mac's answer.
+    _answers(monkeypatch, {name: "8.8.8.8" for name in (literal, literal.rstrip("."))})
+    async with bp.PublicTunnel() as proxy:
+        assert b"403" in await _request(proxy.port, f"{literal}:443")
+    server.close()
+    await server.wait_closed()
+    assert record == [] and proxy.blocked == 1          # the upstream proxy was never asked
+
+
+@pytest.mark.asyncio
+async def test_tunnel_chains_a_plain_public_literal(monkeypatch):
+    record: list[bytes] = []
+    server, port = await _upstream(record)
+    _system_proxy(monkeypatch, port)
+    _answers(monkeypatch, {})
+    async with bp.PublicTunnel() as proxy:
+        assert b"200" in await _request(proxy.port, "8.8.8.8:443")
+    server.close()
+    await server.wait_closed()
+    assert record and record[0].startswith(b"CONNECT 8.8.8.8:443 HTTP/1.1\r\n")
 
 
 @pytest.mark.asyncio
