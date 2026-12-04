@@ -1227,9 +1227,11 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
     # `left`: what the user unticked, left as it is (v0.1.66). `replaced`: the paths whose version a put-back replaced;
     # `trash`: every version this undo moved to the Trash (a replaced one, a made file, `.git`), by its name there.
     # `unconfirmed` (#1161): a failed path that did move to the Trash, where what is under that name now isn't the item
-    # checked before the move; nothing was moved back, and that path's undo went no further.
+    # checked before the move; nothing was moved back, and that path's undo went no further. `no_trash` (#1169, the
+    # user's "A"): failed paths on a disk with no Trash Arslan can use (a network share, exFAT, FAT); never copied.
     out = {"run_id": run_id, "restored": [], "trashed": [], "user_changed": [], "failed": [], "not_saved": [],
-           "left": [], "replaced": [], "in_trash": {}, "unconfirmed": {}, "trash": {}, "kept_whole": [], "git": None}
+           "left": [], "replaced": [], "in_trash": {}, "unconfirmed": {}, "no_trash": [], "trash": {}, "kept_whole": [],
+           "git": None}
     done = set(data.get("restored_paths", []))       # put back by an earlier try that had failures
     for entry in data["roots"]:
         if entry["skipped"] is None:
@@ -1317,6 +1319,8 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
                 out["in_trash"][rel] = exc.where
             elif isinstance(exc, delete_to_trash.Unconfirmed):
                 out["unconfirmed"][rel] = str(exc.where)
+            elif isinstance(exc, delete_to_trash.NoTrash):     # #1169: the user's "A": undo fails there, no copy
+                out["no_trash"].append(rel)
     for rel in sorted(entry["folders_made"], reverse=True):  # deepest first, and only when empty
         if not _contained(rel) or _left_out(Path(rel).parts, root, marked, clone):
             continue
@@ -1335,6 +1339,8 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             out["git"] = "failed"
             if isinstance(exc, delete_to_trash.Unconfirmed):      # #1161: the saved `.git` is not moved in
                 out["unconfirmed"][".git"] = str(exc.where)
+            elif isinstance(exc, delete_to_trash.NoTrash):
+                out["no_trash"].append(".git")
 
 
 def _copy_as_saved(clone: Path, rel: str, left: dict) -> bool:
@@ -1399,7 +1405,7 @@ def _put_back(root: Path, rel: str, src: Path, saved: str) -> Path | None:
                 # (#1094 review), so the version moved away is the one this replace takes the place of.
                 same = os.fstat(folder)
                 # #1161: an `Unconfirmed` move raises here, before the replace: that path's undo stops (fails closed)
-                trashed = _trash_inside(root, rel) if replaced and _same_folder(root / rel, same) else None
+                trashed = _trash_inside(root, rel, folder) if replaced and _same_folder(root / rel, same) else None
                 if replaced and (trashed is None or not _same_folder(root / rel, same)):
                     if trashed is not None:     # #1161: never moved back; said where it is
                         raise _LeftInTrash(rel, str(trashed))
@@ -1449,24 +1455,29 @@ def _trash_name(name: str) -> str:
     return raw[:_TRASH_NAME_MAX - 12].decode(errors="ignore") + f"… {hashlib.sha256(raw).hexdigest()[:8]}"
 
 
-def _trash_inside(root: Path, rel: str) -> Path:
+def _trash_inside(root: Path, rel: str, held: int | None = None) -> Path:
     """To the Trash (moved, never deleted), only when no folder of the path is a link. Where it went; OSError when
     nothing was moved (never a quiet success). #1158 review: through its folder, opened with no link in any component
     of its path (`root_pin.open_folder`), and decided and moved there (`delete_to_trash.into_trash`), so a folder
     swapped for a link after a check can't change what moves: never Arslan's data, nor a folder that holds it. On
     another disk, that disk's Trash. #1161: one rename; `delete_to_trash.Unconfirmed` when what is in the Trash under
-    that name now isn't what was checked (nothing is moved back)."""
+    that name now isn't what was checked (nothing is moved back). `held` (#1169 review): the caller's own descriptor on
+    the folder, used instead of opening it again by path (`_put_back`: the folder it replaces in is the folder it moves
+    from, so a folder swapped away and back between two checks changes nothing); the caller closes it."""
     if not _contained(rel):
         raise ValueError(f"not a path inside the folder: {rel}")
     from server.services import delete_to_trash
     from server.services import root_pin
     parts = Path(rel).parts
-    try:            # no link in any component, the work folder's own path included (`root_pin.open_folder`)
-        folder = root_pin.open_folder(os.path.join(os.path.realpath(root), *parts[:-1]))
-    except OSError as exc:
-        if exc.errno == errno.ELOOP or isinstance(exc, NotADirectoryError):
-            raise OSError(errno.ELOOP, "a folder of the path is a link", rel) from None
-        raise
+    if held is not None:
+        folder = held
+    else:
+        try:        # no link in any component, the work folder's own path included (`root_pin.open_folder`)
+            folder = root_pin.open_folder(os.path.join(os.path.realpath(root), *parts[:-1]))
+        except OSError as exc:
+            if exc.errno == errno.ELOOP or isinstance(exc, NotADirectoryError):
+                raise OSError(errno.ELOOP, "a folder of the path is a link", rel) from None
+            raise
     try:
         try:
             os.lstat(parts[-1], dir_fd=folder)
@@ -1476,7 +1487,8 @@ def _trash_inside(root: Path, rel: str) -> Path:
         return delete_to_trash.into_trash(folder, parts[-1],
                                           (base if n == 1 else f"{base} {n}" for n in range(1, 10_000)))
     finally:
-        os.close(folder)
+        if held is None:
+            os.close(folder)
 
 
 def _git_hashes(git: Path) -> dict | None:

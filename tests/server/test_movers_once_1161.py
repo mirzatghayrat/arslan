@@ -126,7 +126,7 @@ def test_a_hooks_folder_swapped_before_the_quarantine_never_moves_arslans_keys(t
         return listdir(path)
     monkeypatch.setattr(git_config_guard.os, "listdir", swap_then_list)
     try:
-        git_config_guard._quarantine(work / "hooks" / ".arslan", [])
+        git_config_guard._quarantine(work / "hooks" / ".arslan", [], git_config_guard.Outcome())
     except OSError:
         pass
     assert (keys / "secret_key").read_text() == "key"
@@ -178,7 +178,7 @@ def test_a_hooks_folder_swapped_for_a_link_elsewhere_is_refused_not_followed(tmp
         return listdir(path)
     monkeypatch.setattr(git_config_guard.os, "listdir", swap_then_list)
     with pytest.raises(OSError):
-        git_config_guard._quarantine(S / "work" / "hooks" / "notes", [])
+        git_config_guard._quarantine(S / "work" / "hooks" / "notes", [], git_config_guard.Outcome())
     assert (S / "outside" / "notes").is_dir() and (S / "work" / "elsewhere" / "notes").is_dir()
 
 
@@ -344,6 +344,7 @@ def test_a_swap_in_the_trash_after_the_move_never_reaches_the_folder_it_came_fro
     trash = Path(os.path.realpath(scratch_home)) / ".Trash"
     assert (trash / "x.txt").read_text() == "FOREIGN" and (trash / "x.txt-aside").read_text() == "checked"
     assert not out["ok"] and out["trashed"] == []
+    assert delete_to_trash.summary(out) == "moved 0 item(s) to the Trash; 1 moved but not confirmed"   # #1169 review
     assert f"moved to the Trash as {trash / 'x.txt'}" in out["note"] and "nothing was put back" in out["note"]
     assert "nothing was deleted" not in out["note"] and "Not moved" not in out["note"]
     assert [(src, dst) for src, _, dst, _ in seen] == [(str(work), str(trash))]     # one rename, out of the source
@@ -389,8 +390,11 @@ def test_a_swap_in_the_quarantine_box_after_the_move_is_made_inert_and_never_mov
     seen, after = renames
     after.append(_swap_in_a_foreign_item)
     box: list[Path] = []
+    outcome = git_config_guard.Outcome()
     with pytest.raises(delete_to_trash.Unconfirmed):
-        git_config_guard._quarantine(hooks / "pre-commit", box)
+        git_config_guard._quarantine(hooks / "pre-commit", box, outcome)
+    assert outcome.unconfirmed == [str(box[0] / "0-pre-commit")]                 # #1169 review: named
+    assert str(box[0] / "0-pre-commit") in outcome.message()
     assert _listing(hooks) == []
     moved = box[0] / "0-pre-commit"
     assert moved.read_text() == "FOREIGN" and not os.stat(moved).st_mode & 0o111
@@ -471,3 +475,201 @@ def test_a_leftover_planting_in_the_trash_never_gets_a_file_into_launchagents(tm
     if seen["control-trash"] == "OK":               # main without #1162: the race ran
         assert int(seen["plants"]) > 0, seen
     assert not any((agents / name).read_text() == "PLANTED" for name in os.listdir(agents))
+
+
+# ── #1169 review round 1 ──────────────────────────────────────────────────────────────────────────────────────────
+
+def _git(path, *args):
+    subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True,
+                   env={"PATH": "/usr/bin:/bin", "HOME": str(path), "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+@pytest.fixture
+def guard(tmp_path, monkeypatch, scratch_home):
+    from server.services import git_config_guard
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(git_config_guard, "QUARANTINE", tmp_path / "data" / "quarantine")
+    monkeypatch.setattr(git_config_guard, "UNRESOLVED", {})
+    return git_config_guard
+
+
+def _new_hook(ws: Path, guard):
+    """A bare repository in `ws`, snapshotted; then a command's new executable hook in it. (saved, hook path)."""
+    bare = ws / "x.git"
+    bare.mkdir()
+    _git(bare, "init", "-q", "--bare", "--template=")
+    saved = guard.snapshot(ws, grant=False, view=True)
+    (bare / "hooks").mkdir(exist_ok=True)
+    hook = bare / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho planted\n")
+    hook.chmod(0o755)
+    return saved, hook
+
+
+def _neutralised_where(hook: Path) -> list[Path]:
+    return [p for p in hook.parent.iterdir()          # exFAT's AppleDouble `._pre-receive` is made unable to run too
+            if p.name.startswith(".arslan-quarantined-") and p.name.endswith(f"-{hook.name}")]
+
+
+def test_a_hook_on_another_disk_is_made_unable_to_run_where_it_is(tmp_path, monkeypatch, guard):
+    """P1 (deterministic): the rename into the box fails across disks (EXDEV; exFAT's ENOTSUP the same). The hook is
+    renamed in its own folder to a name git never reads, its executable bits off, and named; never reported as
+    quarantined, and the check finishes."""
+    real = delete_to_trash.move_held
+
+    def another_disk(*args, **kwargs):
+        raise OSError(18, "Cross-device link")
+    monkeypatch.setattr(delete_to_trash, "move_held", another_disk)
+    ws = Path(os.path.realpath(tmp_path)) / "ws"
+    ws.mkdir()
+    saved, hook = _new_hook(ws, guard)
+    outcome = guard.restore(saved)
+    monkeypatch.setattr(delete_to_trash, "move_held", real)
+    [left] = _neutralised_where(hook)
+    assert not hook.exists() and not os.stat(left).st_mode & 0o111 and left.read_text().startswith("#!/bin/sh")
+    assert outcome.neutralised == [str(left)] and outcome.quarantined == [] and not outcome.unfinished
+    assert str(left) in outcome.message() and "moved git hooks" not in outcome.message()
+
+
+def _image(tmp_path: Path, fs: str, name: str) -> Path:
+    """A scratch disk image of `fs`, attached at a folder in `tmp_path` (detached by the fixture below)."""
+    image, mount = tmp_path / f"{name}.dmg", tmp_path / "mnt" / name
+    mount.mkdir(parents=True)
+    subprocess.run(["/usr/bin/hdiutil", "create", "-quiet", "-size", "32m", "-fs", fs, "-volname", name, str(image)],
+                   check=True, capture_output=True)
+    subprocess.run(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(mount), str(image)],
+                   check=True, capture_output=True)
+    return Path(os.path.realpath(mount))
+
+
+@pytest.fixture
+def images(tmp_path):
+    attached: list[Path] = []
+
+    def make(fs, name):
+        try:
+            mount = _image(tmp_path, fs, name)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            pytest.skip(f"can't attach a {fs} image here: {exc}")
+        attached.append(mount)
+        return mount
+    yield make
+    for mount in attached:
+        subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", "-force", str(mount)], capture_output=True)
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil is macOS-only")
+@pytest.mark.parametrize("fs", ["APFS", "ExFAT"])
+def test_a_hook_on_a_real_other_volume_is_left_unable_to_run(images, guard, fs):
+    """P1, on real volumes (a scratch APFS and an exFAT image, as an external disk would be): the hook is left
+    unable to run where it is, named; before, the move failed (EXDEV, ENOTSUP) and the hook stayed live."""
+    ws = images(fs, fs[:3]) / "ws"
+    ws.mkdir()
+    saved, hook = _new_hook(ws, guard)
+    outcome = guard.restore(saved)
+    [left] = _neutralised_where(hook)
+    assert not hook.exists() and str(left) in outcome.neutralised and not outcome.unfinished
+    assert str(left) in outcome.message()
+    if fs == "APFS":                # exFAT keeps no permission bits: there the new name is what keeps git from it
+        assert not os.stat(left).st_mode & 0o111
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil is macOS-only")
+def test_smart8_on_exfat_refuses_and_on_apfs_makes_its_trash_through_the_disk(images, scratch_home, tmp_path,
+                                                                               monkeypatch):
+    """P3-2 and P3-6: on exFAT a rename can't refuse to replace an item, so SMART-8 refuses ("not moved"), never
+    risking an earlier Trash item; on an APFS disk whose `.Trashes` has no folder for this user yet, it is made
+    (0700) through the held `.Trashes`, and the item goes there."""
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    uid = str(os.getuid())
+    exfat, apfs = images("ExFAT", "EXF"), images("APFS", "APF")
+    for disk in (exfat, apfs):
+        (disk / ".Trashes").mkdir()
+        (disk / "x.txt").write_text("x")
+    out = delete_to_trash.move(f"rm {exfat / 'x.txt'}", exfat)
+    assert not out["ok"] and (exfat / "x.txt").exists() and "nothing was moved" in out["note"]
+    out = delete_to_trash.move(f"rm {apfs / 'x.txt'}", apfs)
+    assert out["ok"] and (apfs / ".Trashes" / uid / "x.txt").read_text() == "x"
+    assert os.stat(apfs / ".Trashes" / uid).st_mode & 0o777 == 0o700
+
+
+def test_a_hooks_folder_that_is_a_link_is_never_emptied(guard, scratch_home):
+    """P2-2: with the home folder as the work folder, a new bare repository's `hooks` linked to ~/.ssh was judged by
+    its real path (inside home) and emptied into the box. Now nothing in it moves: the link itself is renamed aside in
+    the repository, so git finds no hooks folder there, and the message names it."""
+    home = Path(os.path.realpath(scratch_home))
+    ssh = home / ".ssh"
+    ssh.mkdir()
+    (ssh / "id_test").write_text("PRIVATE KEY (scratch)")
+    bare = home / "x.git"
+    bare.mkdir()
+    _git(bare, "init", "-q", "--bare", "--template=")
+    saved = guard.snapshot(home, grant=False, view=True)
+    os.symlink(ssh, bare / "hooks")
+    outcome = guard.restore(saved)
+    assert sorted(os.listdir(ssh)) == ["id_test"] and outcome.quarantined == []
+    assert not (guard.QUARANTINE.exists() and any(guard.QUARANTINE.rglob("id_test")))
+    [aside] = outcome.hooks_aside                    # the link itself renamed where it is: git runs no hook from it
+    assert Path(aside).is_symlink() and Path(aside).parent == bare and not os.path.lexists(bare / "hooks")
+    assert aside in outcome.message()
+
+
+def test_a_git_file_is_renamed_aside_in_the_folder_judged(tmp_path, guard, monkeypatch):
+    """P2-1: the `.git` aside went by path, so a folder swapped for a link to the user's own repository outside the
+    work folder got that repository's `.git` renamed. Now the rename goes through the folder held as judged: swapped
+    before the open, nothing is renamed (and git there waits); swapped after it, the run's own `.git` is renamed."""
+    S = Path(os.path.realpath(tmp_path))
+    for when in ("before the open", "after the open"):
+        ws = S / when.replace(" ", "-") / "ws"
+        (ws / "r").mkdir(parents=True)
+        other = ws.parent / "users-own-repo"
+        other.mkdir()
+        _git(other, "init", "-q", "--template=")
+        gitdir = ws.parent / "elsewhere-gitdir"
+        gitdir.mkdir()
+        _git(gitdir, "init", "-q", "--bare", "--template=")
+        saved = guard.snapshot(ws, grant=False, view=True)
+        (ws / "r" / ".git").write_text(f"gitdir: {gitdir}\n")
+        os.symlink(other, ws / "link")
+        from server.services import root_pin
+        real_open, real_rename = root_pin.open_folder, delete_to_trash.rename_in
+
+        def open_swapped(path, real_open=real_open, ws=ws):
+            if when == "before the open" and path == str(ws / "r"):
+                _swap(ws / "r", ws / "link")
+            return real_open(path)
+
+        def rename_swapped(folder, name, new, real_rename=real_rename, ws=ws):
+            if when == "after the open" and name == ".git":
+                _swap(ws / "r", ws / "link")
+            return real_rename(folder, name, new)
+        monkeypatch.setattr(root_pin, "open_folder", open_swapped)
+        monkeypatch.setattr(delete_to_trash, "rename_in", rename_swapped)
+        outcome = guard.restore(saved)
+        monkeypatch.undo()
+        monkeypatch.setattr(guard, "UNRESOLVED", {})
+        monkeypatch.setattr(guard, "QUARANTINE", tmp_path / "data" / "quarantine")
+        assert (other / ".git").is_dir(), when                       # the user's repository: never renamed
+        if when == "before the open":
+            assert outcome.aside == [] and outcome.unresolved, when
+        else:
+            assert outcome.aside and any(n.startswith(".git.arslan-aside-") for n in os.listdir(ws / "link")), when
+
+
+def test_a_hooks_folder_reached_through_another_link_is_named_and_git_waits(guard, scratch_home):
+    """P2-2, the other shape: `core.hooksPath` set to a link in the work folder that leads to ~/.ssh. Not the
+    repository's own `hooks`, so nothing is renamed or moved; the folder is named and git there waits."""
+    home = Path(os.path.realpath(scratch_home))
+    ssh = home / ".ssh"
+    ssh.mkdir()
+    repo = home / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q", "--template=")
+    saved = guard.snapshot(home, grant=False, view=True)
+    os.symlink(ssh, repo / "via")
+    (ssh / "id_test").write_text("PRIVATE KEY (scratch)")
+    _git(repo, "config", "core.hooksPath", "via")
+    outcome = guard.restore(saved)
+    assert sorted(os.listdir(ssh)) == ["id_test"] and outcome.quarantined == [] and outcome.hooks_aside == []

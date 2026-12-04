@@ -77,7 +77,8 @@ def test_a_name_already_in_the_trash_gets_a_number(home, tmp_path):
 def test_a_link_is_moved_itself_never_what_it_points_to(home, tmp_path):
     real = _folder(tmp_path / "real")
     (tmp_path / "link").symlink_to(real)
-    dt.move(f"rm {tmp_path / 'link'}", tmp_path)
+    out = dt.move(f"rm {tmp_path / 'link'}", tmp_path)
+    assert out["ok"] and out["trashed"] == [{"from": str(tmp_path / "link"), "to": str(home / ".Trash" / "link")}]
     assert (home / ".Trash" / "link").is_symlink() and (real / "notes.txt").exists()
 
 

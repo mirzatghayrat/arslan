@@ -135,7 +135,8 @@ export interface TurnUndone {
 /** v0.1.66: one run an undo put back. `trash`: every version it moved to the Trash, by its name there. */
 export interface UndoneRun { run_id: number; trash?: Record<string, string>; left?: string[]; failed?: string[];
   /** a version that couldn't come back: its place in the Trash */
-  in_trash?: Record<string, string>; unconfirmed?: Record<string, string>; git?: string | null }
+  in_trash?: Record<string, string>; unconfirmed?: Record<string, string>; no_trash?: string[];
+  git?: string | null }
 
 /** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can
  *  still take back), none (nothing to list), expired (its copy is gone), not_saved (no folder could be saved) or interrupted (ended

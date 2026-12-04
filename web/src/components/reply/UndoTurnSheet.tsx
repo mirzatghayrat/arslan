@@ -21,14 +21,15 @@ export function showUndone(detail: TurnUndoneDetail | undefined, openConversatio
 const KNOWN = new Set(["none", "job", "not_own_turn", "already", "summarised", "running", "finishing",
   "not_finished", "changed"]);
 type Failed = { failed?: string[]; git?: string | null; in_trash?: Record<string, string>;
-  unconfirmed?: Record<string, string> };
+  unconfirmed?: Record<string, string>; no_trash?: string[] };
 
 /** What could not be put back, from a files result ("both" refused with files_failed). v0.1.66: a path whose version
  *  went to the Trash and couldn't come back says the name it has there. #1161: so does one that went to the Trash
  *  where what is under that name now isn't what was checked (never moved back). */
 function failedPaths(files: { runs?: Failed[] } | undefined, inTrash: (name: string) => string,
-  unconfirmed: (name: string) => string): string[] {
+  unconfirmed: (name: string) => string, noTrash = ""): string[] {
   const said = (r: Failed, rel: string) => {
+    if (noTrash && r.no_trash?.includes(rel)) return `${rel} (${noTrash})`;     // #1169: the user's "A"
     const odd = r.unconfirmed?.[rel];
     if (odd) return `${rel} (${unconfirmed(odd.split("/").pop() ?? "")})`;
     return r.in_trash?.[rel] ? `${rel} (${inTrash(r.in_trash[rel].split("/").pop() ?? "")})` : rel;
@@ -143,7 +144,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
       // #1094 high review: "files" answers 200 even when some paths failed. Those (and any version left in the Trash)
       // stay on the sheet, as a refusal's do, so they can be tried again; never "done".
       const stuck = failedPaths({ runs }, (name) => t("process.undoInTrash", { name }),
-        (name) => t("process.undoUnconfirmed", { name }));
+        (name) => t("process.undoUnconfirmed", { name }), t("process.undoNoTrash"));
       if (stuck.length) {
         setNotBack(stuck);
         return;
@@ -156,7 +157,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
         | undefined : undefined;
       if (detail?.code === "files_failed") {
         setNotBack(failedPaths(detail.files, (name) => t("process.undoInTrash", { name }),
-        (name) => t("process.undoUnconfirmed", { name })));  // files can be tried again
+        (name) => t("process.undoUnconfirmed", { name }), t("process.undoNoTrash")));  // files can be tried again
       } else if (detail?.code === "conversation_failed") {
         toast(t("process.undoConversationFailed"));
         onClose();

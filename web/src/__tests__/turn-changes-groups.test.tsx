@@ -136,6 +136,20 @@ describe("the undo box", () => {
     expect(line.textContent).toContain('notes.md (process.undoInTrash:{\\"name\\":\\"Arslan undo notes.md\\"})');
   });
 
+  it("#1169: a path whose Trash item isn't the version checked, and one on a disk with no Trash, each say why", async () => {
+    undoTurn.mockRejectedValue(new ApiError("refused", 409, { code: "files_failed", files: { runs: [{
+      failed: ["notes.md", "share/a.txt"], git: "failed",
+      unconfirmed: { "notes.md": "/synthetic/home/.Trash/Arslan undo notes.md", ".git": "/synthetic/home/.Trash/Arslan undo .git" },
+      no_trash: ["share/a.txt"] }] } }));
+    render(<UndoTurnSheet runId={7} info={BOX} onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("undo-files"));
+    const line = await screen.findByTestId("undo-not-back");
+    expect(line.textContent).toContain('notes.md (process.undoUnconfirmed:{\\"name\\":\\"Arslan undo notes.md\\"})');
+    expect(line.textContent).toContain('.git (process.undoUnconfirmed:{\\"name\\":\\"Arslan undo .git\\"})');
+    expect(line.textContent).toContain("share/a.txt (process.undoNoTrash)");
+    expect(line.textContent).not.toContain("process.undoInTrash");
+  });
+
   it("an old run says its undo takes everything, with nothing to untick", () => {
     render(<UndoTurnSheet runId={7} info={{ ...BOX, legacy: true, listed: undefined, counts: undefined }} onClose={() => {}} />);
     expect(screen.getByTestId("undo-legacy").textContent).toBe("process.undoLegacy");
@@ -178,7 +192,8 @@ describe("the changes lists' pieces", () => {
   it.each(Object.keys(processMessages))("%s has every new string", (lang) => {
     const p = (processMessages as Record<string, Record<string, string>>)[lang];
     const w = (workbenchMessages as Record<string, Record<string, string>>)[lang];
-    for (const key of ["undoLegacy", "undoReplacedTrash", "undoPartly", "undoInTrash", "undoRepository", "undoMove",
+    for (const key of ["undoLegacy", "undoReplacedTrash", "undoPartly", "undoInTrash", "undoUnconfirmed", "undoNoTrash",
+      "undoRepository", "undoMove",
       "undoUnsorted", "undoGroup_certain", "undoGroup_changed", "undoChangedNote", "undoShowAll", "undoMore", "undoDoneTrash"]) {
       expect(p[key]).toBeTruthy();
     }

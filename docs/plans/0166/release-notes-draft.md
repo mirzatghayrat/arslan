@@ -39,6 +39,14 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Changes
 
+- On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
+  replace an item), an allowed delete outside the working folder is now refused with "not moved", and undoing a turn
+  can't take back a file there: the undo sheet says "this disk has no Trash Arslan can use, so it can't be undone".
+  Before, undo copied such a file to your home folder's Trash and deleted it. Nothing is ever copied between disks
+  now (#1161).
+- A git hook a command adds on another disk than Arslan's data (an external disk, a second volume) can't be moved to
+  Arslan's quarantine folder, so Arslan renames it where it is to a name git never reads and takes away its
+  executable bits, and names it (#1161).
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
   the command. Phones on the current App Store build show no reason on these cards until the v0.1.66 iOS update, which
   ships with this release (#1089).
@@ -90,8 +98,7 @@ this into `docs/releases/v0.1.66.md`.
 ### Known issues
 
 - The sandbox doesn't close your Trash. Any command in it can read what's in your Trash, whatever its working folder,
-  and with your home folder (or a folder that holds it) as the working folder it can also add to it; that is the side
-  the race above needs. Files you allow Arslan to delete are moved there, including files from folders otherwise
+  and with your home folder (or a folder that holds it) as the working folder it can also add to it. Files you allow Arslan to delete are moved there, including files from folders otherwise
   closed to commands (an old key removed from `~/.ssh`, for example). macOS's own privacy protection on the Trash may
   still refuse the read when Arslan doesn't have Full Disk Access; this part is not measured. Meanwhile, empty the
   Trash after you allow a delete of a sensitive file. Closing the Trash to the sandbox is planned for beta.2 (#1162).

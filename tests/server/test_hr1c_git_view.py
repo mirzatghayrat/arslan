@@ -362,6 +362,10 @@ def test_each_round_3_class_has_its_hook_quarantined(ws, tmp_path, name):
     else:
         _hook(hooks)
     outcome = git_config_guard.restore(saved)
+    if name == "symlink hooks":     # #1169 review: a hooks folder that is a link: the link renamed aside, nothing moved
+        assert outcome.quarantined == [] and [Path(p).parent.name for p in outcome.hooks_aside] == [".git"]
+        assert outcome.unanswered == [] and (ws / f"{STAND_IN}-hooks" / "pre-commit").exists(), outcome.message()
+        return
     assert outcome.quarantined == ["pre-commit"] and outcome.unanswered == [], outcome.message()
     assert outcome.moved == ([os.path.join("r", ".git")] if name in ("symlink hooks", "included hooksPath") else [])
     # HR-1c: the included file that set the hooks path is quarantined too.
@@ -554,7 +558,7 @@ async def test_g2_a_check_after_the_command_that_cant_finish_refuses_the_next_co
                        git_config_guard.GuardError("stand-in: git couldn't be asked"), after=1)
         elif what == "quarantine":
             _hook(r1 / ".git" / "hooks")
-            _in_r1(monkeypatch, r1, "_quarantine", lambda path, box: path, PermissionError(1, "Operation not permitted"))
+            _in_r1(monkeypatch, r1, "_quarantine", lambda path, box, outcome: path, PermissionError(1, "Operation not permitted"))
         else:
             _in_r1(monkeypatch, r1, "restore", lambda saved, *a: saved.folder, OSError(5, "Input/output error"))
     ran = _fake_run(monkeypatch, effect)

@@ -15,6 +15,7 @@ copied and never followed: a link is moved itself. Arslan never deletes from the
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import ctypes
 import errno
@@ -142,8 +143,15 @@ def trash_folder(path: Path) -> Path:
         return home_trash
     shared = _volume_root(path.parent) / ".Trashes"
     if not os.path.lexists(shared):
-        raise OSError(f"{path.parent} is on a disk with no Trash")
-    return _real_folder(_real_folder(shared, create=False) / str(os.getuid()), create=True)
+        raise NoTrash(errno.ENOENT, "this disk has no Trash, so nothing was moved", str(path.parent))
+    # #1169 review: `<uid>` is made, if missing, through the held `.Trashes` (`_open_trash`), not by path here
+    return _real_folder(shared, create=False) / str(os.getuid())
+
+
+class NoTrash(OSError):
+    """#1169: the disk an item is on has no Trash Arslan can use: none at all (a network share, a disk without
+    `.Trashes`), or a file system whose rename can't refuse to replace an item (exFAT, FAT: no RENAME_EXCL). Nothing
+    is moved, and nothing is ever copied to another disk's Trash."""
 
 
 def _real_folder(path: Path, *, create: bool) -> Path:
@@ -192,16 +200,6 @@ def _identity(path: Path) -> os.stat_result | None:
         return None
 
 
-def _taken(path: Path) -> bool:
-    """Whether a name in the Trash is taken. Anything but "no such file" raises: lexists would call an error (EPERM)
-    free, and the rename would then overwrite an earlier item (#686 review)."""
-    try:
-        os.lstat(path)
-    except FileNotFoundError:
-        return False
-    return True
-
-
 def _numbered(name: str):
     """`name`, then `stem 2.ext`, `stem 3.ext`, ...: the names a Trash item may take."""
     yield name
@@ -238,20 +236,74 @@ def into_trash(folder: int, name: str, names=None) -> Path:
     checked a path and then moved by path, and a sandboxed process that swapped a folder of the path with a link to the
     one holding Arslan's data won the window. Across disks it is refused: nothing is copied, then deleted. `names`: the
     Trash names to try in turn (default: `name`, numbered). OSError when nothing moved."""
-    from server.services import root_pin, workspace_paths
+    from server.services import workspace_paths
     where = workspace_paths.fd_path(folder)
     if where is None:
         raise OSError(errno.EPERM, "where its folder is can't be told, so nothing was moved", name)
     trash = trash_folder(where / name)      # which Trash only: a wrong pick fails the rename (another disk)
     # held as the source is: opened as `trash_folder` checked it, never resolved again, so a `.Trash` or `.Trashes`
     # swapped for a link since is refused, not followed
-    into = root_pin.open_folder(str(trash))
+    into = _open_trash(trash)
     try:
         return trash / move_held(folder, name, into, names if names is not None else _numbered(name))
     except Unconfirmed as exc:              # the path a person can find it at
         raise Unconfirmed(name, trash / exc.where) from None
+    except OSError as exc:
+        if exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):      # exFAT, FAT: no exclusive rename (#1169 review)
+            raise NoTrash(exc.errno, "this disk can't move it into its Trash without risking an item already there, "
+                                     "so nothing was moved", name) from None
+        raise
     finally:
         os.close(into)
+
+
+def _open_trash(trash: Path) -> int:
+    """The Trash folder `trash`, held: no link in any component. A disk's `.Trashes/<uid>` is made, when missing,
+    through the held `.Trashes` (0700). #1169 review: when opening a folder to read is refused (macOS's privacy
+    protection may refuse the home folder's Trash to an app without Full Disk Access; not measured), it is opened for
+    search only (`O_SEARCH`), which is all the rename into it and the look at the moved item need."""
+    from server.services import root_pin
+    try:
+        return _open_held(trash)
+    except FileNotFoundError:
+        if trash.parent.name != ".Trashes":
+            raise
+    disk = root_pin.open_folder(str(trash.parent))
+    try:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(trash.name, 0o700, dir_fd=disk)
+        return os.open(trash.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=disk)
+    finally:
+        os.close(disk)
+
+
+def _open_held(folder: Path) -> int:
+    from server.services import root_pin
+    try:
+        return root_pin.open_folder(str(folder))
+    except PermissionError:
+        search = getattr(os, "O_SEARCH", 0)
+        if not search:
+            raise
+        return os.open(str(folder), search | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW_ANY", os.O_NOFOLLOW))
+
+
+def rename_in(folder: int, name: str, new: str) -> str:
+    """#1169 review: `name` to `new` in the same held folder, never over an item (RENAME_EXCL). A file system with no
+    exclusive rename (exFAT, FAT) gets a plain rename after a look that `new` is free: callers pass a name with a random
+    part, which nothing else takes. `new`."""
+    try:
+        _rename_excl(folder, name, folder, new)
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+        try:
+            os.lstat(new, dir_fd=folder)
+        except FileNotFoundError:
+            os.rename(name, new, src_dir_fd=folder, dst_dir_fd=folder)
+            return new
+        raise FileExistsError(errno.EEXIST, "taken", new) from None
+    return new
 
 
 class Unconfirmed(OSError):
@@ -320,6 +372,14 @@ def _rename_excl(src: int, name: str, dst: int, target: str) -> None:
     raise FileExistsError(errno.EEXIST, "taken", target)
 
 
+def summary(result: dict) -> str:
+    """The step's one line for `move`'s result. #1169 review: an unconfirmed move moved too, so it is counted, never
+    "moved 0 item(s)" alone."""
+    unsure = len(result.get("unconfirmed") or [])
+    return (f"moved {len(result.get('trashed') or [])} item(s) to the Trash"
+            + (f"; {unsure} moved but not confirmed" if unsure else ""))
+
+
 def move(command: str, cwd: Path) -> dict:
     """Move what `command` would delete to the Trash, checking each target as the command would; run nothing.
     A result in run_command's shape, with `trashed` listing where each target went."""
@@ -359,7 +419,8 @@ def move(command: str, cwd: Path) -> dict:
         note += (" " if note else "") + "Not moved, and not deleted: " + "; ".join(errors) + "."
     failed = [*unsure, *errors]
     result = {"ok": not failed, "exit_code": 0 if not failed else 1, "stdout": stdout,
-              "stderr": "".join(f"{e}\n" for e in failed), "cwd": str(cwd), "trashed": moved, "note": note}
+              "stderr": "".join(f"{e}\n" for e in failed), "cwd": str(cwd), "trashed": moved, "note": note,
+              "unconfirmed": unsure}
     if failed:      # a failure partway says so: some targets may be in the Trash already (#686 review)
         result["error"] = f"{len(moved)} moved to the Trash, {len(unsure)} moved but not confirmed, " \
                           f"{len(errors)} not moved" if unsure else f"{len(moved)} moved to the Trash, {len(errors)} not moved"
