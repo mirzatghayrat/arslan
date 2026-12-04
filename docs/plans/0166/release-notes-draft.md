@@ -113,6 +113,17 @@ this into `docs/releases/v0.1.66.md`.
   run commands outside the sandbox. In the sandbox it can't. A separate `mv` of files out of such a folder isn't
   read as a delete either. Meanwhile, keep such work in the sandbox, or use "Ask every step", where every command
   shows its card. How to fix it is being decided (#1114).
+- Arslan's own browsers are driven through a control socket kept in a short folder in `/tmp` (`/tmp/arslan-ab-*`,
+  `/tmp/arslan-b-*`). A command run outside the sandbox can't connect to it there (#1154), but the rule holds the
+  socket's place, not the socket. Two things can move it:
+  - a command in the sandbox whose working folder is `/`, `/tmp` or another folder that holds `/tmp`;
+  - Arslan itself, when you allow an `rm` of such a folder outside the working folder (Arslan moves it to the Trash).
+
+  A command run outside the sandbox (Full access, a conversation allowed to run commands outside it, or the sandbox
+  off) can then connect at the new place. It can drive the browser Arslan uses for you and read its cookies, so it
+  can act as you on the sites you signed in to there. Meanwhile, don't use `/` or `/tmp` as the working folder, and
+  don't allow an `rm` of `/tmp/arslan-*` outside it. The fix keeps the socket in Arslan's own data, which no command
+  can reach (#1156).
 - In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
   see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it
   can tell that something it can't see held back an earlier write of its own. The fix comes in beta.2. The three cases:
