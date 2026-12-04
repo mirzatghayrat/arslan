@@ -101,7 +101,7 @@ def test_a_record_naming_a_socket_outside_its_folder_stops_the_browser(launch, e
 def test_a_record_naming_a_real_socket_elsewhere_never_unlinks_it(launch):
     """The record names an existing socket outside the launch folder, with no link on the way: refused, left as it is."""
     import tempfile
-    folder = Path(tempfile.mkdtemp(prefix="s1156-", dir="/private/tmp"))
+    folder = Path(os.path.realpath(tempfile.mkdtemp(prefix="s1156-", dir="/tmp")))   # short; Linux has no /private
     elsewhere = socket.socket(socket.AF_UNIX)
     try:
         elsewhere.bind(str(folder / "b.sock"))
