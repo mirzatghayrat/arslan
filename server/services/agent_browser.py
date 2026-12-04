@@ -25,7 +25,7 @@ from pathlib import Path
 
 from server import config
 from server.mcp import spawn_env
-from server.services import managed_browser
+from server.services import browser_proxy, managed_browser
 from server.services.browser_proxy import PublicTunnel, validate_url
 
 logger = logging.getLogger(__name__)
@@ -92,12 +92,16 @@ class _Worker:
                 # Unix socket paths are limited (~104 bytes on macOS); the data dir is
                 # too deep, so sockets and temp files go to a short /tmp directory.
                 short = tempfile.mkdtemp(prefix="arslan-ab-", dir="/tmp")
+                # #1149 review: the tunnel serves this browser only; its pid is written as it starts
+                pidfile = Path(short) / "browser.pid"
+                args = browser_proxy.recorded(args, pidfile)
                 params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(profile.parent),
                     env={"PATH": "/usr/bin:/bin", "HOME": str(profile.parent), "TMPDIR": short,
                          "PWTEST_SOCKETS_DIR": short, "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers")})
                 async with stdio_client(params) as (read, write):
                     async with ClientSession(read, write) as client:
                         await client.initialize()
+                        proxy.root = browser_proxy.read_root(pidfile)     # written before its exec, so by now
                         ready.set_result(True)
                         while True:
                             tool, arguments, future = await self.queue.get()

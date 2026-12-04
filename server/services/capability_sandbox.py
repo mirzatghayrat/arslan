@@ -59,8 +59,9 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     mode, denied = NetworkMode.NONE, ()
     if network and proxy_port is not None:
         bound = sandbox_proxy.listening_ports() if bound_ports is None else list(bound_ports)
-        if bound is not None:
-            system = sandbox_proxy.system_proxies() if system_proxies is None else list(system_proxies)
+        system = None if bound is None else (sandbox_proxy.system_proxies() if system_proxies is None
+                                             else list(system_proxies))
+        if system is not None:          # #1149 review: the Mac's proxies unknown is offline too
             mode, denied = NetworkMode.PROXY, sandbox_proxy.excluded_ports(bound, system, proxy_port=proxy_port)
     text = default_deny_profile([*granted, own], command_sandbox.default_protected(),
                                 readable=[*map(real, SYSTEM_READ), *granted, own], closed=[peer], network=mode,

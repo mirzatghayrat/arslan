@@ -1,7 +1,8 @@
-"""v0.1.66, the user's decision on #1104 (2026-12-04): a command Arslan can't read, run online in the sandbox, reaches
-this Mac's loopback as a command it reads does: every port, IPv4 and IPv6, except Arslan's own listening ports and the
-loopback ports of the proxies set on this Mac. Before, it reached the proxy's port alone, so a script testing the
-task's own local service failed with "Operation not permitted" and the model searched for a way round it.
+"""v0.1.66, the user's decision on #1104 (2026-12-04, "直接全放开", open it all the way): a command Arslan can't read,
+run online in the sandbox, reaches this Mac's loopback as a command it reads does: every port, IPv4 and IPv6, except
+Arslan's own listening ports and the loopback ports of the proxies set on this Mac. Before, it reached the proxy's port
+alone, so a script testing the task's own local service failed with "Operation not permitted" and the model searched
+for a way round it.
 
 The internet stays "approved sites only" at Arslan's proxy (`net_policy.Run.unread`). Through a local proxy this Mac
 doesn't announce (Tor, `ssh -D`, a proxy app's port in TUN mode) such a command reaches any site: #1111, accepted by
@@ -28,7 +29,11 @@ def home(monkeypatch, tmp_path):
 
 
 def _network_lines(text: str) -> list[str]:
-    return [line for line in text.splitlines() if "remote tcp" in line or "network*" in line]
+    """Every rule about network addresses: TCP and UDP, outbound, bind and inbound (#1149 audit). A rule naming paths (a
+    Unix socket under a closed folder) follows the files closed, which differ by #1110's unread-only secrets."""
+    return [line for line in text.splitlines()
+            if ("network" in line or "remote " in line or "local " in line)
+            and not any(path in line for path in ("(subpath ", "(literal ", "(regex ", "(prefix "))]
 
 
 # ── the profile text (every platform) ─────────────────────────────────────────────────────────────────────────────
@@ -123,8 +128,11 @@ def test_a_command_reaches_a_local_service_but_not_arslan_or_the_macs_proxy(tmp_
         prefix = command_sandbox.wrapper(work, temp=temp, proxy_port=int(proxy), unread=unread)
         if not prefix:
             pytest.skip("seatbelt can't start here")
+        # #1149 review: the refused ports in every address form a command can write for them (v6 loopback, v4-mapped)
         targets = [f"proxy 4 127.0.0.1 {proxy}", f"service4 4 127.0.0.1 {service4}", f"service6 6 ::1 {service6}",
-                   f"arslan 4 127.0.0.1 {arslan}", f"mac_proxy 4 127.0.0.1 {mac_proxy}"]
+                   f"arslan 4 127.0.0.1 {arslan}", f"arslan6 6 ::1 {arslan}", f"arslan_mapped 6 ::ffff:127.0.0.1 {arslan}",
+                   f"mac_proxy 4 127.0.0.1 {mac_proxy}", f"mac_proxy6 6 ::1 {mac_proxy}",
+                   f"mac_proxy_mapped 6 ::ffff:127.0.0.1 {mac_proxy}"]
         ran = subprocess.run([*prefix, "/usr/bin/python3", "-c", _PROBE, *targets], capture_output=True, text=True,
                              cwd=work, timeout=60)
     finally:
@@ -136,4 +144,5 @@ def test_a_command_reaches_a_local_service_but_not_arslan_or_the_macs_proxy(tmp_
         others.kill()
         others.wait()
     seen = dict(line.split() for line in ran.stdout.splitlines() if line)
-    assert seen == {"proxy": "0", "service4": "0", "service6": "0", "arslan": "1", "mac_proxy": "1"}, ran.stderr
+    assert seen == {"proxy": "0", "service4": "0", "service6": "0", "arslan": "1", "arslan6": "1", "arslan_mapped": "1",
+                    "mac_proxy": "1", "mac_proxy6": "1", "mac_proxy_mapped": "1"}, ran.stderr

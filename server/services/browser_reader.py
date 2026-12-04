@@ -86,6 +86,7 @@ class ReaderSession:
                 env={"PATH": "/usr/bin:/bin", "HOME": self.temp.name, "TMPDIR": self.temp.name},
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 limit=4_000_000, start_new_session=True)
+            self.proxy.root = self.process.pid        # #1149 review: the tunnel serves this browser only
             line = await within(self.process.stdout.readline(), 20)
             if json.loads(line) != {"ready": True}:
                 raise ReaderError("browser.runtime_failed")

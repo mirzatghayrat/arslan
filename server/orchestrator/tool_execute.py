@@ -166,7 +166,10 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             if plan.kept_for_comment:
                 result["kept_for_comment"] = True   # only its comments kept it wrapped: the hint says so
         if tool_key == "run_command" and network.get("note") and isinstance(result, dict):
-            result["network_note"] = " ".join(filter(None, (network["note"], result.get("network_note"))))
+            # #1149 review: an unread command that ran offline after all isn't told it ran online
+            note = (command_gate.UNREAD_FELL_OFFLINE_NOTE if result.pop("unread_offline", False)
+                    else network["note"])
+            result["network_note"] = " ".join(filter(None, (note, result.get("network_note"))))
         if tool_key == "run_command" and plan.offline_reason and isinstance(result, dict):
             # S2a-3 step 3: an unread command ran offline with no card. SBX-8 counts these from the run step (run_trace),
             # never from this result.

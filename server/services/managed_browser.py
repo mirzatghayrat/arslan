@@ -18,7 +18,7 @@ import tempfile
 
 from server import config
 from server.mcp import spawn_env
-from server.services import artifact_store, execution_context
+from server.services import artifact_store, browser_proxy, execution_context
 from server.services.browser_proxy import PublicTunnel, validate_url
 
 VERSION = "0.0.80"
@@ -180,6 +180,9 @@ async def _preview(url: str) -> dict:
                         "--output-max-size", "10000000", "--image-responses", "omit",
                         "--viewport-size", "1280x800",
                         "--timeout-navigation", "20000", "--timeout-action", "5000"]
+                # #1149 review: the tunnel serves this browser only; its pid is written as it starts
+                pidfile = work / "browser.pid"
+                args = browser_proxy.recorded(args, pidfile)
                 params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(work),
                     env={"PATH": "/usr/bin:/bin", "HOME": temp, "TMPDIR": temp,
                          "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers")})
@@ -187,6 +190,7 @@ async def _preview(url: str) -> dict:
                 async with stdio_client(params) as (read, write):
                     async with ClientSession(read, write) as client:
                         await client.initialize()
+                        proxy.root = browser_proxy.read_root(pidfile)     # written before its exec, so by now
                         for name, arguments in (
                             ("browser_navigate", {"url": url}),
                             ("browser_snapshot", {"filename": str(output / "snapshot.md"), "depth": 10}),

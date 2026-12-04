@@ -398,6 +398,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
     prefix: list[str] = []
     mode = "off"
     proxy_port = None
+    decided: dict = {}          # #1149 review: whether its profile went online (`command_sandbox.wrapper`)
     if sandbox:
         env.update(command_sandbox.cache_environment(run_temp.cache("commands")))   # SBX-5 §1c: its own cache
         env.update(command_sandbox.tool_environment(run_temp.cache("commands")))    # E16: uv's and pipx's tool folders
@@ -417,7 +418,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                 command_sandbox.wrapper, cwd, temp=tmp, offline=offline, closed=closed, readable=readable,
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
                 walk_root=walk_root, open_once=open_once, read_only=read_only,
-                unread=UNREAD.get()) or []
+                unread=UNREAD.get(), decided=decided) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen
@@ -462,10 +463,16 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             # closed here, which prints "fatal: failed to store" on every fetch): none is asked about this proxy.
             env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"credential.http://127.0.0.1:{proxy_port}.helper",
                         "GIT_CONFIG_VALUE_0": ""})
-        return await _execute(command, prefix=prefix, cwd=cwd, env=env, temp_key=temp_key, timeout_s=timeout_s,
-                              offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
-                              hold_launchctl=hold_launchctl, read_only=read_only,
-                              git_config_ok=git_config_ok, net_run=run)
+        result = await _execute(command, prefix=prefix, cwd=cwd, env=env, temp_key=temp_key, timeout_s=timeout_s,
+                                offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
+                                hold_launchctl=hold_launchctl, read_only=read_only,
+                                git_config_ok=git_config_ok, net_run=run)
+        if (sandbox and prefix and UNREAD.get() and not offline and isinstance(result, dict)
+                and (proxy_port is None or decided.get("online") is False)):
+            # #1149 review: no proxy, or Arslan's ports or the Mac's proxies unknown: it ran offline after all, and
+            # the tool loop tells the model so instead of the note for a run online (`command_gate`)
+            result["unread_offline"] = True
+        return result
     finally:
         net_policy.end_run(run)             # its connections too: none outlives it (Codex round 1, F2)
         command_sandbox.remove_profile(profile)
@@ -535,6 +542,10 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
         await _cancel(pending)
     left_running = await _end_group(proc) if git_config_ok else False      # HR-1b: before the put-back
+    if UNREAD.get() and not git_config_ok:
+        # #1149 review: a command Arslan can't read leaves nothing running in its group, where it could later find a
+        # port Arslan opened after it started. One that starts a session of its own (setsid) escapes this.
+        await _end_group(proc)
     full_out = out_buf.data().decode("utf-8", errors="replace")
     full_err = err_buf.data().decode("utf-8", errors="replace")
     stdout, cut_out = clip(fold_repeats(full_out))
