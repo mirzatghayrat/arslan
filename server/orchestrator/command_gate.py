@@ -328,7 +328,14 @@ OFFLINE_UNREAD_NOTE = ("ran offline in the sandbox: Arslan can't fully read this
 UNREAD_ONLINE_NOTE = ("ran in the sandbox with no card, online through Arslan's proxy: Arslan can't fully read this "
                       "command ({why}), so it may reach only sites the user approved (package registries, Settings › "
                       "Sites, sites named in this conversation, remembered sites). Any other site it tried is refused, "
-                      "and the user is asked about it after the run.")
+                      "and the user is asked about it after the run. Servers on this Mac (localhost, 127.0.0.1, ::1), "
+                      "such as a dev server or a local database, it can reach, except Arslan's own ports and a proxy "
+                      "set in the Mac's settings.")
+#: #1149 review: what the model reads instead when such a command ran offline after all: Arslan's proxy couldn't start,
+#: or the ports it closes on this Mac (its own, the Mac's proxies) couldn't be read (closed, not open).
+UNREAD_FELL_OFFLINE_NOTE = ("ran offline in the sandbox, with no card: Arslan can't fully read this command, and it "
+                            "couldn't start its proxy or read which ports on this Mac to close, so the command had no "
+                            "network. A network error in its output is that, not the site.")
 
 
 async def _unread_goes_online(d) -> bool:

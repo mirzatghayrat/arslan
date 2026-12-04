@@ -25,11 +25,19 @@ Everything else, plain http included, goes to the one address Arslan checked, so
 into a LAN host or one of this Mac's ports.
 
 Known limits (SBX-6a review):
-- The denied loopback ports are a snapshot when a command starts. A listener Arslan opens later (a browser
-  tunnel, an OAuth callback) is reachable from a command already running; both are bounded (the tunnel takes
-  public destinations only, the callback needs its state and PKCE).
+- The denied loopback ports are a snapshot when a command starts. A listener Arslan opens later is reachable from a
+  command already running, or from a process it left running. A browser tunnel serves only its own browser's
+  processes (#1149 review, `browser_proxy.PublicTunnel`); an OAuth callback needs its state and PKCE. A command
+  Arslan can't read leaves nothing running in its process group (`terminal_exec`); a process that moves to a group or
+  session of its own (`set -m`, setpgid, setsid) escapes that. A browser's launch files are in Arslan's data, where no
+  command can write (round 2).
+- "Arslan's own ports" are this process's: a second copy of Arslan running on this Mac (a developer's) isn't one.
 - A local proxy this Mac doesn't announce (in the environment or `scutil`), such as Tor's SOCKS port or
-  `ssh -D`, is reachable through loopback like any dev server.
+  `ssh -D`, is reachable through loopback like any dev server (#1111). Nor is one announced only through a PAC file,
+  or a proxy app's other ports beside the one it set. Since v0.1.66 (the user's decision on #1104) this holds for
+  every command, one Arslan can't read included.
+- The proxy settings are read from the environment and `scutil`; when `scutil` can't be read, they are unknown and
+  the command runs offline, as with Arslan's own ports unknown.
 - A token is no secret from this Mac, but only the processes of its own run can use it (F1, `peer_process`).
 """
 from __future__ import annotations
@@ -86,20 +94,28 @@ def listening_ports() -> list[int] | None:
     return sorted(ports)
 
 
-def _scutil() -> str:
+def _scutil() -> str | None:
+    """`scutil --proxy`'s output, or None when it can't be read."""
     try:
-        return subprocess.run(["/usr/sbin/scutil", "--proxy"], capture_output=True, text=True, timeout=2).stdout
+        out = subprocess.run(["/usr/sbin/scutil", "--proxy"], capture_output=True, text=True, timeout=2)
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return None
+    return out.stdout if out.returncode == 0 else None
 
 
-def system_proxies() -> list[str]:
-    """The proxies this Mac is set to use: the environment's, then the system's (HTTP, HTTPS, SOCKS)."""
+def system_proxies() -> list[str] | None:
+    """The proxies this Mac is set to use: the environment's, then the system's (HTTP, HTTPS, SOCKS). None when the
+    system's can't be read (#1149 review), so the caller fails closed, as it does for Arslan's own ports."""
     urls = [os.environ[name] for name in _PROXY_ENV if os.environ.get(name)]
-    fields = dict(_SCUTIL_LINE.findall(_scutil()))
+    out = _scutil()
+    if out is None:
+        return None
+    fields = dict(_SCUTIL_LINE.findall(out))
     for kind, scheme in (("HTTP", "http"), ("HTTPS", "http"), ("SOCKS", "socks5")):
         host, port = fields.get(f"{kind}Proxy"), fields.get(f"{kind}Port")
         if fields.get(f"{kind}Enable") == "1" and host and port:
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"          # an IPv6 address, as a URL writes it (#1149 review)
             urls.append(f"{scheme}://{host}:{port}")
     return list(dict.fromkeys(urls))
 
@@ -600,7 +616,7 @@ async def port() -> int | None:
     if _loop is not loop:
         _proxy, _loop, _starting = None, loop, asyncio.Lock()
     async with _starting:
-        taken = await asyncio.to_thread(lambda: system_loopback_ports(system_proxies()))
+        taken = await asyncio.to_thread(lambda: system_loopback_ports(system_proxies() or ()))
         if _proxy is not None and _proxy.port in taken:
             await _proxy.close()                 # a system proxy now has its number: move (excluded_ports)
             _proxy = None

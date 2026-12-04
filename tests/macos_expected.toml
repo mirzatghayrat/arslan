@@ -636,6 +636,20 @@ markers = 2
 cases = 2
 xfail = 0
 
+# v0.1.66 (#1104, the user's decision 2026-12-04): an unread command reaches a local service on 127.0.0.1 and
+# ::1 but not Arslan's own ports or a proxy set on this Mac, measured on seatbelt, beside a read command.
+["server/test_unread_loopback_0166.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+# v0.1.66 (#1149 review): a command in the sandbox can't use a browser tunnel opened after it started (the tunnel serves
+# its own browser's processes only), measured on seatbelt.
+["server/test_unread_loopback_review_0166.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # 0.1.62 F4b (R1): a parent folder swapped for a link at the open is refused by the kernel
 # (O_NOFOLLOW_ANY exists on macOS 11+ only; elsewhere the second resolve is the guard).
 ["server/test_unread_online_0166.py"]

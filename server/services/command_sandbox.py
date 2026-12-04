@@ -583,7 +583,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      plugin_folder: Path | None = None, plugin_read: Path | None = None,
                      git_config_ok: bool = False, walk_root: Path | None = None,
                      open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
-                     unread: bool = False) -> str:
+                     unread: bool = False, decided: dict | None = None) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, no listening (the user's D1, 2026-11-01), and writes only to the writable roots.
@@ -592,7 +592,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     `sandbox_proxy`) and to loopback for dev servers, with no DNS inside. Loopback excludes every port Arslan
     listens on (`bound_ports`, read now when not given) and the system proxies' loopback ports
     (`system_proxies`, likewise), so neither is a way out round the proxy. Online with no proxy port, or with
-    Arslan's own ports unknown, is offline: closed, not open. `network` and `proxy_port` go to the base as given, and `denied_ports` adds to the
+    Arslan's own ports or the system proxies unknown, is offline: closed, not open. `network` and `proxy_port` go to the base as given, and `denied_ports` adds to the
     excluded ports (SBX-3p's and SBX-6p's harness pass them). `trust_service` (the user's setting
     `sandbox_system_certificates`, default off) grants macOS's certificate trust service in proxy mode only, the
     one thing it adds, as sandbox-runtime's `enableWeakerNetworkIsolation` does: Swift, Xcode's and Go's tools
@@ -665,16 +665,19 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if network in (NetworkMode.PROXY, NetworkMode.PORT_22):
         from server.services import sandbox_proxy
         bound = sandbox_proxy.listening_ports() if bound_ports is None else list(bound_ports)
-        if bound is None:
+        system = None if bound is None else (sandbox_proxy.system_proxies() if system_proxies is None
+                                             else list(system_proxies))
+        if system is None:              # #1149 review: the Mac's proxies unknown is offline, as Arslan's ports are
             network, proxy_port, denied_ports = NetworkMode.NONE, None, ()
         else:
-            system = sandbox_proxy.system_proxies() if system_proxies is None else list(system_proxies)
             denied_ports = tuple(sorted({*sandbox_proxy.excluded_ports(bound, system, proxy_port=proxy_port or 0),
                                          *denied_ports}))
     if network != NetworkMode.PROXY:
         proxy_port = None
+    if decided is not None:             # #1149 review: whether it went online, for what the model is told
+        decided["online"] = network == NetworkMode.PROXY
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
-                                denied_ports=denied_ports, ipc_prefix=ipc_prefix, loopback=not unread,
+                                denied_ports=denied_ports, ipc_prefix=ipc_prefix,
                                 terminals=False)    # v0.1.66: no terminal but the ptys it opens itself
     # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
@@ -847,7 +850,8 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             readable: list[Path] = (), copies: list[Path] = (), proxy_port: int | None = None,
             trust_service: bool = False, git_config_ok: bool = False,
             walk_root: Path | None = None, open_once: Path | None = None,
-            allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False) -> list[str] | None:
+            allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False,
+            decided: dict | None = None) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -863,7 +867,9 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
     SBX-5b: `open_once` goes to `commands_profile` as given (its ValueError propagates: the command doesn't start).
 
     S4b-0: each of `allowed` is pinned after them, like the work folder (`root_pin.Swapped` for a link or a swap), and
-    goes to `commands_profile` by its pinned real path (its ValueError propagates)."""
+    goes to `commands_profile` by its pinned real path (its ValueError propagates).
+
+    #1149 review: `decided`, when given, gets `online`: whether the profile lets it out through the proxy."""
     if not available():
         return None
     from server.services import run_temp
@@ -882,7 +888,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
                                     closed=closed, readable=readable, copies=copies, proxy_port=proxy_port,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
                                     open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
-                                    unread=unread)
+                                    unread=unread, decided=decided)
     except BaseException:
         root_pin.release(pins)
         raise

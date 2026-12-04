@@ -59,6 +59,13 @@ this into `docs/releases/v0.1.66.md`.
 - Arslan can now look at a picture on your Mac when it opens one: a screenshot or photo goes to the model as an
   image instead of unreadable text, so comparing two screenshots no longer takes a dozen text-recognition steps.
   Other files that aren't text, such as a PDF or a zip, get a short note instead of their bytes (#1135).
+- A command Arslan can't fully read (a script it runs, for example) now runs in the sandbox online with no card, but
+  reaches only sites you approved on the internet: the package registries and GitHub, Settings › Sites, sites you
+  named in the conversation, and sites you remembered. Any other site is refused, and you're asked about it after
+  the run. Before, it ran offline, and went online only after a card when it asked for the network. It can also
+  reach servers on this Mac, such as a dev server or a local database, except Arslan's own ports and a proxy set in
+  System Settings; a local proxy that isn't set there is a known issue, below. When it ends, a background job it
+  started in its own process group is stopped, and Arslan is told so (#1104, #1149).
 - With an HTTP or HTTPS system proxy on your Mac (Clash and the like), commands in the sandbox reach sites such as
   YouTube and Google when the Mac's own DNS gives wrong answers for them, as Tailscale's DNS or a polluted ISP resolver
   can. Arslan refused them as "local or non-public" because of the Mac's answer; on that path Arslan no longer judges
@@ -89,8 +96,11 @@ this into `docs/releases/v0.1.66.md`.
 - A command in the sandbox can reach any port on this Mac that a local program listens on, a local proxy included,
   as it can a local dev server. If you run a proxy that doesn't set itself as the Mac's proxy (Tor, `ssh -D`, a proxy app in TUN mode),
   a command can reach the internet through it, including sites Arslan would otherwise refuse after reading a web
-  page. This holds in every mode but Plan, where commands run offline. Meanwhile, quit such a proxy while Arslan
-  works, or set it as the Mac's proxy in System Settings (a proxy set there is closed to commands). How to fix it
+  page, and a command Arslan can't fully read, which otherwise reaches only sites you approved, can reach any site
+  through it with no card. Every command in the sandbox also reaches the other services listening on this Mac, such
+  as a browser's remote-debugging port, Docker's API or a database. This holds in every mode but Plan, where commands run offline. Meanwhile, quit such a proxy while Arslan
+  works, or set it as the Mac's proxy in System Settings (the port set there is closed to commands; a proxy app's
+  other ports, and a proxy set only through an automatic proxy configuration file, are not). How to fix it
   is being decided (#1111).
 - With your home folder (or a folder holding it) as the working folder, Arslan's file tools can read credential
   files its commands can't: `read_file` reads `~/.npmrc`, `~/.netrc`, `~/.aws/credentials`, `~/.ssh/config` and the

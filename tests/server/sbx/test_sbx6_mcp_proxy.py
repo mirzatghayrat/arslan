@@ -103,25 +103,33 @@ def test_a_declared_server_is_told_only_arslans_proxy(tmp_path, ports):
     assert '(allow network-outbound (remote tcp "localhost:41000"))' in args[1]
 
 
-def test_wrap_closes_arslans_ports_and_this_macs_proxies_itself(tmp_path, ports):
+def test_wrap_closes_arslans_ports_and_this_macs_proxies_itself(tmp_path, ports, monkeypatch):
     """#771 review: started the product's way, a server's profile denies the ports Arslan listens on and every
     announced system proxy's loopback port, read by `wrap` (no caller passes them), so neither is a way round
     Arslan's proxy."""
     ports["system"] = ["http://127.0.0.1:7891", "socks5://someone:pw-for-this-test@[::1]:7892"]
+    reads, read = [], sandbox_proxy.system_proxies
+    monkeypatch.setattr(sandbox_proxy, "system_proxies", lambda: reads.append(1) or read())
     _, args, env, _ = _wrap(tmp_path, {"PATH": "/usr/bin"}, network=True, proxy_port=41000)
+    assert len(reads) == 1                 # #1149 round 2: `wrap` reads them once and hands them to `profile`
     for port in (8741, 7891, 7892):
         assert f'(deny network-outbound (remote tcp "localhost:{port}"))' in args[1], port
     assert '(allow network-outbound (remote tcp "localhost:41000"))' in args[1]
     assert "pw-for-this-test" not in json.dumps(env) + "".join(args)
 
 
-@pytest.mark.parametrize("sandbox,known", [({"network": False, "proxy_port": 41000}, True), ({"network": True}, True),
-                                           ({"network": True, "proxy_port": 41000}, False)],
-                         ids=["undeclared", "no-proxy", "ports-unknown"])
-def test_a_server_with_no_way_out_is_told_no_proxy(tmp_path, ports, sandbox, known):
-    if not known:
-        ports["bound"] = None              # #771 review: an unreadable port list is offline, never an empty one
+@pytest.mark.parametrize("sandbox,unknown", [({"network": False, "proxy_port": 41000}, None), ({"network": True}, None),
+                                             ({"network": True, "proxy_port": 41000}, "bound"),
+                                             ({"network": True, "proxy_port": 41000}, "system")],
+                         ids=["undeclared", "no-proxy", "ports-unknown", "proxies-unknown"])
+def test_a_server_with_no_way_out_is_told_no_proxy(tmp_path, ports, sandbox, unknown, monkeypatch):
+    if unknown:
+        ports[unknown] = None              # #771 review, #1149: an unreadable list is offline, never an empty one
+    reads = []
+    monkeypatch.setattr(sandbox_proxy, "system_proxies",
+                        lambda: reads.append(1) or (None if ports["system"] is None else list(ports["system"])))
     _, args, env, _ = _wrap(tmp_path, {"PATH": "/usr/bin"}, **sandbox)
+    assert len(reads) <= 1                 # #1149 round 2: read once, never again by `profile` after a failure
     assert not {*_PROXY_NAMES, "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"} & set(env)
     assert "(deny network*)" in args[1]
 
