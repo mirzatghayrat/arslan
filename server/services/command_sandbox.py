@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.services import root_pin, run_later
-from server.services.sandbox_profile import (BROWSER_SOCKETS, BSD_PTYS, TTY_DEVICES, NetworkMode, Profile,
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile,
                                              default_deny_profile, file_or_folder, literal, real as _real, regex,
                                              subpath)
 
@@ -736,7 +736,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if trust_service and network == NetworkMode.PROXY:
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
-    after.allow_paths("file-read*", map(_real, copies), literal)
+    after.allow_paths("file-read*", given_copies(copies), literal)
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
 
@@ -950,11 +950,6 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     ours = [file_or_folder(p) for p in arslan_protected()]
     rules.deny("file-read* file-write*", *ours)
     rules.deny("network-outbound", *ours)
-    # #1154 review P2: the browsers' Playwright control sockets, which drive the agent browser and its signed-in
-    # profile (closed above with Arslan's data), live in short /tmp folders; closed out here too, files and connects,
-    # at their own path only (`BROWSER_SOCKETS`: a socket moved off it is not held, #1156)
-    rules.deny("file-read* file-write*", BROWSER_SOCKETS)
-    rules.deny("network-outbound", BROWSER_SOCKETS)
     # SBX-5 CAP6b: the skill and plugin folders are closed outside too (CAP6a); the user's secrets stay open.
     rules.deny("file-read* file-write*", *(file_or_folder(p) for p in cap6b_folders(plugin_folder)))
     # SBX-5a (#772 review): everything is writable out here, so every folder above those is held. HR-1 (#813 review
@@ -989,8 +984,28 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
         rules.deny("file-write*", *map(literal, held))
     if hold is not None and hold.by_name:
         rules.deny("file-write*", *hold.by_name)
-    rules.allow_paths("file-read*", map(_real, copies), literal)
+    rules.allow_paths("file-read*", given_copies(copies), literal)
     return rules.text()
+
+
+def given_copies(copies) -> list[Path]:
+    """The saved copies a profile opens to read, by real path. #1156 (the audit's C): each must be a saved tool output,
+    a regular file (`lstat`: not a link) directly in `tool_outputs.outputs_dir()`, which is inside Arslan's data, so a
+    profile never opens another file there (a browser's launch folder among them). One that isn't raises ValueError;
+    one gone since it was given is left out."""
+    from server.services import tool_outputs
+    folder = os.path.realpath(tool_outputs.outputs_dir())
+    opened = []
+    for copy in copies:
+        try:
+            held = os.lstat(copy)
+        except FileNotFoundError:
+            continue
+        real = os.path.realpath(copy)
+        if not stat.S_ISREG(held.st_mode) or os.path.dirname(real) != folder:
+            raise ValueError(f"{copy} isn't a saved tool output")
+        opened.append(Path(real))
+    return opened
 
 
 def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),

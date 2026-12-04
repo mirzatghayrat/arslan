@@ -550,7 +550,9 @@ def _refuse_arslan_data(path: Path, user_path, roots, *, verb: str, allowed: Pat
             and _within(path, data / "workspace")):
         return
     for folder in command_sandbox.arslan_protected():
-        if _within(path, folder):
+        # #1158 P3-7: a write also never takes a folder that holds Arslan's data (no file tool moves a folder today;
+        # a read may list one, a work folder holding it, so this is for writes only)
+        if _within(path, folder) or (verb == "write" and _within(folder, path)):
             what = "its keys, settings, skills, plugins or data folder" if verb == "write" else "its keys or settings"
             raise ArslanData(f"refusing to {verb} {user_path}: it is Arslan's own data ({what}), which Arslan's file "
                              "tools never read or change, in any mode")

@@ -1,12 +1,13 @@
-"""0.1.45 Arslan's own browser: a visible Chromium the user can watch.
+"""0.1.45 Arslan's own browser, the one the model works pages in.
 
-Built on the same managed runtime as previews (@playwright/mcp + a managed
-Chromium, set up once in Settings > Advanced) and the same public-only proxy
-(no localhost / LAN). Differences from the preview, on purpose:
+Built on the same managed runtime as previews (@playwright/mcp + the pinned
+Chromium headless shell, set up once in Settings > Advanced) and the same
+public-only proxy (no localhost / LAN). Differences from the preview, on purpose:
 
-- headed and persistent: the window is visible and keeps its own profile
-  (`<data>/agent_browser/profile`), so the USER logs in once, themselves, and
-  later work can use that session. Arslan never types a password.
+- persistent: it keeps its own profile (`<data>/agent_browser/profile`), so the
+  cookies sites set while it browses stay for later work. It is headless (the
+  pinned build has no window), and nobody signs in to it by hand (#1157): what
+  its profile holds comes from the model's own browsing.
 - page scripts run (real sites need them); downloads stay off.
 - only a fixed set of Playwright tools is ever called — no script evaluation,
   cookies/storage, network routing, uploads or tracing.
@@ -17,10 +18,10 @@ entered and left in the same task); calls are queued to it.
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 import json
 import logging
 import re
-import tempfile
 from pathlib import Path
 
 from server import config
@@ -88,45 +89,65 @@ class _Worker:
                         "--proxy-bypass", "<-loopback>", "--output-dir", str(output),
                         "--image-responses", "omit", "--viewport-size", "1280x860",
                         "--timeout-navigation", "30000", "--timeout-action", "8000"]
-                # Unix socket paths are limited (~104 bytes on macOS); the data dir is too deep, so Playwright's sockets go
-                # to a short /tmp directory, removed with the browser. Playwright's temp files go to the launch folder (round 3,
-                # audit P2-5: in /tmp a command whose work folder held /tmp could write them).
                 # #1149 review: the tunnel serves this browser only; its pid is written as it starts, in a folder of
-                # Arslan's data (round 2: no command can write it, as one could in /tmp).
-                with (tempfile.TemporaryDirectory(prefix="arslan-ab-", dir="/tmp") as short,
-                      browser_proxy.launch_folder() as launch):
+                # Arslan's data (round 2: no command can write it, as one could in /tmp). Playwright's temp files go there
+                # too (round 3). #1156: so does its control socket: the MCP runs in that folder and binds the socket by
+                # a short relative name (`browser_proxy.mcp_place`; its absolute path is too long for a Unix socket),
+                # and `seal` takes its name once the browser is up and after every call.
+                with browser_proxy.launch_folder() as launch:
                     pidfile = launch / "browser.pid"
                     # #1154 review P3-7: its settings created new in the launch folder, as the preview's
                     cfg = launch / "browser.json"
                     browser_proxy.write_launch_file(cfg, settings)
                     args = browser_proxy.recorded([*args, "--config", str(cfg)], pidfile)
-                    params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(profile.parent),
+                    params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(launch),
                         env={"PATH": "/usr/bin:/bin", "HOME": str(profile.parent), "TMPDIR": str(launch),
-                             "PWTEST_SOCKETS_DIR": short, "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers")})
+                             "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers"), **browser_proxy.mcp_place(launch)})
                     async with stdio_client(params) as (read, write):
                         async with ClientSession(read, write) as client:
                             await client.initialize()
-                            proxy.serve(browser_proxy.read_root(pidfile))     # written before its exec
-                            ready.set_result(True)
-                            while True:
-                                tool, arguments, future = await self.queue.get()
-                                try:
-                                    result = await client.call_tool(tool, arguments)
-                                    text = " ".join(getattr(part, "text", "") for part in result.content)
-                                    if result.isError:
-                                        future.set_exception(RuntimeError(text[:1500] or "browser action failed"))
-                                    else:
-                                        found = _PAGE_URL.search(text)
-                                        if found:
-                                            self.url = found.group(1)
-                                        future.set_result(text)
-                                except Exception as exc:  # noqa: BLE001 — one failed call never kills the browser
-                                    if not future.done():
-                                        future.set_exception(exc)
+                            try:
+                                # #1156: the browser starts on the first call; Arslan makes it, on a page that needs no
+                                # network (the tunnel serves nobody yet), and unnames its socket before anything else.
+                                # Never one of the model's steps.
+                                await client.call_tool("browser_navigate", {"url": "about:blank"})
+                                browser_proxy.seal(launch, first=True)
+                                proxy.serve(browser_proxy.read_root(pidfile))     # written before its exec
+                                ready.set_result(True)
+                                while True:
+                                    await self._serve_one(client, launch)
+                            finally:
+                                with suppress(browser_proxy.SocketLeft):
+                                    browser_proxy.seal(launch)      # #1156: once more at close
         except Exception as exc:  # noqa: BLE001
             if not ready.done():
                 ready.set_exception(exc if isinstance(exc, BrowserUnavailable) else BrowserUnavailable(str(exc)))
             logger.warning("agent browser stopped: %s", type(exc).__name__)
+
+    async def _serve_one(self, client, launch) -> None:
+        """One queued call. #1156: a relaunch binds a new socket, so after every call (a failure, a time limit or a
+        cancel too) its name is taken before the result goes back; one that can't be stops the browser."""
+        tool, arguments, future = await self.queue.get()
+        try:
+            try:
+                result = await client.call_tool(tool, arguments)
+            finally:
+                browser_proxy.seal(launch)
+            text = " ".join(getattr(part, "text", "") for part in result.content)
+            if result.isError:
+                future.set_exception(RuntimeError(text[:1500] or "browser action failed"))
+            else:
+                found = _PAGE_URL.search(text)
+                if found:
+                    self.url = found.group(1)
+                future.set_result(text)
+        except browser_proxy.SocketLeft as exc:
+            if not future.done():
+                future.set_exception(BrowserUnavailable(f"stopped: {exc}"))
+            raise                                                  # the browser stops
+        except Exception as exc:  # noqa: BLE001 — one failed call never kills the browser
+            if not future.done():
+                future.set_exception(exc)
 
     async def close(self) -> None:
         if self.task is not None and not self.task.done():

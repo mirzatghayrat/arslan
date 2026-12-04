@@ -372,11 +372,18 @@ markers = 6
 cases = 30
 xfail = 0
 
-# v0.1.66 (the #1149 follow-up): the start time a browser tunnel checks is the kernel's, as `ps -o lstart` reads it;
-# the outside floor refuses a connect to the browsers' Playwright socket by every path (#1154 review), on seatbelt.
+# v0.1.66 (#1156): no profile Arslan builds reaches a browser's control socket in its launch folder (connect, also
+# through a link, link, rename or unlink it, rename a folder above it, plant a link), one case per kind of profile, on
+# seatbelt.
+["server/test_browser_socket_1156.py"]
+markers = 1
+cases = 5
+xfail = 0
+
+# v0.1.66 (the #1149 follow-up): the start time a browser tunnel checks is the kernel's, as `ps -o lstart` reads it.
 ["server/test_browser_tunnel_followup_0166.py"]
-markers = 2
-cases = 2
+markers = 1
+cases = 1
 xfail = 0
 
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.

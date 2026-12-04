@@ -171,12 +171,14 @@ def test_the_writable_devices_are_the_bases_and_other_apps_data_is_closed(home):
         assert f'(subpath "{command_sandbox._real(home / name)}")' in closed, name
 
 
-def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_closed_again(home):
+def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_closed_again(home, monkeypatch):
     desk = home / "Desktop"
     for folder in ("Desktop/ws/.ssh", "Desktop/proj", "Library/Application Support/Arslan"):
         (home / folder).mkdir(parents=True)
     copy = home / "Library/Application Support/Arslan/out.txt"
     copy.write_text("x")
+    from server.services import tool_outputs              # #1156: a copy is a saved output, in their folder
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: copy.parent.resolve())
     text = command_sandbox.commands_profile(desk / "ws", closed=[desk], readable=[desk / "proj"], copies=[copy])
     base = _base_for(home, NetworkMode.NONE)
     assert not text.startswith(base)                        # the closed Desktop is part of the base's text
@@ -273,7 +275,7 @@ async def test_the_work_folder_the_devices_and_a_pty_still_work(tmp_path):
 
 @pytest.mark.macos
 @macos
-async def test_a_work_folder_inside_a_closed_folder_and_a_saved_copy_still_work(tmp_path):
+async def test_a_work_folder_inside_a_closed_folder_and_a_saved_copy_still_work(tmp_path, monkeypatch):
     """0.1.59 and S2a-1 piece 5 on the base: the base closes `closed` and the protected paths last, and 3a's
     rules after it reopen the work folder and the copy, under real seatbelt."""
     desk = tmp_path / "Desktop"
@@ -281,6 +283,8 @@ async def test_a_work_folder_inside_a_closed_folder_and_a_saved_copy_still_work(
     ws.mkdir(parents=True)
     copy = tmp_path / "saved-output.txt"
     copy.write_text("kept")
+    from server.services import tool_outputs              # #1156: a copy is a saved output, in their folder
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: tmp_path.resolve())
     result = await terminal_exec.run(f"echo hi > made.txt && cat made.txt '{copy}'", cwd=ws, sandbox=True,
                                      closed=[desk, tmp_path], copies=[copy])
     assert result["sandbox"] == "workspace" and result["ok"], result
