@@ -472,7 +472,8 @@ def _browser_env(env, pidfile):
     assert env["PWTEST_SOCKETS_DIR"].startswith("/tmp/arslan-") and len(env["PWTEST_SOCKETS_DIR"]) < 40
     # #1154 review P2: the folder the outside floor closes (`sandbox_profile.BROWSER_SOCKETS`)
     pattern = re.search(r'#"(.*)"', sandbox_profile.BROWSER_SOCKETS).group(1)
-    assert re.match(pattern, os.path.realpath(env["PWTEST_SOCKETS_DIR"]))
+    # as macOS resolves it (/tmp is /private/tmp there, and seatbelt matches the resolved path; Linux CI has no link)
+    assert re.match(pattern, "/private/tmp/" + Path(env["PWTEST_SOCKETS_DIR"]).name)
 
 
 async def test_the_previews_home_and_temp_are_in_its_launch_folder(monkeypatch, tmp_path):
