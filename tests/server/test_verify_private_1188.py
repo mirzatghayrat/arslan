@@ -318,7 +318,8 @@ def test_every_preset_closes_the_verify_root(box, tmp_path):
 @MAC
 async def test_the_run_cannot_hard_link_the_original_into_its_area(box):
     """What `_remove_tree` relies on: every inode in an area is the run's own. A link to the original project's file
-    (readable to the run, not writable) is refused. CONTROL: one to its own copy's file is made."""
+    is refused: the project is in closed Documents, so the run reads it only by #1182's literal grant, which is for
+    reading, never for linking. CONTROL: one to its own copy's file is made."""
     _project(box["proj"], f"""
 print('RC-ORIGINAL', subprocess.run(['/bin/ln', {str(box['proj'] / 'secret.txt')!r}, 'a']).returncode)
 print('RC-OWN', subprocess.run(['/bin/ln', 'secret.txt', 'b']).returncode)

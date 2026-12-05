@@ -924,7 +924,8 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
     except BaseException:
         root_pin.release(pins)
         raise
-    return [_SANDBOX_EXEC, "-f", str(write_pinned(text, pins))]
+    # #1182: a caller's carried pins (verify's literal grant) are checked right before the spawn with these
+    return [_SANDBOX_EXEC, "-f", str(write_pinned(text, [*pins, *root_pin.carried_pins()]))]
 
 
 def _pin_all(names, *, extra=()) -> list[root_pin.Pin]:
