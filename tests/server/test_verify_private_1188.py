@@ -45,7 +45,8 @@ def box(tmp_path, monkeypatch):
     (home / "W2" / "own.txt").write_text("W2-OWN")
     proj = home / "Documents" / "proj"
     proj.mkdir(parents=True)
-    return {"home": home, "temp": temp, "proj": proj, "w2": home / "W2", "closed": [home / "Documents"]}
+    return {"home": home, "temp": temp, "proj": proj, "w2": home / "W2", "closed": [home / "Documents"],
+            "top": tmp_path.resolve()}
 
 
 def _project(proj: Path, body: str) -> None:
@@ -776,3 +777,104 @@ def test_a_failing_acl_or_flag_step_never_stops_the_removal_or_the_sweep(box, mo
     assert not any(root.iterdir()), list(root.iterdir())
     assert box["w2"].is_dir() and (box["w2"] / "own.txt").read_text() == "W2-OWN"     # the link's target is kept
     assert not notes
+
+
+
+@pytest.mark.macos
+@MAC
+async def test_a_work_folder_holding_the_temp_folder_cant_verify_another_runs_area(box):
+    """#1188 review (F1): run A waits; run B, whose work folder holds the temp folder (as `/` or `/private` would), asks
+    to verify A's copy. Refused with nothing copied: verify's root is a place the copy never carries. On c2386f1b7 the
+    server copied A's live area and B's test printed A's file. CONTROL: B verifies an ordinary project there."""
+    _project(box["proj"], _WAITS)
+    task = asyncio.ensure_future(_verify(box))
+    marker = await _until_marker(box)
+    copy = marker.parent
+    try:
+        (copy / "test_aa.py").write_text("def test_z():\n    print(open('secret.txt').read()); assert False\n")
+        out = await project_verify.run(copy, network=False, why="", timeout_s=60, closed=box["closed"], readable=[],
+                                       conversation_id=None, job_id=None, workspace=box["top"])
+        print("PROBE F1:", out.get("code"), CANARY in _stdout(out))
+        assert out.get("code") == "protected" and CANARY not in _stdout(out)
+        other = box["top"] / "other"
+        other.mkdir()
+        _project(other, "pass")
+        ctl = await project_verify.run(other, network=False, why="", timeout_s=60, closed=box["closed"], readable=[],
+                                       conversation_id=None, job_id=None, workspace=box["top"])
+        assert ctl.get("code") != "protected" and "DONE" in _stdout(ctl)
+    finally:
+        (copy / "release").write_text("go")
+        await task
+
+
+def _mount(image_dir: Path, where: Path) -> bool:
+    """A scratch 4 MB disk image attached at `where` (made here), or False where hdiutil can't."""
+    import subprocess as sp
+    image = image_dir / "disk.dmg"
+    made = sp.run(["/usr/bin/hdiutil", "create", "-quiet", "-size", "4m", "-fs", "HFS+", "-volname", "t1188",
+                   str(image)], capture_output=True)
+    if made.returncode != 0:
+        return False
+    where.mkdir(parents=True, exist_ok=True)
+    return sp.run(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(where), str(image)],
+                  capture_output=True).returncode == 0
+
+
+def _detach(where: Path) -> None:
+    import subprocess as sp
+    sp.run(["/usr/bin/hdiutil", "detach", "-quiet", "-force", str(where)], capture_output=True)
+
+
+@pytest.mark.macos
+@MAC
+def test_removal_never_crosses_a_mount_point(box, tmp_path):
+    """#1188 review (F2): a disk mounted inside an area (only something outside the sandbox can mount one) is left as
+    it is and counted; the rest of the area goes."""
+    area = tmp_path / "area"
+    (area / "project").mkdir(parents=True)
+    (area / "project" / "mine.txt").write_text("x")
+    mounted = area / "project" / "mnt"
+    if not _mount(tmp_path, mounted):
+        pytest.skip("hdiutil can't attach a scratch image here")
+    try:
+        (mounted / "theirs.txt").write_text("THEIRS")
+        assert os.stat(mounted).st_dev != os.stat(area).st_dev          # CONTROL: it is another disk
+        left = project_verify._remove_tree(area)
+        assert left and (mounted / "theirs.txt").read_text() == "THEIRS"
+        assert not (area / "project" / "mine.txt").exists()
+    finally:
+        _detach(mounted)
+    assert project_verify._remove_tree(area) == 0
+
+
+@pytest.mark.macos
+@MAC
+def test_an_old_copy_on_another_disk_is_not_ours(box, tmp_path, monkeypatch):
+    """#1188 review (F2): a folder of the old shape that is a disk mounted in the temp folder isn't taken for one."""
+    monkeypatch.setattr(project_verify, "_OLD_IDLE_S", 0)
+    mounted = box["temp"] / "arslan-verify-mnt00001"
+    if not _mount(tmp_path, mounted):
+        pytest.skip("hdiutil can't attach a scratch image here")
+    try:
+        (mounted / "proj").mkdir()
+        (mounted / "proj" / "theirs.txt").write_text("THEIRS")
+        os.chmod(mounted, 0o700)
+        assert os.lstat(mounted).st_mode & 0o777 == 0o700                # CONTROL: the shape is right otherwise
+        notes = project_verify.sweep()
+        assert (mounted / "proj" / "theirs.txt").read_text() == "THEIRS"
+        assert any("mnt00001" in note and "isn't certainly one" in note for note in notes)
+    finally:
+        _detach(mounted)
+
+
+@pytest.mark.macos
+@MAC
+async def test_what_the_sweep_left_is_told_to_one_run_only(box, monkeypatch):
+    """#1188 review (M14): `cleanup_at_start` reaches the next verify run once, not every run after it."""
+    _old(box, "arslan-verify-wide0002", mode=0o755)
+    notes = project_verify.sweep()
+    assert notes
+    _project(box["proj"], "pass")
+    first, second = await _verify(box), await _verify(box)
+    assert first.get("cleanup_at_start") == notes
+    assert "cleanup_at_start" not in second

@@ -472,9 +472,11 @@ def app_data_folders() -> list[tuple[str, Path]]:
 
 def closed_to_reads(closed=()) -> list[Path]:
     """The folders a sandboxed command can't read, for server code that reads for it (`move_report`'s summary): the
-    user's closed folders, the protected paths, other apps' data and (#1168 review) every Trash."""
+    user's closed folders, the protected paths, other apps' data, (#1168 review) every Trash and (#1188 review, F1)
+    verify's root."""
+    from server.services import run_temp
     from server.services.sandbox_profile import trash_paths
-    return [*closed, *default_protected(), *app_data(), *trash_paths()]
+    return [*closed, *default_protected(), *app_data(), *trash_paths(), _real(run_temp.verify_root())]
 
 
 def app_data() -> list[Path]:

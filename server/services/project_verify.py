@@ -281,12 +281,13 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
 
 
 def _closed() -> list[Path]:
-    """The paths the sandbox keeps closed that a copy must never carry: protected, cap6b and other apps' data, and
-    (#1168) every Trash, which every profile closes."""
-    from server.services import command_sandbox
+    """The paths the sandbox keeps closed that a copy must never carry: protected, cap6b and other apps' data, (#1168)
+    every Trash, which every profile closes, and (#1188 review, F1) verify's root, so a work folder that holds the temp
+    folder can't have the server copy another run's live area."""
+    from server.services import command_sandbox, run_temp
     from server.services.sandbox_profile import trash_paths
     return [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data(),
-            *trash_paths()]
+            *trash_paths(), run_temp.verify_root()]
 
 
 def _inside_closed(fd: int, also=()) -> bool:
@@ -401,6 +402,7 @@ def sweep() -> list[str]:
             except Exception:  # noqa: BLE001 — one entry never stops the sweep (#1188 audit)
                 left = 1
             if not left:
+                logger.warning("verify sweep: removed %s, a copy an earlier Arslan left", path)    # #1188 review
                 continue
             os.rename(path, root / f"old-{entry.name}")
             notes.append(f"{path}, a copy an earlier Arslan left, couldn't be removed: moved into the verify folder, "
@@ -441,6 +443,8 @@ def _old_copy(path: Path) -> bool:
     try:
         st = os.lstat(path)
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700:
+            return False
+        if st.st_dev != os.stat(path.parent).st_dev:        # #1188 review (F2): not a disk mounted there
             return False
         fd = os.open(path, _FOLDER)
     except OSError:
@@ -540,6 +544,7 @@ def _remove_tree(path: Path) -> int:
         top = os.open(path, _FOLDER)
     except FileNotFoundError:
         return 0
+    disk = os.fstat(top).st_dev           # #1188 review (F2): never past a mount point; what's mounted is left, counted
     try:
         _no_acl(top)
     except Exception:  # noqa: BLE001 — best effort (#1188 audit): a failing ACL step never stops the removal
@@ -562,6 +567,9 @@ def _remove_tree(path: Path) -> int:
                 except FileNotFoundError:
                     continue
                 if (st.st_dev, st.st_ino) in stuck:
+                    continue
+                if st.st_dev != disk:
+                    stuck.add((st.st_dev, st.st_ino))
                     continue
                 try:
                     _unlock(fd, name, st)
