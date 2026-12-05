@@ -5,6 +5,7 @@ words, keeps the card it had ("permanent" outside the sandbox, the sandbox's in 
 the Trash or empties it.
 """
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -232,6 +233,7 @@ def ws(home, tmp_path):
     (ws / "x").write_text("x")
     (home / "outdir").mkdir()
     (ws / "link").symlink_to(home / "outdir")
+    (home / "Documents").mkdir(exist_ok=True)
     return ws
 
 
@@ -306,14 +308,14 @@ _ROUND2 = [
     # what can't be told keeps main's card
     ("env -C / rm x", "unsure"), ("sudo -u x rm ~/y", "unsure"), ("cd - && rm x", "unsure"),
     ("pushd /tmp && popd && rm x", "unsure"), ("CDPATH=~ cd Documents && rm x", "unsure"), ("find -L . -delete", "unsure"),
-    ("rm -rf */../x", "unsure"), ("rm -rf '~/x'", "unsure"), ('rm "x', "unsure"),
+    ("rm -rf */../x", "inside"), ("rm -rf '~/x'", "unsure"), ('rm "x', "unsure"),   # */../x: expanded on disk, as bash
 ]
 
 
 @pytest.mark.parametrize("command,expect", _ROUND2)
 def test_round_2_rows_read_as_the_shell_and_the_kernel_would(ws, home, command, expect):
     (home / "outdir" / "victim").mkdir()
-    (home / "Documents").mkdir()
+    (home / "Documents").mkdir(exist_ok=True)
     found = dt.reach(command, ws)
     got = "outside" if found.outside else "unsure" if found.unsure else "inside"
     assert got == expect and not found.protected, (command, found)
@@ -345,6 +347,8 @@ def test_through_a_link_is_said(ws, home):
     assert dt.reach("rm -rf link/../victim", ws).outside == (f"{home.resolve()}/victim (through a link)",)
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a disk that ignores case (the Mac's)")
 def test_another_letter_case_is_judged_by_identity(ws, home, monkeypatch):
     """On a Mac's disk `.ARSLAN` is `.arslan`, and the work folder in capitals is the work folder: by identity, a glob
     or `find` into Arslan's data is refused as its own data, and a target inside the work folder spelled in capitals
@@ -527,7 +531,10 @@ async def test_with_no_working_folder_only_arslan_s_own_data_is_refused_at_the_g
 
 
 #: #1207 round 2 through the gate, with the sandbox off and on: what main ran still runs, what reaches outside doesn't.
-_GATE_ROWS = [("find . -name '*.pyc' -delete", "runs"), ("rm -f x 2> /dev/null", "runs"),
+_GATE_ROWS = [("cd link && cd .. && rm -rf build", "runs"), ("pushd -n /tmp && rm -rf build", "runs"),
+              ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "runs"), ("cd /tmp | true; rm -rf build", "runs"),
+              ("echo $(rm -rf /tmp/zz-sub)", "refused"),
+              ("find . -name '*.pyc' -delete", "runs"), ("rm -f x 2> /dev/null", "runs"),
               ("rm -f x > /dev/null 2>&1", "runs"), ("rm -rf build\nls /usr/lib", "runs"),
               ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "runs"),
               ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "runs"), ("rm -rf build \\\ndist", "runs"),
@@ -552,3 +559,114 @@ async def test_round_2_rows_through_the_gate(monkeypatch, _work_folder, tmp_path
 async def test_a_nul_byte_is_refused_not_a_crash(monkeypatch):
     ex, asked = await _run(monkeypatch, {"command": "rm x\x00; rm ~/y"}, sandbox_on=False)
     assert ex.ran == [] and asked == []
+
+
+
+# ── #1207 round 3 ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def tree(ws, home):
+    (ws / "real").mkdir()
+    (ws / "build").mkdir(exist_ok=True)
+    (home / "outdir" / "victim").mkdir(parents=True, exist_ok=True)
+    (home / "Documents" / "old").mkdir(parents=True, exist_ok=True)
+    (home / "alias-sub").symlink_to(ws / "sub")
+    (ws / "Documents").mkdir()                     # so a bare `cd Documents` reads differently under CDPATH
+    return ws
+
+
+def _verdict(found) -> str:
+    return "protected" if found.protected else "outside" if found.outside else "unsure" if found.unsure else "inside"
+
+
+_ROUND3 = [
+    # the two blockers: a `cd` is kept as the shell keeps it (logical), and `pushd -n` doesn't move
+    ("cd link && cd .. && rm -rf build", "inside"), ("cd real && cd ../link && cd .. && rm -rf build", "inside"),
+    ("pushd -n ~/Documents && rm -rf old", "inside"), ("cd ~/alias-sub && cd .. && rm -rf x", "outside"),
+    ("cd -P link && cd .. && rm -rf build", "outside"), ("cd link/../missing && rm -rf build", "unsure"),
+    # the audit's false refusals: a substitution stays in its word, quoted or not; a `cd` that doesn't move the shell
+    ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "inside"), ("cd /tmp | true; rm -rf build", "inside"),
+    ("cd /tmp & rm -rf build", "inside"), ("cd /tmp/zz-missing || true; rm -rf build", "unsure"),
+    # substitutions are read, as subshells where they stand
+    ("echo $(rm -rf ~/x)", "outside"), ('echo "$(rm -rf ~/x)"', "outside"), ("echo `rm -rf ~/x`", "outside"),
+    ("cat <(rm -rf ~/x)", "outside"), ("echo hi > >(rm -rf ~/x)", "outside"),
+    ("x=$(cd ~/Documents && rm -rf old)", "outside"), ("x=$(cd ~/Documents); rm -rf build", "inside"),
+    ("cat <<E\n$(rm -rf ~/x)\nE", "outside"), ("cat <<'E'\n$(rm -rf ~/x)\nE", "inside"),
+    ("cat <<-E\n\tE\nrm -rf /tmp/zz-abs", "outside"),                    # R6: a tab before the delimiter ends it
+    ("echo $'it\\'s' ; rm -rf ~/x", "outside"),
+    # braces and a glob in a folder on the way, as bash expands them
+    ("rm -rf {build,/tmp/zz-abs}", "outside"), ("rm -rf {~/a,build}", "outside"), ("rm -rf {.,..}/x", "outside"),
+    ("rm -rf {a,b}", "inside"), ("rm -rf {1..3}", "unsure"), ("rm -rf */victim", "outside"),
+    # find's own forms
+    ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "outside"), ("find {ws} -delete", "outside"),
+    ("find . -delete", "inside"), ("find {ws} -name x -delete", "inside"), ("find . -execdir rm {} +", "unsure"),
+    # launchers read through, and those that aren't
+    ("command -p rm -rf ~/x", "outside"), ("exec -a x rm -rf ~/x", "outside"), ("nice -n5 rm -rf ~/x", "outside"),
+    ("caffeinate rm -rf ~/x", "outside"), ("caffeinate -t 5 rm -rf ~/x", "outside"), ("arch -arm64 rm -rf ~/x", "outside"),
+    ("sh -c 'rm -rf ~/x'", "inside"), ("eval 'rm -rf ~/x'", "inside"),
+    # what the reader can't follow adds nothing
+    ("true |& rm -rf ~/x", "unsure"), ("rm -rf ~/x &>> log", "unsure"),     # bash 3.2 can't parse either: nothing runs
+    ("((y=1<<2))\nrm -rf ~/x", "unsure"), ("let n=1<<3\nrm -rf ~/x", "unsure"), ("case x in x) rm -rf ~/x ;; esac", "unsure"),
+    ("function f { rm -rf ~/x; }; f", "unsure"), ("f() { rm -rf ~/x; }; f", "unsure"), ("HOME=~/Documents; rm -rf ~/old", "unsure"),
+    ("export CDPATH=~; cd Documents && rm -rf old", "unsure"), ("CDPATH=~; cd Documents && rm -rf old", "unsure"),
+    ("cd Documents && rm -rf old", "inside"), ("export HOME=~/Documents; rm -rf ~/x", "unsure"),
+    ("cd /tmp || true; rm -rf build", "unsure"),  # it may not have moved (a folder it can't enter): not read as either
+    ("HOME=~/Documents rm -rf ~/x", "outside"),
+]
+
+
+@pytest.mark.parametrize("command,expect", _ROUND3)
+def test_round_3_rows_read_as_bash_would(tree, home, command, expect):
+    found = dt.reach(command.replace("{ws}", str(tree)), tree)
+    assert _verdict(found) == expect and not found.protected, (command, found)
+
+
+@pytest.mark.parametrize("command,refused", [
+    ("rm -rf /tmp/zz-abs; echo $'it\\'s'; rm -rf build", "/tmp/zz-abs"),
+    ("rm -rf /tmp/zz-abs; case x in x) rm -rf ../y ;; esac", "/tmp/zz-abs"),
+    ('rm -rf /tmp/zz-abs; echo "open', "/tmp/zz-abs"),
+    ("rm -rf /tmp/zz-abs; ((n=1<<2)); rm -rf ../y", "/tmp/zz-abs"),
+    ("rm -rf /tmp/zz-abs; f() { rm -rf ../y; }", "/tmp/zz-abs"),
+])
+def test_what_the_reader_cant_follow_adds_nothing_and_what_came_before_keeps_its_refusal(tree, command, refused):
+    """The audit's property: a form the reader isn't sure of adds nothing to `outside`, even after a surer part of the
+    same line did; and that sure part keeps its refusal."""
+    found = dt.reach(command, tree)
+    assert found.outside == (str(Path(refused).resolve()),), found
+    assert found.unsure or "$'" in command, found                  # `$'…'` is read, with its escapes
+
+
+def test_past_the_bound_on_targets_nothing_more_is_added(tree):
+    many = " ".join(f"f{i}" for i in range(dt._MAX_TARGETS + 10))
+    assert dt.reach(f"rm {many}", tree) == dt.Reach((), (), True)
+    assert dt.reach(f"rm /tmp/zz-abs {many} /tmp/zz-two", tree).outside == (str(Path("/tmp/zz-abs").resolve()),)
+
+
+@pytest.mark.parametrize("pattern", [".arsl*", ".[a-z]*", ".ARSL*"])
+def test_a_glob_that_names_arslan_s_data_is_refused_as_it(home, monkeypatch, pattern):
+    """With home as the work folder, a glob whose last name matches Arslan's data (compared without case, as the Mac's
+    disk finds it) is a delete of it. CONTROL: one that matches nothing of it isn't."""
+    (home / ".arslan").mkdir()
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    assert dt.reach(f"rm -rf {pattern}", home).protected
+    assert not dt.reach("rm -rf .cache*", home).protected
+
+
+def test_a_glob_in_application_support_that_holds_arslan_s_data_is_refused(home, monkeypatch):
+    data = home / "Library" / "Application Support" / "Arslan"
+    data.mkdir(parents=True)
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [data])
+    assert dt.reach("rm -rf ~/Library/Application\\ Support/*", home).protected
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a disk that ignores case (the Mac's)")
+def test_the_runs_temp_and_cache_are_judged_by_identity_too(ws, home):
+    """R16: the run's temp folder spelled in another letter case is still the run's temp (main's rules), not outside."""
+    temp = home / "zz-run-temp"
+    temp.mkdir()
+    spelt = home / "ZZ-RUN-TEMP"
+    if not spelt.exists():
+        pytest.skip("a case-sensitive disk")
+    assert dt.reach(f"rm -rf {spelt}/x", ws, also=(temp,)) == dt.Reach((), (), False)
+    assert dt.reach(f"rm -rf {spelt}/x", ws).outside

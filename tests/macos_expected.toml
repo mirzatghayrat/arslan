@@ -628,6 +628,12 @@ markers = 9
 cases = 10
 xfail = 0
 
+# v0.1.66 (#1207): what a delete reaches, judged by identity on a disk that ignores case (the Mac's).
+["server/test_smart8_delete_to_trash.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # 2026-08-21, P3b: the ssh transport's two kernel facts. Same platform
 # boundary as the (0.1.48-deleted) command sandbox tests — they drive /usr/bin/sandbox-exec
 # directly, which exists on macOS and nowhere else. One asserts the profile

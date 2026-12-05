@@ -4,6 +4,8 @@ the command's own card, then the network after outside content. Since S2a-3 step
 refusal the model reads, or with what it settled for the execute stage."""
 from __future__ import annotations
 
+import asyncio
+
 import contextlib
 import contextvars
 import re
@@ -870,7 +872,9 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
         # they are wired, a delete in one would be refused here as outside unless they join this list. Whether they
         # should is the user's decision (#1207 round 2).
         scratch = (run_temp.cache("commands"), run_temp.folder(run_id) if run_id is not None else None)
-        found = delete_to_trash.reach(command, Path(d.cwd) if d.cwd is not None else None, also=scratch)
+        # #1207 round 3: off the event loop (each target is a few stats; a long line holds up to a few thousand)
+        found = await asyncio.to_thread(delete_to_trash.reach, command, Path(d.cwd) if d.cwd is not None else None,
+                                        scratch)
         if found.protected or found.outside and d.cwd is not None:
             return delete_to_trash.refusal(found)
     d.out_kw = {"outside": True} if d.verdict.rule == terminal_policy.OUTSIDE_REACH[0] else {}
