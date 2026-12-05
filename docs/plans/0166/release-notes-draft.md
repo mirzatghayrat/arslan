@@ -38,12 +38,20 @@ this into `docs/releases/v0.1.66.md`.
   Trash or holding it. Not covered: Arslan's own file tools, a program you start yourself, what a command outside the
   sandbox opens with `open`, iCloud Drive's own Trash folders, and whether a name someone guesses is in the Trash
   (#1162).
+- Undoing a turn, or allowing a delete outside the working folder, while a command was running or had left a process
+  running, could move the wrong item: a process that swapped a folder at the right moment made Arslan move something
+  other than what it checked, and that could be Arslan's whole data folder, its database and keys included. Earlier
+  versions had the same race. Arslan now checks and moves each item through the folder it holds open, moves it once,
+  and never moves anything back out of the Trash. If what lands in the Trash isn't what it checked, it tells you the
+  name there instead (#1161).
 - `verify` copied a project by path, so a process left running in your working folder could swap a folder in it for
-  a link while the copy ran and get your `~/.ssh`, or Arslan's own data and keys, into the copy the test run reads;
-  and the test run could read the project's name again after a swap. The copy now goes by open folders, never
-  following a link, and stops with nothing run if it reaches a folder or file the sandbox keeps closed, a folder you
-  keep closed included; the run reads the project only as the folder that was checked. The race was in beta.1 too
-  (#1172).
+  a link while the copy ran and get any folder the sandbox closes into the copy the test run reads, `~/.ssh` and
+  Arslan's own data and keys among them. The copy now goes by open folders, never following a link, and stops with
+  nothing run if it reaches a folder or file the sandbox keeps closed, a folder you keep closed included. And a
+  project folder swapped for a link as the test run started let the test read where it pointed: other apps' private
+  data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and
+  Downloads, those folders. The run's read of the project is now pinned to the folder that was checked. One narrower
+  route remains, for a project below another folder; see Known issues (#1172).
 
 ### Changes
 
@@ -52,6 +60,11 @@ this into `docs/releases/v0.1.66.md`.
   file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
   `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
   use the Finder (#1162).
+- On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
+  replace an item), an allowed delete outside the working folder is now refused with "not moved". Undo saves a turn
+  only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
+  there, and the undo sheet says "this disk has no Trash Arslan can use, so it can't be undone". Before, undo copied
+  such a file to your home folder's Trash and deleted it. Nothing is ever copied between disks now (#1161).
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
   the command. Phones on the current App Store build show no reason on these cards until the v0.1.66 iOS update, which
   ships with this release (#1089).
@@ -102,16 +115,17 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
-- Undoing a turn, or allowing a delete outside the working folder, while any command is running or has left a process
-  running in the background, can move the wrong item, into the Trash or out of it. Such a process (a background job,
-  or a command in another conversation) can swap a folder at the right moment, so Arslan moves something other than
-  what it checked; moved to the Trash, that can be Arslan's whole data folder, its database and keys included.
-  Earlier versions have the same race. Meanwhile, while any command is running or has left a process running, don't
-  undo or allow a delete outside the working folder; wait for it, or end it first. A fix is planned for beta.2 (#1161).
-- The same kind of race can make Arslan move a file of yours from outside the working folder into its own quarantine
-  folder, where it puts a git hook a command added. The file isn't read or sent anywhere; it is moved. Meanwhile, the
-  same as above: wait for a running command, or end a process it left running, first. A fix is planned for beta.2
-  (#1161).
+- A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
+  a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
+  added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
+  it left running, first. A fix is planned for beta.2 (#1161).
+- Verifying a project that sits below another folder of your working folder (`a/proj`) while a command has left a
+  process running in the background can still expose some closed files: the process can swap a folder above the
+  project for a link at the moment the test run's sandbox is built, and the test then reads where it points: other
+  apps' private data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop,
+  Documents and Downloads, those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys, and it needs a
+  narrow timing. Meanwhile, end a process a command left running before you ask Arslan to verify a project, and keep
+  projects you verify directly in the working folder. A fix (the run gets only the copy) is planned for beta.2 (#1172).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
