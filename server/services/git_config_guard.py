@@ -397,10 +397,10 @@ def _include_targets(files: dict[Path, bytes]) -> dict[Path, tuple[int, int, str
                 target = Path(os.path.realpath(os.path.expanduser(raw) if raw.startswith("~") else base / raw))
                 if target in found or len(found) >= _MAX_TARGETS:
                     continue
-                found[target] = _file_now(target)
-                if found[target] is not None and depth < 10:
-                    with contextlib.suppress(OSError):
-                        todo.append((target.read_bytes()[:_MAX_CONFIG], target.parent, depth + 1))
+                got = _file_read(target)
+                found[target] = got[0] if got else None
+                if got is not None and depth < 10:
+                    todo.append((got[1], target.parent, depth + 1))
     return found
 
 
@@ -414,6 +414,13 @@ def _folder_id(path: Path) -> tuple[int, int] | None:
 
 def _file_now(path: Path) -> tuple[int, int, str] | None:
     """(device, inode, sha256) of the regular file at `path` (no link followed), or None."""
+    found = _file_read(path)
+    return found[0] if found else None
+
+
+def _file_read(path: Path) -> tuple[tuple[int, int, str], bytes] | None:
+    """`_file_now` and the bytes it hashed, read through the one descriptor it checked (#1187 audit P3: never read
+    again by path, where a FIFO swapped in would hang the thread)."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
@@ -423,7 +430,8 @@ def _file_now(path: Path) -> tuple[int, int, str] | None:
         if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_CONFIG:
             return None
         with os.fdopen(os.dup(fd), "rb") as handle:
-            return st.st_dev, st.st_ino, hashlib.file_digest(handle, "sha256").hexdigest()
+            data = handle.read(_MAX_CONFIG + 1)
+        return (st.st_dev, st.st_ino, hashlib.sha256(data).hexdigest()), data
     finally:
         os.close(fd)
 
@@ -1011,7 +1019,9 @@ def _write(saved: Snapshot, path: Path, data: bytes | None, mode: int | None = N
     try:
         try:
             _replace(path, data, mode, folder)
-        except OSError:
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.EACCES):      # only what a flag or an ACL can cause (audit P3)
+                raise
             _unlock(folder)
             with contextlib.suppress(FileNotFoundError, NotADirectoryError):
                 fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)

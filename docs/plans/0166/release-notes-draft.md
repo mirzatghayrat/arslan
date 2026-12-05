@@ -62,7 +62,8 @@ this into `docs/releases/v0.1.66.md`.
   Now it acts through the folder it holds open, never on anything in a folder the sandbox closes; on another disk it
   renames them where they are so git never runs them; and whatever it can't make safe it names, and git there waits
   for a new check (#1161, #1174). Every git setting it puts back is written through the repository's folder held open
-  from before the command, never by path, so a folder swapped for a link to `~/.ssh` gets nothing written there; and it
+  from before the command (past 32 repositories, opened when it is put back, with no link anywhere on the way), never
+  by path, so a folder swapped for a link to `~/.ssh` gets nothing written there; and it
   tells a file an include names that the command wrote from one that was there, without a clock (#1187).
 
 ### Changes
@@ -142,7 +143,7 @@ this into `docs/releases/v0.1.66.md`.
   it. Only a folder inside the working folder is affected. beta.1 did the same; telling your files apart is planned
   (#1187).
 - A process a command left running in a session of its own can change a git setting or hook between commands, and
-  the next check takes that as how things were (#1194).
+  the next check takes that as how things were; nothing tells you yet (#1194).
 - If your project is in Documents and Desktop or Downloads resolves to a folder inside it, `verify` reports the
   project's test as failing ("Operation not permitted" at a `node_modules` link, exit 2). That result is about where
   the folders are, not about your project's code; nothing is read that shouldn't be. A fix follows before the release

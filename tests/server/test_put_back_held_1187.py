@@ -210,3 +210,49 @@ def test_the_hook_names_are_git_s_own():
     import re
     named = set(re.findall(r"^\s{3}([a-z][a-z0-9-]+)\s*$", re.sub(r".\x08", "", section), re.MULTILINE))
     assert named and named <= g.HOOK_NAMES, named - g.HOOK_NAMES
+
+
+@pytest.mark.macos
+async def test_a_stop_during_the_snapshot_releases_what_it_holds(home, monkeypatch):  # noqa: F811
+    """The audit's P2: a stop that lands while the snapshot runs (in its thread) used to leave what it held held for
+    the rest of the process; after two such stops every later command was past the caps. Now it is released when the
+    snapshot finishes."""
+    import asyncio
+    import time
+    from server.services import terminal_exec
+    monkeypatch.setattr(g, "_HOLDING", [0])
+    ws, _srv = _bare(home)
+    for n in range(5):
+        _git(ws, "init", "-q", "--bare", "--template=", f"more{n}.git")
+    real = g.snapshot
+
+    def slow(*a, **k):
+        time.sleep(0.4)
+        return real(*a, **k)
+    monkeypatch.setattr(g, "snapshot", slow)
+    for _ in range(2):
+        task = asyncio.ensure_future(terminal_exec._snapshot(ws, [], grant=False, view=True))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(1.0)                       # the thread finishes its snapshot, then lets go of it
+        assert g._HOLDING[0] == 0
+
+
+@pytest.mark.macos
+def test_past_the_cap_a_git_folder_replaced_by_a_file_is_said(home, monkeypatch):  # noqa: F811
+    """The audit's P3: past the cap the folder is opened at the put-back; a `.git` replaced by a plain file there
+    (ENOTDIR, on macOS too) must not read as "nothing to say": the repository is named."""
+    monkeypatch.setattr(g, "_HOLD_EACH", 0)
+    ws = home / "ws"
+    repo = ws / "r"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "--template=")
+    saved = g.snapshot(ws, grant=False, view=True)
+    _git(repo, "config", "core.hooksPath", "../evilhooks")
+    os.rename(repo / ".git", ws / "aside.git")
+    (repo / ".git").write_text("gitdir: ../aside.git\n")
+    outcome = g.restore(saved)
+    said = outcome.message()
+    assert said and ("r/.git" in said or str(repo) in said or outcome.unresolved), (said, outcome)
