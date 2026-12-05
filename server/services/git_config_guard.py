@@ -257,6 +257,9 @@ class Snapshot:
     #: snapshot was taken: an included file is the run's own only when it changed since, or is newer than that.
     include_files: dict[Path, tuple[int, int, str]] = field(default_factory=dict)
     taken_ns: int = 0
+    #: #1161 (the audit): each hooks folder there was at the snapshot, by (device, inode): "was a hooks folder before
+    #: the command" is decided by identity, not by a path read again after it.
+    hook_ids: frozenset[tuple[int, int]] = frozenset()
 
 
 def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False) -> Snapshot:
@@ -281,7 +284,16 @@ def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False)
         files[path], modes[path] = (grant and _BASELINES.get(path)) or (data, stat.S_IMODE(st.st_mode))
     return Snapshot(folder, files, closed, modes, grant, view, seen.answers, seen.hooks, seen.included,
                     any(os.access(path, os.X_OK) for path in _GITS),
-                    {path: was for path in seen.origins if (was := _file_now(path)) is not None}, taken_ns)
+                    {path: was for path in seen.origins if (was := _file_now(path)) is not None}, taken_ns,
+                    frozenset(i for where in seen.hooks if (i := _folder_id(where)) is not None))
+
+
+def _folder_id(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino) if stat.S_ISDIR(st.st_mode) else None
 
 
 def _file_now(path: Path) -> tuple[int, int, str] | None:
@@ -827,7 +839,9 @@ class Outcome:
                          "this command.")
         if self.unresolved:
             parts.append(f"Until a full check of {_unresolved_names(self.unresolved)} succeeds, Arslan refuses the "
-                         "next command that touches it.")
+                         "next command that touches it. It checks again before each such command and runs it once a "
+                         "check is complete, with no restart; if it stays refused, the user can look at the hooks or "
+                         "settings named here, remove what they didn't add, and try again.")
         if self.unfinished or self.unresolved or any(getattr(self, name) for name in _REPORTED):
             parts.append("Tell the user, and don't run git there until they have checked.")
         return " ".join(parts)
@@ -988,6 +1002,7 @@ def restore(saved: Snapshot, outcome: Outcome | None = None) -> Outcome:
             if _put(outcome, saved, path, after if data is None else data, mode):  # all allowed: git's bytes
                 outcome.reverted.extend(reverted)
     if seen is not None:
+        first = seen
         if outcome.reverted or outcome.restored or outcome.replaced:
             try:                                      # judged on what git reads after the put-back
                 seen = _survey(_walk(saved.folder, saved.closed)[1])
@@ -995,10 +1010,28 @@ def restore(saved: Snapshot, outcome: Outcome | None = None) -> Outcome:
                 _every(outcome, seen, real, "git couldn't be asked again after a setting was put back")
         try:
             _check_includes(saved, seen, outcome, _check_hooks(saved, seen, outcome, real), real)
+            if seen is not first:
+                _put_back_hooks_path(saved, first, seen, outcome)
         except (OSError, GuardError):
             outcome.unfinished = True
             _every(outcome, seen, real, "the check after a command couldn't finish")
     return outcome
+
+
+def _put_back_hooks_path(saved: Snapshot, first: _Survey, seen: _Survey, outcome: Outcome) -> None:
+    """#1161 (the audit, with #1171): a repository the command pointed at another hooks folder holding hooks, which
+    the put-back of its settings turned back. That write goes by path (#1171), so it isn't all that closes the hook:
+    the repository also waits, and is checked again before the next command that touches it (`resolve`)."""
+    for entry, answer in first.answers.items():
+        before = saved.repos.get(entry)
+        if answer is None or not any(not n.casefold().endswith(".sample") for n in first.hooks.get(answer[2], {})):
+            continue
+        moved = answer[2] != before[2] if before is not None else \
+            os.path.realpath(answer[1] / "hooks") != str(answer[2])
+        now = seen.answers.get(entry)
+        if moved and (now is None or now[2] != answer[2]):
+            outcome.unresolved.setdefault(_top_real(entry), "its hooks folder was changed during the command and put "
+                                                            "back")
 
 
 def _every(outcome: Outcome, seen: _Survey, folder: Path, why: str) -> None:
@@ -1131,7 +1164,7 @@ def _one_hooks_folder(where: Path, fresh: list[str], saved: Snapshot, seen: _Sur
         for top in {_top_real(e) for e, _, _ in (entries if entries is not None else reachers)} or {folder}:
             outcome.unresolved.setdefault(top, why)
 
-    held = here = None
+    held = here = now_id = None
     for _entry, _used, spelt in reachers:           # (c): a clean spelling, held, and still the folder judged
         below = _below(spelt, saved, folder) if spelt is not None else None
         if below is None:
@@ -1151,6 +1184,8 @@ def _one_hooks_folder(where: Path, fresh: list[str], saved: Snapshot, seen: _Sur
                 probe = root_pin.open_folder(str(where))
         try:
             closed = probe is None or project_verify._inside_closed(probe, saved.closed)
+            if probe is not None:
+                now_id = (os.fstat(probe).st_dev, os.fstat(probe).st_ino)
         finally:
             if probe is not None and probe != held:
                 os.close(probe)
@@ -1159,8 +1194,8 @@ def _one_hooks_folder(where: Path, fresh: list[str], saved: Snapshot, seen: _Sur
             _links_aside(reachers, saved, outcome, folder, wait,
                          "its hooks folder is in a folder closed to commands, so its new hooks were left as they are")
             return
-        if where not in saved.hooks and not any(os.path.realpath(used[1] / "hooks") == str(where)
-                                                for _, used, _ in reachers):     # (b)
+        if now_id not in saved.hook_ids and not any(os.path.realpath(used[1] / "hooks") == str(where)
+                                                    for _, used, _ in reachers):     # (b), by identity
             outcome.pointed.append(str(where))
             wait("it reaches a new hooks folder through core.hooksPath, whose files were left as they are")
             return
