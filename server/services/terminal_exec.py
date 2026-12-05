@@ -40,7 +40,8 @@ UNREAD_LEFT_NOTE = ("What this command left running in the background was stoppe
 LEFT_NOTE = ("This command left {what} running: {which}. Arslan didn't stop it; it can go on doing what this command "
              "could. The user sees this on the step; mention it if they didn't ask for something to keep running. A "
              "process that left its group isn't found when its environment can't be read (macOS hides it for its own "
-             "programs, such as sh, bash, perl or sleep) or was cleared.")
+             "programs, such as sh, bash, perl or sleep) or no longer carries the command's marker (cleared, or removed "
+             "on purpose).")
 LEFT_UNCHECKED_NOTE = "Arslan couldn't check whether this command left a process running."
 UNREAD: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unread", default=False)
 
@@ -631,13 +632,26 @@ async def _in_pool(fn, *args, bound: float = 2.0):
     return await within(asyncio.get_running_loop().run_in_executor(_LEFT_POOL, fn, *args), bound)
 
 
+#: #1208 review round 2: a flag that names a secret and its value (`--token=v`, `--token v`, `--password v`,
+#: `--api-key v`), a short `-p` with its value glued on (`mysql -psecret`), and HTTP Basic credentials.
+_SECRET_FLAG = re.compile(r"(?i)(?<!\S)(--?[\w.-]*(?:token|password|passwd|secret|auth|api[_-]?key|apikey|key)[\w.-]*)"
+                          r"(=|\s+)(?!-)\S+")
+_SHORT_P = re.compile(r"(?<!\S)-p(?=[^\s=])\S+")
+_BASIC = re.compile(r"(?i)\b(Basic|Bearer|Token)\s+[A-Za-z0-9+/=._~-]{4,}")
+_OVERLAP = re.compile(r"(\[secret removed\])(?:[^\s]*\s*removed\])+")
+
+
 def _cleaned(command: str, limit: int) -> str:
-    """#1194 audit: a leftover's command line as the step and the model see it, a secret or a url's sign-in taken off
-    (content_policy's screen, then card_purpose's `shown_words`, as the cards do), then cut."""
-    from arslan.companion.content_policy import without_credentials
+    """#1194 audit: a leftover's command line as the step shows it (the model gets pids only): a secret or a url's
+    sign-in taken off, then cut. The flags and forms `_SECRET_FLAG`, `_SHORT_P` and `_BASIC` name first (#1208 review
+    round 2), then content_policy's screen and card_purpose's `shown_words` (a url's sign-in, as the cards do); where
+    two screens overlap one "[secret removed]" stands."""
+    from arslan.companion.content_policy import REMOVED, without_credentials
     from server.services import card_purpose
     import unicodedata
-    clean = card_purpose.shown_words(without_credentials(command))
+    text = _SECRET_FLAG.sub(lambda m: f"{m.group(1)}{m.group(2)}{REMOVED}", command)
+    text = _BASIC.sub(lambda m: f"{m.group(1)} {REMOVED}", _SHORT_P.sub(f"-p{REMOVED}", text))
+    clean = _OVERLAP.sub(r"\1", card_purpose.shown_words(without_credentials(text)))
     # #1208 review (N4): no control or format character (a new line, a direction mark) the process chose reaches the step
     return "".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in clean)[:limit]
 

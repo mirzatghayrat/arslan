@@ -290,7 +290,8 @@ def left_by(group: int, marker: str | None, since: float) -> list[Proc]:
     second's slack for `ps`'s whole seconds). Nothing running before the command can be either: its group is new (its
     shell's pid, which no live group holds), and its marker is new. The stated residual, as for the goal
     check (`find`): a process that left its group isn't found when its environment can't be read (macOS hides it for its
-    own programs, such as /bin/sh, bash, perl or sleep) or no longer carries the marker (it was cleared). Detect only.
+    own programs, such as /bin/sh, bash, perl or sleep) or no longer carries the marker (its environment cleared, or the
+    marker removed on purpose: `env -u ARSLAN_COMMAND_ID`). Detect only.
     Raises Unreadable when no process list can be read: the caller says it couldn't check."""
     procs = processes()
     mine = _ours(procs)

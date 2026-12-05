@@ -83,7 +83,8 @@ this into `docs/releases/v0.1.66.md`.
   its PID; Arslan doesn't end the processes it tells you about. Only what that command started is listed, never what
   an earlier one's server starts later. A command you stop isn't checked. A process that left the command's group
   isn't found when its environment can't be read (macOS hides it for its own programs, such as sh, bash, perl or
-  sleep) or was cleared. If Arslan can't check, the step says that instead (#1194).
+  sleep) or no longer carries the command's marker (cleared, or removed on purpose). If Arslan can't check, the step
+  says that instead (#1194).
 - `verify`'s test run reads the project folders you set in Settings where their path leads when it starts, as
   before; reading them by the folder checked for each is tracked in #1193 (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
@@ -170,9 +171,9 @@ this into `docs/releases/v0.1.66.md`.
   Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said about
   the hook, and it runs later when you use git there yourself. Arslan now tells you on the command's step when a
   command leaves a process running (not one that left the command's group when its environment can't be read, as for
-  macOS's own programs such as sh, bash, perl or sleep, or was cleared). Until it's fixed, if a work folder holds a
-  bare repository, look at its `hooks` folder and its `config` before you use git there after Arslan has run commands
-  in that folder (#1194).
+  macOS's own programs such as sh, bash, perl or sleep, or no longer carries the command's marker). Until it's fixed,
+  if a work folder holds a bare repository, look at its `hooks` folder and its `config` before you use git there after
+  Arslan has run commands in that folder (#1194).
 - The three issues above also affect 0.1.65; they have not been measured on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan

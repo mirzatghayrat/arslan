@@ -60,7 +60,8 @@ async def test_a_process_left_in_the_commands_group_is_told(work):
     left = out["left_running"]
     assert len(left) == 1 and f"{TOKEN}-group" in left[0]["command"] and left[0]["pid"] > 0
     assert "left a process running" in out["note"] and "The user sees this on the step" in out["note"]
-    assert "isn't found when its environment can't be read" in out["note"] and "was cleared" in out["note"]
+    assert "isn't found when its environment can't be read" in out["note"]
+    assert "no longer carries the command's marker (cleared, or removed on purpose)" in out["note"]
     assert "/" not in out["note"] and TOKEN not in out["note"]              # #1208 review (N4): pids only in the note
     assert _alive(f"{TOKEN}-group")                       # detect only: nothing was signalled
 
@@ -374,3 +375,72 @@ async def test_a_later_commands_own_child_is_told_and_only_it_while_an_old_serve
     told = [p["command"] for p in third["left_running"]]
     print("PROBE row 3:", told)
     assert len(told) == 1 and f"{TOKEN}-own" in told[0], told
+
+
+# ── #1208 max review round 2 ─────────────────────────────────────────────────────────────────────────────────────────
+
+_S1 = """
+import os, time
+for _ in range(30):
+    if os.fork() == 0:                      # a worker that daemonizes: fork, setsid, fork, the middle one exits
+        os.setsid()
+        if os.fork() == 0:
+            os.execv(os.sys.executable, [os.sys.executable, '-c', 'import time; time.sleep(5)', '{TOKEN}-s1'])
+        os._exit(0)
+    time.sleep(1)
+"""
+
+
+@pytest.mark.macos
+@MAC
+async def test_s1_a_daemonizing_workers_of_an_earlier_server_are_never_this_commands(work):
+    """Probe S1: step 1's `setsid`'d server makes a worker every second that forks, calls setsid and forks again, the
+    middle process exiting (launchd adopts it, in a group of its own, with the run's TMPDIR). Step 2 (`sleep 1.5`) is
+    told none of them: they carry step 1's marker. CONTROL: such workers start while step 2 runs."""
+    from server.services import execution_context
+    (work / "s1.py").write_text(_S1.replace("{TOKEN}", TOKEN))
+    with execution_context.bind_run(911943):
+        await _run(work, f"{PY} -c \"import os, runpy; os.setsid(); runpy.run_path('s1.py')\" {TOKEN}-s1server "
+                         ">/dev/null 2>&1 & sleep 1; echo ok")
+        before = set(_alive(f"{TOKEN}-s1"))
+        second = await _run(work, "sleep 1.5; echo ok")
+        during = set(_alive(f"{TOKEN}-s1")) - before
+    print("PROBE S1: started during step 2:", len(during), "told:", second.get("left_running"))
+    assert during
+    assert "left_running" not in second, second["left_running"]
+
+
+#: A Basic credential made here, so no token-shaped literal sits in the repository (gitleaks).
+_B64 = __import__("base64").b64encode(("u" + ":" + "not-a-real-one").encode()).decode()
+
+
+@pytest.mark.parametrize("command, secret", [
+    ("app --token=abc123secret", "abc123secret"), ("app --token abc123secret --port 80", "abc123secret"),
+    ("app --password hunter2hunter", "hunter2hunter"), ("mysql -psecretpw -u root", "secretpw"),
+    ("curl -H 'Authorization: Basic " + _B64 + "'", _B64[:16]),
+    ("node s.js --api-key=sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAA", "sk-ant-api03"),
+    ("git clone https://user:pa55word@example.com/r", "pa55word"),
+])
+def test_a_secret_in_a_flag_or_a_header_is_taken_off_and_said_once(command, secret):
+    """Round 2's gaps in the screen: the step shows none of these values, and one "[secret removed]" where two screens
+    overlap. CONTROL: what isn't a secret stays."""
+    shown = terminal_exec._cleaned(command, 200)
+    assert secret not in shown and "removed] removed]" not in shown, shown
+    assert terminal_exec._cleaned("python -m pytest -q -x", 200) == "python -m pytest -q -x"
+
+
+def test_the_ps_fallback_is_bounded(monkeypatch):
+    """R9: where libproc isn't there, `ps` is given at most the check's own bound, never its 20-second default."""
+    seen = {}
+
+    def no_libproc():
+        raise OSError("no libproc")
+
+    def run(argv, **kw):
+        seen["timeout"] = kw.get("timeout")
+        raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+    monkeypatch.setattr(leftover_processes, "_fast_table", no_libproc)
+    monkeypatch.setattr(leftover_processes.subprocess, "run", run)
+    with pytest.raises(leftover_processes.Unreadable):
+        leftover_processes.processes()
+    assert seen["timeout"] <= 2.0
