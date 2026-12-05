@@ -102,8 +102,11 @@ this into `docs/releases/v0.1.66.md`.
 - Verifying a project (running its tests, which Arslan also does on its own, with no card, to check its work) while a
   command has left a process running in the background can expose files the sandbox closes, Arslan's own data and keys
   among them. The process can swap a folder for a link while Arslan copies the project for the test run, and what the
-  link points to ends up in the run's output. Meanwhile, end any process a command left running once you don't need
-  it, and before you ask Arslan to verify a project. The fix is planned for beta.2 (#1172).
+  link points to ends up in the run's output. There is no full workaround until the fix. The exposure depends on
+  Arslan working, with commands, on content you don't trust (a web page, a downloaded repository, a document) that
+  steers it into leaving a process running and then verifying. Ending a process a command left running, before you ask
+  Arslan to verify a project, only narrows the case where you ask for the verify yourself. The fix is planned for
+  beta.2 (#1172).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
