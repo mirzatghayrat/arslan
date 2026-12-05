@@ -36,6 +36,10 @@ this into `docs/releases/v0.1.66.md`.
   versions had the same race. Arslan now checks and moves each item through the folder it holds open, moves it once,
   and never moves anything back out of the Trash. If what lands in the Trash isn't what it checked, it tells you the
   name there instead (#1161).
+- `verify` copied a project by path, so a process left running in your working folder could swap a folder in it for
+  a link while the copy ran and get your `~/.ssh`, or Arslan's own data and keys, into the copy the test run reads.
+  The copy now goes by open folders, never following a link, and stops with nothing run if it reaches a folder the
+  sandbox keeps closed. The race was in beta.1 too (#1172).
 
 ### Changes
 
@@ -104,14 +108,6 @@ this into `docs/releases/v0.1.66.md`.
   closed to commands (an old key removed from `~/.ssh`, for example). macOS's own privacy protection on the Trash may
   still refuse the read when Arslan doesn't have Full Disk Access; this part is not measured. Meanwhile, empty the
   Trash after you allow a delete of a sensitive file. Closing the Trash to the sandbox is planned for beta.2 (#1162).
-- Verifying a project (running its tests, which Arslan also does on its own, with no card, to check its work) while a
-  command has left a process running in the background can expose files the sandbox closes, Arslan's own data and keys
-  among them. The process can swap a folder for a link while Arslan copies the project for the test run, and what the
-  link points to ends up in the run's output. There is no full workaround until the fix. The exposure depends on
-  Arslan working, with commands, on content you don't trust (a web page, a downloaded repository, a document) that
-  steers it into leaving a process running and then verifying. Ending a process a command left running, before you ask
-  Arslan to verify a project, only narrows the case where you ask for the verify yourself. The fix is planned for
-  beta.2 (#1172).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).

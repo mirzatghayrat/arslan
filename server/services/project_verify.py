@@ -6,7 +6,8 @@ project's files say is put into it. That one command runs once, in SBX's default
 (`command_sandbox` through `terminal_exec`, used as it is):
 
 - on a copy of the folder (`copy_project`), which is the one folder the run may write, with its run's temp and Arslan's
-  commands cache as for every sandboxed command. The project's own folder is never written. Dependency folders and
+  commands cache as for every sandboxed command. The project's own folder is never written. The copy is walked by
+  descriptors from the folder judged, never following a link (#1172). Dependency folders and
   `.git` are not copied but linked, so they are read where they are and never written (a planted git hook would run
   outside the sandbox later);
 - offline, unless the model asks for the network and the user allows it on a card that offers this time only
@@ -25,7 +26,7 @@ import asyncio
 import json
 import os
 import re
-import shutil
+import stat
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
@@ -146,45 +147,158 @@ def discover(folder: Path) -> Plan | None:
     return None
 
 
-def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset()) -> None:
+class Reached(OSError):
+    """#1172: the copy reached a folder the sandbox keeps closed (swapped in while it was being copied)."""
+
+
+_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC     # NONBLOCK: a FIFO swapped in never waits
+
+
+def _identities(paths) -> frozenset[tuple[int, int]]:
+    """(device, inode) of each folder that is there; one that isn't can't be reached either."""
+    out = set()
+    for path in paths:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        out.add((st.st_dev, st.st_ino))
+    return frozenset(out)
+
+
+def _names(fd: int) -> list[str]:
+    """The names in the folder held by `fd` (a seam: the tests swap a folder between this read and the opens)."""
+    with os.scandir(fd) as entries:
+        return [entry.name for entry in entries]
+
+
+def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(), root: int | None = None) -> None:
     """Copy `src` to `dst` (which must not exist): files and links as they are, never following a link; the folders
     in LINKED as links to where they are; no SKIPPED caches, sockets or devices, and no folder whose real path is in
     `left_out` (a folder the user keeps closed: in place the sandbox refuses it, so the copy must not carry it).
-    TooBig past MAX_FILES or MAX_BYTES."""
+    TooBig past MAX_FILES or MAX_BYTES.
+    #1172: walked by descriptors, never by path. `root` is the folder `run` judged, held open (else `src` is opened
+    with no link in any component); each folder is opened by name relative to the one holding it without following a
+    link, and each file is read through a descriptor opened the same way. A folder that is, by identity, one the
+    sandbox keeps closed raises Reached; one in `left_out` is left out by identity too. So a folder swapped for a link
+    while the copy runs is copied as that link, never followed."""
+    from server.services import root_pin
     from server.services.sandbox_profile import real
     count = {"files": 0, "bytes": 0}
+    closed = _identities(_closed())
+    skipped = _identities(left_out)
+    base = real(src)
 
-    def walk(here: Path, there: Path) -> None:
-        there.mkdir(mode=0o700)
-        with os.scandir(here) as entries:
-            for entry in entries:
-                target = there / entry.name
-                if entry.is_symlink():
-                    os.symlink(os.readlink(entry.path), target)
-                elif entry.is_dir(follow_symlinks=False):
-                    if left_out and real(Path(entry.path)) in left_out:
-                        continue
-                    if entry.name in LINKED:
-                        os.symlink(entry.path, target)
-                    elif entry.name not in SKIPPED:
-                        walk(Path(entry.path), target)
-                elif entry.is_file(follow_symlinks=False):
-                    count["files"] += 1
-                    count["bytes"] += entry.stat(follow_symlinks=False).st_size
-                    if count["files"] > MAX_FILES or count["bytes"] > MAX_BYTES:
+    def copy_file(fd: int, name: str, target: Path) -> None:
+        try:
+            source = os.open(name, _FILE, dir_fd=fd)
+        except OSError:
+            return                              # gone, or a link now: as the walk found it, nothing to copy
+        try:
+            st = os.fstat(source)
+            if not stat.S_ISREG(st.st_mode):
+                return                          # a FIFO, socket or device swapped in: never copied
+            count["files"] += 1
+            if count["files"] > MAX_FILES:
+                raise TooBig(f"more than {MAX_FILES} files or {MAX_BYTES // (1024 * 1024)} MB")
+            out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            try:
+                while chunk := os.read(source, 1 << 20):
+                    count["bytes"] += len(chunk)
+                    if count["bytes"] > MAX_BYTES:
                         raise TooBig(f"more than {MAX_FILES} files or {MAX_BYTES // (1024 * 1024)} MB")
-                    shutil.copy2(entry.path, target, follow_symlinks=False)
-    walk(src, dst)
+                    os.write(out, chunk)
+                os.fchmod(out, stat.S_IMODE(st.st_mode) & 0o777)
+                os.utime(out, ns=(st.st_atime_ns, st.st_mtime_ns))
+            finally:
+                os.close(out)
+        finally:
+            os.close(source)
+
+    def walk(fd: int, rel: Path, there: Path) -> None:
+        here = os.fstat(fd)
+        if (here.st_dev, here.st_ino) in closed:
+            raise Reached(f"{base / rel} is a folder the sandbox keeps closed")
+        there.mkdir(mode=0o700)
+        for name in _names(fd):
+            target = there / name
+            try:
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                try:
+                    os.symlink(os.readlink(name, dir_fd=fd), target)
+                except OSError:
+                    continue
+            elif stat.S_ISDIR(st.st_mode):
+                if name in SKIPPED:
+                    continue
+                try:
+                    inner = os.open(name, _FOLDER, dir_fd=fd)
+                except OSError:
+                    continue                    # a link or a file now, or gone: never followed
+                try:
+                    st = os.fstat(inner)
+                    if (st.st_dev, st.st_ino) in skipped:
+                        continue
+                    if name in LINKED:
+                        os.symlink(base / rel / name, target)     # read in place, where the sandbox judges it
+                    else:
+                        walk(inner, rel / name, target)
+                finally:
+                    os.close(inner)
+            elif stat.S_ISREG(st.st_mode):
+                copy_file(fd, name, target)
+
+    held = root if root is not None else root_pin.open_folder(str(base))
+    try:
+        walk(held, Path(), dst)
+    finally:
+        if root is None:
+            os.close(held)
+
+
+def _closed() -> list[Path]:
+    """The paths the sandbox keeps closed that a copy must never carry: protected, cap6b and other apps' data."""
+    from server.services import command_sandbox
+    return [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data()]
+
+
+def _inside_closed(fd: int) -> bool:
+    """#1172: the folder held by `fd`, or a folder above it, is one the sandbox keeps closed, by identity: each parent
+    is opened through `..` from the one below (never a link), up to the top of its disk. So a folder swapped after
+    `_overlaps_protected` judged its path is judged again where it is now, whatever spelling reaches it."""
+    closed = _identities(_closed())
+    here = os.dup(fd)
+    try:
+        while True:
+            st = os.fstat(here)
+            if (st.st_dev, st.st_ino) in closed:
+                return True
+            up = os.open("..", _FOLDER, dir_fd=here)
+            above = os.fstat(up)
+            os.close(here)
+            here = up
+            if (above.st_dev, above.st_ino) == (st.st_dev, st.st_ino):
+                return False
+    except OSError:
+        return True                             # can't be told: judged closed
+    finally:
+        os.close(here)
 
 
 def _overlaps_protected(folder: Path) -> bool:
     """The folder is inside a path the sandbox keeps closed, or holds one: copying it would carry that path's files
     to where the run can read them."""
-    from server.services import command_sandbox
     from server.services.sandbox_profile import real
-    shut = [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data()]
     here = real(folder)
-    return any(here == p or p in here.parents or here in p.parents for p in map(real, shut))
+    return any(here == p or p in here.parents or here in p.parents for p in map(real, _closed()))
+
+
+PROTECTED = ("this folder is, or holds, a place the sandbox keeps closed (Arslan's data, keys or another app's data): "
+             "nothing was run")
 
 
 def _tail(text: str, limit: int) -> str:
@@ -258,9 +372,9 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
     if not command_sandbox.available():
         return _refused("sandbox_unavailable", "the sandbox can't start on this system, and verify runs a project's "
                                                "code only inside it: nothing was run")
-    if _overlaps_protected(folder):
-        return _refused("protected", "this folder is, or holds, a place the sandbox keeps closed (Arslan's data, "
-                                     "keys or another app's data): nothing was run")
+    here = real(folder)                     # #1172: resolved once; the folder judged is the folder opened below
+    if _overlaps_protected(here):
+        return _refused("protected", PROTECTED)
     plan = discover(folder)
     if plan is None:
         return _refused("no_runner", "found no way to run this project's tests: verify looks for a test script in "
@@ -284,19 +398,36 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
         online = True
     # 0.1.59's closed folders that this folder holds: in place the sandbox refuses them, so the copy leaves them out.
     # One that holds this folder is the user's own working folder there, reopened as run_command's is.
-    here = real(folder)
     held = frozenset(p for p in map(real, closed) if here in p.parents)
-    with tempfile.TemporaryDirectory(prefix="arslan-verify-", dir=real(Path(tempfile.gettempdir())),
-                                     ignore_cleanup_errors=True) as scratch:
-        copy = Path(scratch) / (folder.name or "project")
-        try:
-            await asyncio.to_thread(copy_project, folder, copy, left_out=held)
-        except TooBig as exc:
-            return _refused("too_big", f"this folder is too big to copy for a smoke test ({exc}): nothing was run")
-        except OSError as exc:
-            return _refused("copy_failed", f"the folder could not be copied: {exc}")
-        out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online, sandbox=True,
-                                      closed=closed, readable=[folder, *readable])
+    # #1172: the folder is held open from here (no link in any component) and judged again where it is now, so the
+    # copy is of the folder judged; the copy walks it by descriptors.
+    from server.services import root_pin
+    try:
+        root = root_pin.open_folder(str(here))
+    except OSError as exc:
+        return _refused("copy_failed", f"the folder could not be opened to copy: {exc}")
+    try:
+        if _inside_closed(root):
+            return _refused("protected", PROTECTED)
+        with tempfile.TemporaryDirectory(prefix="arslan-verify-", dir=real(Path(tempfile.gettempdir())),
+                                         ignore_cleanup_errors=True) as scratch:
+            copy = Path(scratch) / (folder.name or "project")
+            try:
+                await asyncio.to_thread(copy_project, here, copy, left_out=held, root=root)
+            except TooBig as exc:
+                return _refused("too_big", f"this folder is too big to copy for a smoke test ({exc}): nothing was run")
+            except Reached:
+                return _refused("protected", "a folder in this project changed while it was copied and reached a "
+                                             "place the sandbox keeps closed: nothing was run")
+            except OSError as exc:
+                return _refused("copy_failed", f"the folder could not be copied: {exc}")
+            os.close(root)
+            root = None
+            out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
+                                          sandbox=True, closed=closed, readable=[folder, *readable])
+    finally:
+        if root is not None:
+            os.close(root)
     # The commands profile is offline when Arslan's own listening ports or the Mac's proxies can't be read (SBX-6,
     # #1149): the runner says so (`fell_offline`, #1154 review), so the result says what the run had, not what was
     # allowed. Read again here, they could differ from what the profile read.
