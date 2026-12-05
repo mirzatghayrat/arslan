@@ -16,6 +16,7 @@ import asyncio
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -212,6 +213,50 @@ async def test_a_commit_the_run_made_is_undone_whole(repo):
     assert _git(repo, "log", "--oneline") == before and _git(repo, "status", "--porcelain") == ""
     assert "feature/build/x" in _git(repo, "branch", "--list")
     _git(repo, "fsck", "--no-progress")
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="O_SEARCH is macOS-only")
+async def test_a_commit_is_undone_whole_in_a_work_folder_that_became_write_only(repo):
+    """#1186 review (P2-1): the work folder is made 0o300 after the run. The folder is held once, for search only, and
+    `.git` goes to the Trash and the saved one comes back through that hold: the repository is back whole (main moved
+    nothing; before this fix `.git` went to the Trash and the saved one never came back)."""
+    before = _git(repo, "log", "--oneline")
+
+    def change():
+        (repo / "notes.md").write_text("after")
+        _git(repo, "commit", "-q", "-am", "by the run")
+    await _run(13, repo, change)
+    repo.chmod(0o300)
+    try:
+        out = await checkpoints.restore_files(13)
+    finally:
+        repo.chmod(0o755)
+    assert out["runs"][0]["git"] == "restored", out
+    assert _git(repo, "log", "--oneline") == before
+    _git(repo, "fsck", "--no-progress")
+
+
+async def test_a_git_that_cant_be_put_back_is_named_in_the_trash_and_the_run_stays_undoable(repo, monkeypatch):
+    """#1186 review: when the saved `.git` can't be put back after the live one went to the Trash, the sheet's line
+    names where `.git` is (`in_trash`), and the failure counts: the run isn't recorded as undone, so it can be tried
+    again."""
+    def change():
+        (repo / "notes.md").write_text("after")
+        _git(repo, "commit", "-q", "-am", "by the run")
+    await _run(14, repo, change)
+    real_rename = os.rename
+
+    def rename(src, dst, *a, **kw):
+        if dst == ".git":
+            raise PermissionError(13, "Permission denied", dst)
+        return real_rename(src, dst, *a, **kw)
+    monkeypatch.setattr(os, "rename", rename)
+    out = await checkpoints.restore_files(14)
+    run = out["runs"][0]
+    assert run["git"] == "failed" and run["in_trash"].get(".git"), run
+    data = checkpoints.manifest(14)
+    assert data.get("restore_failed_at") and not data.get("restored_at"), data
 
 
 async def test_a_commit_the_user_made_afterwards_leaves_git_untouched_and_listed(repo):

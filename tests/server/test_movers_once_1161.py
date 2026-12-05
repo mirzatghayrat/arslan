@@ -509,3 +509,62 @@ def test_a_disks_uid_folder_is_made_in_the_trashes_held_not_by_path(tmp_path, mo
     os.close(delete_to_trash._open_trash(disk / ".Trashes" / uid))
     assert os.listdir(disk / ".Trashes") == [] and os.listdir(disk / "held") == [uid]
     assert os.stat(disk / "held" / uid).st_mode & 0o777 == 0o700
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="O_SEARCH is macOS-only")
+def test_a_write_only_folder_still_gives_up_its_item(tmp_path, monkeypatch, scratch_home):
+    """A folder that can be written but not read (0o300): `rm box/x.txt` (SMART-8) and undo's move of a file the run
+    made there worked in beta.1 and were refused after #1178 (the folder was opened to read). The folder is now held for
+    search only (O_SEARCH, still no link in any component), which is all the move needs, and both work again."""
+    from server.services import checkpoints
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    S = Path(os.path.realpath(tmp_path))
+    box = S / "box"
+    box.mkdir()
+    (box / "x.txt").write_text("x")
+    (box / "made.txt").write_text("made")
+    box.chmod(0o300)
+    try:
+        out = delete_to_trash.move(f"rm {box / 'x.txt'}", S)
+        moved = checkpoints._trash_inside(S, "box/made.txt")
+    finally:
+        box.chmod(0o755)
+    trash = Path(os.path.realpath(scratch_home)) / ".Trash"
+    assert out["ok"], out
+    assert (trash / "x.txt").read_text() == "x" and moved.read_text() == "made"
+    assert sorted(os.listdir(box)) == []
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="O_SEARCH is macOS-only")
+@pytest.mark.parametrize("read_open", ["refused by the mode", "refused as privacy protection would (a seam)"])
+def test_a_write_only_folder_under_a_link_is_refused_by_both_movers(tmp_path, monkeypatch, scratch_home, read_open):
+    """The search-only open still refuses a link in any component (O_NOFOLLOW_ANY), through both movers: a 0o300
+    folder whose folder above is now a link gives nothing to `rm` (SMART-8) or to undo, and nothing moves. With the
+    read open refused for every folder (a seam, as macOS's privacy protection would refuse it), the search-only
+    fallback is what's taken, and it refuses too. CONTROL: the same folder by its own path gives up its item."""
+    from server.services import checkpoints, root_pin
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    S = Path(os.path.realpath(tmp_path))
+    box = S / "real" / "box"
+    box.mkdir(parents=True)
+    for name in ("x.txt", "made.txt", "ctl.txt", "ctl-undo.txt"):
+        (box / name).write_text(name)
+    (S / "via").symlink_to(S / "real")
+    if read_open.startswith("refused as"):
+        def refused(path):
+            raise PermissionError(1, "Operation not permitted", path)
+        monkeypatch.setattr(root_pin, "open_folder", refused)
+    box.chmod(0o300)
+    try:
+        with pytest.raises(OSError):
+            delete_to_trash._move(S / "via" / "box" / "x.txt")
+        with pytest.raises(OSError):
+            checkpoints._trash_inside(S, "via/box/made.txt")
+        controlled = delete_to_trash._move(box / "ctl.txt")
+        undone = checkpoints._trash_inside(S / "real", "box/ctl-undo.txt")      # CONTROL for undo, under the seam too
+    finally:
+        box.chmod(0o755)
+    assert sorted(os.listdir(box)) == ["made.txt", "x.txt"]
+    assert controlled.read_text() == "ctl.txt" and undone.read_text() == "ctl-undo.txt"
