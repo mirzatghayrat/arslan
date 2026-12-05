@@ -286,7 +286,9 @@ def left_by(group: int, marker: str | None, since: float) -> list[Proc]:
     A process is this command's when it is a member of its process group (`group`, its shell's pid), or when its
     environment carries this command's own marker (`MARKER`, one per command, inherited by everything it starts, so
     one that left the group with `setsid`, or was handed to launchd, is still found, and a process an earlier command
-    started carries that command's marker, never this one's). It must have started after the command (`since`, with a
+    started carries that command's marker, never this one's, unless a process copies a later command's marker on
+    purpose: a same-user process can read another's environment (KERN_PROCARGS2), so a leftover spy can put its child
+    on a later step; that misplaces it, never hides it, #1211). It must have started after the command (`since`, with a
     second's slack for `ps`'s whole seconds). Nothing running before the command can be either: its group is new (its
     shell's pid, which no live group holds), and its marker is new. The stated residual, as for the goal
     check (`find`): a process that left its group isn't found when its environment can't be read (macOS hides it for its

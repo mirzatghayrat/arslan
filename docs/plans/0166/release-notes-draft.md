@@ -81,10 +81,10 @@ this into `docs/releases/v0.1.66.md`.
 - A command that leaves a process running (a dev server, `cmd &`) now says so on its step: which process, by its
   command and pid, and what you can do. Leave it if you wanted it to keep running, or end it in Activity Monitor by
   its PID; Arslan doesn't end the processes it tells you about. Only what that command started is listed, never what
-  an earlier one's server starts later. A command you stop isn't checked. A process that left the command's group
-  isn't found when its environment can't be read (macOS hides it for its own programs, such as sh, bash, perl or
-  sleep) or no longer carries the command's marker (cleared, or removed on purpose). If Arslan can't check, the step
-  says that instead (#1194).
+  an earlier one's server starts later, unless a process copies a later command's marker on purpose. A command you
+  stop isn't checked. A process that left the command's group isn't found when its environment can't be read (macOS
+  hides it for its own programs, such as sh, bash, perl or sleep) or no longer carries the command's marker (cleared,
+  or removed on purpose). If Arslan can't check, the step says that instead (#1194).
 - `verify`'s test run reads the project folders you set in Settings where their path leads when it starts, as
   before; reading them by the folder checked for each is tracked in #1193 (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
