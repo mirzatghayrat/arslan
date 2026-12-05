@@ -41,8 +41,21 @@ this into `docs/releases/v0.1.66.md`.
   The copy now goes by open folders, never following a link, and stops with nothing run if it reaches a folder the
   sandbox keeps closed. The race was in beta.1 too (#1172).
 
+- Arslan's check of git hooks after a command could move your own files into its quarantine folder: a hooks folder
+  swapped for a link at the right moment by a process a command left running, a `core.hooksPath` the command pointed at
+  `~/.ssh`, or an included file such as `~/.pypirc` the command made git read. And it could leave a planted hook live:
+  one in a hooks folder that two repositories reach, one in a repository git didn't answer for, or one on another disk.
+  Now it moves only the command's own hooks and included files, through the folder it holds open, never anything in a
+  folder the sandbox closes; on another disk it renames them where they are so git never runs them; and whatever it
+  can't make safe it names, and git there waits for a new check (#1161, #1174).
+
 ### Changes
 
+- After a command that adds a git hook Arslan can't safely move (in a folder git reaches only through a hooks path the
+  command set, through a link, or in a folder closed to commands), or whose hooks path Arslan had to put back, the next
+  command in that repository is checked again first, and refused until that check is complete. Before, some of these
+  ran on. No restart is needed; if it stays refused, look at the hooks or settings Arslan names and remove what you
+  didn't add (#1161).
 - On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
   replace an item), an allowed delete outside the working folder is now refused with "not moved". Undo saves a turn
   only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
@@ -98,10 +111,6 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
-- A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
-  a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
-  added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
-  it left running, first. A fix is planned for beta.2 (#1161).
 - The sandbox doesn't close your Trash. Any command in it can read what's in your Trash, whatever its working folder,
   and with your home folder (or a folder that holds it) as the working folder it can also add to it; that is the side
   the race above needs. Files you allow Arslan to delete are moved there, including files from folders otherwise

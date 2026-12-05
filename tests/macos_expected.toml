@@ -567,6 +567,17 @@ xfail = 0
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
 # tests (an image and a text file each) run on both platforms; the macOS job runs them against O_NOFOLLOW_ANY and
 # F_GETPATH. An image in ~/.ARSLAN is Arslan's data only on a volume that folds letter case.
+# v0.1.66 (#1161, #1174): the git-hook quarantine asks git under seatbelt; disk images through hdiutil.
+["server/test_quarantine_1161.py"]
+markers = 7
+cases = 8
+xfail = 0
+
+["server/test_quarantine_r2_1161.py"]
+markers = 21
+cases = 30
+xfail = 0
+
 ["server/test_read_file_images_1134.py"]
 markers = 3
 cases = 5

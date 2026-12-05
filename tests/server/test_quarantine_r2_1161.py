@@ -14,8 +14,6 @@ import pytest
 
 from server.services import delete_to_trash, git_config_guard
 
-pytestmark = [pytest.mark.macos,
-              pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")]
 
 _ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "LC_ALL": "C"}
 
@@ -65,6 +63,8 @@ def _ordered(monkeypatch, order: str) -> None:
 
 # ── P1: two (or more) repositories reach one hooks folder ──────────────────────────────────────────────────────────
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 @pytest.mark.parametrize("order", ["as walked", "reversed"])
 @pytest.mark.parametrize("shape", ["the user's bare repository", "all new", "a shared core.hooksPath"])
 def test_every_repository_reaching_a_hooks_folder_is_covered(home, tmp_path, monkeypatch, shape, order):
@@ -103,6 +103,8 @@ def test_every_repository_reaching_a_hooks_folder_is_covered(home, tmp_path, mon
         assert not _runs(repo, name, mark), (repo, outcome.message())
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_new_hook_in_a_repository_git_did_not_answer_for_is_quarantined(home, monkeypatch):
     """Round 2's P2-a: git gave no answer after the command (a time-out), so no spelling was found and the folder was
     called "outside" though it is inside. Its own `hooks` is now the spelling: the hook is quarantined, the folder is
@@ -123,6 +125,8 @@ def test_a_new_hook_in_a_repository_git_did_not_answer_for_is_quarantined(home, 
 
 # ── #1174: closed folders, and folders git reaches only now ─────────────────────────────────────────────────────────
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hooks_path_to_ssh_through_an_included_file_moves_nothing(home, tmp_path):
     """#1174, hooks: home is the work folder; the repository includes `team.cfg`, and the command writes
     `core.hooksPath = ~/.ssh` into it. Before, `id_test` and `known_hosts` went into the box as "hooks". Now nothing in
@@ -141,6 +145,8 @@ def test_a_hooks_path_to_ssh_through_an_included_file_moves_nothing(home, tmp_pa
     assert "moved git hooks" not in outcome.message()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_an_include_path_to_a_secret_file_never_moves_it(home):
     """#1174, includes: the command makes git include `~/.pypirc` (through a file the repository already includes).
     Before, ~/.pypirc went into the box. Now it is never moved: it was there, unchanged, and is closed to commands; it
@@ -161,6 +167,8 @@ def test_an_include_path_to_a_secret_file_never_moves_it(home):
     assert Path(os.path.realpath(repo)) in outcome.marks
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hooks_folder_in_a_closed_folder_is_never_emptied_even_by_a_clean_path(home):
     """(a) on its own: a hooks folder that was one before the command (so (b) allows it) and is reached by a clean
     path, but sits in Arslan's data, which the sandbox closes: nothing is moved, it is named, and git there waits."""
@@ -179,6 +187,8 @@ def test_a_hooks_folder_in_a_closed_folder_is_never_emptied_even_by_a_clean_path
     assert Path(os.path.realpath(repo)) in outcome.unresolved, outcome.message()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_husky_style_hooks_folder_that_was_one_before_still_gets_its_new_hook_quarantined(home, tmp_path):
     """CONTROL for (b): `.husky`, set as core.hooksPath before the command, is a hooks folder of the work folder's own;
     a run's new `pre-commit` there is quarantined as before."""
@@ -195,6 +205,8 @@ def test_a_husky_style_hooks_folder_that_was_one_before_still_gets_its_new_hook_
 
 @pytest.mark.parametrize("how", ["the repository's config", "a new include", "a changed include", "includeIf",
                                  "config.worktree"])
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hooks_path_set_any_way_leaves_no_hook_that_runs(home, tmp_path, how):
     """Condition 1 for §1b: a hook put in a folder git reaches only through a hooksPath the run set, whichever config
     set it, never runs: the setting is put back (the allowlist), or its include moved, or the repository waits."""
@@ -253,6 +265,8 @@ def _another_disk(monkeypatch) -> None:
     monkeypatch.setattr(delete_to_trash, "move_held", refused)
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_planted_name_on_a_disk_without_exclusive_rename_fails_closed(home, monkeypatch):
     """Condition 4: on exFAT the rename is "look, then rename" to a random name. A name planted in advance makes it
     fail closed: nothing is overwritten, the hook is named as left, git there waits, and nothing says it was done."""
@@ -273,6 +287,8 @@ def test_a_planted_name_on_a_disk_without_exclusive_rename_fails_closed(home, mo
     assert "renamed them" not in outcome.message() and "moved git hooks" not in outcome.message()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_link_hook_on_another_disk_is_renamed_and_never_followed(home, tmp_path, monkeypatch):
     """Round 2's P2-c and R3: a new hook that is a link, on another disk. It is renamed and said as a link; nothing is
     opened through it (the file it points at keeps its mode), the check finishes, and the next check doesn't rename it
@@ -299,6 +315,8 @@ def test_the_neutral_name_is_cut_to_255_bytes():
     name.encode().decode()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_two_includers_of_one_file_are_each_told_what_happened(home, monkeypatch):
     """Round 2's P3: two repositories include one file the run changed; on another disk it is renamed once, and both
     are told it was renamed where it is, never "moved"."""
@@ -323,6 +341,8 @@ def test_resolve_carries_every_list():
                                             "includes_neutralised", "outside", "moved", "unanswered"}
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_resolve_reports_a_recheck_that_neutralised(home, monkeypatch):
     saved = git_config_guard.snapshot(home / ".ssh", grant=False, view=True)
     full = git_config_guard.Outcome(**{name: [f"/x/{name}"] for name in git_config_guard._LISTS})
@@ -336,6 +356,8 @@ def test_resolve_reports_a_recheck_that_neutralised(home, monkeypatch):
 
 # ── the mutants the review left alive ──────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_work_folder_given_through_a_link_still_finds_its_clean_spelling(home, tmp_path):
     """R7: `_below` rebases a path from the work folder as given too, not only its real path: a work folder named
     through a link above it (`/var` for `/private/var`) still finds the hooks folder's clean spelling."""
@@ -349,6 +371,8 @@ def test_a_work_folder_given_through_a_link_still_finds_its_clean_spelling(home,
     assert outcome.quarantined == ["pre-receive"], outcome.message()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_an_unanswered_repository_in_a_work_folder_given_through_a_link(home, tmp_path, monkeypatch):
     """R7 where it matters: with no answer from git, the spelling is the walk's own, under the work folder as given
     (`alias`), so `_below` must rebase from that spelling too, not only from its real path."""
@@ -365,6 +389,8 @@ def test_an_unanswered_repository_in_a_work_folder_given_through_a_link(home, tm
     assert outcome.quarantined == ["pre-receive"], outcome.message()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_the_folder_acted_on_is_the_folder_judged(home, tmp_path, monkeypatch):
     """(c): the clean spelling is opened and compared with the hooks folder git named; one swapped for another folder
     between the two (holding the user's own `pre-commit`) is not acted on: nothing is moved, and git there waits."""
@@ -389,6 +415,8 @@ def test_the_folder_acted_on_is_the_folder_judged(home, tmp_path, monkeypatch):
     assert Path(os.path.realpath(repo)) in outcome.unresolved
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hook_with_another_name_elsewhere_is_never_moved(home, tmp_path):
     """A new "hook" that is a hard link (here to ~/.ssh/id_test, made by the test; the sandbox refuses such a link,
     P6): where its other names are can't be told, so it is never moved: named as left, and git there waits."""
@@ -404,6 +432,8 @@ def test_a_hook_with_another_name_elsewhere_is_never_moved(home, tmp_path):
     assert Path(os.path.realpath(repo)) in outcome.unresolved
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hook_that_is_a_closed_file_by_identity_is_never_moved(home, tmp_path):
     """#1174 by identity: a hooks folder from before the command that holds a closed file (`~/.docker`, whose
     `config.json` is closed though the folder isn't): a change to that file reads as a new hook, and it is never moved:
@@ -422,6 +452,8 @@ def test_a_hook_that_is_a_closed_file_by_identity_is_never_moved(home, tmp_path)
     assert Path(os.path.realpath(repo)) in outcome.unresolved
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hooks_link_swapped_for_a_folder_is_never_renamed(home, monkeypatch):
     """R12: `_aside(link=True)` renames only a link: a `hooks` that is a regular file by the time of the rename
     (swapped after the judgment) is left, and git there waits."""
@@ -443,6 +475,8 @@ def test_a_hooks_link_swapped_for_a_folder_is_never_renamed(home, monkeypatch):
     assert Path(os.path.realpath(ws / "x.git")) in outcome.unresolved
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_an_include_reached_through_a_link_below_the_work_folder_is_not_moved(home):
     """R20: an included file is judged by the path git reaches it by: one reached through a link below the work folder
     (git's spelling) is never moved, though its real path is inside the work folder too."""
@@ -463,6 +497,8 @@ def test_an_include_reached_through_a_link_below_the_work_folder_is_not_moved(ho
     assert not any("inc.cfg" in s for s in outcome.includes_moved + outcome.includes_neutralised)
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_hooks_folder_swapped_at_its_path_is_judged_by_identity(home, tmp_path):
     """The audit's property 1: "was a hooks folder before the command" is decided by the identity taken at the
     snapshot. A folder put at `.husky`'s path during the command (the old one renamed away) is not the one that was
@@ -480,6 +516,8 @@ def test_a_hooks_folder_swapped_at_its_path_is_judged_by_identity(home, tmp_path
     assert Path(os.path.realpath(repo)) in outcome.unresolved
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_wait_after_a_put_back_ends_at_the_next_command_with_no_restart(home, tmp_path):
     """The audit's condition: "git waits" is no dead end. After a hooksPath was put back, the repository waits; the
     next command that touches it is checked again (`resolve`) and runs once the check is complete. The message says
@@ -500,6 +538,8 @@ def test_a_wait_after_a_put_back_ends_at_the_next_command_with_no_restart(home, 
     assert again is not None and top not in git_config_guard.UNRESOLVED
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_an_included_file_that_was_already_there_unchanged_is_never_moved(home):
     """#1174's rule apart from closed folders: the command makes git include a file of the user's that was already
     there, unchanged (not a closed one). It isn't the run's own: never moved, named, and the next git command there
