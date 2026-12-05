@@ -50,12 +50,15 @@ this into `docs/releases/v0.1.66.md`.
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
   now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
   file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
-  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
+  `trash x` included, where that disk's Trash can be used: Arslan moves it there itself (`trash x` on a disk whose
+  Trash can't be used is refused before any card). Undo is unaffected. To look in, restore from or empty the Trash,
   use the Finder (#1162).
 - On a disk with no Trash Arslan can use (a network share, a disk with no `.Trashes` folder, or an exFAT or FAT disk,
   whose renames can't refuse to replace an item), the card for a delete outside the working folder now says before you
   click that it deletes permanently, and allowing it deletes as the card says; it never says "Trash" and then "not
-  moved" (#1173). A delete of something in the Trash, however its path is written, is refused before any card. Undo
+  moved" (#1173). A delete that mixes targets that can go to the Trash with ones that can't (or with Arslan's own
+  data) is refused before any card, and Arslan is told to split it, so one target can never make another's delete
+  permanent. A delete of something in the Trash, however its path is written, is refused before any card. Undo
   saves a turn only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
   there, and the undo sheet says "this disk has no Trash Arslan can use, so it can't be undone". Before, undo copied
   such a file to your home folder's Trash and deleted it. Nothing is ever copied between disks now (#1161).

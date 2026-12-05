@@ -514,6 +514,8 @@ def test_a_disks_uid_folder_is_made_in_the_trashes_held_not_by_path(tmp_path, mo
 
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="O_SEARCH is macOS-only")
 def test_a_write_only_folder_still_gives_up_its_item(tmp_path, monkeypatch, scratch_home):
     """#1178 review (P3-1): a folder that can be written but not read (0o300). `rm box/x.txt` (SMART-8) and undo's move
     of a file the run made there worked on main; the folder is now held for search (O_SEARCH, still no link in any

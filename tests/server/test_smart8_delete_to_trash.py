@@ -114,7 +114,10 @@ def test_another_disk_without_a_trash_is_refused_and_nothing_is_copied(home, tmp
         return Stat(st, 999) if str(tmp_path / "ext") in str(path) else st
     monkeypatch.setattr(dt.os, "lstat", lstat)
     out = dt.move(f"rm -r {target}", tmp_path)
-    assert not out["ok"] and "no Trash" in out["stderr"] and (target / "notes.txt").exists()
+    # #1181 review: the stand-in makes the item's own disk differ from its folder's, which is what a disk mounted at
+    # its name looks like; that is refused first, as "no Trash" is
+    assert not out["ok"] and (target / "notes.txt").exists()
+    assert "no Trash" in out["stderr"] or "another disk mounted there" in out["stderr"]
 
 
 # ── Arslan never empties the Trash ───────────────────────────────────────────
@@ -444,7 +447,8 @@ def test_another_disks_trash_that_is_a_link_is_refused(home, tmp_path, monkeypat
 
 @pytest.mark.parametrize("command,mode", [
     ("rm -rf ~/.arslan", "protected"), ("rm -rf ~/Library", "protected"), ("rm -rf ~/old ~/.arslan/secret_key", "protected"),
-    ("rm -rf ~/old", "trash"), ("rm -rf .arslan", "trash"),        # relative: resolved only when allowed, then refused
+    ("rm -rf ~/old", "trash"),
+    ("rm -rf .arslan", "no_folder"),        # #1181 review (P3-6): relative with no run folder: refused before any card
 ])
 def test_the_card_says_when_arslan_s_own_files_are_among_the_targets(protected, command, mode):
     assert dt.card_mode(command, outside=True) == mode

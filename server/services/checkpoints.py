@@ -1460,7 +1460,7 @@ def _trash_name(name: str) -> str:
 def _trash_inside(root: Path, rel: str, held: int | None = None) -> Path:
     """To the Trash (moved, never deleted), only when no folder of the path is a link. Where it went; OSError when
     nothing was moved (never a quiet success). #1158 review: through its folder, opened with no link in any component
-    of its path (`root_pin.open_folder`), and decided and moved there (`delete_to_trash.into_trash`), so a folder
+    of its path (`delete_to_trash._open_held`, for search when it can't be read), and decided and moved there (`delete_to_trash.into_trash`), so a folder
     swapped for a link after a check can't change what moves: never Arslan's data, nor a folder that holds it. On
     another disk, that disk's Trash. #1161: one rename; `delete_to_trash.Unconfirmed` when what is in the Trash under
     that name now isn't what was checked (nothing is moved back). `held` (#1161 review): the caller's own descriptor on

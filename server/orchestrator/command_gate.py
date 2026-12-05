@@ -863,17 +863,16 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     if d.deletes_outside:
         # #1173: before any card, by the move's own checks (off the event loop: it opens folders), so the card says
         # what allow does: to the Trash, or permanently where its disk's Trash can't be used. Never "allow" then
-        # "not moved". A target in a Trash is refused here, before any card: Arslan never deletes from the Trash.
+        # "not moved". #1181 review: per target; what no single card could say honestly (a target in a Trash, one
+        # with no folder to resolve it, Trash and non-Trash targets mixed) is refused here, before any card.
         import asyncio
         from pathlib import Path
         from server.services import delete_to_trash
         d.trash_mode = await asyncio.to_thread(delete_to_trash.decide, command,
                                                Path(d.cwd) if d.cwd is not None else None)
-        if d.trash_mode == "in_trash":
-            return {"ok": False, "executed": False,
-                    "error": "This deletes something in the Trash, which Arslan never deletes from (the Trash is "
-                             "closed to commands too). Nothing ran.",
-                    "note": "Tell the user: to remove something from the Trash, or empty it, use the Finder."}
+        if d.trash_mode in delete_to_trash.REFUSED:
+            return {"ok": False, "executed": False, "error": delete_to_trash.REFUSED[d.trash_mode],
+                    "note": delete_to_trash.REFUSED_NOTE[d.trash_mode]}
     d.out_kw = {"outside": True} if d.verdict.rule == terminal_policy.OUTSIDE_REACH[0] else {}
     # HR-3 part 1, the click-lift rule: in the sandbox the kernel holds the files that run later (HR-1). Wherever this
     # command would run outside it (a grant, the setting off, seatbelt unable to start), a write into one, by a direct

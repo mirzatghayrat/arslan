@@ -97,6 +97,7 @@ def _literal_target(word: str) -> bool:
 
 
 def card_mode(command: str, *, outside: bool, cwd: Path | None = None) -> str:
+    # Tests only (the gate calls `decide` once, `command_gate._where_it_runs`): the card's mode for a command.
     """How allow deletes, for the card: "trash" when it moves the targets to the Trash; "protected" when one of
     them is Arslan's own data or keys, which stay where they are (the rest go to the Trash); "sandboxed" when the
     command runs in the sandbox, whose delete is permanent where it is allowed; "permanent" otherwise. A relative
@@ -105,38 +106,69 @@ def card_mode(command: str, *, outside: bool, cwd: Path | None = None) -> str:
     return "sandboxed" if not outside else decide(command, cwd)
 
 
+#: #1181 review: what `decide` refuses before any card, and the gate's words for each.
+REFUSED = {
+    "in_trash": "This deletes something in the Trash, which Arslan never deletes from (the Trash is closed to commands "
+                "too). Nothing ran.",
+    "mixed": "This delete names targets that can go to the Trash together with ones that can't (or with Arslan's own "
+             "data), so no single card could say what allow does to each. Nothing ran.",
+    "no_folder": "This delete names a relative path, and the folder it would run in isn't known here, so where it would "
+                 "go can't be told. Nothing ran.",
+    "trash_unusable": "This `trash` puts things in a Trash Arslan can't use on that disk (the Trash is closed to "
+                      "commands too). Nothing ran.",
+}
+REFUSED_NOTE = {
+    "in_trash": "Tell the user: to remove something from the Trash, or empty it, use the Finder.",
+    "mixed": "Run it again as separate deletes: one for the targets that go to the Trash, one for each that can't.",
+    "no_folder": "Run it again with absolute paths.",
+    "trash_unusable": "Tell the user the item stays where it is; deleting it there would be permanent.",
+}
+
+
 def decide(command: str, cwd: Path | None = None) -> str:
-    """#1173: what an allowed delete of `command` does, decided before the click by the same checks `move` makes:
-    "trash", "protected" (Arslan's own data stays, the rest to the Trash), "in_trash" (a target is in a Trash, which
-    Arslan never deletes from: refused before any card), or "permanent" (the command can't be read with certainty, or
-    a target can't go to its disk's Trash, `trash_refusal`: then the command itself runs, as the card says).
+    """#1173: what an allowed delete of `command` does, decided before the click by the same checks `move` makes.
+    #1181 review: every target is looked at first, and no target makes another's delete less recoverable than it would
+    be alone, or takes away the refusal for Arslan's data or the Trash:
+    - "in_trash" (refused before any card): any target is in a Trash;
+    - "no_folder" (refused): a relative target, with no run folder to resolve it against;
+    - "trash" / "protected": every other target can go to its disk's Trash ("protected": Arslan's own data among them,
+      which stays where it is; the rest are moved);
+    - "permanent": the command can't be read with certainty, or every target can't go to a Trash (and none is
+      Arslan's data): then the command itself runs, as the card says;
+    - "trash_unusable" (refused): the `trash` verb with a target whose Trash can't be used;
+    - "mixed" (refused): targets that can go to the Trash together with ones that can't, or with Arslan's data.
     Errors rm itself would give (no such file, a folder without -r) aren't modes: the move gives rm's own words."""
     found = plan(command)
     if found is None:
         return "permanent"
-    protected = False
+    paths: list[Path] = []
     for word in found.targets:
         if cwd is None and not word.startswith(("/", "~")):
-            continue
+            return "no_folder"
         try:
-            path = _absolute(word, cwd or Path("/"))
+            paths.append(_absolute(word, cwd or Path("/")))
         except OSError:
-            continue
-        if touches_protected(path):
-            protected = True
-        elif in_a_trash(path):
-            return "in_trash"
-        elif os.path.isdir(path.parent) and trash_refusal(path):    # its folder is there (a target it hides counts)
-            return "permanent"
-    return "protected" if protected else "trash"
+            return "mixed"                  # can't be told where it is: no card could say
+    if any(in_a_trash(path) for path in paths):
+        return "in_trash"
+    protected = [path for path in paths if touches_protected(path)]
+    rest = [path for path in paths if path not in protected]
+    refused = [path for path in rest if trash_refusal(path)]
+    if not refused:
+        return "protected" if protected else "trash"
+    if found.verb == "trash":
+        return "trash_unusable"
+    return "mixed" if protected or len(refused) < len(rest) else "permanent"
 
 
 def trash_refusal(path: Path) -> str:
     """#1173: why the item at `path` can't go to its disk's Trash, known before any move; "" when it can. One check,
     for the card (`decide`) and the move (`move`): its folder can be held (`_open_held`: no link in any component,
     for search when it can't be read); its disk has a Trash Arslan uses (`trash_folder`); that Trash, or the disk's
-    `.Trashes` when this user's folder isn't made yet, can be held; it is on the item's disk; and that disk can move
-    an item without replacing one already there (RENAME_EXCL, which exFAT lacks). Nothing is made or moved."""
+    `.Trashes` when this user's folder isn't made yet, can be held and written; it is on the item's disk, the item's own
+    included (a disk mounted at its name is another disk); and that disk can move an item without replacing one already
+    there (RENAME_EXCL, which exFAT and FAT lack). Nothing is moved (the home folder's `.Trash` is made, 0700, if it is
+    missing, as the move would make it)."""
     try:
         source = _open_held(path.parent)
     except OSError as exc:
@@ -145,6 +177,13 @@ def trash_refusal(path: Path) -> str:
         device = os.fstat(source).st_dev
     finally:
         os.close(source)
+    try:
+        if os.lstat(path).st_dev != device:
+            return "it is another disk mounted there"
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        return f"it can't be looked at ({exc.strerror or exc})"
     try:
         trash = trash_folder(path)
     except OSError as exc:
@@ -157,6 +196,8 @@ def trash_refusal(path: Path) -> str:
     try:
         if os.fstat(held).st_dev != device:
             return "its Trash is on another disk"
+        if not os.access(".", os.W_OK | os.X_OK, dir_fd=held):     # the move writes there (or makes this user's folder)
+            return "its Trash can't be written"
         if not _exclusive_rename(held):
             return "this disk can't move it into its Trash without risking an item already there"
     finally:
@@ -166,8 +207,9 @@ def trash_refusal(path: Path) -> str:
 
 def _exclusive_rename(fd: int) -> bool:
     """Whether the disk holding `fd` renames with RENAME_EXCL (macOS's VOL_CAP_INT_RENAME_EXCL; measured on scratch
-    images: APFS and HFS+ do, exFAT and FAT32 don't, and their rename then gives ENOTSUP). True where it can't be told
-    (Linux tests; the move's own ENOTSUP still refuses)."""
+    images: APFS and HFS+ do, exFAT and FAT32 don't, and their rename then gives ENOTSUP). #1181 review: what can't be
+    told (the call fails, or the bit isn't marked valid) counts as no. The non-macOS answer is for the Linux tests only
+    (Arslan runs on macOS); remove it if the tests stop running on Linux."""
     if sys.platform != "darwin":
         return True
 
@@ -178,10 +220,18 @@ def _exclusive_rename(fd: int) -> bool:
     wanted = _AttrList(5, 0, 0, 0x80000000 | 0x00020000, 0, 0, 0)       # ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES
     buf = ctypes.create_string_buffer(64)
     libc = ctypes.CDLL(None, use_errno=True)
+    libc.fgetattrlist.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong]
+    libc.fgetattrlist.restype = ctypes.c_int
     if libc.fgetattrlist(fd, ctypes.byref(wanted), buf, len(buf), 0) != 0:
-        return True
-    interfaces, valid = int.from_bytes(buf.raw[8:12], "little"), int.from_bytes(buf.raw[24:28], "little")
-    return not (valid & _RENAME_EXCL_CAP) or bool(interfaces & _RENAME_EXCL_CAP)
+        return False
+    return _rename_excl_bit(buf.raw)
+
+
+def _rename_excl_bit(raw: bytes) -> bool:
+    """From fgetattrlist's answer (a u_int32 length, then vol_capabilities_attr_t: capabilities[4], valid[4], each
+    [format, interfaces, reserved, reserved]): RENAME_EXCL is there, and marked valid."""
+    interfaces, valid = int.from_bytes(raw[8:12], "little"), int.from_bytes(raw[24:28], "little")
+    return bool(valid & _RENAME_EXCL_CAP) and bool(interfaces & _RENAME_EXCL_CAP)
 
 
 _RENAME_EXCL_CAP = 0x00080000          # VOL_CAP_INT_RENAME_EXCL, in the capabilities' "interfaces" word
@@ -239,9 +289,11 @@ def _real_folder(path: Path, *, create: bool) -> Path:
 
 
 def in_a_trash(path: Path) -> bool:
-    """Whether `path` is inside a Trash (or is one): Arslan never deletes from the Trash."""
-    parts = Path(os.path.realpath(path.parent)).joinpath(path.name).parts
-    return ".Trash" in parts or ".Trashes" in parts
+    """Whether `path` is inside a Trash (or is one): Arslan never deletes from the Trash. #1181 review: whatever the
+    case (`.TRASH`), and the home folder's Trash by identity (`sandbox_profile.is_trash`)."""
+    from server.services.sandbox_profile import is_trash
+    resolved = Path(os.path.realpath(path.parent)).joinpath(path.name)
+    return any(part.casefold() in (".trash", ".trashes") for part in resolved.parts) or is_trash(resolved)
 
 
 def touches_protected(path: Path) -> bool:
@@ -276,11 +328,20 @@ def _identity(path: Path) -> os.stat_result | None:
 
 
 def _numbered(name: str):
-    """`name`, then `stem 2.ext`, `stem 3.ext`, ...: the names a Trash item may take."""
-    yield name
+    """`name`, then `stem 2.ext`, `stem 3.ext`, ...: the names a Trash item may take, each cut to fit a name's 255
+    bytes (#1181 review: a 255-byte name already in the Trash made "File name too long"), as undo's are."""
+    yield _fit(name)
     stem, dot, ext = name.partition(".") if not name.startswith(".") else (name, "", "")
     for n in range(2, 10_000):
-        yield f"{stem} {n}{dot}{ext}"
+        yield _fit(f"{stem} {n}{dot}{ext}")
+
+
+def _fit(name: str) -> str:
+    raw = name.encode("utf-8", errors="surrogateescape")
+    if len(raw) <= 255:
+        return name
+    import hashlib
+    return raw[:255 - 13].decode("utf-8", errors="ignore") + f"… {hashlib.sha256(raw).hexdigest()[:8]}"
 
 
 def _move(path: Path) -> Path:
