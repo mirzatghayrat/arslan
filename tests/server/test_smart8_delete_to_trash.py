@@ -571,6 +571,7 @@ def tree(ws, home):
     (home / "outdir" / "victim").mkdir(parents=True, exist_ok=True)
     (home / "Documents" / "old").mkdir(parents=True, exist_ok=True)
     (home / "alias-sub").symlink_to(ws / "sub")
+    (ws / "a.tmp").write_text("t")
     (ws / "Documents").mkdir()                     # so a bare `cd Documents` reads differently under CDPATH
     return ws
 
@@ -600,6 +601,9 @@ _ROUND3 = [
     # find's own forms
     ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "outside"), ("find {ws} -delete", "outside"),
     ("find . -delete", "inside"), ("find {ws} -name x -delete", "inside"), ("find . -execdir rm {} +", "unsure"),
+    # the audit's two: a glob start is its matches, each an entry; a start that is a link is the link (no -H/-L)
+    ("find *.tmp -delete", "inside"), ("find link -delete", "inside"), ("find -H link -delete", "outside"),
+    ("find link/ -delete", "outside"), ("find *.tmp -name x -delete", "inside"), ("find lin? -delete", "inside"),
     # launchers read through, and those that aren't
     ("command -p rm -rf ~/x", "outside"), ("exec -a x rm -rf ~/x", "outside"), ("nice -n5 rm -rf ~/x", "outside"),
     ("caffeinate rm -rf ~/x", "outside"), ("caffeinate -t 5 rm -rf ~/x", "outside"), ("arch -arm64 rm -rf ~/x", "outside"),

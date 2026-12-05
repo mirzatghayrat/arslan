@@ -724,11 +724,19 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after) -> tup
                 if not _judge(word, phys, ctx, inner=False):
                     return here, True
     elif name == "find":
-        starts, deletes, follows, only, execs, execdir = _find(names[1:])
+        starts, deletes, follows, only, execs, execdir, heads = _find(names[1:])
         if deletes or execs or execdir:
             if follows or execdir:
                 ctx.unsure = True                   # -L walks through links; -execdir's names are each match's
-            for word in starts if deletes and not follows else []:
+            for word in _find_starts(starts, phys) if deletes and not follows else []:
+                if word is None:
+                    ctx.unsure = True
+                    continue
+                spelt = os.path.join(phys or "/", os.path.expanduser(word.text) if word.tilde else word.text)
+                if not heads and not word.text.endswith("/") and os.path.islink(spelt):
+                    if not _judge(word, phys, ctx, inner=False):    # a start that is a link: find removes the link
+                        return here, True
+                    continue
                 got, kind = _resolved(_Word(word.text.rstrip("/") + "/" if word.text != "/" else "/", word.tilde,
                                             word.brace), phys)
                 if got is not None and only and got == ctx.root and word.text not in (".", "./"):
@@ -739,6 +747,32 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after) -> tup
                 if not _judge(word, phys, ctx, inner=False):
                     return here, True
     return here, False
+
+
+def _find_starts(starts: list[_Word], cwd: Path | None) -> list[_Word | None]:
+    """find's start paths as bash hands them over: a glob expanded on disk (`find *.tmp -delete`: each match, never the
+    folder it is in; none: bash passes it as it is, and find finds nothing), a brace list as `_expanded` reads it. None
+    for one that can't be read."""
+    import glob
+    out: list[_Word | None] = []
+    for word in starts:
+        words = _expanded(word, cwd)
+        if words is None:
+            out.append(None)
+            continue
+        for w in words:
+            raw = os.path.expanduser(w.text) if w.tilde and (w.text == "~" or w.text.startswith("~/")) else w.text
+            if not _GLOBBED.search(raw) or "$" in raw or "`" in raw:
+                out.append(w)
+            elif cwd is None and not os.path.isabs(raw):
+                out.append(None)
+            else:
+                matches = sorted(glob.glob(raw if os.path.isabs(raw) else os.path.join(cwd, raw)))
+                if len(matches) > _MAX_EXPANDED:
+                    out.append(None)
+                else:
+                    out += [_Word(m, False) for m in matches]
+    return out
 
 
 _BRACE = re.compile(r"^([^{}]*)\{([^{}]*,[^{}]*)\}(.*)$")
@@ -905,16 +939,18 @@ def _changed_to(args: list[_Word], here: Path | None, changed=frozenset()) -> Pa
     return Path(went) if os.path.isdir(went) else None
 
 
-def _find(args: list[_Word]) -> tuple[list[_Word], bool, bool, bool, list[_Word], bool]:
+def _find(args: list[_Word]) -> tuple[list[_Word], bool, bool, bool, list[_Word], bool, bool]:
     """BSD and GNU find's reading: its leading options (`-H`, `-L`, `-P`, `-E`, `-X`, `-d`, `-s`, `-x`, `-f path`),
     then its start paths up to the expression. (starts, whether it deletes what it finds (`-delete`, or an `-exec`/`-ok`
     deleter given `{}`), whether it follows links
     (`-L`), whether `-delete` is its whole expression, the operands of an `-exec`/`-ok` deleter (each read as `rm`'s,
     `{}` aside), whether an `-execdir`/`-okdir` runs a deleter)."""
-    starts, follows, k = [], False, 0
+    starts, follows, heads, k = [], False, False, 0
     while k < len(args) and args[k].text in ("-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x", "-f"):
         if args[k].text == "-L":
             follows = True
+        if args[k].text == "-H":
+            heads = True                                    # the start paths' links are followed
         if args[k].text == "-f" and k + 1 < len(args):
             starts.append(args[k + 1])
             k += 1
@@ -937,7 +973,8 @@ def _find(args: list[_Word]) -> tuple[list[_Word], bool, bool, bool, list[_Word]
                 found = found or any("{}" in w.text for w in operands)
             j = end
         j += 1
-    return starts or [_Word(".", False)], "-delete" in texts or found, follows, texts == ["-delete"], execs, execdir
+    return (starts or [_Word(".", False)], "-delete" in texts or found, follows, texts == ["-delete"], execs, execdir,
+            heads)
 
 
 def _operands(words: list[_Word]) -> list[_Word]:
