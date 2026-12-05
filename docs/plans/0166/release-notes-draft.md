@@ -103,6 +103,14 @@ this into `docs/releases/v0.1.66.md`.
   closed to commands (an old key removed from `~/.ssh`, for example). macOS's own privacy protection on the Trash may
   still refuse the read when Arslan doesn't have Full Disk Access; this part is not measured. Meanwhile, empty the
   Trash after you allow a delete of a sensitive file. Closing the Trash to the sandbox is planned for beta.2 (#1162).
+- Verifying a project (running its tests, which Arslan also does on its own, with no card, to check its work) while a
+  command has left a process running in the background can expose files the sandbox closes, Arslan's own data and keys
+  among them. The process can swap a folder for a link while Arslan copies the project for the test run, and what the
+  link points to ends up in the run's output. There is no full workaround until the fix. The exposure depends on
+  Arslan working, with commands, on content you don't trust (a web page, a downloaded repository, a document) that
+  steers it into leaving a process running and then verifying. Ending a process a command left running, before you ask
+  Arslan to verify a project, only narrows the case where you ask for the verify yourself. The fix is planned for
+  beta.2 (#1172).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
