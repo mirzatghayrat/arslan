@@ -878,3 +878,25 @@ async def test_what_the_sweep_left_is_told_to_one_run_only(box, monkeypatch):
     first, second = await _verify(box), await _verify(box)
     assert first.get("cleanup_at_start") == notes
     assert "cleanup_at_start" not in second
+
+
+
+@pytest.mark.macos
+@MAC
+async def test_an_area_that_is_itself_a_mounted_disk_is_left_whole_and_reported(box, tmp_path):
+    """#1188 review (F2), the audit's row: a disk mounted at an area's own place (only something outside the sandbox can
+    do that) is never emptied: the removal leaves it whole and counts it, the start's sweep reports it, and a run whose
+    cleanup meets one says so with its path."""
+    project_verify.sweep()
+    mounted = run_temp.verify_root() / "run-mounted"
+    if not _mount(tmp_path, mounted):
+        pytest.skip("hdiutil can't attach a scratch image here")
+    try:
+        (mounted / "theirs.txt").write_text("THEIRS")
+        assert project_verify._remove_tree(mounted) == 1
+        notes = project_verify.sweep()
+        assert (mounted / "theirs.txt").read_text() == "THEIRS"
+        assert any("run-mounted" in note for note in notes)
+        assert project_verify._cleanup(mounted) and str(mounted) in project_verify._cleanup(mounted)
+    finally:
+        _detach(mounted)

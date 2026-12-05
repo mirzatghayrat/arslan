@@ -7,6 +7,10 @@ area in it, as a crash would leave one: a file with a deny-delete ACL, a locked 
 The sidecar starts, so its start runs `project_verify.sweep()` in the frozen build, with the frozen build's ctypes and
 libc. The area must be gone once it serves. An old copy of the earlier shape, made just now, must still be there (it is
 newer than six hours). Only loopback; nothing is printed but the outcome.
+
+Everything it plants is inside its own `tempfile.mkdtemp` folder, which it removes at the end. The control is a sidecar
+frozen with the ACL and flag step taken out (`_no_acl` and `_no_flags` returning at once): the same smoke fails on it,
+with "the frozen start left the area" (#1188 audit: the smoke must fail when that step is skipped).
 """
 from __future__ import annotations
 
@@ -46,6 +50,8 @@ def main() -> None:
         old = home / "arslan-verify-frzn0001"
         (old / "proj").mkdir(parents=True)
         os.chmod(old, 0o700)
+        for planted in (root, area, old):           # only in this scratch folder, which is the sidecar's TMPDIR too
+            assert planted.resolve().is_relative_to(home), planted
         process, client, _token = start(binary, home)
         try:
             assert not (root / "run-frozen1").exists(), "the frozen start left the area"

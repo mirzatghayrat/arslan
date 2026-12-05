@@ -546,6 +546,13 @@ def _remove_tree(path: Path) -> int:
         return 0
     disk = os.fstat(top).st_dev           # #1188 review (F2): never past a mount point; what's mounted is left, counted
     try:
+        above = os.stat(path.parent).st_dev
+    except OSError:
+        above = None
+    if above != disk:                     # the folder itself is a disk mounted there: left whole, counted
+        os.close(top)
+        return 1
+    try:
         _no_acl(top)
     except Exception:  # noqa: BLE001 — best effort (#1188 audit): a failing ACL step never stops the removal
         pass

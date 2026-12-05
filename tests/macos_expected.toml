@@ -703,8 +703,8 @@ xfail = 0
 
 # v0.1.66 (#1188): verify's copy, temp and cache are closed to every other profile, during the run and after it.
 ["server/test_verify_private_1188.py"]
-markers = 24
-cases = 28
+markers = 29
+cases = 33
 xfail = 0
 
 ["server/test_write_no_links.py"]
