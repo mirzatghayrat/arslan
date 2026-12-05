@@ -51,11 +51,17 @@ this into `docs/releases/v0.1.66.md`.
   in repeated races under the sandbox). And a
   project folder swapped for a link as the test run started let the test read where it pointed: other apps' private
   data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and
-  Downloads, those folders. The run's read of a project directly in the working folder is now pinned to the folder
-  that was checked; for a project below another folder a route remains, see Known issues (#1172, #1182).
+  Downloads, those folders; so could a folder above a project that wasn't directly in the working folder. The test run
+  now gets only the copy, its dependency folders cloned into it, and nothing of the original project's path (#1172,
+  #1182).
 
 ### Changes
 
+- `verify` now carries a project's dependency folders (`node_modules`, a virtual environment, `.git`) into its copy
+  instead of reading them where they are. On the Mac's own disk (APFS) that is a quick copy-on-write clone; on a disk
+  that can't clone into the copy (another volume, HFS+, exFAT, FAT) they are copied, and a dependency folder too big
+  to copy for a smoke test is now refused with "move the project to an APFS disk, or verify a smaller part of it"
+  where before the run read it in place (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
   now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
   file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
@@ -120,13 +126,6 @@ this into `docs/releases/v0.1.66.md`.
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
   it left running, first. A fix is planned for beta.2 (#1161).
-- Verifying a project that isn't directly in your working folder (`a/proj`) while a command has left a process
-  running in the background can still expose closed files: the process can swap a folder above the project for a
-  link as the test run's sandbox is built, and the test then reads where it points: other apps' private data (Mail,
-  Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and Downloads,
-  those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys. Meanwhile, keep the projects Arslan
-  verifies directly in the working folder, or make the project the working folder: then no folder above it can be
-  swapped by a command in the sandbox. A fix (the run gets only the copy) is planned for beta.2 (#1182).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
