@@ -312,21 +312,26 @@ async def test_a_settings_folder_that_holds_a_closed_folder_is_not_granted(home,
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
-async def test_a_project_holding_a_closed_folder_by_another_spelling_gets_no_literal(home, profiles):
+async def test_a_project_holding_a_closed_folder_by_another_spelling_keeps_it_closed(home, profiles):
     """P3-1's other half: whether the project holds a closed folder is decided by identity: the closed list spells it
-    by device and inode (`/.vol`), which shares no path text with the project, and the project still gets no literal
-    (it would reopen that folder)."""
+    by device and inode (`/.vol`), which shares no path text with the project. #1185 follow-up (F1): the project gets
+    its literal, and that folder is closed again after it by where it is (the path seatbelt matches, never the `/.vol`
+    spelling), so nothing in it is read."""
     if not command_sandbox.available():
         pytest.skip("no seatbelt")
     proj = home / "Documents" / "proj"
     (proj / "Inner").mkdir(parents=True)
-    _printer(proj, reads=[])
+    (proj / "Inner" / "x.txt").write_text("INNER-CANARY")
+    _printer(proj, reads=[str(proj / "Inner" / "x.txt")])
     inner = os.stat(proj / "Inner")
     by_identity = Path(f"/.vol/{inner.st_dev}/{inner.st_ino}")      # no path text in common with the project's
     out = await _verify(proj, closed=[home / "Documents", by_identity], workspace=proj)
     assert profiles and out.get("left_out"), out          # it ran, with the closed folder left out of the copy
-    assert not [line for text in profiles for line in text.splitlines()
-                if f'(subpath "{os.path.realpath(proj)}")' in line and line.startswith("(allow file-read*")]
+    assert [line for text in profiles for line in text.splitlines()
+            if f'(subpath "{os.path.realpath(proj)}")' in line and line.startswith("(allow file-read*")]
+    assert [line for text in profiles for line in text.splitlines()
+            if line.startswith("(deny file-read* file-write*") and str(os.path.realpath(proj / "Inner")) in line]
+    assert "INNER-CANARY" not in (out.get("stdout_tail") or "") + (out.get("stderr_tail") or ""), out
 
 
 @pytest.mark.macos
