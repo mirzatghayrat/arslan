@@ -869,3 +869,27 @@ def test_only_the_users_save_writes_a_projects_folder():
     found = {str(p.relative_to(root)) for base in ("server", "arslan") for p in (root / base).rglob("*.py")
              if writes.search(p.read_text(errors="ignore"))}
     assert found <= allowed, found - allowed
+
+
+async def test_a_closed_place_below_the_root_is_judged_on_what_was_opened(mac, monkeypatch):
+    """#1193 with #1195: `resolve` judges the path, then the open is judged again where it really is. A folder on the
+    way swapped, in between, for a link to Documents below a project at ~ is refused on the descriptor (opened as
+    Linux does, where only that judgement can see it)."""
+    from server.registry import file_tools
+    from server.services import file_reader, workspace_paths
+    monkeypatch.setattr(workspace_paths, "_NOFOLLOW_OPEN", os.O_NOFOLLOW)
+    monkeypatch.setattr(file_tools, "_NOFOLLOW", os.O_NOFOLLOW)
+    (mac / "Code" / "real").mkdir()
+    (mac / "Code" / "real" / "secret.txt").write_text("DECOY\n")
+    await _save(mac)
+    roots = await file_reader.roots()
+    judge = file_reader.resolve
+
+    def judged_then_swapped(raw, readable):
+        found = judge(raw, readable)
+        os.rename(mac / "Code" / "real", mac / "Code" / "keep")
+        os.symlink(mac / "Documents", mac / "Code" / "real")
+        return found
+    monkeypatch.setattr(file_reader, "resolve", judged_then_swapped)
+    with pytest.raises(file_reader.NotReadable):
+        file_reader.read_bytes(str(mac / "Code" / "real" / "secret.txt"), roots)
