@@ -1,5 +1,5 @@
-"""#1161: Arslan's movers (SMART-8's Trash move, checkpoint undo's, the git-hook quarantine) rename exactly one thing:
-the entry they checked, from the folder they hold, into the folder they hold, once. A mismatch afterwards is reported
+"""#1161: Arslan's moves to the Trash (SMART-8's and checkpoint undo's; the git-hook quarantine is main's here)
+rename exactly one thing: the entry they checked, from the folder they hold, into the folder they hold, once. A mismatch afterwards is reported
 (`delete_to_trash.Unconfirmed`), never moved back. Scratch home folders and data folders only; the real Trash is never
 touched."""
 from __future__ import annotations
@@ -126,10 +126,12 @@ def test_a_folder_swapped_for_a_link_elsewhere_is_refused_not_followed(tmp_path,
     assert not out["ok"] and (S / "unrelated" / "x").is_dir() and (S / "work" / "q" / "x").is_dir()
 
 
-def test_the_identity_check_refuses_by_itself(tmp_path, monkeypatch, scratch_home):
+def test_the_identity_check_refuses_by_itself(tmp_path, tmp_path_factory, monkeypatch, scratch_home):
     """#1158 audit P3-4: the entry's identity refuses Arslan's data even with the path check out of the way (it guards
-    a spelling the path check can't see)."""
+    a spelling the path check can't see). #1178 review (P3-2): the Trash is outside the folder that holds the data, so
+    the refusal is the identity check's, not the kernel's (moving a folder into itself, EINVAL)."""
     from server.services import delete_to_trash
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("elsewhere")))
     S = Path(os.path.realpath(tmp_path))
     data = S / "Arslan"
     data.mkdir()
@@ -402,7 +404,7 @@ def _image(tmp_path: Path, fs: str, name: str) -> Path:
     """A scratch disk image of `fs`, attached at a folder in `tmp_path` (detached by the fixture below)."""
     image, mount = tmp_path / f"{name}.dmg", tmp_path / "mnt" / name
     mount.mkdir(parents=True)
-    subprocess.run(["/usr/bin/hdiutil", "create", "-quiet", "-size", "32m", "-fs", fs, "-volname", name, str(image)],
+    subprocess.run(["/usr/bin/hdiutil", "create", "-quiet", "-size", "64m", "-fs", fs, "-volname", name, str(image)],
                    check=True, capture_output=True)
     subprocess.run(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(mount), str(image)],
                    check=True, capture_output=True)
@@ -439,7 +441,7 @@ def test_smart8_on_exfat_refuses_and_on_apfs_makes_its_trash_through_the_disk(im
         (disk / ".Trashes").mkdir()
         (disk / "x.txt").write_text("x")
     out = delete_to_trash.move(f"rm {exfat / 'x.txt'}", exfat)
-    assert not out["ok"] and (exfat / "x.txt").exists() and "nothing was moved" in out["note"]
+    assert not out["ok"] and (exfat / "x.txt").exists() and "can't move it into its Trash" in out["note"]
     out = delete_to_trash.move(f"rm {apfs / 'x.txt'}", apfs)
     assert out["ok"] and (apfs / ".Trashes" / uid / "x.txt").read_text() == "x"
     assert os.stat(apfs / ".Trashes" / uid).st_mode & 0o777 == 0o700
@@ -509,3 +511,63 @@ def test_a_disks_uid_folder_is_made_in_the_trashes_held_not_by_path(tmp_path, mo
     os.close(delete_to_trash._open_trash(disk / ".Trashes" / uid))
     assert os.listdir(disk / ".Trashes") == [] and os.listdir(disk / "held") == [uid]
     assert os.stat(disk / "held" / uid).st_mode & 0o777 == 0o700
+
+
+
+def test_a_write_only_folder_still_gives_up_its_item(tmp_path, monkeypatch, scratch_home):
+    """#1178 review (P3-1): a folder that can be written but not read (0o300). `rm box/x.txt` (SMART-8) and undo's move
+    of a file the run made there worked on main; the folder is now held for search (O_SEARCH, still no link in any
+    component), which the move needs, and both work again."""
+    from server.services import checkpoints
+    if not getattr(os, "O_SEARCH", 0):
+        pytest.skip("no O_SEARCH here")
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    S = Path(os.path.realpath(tmp_path))
+    box = S / "box"
+    box.mkdir()
+    (box / "x.txt").write_text("x")
+    (box / "made.txt").write_text("made")
+    box.chmod(0o300)
+    try:
+        out = delete_to_trash.move(f"rm {box / 'x.txt'}", S)
+        moved = checkpoints._trash_inside(S, "box/made.txt")
+    finally:
+        box.chmod(0o755)
+    trash = Path(os.path.realpath(scratch_home)) / ".Trash"
+    assert out["ok"], out
+    assert (trash / "x.txt").read_text() == "x" and moved.read_text() == "made"
+    assert sorted(os.listdir(box)) == []
+
+
+def test_the_uid_folder_is_opened_without_following_a_link(tmp_path, monkeypatch):
+    """#1178 review (P3-3, N1): `.Trashes/<uid>` is opened with O_NOFOLLOW through the held `.Trashes`: a link put there
+    right after it was made is refused, and nothing lands where it points."""
+    disk = Path(os.path.realpath(tmp_path)) / "disk"
+    (disk / ".Trashes").mkdir(parents=True)
+    (disk / "elsewhere").mkdir()
+    uid = str(os.getuid())
+    real_mkdir = os.mkdir
+
+    def made_then_linked(path, mode=0o777, *, dir_fd=None):
+        real_mkdir(path, mode, dir_fd=dir_fd)
+        if dir_fd is not None and str(path) == uid:
+            os.rmdir(path, dir_fd=dir_fd)
+            os.symlink(disk / "elsewhere", path, dir_fd=dir_fd)
+    monkeypatch.setattr(os, "mkdir", made_then_linked)
+    with pytest.raises(OSError):
+        os.close(delete_to_trash._open_trash(disk / ".Trashes" / uid))
+    assert os.listdir(disk / "elsewhere") == []
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil is macOS-only")
+def test_a_disk_without_trashes_is_a_no_trash(images, scratch_home, tmp_path, monkeypatch):
+    """#1178 review (P3-4, N6): another disk with no `.Trashes` folder raises `NoTrash`, which undo records as
+    `no_trash` (a plain OSError would read as an ordinary failure), and SMART-8 says nothing was moved."""
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    disk = images("APFS", "NOT")
+    (disk / "x.txt").write_text("x")
+    with pytest.raises(delete_to_trash.NoTrash):
+        delete_to_trash.trash_folder(disk / "x.txt")
+    out = delete_to_trash.move(f"rm {disk / 'x.txt'}", disk)
+    assert not out["ok"] and (disk / "x.txt").exists()

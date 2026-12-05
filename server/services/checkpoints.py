@@ -1469,13 +1469,13 @@ def _trash_inside(root: Path, rel: str, held: int | None = None) -> Path:
     if not _contained(rel):
         raise ValueError(f"not a path inside the folder: {rel}")
     from server.services import delete_to_trash
-    from server.services import root_pin
     parts = Path(rel).parts
     if held is not None:
         folder = held
     else:
-        try:        # no link in any component, the work folder's own path included (`root_pin.open_folder`)
-            folder = root_pin.open_folder(os.path.join(os.path.realpath(root), *parts[:-1]))
+        try:        # no link in any component, the work folder's own path included; for search when it can't be read
+            # (#1178 review P3-1: a write-only folder, 0o300, as main allowed)
+            folder = delete_to_trash._open_held(Path(os.path.realpath(root), *parts[:-1]))
         except OSError as exc:
             if exc.errno == errno.ELOOP or isinstance(exc, NotADirectoryError):
                 raise OSError(errno.ELOOP, "a folder of the path is a link", rel) from None

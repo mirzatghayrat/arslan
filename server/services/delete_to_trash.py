@@ -96,20 +96,95 @@ def _literal_target(word: str) -> bool:
     return os.path.basename(word) not in (".", "..")
 
 
-def card_mode(command: str, *, outside: bool) -> str:
+def card_mode(command: str, *, outside: bool, cwd: Path | None = None) -> str:
     """How allow deletes, for the card: "trash" when it moves the targets to the Trash; "protected" when one of
     them is Arslan's own data or keys, which stay where they are (the rest go to the Trash); "sandboxed" when the
     command runs in the sandbox, whose delete is permanent where it is allowed; "permanent" otherwise. A relative
-    target is resolved only when allowed (the card doesn't know the folder yet), and `move` refuses it then too."""
-    if not outside:
-        return "sandboxed"
+    target is resolved against `cwd` (the run's folder); without it, only absolute and `~` targets are judged.
+    #1173: the same check the move makes (`decide`), so the card says before the click what happens after it."""
+    return "sandboxed" if not outside else decide(command, cwd)
+
+
+def decide(command: str, cwd: Path | None = None) -> str:
+    """#1173: what an allowed delete of `command` does, decided before the click by the same checks `move` makes:
+    "trash", "protected" (Arslan's own data stays, the rest to the Trash), "in_trash" (a target is in a Trash, which
+    Arslan never deletes from: refused before any card), or "permanent" (the command can't be read with certainty, or
+    a target can't go to its disk's Trash, `trash_refusal`: then the command itself runs, as the card says).
+    Errors rm itself would give (no such file, a folder without -r) aren't modes: the move gives rm's own words."""
     found = plan(command)
     if found is None:
         return "permanent"
+    protected = False
     for word in found.targets:
-        if (word.startswith(("/", "~"))) and touches_protected(_absolute(word, Path("/"))):
-            return "protected"
-    return "trash"
+        if cwd is None and not word.startswith(("/", "~")):
+            continue
+        try:
+            path = _absolute(word, cwd or Path("/"))
+        except OSError:
+            continue
+        if touches_protected(path):
+            protected = True
+        elif in_a_trash(path):
+            return "in_trash"
+        elif os.path.isdir(path.parent) and trash_refusal(path):    # its folder is there (a target it hides counts)
+            return "permanent"
+    return "protected" if protected else "trash"
+
+
+def trash_refusal(path: Path) -> str:
+    """#1173: why the item at `path` can't go to its disk's Trash, known before any move; "" when it can. One check,
+    for the card (`decide`) and the move (`move`): its folder can be held (`_open_held`: no link in any component,
+    for search when it can't be read); its disk has a Trash Arslan uses (`trash_folder`); that Trash, or the disk's
+    `.Trashes` when this user's folder isn't made yet, can be held; it is on the item's disk; and that disk can move
+    an item without replacing one already there (RENAME_EXCL, which exFAT lacks). Nothing is made or moved."""
+    try:
+        source = _open_held(path.parent)
+    except OSError as exc:
+        return f"its folder can't be opened ({exc.strerror or exc})"
+    try:
+        device = os.fstat(source).st_dev
+    finally:
+        os.close(source)
+    try:
+        trash = trash_folder(path)
+    except OSError as exc:
+        return exc.strerror or str(exc)
+    held_path = trash if os.path.lexists(trash) or trash.parent.name != ".Trashes" else trash.parent
+    try:
+        held = _open_held(held_path)
+    except OSError as exc:
+        return f"its Trash can't be opened ({exc.strerror or exc})"
+    try:
+        if os.fstat(held).st_dev != device:
+            return "its Trash is on another disk"
+        if not _exclusive_rename(held):
+            return "this disk can't move it into its Trash without risking an item already there"
+    finally:
+        os.close(held)
+    return ""
+
+
+def _exclusive_rename(fd: int) -> bool:
+    """Whether the disk holding `fd` renames with RENAME_EXCL (macOS's VOL_CAP_INT_RENAME_EXCL; measured on scratch
+    images: APFS and HFS+ do, exFAT and FAT32 don't, and their rename then gives ENOTSUP). True where it can't be told
+    (Linux tests; the move's own ENOTSUP still refuses)."""
+    if sys.platform != "darwin":
+        return True
+
+    class _AttrList(ctypes.Structure):
+        _fields_ = [("bitmapcount", ctypes.c_ushort), ("reserved", ctypes.c_uint16), ("commonattr", ctypes.c_uint32),
+                    ("volattr", ctypes.c_uint32), ("dirattr", ctypes.c_uint32), ("fileattr", ctypes.c_uint32),
+                    ("forkattr", ctypes.c_uint32)]
+    wanted = _AttrList(5, 0, 0, 0x80000000 | 0x00020000, 0, 0, 0)       # ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES
+    buf = ctypes.create_string_buffer(64)
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.fgetattrlist(fd, ctypes.byref(wanted), buf, len(buf), 0) != 0:
+        return True
+    interfaces, valid = int.from_bytes(buf.raw[8:12], "little"), int.from_bytes(buf.raw[24:28], "little")
+    return not (valid & _RENAME_EXCL_CAP) or bool(interfaces & _RENAME_EXCL_CAP)
+
+
+_RENAME_EXCL_CAP = 0x00080000          # VOL_CAP_INT_RENAME_EXCL, in the capabilities' "interfaces" word
 
 
 def card_note(mode: str) -> str:
@@ -159,7 +234,7 @@ def _real_folder(path: Path, *, create: bool) -> Path:
     if create and not os.path.lexists(path):
         os.mkdir(path, 0o700)
     if os.path.islink(path) or not stat.S_ISDIR(os.lstat(path).st_mode):
-        raise OSError(f"{path} is not a plain folder, so nothing was moved into it")
+        raise OSError(f"{path} is a link or not a folder, so Arslan doesn't use it as a Trash; nothing was moved")
     return path
 
 
@@ -209,10 +284,10 @@ def _numbered(name: str):
 
 
 def _move(path: Path) -> Path:
-    """#1158 review: through its folder opened with no link in any component of its path (`root_pin.open_folder`:
-    one that became a link since `_absolute` resolved it is refused, not followed), never by its path."""
-    from server.services import root_pin
-    folder = root_pin.open_folder(str(path.parent))
+    """#1158 review: through its folder opened with no link in any component of its path (`_open_held`: one that
+    became a link since `_absolute` resolved it is refused, not followed), never by its path. #1178 review (P3-1): held
+    for search when it can't be read (a write-only folder, 0o300), as main allowed: the move needs no listing."""
+    folder = _open_held(path.parent)
     try:
         return into_trash(folder, path.name, _numbered(path.name))
     finally:
@@ -235,7 +310,8 @@ def into_trash(folder: int, name: str, names=None) -> Path:
     (`move_held`); the Trash is opened with no link in any component of its path. #1158 review: both Trash movers had
     checked a path and then moved by path, and a sandboxed process that swapped a folder of the path with a link to the
     one holding Arslan's data won the window. Across disks it is refused: nothing is copied, then deleted. `names`: the
-    Trash names to try in turn (default: `name`, numbered). OSError when nothing moved."""
+    Trash names to try in turn (default: `name`, numbered). OSError when nothing moved; `Unconfirmed` (an OSError)
+    when something moved but what is in the Trash under that name now isn't the item checked."""
     from server.services import workspace_paths
     where = workspace_paths.fd_path(folder)
     if where is None:
@@ -380,6 +456,13 @@ def move(command: str, cwd: Path) -> dict:
             path = _absolute(word, cwd)
         except OSError as exc:
             errors.append(f"{word}: {exc.strerror or exc}")
+            continue
+        # #1173: the card's own check, in `decide`'s order (after Arslan's data and the Trash themselves): the card said
+        # "permanent" for these, so a move never gets here for them; said with the card's reason if it does
+        refused = "" if touches_protected(path) or in_a_trash(path) or not os.path.isdir(path.parent) \
+            else trash_refusal(path)
+        if refused:
+            errors.append(f"{word}: not moved to the Trash ({refused}); nothing was deleted")
             continue
         why = _refusal(found, path)
         if why == "skip":

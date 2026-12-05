@@ -98,9 +98,10 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             read_only = terminal_exec.READ_ONLY.set(plan.read_only)
             whose = terminal_exec.CONVERSATION.set(conversation_id if tool_key == "run_command" else None)
             # SMART-8: allowed, outside the sandbox and read with certainty: its targets go to the Trash.
+            # #1173: as the card said (`plan.trash_mode`, the gate's one decision): never a move the card didn't promise
             trash = delete_to_trash.TRASH.set(tool_key == "run_command" and deletes_outside
                                               and (outside or not confined)
-                                              and delete_to_trash.plan(command) is not None)
+                                              and plan.trash_mode in ("trash", "protected"))
             # S2a-1 piece 2: offline after outside content (wrap-up may have set it too).
             cut = terminal_exec.OFFLINE.set(True) if network.get("offline") else None
             try:

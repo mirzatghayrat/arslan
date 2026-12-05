@@ -438,6 +438,12 @@ markers = 2
 cases = 2
 xfail = 0
 
+# v0.1.66 (#1173): the delete card on real disks (hdiutil) and O_SEARCH, macOS only.
+["server/test_delete_card_outcome_1173.py"]
+markers = 5
+cases = 9
+xfail = 0
+
 ["server/test_e16_tool_cache_0166.py"]
 markers = 7
 cases = 7
@@ -529,8 +535,8 @@ xfail = 0
 # v0.1.66 (#1161): Arslan's moves to the Trash rename once and never move back; the folder swaps, the races and the
 # disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
 ["server/test_movers_once_1161.py"]
-markers = 8
-cases = 12
+markers = 9
+cases = 13
 xfail = 0
 
 ["server/test_ocr_fallback.py"]

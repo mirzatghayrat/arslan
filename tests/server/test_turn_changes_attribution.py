@@ -645,6 +645,27 @@ def test_undo_never_follows_a_folder_swapped_for_a_link_elsewhere(tmp_path, monk
     assert not (tmp_path / "home" / ".Trash").exists() or not os.listdir(tmp_path / "home" / ".Trash")
 
 
+async def test_a_git_folder_on_a_disk_with_no_trash_is_recorded_as_no_trash(repo, monkeypatch):
+    """#1178 review (P3-4, R17b): undo's `.git` move on a disk with no Trash Arslan can use is recorded under
+    `no_trash` (the sheet says why), and the saved repository isn't moved in."""
+    from server.services import delete_to_trash
+
+    def change():
+        (repo / "notes.md").write_text("after")
+        _git(repo, "commit", "-q", "-am", "by the run")
+    await _run(13, repo, change)
+    real = delete_to_trash.trash_folder
+
+    def no_trash_for_git(path):
+        if path.name == ".git":
+            raise delete_to_trash.NoTrash(2, "this disk has no Trash, so nothing was moved", str(path))
+        return real(path)
+    monkeypatch.setattr(delete_to_trash, "trash_folder", no_trash_for_git)
+    out = (await checkpoints.restore_files(13))["runs"][0]
+    assert out["git"] == "failed" and ".git" in out["no_trash"], out
+    assert (repo / ".git").is_dir()
+
+
 async def test_an_unconfirmed_git_move_is_recorded_and_its_saved_git_not_moved_in(repo, monkeypatch, tmp_path):
     """M12: undo's `.git` move to the Trash, swapped there right after the rename: `.git` is named unconfirmed, and
     the saved repository isn't moved in (no `.git` here now: the user restores it)."""
