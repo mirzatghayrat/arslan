@@ -183,6 +183,8 @@ async def test_a_folder_recreated_inside_documents_waits_for_one_save(mac):
     assert _read(await _run(f"cat '{proj}/readme.md'")) == "PROJECT"
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a volume UUID (fgetattrlist) is macOS's: elsewhere a folder inside Documents is, rightly, not reopened")
 async def test_the_identity_is_the_volume_uuid_and_inode_never_the_device_number(mac, monkeypatch):
     from server.db import session as db_session
     proj = _project(mac, "Documents/proj")
@@ -403,6 +405,8 @@ async def test_the_window_never_reads_documents_under_a_project_at_home(mac):
     assert file_reader.read_bytes(str(mac / "Code" / "readme.md"), roots)[1] == b"CODE\n"
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a volume UUID (fgetattrlist) is macOS's: elsewhere a folder inside Documents is, rightly, not reopened")
 async def test_documents_chosen_as_the_project_itself_is_read_as_before(mac):
     from server.services import file_reader
     await _save(mac / "Documents")
@@ -672,6 +676,8 @@ async def test_a_home_spelled_in_nfd_is_the_same_home(tmp_path, monkeypatch):
         await engine.dispose()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a volume UUID (fgetattrlist) is macOS's: elsewhere a folder inside Documents is, rightly, not reopened")
 async def test_a_folder_on_another_volume_or_restored_disk_is_not_reopened(mac):
     """Mutant M10: the identity is the volume UUID AND the inode."""
     from sqlalchemy import update
@@ -703,6 +709,8 @@ async def test_a_folder_made_after_the_save_is_opened_on_first_use(mac):
     assert [f.real for f in found] == [proj] and not notes and (await _pin(pid))["real"] == str(proj)
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a volume UUID (fgetattrlist) is macOS's: elsewhere a folder inside Documents is, rightly, not reopened")
 async def test_only_folders_inside_the_closed_list_are_carried_to_the_spawn(mac):
     """A folder elsewhere needs no reopening, so a swap of it can't stop a command from starting (round 1 P3)."""
     from server.registry import executors
