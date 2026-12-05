@@ -333,7 +333,8 @@ async def as_html(path: Path, data: bytes) -> str:
     bytes `read_bytes` read from the file it judged, never the path opened again by name: on its stdin when the bytes
     say what they are; otherwise from a private copy (0600, in a fresh folder in Arslan's own data, which every
     sandboxed command is closed out of), under the file's own suffix, so textutil sniffs it as it does on main, and the
-    copy is removed. HTML never loads or writes subsidiary resources."""
+    copy is removed. On every route textutil loads and writes no subsidiary resources (`-noload -nostore`): a
+    webarchive's remote css, images and frames would otherwise be fetched by the server when the user opens it."""
     import shutil
     import tempfile
     from server import config
@@ -341,8 +342,7 @@ async def as_html(path: Path, data: bytes) -> str:
         raise NotReadable("not_a_document")
     quiet = ["-noload", "-nostore"]
     if (kind := _document_format(data)) is not None:
-        return await _textutil(["-format", kind, *(quiet if kind == "html" else []), "-convert", "html", "-stdout",
-                                "-stdin"], data)
+        return await _textutil(["-format", kind, *quiet, "-convert", "html", "-stdout", "-stdin"], data)
     area = Path(config.data_dir()) / "reader"
     area.mkdir(mode=0o700, parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=area))

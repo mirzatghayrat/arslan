@@ -750,6 +750,52 @@ def test_the_private_copy_for_textutil(tree, monkeypatch, tmp_path, mode):
     assert not copy.exists() and not copy.parent.exists()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="textutil is macOS's")
+@pytest.mark.parametrize("route", ["stdin", "copy"])
+def test_a_webarchive_makes_no_requests_when_opened(tree, monkeypatch, route):
+    """A webarchive's page names remote css, images and frames. On both routes (bytes starting with bplist go on
+    stdin; a .webarchive whose bytes don't, an XML plist, goes as the private copy) textutil fetches none of them."""
+    import http.server
+    import plistlib
+    import socketserver
+    import threading
+    import time
+    from server.api import files as files_api
+    W, _ = tree
+    hits = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+    server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    page = (f'<html><head><link rel="stylesheet" href="http://127.0.0.1:{port}/css"></head><body><p>TEXTUTILOK</p>'
+            f'<img src="http://127.0.0.1:{port}/img"><iframe src="http://127.0.0.1:{port}/frame"></iframe></body></html>')
+    archive = {"WebMainResource": {"WebResourceData": page.encode(), "WebResourceMIMEType": "text/html",
+                                   "WebResourceTextEncodingName": "UTF-8",
+                                   "WebResourceURL": f"http://127.0.0.1:{port}/page", "WebResourceFrameName": ""}}
+    data = plistlib.dumps(archive, fmt=plistlib.FMT_BINARY if route == "stdin" else plistlib.FMT_XML)
+    assert data.startswith(b"bplist") == (route == "stdin")
+    (W / "page.webarchive").write_bytes(data)
+
+    async def roots():
+        return [W]
+    monkeypatch.setattr(file_reader, "roots", roots)
+    try:
+        html = asyncio.run(files_api.as_html(path=str(W / "page.webarchive")))["html"]
+        time.sleep(1.5)
+    finally:
+        server.shutdown()
+    assert "TEXTUTILOK" in html and hits == []
+
+
 # ── every opener in the reader modules is held or named ─────────────────────────
 
 #: Every call that opens a file or folder, or hands a path to another program, in the modules that read under the
