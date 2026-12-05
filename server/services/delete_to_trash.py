@@ -209,10 +209,10 @@ def _numbered(name: str):
 
 
 def _move(path: Path) -> Path:
-    """#1158 review: through its folder opened with no link in any component of its path (`root_pin.open_folder`:
-    one that became a link since `_absolute` resolved it is refused, not followed), never by its path."""
-    from server.services import root_pin
-    folder = root_pin.open_folder(str(path.parent))
+    """#1158 review: through its folder opened with no link in any component of its path (`_open_held`: one that
+    became a link since `_absolute` resolved it is refused, not followed), never by its path. Held for search only when
+    it can't be read (a folder that can be written but not read, 0o300), as beta.1 allowed: the move needs no listing."""
+    folder = _open_held(path.parent)
     try:
         return into_trash(folder, path.name, _numbered(path.name))
     finally:
