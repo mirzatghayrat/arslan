@@ -37,13 +37,22 @@ this into `docs/releases/v0.1.66.md`.
   they can't read, list, write, copy out of or run anything from it, and Arslan's `verify` refuses a project in the
   Trash or holding it. Not covered: Arslan's own file tools, a program you start yourself, what a command outside the
   sandbox opens with `open`, iCloud Drive's own Trash folders, and whether a name someone guesses is in the Trash
-  (#1162). A race in `verify`'s copy while another command runs is tracked separately (#1172).
+  (#1162).
 - Undoing a turn, or allowing a delete outside the working folder, while a command was running or had left a process
   running, could move the wrong item: a process that swapped a folder at the right moment made Arslan move something
   other than what it checked, and that could be Arslan's whole data folder, its database and keys included. Earlier
   versions had the same race. Arslan now checks and moves each item through the folder it holds open, moves it once,
   and never moves anything back out of the Trash. If what lands in the Trash isn't what it checked, it tells you the
   name there instead (#1161).
+- `verify` copied a project by path, so a process left running in your working folder could swap a folder in it for
+  a link while the copy ran and get any folder the sandbox closes into the copy the test run reads: Arslan's own data
+  and keys, `~/.ssh` and the Trash among them. The copy now goes by open folders, never following a link, and stops
+  with nothing run if it reaches a folder or file the sandbox keeps closed, a folder you keep closed included (no leak
+  in repeated races under the sandbox). And a
+  project folder swapped for a link as the test run started let the test read where it pointed: other apps' private
+  data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and
+  Downloads, those folders. The run's read of a project directly in the working folder is now pinned to the folder
+  that was checked; for a project below another folder a route remains, see Known issues (#1172, #1182).
 
 ### Changes
 
@@ -116,14 +125,13 @@ this into `docs/releases/v0.1.66.md`.
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
   it left running, first. A fix is planned for beta.2 (#1161).
-- Verifying a project (running its tests, which Arslan also does on its own, with no card, to check its work) while a
-  command has left a process running in the background can expose files the sandbox closes, Arslan's own data and keys
-  among them. The process can swap a folder for a link while Arslan copies the project for the test run, and what the
-  link points to ends up in the run's output. There is no full workaround until the fix. The exposure depends on
-  Arslan working, with commands, on content you don't trust (a web page, a downloaded repository, a document) that
-  steers it into leaving a process running and then verifying. Ending a process a command left running, before you ask
-  Arslan to verify a project, only narrows the case where you ask for the verify yourself. The fix is planned for
-  beta.2 (#1172).
+- Verifying a project that isn't directly in your working folder (`a/proj`) while a command has left a process
+  running in the background can still expose closed files: the process can swap a folder above the project for a
+  link as the test run's sandbox is built, and the test then reads where it points: other apps' private data (Mail,
+  Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and Downloads,
+  those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys. Meanwhile, keep the projects Arslan
+  verifies directly in the working folder, or make the project the working folder: then no folder above it can be
+  swapped by a command in the sandbox. A fix (the run gets only the copy) is planned for beta.2 (#1182).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
