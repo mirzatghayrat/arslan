@@ -28,6 +28,7 @@ import logging
 import os
 import re
 import stat
+import sys
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
@@ -453,7 +454,11 @@ _libc = None
 
 
 def _c():
+    """macOS's libc with the calls `_no_flags` and `_no_acl` use; False elsewhere (no file flags or extended ACLs to
+    clear there, and no seatbelt to run verify: its tests run the copy's lifecycle on Linux too)."""
     global _libc
+    if _libc is None and sys.platform != "darwin":
+        _libc = False
     if _libc is None:
         import ctypes
         import ctypes.util
@@ -475,11 +480,15 @@ def _no_flags(fd: int, name: str) -> None:
     attrs = type("attrlist", (ctypes.Structure,), {"_fields_": [("count", ctypes.c_ushort), ("reserved", ctypes.c_uint16),
                                                                  *fields]})(5, 0, 0x00040000, 0, 0, 0, 0)
     flags = ctypes.c_uint32(0)
+    if not _c():
+        return
     _c().setattrlistat(fd, os.fsencode(name), ctypes.byref(attrs), ctypes.byref(flags), 4, 0x1)
 
 
 def _no_acl(fd: int) -> None:
     """Remove every ACL entry of what `fd` holds (an entry that denies `delete` or `delete_child` refuses a removal)."""
+    if not _c():
+        return
     acl = _c().acl_init(0)
     if acl:
         try:
@@ -495,12 +504,12 @@ def _unlock(fd: int, name: str, st: os.stat_result) -> None:
     another name somewhere (`st_nlink` > 1) is left as it is all the same; a link is never followed."""
     if stat.S_ISLNK(st.st_mode) or (not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1):
         return
-    if st.st_flags:
+    if getattr(st, "st_flags", 0):     # macOS's stat only
         _no_flags(fd, name)
     if stat.S_ISDIR(st.st_mode):
         try:
             os.chmod(name, 0o700, dir_fd=fd, follow_symlinks=False)
-        except OSError:
+        except (OSError, NotImplementedError):      # Linux has no fchmodat that leaves a link alone
             pass
     try:
         inner = os.open(name, _FOLDER if stat.S_ISDIR(st.st_mode) else _FILE, dir_fd=fd)
