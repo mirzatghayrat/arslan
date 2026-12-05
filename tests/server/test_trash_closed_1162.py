@@ -185,7 +185,7 @@ def test_no_profile_reaches_the_trash(home, tmp_path, kind):
 
 @pytest.mark.parametrize("folder", ["the Trash", "a project in the Trash", "a disk's .Trashes", "a folder holding the Trash",
                                     "the Trash by its data-volume spelling"])
-async def test_verify_never_copies_a_trash_into_the_runs_reach(home, tmp_path, monkeypatch, folder):
+async def test_verify_refuses_a_project_at_in_or_holding_a_trash(home, tmp_path, monkeypatch, folder):
     """P1: verify copies a project server-side into the run's temp folder, which every profile reads; a Trash copied
     there was readable (a conftest printed a file from it). A folder at, inside or holding a Trash is refused, and
     nothing runs."""
@@ -218,6 +218,17 @@ def test_verify_refuses_a_disk_root_that_holds_its_trashes(home, monkeypatch):
     assert not project_verify._overlaps_protected(home / "Projects" / "app")          # CONTROL
 
 
+def test_trash_paths_lists_the_boot_disk_and_each_mounted_disk(home, tmp_path):
+    """The review's M4/M5: `trash_paths` lists the home folder's Trash, the boot disk's `.Trashes` and each mounted
+    disk's (a stand-in for `/Volumes`); a disk without one isn't listed."""
+    volumes = tmp_path / "Volumes"
+    (volumes / "One" / ".Trashes").mkdir(parents=True)
+    (volumes / "Two").mkdir()
+    listed = sandbox_profile.trash_paths(volumes=volumes)
+    assert home / ".Trash" in listed and Path("/.Trashes") in listed
+    assert volumes / "One" / ".Trashes" in listed and not any(p.is_relative_to(volumes / "Two") for p in listed)
+
+
 def test_a_copy_leaves_every_trash_out(home, tmp_path):
     """P1, the copy itself: a `.Trashes` folder in any case, and the home folder's `.Trash` reached by another
     spelling (identity), are never copied."""
@@ -237,44 +248,12 @@ def test_a_copy_leaves_every_trash_out(home, tmp_path):
         assert ".Trash" not in os.listdir(tmp_path / "copy2") and "neighbour.txt" in os.listdir(tmp_path / "copy2")
 
 
-def _explained(stderr: str, command: str, mode: str) -> dict:
-    from server.services import terminal_exec
-    return terminal_exec.explain({"ok": False, "exit_code": 1, "stdout": "", "stderr": stderr, "cwd": "/w",
-                                  "sandbox": mode}, cwd=Path("/w"),
-                                 closed=[], mode=mode, timed_out=False, command=command)
-
-
-@pytest.mark.parametrize("mode", ["sandbox", "outside"])
-@pytest.mark.parametrize("command, stderr", [
-    ("ls ~/.Trash", "ls: /Users/u/.Trash: Operation not permitted"),
-    ("mv ~/.Trash/report.pdf .", "mv: rename /Users/u/.Trash/report.pdf to ./report.pdf: Operation not permitted"),
-    ("find /Volumes/Disk -name '*.log'", "find: /Volumes/Disk/.Trashes: Operation not permitted")])
-def test_a_trash_refusal_names_the_trash_and_offers_no_way_out(mode, command, stderr):
-    """The audit's P2: a refusal on the Trash never leads to a card that can't help. In the sandbox the note offered
-    outside_sandbox (the floor refuses it again); under the floor it named Arslan's data. Now both name the Trash and
-    tell the model to tell the user (the Finder)."""
-    note = _explained(stderr, command, "workspace" if mode == "sandbox" else "outside")["note"]
-    assert command_sandbox.TRASH_NOTE in note and "outside_sandbox: true" not in note
-    assert "Tell the user" in note or "tell the user" in note
-
-
-def test_another_refusal_keeps_its_way_out():
-    """CONTROL: a refusal that names no Trash keeps the offer to leave the sandbox, and the floor's note is as it was."""
-    note = _explained("cat: /Users/u/.ssh/id_rsa: Operation not permitted", "cat ~/.ssh/id_rsa", "workspace")["note"]
-    assert "outside_sandbox: true" in note and command_sandbox.TRASH_NOTE not in note
-    floor = _explained("cat: /Users/u/x: Operation not permitted", "cat ~/x", "outside")["note"]
-    assert floor.startswith("Even outside the sandbox a command cannot read or write Arslan's own data")
-    for name in ("my.Trash", ".Trashcan"):
-        assert not command_sandbox.trash_named(f"ls ~/{name}", {})
-
-
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
-def test_a_find_over_a_disk_stops_at_its_trashes_and_the_note_says_so(home, tmp_path):
+def test_a_find_over_a_disk_stops_at_its_trashes(home, tmp_path):
     """The review's question: a `find` across a disk whose `.Trashes` the profile closes now fails on it with EPERM
     (before, a real disk's root-owned `.Trashes` gave "Permission denied"), so the run counts as stopped by the sandbox.
-    Its other lines stand, and the note names the Trash rather than offering a way out."""
-    from server.services import terminal_exec
+    Its other lines stand. What the model is told then is main's note (a separate PR may change it)."""
     if not command_sandbox.available():
         pytest.skip("seatbelt can't start here")
     text, _ = _profile("commands, the home folder as work folder", home, tmp_path)
@@ -286,9 +265,6 @@ def test_a_find_over_a_disk_stops_at_its_trashes_and_the_note_says_so(home, tmp_
     result = {"ok": False, "exit_code": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr, "cwd": str(home),
               "sandbox": "workspace"}
     assert command_sandbox.stopped_by_sandbox(result)
-    note = terminal_exec.explain(result, cwd=home, closed=[], mode="workspace", timed_out=False,
-                                 command=f"find {home / 'disk'}")["note"]
-    assert command_sandbox.TRASH_NOTE in note and "outside_sandbox: true" not in note
 
 
 def test_the_move_summary_never_lists_what_reached_the_trash(home):

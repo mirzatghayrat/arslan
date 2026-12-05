@@ -163,12 +163,12 @@ def close_trash(rules: Profile) -> None:
     rules.deny("network-outbound", *filters)
 
 
-def trash_paths(home: Path | None = None) -> list[Path]:
+def trash_paths(home: Path | None = None, *, volumes: Path = Path("/Volumes")) -> list[Path]:
     """#1168 review: the Trash folders on disk now, for server code that copies, lists or reports what it reads
     outside any profile (`project_verify`, `move_report`): the home folder's `.Trash` as spelt and resolved, the boot
-    disk's `.Trashes`, and each mounted disk's. `is_trash` also judges by name, for a disk mounted elsewhere."""
+    disk's `.Trashes`, and each disk mounted in `volumes`. `is_trash` also judges by name, for a disk mounted elsewhere."""
     spelt = (Path.home() if home is None else home) / ".Trash"
-    disks = [Path("/.Trashes"), *sorted(Path("/Volumes").glob("*/.Trashes"))]
+    disks = [Path("/.Trashes"), *sorted(volumes.glob("*/.Trashes"))]
     return list(dict.fromkeys([spelt, real(spelt), *disks, *map(real, disks)]))
 
 

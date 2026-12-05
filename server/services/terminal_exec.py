@@ -675,7 +675,6 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         result["note"] = (command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer,
                                                     read_only=read_only, temp=temp,
-                                                    trash=command_sandbox.trash_named(command, result),
                                                     terminal=command_sandbox.pty_refused(result),
                                                     refused=f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
         if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
@@ -711,13 +710,11 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     elif (mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result)
           and not (no_launchctl and _launchctl_eperm(result, only=True))
           and not (no_launchctl and command_sandbox.floor_terminal_refused(result, only=True))):
-        trash = command_sandbox.trash_named(command, result)     # #1168 review: name the Trash, not Arslan's data
-        result["note"] = (("Even outside the sandbox a command cannot read or write the Trash, nor" if trash else
-                           "Even outside the sandbox a command cannot read or write")
-                          + " Arslan's own data, keys or Arslan Hands' folder"
+        result["note"] = ("Even outside the sandbox a command cannot read or write Arslan's own data, keys or "
+                          "Arslan Hands' folder"
                           + (", nor, without the user's click on its own card, change files that make something run "
                              "later (git hooks and config, editor tasks, agent and package settings)" if hold else "")
-                          + "." + (" " + command_sandbox.TRASH_NOTE if trash else "") + " Tell the user what you needed.")
+                          + ". Tell the user what you needed.")
     elif mode == "unavailable":
         result["sandbox_note"] = "ran without the sandbox: it is not available on this system"
     if mode == "outside" and no_launchctl and command_sandbox.floor_terminal_refused(result):   # #1079 review

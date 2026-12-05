@@ -34,8 +34,10 @@ this into `docs/releases/v0.1.66.md`.
   folders closed to commands (an old key removed from `~/.ssh`, for example), and with your home folder as the working
   folder they could also add to it. The Trash (`~/.Trash`, and every disk's `.Trashes`) is now closed to commands in
   the sandbox, plugin hooks, commands under Arslan's floor outside it, the MCP servers it installed and Python runs:
-  they can't read, list, write, copy out of or run anything from it, and Arslan's `verify` won't copy it. Arslan's own
-  file tools, a program you start yourself and iCloud Drive's own Trash folders are not covered (#1162).
+  they can't read, list, write, copy out of or run anything from it, and Arslan's `verify` refuses a project in the
+  Trash or holding it. Not covered: Arslan's own file tools, a program you start yourself, what a command outside the
+  sandbox opens with `open`, iCloud Drive's own Trash folders, and whether a name someone guesses is in the Trash
+  (#1162). A race in `verify`'s copy while another command runs is tracked separately (#1172).
 
 ### Changes
 
