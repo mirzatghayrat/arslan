@@ -96,6 +96,10 @@ _libc = None
 
 
 def _tmpdir(pid: int) -> str | None:
+    return _environ(pid, b"TMPDIR=")
+
+
+def _environ(pid: int, key: bytes) -> str | None:
     """The process's TMPDIR, read with sysctl(KERN_PROCARGS2) on macOS (/proc on Linux); None when it can't be read
     (another user's process, or a platform binary macOS hides it for)."""
     global _libc
@@ -104,7 +108,7 @@ def _tmpdir(pid: int) -> str | None:
             entries = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
         except OSError:
             return None
-        return next((e[7:].decode("utf-8", errors="replace") for e in entries if e.startswith(b"TMPDIR=")), None)
+        return next((e[len(key):].decode("utf-8", errors="replace") for e in entries if e.startswith(key)), None)
     _libc = _libc or ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
     mib = (ctypes.c_int * 3)(1, 49, pid)                    # CTL_KERN, KERN_PROCARGS2
     size = ctypes.c_size_t(0)
@@ -113,12 +117,17 @@ def _tmpdir(pid: int) -> str | None:
     buf = ctypes.create_string_buffer(size.value)
     if _libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
         return None
-    return _env_tmpdir(buf.raw[:size.value])
+    return _env_value(buf.raw[:size.value], key)
 
 
 def _env_tmpdir(raw: bytes) -> str | None:
-    """TMPDIR from a KERN_PROCARGS2 buffer: argc, the exec path and its NUL padding, then exactly argc strings (empty
-    ones too), then the environment (#991 max review r2 S3: an empty argument used to shift it)."""
+    return _env_value(raw, b"TMPDIR=")
+
+
+def _env_value(raw: bytes, key: bytes) -> str | None:
+    """`key`'s value (`key` ends in "=") from a KERN_PROCARGS2 buffer: argc, the exec path and its NUL padding, then
+    exactly argc strings (empty ones too), then the environment (#991 max review r2 S3: an empty argument used to shift
+    it)."""
     if len(raw) < 4:
         return None
     argc = struct.unpack("i", raw[:4])[0]
@@ -135,8 +144,8 @@ def _env_tmpdir(raw: bytes) -> str | None:
     for entry in raw[at:].split(b"\0"):
         if not entry:
             break
-        if entry.startswith(b"TMPDIR="):
-            return entry[7:].decode("utf-8", errors="replace")
+        if entry.startswith(key):
+            return entry[len(key):].decode("utf-8", errors="replace")
     return None
 
 
@@ -265,51 +274,31 @@ def processes(timeout: float = 2.0) -> list[Proc]:
         return _table(timeout)
 
 
-#: Two start times of one process, read by libproc and `ps` (whole seconds), are within this.
-_SAME_PROCESS_S = 1.1
+#: #1194: each command's own marker in its environment (`terminal_exec`), which what it starts inherits.
+MARKER = "ARSLAN_COMMAND_ID"
 
 
-def left_by(group: int, tmpdir: str | None, since: float, before: dict[int, float]) -> list[Proc]:
+def left_by(group: int, marker: str | None, since: float) -> list[Proc]:
     """#1194: what one command left running when it returned, and only what that command started (the audit on
-    d61eec095: never what a process alive before it started, such as a dev server an earlier step left, starts later).
+    d61eec095 and da197306b: never what a process from an earlier command starts later, such as a dev server's workers,
+    in its group, in a session of its own, or handed to launchd).
 
-    A candidate is a member of its process group (`group`, its shell's pid) or a process whose environment carries its
-    run's TMPDIR (one that left the group with `setsid` but kept its environment), started after it (`since`, with a
-    second's slack for `ps`'s whole seconds; for a group member this also closes a reused group id). It is the
-    command's only if it wasn't running before the command began (`before`: pid to start time, `processes()` taken
-    right before the spawn), no process above it was (its parents up to this server or launchd), and no process
-    that was shares its group. The stated residual: a process that leaves its session isn't found if it clears its
-    environment, or if it is one of macOS's own programs (sh, bash, perl, sleep…), whose environment macOS doesn't let
-    another process read (#1208 review, N1). Detect only. Raises Unreadable when no process list can be read: the
-    caller says it couldn't check."""
+    A process is this command's when it is a member of its process group (`group`, its shell's pid), or when its
+    environment carries this command's own marker (`MARKER`, one per command, inherited by everything it starts, so
+    one that left the group with `setsid`, or was handed to launchd, is still found, and a process an earlier command
+    started carries that command's marker, never this one's). It must have started after the command (`since`, with a
+    second's slack for `ps`'s whole seconds). Nothing running before the command can be either: its group is new (its
+    shell's pid, which no live group holds), and its marker is new. The stated residual, as for the goal
+    check (`find`): a process that left its group isn't found when its environment can't be read (macOS hides it for its
+    own programs, such as /bin/sh, bash, perl or sleep) or no longer carries the marker (it was cleared). Detect only.
+    Raises Unreadable when no process list can be read: the caller says it couldn't check."""
     procs = processes()
-    mine, by_pid = _ours(procs), {p.pid: p for p in procs}
-
-    def earlier(p: Proc) -> bool:
-        started = before.get(p.pid)
-        return started is not None and abs(started - p.started) <= _SAME_PROCESS_S
-    old_groups = {p.pgid for p in procs if earlier(p) and p.pid not in mine}
-    folder = os.path.realpath(tmpdir.rstrip("/")) if tmpdir else None
-
-    def descends_from_earlier(p: Proc) -> bool:
-        seen, pid = set(), p.ppid
-        while pid > 1 and pid not in mine and pid not in seen:
-            seen.add(pid)
-            parent = by_pid.get(pid)
-            if parent is None:
-                return False
-            if earlier(parent):
-                return True
-            pid = parent.ppid
-        return False
+    mine = _ours(procs)
+    key = f"{MARKER}=".encode()
     found = []
     for p in procs:
-        if p.pid in mine or p.started < since - 1.0 or earlier(p) or (p.pgid != group and p.pgid in old_groups):
+        if p.pid in mine or p.started < since - 1.0:
             continue
-        ours = p.pgid == group
-        if not ours and folder is not None:
-            tmp = _tmpdir(p.pid)
-            ours = tmp is not None and os.path.realpath(tmp.rstrip("/")) == folder
-        if ours and not descends_from_earlier(p):
+        if p.pgid == group or (marker is not None and _environ(p.pid, key) == marker):
             found.append(p)
     return [Proc(p.pid, p.ppid, p.pgid, p.started, _argv(p.pid) or p.command) for p in found]

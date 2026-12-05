@@ -51,8 +51,8 @@ def _alive(token: str) -> list[str]:
 @pytest.mark.macos
 @MAC
 async def test_a_process_left_in_the_commands_group_is_told(work):
-    """It drops TMPDIR (`env -u`), so only its process group ties it to this command."""
-    out = await _run(work, f"/usr/bin/env -u TMPDIR {PY} -c 'import time; time.sleep(300)' {TOKEN}-group "
+    """It drops its command's marker (`env -u`), so only its process group ties it to this command."""
+    out = await _run(work, f"/usr/bin/env -u ARSLAN_COMMAND_ID {PY} -c 'import time; time.sleep(300)' {TOKEN}-group "
                            ">/dev/null 2>&1 & echo started")
     print("PROBE group:", out.get("left_running"), out.get("note"))
     assert _alive(f"{TOKEN}-group")                       # CONTROL: it is running
@@ -60,7 +60,7 @@ async def test_a_process_left_in_the_commands_group_is_told(work):
     left = out["left_running"]
     assert len(left) == 1 and f"{TOKEN}-group" in left[0]["command"] and left[0]["pid"] > 0
     assert "left a process running" in out["note"] and "The user sees this on the step" in out["note"]
-    assert "isn't found if it clears its environment or is one of macOS's own programs" in out["note"]   # the residual
+    assert "isn't found when its environment can't be read" in out["note"] and "was cleared" in out["note"]
     assert "/" not in out["note"] and TOKEN not in out["note"]              # #1208 review (N4): pids only in the note
     assert _alive(f"{TOKEN}-group")                       # detect only: nothing was signalled
 
@@ -158,12 +158,12 @@ def test_the_ps_fallback_finds_the_same_when_libproc_isnt_there(work, monkeypatc
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(0.3)
-        fast = leftover_processes.left_by(proc.pid, None, time.time() - 5, {})
+        fast = leftover_processes.left_by(proc.pid, None, time.time() - 5)
 
         def no_libproc():
             raise OSError("dlopen(/usr/lib/libproc.dylib) failed")
         monkeypatch.setattr(leftover_processes, "_fast_table", no_libproc)
-        slow = leftover_processes.left_by(proc.pid, None, time.time() - 5, {})
+        slow = leftover_processes.left_by(proc.pid, None, time.time() - 5)
         assert [p.pid for p in fast] == [p.pid for p in slow] == [proc.pid]
         assert f"{TOKEN}-fallback" in fast[0].command and f"{TOKEN}-fallback" in slow[0].command
     finally:
@@ -176,10 +176,9 @@ def test_the_check_costs_a_few_milliseconds(work):
     costs = []
     for _ in range(9):
         began = time.perf_counter()
-        before = {p.pid: p.started for p in leftover_processes.processes()}
-        leftover_processes.left_by(os.getpgrp(), os.environ.get("TMPDIR"), time.time(), before)
+        leftover_processes.left_by(os.getpgrp(), "cost-1194", time.time())
         costs.append((time.perf_counter() - began) * 1000)
-    print("PROBE cost ms (the snapshot before and the check after), median:", round(statistics.median(costs), 1), "max:", round(max(costs), 1))
+    print("PROBE cost ms, median:", round(statistics.median(costs), 1), "max:", round(max(costs), 1))
     assert statistics.median(costs) < 50
 
 
@@ -195,13 +194,16 @@ def test_the_step_view_carries_what_was_left_or_that_it_couldnt_check():
 
 
 
-#: A leftover server starting two kinds of worker: one in a session of its own (only its parent ties it to the server),
-#: and one handed off through a shell that exits (launchd adopts it; only its group ties it to the server).
+#: A leftover server starting three kinds of worker: one in a session of its own, one handed off through a shell that
+#: exits (launchd adopts it), and one that leaves its session and double-forks (launchd adopts it, its own group): the
+#: audit's rows. None of them is a later command's; each carries the server's command's marker.
 _SERVER = """
 import os, subprocess, sys, time
+GONE = "import os, time\\nif os.fork() == 0:\\n    os.setsid()\\n    if os.fork() == 0:\\n        time.sleep(4)\\n    os._exit(0)\\nos._exit(0)"
 for _ in range(60):
     subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)', '{TOKEN}-worker'], start_new_session=True)
     subprocess.run(['/bin/sh', '-c', sys.executable + " -c 'import time; time.sleep(4)' {TOKEN}-worker >/dev/null 2>&1 &"])
+    subprocess.run([sys.executable, '-c', GONE, '{TOKEN}-worker'])
     time.sleep(0.3)
 """
 
@@ -240,19 +242,6 @@ async def test_a_secret_in_a_leftovers_command_line_is_taken_off(work):
     assert f"{TOKEN}-secret" in shown                     # CONTROL: it is the process
     assert "sk-ant-api03" not in shown and "user:pass" not in shown
 
-
-
-@pytest.mark.macos
-@MAC
-async def test_a_snapshot_that_cant_be_taken_is_said_never_a_guess(work, monkeypatch):
-    """Without the processes running before it began, what a command started can't be told apart: the step says
-    Arslan couldn't check, and the command's result is unchanged."""
-    async def no_snapshot():
-        return None                 # as `_before` returns when the process list couldn't be read before the spawn
-    monkeypatch.setattr(terminal_exec, "_before", no_snapshot)
-    out = await _run(work, f"{PY} -c 'import time; time.sleep(300)' {TOKEN}-nosnap >/dev/null 2>&1 & echo fine")
-    assert out["ok"] and "fine" in out["stdout"]
-    assert out["left_check"] == "unreadable" and "left_running" not in out
 
 
 
@@ -324,7 +313,7 @@ async def test_a_zombie_is_never_listed(work):
 @MAC
 def test_this_server_and_its_parents_are_never_listed():
     """M2: even with nothing recorded as running before and a window from the epoch, never this process or its own."""
-    found = leftover_processes.left_by(os.getpgrp(), None, 0, {})
+    found = leftover_processes.left_by(os.getpgrp(), None, 0)
     assert os.getpid() not in [p.pid for p in found] and os.getppid() not in [p.pid for p in found]
 
 
@@ -339,19 +328,16 @@ def test_libproc_without_this_server_in_its_list_is_not_trusted(monkeypatch):
 
 @pytest.mark.macos
 @MAC
-def test_tmpdir_is_matched_by_its_real_path(tmp_path):
-    """M7: the run's TMPDIR as `/var/…` and a process's as `/private/var/…` (or a link) are the same folder."""
-    real = (tmp_path / "t").resolve()
-    real.mkdir()
-    link = tmp_path / "link"
-    link.symlink_to(real)
-    env = {**os.environ, "TMPDIR": str(link) + "/"}
-    proc = subprocess.Popen([PY, "-c", "import os, time; os.setsid(); time.sleep(300)", f"{TOKEN}-real"], env=env,
+def test_a_process_is_the_commands_by_its_marker_never_by_another_commands():
+    """The command's marker, which what it starts inherits, ties a process that left its group to it; another
+    command's marker doesn't. CONTROL: the same process is found by its own marker."""
+    env = {**os.environ, leftover_processes.MARKER: "mine-1194"}
+    proc = subprocess.Popen([PY, "-c", "import os, time; os.setsid(); time.sleep(300)", f"{TOKEN}-marker"], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(0.5)
-        found = leftover_processes.left_by(-1, str(real), time.time() - 5, {})
-        assert proc.pid in [p.pid for p in found]
+        assert proc.pid in [p.pid for p in leftover_processes.left_by(-1, "mine-1194", time.time() - 5)]
+        assert proc.pid not in [p.pid for p in leftover_processes.left_by(-1, "theirs-1194", time.time() - 5)]
     finally:
         proc.kill()
 
@@ -361,14 +347,30 @@ def test_tmpdir_is_matched_by_its_real_path(tmp_path):
 def test_a_second_of_slack_for_whole_second_start_times(tmp_path):
     """M9: a process that started just before the command's recorded start (ps rounds to whole seconds) is still
     seen; nothing that was running before it began is (that is `before`'s job, not the window's)."""
-    folder = (tmp_path / "t").resolve()
-    folder.mkdir()
     proc = subprocess.Popen([PY, "-c", "import os, time; os.setsid(); time.sleep(300)", f"{TOKEN}-slack"],
-                            env={**os.environ, "TMPDIR": str(folder)}, stdout=subprocess.DEVNULL,
+                            env={**os.environ, leftover_processes.MARKER: "slack-1194"}, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     try:
         time.sleep(0.3)
-        found = leftover_processes.left_by(-1, str(folder), time.time() + 0.4, {})
+        found = leftover_processes.left_by(-1, "slack-1194", time.time() + 0.4)
         assert proc.pid in [p.pid for p in found]
     finally:
         proc.kill()
+
+
+
+@pytest.mark.macos
+@MAC
+async def test_a_later_commands_own_child_is_told_and_only_it_while_an_old_server_starts_workers(work):
+    """The audit's row 3: step 1 leaves the server (all three kinds of worker); step 3 starts its own child that leaves
+    its session, while workers keep starting. Step 3 is told its child, and none of the server's workers."""
+    from server.services import execution_context
+    (work / "server.py").write_text(_SERVER.replace("{TOKEN}", TOKEN))
+    with execution_context.bind_run(911942):
+        await _run(work, f"{PY} -c \"import runpy; runpy.run_path('server.py')\" {TOKEN}-server >/dev/null 2>&1 & "
+                         "sleep 1; echo ok")
+        third = await _run(work, f"{PY} -c 'import os, time; os.setsid(); time.sleep(300)' {TOKEN}-own "
+                                 ">/dev/null 2>&1 & sleep 2; echo ok")
+    told = [p["command"] for p in third["left_running"]]
+    print("PROBE row 3:", told)
+    assert len(told) == 1 and f"{TOKEN}-own" in told[0], told
