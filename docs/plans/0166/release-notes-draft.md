@@ -51,7 +51,7 @@ this into `docs/releases/v0.1.66.md`.
   project folder swapped for a link as the test run started let the test read where it pointed: other apps' private
   data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and
   Downloads, those folders. The run's read of the project is now pinned to the folder that was checked. One narrower
-  route remains, for a project below another folder; see Known issues (#1172).
+  route remains, for a project below another folder; see Known issues (#1172, #1182).
 
 ### Changes
 
@@ -125,7 +125,7 @@ this into `docs/releases/v0.1.66.md`.
   apps' private data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop,
   Documents and Downloads, those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys, and it needs a
   narrow timing. Meanwhile, end a process a command left running before you ask Arslan to verify a project, and keep
-  projects you verify directly in the working folder. A fix (the run gets only the copy) is planned for beta.2 (#1172).
+  projects you verify directly in the working folder. A fix (the run gets only the copy) is planned for beta.2 (#1182).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
