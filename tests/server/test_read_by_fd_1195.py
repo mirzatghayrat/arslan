@@ -687,6 +687,69 @@ def test_a_swap_between_the_look_and_the_open_of_a_link_shows_nothing(tree, monk
     assert entries["lnk"]["bytes"] is None
 
 
+def test_recent_files_show_a_folders_own_files_beside_many_folders(tmp_path):
+    """Round 3: the bound counts a folder's subfolders after its own files, so 5 files beside 2,500 folders show."""
+    from server.api import workspace as workspace_api
+    W = (tmp_path / "W").resolve()
+    W.mkdir()
+    for i in range(2500):
+        (W / f"d{i:04d}").mkdir()
+    for i in range(5):
+        (W / f"top{i}.txt").write_text("x")
+    assert {f"top{i}.txt" for i in range(5)} <= {f["name"] for f in workspace_api.recent_files(W)}
+
+
+_STAND_IN = r"""
+import json, os, stat, sys, time
+mode, report, path = sys.argv[1], sys.argv[2], sys.argv[-1]
+st, folder = os.stat(path), os.stat(os.path.dirname(path))
+json.dump({"path": path, "mode": stat.S_IMODE(st.st_mode), "folder_mode": stat.S_IMODE(folder.st_mode),
+           "bytes": open(path, "rb").read().hex(), "args": sys.argv[3:]}, open(report, "w"))
+if mode == "fail":
+    sys.exit(1)
+if mode == "hang":
+    time.sleep(30)
+print("<p>CONVERTED</p>")
+"""
+
+
+@pytest.mark.parametrize("mode", ["ok", "fail", "hang"])
+def test_the_private_copy_for_textutil(tree, monkeypatch, tmp_path, mode):
+    """Unmarked (a textutil stand-in): bytes that don't say what they are go as a copy in a fresh folder under
+    Arslan's data (`reader/`), 0600 in a 0700 folder, named `document` + the suffix, holding exactly the bytes read,
+    and removed after a success, a non-zero exit and a timeout."""
+    import json
+    from server import config
+    W, _ = tree
+    data = b"TEXTUTILOK in plain text\n"
+    (W / "notes.doc").write_bytes(data)
+    script, report = tmp_path / "stand_in.py", tmp_path / "report.json"
+    script.write_text(_STAND_IN)
+    real_exec = asyncio.create_subprocess_exec
+
+    async def stand_in(program, *args, **kw):
+        assert program == "/usr/bin/textutil"
+        return await real_exec(sys.executable, str(script), mode, str(report), *args, **kw)
+    monkeypatch.setattr(file_reader.asyncio, "create_subprocess_exec", stand_in)
+    if mode == "hang":
+        real_within = file_reader.within
+        monkeypatch.setattr(file_reader, "within", lambda awaitable, seconds: real_within(awaitable, 1))
+    found, got = file_reader.read_bytes(str(W / "notes.doc"), [W])
+    try:
+        html = asyncio.run(file_reader.as_html(found, got))
+        assert mode == "ok" and "CONVERTED" in html
+    except file_reader.NotReadable as exc:
+        assert mode != "ok" and exc.code == "unreadable"
+    seen = json.loads(report.read_text())
+    copy = Path(seen["path"])
+    area = Path(config.data_dir()).resolve() / "reader"
+    assert copy.parent.parent.resolve() == area and copy.name == "document.doc"
+    assert seen["mode"] == 0o600 and seen["folder_mode"] == 0o700
+    assert bytes.fromhex(seen["bytes"]) == got == data
+    assert {"-noload", "-nostore"} <= set(seen["args"])
+    assert not copy.exists() and not copy.parent.exists()
+
+
 # ── every opener in the reader modules is held or named ─────────────────────────
 
 #: Every call that opens a file or folder, or hands a path to another program, in the modules that read under the

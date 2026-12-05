@@ -54,9 +54,6 @@ def recent_files(root: Path, limit: int = RECENT_LIMIT) -> list[dict]:
     for folder, dirs, files, dir_fd in os.fwalk(root, follow_symlinks=False):
         rel_folder = Path(folder).relative_to(root)
         dirs[:] = [d for d in dirs if not d.startswith(".")]
-        seen += len(dirs)               # folders count toward the scan's bound too (#1202 review N2)
-        if seen > SCAN_LIMIT:
-            dirs[:] = []
         if any(part.startswith(".") for part in rel_folder.parts):
             continue
         for name in files:
@@ -74,6 +71,8 @@ def recent_files(root: Path, limit: int = RECENT_LIMIT) -> list[dict]:
             rel = rel_folder / name
             found.append({"path": str(rel), "name": name, "bytes": st.st_size,
                           "modified": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat()})
+        # a folder's own files first, then its subfolders count toward the bound (#1202 review N2, round 3)
+        seen += len(dirs)
         if seen > SCAN_LIMIT:
             break
     found.sort(key=lambda f: f["modified"], reverse=True)
