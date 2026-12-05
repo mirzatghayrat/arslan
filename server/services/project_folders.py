@@ -1,0 +1,250 @@
+"""#1193: a project's folder is reopened only as the folder the user chose.
+
+With "Desktop, Documents and Downloads" off, each active project's folder stays readable to sandboxed commands, verify,
+the window's reader and the folder rules. Before, its `workspace_ref` was resolved again on every use, so a sandboxed
+command that put a link in the folder's place (or above it) got that link's target reopened: Documents, another app's
+data such as Messages. Now:
+
+- **Recorded once, under one rule.** When the user saves the project (create, edit, un-archive), and at start-up for a
+  project with no record, the folder's real path and identity (volume UUID, inode) are stored in the settings table as
+  `project_folder_pin:<project id>` = {real, vol_uuid, ino, text}. No migration: an older Arslan opens the database and
+  ignores the keys. The rule: a folder reached through any link but the system's own (/tmp, /var, /etc) is never
+  recorded, wherever it leads; nor one at or inside Arslan's own data, your keys and secrets, or another app's data.
+  A save that names such a path is refused with the real path shown; at start-up or un-archive it isn't recorded and
+  the folder isn't reopened.
+- **Reopened only as recorded.** At each use the stored real path is opened with no link in any component, and inside
+  Desktop, Documents or Downloads it must still be the same folder (volume UUID and inode: the device number changes
+  with mount order). It is then handed on as that path, never resolved again. A folder that fails is left out, the
+  command still runs, and the step says why and how the user chooses it again.
+- **A record that no longer matches is never a reason to fall back to the path.** It is ignored, then removed at the
+  next save or start-up (its project gone or archived, or `workspace_ref` changed outside Arslan).
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from sqlalchemy import delete, select
+
+PREFIX = "project_folder_pin:"
+#: The links macOS itself makes at the root; a path may differ from its real form only through these.
+_SYSTEM_LINKS = ("/tmp", "/var", "/etc")
+
+
+class Refused(Exception):
+    """A folder the rule never records: `code` is `project_folder_through_link` or `project_folder_protected`."""
+
+    def __init__(self, code: str, real: Path, why: str):
+        super().__init__(why)
+        self.code, self.real, self.why = code, real, why
+
+
+def _literal(text: str) -> Path:
+    path = Path(os.path.abspath(os.path.expanduser(text.strip())))
+    for link in _SYSTEM_LINKS:
+        if str(path) == link or str(path).startswith(link + "/"):
+            return Path("/private" + str(path))
+    return path
+
+
+def _protected(real: Path) -> str | None:
+    """What Arslan never opens for a project, by where it is: its own data, keys and secrets, another app's data."""
+    from server.services import command_sandbox
+    inside = lambda folders: any(real == f or f in real.parents for f in folders)  # noqa: E731
+    if inside(command_sandbox.arslan_protected()):
+        return "it is Arslan's own data"
+    if inside(command_sandbox.user_secrets()):
+        return "it holds your keys and secrets"
+    for app, folder in command_sandbox.app_data_folders():
+        if inside([folder]):
+            return f"it is {app}'s private data"
+    return None
+
+
+def judge(text: str) -> Path:
+    """The folder's real path when the rule lets it be recorded; Refused otherwise."""
+    literal = _literal(text)
+    real = Path(os.path.realpath(literal))
+    if real != literal:
+        raise Refused("project_folder_through_link", real,
+                      f"this path goes through a link and leads to {real}. If that is the folder you mean, enter it "
+                      "directly")
+    if why := _protected(real):
+        raise Refused("project_folder_protected", real, f"Arslan doesn't use this folder for a project: {why}")
+    return real
+
+
+_ATTR_BIT_MAP_COUNT, _ATTR_VOL_INFO, _ATTR_VOL_UUID = 5, 0x80000000, 0x00040000
+
+
+class _AttrList(ctypes.Structure):
+    _fields_ = [("bitmapcount", ctypes.c_ushort), ("reserved", ctypes.c_uint16), ("commonattr", ctypes.c_uint32),
+                ("volattr", ctypes.c_uint32), ("dirattr", ctypes.c_uint32), ("fileattr", ctypes.c_uint32),
+                ("forkattr", ctypes.c_uint32)]
+
+
+def volume_uuid(fd: int) -> str | None:
+    """The UUID of the volume holding the folder open on `fd` (`fgetattrlist` ATTR_VOL_UUID, on the descriptor, so no
+    window between the open and the read); None where there is none (devfs, a failure, not macOS)."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if not hasattr(libc, "fgetattrlist"):
+        return None
+    wanted = _AttrList(bitmapcount=_ATTR_BIT_MAP_COUNT, volattr=_ATTR_VOL_INFO | _ATTR_VOL_UUID)
+    buf = ctypes.create_string_buffer(64)
+    if libc.fgetattrlist(fd, ctypes.byref(wanted), buf, ctypes.c_size_t(len(buf)), ctypes.c_uint(0)) != 0:
+        return None
+    if int.from_bytes(buf.raw[:4], "little") < 20 or buf.raw[4:20] == bytes(16):
+        return None
+    return str(uuid.UUID(bytes=buf.raw[4:20]))
+
+
+def _closed_places() -> list[Path]:
+    """Desktop, Documents and Downloads, whatever the setting is now: inside them a folder's identity is checked."""
+    from server.services import workspace_paths
+    return [Path(os.path.realpath(p)) for p in workspace_paths.green_roots()]
+
+
+def _inside_closed(real: Path) -> bool:
+    return any(real == c or c in real.parents for c in _closed_places())
+
+
+def _held(real: Path) -> tuple[int, os.stat_result, str | None]:
+    """The folder at `real` opened with no link in any component, its fstat and its volume UUID. OSError otherwise."""
+    from server.services import root_pin
+    fd = root_pin.open_folder(str(real))
+    try:
+        return fd, os.fstat(fd), volume_uuid(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+async def _set(db, project_id: str, value: dict | None) -> None:
+    from server.db.models import Setting
+    await db.execute(delete(Setting).where(Setting.key == PREFIX + project_id))
+    if value is not None:
+        db.add(Setting(key=PREFIX + project_id, value=json.dumps(value)))
+
+
+async def record(db, project, *, typed: bool) -> str | None:
+    """After a save of `project` (or at start-up): record its folder under the rule, or remove the record. `typed`: the
+    user entered this path now, so a refusal goes back to them (Refused); otherwise (an un-archive, another field
+    edited, start-up) nothing is recorded and the cause comes back as a note."""
+    text = (project.workspace_ref or "").strip()
+    if project.status != "active" or not text:
+        await _set(db, project.id, None)
+        return None
+    try:
+        real = judge(text)
+    except Refused as exc:
+        if typed:
+            raise
+        await _set(db, project.id, None)
+        return note(project.name, text, exc.why, exc.real if exc.code == "project_folder_through_link" else None)
+    try:
+        fd, st, vol = _held(real)
+    except OSError:
+        await _set(db, project.id, None)      # not there yet: recorded at the next save or start-up once it is
+        return None
+    os.close(fd)
+    await _set(db, project.id, {"real": str(real), "vol_uuid": vol, "ino": st.st_ino, "text": text})
+    return None
+
+
+async def startup(db) -> None:
+    """Before any command or request: remove records whose project is gone, archived or no longer names that path, and
+    record, under the same rule, each active project's folder that has none (a legacy one, or after an older Arslan)."""
+    from server.db.companion_models import Project
+    from server.db.models import Setting
+    projects = {p.id: p for p in (await db.execute(select(Project))).scalars()}
+    pins = {row.key[len(PREFIX):]: row.value for row in
+            (await db.execute(select(Setting).where(Setting.key.like(PREFIX + "%")))).scalars()}
+    for pid, raw in pins.items():
+        project = projects.get(pid)
+        if project is None or project.status != "active" or _load(raw).get("text") != (project.workspace_ref or "").strip():
+            await _set(db, pid, None)
+            pins[pid] = None
+    for pid, project in projects.items():
+        if project.status == "active" and (project.workspace_ref or "").strip() and pins.get(pid) is None:
+            await record(db, project, typed=False)
+
+
+def _load(raw) -> dict:
+    try:
+        value = json.loads(raw or "")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+@dataclass
+class Opened:
+    project_id: str
+    name: str
+    real: Path
+    identity: tuple[int, int]            # (st_dev, st_ino) now: what `root_pin.check` compares right before a spawn
+
+
+_REPLACED = "since it was chosen it was replaced, moved or became a link, or this Mac was restored or migrated"
+
+
+async def opened(db, *, project_ids=None) -> tuple[list[Opened], list[str]]:
+    """Each active project's folder as recorded and still that folder, and a note for each one left out."""
+    from server.db.companion_models import Project
+    from server.db.models import Setting
+    query = select(Project).where(Project.status == "active", Project.workspace_ref.is_not(None))
+    if project_ids is not None:
+        query = query.where(Project.id.in_(list(project_ids)))
+    projects = [p for p in (await db.execute(query)).scalars() if (p.workspace_ref or "").strip()]
+    pins = {row.key[len(PREFIX):]: _load(row.value) for row in (await db.execute(select(Setting).where(
+        Setting.key.in_([PREFIX + p.id for p in projects])))).scalars()}
+    found, notes = [], []
+    for project in projects:
+        text = project.workspace_ref.strip()
+        pin = pins.get(project.id) or {}
+        if pin.get("text") != text or not pin.get("real"):       # never recorded, or recorded for another path
+            try:
+                judge(text)
+                cause, real = (_REPLACED if pin else "it hasn't been confirmed since this update"), None
+            except Refused as exc:
+                cause, real = exc.why, (exc.real if exc.code == "project_folder_through_link" else None)
+            notes.append(note(project.name, text, cause, real))
+            continue
+        real = Path(pin["real"])
+        if why := _protected(real):
+            notes.append(note(project.name, text, why))
+            continue
+        try:
+            fd, st, vol = _held(real)
+        except OSError:
+            notes.append(note(project.name, text, _REPLACED))
+            continue
+        os.close(fd)
+        if _inside_closed(real):
+            if vol is None or pin.get("vol_uuid") is None:
+                notes.append(note(project.name, text, "its disk doesn't report an identity Arslan can check"))
+                continue
+            if (vol, st.st_ino) != (pin["vol_uuid"], pin.get("ino")):
+                notes.append(note(project.name, text, _REPLACED))
+                continue
+        found.append(Opened(project.id, project.name, real, (st.st_dev, st.st_ino)))
+    return found, notes
+
+
+async def folder(db, project) -> Path | None:
+    """One project's folder for the window and the project's own readers (its files, its rules, its repo), as
+    `opened` judges it; None when it isn't reopened."""
+    found, _ = await opened(db, project_ids=[project.id])
+    return found[0].real if found else None
+
+
+def note(name: str, path: str, cause: str, real: Path | None = None) -> str:
+    """What the model reads on the step, and tells the user (#1193 round 4)."""
+    tail = (f" (if the folder is reached through a link, they enter its real path: {real})" if real is not None else "")
+    return (f"{name}'s folder ({path}) was not opened for this command: {cause}. Don't change the project's folder or "
+            "recreate it yourself, and don't work around this; tell the user. To use the folder again they open "
+            f"Projects › {name} › Edit project, check \"Which folder?\" and Save{tail}.")

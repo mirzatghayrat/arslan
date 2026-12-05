@@ -376,6 +376,17 @@ async def lifespan(app: FastAPI):
     from server.services.storage_boot import initialize
     await initialize(engine)
 
+    # #1193: each active project's folder recorded under the rule before any command, request or MCP server starts (a
+    # record a project no longer matches is removed). Best-effort: a failure leaves folders unrecorded, so not reopened.
+    try:
+        from server.services import project_folders
+
+        async with AsyncSessionLocal() as folders_session:
+            await project_folders.startup(folders_session)
+            await folders_session.commit()
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("project folders were not recorded at boot (non-fatal): %s", exc)
+
     from server.services import native_locale
 
     async with AsyncSessionLocal() as native_locale_session:

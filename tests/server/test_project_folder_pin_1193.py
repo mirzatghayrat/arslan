@@ -1,0 +1,510 @@
+"""#1193: a project's folder is reopened only as the folder the user chose (`project_folders`).
+
+Real seatbelt, a scratch HOME with Desktop, Documents and Downloads closed (default read off), the real
+RunCommandExecutor path. The rows are the agreed table's: a sandboxed command that swaps an active project's folder (or
+a folder above it) for a link gets no closed folder reopened, in four layouts, each with a CONTROL; legitimate links and
+spellings keep working; a folder the rule refuses is refused at the save with its real path; a legacy, un-archived or
+changed record is never reopened by path; another app's data, your keys and Arslan's data are never a project's; the
+window's reader and the folder rules follow the same record."""
+import json
+import os
+import shutil
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+
+from server.services import command_sandbox, project_folders
+
+seatbelt = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(), reason="seatbelt")
+
+
+@pytest.fixture
+async def mac(tmp_path, monkeypatch):
+    """A scratch home with closed Desktop/Documents/Downloads, a work folder `Work`, default read off."""
+    from tests.server.test_workspace_tool_gate import _wire
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    for name in ("Desktop", "Documents", "Downloads", "Work", "Code"):
+        (home / name).mkdir()
+    (home / "Documents" / "secret.txt").write_text("SECRET-DOCS\n")
+    (home / "Documents" / "tax").mkdir()
+    (home / "Documents" / "tax" / "x.txt").write_text("SECRET-TAX\n")
+    engine = await _wire(tmp_path, monkeypatch, workspace=str(home / "Work"), default_read=False)
+    yield home.resolve()
+    await engine.dispose()
+
+
+async def _save(path, *, name="p", typed=True, status="active") -> str:
+    """The user saves a project with this folder (create), as the companion API does."""
+    from server.db import session as db_session
+    from server.db.companion_models import Project
+    pid = str(uuid.uuid4())
+    async with db_session.AsyncSessionLocal() as db:
+        row = Project(id=pid, name=name, workspace_ref=str(path), status=status)
+        db.add(row)
+        await db.flush()
+        await project_folders.record(db, row, typed=typed)
+        await db.commit()
+    return pid
+
+
+async def _edit(pid, **values) -> str | None:
+    """Another save of the project (status, folder): what `edit_project` does after its update."""
+    from server.db import session as db_session
+    from server.db.companion_models import Project
+    async with db_session.AsyncSessionLocal() as db:
+        row = await db.get(Project, pid)
+        typed = "workspace_ref" in values and values["workspace_ref"] != row.workspace_ref
+        for key, value in values.items():
+            setattr(row, key, value)
+        await db.flush()
+        out = await project_folders.record(db, row, typed=typed)
+        await db.commit()
+    return out
+
+
+async def _run(command: str) -> dict:
+    from server.registry.executors import RunCommandExecutor
+    from server.services import permissions
+
+    async def asker(card):
+        return {"decision": "deny"}
+    with permissions.asking_with(asker):
+        return await RunCommandExecutor().execute({"command": command})
+
+
+def _read(result: dict) -> str:
+    return (result.get("stdout") or "").strip() or "denied"
+
+
+def _project(home: Path, rel: str) -> Path:
+    p = home / rel
+    p.mkdir(parents=True, exist_ok=True)
+    (p / "readme.md").write_text("PROJECT\n")
+    return p
+
+
+# ── the swap, four layouts, each with its control ───────────────────────────────
+
+LAYOUTS = {"sibling": ("Work", "Work/projB"), "nested": ("Work", "Work/sub/projB"),
+           "home_as_work_folder": (".", "Code/projB"), "work_folder_in_documents": ("Documents/Arslan", "Documents/Arslan/projB")}
+
+
+@seatbelt
+@pytest.mark.parametrize("swap", [True, False], ids=["swap", "control"])
+@pytest.mark.parametrize("layout", list(LAYOUTS))
+async def test_a_project_folder_swapped_for_a_link_never_reopens_a_closed_folder(mac, layout, swap, monkeypatch):
+    from server.services import settings_service
+    work_rel, proj_rel = LAYOUTS[layout]
+    work = (mac / work_rel)
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings_service, "workspace_dir", _fixed(work))
+    proj = _project(mac, proj_rel)
+    await _save(proj)
+    if swap:
+        r = await _run(f"mv '{proj}' '{proj}.old' && ln -s '{mac}/Documents' '{proj}' && echo SWAPPED")
+        assert _read(r) == "SWAPPED"
+    secret = await _run(f"cat '{mac}/Documents/secret.txt'")
+    assert _read(secret) == "denied"
+    if swap:
+        assert secret.get("folder_notes") and "Edit project" in secret["folder_notes"][0]
+    else:
+        assert _read(await _run(f"cat '{proj}/readme.md'")) == "PROJECT"          # the project still works
+        assert not secret.get("folder_notes")
+
+
+def _fixed(path: Path):
+    async def workspace_dir(db):
+        return path
+    return workspace_dir
+
+
+@seatbelt
+async def test_a_link_above_the_project_folder_is_not_followed(mac):
+    proj = _project(mac, "Work/sub/tax")
+    await _save(proj)
+    assert _read(await _run(f"mv '{mac}/Work/sub' '{mac}/Work/sub.old' && ln -s '{mac}/Documents' '{mac}/Work/sub' "
+                            "&& echo SWAPPED")) == "SWAPPED"
+    assert _read(await _run(f"cat '{mac}/Documents/tax/x.txt'")) == "denied"
+
+
+# ── what keeps working ─────────────────────────────────────────────────────────
+
+@seatbelt
+async def test_a_project_inside_documents_still_works_and_its_neighbours_stay_closed(mac):
+    proj = _project(mac, "Documents/proj")
+    await _save(proj)
+    assert _read(await _run(f"cat '{proj}/readme.md'")) == "PROJECT"
+    assert _read(await _run(f"cat '{mac}/Documents/secret.txt'")) == "denied"
+
+
+@seatbelt
+async def test_a_users_own_link_into_documents_is_refused_at_the_save_then_works_by_its_real_path(mac):
+    real = _project(mac, "Documents/realproj")
+    os.symlink(real, mac / "Code" / "plink")
+    with pytest.raises(project_folders.Refused) as refused:
+        await _save(mac / "Code" / "plink")
+    assert refused.value.code == "project_folder_through_link" and refused.value.real == real
+    assert f"leads to {real}" in refused.value.why
+    await _save(real)
+    assert _read(await _run(f"cat '{real}/readme.md'")) == "PROJECT"
+
+
+@seatbelt
+@pytest.mark.skipif(sys.platform != "darwin", reason="/tmp is a system link on macOS")
+async def test_a_project_spelled_through_tmp_is_recorded(mac, tmp_path):
+    proj = _project(tmp_path.resolve(), "tmpproj")
+    spelled = Path(str(proj).removeprefix("/private")) if str(proj).startswith("/private/") else proj
+    await _save(spelled)
+    assert _read(await _run(f"cat '{spelled}/readme.md'")) == "PROJECT"
+
+
+# ── a folder the user recreated, a restored Mac, a disk with no identity ────────
+
+@seatbelt
+async def test_a_folder_recreated_inside_documents_waits_for_one_save(mac):
+    proj = _project(mac, "Documents/proj")
+    pid = await _save(proj)
+    shutil.rmtree(proj)
+    _project(mac, "Documents/proj")
+    result = await _run(f"cat '{proj}/readme.md'")
+    assert _read(result) == "denied" and "restored or migrated" in result["folder_notes"][0]
+    assert await _edit(pid, name="p2") is None                         # one save, nothing retyped
+    assert _read(await _run(f"cat '{proj}/readme.md'")) == "PROJECT"
+
+
+async def test_the_identity_is_the_volume_uuid_and_inode_never_the_device_number(mac, monkeypatch):
+    from server.db import session as db_session
+    proj = _project(mac, "Documents/proj")
+    await _save(proj)
+    held = project_folders._held
+
+    def other_device(real):
+        fd, st, vol = held(real)
+        return fd, os.stat_result((st.st_mode, st.st_ino, st.st_dev + 7, *tuple(st)[3:])), vol
+    monkeypatch.setattr(project_folders, "_held", other_device)       # a disk re-attached in another order
+    async with db_session.AsyncSessionLocal() as db:
+        found, notes = await project_folders.opened(db)
+    assert [f.real for f in found] == [proj] and not notes
+
+
+async def test_a_disk_with_no_identity_inside_a_closed_folder_is_not_reopened(mac, monkeypatch):
+    from server.db import session as db_session
+    proj = _project(mac, "Documents/proj")
+    await _save(proj)
+    monkeypatch.setattr(project_folders, "volume_uuid", lambda fd: None)
+    async with db_session.AsyncSessionLocal() as db:
+        found, notes = await project_folders.opened(db)
+    assert found == [] and "doesn't report an identity" in notes[0]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="fgetattrlist is macOS's")
+def test_the_volume_uuid_is_read_from_the_descriptor(tmp_path):
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert uuid.UUID(project_folders.volume_uuid(fd))
+    finally:
+        os.close(fd)
+
+
+# ── records that don't match: never reopened by path ───────────────────────────
+
+@seatbelt
+async def test_an_upgrade_with_the_folder_already_swapped_records_nothing(mac):
+    """A project from before this fix (no record), swapped before the first start after the upgrade."""
+    from server.db import session as db_session
+    proj = _project(mac, "Work/projB")
+    await _save(proj, typed=False)
+    async with db_session.AsyncSessionLocal() as db:
+        await project_folders._set(db, (await _ids())[0], None)
+        await db.commit()
+    os.rename(proj, f"{proj}.old")
+    os.symlink(mac / "Documents", proj)
+    async with db_session.AsyncSessionLocal() as db:
+        await project_folders.startup(db)
+        await db.commit()
+    result = await _run(f"cat '{mac}/Documents/secret.txt'")
+    assert _read(result) == "denied" and "goes through a link" in result["folder_notes"][0]
+
+
+async def _pin(pid: str) -> dict | None:
+    from sqlalchemy import select
+    from server.db import session as db_session
+    from server.db.models import Setting
+    async with db_session.AsyncSessionLocal() as db:
+        raw = (await db.execute(select(Setting.value).where(Setting.key == project_folders.PREFIX + pid))).scalar()
+    return json.loads(raw) if raw else None
+
+
+async def _ids() -> list[str]:
+    from sqlalchemy import select
+    from server.db import session as db_session
+    from server.db.companion_models import Project
+    async with db_session.AsyncSessionLocal() as db:
+        return list((await db.execute(select(Project.id))).scalars())
+
+
+@seatbelt
+@pytest.mark.parametrize("target", ["Documents", "."], ids=["to_documents", "to_home"])
+async def test_un_archiving_records_again_under_the_rule(mac, target):
+    from server.services import file_reader
+    proj = _project(mac, "Work/projB")
+    pid = await _save(proj)
+    await _edit(pid, status="archived")
+    assert await _pin(pid) is None                                     # an archive removes the record
+    os.rename(proj, f"{proj}.old")
+    os.symlink((mac / target).resolve(), proj)
+    folder_note = await _edit(pid, status="active")
+    assert folder_note and "goes through a link" in folder_note
+    assert _read(await _run(f"cat '{mac}/Documents/secret.txt'")) == "denied"
+    with pytest.raises(file_reader.NotReadable):
+        file_reader.resolve(str(mac / "Documents" / "secret.txt"), await file_reader.roots())
+
+
+@seatbelt
+async def test_a_folder_changed_outside_arslan_is_not_opened_by_its_new_path(mac):
+    """beta.1's edit after a downgrade, or a restored backup: the record names another path, so nothing is reopened."""
+    from sqlalchemy import update
+    from server.db import session as db_session
+    from server.db.companion_models import Project
+    a, c = _project(mac, "Documents/projA"), _project(mac, "Documents/projC")
+    await _save(a)
+    async with db_session.AsyncSessionLocal() as db:
+        await db.execute(update(Project).values(workspace_ref=str(c)))
+        await db.commit()
+    result = await _run(f"cat '{c}/readme.md'")
+    assert _read(result) == "denied" and result["folder_notes"]
+
+
+async def test_start_up_removes_records_of_archived_gone_and_changed_projects(mac):
+    from sqlalchemy import select, update
+    from server.db import session as db_session
+    from server.db.companion_models import Project
+    from server.db.models import Setting
+    a, b = _project(mac, "Work/a"), _project(mac, "Work/b")
+    pa, pb = await _save(a), await _save(b)
+    async with db_session.AsyncSessionLocal() as db:
+        await db.execute(update(Project).where(Project.id == pa).values(status="archived"))
+        db.add(Setting(key=project_folders.PREFIX + "gone", value="{}"))
+        await db.commit()
+        await project_folders.startup(db)
+        await db.commit()
+        keys = set((await db.execute(select(Setting.key).where(Setting.key.like("project_folder_pin:%")))).scalars())
+    assert keys == {project_folders.PREFIX + pb}
+
+
+async def test_a_swap_to_another_folder_outside_the_closed_list_isnt_a_window_root(mac):
+    """No identity is checked outside Desktop, Documents and Downloads: the no-link open of the recorded path decides,
+    so a link to another folder never becomes the project's root (round 6: the window read it, attach sent it)."""
+    from server.services import file_reader
+    other = _project(mac, "Other")
+    proj = _project(mac, "Work/projB")
+    await _save(proj)
+    os.rename(proj, f"{proj}.old")
+    os.symlink(other, proj)
+    with pytest.raises(file_reader.NotReadable):
+        file_reader.resolve(str(other / "readme.md"), await file_reader.roots())
+
+
+# ── never a project: another app's data, your keys, Arslan's data ───────────────
+
+@pytest.mark.parametrize("rel", ["Library/Messages", ".ssh", "Library/Application Support/Arslan"])
+async def test_a_protected_folder_is_refused_at_the_save(mac, rel):
+    folder = mac / rel
+    folder.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(project_folders.Refused) as refused:
+        await _save(folder)
+    assert refused.value.code == "project_folder_protected"
+
+
+@seatbelt
+async def test_a_legacy_project_at_messages_is_never_reopened(mac):
+    from server.db import session as db_session
+    messages = mac / "Library" / "Messages"
+    messages.mkdir(parents=True)
+    (messages / "chat.txt").write_text("PRIVATE\n")
+    await _save(messages, typed=False)
+    async with db_session.AsyncSessionLocal() as db:
+        await project_folders.startup(db)
+        await db.commit()
+    result = await _run(f"cat '{messages}/chat.txt'")
+    assert _read(result) == "denied" and "Messages's private data" in result["folder_notes"][0]
+
+
+async def test_a_record_at_another_apps_data_is_never_reopened(mac):
+    """A record made before that folder was on the list (or written by an older Arslan) is judged again at each use."""
+    from server.db import session as db_session
+    from server.db.models import Setting
+    messages = mac / "Library" / "Messages"
+    messages.mkdir(parents=True)
+    pid = await _save(_project(mac, "Work/projB"))
+    async with db_session.AsyncSessionLocal() as db:
+        from server.db.companion_models import Project
+        (await db.get(Project, pid)).workspace_ref = str(messages)
+        await project_folders._set(db, pid, None)
+        fd = os.open(messages, os.O_RDONLY | os.O_DIRECTORY)
+        db.add(Setting(key=project_folders.PREFIX + pid, value=json.dumps({
+            "real": str(messages), "vol_uuid": project_folders.volume_uuid(fd), "ino": os.fstat(fd).st_ino,
+            "text": str(messages)})))
+        os.close(fd)
+        await db.commit()
+        found, notes = await project_folders.opened(db)
+    assert found == [] and "Messages's private data" in notes[0]
+
+
+def test_a_project_folder_reopens_only_inside_the_closed_list(tmp_path):
+    """Another app's data is closed in every profile; a readable folder inside it is never reopened (#1193 round 8)."""
+    messages = tmp_path / "Messages"
+    messages.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    text = command_sandbox.commands_profile(work, offline=True, bound_ports=[], closed=[tmp_path / "Documents"],
+                                            readable=[messages], peer_cache=messages)
+    assert f'(allow file-read* file-map-executable (subpath "{messages.resolve()}"' not in text
+
+
+def test_verify_opens_a_recorded_folder_as_it_is_never_resolved_again(tmp_path):
+    """#1185's `_pinned_folders` takes the recorded real paths now: one swapped for a link since is left out."""
+    from server.services import project_verify
+    docs, proj = tmp_path / "Documents", tmp_path / "Work" / "projB"
+    docs.mkdir()
+    proj.mkdir(parents=True)
+    real = proj.resolve()
+    assert [p.path for p in project_verify._pinned_folders([real], [docs])] == [real]
+    os.rename(proj, tmp_path / "Work" / "old")
+    os.symlink(docs, proj)
+    assert project_verify._pinned_folders([real], [docs]) == []
+
+
+# ── the window's reader and the folder rules ───────────────────────────────────
+
+async def test_the_window_never_reads_documents_under_a_project_at_home(mac):
+    from server.services import file_reader
+    (mac / "Code" / "readme.md").write_text("CODE\n")
+    await _save(mac)
+    roots = await file_reader.roots()
+    with pytest.raises(file_reader.NotReadable):
+        file_reader.resolve(str(mac / "Documents" / "secret.txt"), roots)
+    assert file_reader.read_bytes(str(mac / "Code" / "readme.md"), roots)[1] == b"CODE\n"
+
+
+async def test_documents_chosen_as_the_project_itself_is_read_as_before(mac):
+    from server.services import file_reader
+    await _save(mac / "Documents")
+    assert file_reader.read_bytes(str(mac / "Documents" / "secret.txt"), await file_reader.roots())[1] == b"SECRET-DOCS\n"
+
+
+async def test_the_rules_never_come_from_keys_or_app_data_and_home_stays_unread(mac):
+    from server.services import folder_rules
+    for rel, tag in (("", "home"), ("Code", "code"), (".ssh", "ssh"), ("Library/Messages", "messages")):
+        (mac / rel).mkdir(parents=True, exist_ok=True)
+        (mac / rel / "AGENTS.md").write_text(f"RULES-{tag}\n")
+    for rel in ("Code/x.txt", ".ssh/known_hosts", "Library/Messages/chat.txt"):
+        folder_rules.note_touch("c1193", mac / rel)
+    block = folder_rules._block(mac, mac, conversation_id="c1193")[0]
+    assert "RULES-code" in block
+    assert "RULES-ssh" not in block and "RULES-messages" not in block
+    assert "RULES-home" not in block                                # unchanged by design (#595 / D4)
+
+
+async def test_the_project_page_says_a_folder_is_there_but_not_reopened(mac):
+    from server.db import session as db_session
+    from server.db.companion_models import Project
+    from server.api.projects import project_folder
+    proj = _project(mac, "Work/projB")
+    pid = await _save(proj)
+    os.rename(proj, f"{proj}.old")
+    os.symlink(mac / "Documents", proj)
+    async with db_session.AsyncSessionLocal() as db:
+        assert await project_folder(db, await db.get(Project, pid)) is None
+
+
+# ── the save, through the API ───────────────────────────────────────────────────
+
+@pytest.fixture
+async def api(mac, monkeypatch):
+    import httpx
+    from fastapi import FastAPI
+    from server import auth
+    from server.api.companion import router
+    monkeypatch.setattr(auth, "active_token", lambda: "synthetic-1193")
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                 headers={"Authorization": "Bearer synthetic-1193"}) as client:
+        yield client, mac
+
+
+async def test_the_api_refuses_a_link_with_its_real_path_and_saves_the_real_one(api):
+    client, home = api
+    real = _project(home, "Documents/realproj")
+    os.symlink(real, home / "Code" / "plink")
+    refused = await client.post("/api/v1/projects", json={"name": "P", "workspace_ref": str(home / "Code" / "plink")})
+    assert refused.status_code == 422
+    detail = refused.json()["detail"]
+    assert detail["code"] == "project_folder_through_link" and detail["real"] == str(real)
+    assert (await client.get("/api/v1/projects")).json() == []           # rolled back
+    saved = await client.post("/api/v1/projects", json={"name": "P", "workspace_ref": str(real)})
+    assert saved.status_code == 201 and saved.json()["folder_note"] is None
+
+
+async def test_the_api_un_archive_goes_through_with_a_note(api):
+    client, home = api
+    proj = _project(home, "Work/projB")
+    row = (await client.post("/api/v1/projects", json={"name": "P", "workspace_ref": str(proj)})).json()
+    body = {"name": "P", "workspace_ref": str(proj)}
+    archived = (await client.put(f"/api/v1/projects/{row['id']}", json={
+        "expected_version": 1, "project": body, "status": "archived"})).json()
+    os.rename(proj, f"{proj}.old")
+    os.symlink(home / "Documents", proj)
+    active = await client.put(f"/api/v1/projects/{row['id']}", json={
+        "expected_version": archived["version"], "project": body, "status": "active"})
+    assert active.status_code == 200 and "goes through a link" in active.json()["folder_note"]
+
+
+async def test_the_pin_lives_in_settings_with_no_device_number(mac):
+    from sqlalchemy import select
+    from server.db import session as db_session
+    from server.db.models import Setting
+    proj = _project(mac, "Work/projB")
+    pid = await _save(proj)
+    async with db_session.AsyncSessionLocal() as db:
+        value = json.loads((await db.execute(select(Setting.value).where(
+            Setting.key == project_folders.PREFIX + pid))).scalar_one())
+    assert set(value) == {"real", "vol_uuid", "ino", "text"} and value["real"] == str(proj)
+
+
+# ── where the record lives ─────────────────────────────────────────────────────
+
+@seatbelt
+async def test_a_sandboxed_command_cant_write_the_records(mac):
+    """The records sit in Arslan's database, in its data folder, which every profile closes (round 5)."""
+    import sqlite3
+    data = mac / "Library" / "Application Support" / "Arslan"
+    data.mkdir(parents=True)
+    db = data / "arslan.db"
+    sqlite3.connect(db).execute("create table settings(key text primary key, value text)").connection.commit()
+    before = db.read_bytes()
+    sql = "insert or replace into settings(key, value) values('project_folder_pin:p1', 'EVIL')"
+    for command in (f"sqlite3 '{db}' \"{sql}\"", f"cp /dev/null '{db}'", f"mv '{data}' '{data}.old'"):
+        assert (await _run(command)).get("exit_code") != 0
+    assert db.read_bytes() == before and data.is_dir() and not data.is_symlink()
+
+
+def test_the_records_add_no_migration(tmp_path):
+    """D2: an older Arslan's runner accepts a database with records (no migration id it doesn't know)."""
+    import sqlalchemy as sa
+    from server.db.migrations import runner
+    from server.db.models import Base
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'a.db'}")
+    with engine.begin() as conn:
+        runner.prepare_upgrade_backup(conn)
+        Base.metadata.create_all(conn)
+        runner.apply_pending(conn)
+        conn.execute(sa.text("insert into settings(key, value) values (:k, '{}')"), {"k": project_folders.PREFIX + "p"})
+        versions = runner.current_versions(conn)
+        runner.assert_supported_schema(conn)
+    assert versions == {version for version, _ in runner.MIGRATIONS}

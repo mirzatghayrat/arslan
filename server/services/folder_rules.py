@@ -61,6 +61,14 @@ def _clean(text: str) -> str:
     return text
 
 
+def _shut() -> list[Path]:
+    """The folders the rules reader never reads in, for a workspace or a project: a named exception to the readable
+    roots still doesn't cross what the sandbox keeps closed to every command."""
+    from server.services import command_sandbox
+    return [Path(os.path.realpath(p)) for p in [*command_sandbox.arslan_protected(), *command_sandbox.user_secrets(),
+                                                 *command_sandbox.app_data()]]
+
+
 def _walk(folder: Path, home: Path) -> list[Path]:
     """The folders whose rules apply, outermost first."""
     try:
@@ -156,7 +164,10 @@ def _found(folder: Path, home: Path, conversation_id: str | None) -> tuple[list[
                 below.append(step)
     found: list[tuple[str, str, Path]] = []
     notes: list[str] = []
+    shut = _shut()
     for where in [*folders, *below]:
+        if any(where == place or place in where.parents for place in shut):
+            continue            # #1193: never a rules file from Arslan's data, your keys and secrets, or an app's data
         name, text, why = _read(where)
         if why:
             notes.append(f"{_shown(where / name, home)} {why}")
@@ -204,12 +215,13 @@ async def conversation_folder(db, conversation_id: str | None) -> Path | None:
         ctx = await db.get(ConversationContext, conversation_id)
         if ctx is not None and ctx.project_id:
             project = await db.get(Project, ctx.project_id)
-            raw = (project.workspace_ref or "").strip() if project is not None else ""
-            try:
-                if raw and Path(raw).expanduser().is_dir():
-                    return Path(raw).expanduser().resolve()
-            except (RuntimeError, OSError):     # ~someone_unknown/…, or an unreadable parent: read as a folder that's gone
-                pass
+            if project is not None and (project.workspace_ref or "").strip():
+                from server.services import project_folders
+                # #1193: the folder as the user chose it, never its path resolved again; one not reopened is read as
+                # a folder that's gone (the workspace's rules then apply)
+                found = await project_folders.folder(db, project)
+                if found is not None:
+                    return found
     ws = await settings_service.workspace_dir(db)
     return ws.resolve() if ws else None
 

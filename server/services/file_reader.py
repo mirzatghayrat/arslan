@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import os
 import re
 import zipfile
 from datetime import datetime, timezone
@@ -43,16 +44,15 @@ class NotReadable(Exception):
 
 async def roots() -> list[Path]:
     from server.db import session as db_session
-    from server.db.companion_models import Project
     from server.services import artifact_store, settings_service
-    from sqlalchemy import select
+    from server.services import project_folders
     async with db_session.AsyncSessionLocal() as db:
         ws = await settings_service.workspace_dir(db)
         default_read = await settings_service.default_read_enabled(db)
-        folders = (await db.execute(select(Project.workspace_ref).where(
-            Project.status == "active", Project.workspace_ref.is_not(None)))).scalars().all()
+        found, _ = await project_folders.opened(db)     # #1193: each as the user chose it, never resolved again
     out = read_roots(ws, default_read=default_read)
-    for raw in [*folders, str(artifact_store.root())]:
+    out += [f.real for f in found if f.real not in out]
+    for raw in [str(artifact_store.root())]:
         try:
             p = Path(str(raw).strip()).expanduser().resolve()
         except (OSError, RuntimeError):
@@ -79,14 +79,39 @@ def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
         resolved = p.resolve()
     except (OSError, RuntimeError):
         raise NotReadable("invalid_path") from None
-    root = next((r for r in readable if _contained(resolved, r)), None)
-    if root is None:
+    holding = [r for r in readable if _contained(resolved, r)]
+    root = max(holding, key=lambda r: len(r.parts), default=None)        # the root nearest the path
+    if root is None or _closed_below(resolved, root):
         raise NotReadable("outside")
     if _hidden(resolved, root):
         raise NotReadable("hidden")
     if not resolved.exists():
         raise NotReadable("missing")
     return resolved, root
+
+
+_CLOSED: tuple[float, str, list[Path]] = (0.0, "", [])
+
+
+def _closed_places() -> list[Path]:
+    """What a root never opens below it (#1193): Desktop, Documents and Downloads, Arslan's own data, your keys and
+    secrets, other apps' data. Read again every few seconds (a listing judges each entry)."""
+    import time
+    from server.services import command_sandbox
+    from server.services.workspace_paths import green_roots
+    global _CLOSED
+    stamp, home, places = _CLOSED
+    if time.monotonic() - stamp > 5 or home != str(Path.home()):
+        places = [Path(os.path.realpath(p)) for p in [*green_roots(), *command_sandbox.arslan_protected(),
+                                                      *command_sandbox.user_secrets(), *command_sandbox.app_data()]]
+        _CLOSED = (time.monotonic(), str(Path.home()), places)
+    return places
+
+
+def _closed_below(path: Path, root: Path) -> bool:
+    """`path` is in a closed place strictly below the root holding it (a project or work folder at ~ doesn't open
+    Documents or Messages); a root that is such a place, or inside one, is the user's own choice."""
+    return any(root in place.parents and (path == place or place in path.parents) for place in _closed_places())
 
 
 def _home(path: Path) -> str:

@@ -356,11 +356,12 @@ def _pinned_folders(paths, closed) -> list:
     each held with no link in any component and granted by where it is (F_GETPATH), never resolved again, its identity
     checked right before the spawn. One that holds a closed folder is left out: its grant would reopen that folder."""
     from server.services import root_pin, workspace_paths
-    from server.services.sandbox_profile import real
     pins = []
     for path in paths:
         try:
-            fd = root_pin.open_folder(str(real(Path(path))))
+            # #1193: each is a project folder's recorded real path (`project_folders.opened`): opened as it is, never
+            # resolved again, so a link put at or above it since is refused here, not followed
+            fd = root_pin.open_folder(str(path))
         except OSError:
             continue
         try:
