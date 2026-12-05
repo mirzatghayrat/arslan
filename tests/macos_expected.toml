@@ -526,6 +526,13 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 (#1161): Arslan's moves to the Trash rename once and never move back; the folder swaps, the races and the
+# disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
+["server/test_movers_once_1161.py"]
+markers = 7
+cases = 11
+xfail = 0
+
 ["server/test_ocr_fallback.py"]
 markers = 3
 cases = 3
