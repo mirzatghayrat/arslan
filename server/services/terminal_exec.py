@@ -20,6 +20,7 @@ import contextvars
 import os
 import re
 import signal
+import time
 from pathlib import Path
 
 from server.mcp.spawn_env import child_environment, merged_path
@@ -34,6 +35,11 @@ OFFLINE: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_offline
 UNREAD_LEFT_NOTE = ("What this command left running in the background was stopped when it ended: Arslan can't fully "
                     "read it, so nothing it started outlives it. Run a job that must keep going in the foreground, "
                     "within this command.")
+#: #1194: what the model is told when a command left a process running; the user sees it on the step (run_process).
+LEFT_NOTE = ("This command left {what} running: {which}. Arslan didn't stop it; it can go on doing what this command "
+             "could. The user sees this on the step; mention it if they didn't ask for something to keep running. A "
+             "process that leaves its session and clears its environment isn't found.")
+LEFT_UNCHECKED_NOTE = "Arslan couldn't check whether this command left a process running."
 UNREAD: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unread", default=False)
 
 # 0.1.51 P3: set by the tool loop (never by the model), and only after the user
@@ -528,6 +534,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         command_sandbox.check_pins(profile)        # SBX-9: the roots are still the folders the profile names
     except root_pin.Swapped as exc:
         return _swapped(cwd, mode, exc)
+    began = time.time()          # #1194: a process started from here on, carrying this run's TMPDIR, is this command's
     proc = await asyncio.create_subprocess_exec(
         *prefix, *SHELL, "-c", command, cwd=str(cwd), env=env,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -603,7 +610,30 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["ended_left_running"] = True
     if unread_left and not timed_out:       # #1149 round 2: told what was ended
         result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
+    await _tell_left(result, proc.pid, env.get("TMPDIR"), began)
     return result
+
+
+async def _tell_left(result: dict, group: int, tmpdir: str | None, began: float) -> None:
+    """#1194: what this command left running, on its result (the step shows it, `run_process`; the model gets
+    LEFT_NOTE). Detect only: nothing is signalled. A check that fails or takes too long never fails or delays the
+    command beyond its bound: the result says it couldn't check (`left_check`), never that nothing was left."""
+    from server.services import leftover_processes
+    try:
+        left = await asyncio.wait_for(asyncio.to_thread(leftover_processes.left_by, group, tmpdir, began), 2.0)
+    except Exception:  # noqa: BLE001 — Unreadable, a libproc or ps failure, the bound: said, never raised
+        result["left_check"] = "unreadable"
+        result["note"] = f"{result.get('note') or ''} {LEFT_UNCHECKED_NOTE}".strip()
+        return
+    if not left:
+        return
+    shown = left[:5]
+    result["left_running"] = [{"pid": p.pid, "command": p.command[:200]} for p in shown]
+    if len(left) > len(shown):
+        result["left_running_more"] = len(left) - len(shown)
+    which = ", ".join(f"pid {p.pid} ({p.command[:80]})" for p in shown) + (", …" if len(left) > len(shown) else "")
+    what = "a process" if len(left) == 1 else f"{len(left)} processes"
+    result["note"] = f"{result.get('note') or ''} {LEFT_NOTE.format(what=what, which=which)}".strip()
 
 
 def _launchctl_refused(command: str, result: dict) -> bool:

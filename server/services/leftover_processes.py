@@ -174,3 +174,92 @@ def find(groups: dict[int, tuple[float | None, str | None]], tmpdirs: list[Path]
             picked.add(p.pid)
     picked -= mine
     return [by_pid[pid] for pid in sorted(picked)], [by_pid[pid] for pid in sorted(unknown - picked - mine)]
+
+
+# ── #1194: what one command left running, told on its step ──────────────────────────────────────────────────────────
+
+class _BsdInfo(ctypes.Structure):
+    """libproc's `struct proc_bsdinfo` (PROC_PIDTBSDINFO), as <sys/proc_info.h> lays it out."""
+    _fields_ = [("flags", ctypes.c_uint32), ("status", ctypes.c_uint32), ("xstatus", ctypes.c_uint32),
+                ("pid", ctypes.c_uint32), ("ppid", ctypes.c_uint32), ("uid", ctypes.c_uint32), ("gid", ctypes.c_uint32),
+                ("ruid", ctypes.c_uint32), ("rgid", ctypes.c_uint32), ("svuid", ctypes.c_uint32),
+                ("svgid", ctypes.c_uint32), ("rfu", ctypes.c_uint32), ("comm", ctypes.c_char * 16),
+                ("name", ctypes.c_char * 32), ("nfiles", ctypes.c_uint32), ("pgid", ctypes.c_uint32),
+                ("pjobc", ctypes.c_uint32), ("tdev", ctypes.c_uint32), ("tpgid", ctypes.c_uint32),
+                ("nice", ctypes.c_int32), ("start_sec", ctypes.c_uint64), ("start_usec", ctypes.c_uint64)]
+
+
+_SZOMB = 5
+
+
+def _fast_table() -> list[Proc]:
+    """Every live process from libproc (a few milliseconds where `ps` takes a couple of hundred): its command is its
+    short name only. Raises OSError where libproc can't be loaded or listed (another platform, a frozen build without it):
+    the caller then reads `_table`."""
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    size = lib.proc_listpids(1, 0, None, 0)                 # PROC_ALL_PIDS
+    if size <= 0:
+        raise OSError("proc_listpids failed")
+    pids = (ctypes.c_int * (size // 4 + 256))()
+    size = lib.proc_listpids(1, 0, pids, ctypes.sizeof(pids))
+    info, procs = _BsdInfo(), []
+    for pid in pids[:size // 4]:
+        if pid and lib.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info)) == ctypes.sizeof(info) \
+                and info.status != _SZOMB:
+            procs.append(Proc(info.pid, info.ppid, info.pgid, info.start_sec + info.start_usec / 1e6,
+                              info.comm.decode("utf-8", "replace")))
+    if not any(p.pid == os.getpid() for p in procs):
+        raise OSError("this server is not in libproc's list")
+    return procs
+
+
+def _argv(pid: int) -> str | None:
+    """The process's command line (KERN_PROCARGS2), or None."""
+    global _libc
+    if not sys.platform.startswith("darwin"):
+        return None
+    _libc = _libc or ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    size = ctypes.c_size_t(0)
+    if _libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or size.value < 4:
+        return None
+    buf = ctypes.create_string_buffer(size.value)
+    if _libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+        return None
+    raw = buf.raw[:size.value]
+    argc, at = struct.unpack("i", raw[:4])[0], raw.find(b"\0", 4)
+    while 0 <= at < len(raw) and raw[at] == 0:
+        at += 1
+    words = []
+    for _ in range(argc):
+        end = raw.find(b"\0", at)
+        if end < 0:
+            break
+        words.append(raw[at:end].decode("utf-8", "replace"))
+        at = end + 1
+    return " ".join(words) or None
+
+
+def left_by(group: int, tmpdir: str | None, since: float) -> list[Proc]:
+    """#1194: what one command left running when it returned. Only what is attributed to it: the members of its process
+    group (`group`, its shell's pid), and processes started after it (`since`) whose environment still carries its run's
+    TMPDIR (one that left the group with `setsid` but kept its environment). Never one that left its session and
+    cleared its environment: that is the stated residual. Detect only. Raises Unreadable when no process list can be
+    read; the caller says it couldn't check, never "nothing left"."""
+    try:
+        procs = _fast_table()
+    except (OSError, AttributeError, ValueError):
+        procs = _table()                                   # Unreadable propagates
+    mine = _ours(procs)
+    folder = os.path.realpath(tmpdir.rstrip("/")) if tmpdir else None
+    found = []
+    for p in procs:
+        if p.pid in mine:
+            continue
+        if p.pgid == group:
+            found.append(p)
+        elif folder is not None and p.started >= since - 1.0:
+            tmp = _tmpdir(p.pid)
+            if tmp is not None and os.path.realpath(tmp.rstrip("/")) == folder:
+                found.append(p)
+    return [Proc(p.pid, p.ppid, p.pgid, p.started, _argv(p.pid) or p.command) for p in found]
