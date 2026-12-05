@@ -719,3 +719,26 @@ async def test_only_folders_inside_the_closed_list_are_carried_to_the_spawn(mac)
     await _save(outside)
     pins, notes = await executors._project_folders()
     assert [p.path for p in pins] == [inside] and not notes
+
+
+async def test_a_refused_first_use_is_not_tried_again_until_a_save(mac, monkeypatch):
+    """#1205 round 2: a link-reached folder isn't re-recorded (a write) on every read; a save decides again."""
+    from server.db import session as db_session
+    real = _project(mac, "Code/realproj")
+    os.symlink(real, mac / "Code" / "plink")
+    pid = await _save(mac / "Code" / "plink", typed=False)
+    tries = []
+    record_now = project_folders._record_now
+
+    async def counting(project_id):
+        tries.append(project_id)
+        return await record_now(project_id)
+    monkeypatch.setattr(project_folders, "_record_now", counting)
+    for _ in range(5):
+        async with db_session.AsyncSessionLocal() as db:
+            await project_folders.opened(db)
+    assert tries == [pid]
+    await _edit(pid, workspace_ref=str(real))                  # the user's save
+    async with db_session.AsyncSessionLocal() as db:
+        found, _ = await project_folders.opened(db)
+    assert [f.real for f in found] == [real]

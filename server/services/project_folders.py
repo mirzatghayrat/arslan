@@ -169,6 +169,7 @@ async def record(db, project, *, typed: bool) -> str | None:
     user entered this path now, so a refusal goes back to them (Refused); otherwise (an un-archive, another field
     edited, start-up) nothing is recorded and the cause comes back as a note."""
     text = (project.workspace_ref or "").strip()
+    _REFUSED.discard((project.id, text))            # a save, or the start-up, decides again
     if project.status != "active" or not text:
         await _set(db, project.id, None)
         return None
@@ -243,8 +244,15 @@ def _missing(text: str) -> bool:
     return not os.path.lexists(_literal(text))
 
 
+#: (project id, folder text) the rule refused on a first use: not tried again until a save or a restart (#1205 round 2:
+#: `roots()` runs on every read, and each try was a write).
+_REFUSED: set[tuple[str, str]] = set()
+
+
 async def _record_now(project_id: str) -> dict | None:
-    """Record a project's folder under the rule (`record`, not typed) and return the record, or None."""
+    """Record a project's folder under the rule (`record`, not typed) and return the record, or None. It writes in a
+    session of its own, so a caller must not hold an uncommitted write on the database at the time (SQLite would wait
+    on that write, then fail with "database is locked"); `opened`'s callers only read."""
     from server.db import session as db_session
     from server.db.companion_models import Project
     from server.db.models import Setting
@@ -275,10 +283,12 @@ async def opened(db, *, project_ids=None) -> tuple[list[Opened], list[str]]:
         if not pin:
             # #1205 round 1 (P2): never recorded, as when the folder didn't exist yet at the save: recorded now, under
             # the same rule as a save (no link, not a protected place), in a session of its own
-            pin = await _record_now(project.id)
+            pin = None if (project.id, text) in _REFUSED else await _record_now(project.id)
             if pin is None and _missing(text):
                 notes.append(note(project.name, text, _NOT_YET))
                 continue
+            if pin is None:
+                _REFUSED.add((project.id, text))
             pin = pin or {}
         if pin.get("text") != text or not pin.get("real"):       # not recordable, or recorded for another path
             try:

@@ -81,7 +81,9 @@ def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
     except (OSError, RuntimeError):
         raise NotReadable("invalid_path") from None
     holding = [r for r in readable if _contained(resolved, r)]
-    root = max(holding, key=lambda r: len(r.parts), default=None)        # the root nearest the path
+    # The root nearest the path, by spelling. Fails closed, read only: with Desktop, Documents and Downloads on, a case
+    # variant inside Documents (~/documents/x) is held by ~ rather than ~/Documents, so `_closed_below` refuses it.
+    root = max(holding, key=lambda r: len(r.parts), default=None)
     if root is None:
         raise NotReadable("outside")
     if _closed_below(resolved, root):
