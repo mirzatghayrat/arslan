@@ -541,14 +541,31 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
                                              "into, a place the sandbox keeps closed: nothing was run")
             except OSError as exc:
                 return _refused("copy_failed", f"the folder could not be copied: {exc}")
-            # #1182: the run gets the copy (its dependency folders cloned into it) and nothing else: no rule in its
-            # profile names the original's path, and none reopens a closed folder. The caller's readable folders (the
-            # user's project folders, given with default read off) are not passed: each is a path the profile would
-            # resolve again, and one inside a closed folder would reopen it; the run needs only its copy.
+            # #1182: the run gets the copy and nothing else: no readable grant of the original and none of the caller's
+            # readable folders (each a path the profile would resolve again; one inside a closed folder would reopen
+            # it). Only for a project inside a closed folder, which the run couldn't otherwise read where its own
+            # files name it (an editable install's `.pth`, a script's `#!`), the project is granted by a literal: the
+            # real path of the folder held (F_GETPATH, the form seatbelt matches), never resolved again, its identity
+            # checked against the held folder right before the spawn. Seatbelt matches the resolved path of what is
+            # touched, so a link at or above that path never matches it; only the folder itself (or another real
+            # folder renamed to that name, by a process that may write there) is read. A project that also holds a
+            # closed folder (`held`) gets no literal: the grant comes after the closed folders' denies, so it would
+            # reopen the one it holds (only protected paths and the Trash are closed again after it, and
+            # `_overlaps_protected` refuses a project holding any other place the sandbox closes).
+            literal, grant = None, []
+            if inside_any and not held:
+                from server.services import workspace_paths
+                where = workspace_paths.fd_path(root)
+                if where is None:
+                    return _refused("copy_failed", "where the folder is can't be told: nothing was run")
+                st = os.fstat(root)
+                literal = root_pin.Pin(Path(where), (st.st_dev, st.st_ino))
+                grant = [literal.path]
             os.close(root)
             root = None
-            out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
-                                          sandbox=True, closed=closed, readable=[])
+            with root_pin.carried([literal] if literal is not None else []):     # a swap: terminal_exec doesn't start it
+                out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
+                                              sandbox=True, closed=closed, readable=grant)
     finally:
         if root is not None:
             os.close(root)

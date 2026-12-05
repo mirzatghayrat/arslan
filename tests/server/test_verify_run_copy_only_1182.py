@@ -57,11 +57,11 @@ async def _verify(folder: Path, **kw) -> dict:
                                     readable=kw.pop("readable", []), conversation_id=None, job_id=None, **kw)
 
 
-def _nested(home: Path, reads: list[str]) -> Path:
-    """W/a/Messages, a pytest project named as the closed folder it can be swapped toward (the audit's shape: with
-    `W/a` a link to ~/Library, its path is ~/Library/Messages), its `.venv` a link to this interpreter's, with a real
-    node_modules."""
-    proj = _printer(home / "W" / "a" / "Messages", reads=reads)
+def _nested(home: Path, reads: list[str], base: str = "W") -> Path:
+    """<base>/a/Messages, a pytest project named as the closed folder it can be swapped toward (the audit's shape:
+    with `<base>/a` a link to ~/Library, its path is ~/Library/Messages), its `.venv` a link to this interpreter's,
+    with a real node_modules."""
+    proj = _printer(home / base / "a" / "Messages", reads=reads)
     (proj / "node_modules" / "dep").mkdir(parents=True)
     (proj / "node_modules" / "dep" / "index.js").write_text("DEP")
     return proj
@@ -75,18 +75,22 @@ def _nested(home: Path, reads: list[str]) -> Path:
                                   "a folder above, moved and linked back at the pin, then re-pointed",
                                   "the project itself, after the copy", "a dependency folder, after the copy",
                                   "a folder inside, during the copy"])
-async def test_no_rule_in_the_runs_profile_names_the_original(home, tmp_path, monkeypatch, profiles, swap):
-    """The audit's set: a swap aimed at ~/Library/Messages at each phase. Whatever runs, its profile names nothing under
-    the original project, and the test reads no canary."""
+@pytest.mark.parametrize("base", ["W", "Documents"])
+async def test_no_rule_in_the_runs_profile_names_the_original(home, tmp_path, monkeypatch, profiles, swap, base):
+    """The audit's set: a swap aimed at ~/Library/Messages at each phase. Whatever runs reads no canary, and no rule
+    of its profile reopens Messages. In an ordinary place (W) its profile names nothing under the original project;
+    inside closed ~/Documents the one rule naming it is the literal grant of the folder held (its path before any
+    swap), checked again right before the spawn."""
     if not command_sandbox.available():
         pytest.skip("no seatbelt")
     messages = home / "Library" / "Messages"
     proj = _nested(home, reads=["node_modules/dep/index.js", "data/x.txt", str(messages / "chat.db"),
-                                str(home / "W" / "a" / "Messages" / "chat.db")])
+                                str(home / base / "a" / "Messages" / "chat.db")], base=base)
     (proj / "data").mkdir()
     (proj / "data" / "x.txt").write_text("DATA")
-    work, a = home / "W", home / "W" / "a"
+    work, a = home / base, home / base / "a"
     original = {str(proj), os.path.realpath(proj), str(a), os.path.realpath(a)}       # before any swap
+    literal = f'(allow file-read* file-map-executable (subpath "{os.path.realpath(proj)}"))'
 
     def swap_above():
         os.rename(a, work / "b")
@@ -137,9 +141,10 @@ async def test_no_rule_in_the_runs_profile_names_the_original(home, tmp_path, mo
                 os.symlink(messages, proj / "node_modules")
             return await real_run(command, cwd=cwd, **kw)
         monkeypatch.setattr(terminal_exec, "run", run)
-    out = await _verify(proj)
+    inside = base == "Documents"
+    out = await (_verify(proj, closed=workspace_paths.green_roots(), workspace=proj) if inside else _verify(proj))
     assert "CANARY" not in (out.get("stdout_tail") or ""), out
-    assert _names_original(profiles, original) == [], swap
+    assert [line for line in _names_original(profiles, original) if not (inside and line == literal)] == [], swap
     allows = [line for text in profiles for line in text.splitlines()
               if line.startswith("(allow") and str(messages) in line]
     assert allows == [], swap                                       # nothing reopens the closed folder
@@ -302,7 +307,8 @@ async def test_the_run_gets_none_of_the_callers_readable_folders(home, monkeypat
 @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt and clones are macOS-only")
 async def test_a_project_inside_a_reopened_documents_still_runs(home, tmp_path, profiles):
     """Default read off: Documents is closed, and the working folder is a project in it (0.1.59 reopens it for its
-    commands). verify's run still finds its dependency folder (in the copy), and its profile names nothing of it."""
+    commands). verify's run still finds its dependency folder (in the copy), and the only rule of its profile that
+    reopens anything in a closed folder is the project's own literal grant (its real path, F_GETPATH)."""
     if not command_sandbox.available():
         pytest.skip("no seatbelt")
     closed = workspace_paths.green_roots()
@@ -316,4 +322,4 @@ async def test_a_project_inside_a_reopened_documents_still_runs(home, tmp_path, 
     assert "DEP-IN-DOCUMENTS" in (out.get("stdout_tail") or ""), out
     reopened = [line for text in profiles for line in text.splitlines()
                 if line.startswith("(allow") and any(str(c) in line for c in closed)]
-    assert reopened == []                                   # no rule reopens a closed folder
+    assert reopened == [f'(allow file-read* file-map-executable (subpath "{os.path.realpath(proj)}"))']
