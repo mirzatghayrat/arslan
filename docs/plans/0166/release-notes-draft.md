@@ -37,7 +37,13 @@ this into `docs/releases/v0.1.66.md`.
   they can't read, list, write, copy out of or run anything from it, and Arslan's `verify` refuses a project in the
   Trash or holding it. Not covered: Arslan's own file tools, a program you start yourself, what a command outside the
   sandbox opens with `open`, iCloud Drive's own Trash folders, and whether a name someone guesses is in the Trash
-  (#1162). A race in `verify`'s copy while another command runs is tracked separately (#1172).
+  (#1162).
+- `verify` copied a project by path, so a process left running in your working folder could swap a folder in it for
+  a link while the copy ran and get your `~/.ssh`, or Arslan's own data and keys, into the copy the test run reads;
+  and the test run could read the project's name again after a swap. The copy now goes by open folders, never
+  following a link, and stops with nothing run if it reaches a folder or file the sandbox keeps closed, a folder you
+  keep closed included; the run reads the project only as the folder that was checked. The race was in beta.1 too
+  (#1172).
 
 ### Changes
 
@@ -106,14 +112,6 @@ this into `docs/releases/v0.1.66.md`.
   folder, where it puts a git hook a command added. The file isn't read or sent anywhere; it is moved. Meanwhile, the
   same as above: wait for a running command, or end a process it left running, first. A fix is planned for beta.2
   (#1161).
-- Verifying a project (running its tests, which Arslan also does on its own, with no card, to check its work) while a
-  command has left a process running in the background can expose files the sandbox closes, Arslan's own data and keys
-  among them. The process can swap a folder for a link while Arslan copies the project for the test run, and what the
-  link points to ends up in the run's output. There is no full workaround until the fix. The exposure depends on
-  Arslan working, with commands, on content you don't trust (a web page, a downloaded repository, a document) that
-  steers it into leaving a process running and then verifying. Ending a process a command left running, before you ask
-  Arslan to verify a project, only narrows the case where you ask for the verify yourself. The fix is planned for
-  beta.2 (#1172).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).

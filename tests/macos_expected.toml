@@ -678,6 +678,16 @@ markers = 3
 cases = 4
 xfail = 0
 
+["server/test_verify_copy_fds_1172.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+["server/test_verify_copy_r1_1177.py"]
+markers = 11
+cases = 20
+xfail = 0
+
 ["server/test_write_no_links.py"]
 markers = 1
 cases = 1

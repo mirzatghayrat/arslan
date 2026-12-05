@@ -230,8 +230,8 @@ def test_trash_paths_lists_the_boot_disk_and_each_mounted_disk(home, tmp_path):
 
 
 def test_a_copy_leaves_every_trash_out(home, tmp_path):
-    """P1, the copy itself: a `.Trashes` folder in any case, and the home folder's `.Trash` reached by another
-    spelling (identity), are never copied."""
+    """P1, the copy itself: a `.Trashes` folder in any case is left out, and the home folder's `.Trash` reached by
+    another spelling (identity) stops the copy (#1172's walk: a closed folder raises Reached); neither is copied."""
     from server.services import project_verify
     proj = home / "Projects" / "app"
     (proj / ".TRASHES" / "501").mkdir(parents=True)
@@ -244,8 +244,9 @@ def test_a_copy_leaves_every_trash_out(home, tmp_path):
         (home / "Library").rename(tmp_path / "library-aside")          # keep the copy small: the Trash and a file
         for name in ("Projects", "disk"):
             (home / name).rename(tmp_path / f"{name}-aside")
-        project_verify.copy_project(spelt, tmp_path / "copy2")
-        assert ".Trash" not in os.listdir(tmp_path / "copy2") and "neighbour.txt" in os.listdir(tmp_path / "copy2")
+        with pytest.raises(project_verify.Reached):
+            project_verify.copy_project(spelt, tmp_path / "copy2")
+        assert ".Trash" not in os.listdir(tmp_path / "copy2")
 
 
 @pytest.mark.macos
