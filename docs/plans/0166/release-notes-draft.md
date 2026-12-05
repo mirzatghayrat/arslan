@@ -162,10 +162,6 @@ this into `docs/releases/v0.1.66.md`.
   sandbox rule refuses it (measured on macOS 27.2). This version closes it for Arslan's own server (see Security
   fixes). Meanwhile, give MCP servers keys scoped to what they need, prefer servers that read their key from a file or
   the Keychain, and replace a key after running commands from content you don't trust (#1214).
-- If your project is in Documents and Desktop or Downloads resolves to a folder inside it, `verify` reports the
-  project's test as failing ("Operation not permitted" at a `node_modules` link, exit 2). That result is about where
-  the folders are, not about your project's code; nothing is read that shouldn't be. A fix follows before the release
-  (#1182).
 - A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
