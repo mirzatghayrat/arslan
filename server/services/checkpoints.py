@@ -222,6 +222,8 @@ def _free_bytes(path: Path) -> int:
 
 
 def _protected() -> list[Path]:
+    # #1162 audit: no Trash here. A checkpoint's copy of a work folder that holds the Trash sits in Arslan's data,
+    # which every profile closes, so it reaches no command; undo puts back only what a run wrote.
     from server.services import command_sandbox
     return [Path(p).resolve() for p in command_sandbox.default_protected()]
 

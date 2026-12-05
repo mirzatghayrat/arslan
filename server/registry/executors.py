@@ -1016,7 +1016,7 @@ class RunCommandExecutor:
         # what is new in a folder an `mv` names, read from the folder (L7-7 T11); never a folder outside `cwd`
         # never a folder the sandbox closes to reads (#982 review round 2): this server runs outside it
         from server.services import command_sandbox
-        denied = [*closed, *command_sandbox.default_protected(), *command_sandbox.app_data()]
+        denied = command_sandbox.closed_to_reads(closed)
         before = await asyncio.to_thread(move_report.snapshot, command, cwd, denied) if "mv" in command else {}
         import time as _time
         started = _time.time()       # v0.1.66: the process's own window (any card was answered before this)

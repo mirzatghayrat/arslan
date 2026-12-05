@@ -31,8 +31,8 @@ import tempfile
 from pathlib import Path
 from arslan.aio import within
 from server.services import root_pin
-from server.services.sandbox_profile import (TTY_DEVICES, NetworkMode, Profile, default_deny_profile, literal, real,
-                                             subpath)
+from server.services.sandbox_profile import (TTY_DEVICES, NetworkMode, Profile, close_trash, default_deny_profile, literal,
+                                             real, subpath)
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +179,7 @@ def computation_profile(python: str, workspace: Path, references: Path | None = 
     from server.services import command_sandbox
     rules.deny("file-read* file-write* file-map-executable",
                *(subpath(p) for p in command_sandbox.cap6b_folders()))
+    close_trash(rules)                      # #1162: last, after its own allows
     return text + "".join(rules.text().splitlines(True)[2:])         # its rules, without a second header
 
 
