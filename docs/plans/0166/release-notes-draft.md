@@ -62,6 +62,19 @@ this into `docs/releases/v0.1.66.md`.
   Downloads, those folders; so could a folder above a project that wasn't directly in the working folder. The test run
   now reads its copy; a project in a folder Arslan keeps closed is also read by the path of the folder that was
   checked, never resolved again (#1172, #1182).
+- `verify` copied a project into the shared temp folder (`$TMPDIR/arslan-verify-*`), so while its tests ran, the
+  commands of another working folder or another conversation, and processes such commands left running, could read the
+  project's files there, those of a project in a folder closed to them included. The copy could stay after the run,
+  readable: when Arslan was force-quit or crashed during it, or when the project's own tests stopped its removal; the
+  tests could also leave processes running and link the project's files into the cache folder commands share. Every
+  version since 0.1.64 did this. Each `verify` run now gets a folder of its own that every other command is closed out
+  of, for the copy, its temporary files and its cache; its process group is ended when it ends, however it ends (a
+  process the tests move to a session of their own isn't: it keeps the run's sandbox, and its folder goes at the next
+  start), and its folder is removed. If something there can't be removed, the result says so with its path, it stays
+  closed, and Arslan removes it when it next starts. If you used 0.1.64, 0.1.65 or 0.1.66-beta.1, old
+  `arslan-verify-*` folders may still be in your temporary folder: Arslan removes them when it starts, or closes them
+  when it can't, once they haven't changed for six hours (an older Arslan may still be using a newer one), so it can
+  take more than one start; it leaves alone anything it can't be sure is one of them (#1188).
 
 - Arslan's check of git hooks after a command could move your own files into its quarantine folder: a hooks folder
   swapped for a link at the right moment by a process a command left running, a `core.hooksPath` the command pointed at
@@ -169,9 +182,6 @@ this into `docs/releases/v0.1.66.md`.
   Documents and Downloads are off, the next sandboxed command can read the place directly as well. Until it's fixed,
   under either setting, don't keep a project's folder inside another work folder, and don't use your home folder as a
   work folder or as a project's folder (#1193).
-- The temporary copy that `verify` makes of a project can be read by other sandboxed commands while it exists, and a
-  project's tests can make it stay after the run. Until it's fixed, avoid `verify` on a project inside a closed
-  folder, and look for leftover `arslan-verify-*` folders in your temp folder (`$TMPDIR`) (#1188).
 - While a sandboxed command is running in a work folder, it can keep replacing a folder there with a link to a place
   Arslan keeps closed. A file Arslan reads from that folder at that moment, to show it in its file window or to check
   a task's result, can then be a file from the closed place, and a checked result is sent to the model; the model's
@@ -181,8 +191,7 @@ this into `docs/releases/v0.1.66.md`.
   Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said, and the
   hook runs later when you use git there yourself. Until it's fixed, if a work folder holds a bare repository, look at
   its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
-- The four issues above also affect 0.1.65. #1188 also affects 0.1.64; #1193, #1194 and #1195 have not been measured
-  on 0.1.64.
+- The three issues above also affect 0.1.65; they have not been measured on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).

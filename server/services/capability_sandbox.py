@@ -21,7 +21,7 @@ import logging
 import os
 from pathlib import Path
 
-from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_trash, default_deny_profile,
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_trash, close_verify, default_deny_profile,
                                              literal, real, subpath)
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -116,6 +116,7 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     # through a link in a granted folder; a copy was killed by AMFI. A server's own code talking to launchd directly
     # (libxpc) stays the open gap #1052 names.
     rules.deny("process-exec", *command_sandbox._no_launchctl())
+    close_verify(rules)                     # #1188: verify's root, after its own folder and the granted ones open
     close_trash(rules)                      # #1162: last, after its own folder and the granted ones open
     return text + "".join(rules.text().splitlines(True)[2:])         # its rules, without a second header
 

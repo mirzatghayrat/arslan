@@ -9,7 +9,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -230,9 +229,10 @@ print("SEEN", "|".join(seen), flush=True)
 @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
 async def test_another_command_never_reads_a_dependency_folder_through_the_copy(home, tmp_path, monkeypatch):
     """The review's P2: with the dependency folders cloned, a sandboxed command working elsewhere (~/W) read the copy's
-    `.git/config` and `node_modules` while the run went on. Now they are links into closed Documents: the same poller,
-    during the run, gets EPERM for both, never the canaries. CONTROL: it does reach the copy (a project file of the
-    copy is read: the copy's own exposure, #1188)."""
+    `.git/config` and `node_modules` while the run went on. Now they are links into closed Documents. #1188: and the copy
+    is in verify's closed root, so that command finds nothing of it (its glob sees nothing there), its own files included.
+    CONTROL: under the run's own profile (its area open) the copy's file is read. The run itself reads the dependency
+    folders through the links, by #1182's literal grant of the project: that is what the grant is for."""
     if not command_sandbox.available():
         pytest.skip("no seatbelt")
     proj = home / "Documents" / "proj"
@@ -244,22 +244,30 @@ async def test_another_command_never_reads_a_dependency_folder_through_the_copy(
     (proj / ".git" / "config").write_text("GIT-CANARY")
     closed = workspace_paths.green_roots()
     prof = _profile(tmp_path, home / "W", closed)
-    scratch = os.path.realpath(tempfile.gettempdir())
-    seen = {}
+    seen, own = {}, {}
     real_run = terminal_exec.run
 
+    def poll(profile: Path, copy: Path, rel: str, cwd: Path) -> str:
+        return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), sys.executable, "-I", "-c", _POLLER,
+                               str(copy), rel], cwd=cwd, capture_output=True, text=True,
+                              env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, timeout=60).stdout.strip()
+
     async def run(command, *, cwd, **kw):
+        area = kw["private"]
+        (area / "cache").mkdir(mode=0o700, exist_ok=True)
+        mine = tmp_path / "run.sb"          # the run's own profile, as terminal_exec builds it (its area open)
+        mine.write_text(command_sandbox.commands_profile(cwd, temp=area / "tmp", cache=area / "cache", offline=True,
+                                                         closed=closed, readable=kw.get("readable") or [],
+                                                         private=area))
         for label, rel in (("dep", "node_modules/dep/index.js"), ("git", ".git/config"), ("own", "plain.txt")):
-            done = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(prof), sys.executable, "-I", "-c", _POLLER,
-                                   f"{scratch}/arslan-verify-*/proj", rel], cwd=home / "W", capture_output=True,
-                                  text=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, timeout=60)
-            seen[label] = done.stdout.strip()
+            seen[label] = poll(prof, cwd, rel, home / "W")
+            own[label] = poll(mine, cwd, rel, cwd)
         return await real_run(command, cwd=cwd, **kw)
     monkeypatch.setattr(terminal_exec, "run", run)
     await _verify(proj, closed=closed, workspace=proj)
-    assert "CANARY" not in seen["dep"] + seen["git"], seen
-    assert "ERR 1" in seen["dep"] and "ERR 1" in seen["git"], seen
-    assert "COPY-FILE" in seen["own"], seen                    # CONTROL: the poller found the copy
+    assert "CANARY" not in "".join(seen.values()) and "COPY-FILE" not in "".join(seen.values()), seen
+    assert all(seen[label] in ("SEEN", "SEEN ERR 1") for label in seen), seen     # another command: nothing of the copy
+    assert "COPY-FILE" in own["own"], own                               # CONTROL: the run reads its copy
 
 
 # ── the caller's readable folders (Settings), held and pinned as the literal is ────────────────────────────────────

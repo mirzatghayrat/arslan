@@ -19,7 +19,12 @@ from server.services import capability_sandbox, code_sandbox, command_sandbox, s
 from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text  # HR-1's denies, written out once there
 
 #: #1162: the base's and every preset's last three rules, the Trash closed (the home folder's is <T>/home/.Trash here).
-TRASH = ('(deny file-read* file-read-metadata file-write* file-map-executable (subpath "<T>/home/.Trash") '
+#: #1188: just before them, verify's root closed (`close_verify`; its root is <T>/verify here).
+_V = '(require-all (subpath "<T>/verify") (require-not (literal "<T>/verify")))'
+VERIFY = (f'(deny file-read* file-read-metadata file-write* file-map-executable {_V})\n'
+          '(deny file-read-data file-write* file-map-executable (literal "<T>/verify"))\n'
+          f'(deny process-exec {_V})\n(deny network-outbound {_V})\n')
+TRASH = VERIFY + ('(deny file-read* file-read-metadata file-write* file-map-executable (subpath "<T>/home/.Trash") '
          '(regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n'
          '(deny process-exec (subpath "<T>/home/.Trash") (regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n'
          '(deny network-outbound (subpath "<T>/home/.Trash") (regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n')
@@ -46,6 +51,7 @@ def _fixed_home_and_caches(T, monkeypatch):
     from server.services import run_temp
     monkeypatch.setattr(Path, "home", lambda: Path(os.path.realpath(T)) / "home")
     monkeypatch.setattr(run_temp, "cache", lambda preset: Path(os.path.realpath(T)) / f"cache-{preset}")
+    monkeypatch.setattr(run_temp, "verify_root", lambda: Path(os.path.realpath(T)) / "verify")     # #1188
 
 
 @pytest.fixture
