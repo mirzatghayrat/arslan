@@ -57,8 +57,8 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Changes
 
-- `verify`'s test run no longer reads the project folders you set in Settings by path: each is granted by the folder
-  checked for it, as is a project inside Desktop, Documents or Downloads while Arslan may not read them (#1182).
+- `verify`'s test run reads the project folders you set in Settings where their path leads when it starts, as
+  before; reading them by the folder checked for each is tracked in #1193 (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
   now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
   file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
@@ -119,6 +119,10 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
+- If your project is in Documents and Desktop or Downloads resolves to a folder inside it, `verify` reports the
+  project's test as failing ("Operation not permitted" at a `node_modules` link, exit 2). That result is about where
+  the folders are, not about your project's code; nothing is read that shouldn't be. A fix follows before the release
+  (#1182).
 - A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
