@@ -449,7 +449,7 @@ async def test_another_folder_put_at_the_project_before_the_spawn_stops_the_run(
     monkeypatch.setattr(terminal_exec, "run", run)
     out = await _verify(proj, closed=workspace_paths.green_roots(), workspace=proj)
     assert out.get("executed") is False and "OTHER-CANARY" not in str(out), out
-    assert "replaced" in str(out), out
+    assert "the project's copy, the project, or a project folder it reads" in out["error"], out   # read-only, said so
 
 
 @pytest.mark.macos

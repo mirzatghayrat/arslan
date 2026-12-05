@@ -57,13 +57,8 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Changes
 
-- For a project inside Desktop, Documents or Downloads while Arslan may not read them, `verify` now carries the
-  project's dependency folders (`node_modules`, a virtual environment, `.git`) into its copy instead of reading them
-  where they are. On the Mac's own disk (APFS) that is a quick copy-on-write clone; on a disk that can't clone into the
-  copy (another volume, HFS+, exFAT, FAT) they are copied, and a dependency folder too big to copy for a smoke test is
-  now refused with "move the project to an APFS disk, or verify a smaller part of it" where before the run read it in
-  place. Elsewhere they are read where they are, as before. The test run no longer reads the project folders you set
-  in Settings, only its copy and the project being verified (#1182).
+- `verify`'s test run no longer reads the project folders you set in Settings by path: each is granted by the folder
+  checked for it, as is a project inside Desktop, Documents or Downloads while Arslan may not read them (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
   now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
   file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,

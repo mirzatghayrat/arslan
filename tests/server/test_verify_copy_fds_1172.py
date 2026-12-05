@@ -270,7 +270,7 @@ def test_the_copy_keeps_modes_times_and_links(home, tmp_path):
     copied = tmp_path / "copy" / "run.sh"
     assert stat.S_IMODE(copied.stat().st_mode) == 0o750 and copied.stat().st_mtime_ns == 2_000_000_000
     assert os.readlink(tmp_path / "copy" / "to_plain") == "data/plain.txt"
-    assert (tmp_path / "copy" / "node_modules").is_dir() and not (tmp_path / "copy" / "node_modules").is_symlink()
+    assert os.readlink(tmp_path / "copy" / "node_modules") == str(race / "node_modules")
     assert (tmp_path / "copy" / "data" / "plain.txt").read_text() == "PLAIN"
 
 

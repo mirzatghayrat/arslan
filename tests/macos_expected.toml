@@ -701,7 +701,7 @@ markers = 11
 cases = 25
 xfail = 0
 
-# v0.1.66 (#1182): verify's run gets only the copy; real seatbelt, clones and hdiutil, macOS only.
+# v0.1.66 (#1182): verify's run gets only the copy, its dependency folders links; real seatbelt, macOS only.
 ["server/test_verify_run_copy_only_1182.py"]
 markers = 6
 cases = 17

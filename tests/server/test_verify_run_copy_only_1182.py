@@ -1,4 +1,4 @@
-"""#1182: verify's run gets only the copy. Its dependency folders are carried into the copy (cloned by descriptor,
+"""#1182: verify's run gets only the copy. Its dependency folders are links in the copy to where they are,
 or copied where the disk can't clone), and no rule in the run's profile names the original project's path, so no
 rename or link there can change what the run reads. Real seatbelt, real clones; scratch home and data folders and
 scratch disk images (detached afterwards)."""
@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -210,88 +212,85 @@ async def test_a_swapper_flipping_a_folder_above_never_gets_a_read_through(home,
     assert "EPERM" in tail and int(so.split()[-1]) > 100, (out, so)
 
 
-# ── the clone: checked first, by identity; links stay links; no mount crossed ──────────────────────────────────────
+# ── #1182 round 1 (P2): nothing of a dependency folder is in the copy, so no other command reads it there ──────────
 
-@pytest.mark.macos
-@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt and clones are macOS-only")
-def test_a_hard_link_to_a_closed_file_in_a_dependency_folder_stops_the_copy(home, tmp_path):
-    """A clone gives a hard link a new identity (measured), so the folder is checked before it is cloned: a hard link
-    to a closed file (`~/.netrc`, in the closed list) stops the copy, and nothing is cloned."""
-    (home / ".netrc").write_text("machine x password NETRC-CANARY")
-    proj = home / "W" / "p"
-    (proj / "node_modules").mkdir(parents=True)
-    os.link(home / ".netrc", proj / "node_modules" / "rc")
-    with pytest.raises(project_verify.Reached):
-        project_verify.copy_project(proj, tmp_path / "copy")
-    assert not (tmp_path / "copy" / "node_modules").exists()
-
-
-@pytest.mark.macos
-@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt and clones are macOS-only")
-def test_a_clone_keeps_links_as_links_and_crosses_no_mount(images, home, tmp_path):  # noqa: F811
-    proj = home / "W" / "p"
-    (proj / "node_modules" / ".bin").mkdir(parents=True)
-    (proj / "node_modules" / "pkg").mkdir()
-    (proj / "node_modules" / ".bin" / "tool").symlink_to("../pkg/tool.js")
-    (proj / "node_modules" / "pkg" / "tool.js").write_text("TOOL")
-    mount = proj / "node_modules" / "m"
-    mount.mkdir()
-    disk = images("APFS", "MNT")
-    subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", "-force", str(disk)], capture_output=True)
-    image = next(tmp_path.glob("MNT.dmg"))
-    subprocess.run(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(mount), str(image)],
-                   check=True, capture_output=True)
+_POLLER = r"""
+import glob, os, sys
+seen = []
+for copy in sorted(glob.glob(sys.argv[1])):         # the copy is found; the file in it is opened by its exact path
     try:
-        (mount / "on-the-mount.txt").write_text("MOUNTED")
-        project_verify.copy_project(proj, tmp_path / "copy")
-    finally:
-        subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", "-force", str(mount)], capture_output=True)
-    copy = tmp_path / "copy" / "node_modules"
-    assert os.readlink(copy / ".bin" / "tool") == "../pkg/tool.js" and (copy / "pkg" / "tool.js").read_text() == "TOOL"
-    assert os.listdir(copy / "m") == []                    # the mount's files aren't carried
+        seen.append(open(os.path.join(copy, sys.argv[2])).read().strip())
+    except OSError as exc:
+        seen.append(f"ERR {exc.errno}")
+print("SEEN", "|".join(seen), flush=True)
+"""
 
-
-# ── where the disk can't clone: copied within the caps, else refused, never a grant of the original ──────────────
 
 @pytest.mark.macos
-@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt and clones are macOS-only")
-async def test_on_a_disk_that_cant_clone_a_dependency_folder_is_copied_or_refused(images, home, monkeypatch):  # noqa: F811
-    """Option C carries dependency folders only for a project inside a closed folder (here a closed folder on the
-    image that holds the working folder). Where the disk can't clone into the copy (HFS+), they are copied within the
-    caps; past them nothing runs, and the message says why and what to do."""
-    disk = images("HFS+", "HFS")
-    proj = _printer(disk / "p", reads=["node_modules/dep/index.js"])
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+async def test_another_command_never_reads_a_dependency_folder_through_the_copy(home, tmp_path, monkeypatch):
+    """The review's P2: with the dependency folders cloned, a sandboxed command working elsewhere (~/W) read the copy's
+    `.git/config` and `node_modules` while the run went on. Now they are links into closed Documents: the same poller,
+    during the run, gets EPERM for both, never the canaries. CONTROL: it does reach the copy (a project file of the
+    copy is read: the copy's own exposure, #1188)."""
+    if not command_sandbox.available():
+        pytest.skip("no seatbelt")
+    proj = home / "Documents" / "proj"
+    _printer(proj, reads=[])
+    (proj / "plain.txt").write_text("COPY-FILE")
     (proj / "node_modules" / "dep").mkdir(parents=True)
-    (proj / "node_modules" / "dep" / "index.js").write_text("DEP-ON-HFS")
-    for n in range(3):
-        (proj / "node_modules" / "dep" / f"more{n}.js").write_text("x")
-    monkeypatch.setattr(command_sandbox, "available", lambda: True)
-    seen = []
+    (proj / "node_modules" / "dep" / "index.js").write_text("DEP-CANARY")
+    (proj / ".git").mkdir()
+    (proj / ".git" / "config").write_text("GIT-CANARY")
+    closed = workspace_paths.green_roots()
+    prof = _profile(tmp_path, home / "W", closed)
+    scratch = os.path.realpath(tempfile.gettempdir())
+    seen = {}
+    real_run = terminal_exec.run
 
-    async def run(command, *, cwd, readable=(), **kw):
-        nm = Path(cwd, "node_modules")
-        seen.append((nm.is_symlink(), (nm / "dep" / "index.js").read_text()))
-        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
+    async def run(command, *, cwd, **kw):
+        for label, rel in (("dep", "node_modules/dep/index.js"), ("git", ".git/config"), ("own", "plain.txt")):
+            done = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(prof), sys.executable, "-I", "-c", _POLLER,
+                                   f"{scratch}/arslan-verify-*/proj", rel], cwd=home / "W", capture_output=True,
+                                  text=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, timeout=60)
+            seen[label] = done.stdout.strip()
+        return await real_run(command, cwd=cwd, **kw)
     monkeypatch.setattr(terminal_exec, "run", run)
-    await _verify(proj, closed=[disk], workspace=proj)
-    assert seen == [(False, "DEP-ON-HFS")]                   # carried (copied), not a link
-    monkeypatch.setattr(project_verify, "MAX_FILES", 2)       # the project's own file fits; its dependency doesn't
-    out = await _verify(proj, closed=[disk], workspace=proj)
-    assert out["code"] == "too_big" and "APFS disk" in out["error"] and "node_modules" in out["error"], out
-    seen.clear()
-    await _verify(proj)                                       # CONTROL: in an ordinary place it stays a link
-    assert seen == [(True, "DEP-ON-HFS")]
+    await _verify(proj, closed=closed, workspace=proj)
+    assert "CANARY" not in seen["dep"] + seen["git"], seen
+    assert "ERR 1" in seen["dep"] and "ERR 1" in seen["git"], seen
+    assert "COPY-FILE" in seen["own"], seen                    # CONTROL: the poller found the copy
 
 
-# ── the caller's readable folders, and a project inside a reopened folder ─────────────────────────────────────────
+# ── the caller's readable folders (Settings), held and pinned as the literal is ────────────────────────────────────
 
-async def test_the_run_gets_none_of_the_callers_readable_folders(home, monkeypatch):
-    """The caller's readable folders are the user's project folders (Settings, given with default read off). Each would
-    be a path the run's profile resolves again, and one inside a closed folder would reopen it, so verify's run gets
-    none of them: only its copy."""
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+async def test_a_settings_project_folder_inside_closed_documents_stays_readable(home, tmp_path, profiles):
+    """The cloud audit's P2: main granted the run the project folders set in Settings; head round 0 dropped them. A
+    sibling project in closed Documents, set in Settings, read by the project's test by its path: read, as on main.
+    It is granted by the folder held for it (F_GETPATH), pinned, never a path resolved again."""
+    if not command_sandbox.available():
+        pytest.skip("no seatbelt")
+    sibling = home / "Documents" / "Sibling"
+    sibling.mkdir(parents=True)
+    (sibling / "shared.txt").write_text("SIBLING")
+    proj = home / "Documents" / "proj"
+    _printer(proj, reads=[str(sibling / "shared.txt")])
+    out = await _verify(proj, closed=workspace_paths.green_roots(), workspace=proj, readable=[sibling])
+    assert "SIBLING" in (out.get("stdout_tail") or ""), out
+    grants = [line for text in profiles for line in text.splitlines() if line.startswith("(allow file-read*")]
+    assert any(f'(subpath "{os.path.realpath(sibling)}")' in line for line in grants), grants
+
+
+async def test_a_settings_folder_that_holds_a_closed_folder_is_not_granted(home, monkeypatch):
+    """Its grant would come after the closed folders' denies and reopen the one it holds: left out. CONTROL: a
+    Settings folder that holds none is granted, by its real path."""
+    outer = home / "Projects"
+    (outer / "Desktop").mkdir(parents=True)
+    plain = home / "Plain"
+    plain.mkdir()
     proj = _printer(home / "W" / "p", reads=[])
-    other = home / "other"
-    other.mkdir()
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
     given = []
 
@@ -299,16 +298,35 @@ async def test_the_run_gets_none_of_the_callers_readable_folders(home, monkeypat
         given.append([str(p) for p in readable])
         return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
     monkeypatch.setattr(terminal_exec, "run", run)
-    await _verify(proj, readable=[home / "W", proj, other])
-    assert given == [[]]
+    await _verify(proj, closed=[outer / "Desktop"], readable=[outer, plain])
+    assert given == [[os.path.realpath(plain)]]
 
 
 @pytest.mark.macos
-@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt and clones are macOS-only")
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+async def test_a_project_holding_a_closed_folder_by_another_spelling_gets_no_literal(home, profiles):
+    """P3-1's other half: whether the project holds a closed folder is decided by identity: the closed list spells it
+    by device and inode (`/.vol`), which shares no path text with the project, and the project still gets no literal
+    (it would reopen that folder)."""
+    if not command_sandbox.available():
+        pytest.skip("no seatbelt")
+    proj = home / "Documents" / "proj"
+    (proj / "Inner").mkdir(parents=True)
+    _printer(proj, reads=[])
+    inner = os.stat(proj / "Inner")
+    by_identity = Path(f"/.vol/{inner.st_dev}/{inner.st_ino}")      # no path text in common with the project's
+    out = await _verify(proj, closed=[home / "Documents", by_identity], workspace=proj)
+    assert profiles and out.get("left_out"), out          # it ran, with the closed folder left out of the copy
+    assert not [line for text in profiles for line in text.splitlines()
+                if f'(subpath "{os.path.realpath(proj)}")' in line and line.startswith("(allow file-read*")]
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
 async def test_a_project_inside_a_reopened_documents_still_runs(home, tmp_path, profiles):
     """Default read off: Documents is closed, and the working folder is a project in it (0.1.59 reopens it for its
-    commands). verify's run still finds its dependency folder (in the copy), and the only rule of its profile that
-    reopens anything in a closed folder is the project's own literal grant (its real path, F_GETPATH)."""
+    commands). verify's run still finds its dependency folder (a link, read through the project's literal grant), and
+    every rule of its profile that reopens anything in a closed folder grants the project itself, by its real path."""
     if not command_sandbox.available():
         pytest.skip("no seatbelt")
     closed = workspace_paths.green_roots()
@@ -320,6 +338,7 @@ async def test_a_project_inside_a_reopened_documents_still_runs(home, tmp_path, 
     (proj / "node_modules" / "dep" / "index.js").write_text("DEP-IN-DOCUMENTS")
     out = await _verify(proj, closed=closed, workspace=proj, readable=[home / "Documents" / "proj"])
     assert "DEP-IN-DOCUMENTS" in (out.get("stdout_tail") or ""), out
-    reopened = [line for text in profiles for line in text.splitlines()
-                if line.startswith("(allow") and any(str(c) in line for c in closed)]
-    assert reopened == [f'(allow file-read* file-map-executable (subpath "{os.path.realpath(proj)}"))']
+    reopened = {path for text in profiles for line in text.splitlines()
+                if line.startswith("(allow") and any(str(c) in line for c in closed)
+                for path in re.findall(r'\(subpath "([^"]+)"\)', line)}
+    assert reopened == {os.path.realpath(proj)}, reopened

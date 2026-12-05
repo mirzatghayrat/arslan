@@ -8,9 +8,9 @@ project's files say is put into it. That one command runs once, in SBX's default
 - on a copy of the folder (`copy_project`), which is the one folder the run may write, with its run's temp and Arslan's
   commands cache as for every sandboxed command. The project's own folder is never written. The copy is walked by
   descriptors from the folder judged, never following a link (#1172). Dependency folders and
-  `.git` are carried into the copy (cloned by descriptor, or copied where the disk can't clone), so the run is given
-  nothing of the original project's path (#1182), and the original is never written (a planted git hook would run
-  outside the sandbox later);
+  `.git` are links in the copy to where they are, read there as the sandbox allows: in an ordinary place as any
+  command reads them; for a project inside a closed folder, through the project's literal grant (`run`, #1182). The
+  original is never written (a planted git hook would run outside the sandbox later);
 - offline, unless the model asks for the network and the user allows it on a card that offers this time only
   (`permissions`, kind `network`, `once_only`): no grant or rule answers it, and a run with nobody to ask gets no.
   Online, the proxy judges each site it reaches as for every sandboxed command (NET-a): one it refused stays on the
@@ -24,13 +24,10 @@ needing dependencies installed; verify installs nothing.
 from __future__ import annotations
 
 import asyncio
-import ctypes
-import errno
 import json
 import os
 import re
 import stat
-import sys
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
@@ -73,10 +70,6 @@ class Plan(NamedTuple):
 
 class TooBig(Exception):
     pass
-
-
-class DependencyTooBig(TooBig):
-    """#1182: a dependency folder that can't be cloned (another volume, a disk without clones) is past the caps."""
 
 
 def _config_text(path: Path) -> str | None:
@@ -194,9 +187,10 @@ def _names(fd: int) -> list[str]:
 
 
 def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(), root: int | None = None,
-                 also=(), carry_dependencies: bool = True) -> None:
+                 also=()) -> None:
     """Copy `src` to `dst` (which must not exist): files and links as they are, never following a link; the folders
-    in LINKED cloned into the copy (#1182); no SKIPPED caches, sockets or devices, and no folder whose real path is in
+    in LINKED as links to where they are (#1182 round 1: never carried, so nothing of them is readable in the copy to
+    a command that couldn't read them in place); no SKIPPED caches, sockets or devices, and no folder whose real path is in
     `left_out` (a folder the user keeps closed: in place the sandbox refuses it, so the copy must not carry it).
     TooBig past MAX_FILES or MAX_BYTES.
     #1172: walked by descriptors, never by path. `root` is the folder `run` judged, held open (else `src` is opened
@@ -240,19 +234,6 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
         finally:
             os.close(source)
 
-    def carry(fd: int, rel: Path, target: Path) -> None:
-        """#1182: a dependency folder (LINKED) goes into the copy, so the run is never granted the original. Each entry
-        below it is first checked by identity against the closed list, by descriptors (a clone gives a hard link a new
-        identity, so the clone itself can't be checked); then it is cloned from the descriptor the walk holds
-        (copy-on-write, never by path), or, where the disk can't clone it, copied by this walk within the caps."""
-        _check_below(fd, closed, base / rel)
-        if _clone(fd, target):
-            return
-        try:
-            walk(fd, rel, target)
-        except TooBig:
-            raise DependencyTooBig(rel.name) from None
-
     def walk(fd: int, rel: Path, there: Path) -> None:
         here = os.fstat(fd)
         if (here.st_dev, here.st_ino) in closed:
@@ -280,12 +261,11 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
                     st = os.fstat(inner)
                     if (st.st_dev, st.st_ino) in skipped:
                         continue
-                    if name in LINKED and not carry_dependencies:
-                        # #1182 option C: a link to the folder as spelt; no rule grants it, so the kernel judges each
-                        # access by where it resolves then (a swapped folder above leads where it is denied)
+                    if name in LINKED:
+                        # #1182: a link to the folder as spelt; the kernel judges each access by where it resolves then
+                        # (a folder above swapped for a link leads where it is denied), under the literal grant for a
+                        # project inside a closed folder
                         os.symlink(Path(os.path.abspath(src)) / rel / name, target)
-                    elif name in LINKED:
-                        carry(inner, rel / name, target)
                     else:
                         walk(inner, rel / name, target)
                 finally:
@@ -299,58 +279,6 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
     finally:
         if root is None:
             os.close(held)
-
-
-#: #1182: how many entries below one dependency folder are checked before it is cloned; past it, nothing runs.
-_DEPENDENCY_CHECK_MAX = 1_000_000
-_CLONE_NOFOLLOW = 0x0001
-
-
-def _check_below(fd: int, closed, where: Path) -> None:
-    """Every entry below the folder held by `fd`, by descriptors and never following a link: one that is, by
-    identity, a closed file or folder raises Reached. A folder that can't be opened is an error (nothing runs): what
-    can't be checked isn't cloned. A mount point inside isn't walked: a clone doesn't cross it (measured)."""
-    device = os.fstat(fd).st_dev
-    stack, seen = [os.dup(fd)], 0
-    try:
-        while stack:
-            here = stack.pop()
-            try:
-                for name in _names(here):
-                    seen += 1
-                    if seen > _DEPENDENCY_CHECK_MAX:
-                        raise DependencyTooBig(where.name)
-                    try:
-                        st = os.stat(name, dir_fd=here, follow_symlinks=False)
-                    except FileNotFoundError:
-                        continue
-                    if (st.st_dev, st.st_ino) in closed:
-                        raise Reached(f"{where} holds a file or folder the sandbox keeps closed")
-                    if stat.S_ISDIR(st.st_mode) and st.st_dev == device:
-                        stack.append(os.open(name, _FOLDER, dir_fd=here))
-            finally:
-                os.close(here)
-    finally:
-        for left in stack:
-            os.close(left)
-
-
-def _clone(fd: int, target: Path) -> bool:
-    """The folder held by `fd` cloned to `target` (whose folder exists): `fclonefileat`, copy-on-write, links kept as
-    links, never by path. False where the disk can't (EXDEV: another volume; ENOTSUP: HFS+, exFAT, FAT)."""
-    if sys.platform != "darwin":
-        return False
-    libc = ctypes.CDLL(None, use_errno=True)
-    into = os.open(target.parent, _FOLDER)
-    try:
-        if libc.fclonefileat(fd, into, os.fsencode(target.name), _CLONE_NOFOLLOW) == 0:
-            return True
-        code = ctypes.get_errno()
-        if code in (errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL):
-            return False
-        raise OSError(code, os.strerror(code), str(target))
-    finally:
-        os.close(into)
 
 
 def _closed() -> list[Path]:
@@ -384,6 +312,66 @@ def _inside_closed(fd: int, also=()) -> bool:
                 return False
     finally:
         os.close(here)
+
+
+def _holds_closed(fd: int, closed) -> frozenset[Path]:
+    """#1182 round 1 (P3-1): the closed folders that the folder held by `fd` holds, by identity: each closed folder is
+    opened for search and walked up through `..` (as `_inside_closed` walks), and each folder above it is compared with
+    the held folder, so the answer is what is on disk whatever the closed list's spelling (`/.vol/<device>/<inode>`,
+    case, `/System/Volumes/Data`). One that can't be opened is judged by its real path's folders, by stat."""
+    mine = os.fstat(fd)
+    found = set()
+    for path in closed:
+        place = Path(os.path.realpath(path))
+        try:
+            here = os.open(str(path), _ABOVE)
+        except OSError:
+            try:
+                chain = [os.stat(above) for above in place.parents]
+            except OSError:
+                continue
+        else:
+            chain = []
+            try:
+                while True:
+                    up = os.open("..", _ABOVE, dir_fd=here)
+                    above, below = os.fstat(up), os.fstat(here)
+                    os.close(here)
+                    here = up
+                    if os.path.samestat(above, below):
+                        break
+                    chain.append(above)
+            except OSError:
+                pass
+            finally:
+                os.close(here)
+        if any(os.path.samestat(mine, st) for st in chain):
+            found.add(place)
+    return frozenset(found)
+
+
+def _pinned_folders(paths, closed) -> list:
+    """#1182 round 1 (the audit's P2): the caller's readable folders (the project folders set in Settings, read with the
+    setting that lets Arslan read Desktop, Documents and Downloads off) go to the run as the project's literal does:
+    each held with no link in any component and granted by where it is (F_GETPATH), never resolved again, its identity
+    checked right before the spawn. One that holds a closed folder is left out: its grant would reopen that folder."""
+    from server.services import root_pin, workspace_paths
+    from server.services.sandbox_profile import real
+    pins = []
+    for path in paths:
+        try:
+            fd = root_pin.open_folder(str(real(Path(path))))
+        except OSError:
+            continue
+        try:
+            where = workspace_paths.fd_path(fd)
+            if where is None or _holds_closed(fd, closed):
+                continue
+            st = os.fstat(fd)
+            pins.append(root_pin.Pin(Path(where), (st.st_dev, st.st_ino)))
+        finally:
+            os.close(fd)
+    return pins
 
 
 def _overlaps_protected(folder: Path, also=()) -> bool:
@@ -521,19 +509,14 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
                                            "nothing was run")
         if inside:
             return _refused("protected", PROTECTED)
+        held = held | _holds_closed(root, closed)       # #1182 round 1 (P3-1): by identity too, whatever the spelling
         with tempfile.TemporaryDirectory(prefix="arslan-verify-", dir=real(Path(tempfile.gettempdir())),
                                          ignore_cleanup_errors=True) as scratch:
             copy = Path(scratch) / (folder.name or "project")
             try:
-                # #1182 option C: dependency folders are carried into the copy only where the run couldn't read them in
-                # place (the project inside a closed folder, by identity); elsewhere they stay links, with no grant
+                # #1182: whether the project is inside a closed folder (by identity), for its literal grant below
                 inside_any = _inside_closed(root, closed)
-                await asyncio.to_thread(copy_project, here, copy, left_out=held, root=root, also=also,
-                                        carry_dependencies=inside_any)
-            except DependencyTooBig as exc:
-                return _refused("too_big", f"this project's dependency folder {exc} can't be cloned on this disk and "
-                                           "is too big to copy for a smoke test: nothing was run. Move the project to "
-                                           "an APFS disk (the Mac's own disk is one), or verify a smaller part of it")
+                await asyncio.to_thread(copy_project, here, copy, left_out=held, root=root, also=also)
             except TooBig as exc:
                 return _refused("too_big", f"this folder is too big to copy for a smoke test ({exc}): nothing was run")
             except Reached:
@@ -541,18 +524,17 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
                                              "into, a place the sandbox keeps closed: nothing was run")
             except OSError as exc:
                 return _refused("copy_failed", f"the folder could not be copied: {exc}")
-            # #1182: the run gets the copy and nothing else: no readable grant of the original and none of the caller's
-            # readable folders (each a path the profile would resolve again; one inside a closed folder would reopen
-            # it). Only for a project inside a closed folder, which the run couldn't otherwise read where its own
-            # files name it (an editable install's `.pth`, a script's `#!`), the project is granted by a literal: the
-            # real path of the folder held (F_GETPATH, the form seatbelt matches), never resolved again, its identity
-            # checked against the held folder right before the spawn. Seatbelt matches the resolved path of what is
+            # #1182: the run gets the copy, whose dependency folders are links to where they are. For a project inside a
+            # closed folder, which the run couldn't otherwise read (those links, an editable install's `.pth`, a
+            # script's `#!`), the project is granted by a literal: the real path of the folder held (F_GETPATH, the form
+            # seatbelt matches), never resolved again, its identity checked against the held folder right before the
+            # spawn; and so is each of the caller's readable folders (`_pinned_folders`), never a path resolved again. Seatbelt matches the resolved path of what is
             # touched, so a link at or above that path never matches it; only the folder itself (or another real
             # folder renamed to that name, by a process that may write there) is read. A project that also holds a
             # closed folder (`held`) gets no literal: the grant comes after the closed folders' denies, so it would
             # reopen the one it holds (only protected paths and the Trash are closed again after it, and
             # `_overlaps_protected` refuses a project holding any other place the sandbox closes).
-            literal, grant = None, []
+            literal = None
             if inside_any and not held:
                 from server.services import workspace_paths
                 where = workspace_paths.fd_path(root)
@@ -560,12 +542,15 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
                     return _refused("copy_failed", "where the folder is can't be told: nothing was run")
                 st = os.fstat(root)
                 literal = root_pin.Pin(Path(where), (st.st_dev, st.st_ino))
-                grant = [literal.path]
             os.close(root)
             root = None
-            with root_pin.carried([literal] if literal is not None else []):     # a swap: terminal_exec doesn't start it
+            pins = [*([literal] if literal is not None else []), *_pinned_folders(readable, closed)]
+            with root_pin.carried(pins):     # a swap: terminal_exec doesn't start it
                 out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
-                                              sandbox=True, closed=closed, readable=grant)
+                                              sandbox=True, closed=closed, readable=[pin.path for pin in pins])
+            if out.get("code") == "root_swapped":       # #1182 round 1 (P3-3): said for what verify's run holds
+                out["error"] = ("not started: a folder the run writes or reads (the project's copy, the project, or a "
+                                "project folder it reads) was moved or replaced while the sandbox was starting")
     finally:
         if root is not None:
             os.close(root)

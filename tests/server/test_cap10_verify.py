@@ -121,17 +121,17 @@ def test_a_linked_config_file_is_not_read(tmp_path):
 
 # ── the copy ─────────────────────────────────────────────────────────────────────────────────
 
-def test_the_copy_carries_dependency_folders_and_skips_caches(tmp_path):
+def test_the_copy_links_dependency_folders_and_skips_caches(tmp_path):
     src = _write(tmp_path / "proj", {"a.py": "x", "pkg/b.py": "y", "node_modules/dep/index.js": "z",
                                      ".git/HEAD": "ref", "pkg/__pycache__/b.pyc": "c", ".pytest_cache/v": "c"})
     (src / "link").symlink_to("a.py")
     project_verify.copy_project(src, tmp_path / "copy")
     copy = tmp_path / "copy"
     assert (copy / "a.py").read_text() == "x" and (copy / "pkg" / "b.py").read_text() == "y"
-    # #1182: dependency folders are carried into the copy (cloned where the disk can, copied where it can't), never
-    # linked back to the original, which the run is never granted
-    assert not (copy / "node_modules").is_symlink() and (copy / "node_modules" / "dep" / "index.js").read_text() == "z"
-    assert not (copy / ".git").is_symlink() and (copy / ".git" / "HEAD").read_text() == "ref"
+    # #1182: dependency folders are links to where they are, never carried into the copy (#1182 round 1, P2: a copy is
+    # readable to other commands, a link only where its target is)
+    assert (copy / "node_modules").is_symlink() and (copy / "node_modules").resolve() == (src / "node_modules").resolve()
+    assert (copy / ".git").is_symlink()
     assert not (copy / "pkg" / "__pycache__").exists() and not (copy / ".pytest_cache").exists()
     assert (copy / "link").is_symlink() and str((copy / "link").readlink()) == "a.py"
 
@@ -209,7 +209,7 @@ async def test_it_runs_once_offline_in_the_sandbox_on_a_copy_with_no_card(tmp_pa
     run = runs[0]
     assert run["offline"] is True and run["sandbox"] is True and run["timeout_s"] == 60
     assert run["cwd"] != proj and proj not in run["cwd"].parents and "tests" in run["files"]
-    assert proj not in run["readable"] and run["readable"] == []      # #1182: nothing of the original is granted
+    assert run["readable"] == []          # #1182: in an ordinary place nothing of the original is granted
     assert not run["cwd"].exists()                     # the copy goes with the run
     assert (out["ok"], out["exit_code"], out["command"], out["network"]) == (True, 0, "python3 -m pytest -q -x", "off")
     assert "4 passed" in out["stdout_tail"]
