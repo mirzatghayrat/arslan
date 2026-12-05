@@ -85,11 +85,16 @@ def _walk(folder: Path, home: Path) -> list[Path]:
 def _read(folder: Path) -> tuple[str, str | None, str | None]:
     """(name, text, why not) for the folder's rules file: AGENTS.md, else CLAUDE.md. A link or a non-regular file is
     refused, and a refused AGENTS.md is not replaced by CLAUDE.md. ("", None, None) when there is none."""
+    from server.services import workspace_paths
     try:
-        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        # #1195: the folders walked are real paths (resolved), so one that is, or sits under, a link now was swapped
+        # since: never followed (O_NOFOLLOW_ANY; where that is missing, the descriptor's own path must be the folder)
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | workspace_paths._NOFOLLOW_OPEN)
     except OSError:
         return "", None, None
     try:
+        if workspace_paths._NOFOLLOW_OPEN == os.O_NOFOLLOW and workspace_paths.fd_path(fd) != folder:
+            return "", None, None
         try:
             present = set(os.listdir(fd))           # the exact names, not APFS's case-folded match
         except OSError:
