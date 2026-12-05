@@ -93,6 +93,7 @@ def test_the_validator_never_reads_the_swapped_folder(swap_after_judging):
     assert text is None or CLOSED.decode() not in text
 
 
+@pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="textutil is macOS's")
 def test_files_html_converts_the_bytes_judged_never_the_name_again(swap_after_judging, monkeypatch):
     from fastapi import HTTPException
@@ -111,6 +112,7 @@ def test_files_html_converts_the_bytes_judged_never_the_name_again(swap_after_ju
     assert "CLOSED-CANARY" not in html
 
 
+@pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="textutil is macOS's")
 def test_files_html_still_converts_an_ordinary_document(tree, monkeypatch):
     from server.api import files as files_api
@@ -152,6 +154,7 @@ def test_listing_lists_the_folder_opened_not_the_name(swap_after_opening):
     assert [e["name"] for e in file_reader.listing(str(W / "real" / "inner"), [W])["entries"]] == ["open-only.txt"]
 
 
+@pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="textutil is macOS's")
 def test_files_html_converts_the_bytes_opened_not_the_name(swap_after_opening, monkeypatch):
     from server.api import files as files_api
@@ -289,6 +292,7 @@ def test_ordinary_links_and_spellings_still_read(tree, tmp_path):
         file_reader.read_bytes(str(W / "out"), roots)
 
 
+@pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="the /tmp and /var system links are macOS's")
 def test_a_root_spelled_through_a_system_link_still_reads(tree):
     W, _ = tree
@@ -314,6 +318,7 @@ print(n)
 """
 
 
+@pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS's")
 def test_a_sandboxed_swapper_never_gets_a_closed_file_read(tmp_path, monkeypatch):
     """The audit's row (#1195: 344 and 414 of 20,000 on beta.1 and main): a separate process under Arslan's commands
