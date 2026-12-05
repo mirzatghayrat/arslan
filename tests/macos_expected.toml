@@ -676,6 +676,11 @@ markers = 1
 cases = 2
 xfail = 0
 
+["server/test_verify_copy_r1_1177.py"]
+markers = 10
+cases = 19
+xfail = 0
+
 ["server/test_write_no_links.py"]
 markers = 1
 cases = 1

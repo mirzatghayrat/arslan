@@ -1094,7 +1094,7 @@ class VerifyExecutor:
         ctx = personal_context.current()
         return await project_verify.run(folder, network=args.get("network") is True,
                                         why=str(args.get("why") or "").strip()[:300], timeout_s=limit,
-                                        closed=closed, readable=readable,
+                                        closed=closed, readable=readable, workspace=root,
                                         conversation_id=ctx.conversation_id if ctx else None,
                                         job_id=background_jobs._inside_job.get())
 
