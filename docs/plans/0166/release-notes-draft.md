@@ -3,6 +3,11 @@
 Every lane appends its user-facing lines here, in plain English, one per change, with its PR. The release step turns
 this into `docs/releases/v0.1.66.md`.
 
+### If you're upgrading
+
+- Going back from 0.1.66 to 0.1.65 needs the backup Arslan makes when it upgrades; going back from beta.2 to beta.1
+  does not.
+
 ### Security fixes
 
 - Outside the sandbox (a conversation allowed to run commands outside it, Full access, or the sandbox off), a delete
@@ -138,9 +143,15 @@ this into `docs/releases/v0.1.66.md`.
   fix is planned for beta.2 (#1188).
 - While Desktop, Documents and Downloads are off, a sandboxed command can make Arslan reopen a closed folder by
   replacing an active project's folder with a link; the next command can then read that folder (Documents, or a folder
-  in it). 0.1.65 has it too; 0.1.64 hasn't been measured. Meanwhile, while those folders are off, don't keep a
-  project's folder inside another work folder, and don't use your home folder as the work folder. A fix is planned for
-  beta.2 (#1193).
+  in it). The same replacement can also open, to a command or to Arslan's file window and its attach-file tool, other
+  places Arslan keeps closed: other apps' data such as Messages, and the rest of the home folder. 0.1.65 has it too;
+  0.1.64 hasn't been measured. Meanwhile, while those folders are off, don't keep a project's folder inside another
+  work folder, and don't use your home folder as the work folder. A fix is planned for beta.2 (#1193).
+- A process a command leaves running can write a git hook into a bare git repository after Arslan has checked the
+  command, and without the git settings grant also `core.sshCommand`. Nothing is said, and the hook runs later when
+  you use git yourself, in that bare repository or any of its worktrees. Meanwhile, after a command that starts
+  background processes, check for any it left running before you use git in a bare repository, and look at its `hooks`
+  folder (#1194).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
