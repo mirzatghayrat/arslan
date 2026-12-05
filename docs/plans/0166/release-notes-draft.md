@@ -30,6 +30,10 @@ this into `docs/releases/v0.1.66.md`.
   browser is up and after every browser action. Only a program Arslan starts with no sandbox at all (an AppleScript or
   Shortcut you approve, a file you open, an MCP server you added yourself) could reach it in the moment before, and
   such a program can read the browser's profile anyway (#1156).
+- `verify` copied a project by path, so a process left running in your working folder could swap a folder in it for
+  a link while the copy ran and get your `~/.ssh`, or Arslan's own data and keys, into the copy the test run reads.
+  The copy now goes by open folders, never following a link, and stops with nothing run if it reaches a folder the
+  sandbox keeps closed. The race was in beta.1 too (#1172).
 
 ### Changes
 
