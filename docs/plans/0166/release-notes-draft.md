@@ -141,12 +141,14 @@ this into `docs/releases/v0.1.66.md`.
   tests leave running. Meanwhile, avoid `verify` on a project inside a closed folder, and look for leftover
   `arslan-verify-*` folders in your temp folder (`$TMPDIR`; `open $TMPDIR` in Terminal shows it) and delete them. A
   fix is planned for beta.2 (#1188).
-- While Desktop, Documents and Downloads are off, a sandboxed command can make Arslan reopen a closed folder by
-  replacing an active project's folder with a link; the next command can then read that folder (Documents, or a folder
-  in it). The same replacement can also open, to a command or to Arslan's file window and its attach-file tool, other
-  places Arslan keeps closed: other apps' data such as Messages, and the rest of the home folder. 0.1.65 has it too;
-  0.1.64 hasn't been measured. Meanwhile, while those folders are off, don't keep a project's folder inside another
-  work folder, and don't use your home folder as the work folder. A fix is planned for beta.2 (#1193).
+- A sandboxed command can replace an active project's folder with a link to a place Arslan keeps closed, such as
+  another app's data (Messages) or the rest of your home folder. Whatever your settings, Arslan's file window can then
+  show files from that place, and a rules file there (`AGENTS.md`) is read into the model's context; for places other
+  than app data and keys, the attach-file tool can also send a file from there to a paired iPhone. While Desktop,
+  Documents and Downloads are off, the next sandboxed command can read the place directly as well. 0.1.65 has it too;
+  0.1.64 hasn't been measured. Meanwhile, under either setting, don't keep a project's folder inside another work
+  folder, and don't use your home folder as a work folder or as a project's folder. A fix is planned for beta.2
+  (#1193).
 - A process a command leaves running can write a git hook into a bare git repository after Arslan has checked the
   command, and without the git settings grant also `core.sshCommand`. Nothing is said, and the hook runs later when
   you use git yourself, in that bare repository or any of its worktrees. Meanwhile, after a command that starts
