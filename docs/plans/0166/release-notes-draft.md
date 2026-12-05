@@ -127,6 +127,13 @@ this into `docs/releases/v0.1.66.md`.
   those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys. Meanwhile, keep the projects Arslan
   verifies directly in the working folder, or make the project the working folder: then no folder above it can be
   swapped by a command in the sandbox. A fix (the run gets only the copy) is planned for beta.2 (#1182).
+- While Arslan verifies a project (runs its tests), the copy it runs them on can be read by the commands of another
+  working folder or another conversation, and by the processes such commands left running. That includes the files of
+  a project in a folder closed to those commands, such as Documents when Arslan may not read it. If the project's own
+  tests stop the copy from being removed, or link its files into the cache folder commands share, those files stay
+  readable to them after the run. Arslan also doesn't end the processes a project's tests leave running. Meanwhile,
+  end any process a command left running, and don't verify a project from a closed folder unless you trust it. A fix
+  is planned for beta.2 (#1188).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
