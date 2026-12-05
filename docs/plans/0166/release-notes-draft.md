@@ -59,12 +59,13 @@ this into `docs/releases/v0.1.66.md`.
   readable: when Arslan was force-quit or crashed during it, or when the project's own tests stopped its removal; the
   tests could also leave processes running and link the project's files into the cache folder commands share. Every
   version since 0.1.64 did this. Each `verify` run now gets a folder of its own that every other command is closed out
-  of, for the copy, its temporary files and its cache; its processes are ended when it ends, however it ends, and its
-  folder is removed. If something there can't be removed, the result says so with its path, it stays closed, and
-  Arslan removes it when it next starts. If you used 0.1.64, 0.1.65 or 0.1.66-beta.1, old `arslan-verify-*` folders
-  may still be in your temporary folder: Arslan removes them when it starts, or closes them when it can't, once they
-  haven't changed for six hours (an older Arslan may still be using a newer one), so it can take more than one start;
-  it leaves alone anything it can't be sure is one of them (#1188).
+  of, for the copy, its temporary files and its cache; its process group is ended when it ends, however it ends (a
+  process the tests move to a session of their own isn't: it keeps the run's sandbox, and its folder goes at the next
+  start), and its folder is removed. If something there can't be removed, the result says so with its path, it stays
+  closed, and Arslan removes it when it next starts. If you used 0.1.64, 0.1.65 or 0.1.66-beta.1, old
+  `arslan-verify-*` folders may still be in your temporary folder: Arslan removes them when it starts, or closes them
+  when it can't, once they haven't changed for six hours (an older Arslan may still be using a newer one), so it can
+  take more than one start; it leaves alone anything it can't be sure is one of them (#1188).
 
 ### Changes
 

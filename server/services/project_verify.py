@@ -374,8 +374,12 @@ def sweep() -> list[str]:
     notes: list[str] = []
     for entry in os.scandir(root):
         try:
-            left = _remove_tree(Path(entry.path))
-        except OSError:
+            if entry.is_dir(follow_symlinks=False):
+                left = _remove_tree(Path(entry.path))
+            else:                   # the audit (P3): a file or a link here is never ours to keep
+                os.unlink(entry.path)
+                left = 0
+        except Exception:  # noqa: BLE001 — one entry never stops the sweep (#1188 audit)
             left = 1
         if left:
             notes.append(f"{entry.path} couldn't be removed; it stays in the verify folder, closed to other commands")
@@ -392,7 +396,11 @@ def sweep() -> list[str]:
                          "earlier Arslan's verify may still be using it): left for a later start")
             continue
         try:
-            if not _remove_tree(path):
+            try:
+                left = _remove_tree(path)
+            except Exception:  # noqa: BLE001 — one entry never stops the sweep (#1188 audit)
+                left = 1
+            if not left:
                 continue
             os.rename(path, root / f"old-{entry.name}")
             notes.append(f"{path}, a copy an earlier Arslan left, couldn't be removed: moved into the verify folder, "
@@ -534,7 +542,7 @@ def _remove_tree(path: Path) -> int:
         return 0
     try:
         _no_acl(top)
-    except OSError:
+    except Exception:  # noqa: BLE001 — best effort (#1188 audit): a failing ACL step never stops the removal
         pass
     stack: list[tuple[int, str]] = [(top, "")]
     stuck: set[tuple[int, int]] = set()
@@ -555,7 +563,10 @@ def _remove_tree(path: Path) -> int:
                     continue
                 if (st.st_dev, st.st_ino) in stuck:
                     continue
-                _unlock(fd, name, st)
+                try:
+                    _unlock(fd, name, st)
+                except Exception:  # noqa: BLE001 — best effort, as above: what still refuses is counted as left
+                    pass
                 if stat.S_ISDIR(st.st_mode):
                     try:
                         if len(stack) >= _DEPTH_MAX:

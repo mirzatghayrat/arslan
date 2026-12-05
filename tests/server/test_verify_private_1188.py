@@ -747,3 +747,32 @@ subprocess.Popen([sys.executable, '-c', code, 'TOKEN-1188-SURVIVOR'], start_new_
         sp.run(["/usr/bin/pkill", "-9", "-f", "TOKEN-1188-SURVIVOR"])
         await asyncio.sleep(0.5)
         project_verify.sweep()
+
+
+@pytest.mark.macos
+@MAC
+def test_a_failing_acl_or_flag_step_never_stops_the_removal_or_the_sweep(box, monkeypatch):
+    """The audit's condition 1 (b): the ACL and flag step is best effort. If it fails in a way that isn't an OSError,
+    as libc lookups can in a frozen build, the area still goes, and the start's sweep carries on past it: its other
+    areas, a stray file and a link in the root go too. On 1e0fbc8b7 the first area's removal raised and nothing went."""
+    project_verify.sweep()
+    root = run_temp.verify_root()
+    areas = []
+    for name in ("run-a", "run-b"):
+        area = root / name
+        (area / "project" / "deep").mkdir(parents=True)
+        (area / "project" / "deep" / "f.txt").write_text("x")
+        (area / "project" / "uchg.txt").write_text("x")
+        os.chflags(area / "project" / "uchg.txt", 0)            # plain: what's tested is the step's failure
+        areas.append(area)
+    (root / "stray.txt").write_text("x")
+    (root / "stray-link").symlink_to(box["w2"])
+
+    def broken():
+        raise AttributeError("dlsym(RTLD_DEFAULT, acl_set_fd_np): symbol not found")
+    monkeypatch.setattr(project_verify, "_c", broken)
+    assert project_verify._remove_tree(areas[0]) == 0 and not areas[0].exists()
+    notes = project_verify.sweep()
+    assert not any(root.iterdir()), list(root.iterdir())
+    assert box["w2"].is_dir() and (box["w2"] / "own.txt").read_text() == "W2-OWN"     # the link's target is kept
+    assert not notes
