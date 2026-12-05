@@ -45,13 +45,14 @@ this into `docs/releases/v0.1.66.md`.
   and never moves anything back out of the Trash. If what lands in the Trash isn't what it checked, it tells you the
   name there instead (#1161).
 - `verify` copied a project by path, so a process left running in your working folder could swap a folder in it for
-  a link while the copy ran and get any folder the sandbox closes into the copy the test run reads, `~/.ssh` and
-  Arslan's own data and keys among them. The copy now goes by open folders, never following a link, and stops with
-  nothing run if it reaches a folder or file the sandbox keeps closed, a folder you keep closed included. And a
+  a link while the copy ran and get any folder the sandbox closes into the copy the test run reads: Arslan's own data
+  and keys, `~/.ssh` and the Trash among them. The copy now goes by open folders, never following a link, and stops
+  with nothing run if it reaches a folder or file the sandbox keeps closed, a folder you keep closed included (no leak
+  in repeated races under the sandbox). And a
   project folder swapped for a link as the test run started let the test read where it pointed: other apps' private
   data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and
-  Downloads, those folders. The run's read of the project is now pinned to the folder that was checked. One narrower
-  route remains, for a project below another folder; see Known issues (#1172, #1182).
+  Downloads, those folders. The run's read of a project directly in the working folder is now pinned to the folder
+  that was checked; for a project below another folder a route remains, see Known issues (#1172, #1182).
 
 ### Changes
 
@@ -119,13 +120,13 @@ this into `docs/releases/v0.1.66.md`.
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
   it left running, first. A fix is planned for beta.2 (#1161).
-- Verifying a project that sits below another folder of your working folder (`a/proj`) while a command has left a
-  process running in the background can still expose some closed files: the process can swap a folder above the
-  project for a link at the moment the test run's sandbox is built, and the test then reads where it points: other
-  apps' private data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop,
-  Documents and Downloads, those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys, and it needs a
-  narrow timing. Meanwhile, end a process a command left running before you ask Arslan to verify a project, and keep
-  projects you verify directly in the working folder. A fix (the run gets only the copy) is planned for beta.2 (#1182).
+- Verifying a project that isn't directly in your working folder (`a/proj`) while a command has left a process
+  running in the background can still expose closed files: the process can swap a folder above the project for a
+  link as the test run's sandbox is built, and the test then reads where it points: other apps' private data (Mail,
+  Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and Downloads,
+  those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys. Meanwhile, keep the projects Arslan
+  verifies directly in the working folder, or make the project the working folder: then no folder above it can be
+  swapped by a command in the sandbox. A fix (the run gets only the copy) is planned for beta.2 (#1182).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
