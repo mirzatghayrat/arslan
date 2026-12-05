@@ -419,6 +419,8 @@ def test_pc1_a_closed_file_stops_the_copy(home, tmp_path):
     assert not (tmp_path / "copy" / "config.json").exists()
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="O_SEARCH is macOS-only")
 def test_a_folder_above_that_can_be_passed_but_not_listed_is_still_judged(home, tmp_path):
     """The audit's P3-c: the folders above the project are opened for search only, so one that can be passed through
     but not listed (0o311) is judged, not read as "closed" (a wrong cause in the message)."""

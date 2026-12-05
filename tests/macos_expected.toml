@@ -684,8 +684,8 @@ cases = 2
 xfail = 0
 
 ["server/test_verify_copy_r1_1177.py"]
-markers = 11
-cases = 20
+markers = 12
+cases = 21
 xfail = 0
 
 ["server/test_write_no_links.py"]
