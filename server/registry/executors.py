@@ -1002,14 +1002,6 @@ class RunCommandExecutor:
         from server.services import checkpoints, execution_context
         if not read_only:                   # B5: a plan-mode command changes nothing, so nothing is saved for undo
             await checkpoints.ensure(execution_context.current_run_id(), [cwd])
-        # SMART-8: an allowed delete outside the working folder that runs outside the sandbox and reads with
-        # certainty moves its targets to the Trash; the command itself never runs (the tool loop sets this).
-        from server.services import delete_to_trash
-        if delete_to_trash.TRASH.get() and not in_sub and not read_only:
-            import asyncio
-            result = await asyncio.to_thread(delete_to_trash.move, command, cwd)
-            result["summary"] = delete_to_trash.summary(result)
-            return result
         # S2a-1 piece 5: the saved tool outputs this conversation was given stay readable, file by file.
         from server.services import move_report, tool_outputs
         import asyncio

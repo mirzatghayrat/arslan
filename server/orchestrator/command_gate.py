@@ -747,8 +747,7 @@ class _Draft:
 
 def _delete_kw(d: _Draft, outside: bool) -> dict:
     """SMART-8: how allow deletes, for the card of a delete outside the working folder."""
-    from server.services import delete_to_trash
-    return {"delete": delete_to_trash.card_mode(d.command, outside=outside or not d.confined)} if d.deletes_outside else {}
+    return {"delete": "permanent" if outside or not d.confined else "sandboxed"} if d.deletes_outside else {}
 
 
 def _never_runs(d: _Draft) -> dict | None:
@@ -849,10 +848,23 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     d.outside = d.outside_grant is not None or not d.confined
     if d.outside:
         d.verdict = terminal_policy.assess(command, cwd=d.cwd, outside=True)
-    # #1109 round 3: read where it runs (outside: S1-R1's let-out, or the outside card asked for), as the card's rules
-    # are, so an allowed delete outside the sandbox the card asked `delete-outside` for goes to the Trash where it can.
+    # #1109 round 3: read where it runs (outside: S1-R1's let-out, or the outside card asked for), as the card's rules are.
     d.deletes_outside = "delete-outside" in terminal_policy.ask_rules(command, cwd=d.cwd,
                                                                       outside=d.outside or d.wants_out)
+    from server.services import delete_to_trash
+    if d.deletes_outside or delete_to_trash.DELETES.search(command):
+        # v0.1.66 (the user's rule 2, SMART-8 removed): a delete whose target resolves outside the working folder, or
+        # is Arslan's own data or keys (a relative `rm -rf .arslan` included), isn't run, in the sandbox or out, and
+        # the step names the path for the user. One whose targets are inside, or can't be told, keeps its card
+        # ("permanent", or the sandbox's) and runs. With no working folder known, only Arslan's own data is refused
+        # here: the executor refuses that run anyway, and "outside the working folder" would name none.
+        from pathlib import Path
+        from server.services import execution_context, run_temp
+        run_id = execution_context.current_run_id()
+        scratch = (run_temp.cache("commands"), run_temp.folder(run_id) if run_id is not None else None)
+        found = delete_to_trash.reach(command, Path(d.cwd) if d.cwd is not None else None, also=scratch)
+        if found.protected or found.outside and d.cwd is not None:
+            return delete_to_trash.refusal(found)
     d.out_kw = {"outside": True} if d.verdict.rule == terminal_policy.OUTSIDE_REACH[0] else {}
     # HR-3 part 1, the click-lift rule: in the sandbox the kernel holds the files that run later (HR-1). Wherever this
     # command would run outside it (a grant, the setting off, seatbelt unable to start), a write into one, by a direct

@@ -530,7 +530,7 @@ xfail = 0
 # disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
 ["server/test_movers_once_1161.py"]
 markers = 10
-cases = 15
+cases = 12
 xfail = 0
 
 ["server/test_ocr_fallback.py"]

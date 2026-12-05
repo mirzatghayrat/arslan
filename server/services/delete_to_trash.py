@@ -1,22 +1,15 @@
-"""SMART-8 delete cards (the user's decision, 2026-11-02): when the user allows a
-delete outside the working folder, the targets go to the Trash instead of being deleted outright, as Finder does.
+"""Deletes outside the working folder (v0.1.66, the user's rule 2): Arslan no longer moves them to the Trash (SMART-8,
+removed). The gate reads where each target of each delete in a command resolves (`reach`); one that resolves outside
+the working folder, or is Arslan's own data or keys, isn't run, and the step names the path for the user to delete
+themselves. A delete whose every target resolves inside runs as any command there (undo where its checkpoint saved
+it); one whose targets can't be told from the words keeps the card it had ("permanent", or the sandbox's).
 
-Only a delete that reads with certainty is moved: the whole command is one `rm`, `rmdir`, `unlink` or `trash` with literal
-targets (no glob, variable, substitution, operator, redirection or xargs). Anything else runs as it always has, and
-its card says the delete is permanent; this never implies a safety net that isn't there.
-
-Only outside the sandbox: a command the sandbox confines keeps its limits (the folders the user closed among them),
-and the server never moves for it what the sandbox would refuse. So the tool loop sets `TRASH` only for a command
-that runs outside the sandbox, and the executor then moves the targets here instead of running the command.
-
-Each target is renamed into the Trash of its own volume (`~/.Trash`, or that disk's `.Trashes/<uid>`), never
-copied and never followed: a link is moved itself. Arslan never deletes from the Trash or empties it
-(`terminal_policy`'s `trash` rule refuses those commands); a permanent delete from the Trash is the user's own act.
+What stays here serves undo and the git-hook quarantine: an item of the working folder renamed into its volume's
+Trash through descriptors (`into_trash`, `move_held`, `_open_held`), and `plan`, the card's list of targets.
 """
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import ctypes
 import errno
 import os
@@ -26,10 +19,6 @@ import shlex
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-
-# Set by the tool loop only (never by the model), for one approved delete-outside command that runs outside the
-# sandbox and reads with certainty: the executor moves its targets to the Trash and runs nothing.
-TRASH: contextvars.ContextVar[bool] = contextvars.ContextVar("delete_to_trash", default=False)
 
 _VERBS = {"rm", "rmdir", "unlink", "trash"}
 _VERB_PATHS = {"/bin/rm": "rm", "/bin/rmdir": "rmdir", "/bin/unlink": "unlink", "/usr/bin/unlink": "unlink",
@@ -96,28 +85,9 @@ def _literal_target(word: str) -> bool:
     return os.path.basename(word) not in (".", "..")
 
 
-def card_mode(command: str, *, outside: bool) -> str:
-    """How allow deletes, for the card: "trash" when it moves the targets to the Trash; "protected" when one of
-    them is Arslan's own data or keys, which stay where they are (the rest go to the Trash); "sandboxed" when the
-    command runs in the sandbox, whose delete is permanent where it is allowed; "permanent" otherwise. A relative
-    target is resolved only when allowed (the card doesn't know the folder yet), and `move` refuses it then too."""
-    if not outside:
-        return "sandboxed"
-    found = plan(command)
-    if found is None:
-        return "permanent"
-    for word in found.targets:
-        if (word.startswith(("/", "~"))) and touches_protected(_absolute(word, Path("/"))):
-            return "protected"
-    return "trash"
-
-
 def card_note(mode: str) -> str:
     """The card's sentence for its delete mode (⑤CAP's shared component words the Mac card itself)."""
-    return {"trash": "Allow moves them to the Trash.",
-            "protected": "Arslan's own data and keys are among them: those stay where they are, and are neither "
-                         "moved nor deleted. Allow moves the rest to the Trash.",
-            "sandboxed": "It runs in the sandbox; what it deletes there is deleted permanently.",
+    return {"sandboxed": "It runs in the sandbox; what it deletes there is deleted permanently.",
             "permanent": "This deletes permanently; it can't go to the Trash."}.get(mode, "")
 
 
@@ -206,17 +176,6 @@ def _numbered(name: str):
     stem, dot, ext = name.partition(".") if not name.startswith(".") else (name, "", "")
     for n in range(2, 10_000):
         yield f"{stem} {n}{dot}{ext}"
-
-
-def _move(path: Path) -> Path:
-    """#1158 review: through its folder opened with no link in any component of its path (`_open_held`: one that
-    became a link since `_absolute` resolved it is refused, not followed), never by its path. Held for search only when
-    it can't be read (a folder that can be written but not read, 0o300), as beta.1 allowed: the move needs no listing."""
-    folder = _open_held(path.parent)
-    try:
-        return into_trash(folder, path.name, _numbered(path.name))
-    finally:
-        os.close(folder)
 
 
 def held_identity(entry: os.stat_result) -> bool:
@@ -357,80 +316,143 @@ def _rename_excl(src: int, name: str, dst: int, target: str) -> None:
     raise FileExistsError(errno.EEXIST, "taken", target)
 
 
-def summary(result: dict) -> str:
-    """The step's one line for `move`'s result. #1161 review: an unconfirmed move moved too, so it is counted, never
-    "moved 0 item(s)" alone."""
-    unsure = len(result.get("unconfirmed") or [])
-    return (f"moved {len(result.get('trashed') or [])} item(s) to the Trash"
-            + (f"; {unsure} moved but not confirmed" if unsure else ""))
 
 
-def move(command: str, cwd: Path) -> dict:
-    """Move what `command` would delete to the Trash, checking each target as the command would; run nothing.
-    A result in run_command's shape, with `trashed` listing where each target went."""
-    found = plan(command)
-    if found is None:
-        return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
-                "error": "this delete can't be read with certainty, so it was not moved to the Trash; nothing ran"}
-    moved: list[dict] = []
-    errors: list[str] = []
-    unsure: list[str] = []
-    for word in found.targets:
-        try:
-            path = _absolute(word, cwd)
-        except OSError as exc:
-            errors.append(f"{word}: {exc.strerror or exc}")
+# ── v0.1.66 (the user's rule 2): where a delete reaches, for the gate ─────────────────────────────────────────────────
+
+_DELETERS = {"rm", "unlink", "rmdir", "trash"}
+#: Whether a command may hold a delete at all (the gate reads `reach` only then).
+DELETES = re.compile(r"(?<![\w.-])(?:rm|rmdir|unlink|trash)(?![\w.-])|(?<![\w-])-delete\b")
+_KEYWORDS = {"do", "then", "else", "{", "!", "time", "command", "builtin", "exec", "nohup"}
+_UNSURE = re.compile(r"[$`*?\[{]")
+SHOWN = 10
+
+
+@dataclass(frozen=True)
+class Reach:
+    outside: tuple[str, ...]       # targets resolved outside the working folder (or the working folder itself)
+    protected: tuple[str, ...]     # targets that are, are inside, or hold Arslan's own data or keys
+    unsure: bool                   # a delete whose folder or a target can't be told from the words
+
+
+def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
+    """Where each target of each delete in `command` resolves, against the working folder's real path: `cd`,
+    `pushd` and subshells set the folder a later delete runs in; a target's literal part (before a glob) is resolved,
+    a name with its folder resolved (a link is the entry itself; `link/` reaches through it). A target that starts with
+    a variable, a substitution or a loop's variable, a `cd` to such a place, and `xargs` can't be told. `also`: folders
+    that count as inside too (the run's own temp folder and the commands cache, whose deletes keep main's rules)."""
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return Reach((), (), True)
+    root = Path(os.path.realpath(cwd)) if cwd is not None else None
+    scratch = [Path(os.path.realpath(a)) for a in also if a]
+    tilde = not _QUOTED_TILDE.search(command)                       # a quoted ~ is a folder named ~, not home
+    outside: list[str] = []
+    held: list[str] = []
+    unsure = False
+    stack: list[Path | None] = []
+    here = root
+    words: list[str] = []
+
+    def act() -> None:
+        nonlocal here, unsure, words
+        while words and words[0] in _KEYWORDS:
+            words = words[1:]
+        name = os.path.basename(words[0]) if words else ""
+        if name in ("cd", "pushd"):
+            target = words[1] if len(words) > 1 else "~"
+            here = _resolved(target if target == "~" else target.rstrip("/") + "/", here, tilde)[0]
+        elif name == "xargs" and any(os.path.basename(w) in _DELETERS for w in words[1:]):
+            unsure = True
+        elif name in _DELETERS or name == "find" and "-delete" in words:
+            targets = _operands(words[1:]) if name != "find" else words[1:next(
+                (i for i, w in enumerate(words) if i and (w.startswith("-") or w in ("!", "("))), len(words))]
+            for word in targets:
+                got, kind = _resolved(word, here, tilde)
+                inner = kind == "glob" or name == "find"            # what it deletes is inside `got`, not `got`
+                if got is None:
+                    unsure = True
+                elif any(_within(got, p) for p in _protected()) or not inner and touches_protected(got):
+                    held.append(str(got))
+                elif any(_within(got, a) for a in scratch):
+                    continue                                        # the run's temp or cache: main's rules
+                elif root is None or not _within(got, root) or got == root and kind != "glob":   # none to be inside
+                    outside.append(f"{got}/{word.rsplit('/', 1)[-1]}" if kind == "glob"
+                                   else str(got) + (" (a link)" if kind == "link" else ""))
+        words = []
+
+    for token in tokens:
+        if token in (";", "&&", "||", "|", "&", "\n", "(", ")"):
+            act()
+            if token == "(":
+                stack.append(here)
+            elif token == ")" and stack:
+                here = stack.pop()
+        else:
+            words.append(token)
+    act()
+    return Reach(tuple(outside), tuple(held), unsure)
+
+
+def _operands(words: list[str]) -> list[str]:
+    """BSD rm's reading: options end at the first operand, or at `--`."""
+    out, options = [], True
+    for word in words:
+        if options and word == "--":
+            options = False
+        elif options and word.startswith("-") and word != "-":
             continue
-        why = _refusal(found, path)
-        if why == "skip":
-            continue
-        if why:
-            errors.append(f"{word}: {why}")
-            continue
-        try:
-            moved.append({"from": str(path), "to": str(_move(path))})
-        except Unconfirmed as exc:          # #1161: it moved; what is in the Trash under that name now is unknown
-            unsure.append(f"{word}: moved to the Trash as {exc.where}, but the item there now isn't the one that was "
-                          "checked; nothing was put back")
-        except OSError as exc:
-            errors.append(f"{word}: not moved to the Trash ({exc.strerror or exc}); nothing was deleted")
-    stdout = "".join(f"Moved to the Trash: {m['from']}\n" for m in moved)
-    note = ""
-    if moved:
-        note = "The user allowed this delete; what was moved is in the Trash, where the user can restore it."
-    if unsure:      # #1161: moved once, never moved back; said as it is
-        note += (" " if note else "") + "Moved, but not confirmed: " + "; ".join(unsure) + "."
-    if errors:
-        note += (" " if note else "") + "Not moved, and not deleted: " + "; ".join(errors) + "."
-    failed = [*unsure, *errors]
-    result = {"ok": not failed, "exit_code": 0 if not failed else 1, "stdout": stdout,
-              "stderr": "".join(f"{e}\n" for e in failed), "cwd": str(cwd), "trashed": moved, "note": note,
-              "unconfirmed": unsure}
-    if failed:      # a failure partway says so: some targets may be in the Trash already (#686 review)
-        result["error"] = f"{len(moved)} moved to the Trash, {len(unsure)} moved but not confirmed, " \
-                          f"{len(errors)} not moved" if unsure else f"{len(moved)} moved to the Trash, {len(errors)} not moved"
-    return result
+        else:
+            options = False
+            out.append(word)
+    return out
 
 
-def _refusal(found: Plan, path: Path) -> str:
-    """Why this target is not moved ("" to move it, "skip" for `rm -f` on nothing), as the command would fail."""
-    if touches_protected(path):
-        return "it is or holds Arslan's own data or keys, which Arslan never moves or deletes; nothing was deleted"
-    if in_a_trash(path):
-        return "it is in the Trash; Arslan never deletes from the Trash"
-    if not os.path.lexists(path):
-        return "skip" if found.verb == "rm" and found.force else "No such file or directory"
-    is_dir = path.is_dir() and not path.is_symlink()
-    if found.verb == "unlink" and is_dir:
-        return "is a directory"
-    if found.verb == "rmdir":
-        if not is_dir:
-            return "Not a directory"
-        if any(os.scandir(path)):
-            return "Directory not empty"
-    if found.verb == "rm" and is_dir and not found.recursive:
-        if not found.empty_dirs:
-            return "is a directory"
-        if any(os.scandir(path)):
-            return "Directory not empty"
-    return ""
+def _within(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _protected() -> list[Path]:
+    from server.services import command_sandbox
+    return [Path(os.path.realpath(p)) for p in command_sandbox.arslan_protected()]
+
+
+def _resolved(word: str, cwd: Path | None, tilde: bool = True) -> tuple[Path | None, str]:
+    """(where `word` reaches, "entry" | "link" | "glob"), or (None, "") when that can't be told."""
+    if word.startswith("~") and not tilde:
+        return None, ""
+    raw = os.path.expanduser(word) if word == "~" or word.startswith("~/") else word
+    if raw.startswith("~") or cwd is None and not os.path.isabs(raw):
+        return None, ""                                                  # ~user, or no folder to start from
+    if _UNSURE.search(raw):
+        parts = raw.split("/")
+        cut = next(i for i, part in enumerate(parts) if _UNSURE.search(part))
+        if "$" in parts[cut] or "`" in parts[cut] or (cut == 0 and cwd is None):
+            return None, ""                                              # a variable or substitution
+        base = Path("/".join(parts[:cut]) or ("/" if raw.startswith("/") else "."))
+        return Path(os.path.realpath(base if base.is_absolute() else cwd / base)), "glob"   # the folder it reaches into
+    path = Path(os.path.abspath(raw if os.path.isabs(raw) else cwd / raw))
+    if raw.endswith("/") and raw.rstrip("/"):                            # through it, link or not
+        return Path(os.path.realpath(path)), "link" if os.path.islink(str(path)) else "entry"
+    return Path(os.path.realpath(path.parent)) / path.name, "link" if os.path.islink(path) else "entry"
+
+
+def refusal(found: Reach) -> dict:
+    """The gate's refusal of a delete that reaches outside the working folder, or Arslan's own data: the paths, at most
+    `SHOWN` and how many more, for the user to delete themselves; nothing ran."""
+    def shown(paths) -> str:
+        more = len(paths) - SHOWN
+        return "; ".join(f"`{p}`" for p in paths[:SHOWN]) + (f"; and {more} more" if more > 0 else "")
+    if found.protected:
+        return {"ok": False, "executed": False,
+                "error": "Not run: this deletes Arslan's own data or keys, which a command never deletes: "
+                         f"{shown(found.protected)}. Nothing was deleted.",
+                "note": "Tell the user. Don't run this delete again in another form."}
+    return {"ok": False, "executed": False,
+            "error": "Not run: this deletes outside the working folder, and Arslan doesn't delete or move anything "
+                     f"there. Nothing was deleted or moved: {shown(found.outside)}.",
+            "note": "Ask the user to delete these themselves (in the Finder or Terminal), and give them the paths "
+                    "above. Don't run this delete again in another form for these paths."}
