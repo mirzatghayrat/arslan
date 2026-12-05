@@ -707,6 +707,12 @@ markers = 11
 cases = 25
 xfail = 0
 
+# v0.1.66 (#1188): verify's copy, temp and cache are closed to every other profile, during the run and after it.
+["server/test_verify_private_1188.py"]
+markers = 29
+cases = 33
+xfail = 0
+
 # v0.1.66 (#1182): verify's run gets only the copy, its dependency folders links; real seatbelt, macOS only.
 ["server/test_verify_run_copy_only_1182.py"]
 markers = 6

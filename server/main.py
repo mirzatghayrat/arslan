@@ -405,6 +405,12 @@ async def lifespan(app: FastAPI):
         run_temp.sweep()
     except Exception as exc:  # noqa: BLE001 — must never block boot
         logger.warning("run temp folders of the last start were not swept at boot (non-fatal): %s", exc)
+    try:        # #1188: verify's root made (every profile holds it closed) and the areas a cleanup left removed
+        from server.services import project_verify
+
+        project_verify.sweep()
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("verify areas of the last start were not swept at boot (non-fatal): %s", exc)
 
     from server.registry.seeder import seed_registry
 
