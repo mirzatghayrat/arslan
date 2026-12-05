@@ -127,13 +127,15 @@ this into `docs/releases/v0.1.66.md`.
   those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys. Meanwhile, keep the projects Arslan
   verifies directly in the working folder, or make the project the working folder: then no folder above it can be
   swapped by a command in the sandbox. A fix (the run gets only the copy) is planned for beta.2 (#1182).
-- While Arslan verifies a project (runs its tests), the copy it runs them on can be read by the commands of another
-  working folder or another conversation, and by the processes such commands left running. That includes the files of
-  a project in a folder closed to those commands, such as Documents when Arslan may not read it. If the project's own
-  tests stop the copy from being removed, or link its files into the cache folder commands share, those files stay
-  readable to them after the run. Arslan also doesn't end the processes a project's tests leave running. Meanwhile,
-  end any process a command left running, and don't verify a project from a closed folder unless you trust it. A fix
-  is planned for beta.2 (#1188).
+- Every version since 0.1.64 copies a project Arslan verifies (runs the tests of) into a folder in your temporary
+  folder, `$TMPDIR/arslan-verify-*`. While the tests run, the commands of another working folder or another
+  conversation, and processes such commands left running, can read that copy: the project's files, those of a project
+  in a folder closed to them included, such as Documents when Arslan may not read it. The copy may stay after the run,
+  and stays readable to them then: when Arslan is force-quit or crashes during the run, or when the project's own
+  tests stop it from being removed. The tests can also link the project's files into the cache folder commands share,
+  where they stay, and Arslan doesn't end the processes the tests leave running. Meanwhile, end any process a command
+  left running, don't verify a project from a closed folder unless you trust it, and look for `arslan-verify-*`
+  folders in your temporary folder (`open $TMPDIR` in Terminal) and delete them. A fix is planned for beta.2 (#1188).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
