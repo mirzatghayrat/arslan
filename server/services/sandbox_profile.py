@@ -163,6 +163,30 @@ def close_trash(rules: Profile) -> None:
     rules.deny("network-outbound", *filters)
 
 
+def close_verify(rules: Profile, own: Path | None = None) -> None:
+    """#1188: close verify's root (`run_temp.verify_root`), where each verify run keeps its copy of the project, its temp
+    and its cache, to reading, listing, writing, running a program from it and connecting to a socket in it. Named as a
+    subpath whether or not it is there yet, so a process started before the first verify is closed out of it too. The
+    root's own metadata stays readable (it is a step on the way to a run's area), its listing doesn't. The base and each
+    preset call this after all their allows, just before `close_trash` (the Trash stays the last rule), so no grant
+    reopens it; `test_verify_private_1188` walks every function that writes a profile.
+
+    `own`: a verify run's own area (`project_verify`), the one place in the root its own profile leaves as the rest of
+    the profile has it; nothing there may get an ACL or a file flag, so the run can't make its own cleanup fail. Measured
+    under seatbelt: `require-not` leaves `own` open, and `chmod +a` and `chflags uchg` are refused there while `chmod`
+    and writes still work."""
+    from server.services import run_temp
+    root = real(run_temp.verify_root())
+    inside = f"(require-all {subpath(root)} (require-not {literal(root)})"
+    inside += f" (require-not {subpath(real(own))}))" if own is not None else ")"
+    rules.deny(TRASH_OPERATIONS, inside)
+    rules.deny("file-read-data file-write* file-map-executable", literal(root))
+    rules.deny("process-exec", inside)
+    rules.deny("network-outbound", inside)
+    if own is not None:
+        rules.deny("file-write-acl file-write-flags", subpath(real(own)))
+
+
 def trash_paths(home: Path | None = None, *, volumes: Path = Path("/Volumes")) -> list[Path]:
     """#1168 review: the Trash folders on disk now, for server code that copies, lists or reports what it reads
     outside any profile (`project_verify`, `move_report`): the home folder's `.Trash` as spelt and resolved, the boot
@@ -213,8 +237,11 @@ def default_deny_profile(
     denied_ports: Iterable[int] = (),
     ipc_prefix: str | None = None,
     terminals: bool = True,
+    verify_own: Path | None = None,
 ) -> str:
     """SBX-2's candidate preset; no product entry point uses it yet.
+
+    #1188: verify's root is closed (`close_verify`), but for `verify_own`, a verify run's own area.
 
     ``readable=None`` permits broad reads; an explicit list narrows reads for
     computation callers. Closed and protected paths override every grant.
@@ -328,5 +355,6 @@ def default_deny_profile(
         if filters:
             rules.deny("file-read* file-write* file-map-executable", *filters)
             rules.deny("network-outbound", *filters)
+    close_verify(rules, own=verify_own)     # #1188: verify's root, whatever is writable or readable above
     close_trash(rules)                  # #1162: every Trash, whatever is writable or readable above
     return rules.text()
