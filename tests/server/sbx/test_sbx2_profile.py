@@ -15,6 +15,8 @@ from tests.server.sbx.harness import Harness
 
 def test_default_deny_golden(monkeypatch):
     monkeypatch.setenv("HOME", "/nonexistent-golden-home")     # #1162: the Trash closed last names the home folder
+    from server.services import run_temp                         # #1188: and verify's root, just before it
+    monkeypatch.setattr(run_temp, "verify_root", lambda: Path("/nonexistent-golden-temp/arslan-verify-golden"))
     expected = (Path(__file__).parent / "default-deny.sb").read_text()
     assert default_deny_profile() == expected
 

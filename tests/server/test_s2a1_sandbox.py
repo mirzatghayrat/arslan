@@ -334,7 +334,10 @@ def test_the_outside_profile_closes_arslans_own_paths_but_not_the_users_secrets(
     from server.services import tool_outputs              # #1156: a copy is a saved output, in their folder
     monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: tmp_path.resolve())
     opened = command_sandbox.minimal_profile(copies=[copy]).splitlines()
-    assert opened[-4] == f"(allow file-read* (literal {__import__('json').dumps(str(copy.resolve()))}))"
+    from tests.server.sbx.test_sbx3a_commands_profile import trash_closed     # #1188: verify's root, then the Trash
+    last = trash_closed().splitlines()
+    assert opened[-len(last) - 1] == f"(allow file-read* (literal {__import__('json').dumps(str(copy.resolve()))}))"
+    assert opened[-len(last):] == last
     assert opened[-3].startswith("(deny file-read* file-read-metadata file-write* ") and ".Trash" in opened[-3]
 
 

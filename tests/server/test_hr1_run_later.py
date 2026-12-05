@@ -775,7 +775,8 @@ def test_the_profiles_hold_the_held_folders_in_them_by_name_and_not_by_literal(h
     tcc, closed = _private_home(home)
     make, skipped = _builders(home, closed)[which]
     text = make()
-    by_name = [line for line in text.splitlines() if "(require-all (subpath" in line]
+    by_name = [line for line in text.splitlines()
+               if "(require-all (subpath" in line and "arslan-verify-" not in line]    # #1188: verify's root
     assert len(by_name) == 1, which
     for folder in skipped:
         for regex in HELD_PATH_REGEXES:
@@ -801,7 +802,8 @@ def test_with_nothing_to_skip_the_profiles_have_no_by_name_hold(home):
     ws = _tree(home / "ws")
     hold = command_sandbox.run_later_folders([ws])
     assert hold.by_name == () and hold.at_targets                   # sub/.cursor's target only (review 10)
-    lines = [line for line in command_sandbox.commands_profile(ws).splitlines() if "(require-all (subpath" in line]
+    lines = [line for line in command_sandbox.commands_profile(ws).splitlines()
+             if "(require-all (subpath" in line and "arslan-verify-" not in line]      # #1188: verify's root
     assert lines == [f"(deny file-write* {' '.join(hold.at_targets)})"]
     assert command_sandbox.too_large_to_map(ws) is False
 
