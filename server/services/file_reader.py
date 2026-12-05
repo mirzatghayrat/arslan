@@ -90,28 +90,34 @@ def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
     return resolved, root
 
 
-_CLOSED: tuple[float, str, list[Path]] = (0.0, "", [])
+_CLOSED: tuple[float, str, set] = (0.0, "", set())
 
 
-def _closed_places() -> list[Path]:
-    """What a root never opens below it (#1193): Desktop, Documents and Downloads, Arslan's own data, your keys and
+def _closed_ids() -> set[tuple[int, int]]:
+    """What a root never opens below it (#1193), by identity (#1205 audit F1: a case, Unicode-form or
+    /System/Volumes/Data spelling is that folder): Desktop, Documents and Downloads, Arslan's own data, your keys and
     secrets, other apps' data. Read again every few seconds (a listing judges each entry)."""
     import time
-    from server.services import command_sandbox
+    from server.services import command_sandbox, project_folders
     from server.services.workspace_paths import green_roots
     global _CLOSED
-    stamp, home, places = _CLOSED
+    stamp, home, ids = _CLOSED
     if time.monotonic() - stamp > 5 or home != str(Path.home()):
-        places = [Path(os.path.realpath(p)) for p in [*green_roots(), *command_sandbox.arslan_protected(),
-                                                      *command_sandbox.user_secrets(), *command_sandbox.app_data()]]
-        _CLOSED = (time.monotonic(), str(Path.home()), places)
-    return places
+        ids = project_folders.identities([*green_roots(), *command_sandbox.arslan_protected(),
+                                          *command_sandbox.user_secrets(), *command_sandbox.app_data()])
+        _CLOSED = (time.monotonic(), str(Path.home()), ids)
+    return ids
 
 
 def _closed_below(path: Path, root: Path) -> bool:
     """`path` is in a closed place strictly below the root holding it (a project or work folder at ~ doesn't open
     Documents or Messages); a root that is such a place, or inside one, is the user's own choice."""
-    return any(root in place.parents and (path == place or place in path.parents) for place in _closed_places())
+    from server.services import project_folders
+    try:
+        st = os.stat(root)
+    except OSError:
+        return True
+    return project_folders.holds(path, _closed_ids(), below=(st.st_dev, st.st_ino))
 
 
 def _home(path: Path) -> str:

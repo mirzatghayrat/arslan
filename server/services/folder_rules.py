@@ -164,9 +164,10 @@ def _found(folder: Path, home: Path, conversation_id: str | None) -> tuple[list[
                 below.append(step)
     found: list[tuple[str, str, Path]] = []
     notes: list[str] = []
-    shut = _shut()
+    from server.services import project_folders
+    shut = project_folders.identities(_shut())
     for where in [*folders, *below]:
-        if any(where == place or place in where.parents for place in shut):
+        if project_folders.holds(where, shut):     # by identity: ~/.SSH is ~/.ssh (#1205 audit F1)
             continue            # #1193: never a rules file from Arslan's data, your keys and secrets, or an app's data
         name, text, why = _read(where)
         if why:
@@ -230,17 +231,20 @@ async def for_turn(conversation_id: str | None) -> tuple[str, int]:
     """This turn's rules block and how many of its files are outside content (D3: all of them); ("", 0) when switched
     off or there are none. It is context: a failure leaves it out and the turn goes on."""
     from server.db import session as db_session
-    from server.services import settings_service
+    from server.services import project_folders, settings_service
     try:
         async with db_session.AsyncSessionLocal() as db:
+            # #1205 audit F2: a project whose folder isn't reopened (a link such as a cloud drive's after the update,
+            # replaced, a restored Mac) says so in the conversation once, whatever the settings: not only on its page
+            notice = await project_folders.turn_notice(db, conversation_id)
             if not await settings_service.folder_rules_enabled(db):
-                return "", 0
+                return notice, 0
             folder = await conversation_folder(db, conversation_id)
         if folder is None:
-            return "", 0
+            return notice, 0
         import asyncio
         text, _count, outside = await asyncio.to_thread(_block, folder, _home(), conversation_id=conversation_id)
-        return text, outside
+        return (f"{notice}\n{text}" if notice and text else notice or text), outside
     except Exception:  # noqa: BLE001 — the rules are context: without them the turn goes on
         logger.warning("folder rules not read", exc_info=True)
         return "", 0

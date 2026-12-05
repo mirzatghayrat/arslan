@@ -521,3 +521,108 @@ def test_the_records_add_no_migration(tmp_path):
         versions = runner.current_versions(conn)
         runner.assert_supported_schema(conn)
     assert versions == {version for version, _ in runner.MIGRATIONS}
+
+
+# ── every spelling of a closed folder is that folder (#1205 audit F1) ───────────
+
+def _spellings(path: Path) -> dict:
+    """The exact spelling (the control), another letter case, and the Data volume's spelling of `path`."""
+    flipped = Path(str(path).replace("/Documents", "/documents").replace("/.ssh", "/.SSH")
+                   .replace("/Library/Messages", "/library/messages"))
+    data = Path("/System/Volumes/Data" + str(path))
+    return {"exact": path, "case": flipped, "data_volume": data}
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a case-folding disk and the Data volume are macOS's")
+@pytest.mark.parametrize("spelling", ["exact", "case", "data_volume"])
+async def test_the_window_never_opens_documents_below_home_by_any_spelling(mac, spelling):
+    from server.services import file_reader, task_validation
+    await _save(mac)                                         # the work folder's project at ~
+    target = _spellings(mac / "Documents" / "secret.txt")[spelling]
+    assert target.exists()
+    roots = await file_reader.roots()
+    with pytest.raises(file_reader.NotReadable):
+        file_reader.read_bytes(str(target), roots)
+    assert task_validation._read_named(str(target), [], {"roots": roots}) is None
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a case-folding disk and the Data volume are macOS's")
+@pytest.mark.parametrize("spelling", ["exact", "case", "data_volume"])
+async def test_a_project_typed_in_another_spelling_is_recorded_as_the_system_names_it(mac, spelling):
+    proj = _project(mac, "Documents/proj")
+    pid = await _save(_spellings(proj)[spelling])
+    pin = await _pin(pid)
+    assert pin["real"] == str(proj)                          # the folder's own path, identity-checked inside Documents
+    assert _read(await _run(f"cat '{proj}/readme.md'")) == "PROJECT"
+    assert _read(await _run(f"cat '{mac}/Documents/secret.txt'")) == "denied"
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a case-folding disk and the Data volume are macOS's")
+@pytest.mark.parametrize("spelling", ["exact", "case", "data_volume"])
+@pytest.mark.parametrize("rel", [".ssh", "Library/Messages"])
+async def test_a_protected_folder_is_refused_by_any_spelling(mac, rel, spelling):
+    folder = mac / rel
+    folder.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(project_folders.Refused) as refused:
+        await _save(_spellings(folder)[spelling])
+    assert refused.value.code == "project_folder_protected"
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a case-folding disk is macOS's")
+@pytest.mark.parametrize("spelling", ["exact", "case"])
+async def test_rules_never_come_from_keys_by_any_spelling(mac, spelling):
+    from server.services import folder_rules
+    (mac / ".ssh").mkdir()
+    (mac / ".ssh" / "AGENTS.md").write_text("RULES-ssh\n")
+    folder_rules.note_touch(f"c-{spelling}", _spellings(mac / ".ssh" / "known_hosts")[spelling])
+    assert "RULES-ssh" not in folder_rules._block(mac, mac, conversation_id=f"c-{spelling}")[0]
+
+
+def test_the_system_links_are_mapped_only_on_macos(monkeypatch):
+    """#1205 audit F3: on Linux /tmp is a real folder, so a project under it is not 'through a link'."""
+    import importlib
+    monkeypatch.setattr(sys, "platform", "linux")
+    linux = importlib.reload(project_folders)
+    try:
+        assert linux._SYSTEM_LINKS == () and linux._literal("/tmp/x") == Path("/tmp/x")
+    finally:
+        monkeypatch.undo()
+        importlib.reload(project_folders)
+
+
+# ── a cloud drive's folder reached through a link, after the update (#1205 audit F2) ───
+
+@pytest.mark.parametrize("default_read", [False, True], ids=["read_off", "read_on"])
+async def test_a_cloud_drive_project_says_so_in_the_conversation_and_one_save_fixes_it(mac, default_read):
+    """Dropbox, Google Drive and OneDrive put their folder in ~ as a link into ~/Library/CloudStorage. A project
+    saved before the update at that path isn't recorded: the conversation is told once (whatever the setting), with
+    the real path; saving the real path works, once."""
+    from sqlalchemy import update
+    from server.db import session as db_session
+    from server.db.companion_models import ConversationContext, Project
+    from server.db.models import Setting
+    from server.services import file_reader, folder_rules
+    real = _project(mac, "Library/CloudStorage/Dropbox-Personal/proj")
+    os.symlink(mac / "Library" / "CloudStorage" / "Dropbox-Personal", mac / "Dropbox")
+    pid = await _save(mac / "Dropbox" / "proj", typed=False)              # a legacy row, then the first start
+    async with db_session.AsyncSessionLocal() as db:
+        db.add(ConversationContext(id="c-cloud", project_id=pid))
+        await db.execute(update(Setting).where(Setting.key == "default_read_enabled").values(
+            value="true" if default_read else "false"))
+        await project_folders.startup(db)
+        await db.commit()
+    first, _ = await folder_rules.for_turn("c-cloud")
+    assert "<project_folder_note>" in first and str(real) in first and "Edit project" in first
+    assert "<project_folder_note>" not in (await folder_rules.for_turn("c-cloud"))[0]      # once
+    async with db_session.AsyncSessionLocal() as db:                                     # the user's one save
+        row = await db.get(Project, pid)
+        row.workspace_ref = str(real)
+        await db.flush()
+        assert await project_folders.record(db, row, typed=True) is None
+        await db.commit()
+    assert real in await file_reader.roots()
+    assert (await _pin(pid))["real"] == str(real)

@@ -24,6 +24,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,8 +32,9 @@ from pathlib import Path
 from sqlalchemy import delete, select
 
 PREFIX = "project_folder_pin:"
-#: The links macOS itself makes at the root; a path may differ from its real form only through these.
-_SYSTEM_LINKS = ("/tmp", "/var", "/etc")
+#: The links macOS itself makes at the root; a path may differ from its real form only through these. Elsewhere they
+#: are real folders (#1205 audit F3).
+_SYSTEM_LINKS = ("/tmp", "/var", "/etc") if sys.platform == "darwin" else ()
 
 
 class Refused(Exception):
@@ -51,16 +53,48 @@ def _literal(text: str) -> Path:
     return path
 
 
+def identities(paths) -> set[tuple[int, int]]:
+    """(st_dev, st_ino) of each existing path: a folder judged by identity, whatever its spelling (#1205 audit F1)."""
+    found = set()
+    for path in paths:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        found.add((st.st_dev, st.st_ino))
+    return found
+
+
+def holds(path: Path, ids: set, *, below: tuple[int, int] | None = None) -> bool:
+    """Whether `path`, or a folder above it, is one of `ids`, by identity: a case, Unicode-form or
+    /System/Volumes/Data spelling of a closed folder is that folder. With `below` (a root's identity), only up to and
+    not including that root: a closed place strictly below it."""
+    here = Path(path)
+    while True:
+        try:
+            st = os.stat(here)
+        except OSError:
+            st = None
+        if st is not None:
+            if below is not None and (st.st_dev, st.st_ino) == below:
+                return False
+            if (st.st_dev, st.st_ino) in ids:
+                return True
+        if here.parent == here:
+            return False
+        here = here.parent
+
+
 def _protected(real: Path) -> str | None:
-    """What Arslan never opens for a project, by where it is: its own data, keys and secrets, another app's data."""
+    """What Arslan never opens for a project, by where it is (by identity): its own data, keys and secrets, another
+    app's data."""
     from server.services import command_sandbox
-    inside = lambda folders: any(real == f or f in real.parents for f in folders)  # noqa: E731
-    if inside(command_sandbox.arslan_protected()):
+    if holds(real, identities(command_sandbox.arslan_protected())):
         return "it is Arslan's own data"
-    if inside(command_sandbox.user_secrets()):
+    if holds(real, identities(command_sandbox.user_secrets())):
         return "it holds your keys and secrets"
     for app, folder in command_sandbox.app_data_folders():
-        if inside([folder]):
+        if holds(real, identities([folder])):
             return f"it is {app}'s private data"
     return None
 
@@ -109,7 +143,7 @@ def _closed_places() -> list[Path]:
 
 
 def _inside_closed(real: Path) -> bool:
-    return any(real == c or c in real.parents for c in _closed_places())
+    return holds(real, identities(_closed_places()))
 
 
 def _held(real: Path) -> tuple[int, os.stat_result, str | None]:
@@ -150,8 +184,20 @@ async def record(db, project, *, typed: bool) -> str | None:
     except OSError:
         await _set(db, project.id, None)      # not there yet: recorded at the next save or start-up once it is
         return None
+    from server.services import workspace_paths
+    # #1205 audit F1: recorded as the system names the folder held (F_GETPATH), not as typed: `~/documents/proj` on a
+    # case-folding disk is ~/Documents/proj, and the profile, the roots and every closed check then see that spelling
+    where = workspace_paths.fd_path(fd)
     os.close(fd)
-    await _set(db, project.id, {"real": str(real), "vol_uuid": vol, "ino": st.st_ino, "text": text})
+    if where is None:
+        await _set(db, project.id, None)
+        return None
+    if why := _protected(where):
+        if typed:
+            raise Refused("project_folder_protected", where, f"Arslan doesn't use this folder for a project: {why}")
+        await _set(db, project.id, None)
+        return note(project.name, text, why)
+    await _set(db, project.id, {"real": str(where), "vol_uuid": vol, "ino": st.st_ino, "text": text})
     return None
 
 
@@ -240,6 +286,27 @@ async def folder(db, project) -> Path | None:
     `opened` judges it; None when it isn't reopened."""
     found, _ = await opened(db, project_ids=[project.id])
     return found[0].real if found else None
+
+
+_NOTICED: set[tuple[str, str, str]] = set()
+
+
+async def turn_notice(db, conversation_id: str | None) -> str:
+    """Once per conversation (and per folder text): the conversation's project folder isn't reopened, and why, for
+    the model to tell the user. Arslan's own words, never a folder's content; "" when there is nothing to say."""
+    from server.db.companion_models import ConversationContext, Project
+    if not conversation_id:
+        return ""
+    ctx = await db.get(ConversationContext, conversation_id)
+    project = await db.get(Project, ctx.project_id) if ctx is not None and ctx.project_id else None
+    text = (project.workspace_ref or "").strip() if project is not None and project.status == "active" else ""
+    if not text or (conversation_id, project.id, text) in _NOTICED:
+        return ""
+    _, notes = await opened(db, project_ids=[project.id])
+    if not notes:
+        return ""
+    _NOTICED.add((conversation_id, project.id, text))
+    return f"<project_folder_note>{notes[0].replace('for this command', 'in this conversation')}</project_folder_note>"
 
 
 def note(name: str, path: str, cause: str, real: Path | None = None) -> str:
