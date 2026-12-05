@@ -449,7 +449,7 @@ def sweep() -> list[str]:
             left = 1
         if left:
             notes.append(f"{entry.path} couldn't be removed; it stays in the verify folder, closed to other commands")
-    temp = real(Path(tempfile.gettempdir()))
+    temp = run_temp.user_temp()          # #1190: where the copies were, not the server's own area
     for entry in os.scandir(temp):
         path = Path(entry.path)
         if not _OLD_NAME.fullmatch(entry.name) or path == root:

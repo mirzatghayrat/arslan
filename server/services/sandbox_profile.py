@@ -163,28 +163,57 @@ def close_trash(rules: Profile) -> None:
     rules.deny("network-outbound", *filters)
 
 
-def close_verify(rules: Profile, own: Path | None = None) -> None:
-    """#1188: close verify's root (`run_temp.verify_root`), where each verify run keeps its copy of the project, its temp
-    and its cache, to reading, listing, writing, running a program from it and connecting to a socket in it. Named as a
-    subpath whether or not it is there yet, so a process started before the first verify is closed out of it too. The
-    root's own metadata stays readable (it is a step on the way to a run's area), its listing doesn't. The base and each
-    preset call this after all their allows, just before `close_trash` (the Trash stays the last rule), so no grant
-    reopens it; `test_verify_private_1188` walks every function that writes a profile.
-
-    `own`: a verify run's own area (`project_verify`), the one place in the root its own profile leaves as the rest of
-    the profile has it; nothing there may get an ACL or a file flag, so the run can't make its own cleanup fail. Measured
-    under seatbelt: `require-not` leaves `own` open, and `chmod +a` and `chflags uchg` are refused there while `chmod`
-    and writes still work."""
+def private_roots() -> dict[str, Path]:
+    """#1190: the roots in the per-user temp folder that every profile closes (`close_private`), by the name of the
+    argument that reopens a profile's own area in each: the runs' root (`run_temp.root`), verify's root (#1188) and the
+    server's own temp root (`run_temp.server_root`)."""
     from server.services import run_temp
-    root = real(run_temp.verify_root())
-    inside = f"(require-all {subpath(root)} (require-not {literal(root)})"
-    inside += f" (require-not {subpath(real(own))}))" if own is not None else ")"
-    rules.deny(TRASH_OPERATIONS, inside)
-    rules.deny("file-read-data file-write* file-map-executable", literal(root))
-    rules.deny("process-exec", inside)
-    rules.deny("network-outbound", inside)
-    if own is not None:
-        rules.deny("file-write-acl file-write-flags", subpath(real(own)))
+    return {"own_run": real(run_temp.root()), "own_verify": real(run_temp.verify_root()),
+            "own_server": real(run_temp.server_root())}
+
+
+def _own_areas(root: Path, owns: Iterable[Path | None]) -> list[Path]:
+    """Each of `owns` that is strictly inside `root`, resolved. #1190 (fail closed): one that is the root, holds it, or
+    is outside it reopens nothing; the root stays closed whole."""
+    out = []
+    for own in owns:
+        if own is None:
+            continue
+        path = real(own)
+        if root in path.parents and path not in out:
+            out.append(path)
+    return out
+
+
+def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Path | None = None,
+                  own_server: Iterable[Path] = ()) -> None:
+    """#1190, #1188's `close_verify` for every root Arslan keeps in the per-user temp folder (`private_roots`): each is
+    closed to reading, listing, writing, running a program from it and connecting to a socket in it, but for the
+    profile's own area there, which is left as the rest of the profile has it:
+
+    - `own_run`: a command's run folder (`run_temp.folder`), its TMPDIR, so the run's later commands and the processes
+      it leaves still read and write it; another run's folder, and the root's listing, stay closed;
+    - `own_verify`: a verify run's own area (`project_verify`);
+    - `own_server`: a sandboxed helper's own scratch in the server's temp area (run_python, the artifact check, the git
+      guard's view, ssh's folder and key).
+
+    Each is named as a subpath whether or not it is there yet, so a process started before it is made is closed out of
+    it too. A root's own metadata stays readable (a step on the way to an own area), its listing doesn't. An own area
+    must be strictly inside its root, or it reopens nothing (`_own_areas`): a profile that can't name its own area gets
+    none, never the root. Nothing in an own area may get an ACL or a file flag, so a process can't make its cleanup
+    fail. The base and each preset call this after all their allows, just before `close_trash` (the Trash stays the last
+    rule), so no grant reopens a root; `test_private_temp_1190` walks every function that writes a profile."""
+    owns = {"own_run": [own_run], "own_verify": [own_verify], "own_server": list(own_server)}
+    for name, root in private_roots().items():
+        areas = _own_areas(root, owns[name])
+        inside = f"(require-all {subpath(root)} (require-not {literal(root)})"
+        inside += "".join(f" (require-not {subpath(area)})" for area in areas) + ")"
+        rules.deny(TRASH_OPERATIONS, inside)
+        rules.deny("file-read-data file-write* file-map-executable", literal(root))
+        rules.deny("process-exec", inside)
+        rules.deny("network-outbound", inside)
+        if areas:
+            rules.deny("file-write-acl file-write-flags", *(subpath(area) for area in areas))
 
 
 def trash_paths(home: Path | None = None, *, volumes: Path = Path("/Volumes")) -> list[Path]:
@@ -238,10 +267,13 @@ def default_deny_profile(
     ipc_prefix: str | None = None,
     terminals: bool = True,
     verify_own: Path | None = None,
+    own_run: Path | None = None,
+    own_server: Iterable[Path] = (),
 ) -> str:
     """SBX-2's candidate preset; no product entry point uses it yet.
 
-    #1188: verify's root is closed (`close_verify`), but for `verify_own`, a verify run's own area.
+    #1188, #1190: the roots in the per-user temp folder are closed (`close_private`), but for the profile's own areas
+    there: `verify_own`, a verify run's; `own_run`, a command's run folder; `own_server`, a helper's scratch.
 
     ``readable=None`` permits broad reads; an explicit list narrows reads for
     computation callers. Closed and protected paths override every grant.
@@ -355,6 +387,7 @@ def default_deny_profile(
         if filters:
             rules.deny("file-read* file-write* file-map-executable", *filters)
             rules.deny("network-outbound", *filters)
-    close_verify(rules, own=verify_own)     # #1188: verify's root, whatever is writable or readable above
+    # #1188, #1190: the per-user temp folder's roots, whatever is writable or readable above
+    close_private(rules, own_run=own_run, own_verify=verify_own, own_server=own_server)
     close_trash(rules)                  # #1162: every Trash, whatever is writable or readable above
     return rules.text()

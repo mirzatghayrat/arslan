@@ -624,28 +624,7 @@ async def test_an_old_copy_that_cant_be_removed_is_closed_and_told_to_the_next_r
     assert not moved.exists()
 
 
-def test_every_function_that_writes_a_profile_closes_the_verify_root():
-    """Walked, not listed: every function under server/ that builds a seatbelt `Profile` or closes the Trash (what each
-    profile writer does, #1162) also calls `close_verify`, so a profile added later without it fails here. The other
-    profiles are built on the base (`default_deny_profile`), which is one of these functions."""
-    import ast
-    server = Path(__file__).resolve().parents[2] / "server"
-    writers, missing = [], []
-    for path in sorted(server.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            called = {getattr(c.func, "id", None) or getattr(c.func, "attr", None)
-                      for c in ast.walk(node) if isinstance(c, ast.Call)}
-            if node.name in ("close_trash", "close_verify") or not called & {"Profile", "close_trash"}:
-                continue
-            writers.append(f"{path.relative_to(server)}:{node.name}")
-            if "close_verify" not in called:
-                missing.append(writers[-1])
-    print("PROBE profile writers:", writers)
-    assert len(writers) >= 6                        # CONTROL: the walk finds the base and the presets
-    assert not missing, missing
-
+# #1190: the walk over every profile writer moved to test_private_temp_1190 (`close_private`, all three roots).
 
 
 @pytest.mark.macos

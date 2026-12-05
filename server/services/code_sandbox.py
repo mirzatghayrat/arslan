@@ -31,7 +31,7 @@ import tempfile
 from pathlib import Path
 from arslan.aio import within
 from server.services import root_pin
-from server.services.sandbox_profile import (TTY_DEVICES, NetworkMode, Profile, close_trash, close_verify, default_deny_profile, literal,
+from server.services.sandbox_profile import (TTY_DEVICES, NetworkMode, Profile, close_private, close_trash, default_deny_profile, literal,
                                              real, subpath)
 
 logger = logging.getLogger(__name__)
@@ -145,7 +145,8 @@ def computation_profile(python: str, workspace: Path, references: Path | None = 
     for prefix in prefixes:
         reads.update({(prefix / "lib").resolve(), (prefix / "bin").resolve()})
     text = default_deny_profile([real(workspace)], readable=[*sorted(reads), real(workspace)],   # SBX-9: `real`,
-                                network=NetworkMode.NONE)                                    # so a pin holds
+                                network=NetworkMode.NONE,                                    # so a pin holds
+                                own_server=[workspace])         # #1190: its scratch, in the server's temp area
     rules = Profile("deny")
     # #666 review: the base opens what computation never had; closed again here, after it (the last rule wins),
     # so the base stays identical across presets. No terminal (tty devices, their ioctls, pseudo-ttys), no file
@@ -179,7 +180,7 @@ def computation_profile(python: str, workspace: Path, references: Path | None = 
     from server.services import command_sandbox
     rules.deny("file-read* file-write* file-map-executable",
                *(subpath(p) for p in command_sandbox.cap6b_folders()))
-    close_verify(rules)                     # #1188: verify's root, after its own allows
+    close_private(rules, own_server=[workspace])  # #1188, #1190: the per-user temp folder's roots, but its scratch
     close_trash(rules)                      # #1162: last, after its own allows
     return text + "".join(rules.text().splitlines(True)[2:])         # its rules, without a second header
 
