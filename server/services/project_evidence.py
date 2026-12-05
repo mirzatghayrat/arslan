@@ -119,7 +119,7 @@ async def check_files(db, project: Project) -> int:
               and isinstance(cp.get("expects"), dict) and cp["expects"].get("kind") == "file"]
     if not wanted:
         return 0
-    folder = project_folder(project)
+    folder = await project_folder(db, project)
     if folder is None:
         return 0
     paths = scan_folder(folder)
@@ -158,7 +158,7 @@ async def note_folder_activity(db, project: Project) -> bool:
     """§9: a file changed in the folder since the project last moved counts as activity (and
     starts a planned project in Idea, like a first conversation does)."""
     from server.api.projects import project_folder
-    folder = project_folder(project)
+    folder = await project_folder(db, project)
     if folder is None:
         return False
     changed = newest_change(folder, scan_folder(folder))

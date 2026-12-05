@@ -708,7 +708,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     # Sockets stay closed under all of them: the base allows only its listed sockets.
     after = Profile("deny")
     open_rw = [p for p in map(_real, writable) if _inside(p, shut)]
-    open_r = [p for p in map(_real, readable) if _inside(p, shut) and p not in open_rw]
+    # #1193: a project folder reopens only what the setting closes (Desktop, Documents, Downloads), never another app's
+    # data or Arslan's peer cache, which are in `shut` too
+    user_closed = _resolved(closed)
+    open_r = [p for p in map(_real, readable) if _inside(p, user_closed) and p not in open_rw]
     after.allow_paths("file-read* file-write* file-map-executable", open_rw, file_or_folder)
     after.allow_paths("file-read* file-map-executable", open_r, file_or_folder)
     if open_rw or open_r:

@@ -45,20 +45,20 @@ class NotReadable(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+        self.closed: Path | None = None
 
 
 async def roots() -> list[Path]:
     from server.db import session as db_session
-    from server.db.companion_models import Project
     from server.services import artifact_store, settings_service
-    from sqlalchemy import select
+    from server.services import project_folders
     async with db_session.AsyncSessionLocal() as db:
         ws = await settings_service.workspace_dir(db)
         default_read = await settings_service.default_read_enabled(db)
-        folders = (await db.execute(select(Project.workspace_ref).where(
-            Project.status == "active", Project.workspace_ref.is_not(None)))).scalars().all()
+        found, _ = await project_folders.opened(db)     # #1193: each as the user chose it, never resolved again
     out = read_roots(ws, default_read=default_read)
-    for raw in [*folders, str(artifact_store.root())]:
+    out += [f.real for f in found if f.real not in out]
+    for raw in [str(artifact_store.root())]:
         try:
             p = Path(str(raw).strip()).expanduser().resolve()
         except (OSError, RuntimeError):
@@ -69,8 +69,31 @@ async def roots() -> list[Path]:
 
 
 def _hidden(path: Path, root: Path) -> bool:
-    rel = path.relative_to(root) if path != root else Path()
+    rel = _below(path, root)
     return any(part.startswith(".") for part in rel.parts) or is_secret_name(path.name)
+
+
+def _below(path: Path, root: Path) -> Path:
+    """`path` relative to `root`, also when the two are spelt differently (case, Unicode form, the Data volume's): from
+    the folder above `path` that is `root` by identity."""
+    if path == root:
+        return Path()
+    try:
+        return path.relative_to(root)
+    except ValueError:
+        pass
+    try:
+        want = os.stat(root)
+    except OSError:
+        return path
+    for above in path.parents:
+        try:
+            st = os.stat(above)
+        except OSError:
+            continue
+        if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
+            return path.relative_to(above)
+    return path
 
 
 def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
@@ -85,14 +108,52 @@ def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
         resolved = p.resolve()
     except (OSError, RuntimeError):
         raise NotReadable("invalid_path") from None
-    root = next((r for r in readable if _contained(resolved, r)), None)
+    # The roots holding the path, by spelling or else by identity (#1205 round 2: a project typed as ~/documents/proj
+    # is recorded as ~/Documents/proj, and its own files keep the typed spelling); the nearest one decides.
+    from server.services import workspace_paths
+    holding = [r for r in readable if _contained(resolved, r) or workspace_paths._within(resolved, r)]
+    root = max(holding, key=lambda r: len(r.parts), default=None)
     if root is None:
         raise NotReadable("outside")
+    if _closed_below(resolved, root):
+        refused = NotReadable("outside")
+        refused.closed = resolved           # for a caller that names the place (attach_file: whose data it is)
+        raise refused
     if _hidden(resolved, root):
         raise NotReadable("hidden")
     if not resolved.exists():
         raise NotReadable("missing")
     return resolved, root
+
+
+_CLOSED: tuple[float, str, set] = (0.0, "", set())
+
+
+def _closed_ids() -> set[tuple[int, int]]:
+    """What a root never opens below it (#1193), by identity (#1205 audit F1: a case, Unicode-form or
+    /System/Volumes/Data spelling is that folder): Desktop, Documents and Downloads, Arslan's own data, your keys and
+    secrets, other apps' data. Read again every few seconds (a listing judges each entry)."""
+    import time
+    from server.services import command_sandbox, project_folders
+    from server.services.workspace_paths import green_roots
+    global _CLOSED
+    stamp, home, ids = _CLOSED
+    if time.monotonic() - stamp > 5 or home != str(Path.home()):
+        ids = project_folders.identities([*green_roots(), *command_sandbox.arslan_protected(),
+                                          *command_sandbox.user_secrets(), *command_sandbox.app_data()])
+        _CLOSED = (time.monotonic(), str(Path.home()), ids)
+    return ids
+
+
+def _closed_below(path: Path, root: Path) -> bool:
+    """`path` is in a closed place strictly below the root holding it (a project or work folder at ~ doesn't open
+    Documents or Messages); a root that is such a place, or inside one, is the user's own choice."""
+    from server.services import project_folders
+    try:
+        st = os.stat(root)
+    except OSError:
+        return True
+    return project_folders.holds(path, _closed_ids(), below=(st.st_dev, st.st_ino))
 
 
 def _home(path: Path) -> str:
@@ -110,15 +171,15 @@ def _allowed(readable: list[Path]) -> Path | None:
 
 
 def _hidden_where(real: Path, readable: list[Path]) -> bool:
-    """`_hidden`, judged on where the open object is (its descriptor's path) under the root holding it."""
-    root = next((r for r in readable if workspace_paths._within(real, r)), None)
+    """`_hidden` and the closed places below a root (#1193), judged on where the open object is (its descriptor's
+    path) under the nearest root holding it, by identity: what `resolve` judged by the path is judged again on what
+    was opened, so a swap in between can't land in Documents or another app's data below a project at ~."""
+    holding = [r for r in readable if workspace_paths._within(real, r)]
+    root = max(holding, key=lambda r: len(r.parts), default=None)
     if root is None:
         return True
-    try:
-        rel = real.relative_to(root).parts
-    except ValueError:                        # the same root spelt another way (case, Unicode form): by depth
-        rel = real.parts[len(root.parts):]
-    return any(part.startswith(".") for part in rel) or is_secret_name(real.name)
+    rel = _below(real, root).parts
+    return any(part.startswith(".") for part in rel) or is_secret_name(real.name) or _closed_below(real, root)
 
 
 _UNREADABLE = {errno.EACCES, errno.EPERM}

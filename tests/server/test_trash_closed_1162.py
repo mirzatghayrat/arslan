@@ -295,6 +295,12 @@ _USERS = {
     "registry/file_tools.py": "attach_file refuses dot-folders (`file_reader._hidden`), the Trash among them",
     "services/checkpoints.py": "a checkpoint copy sits in Arslan's data, which every profile closes",
     "services/workspace_paths.py": "read_file, list_dir and search: not held, named in SECURITY.md",
+    # #1193: what a root never opens below it; the Trash is a dot-folder, which the window's reader refuses anyway
+    "services/file_reader.py": "the window refuses dot-folders (`_hidden`), the Trash among them",
+    "services/folder_rules.py": "the rules reader reads two names in folders a file tool touched; the Trash as "
+                                "read_file's (not held, named in SECURITY.md)",
+    "services/project_folders.py": "a project folder is reopened only inside Desktop, Documents and Downloads, and "
+                                   "every profile denies the Trash last (#1162)",
 }
 
 
