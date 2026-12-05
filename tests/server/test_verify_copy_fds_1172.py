@@ -220,8 +220,8 @@ async def test_the_top_folder_swapped_after_the_check_is_never_copied(home, runs
 
 async def test_a_folder_put_in_place_after_the_open_is_not_what_is_copied(home, runs, monkeypatch, tmp_path):
     """After the folder is held, `race` is renamed away and another real folder put at its name: the copy is still of
-    the folder held (`root` is handed to the copy), never of what the name holds now; and since the run would be
-    granted the project's name (pinned, #1177 review), which is another folder now, nothing runs."""
+    the folder held (`root` is handed to the copy), never of what the name holds now. #1182: the run is granted
+    nothing of the original, so what the name holds after the copy changes nothing it reads."""
     from server.services import terminal_exec
     work, race = home / "W", home / "W" / "race"
     (work / "other").mkdir()
@@ -230,8 +230,9 @@ async def test_a_folder_put_in_place_after_the_open_is_not_what_is_copied(home, 
 
     def then_swap(fd, also=()):
         verdict = judged(fd, also)
-        os.rename(race, work / "race.aside")
-        os.rename(work / "other", race)
+        if not (work / "race.aside").exists():       # once, at the first judgment after the open
+            os.rename(race, work / "race.aside")
+            os.rename(work / "other", race)
         return verdict
     monkeypatch.setattr(project_verify, "_inside_closed", then_swap)
     listed = []
@@ -240,8 +241,8 @@ async def test_a_folder_put_in_place_after_the_open_is_not_what_is_copied(home, 
         listed.append(sorted(os.listdir(cwd)))
         return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
     monkeypatch.setattr(terminal_exec, "run", run)
-    out = await _verify(race)
-    assert listed == [] and out["code"] == "copy_failed" and "changed before the run" in out["error"]
+    await _verify(race)
+    assert listed == [["data", "test_x.py"]]          # the folder held, never what the name holds now
 
 
 async def test_a_held_folder_inside_a_closed_one_is_refused(home, runs, monkeypatch):

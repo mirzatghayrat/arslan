@@ -564,6 +564,12 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 (#1187): no git setting written through a link; the fallback; held folders released and never inherited.
+["server/test_put_back_held_1187.py"]
+markers = 6
+cases = 9
+xfail = 0
+
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
 # tests (an image and a text file each) run on both platforms; the macOS job runs them against O_NOFOLLOW_ANY and
 # F_GETPATH. An image in ~/.ARSLAN is Arslan's data only on a volume that folds letter case.
@@ -710,6 +716,18 @@ xfail = 0
 ["server/test_verify_copy_r1_1177.py"]
 markers = 12
 cases = 21
+xfail = 0
+
+# v0.1.66 (#1182): the literal grant, measured on real seatbelt with a sandboxed attacker; mounts and hdiutil.
+["server/test_verify_literal_grant_1182.py"]
+markers = 11
+cases = 25
+xfail = 0
+
+# v0.1.66 (#1182): verify's run gets only the copy, its dependency folders links; real seatbelt, macOS only.
+["server/test_verify_run_copy_only_1182.py"]
+markers = 6
+cases = 17
 xfail = 0
 
 ["server/test_write_no_links.py"]
