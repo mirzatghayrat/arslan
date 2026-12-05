@@ -150,6 +150,10 @@ async def test_the_details_never_carry_the_absolute_home_path(client, tmp_path, 
     await _add(client, [Setting(key="workspace_dir", value=str(home / "Arslan")),
                         Project(id="p1", name="Trip", workspace_ref=str(home / "Code" / "trip")),
                         ConversationContext(id="in-project", project_id="p1")])
+    from server.services import project_folders
+    async with client.db_maker() as db:
+        await project_folders.startup(db)     # #1193: the folder recorded, as the user's save would
+        await db.commit()
     import json
     plain, in_project = await _details(client), await _details(client, "in-project")
     assert (plain["folder"], in_project["folder"]) == ("~/Arslan", "~/Code/trip")

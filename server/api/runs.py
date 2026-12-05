@@ -914,9 +914,9 @@ async def _repo_of(db: AsyncSession, conversation_id: str):
     ctx = await db.get(ConversationContext, conversation_id)
     if ctx is not None and ctx.project_id:
         project = await db.get(Project, ctx.project_id)
-        raw = (project.workspace_ref or "").strip() if project is not None else ""
-        if raw and Path(raw).expanduser().is_dir():
-            folder = Path(raw).expanduser().resolve()
+        if project is not None and (project.workspace_ref or "").strip():
+            from server.services import project_folders
+            folder = await project_folders.folder(db, project)      # #1193: as the user chose it
     if folder is None:
         ws = await settings_service.workspace_dir(db)
         folder = ws.resolve() if ws else None
