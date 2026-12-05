@@ -193,16 +193,19 @@ LATER = ("The figures for each valley follow, with the farms, the towns and the 
          "river reaches them on its way north to the sea. ") * 2
 
 
-async def test_a_restart_keeps_what_earlier_steps_showed(turn):
-    """#694 review, finding 1: step 1's text went out before a tool call and stays; only step 2's goes."""
+async def test_a_tool_steps_text_goes_before_a_later_correction(turn):
+    """#694 review, finding 1 kept step 1's text (it went out before a tool call) when step 2's was sent back. #1128
+    (the user's decision, 2026-12-03, reversing K8a Q1 here): a step that calls tools is working text, so step 1's
+    goes as soon as its call is known, and step 2's goes when it is sent back. That a restart keeps what earlier
+    steps showed as the answer is test_working_text_1128::test_text_earlier_steps_showed_stays_only_this_steps_goes."""
     result, log, _ = await turn([_reply(PROSE, tool=("web_search", {"query": "q"})),
                                  _reply("The chart is ready. " + LATER), _reply(LATER)],
                                 tools=("web_search",), executors={"web_search": _Search()})
-    [restart] = restarts(log)
-    assert restart["keep"].strip() == PROSE.strip()
-    assert result["final"] == shown(log)
-    assert result["final"].startswith(PROSE.strip()[:100]) and result["final"].rstrip().endswith(LATER.strip()[-60:])
-    assert "chart is ready" not in result["final"]
+    assert [(r["label"], r["keep"]) for r in restarts(log)] == [
+        (runtime_messages.render("stream_working_text", "en"), ""),
+        (runtime_messages.render("stream_correction", "en"), "")]
+    assert result["final"] == shown(log) and result["final"].strip() == LATER.strip()
+    assert "chart is ready" not in result["final"] and "river rises" not in result["final"]
 
 
 @pytest.mark.parametrize("last", ["", "I searched the web: the answer is 42."])

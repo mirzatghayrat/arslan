@@ -102,6 +102,16 @@ class _TurnText:
         if self.pending is None:
             self.pending = (label, self.step_at)
 
+    def drop_step(self, label: str) -> str:
+        """#1128 (the user's decision, 2026-12-03, reversing K8a Q1 here): the current step called tools, so its text
+        was working text, never the answer. It goes now, not when something replaces it; earlier steps' text stays.
+        Returns what it showed ("" when nothing went out)."""
+        dropped = self.step_text.strip()
+        if dropped:
+            self.pending = (label, self.step_at)
+            self._restart()
+        return dropped
+
     def after(self, text: str) -> str:
         """The answer once `text` is appended as answer text (a step waiting to be replaced goes then)."""
         base = "".join(self.parts[:self.pending[1]] if text and self.pending is not None else self.parts)

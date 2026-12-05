@@ -127,12 +127,19 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
     # answer, never spoken, not on the phone (the Bridge maps no `note`).
     for update in _progress_updates(a, resp):
         emit({"type": "note", "text": update[:NOTE_CAP]})
-    # resp.content is narration — surface it as an ephemeral note ONLY, never final. K8a: unless it
-    # passed the window and went out as the answer, where it stays (and in the stored answer).
+    # resp.content is narration — surface it as an ephemeral note ONLY, never final.
     # v0.1.66: before the calls it introduces, not after the batch ran: "I'll check X first" reads before
     # "Ran X", live and in the run record (run_recorder._derive_steps puts a note on the next call).
     narration = agent_status.strip_echo((resp.content or "").strip())
-    if narration and not (stream is not None and stream.released):
+    if stream is not None and stream.released:
+        # #1128 (the user's decision, 2026-12-03, reversing K8a Q1 here): text that passed the window went out as
+        # the answer and stayed, even a ~1,900-char "save my progress" note after context clearing. Now it leaves
+        # the answer (a restart labelled in the user's language) and the note is what the user saw.
+        from server.orchestrator.turn_stream import _label_locale
+        from server.services import runtime_messages
+        locale = _label_locale(request.user_content or "") or await runtime_messages.selected_locale()
+        narration = state.turn_text.drop_step(runtime_messages.render("stream_working_text", locale))
+    if narration:
         emit({"type": "note", "text": narration[:NOTE_CAP]})
     # A reply cut by the output limit may carry incomplete arguments in
     # ANY of its calls: execute none of them (0.1.49 S6).

@@ -31,6 +31,7 @@ MESSAGES = {
         "model_retried": "(Arslan tried {attempts} times over {seconds}s before stopping.)",
         "stream_interrupted": "(The answer was interrupted. Ask me to continue.)",  # K8a
         "stream_correction": "Earlier draft, replaced: part of it was not right.",  # K8a
+        "stream_working_text": "Working notes, not part of the answer.",  # #1128
         "card_credential_write": "Write {name}? It holds sign-in details or settings that another program loads.",  # #1131
         "stream_unverified_note": "Note: part of the answer above couldn’t be checked, so it may not be right.",  # K8a (#694 review)
         "links_not_verified": "These links were not verified: {links}",  # K8a
@@ -143,6 +144,7 @@ MESSAGES = {
         "model_retried": "(Arslan 已尝试 {attempts} 次、历时 {seconds} 秒后停止。)",
         "stream_interrupted": "(回答中断了。请让我继续。)",  # K8a
         "stream_correction": "较早的草稿，已替换：其中有一部分不对。",  # K8a
+        "stream_working_text": "工作记录，不是回答的一部分。",  # #1128
         "card_credential_write": "要写入 {name} 吗？它保存着登录凭据，或另一个程序会加载的设置。",  # #1131
         "stream_unverified_note": "注：上面的回答有一部分没能核实，可能不对。",  # K8a (#694 review)
         "links_not_verified": "这些链接未经验证：{links}",  # K8a
@@ -249,6 +251,7 @@ MESSAGES = {
         "model_retried": "(Arslan は {seconds} 秒間に {attempts} 回試してから停止しました。)",
         "stream_interrupted": "(回答が中断されました。続けるよう声をかけてください。)",  # K8a
         "stream_correction": "以前の下書き（差し替え済み）：一部が正しくありませんでした。",  # K8a
+        "stream_working_text": "作業メモ（回答には含まれません）。",  # #1128
         "card_credential_write": "{name} に書き込みますか？ログイン情報、または別のプログラムが読み込む設定が入っています。",  # #1131
         "stream_unverified_note": "注：上の回答の一部は確認できなかったため、正しくない可能性があります。",  # K8a (#694 review)
         "links_not_verified": "次のリンクは検証されていません：{links}",  # K8a
@@ -355,6 +358,7 @@ MESSAGES = {
         "model_retried": "(Arslan lo intentó {attempts} veces durante {seconds} s antes de detenerse.)",
         "stream_interrupted": "(La respuesta se interrumpió. Pídeme que continúe.)",  # K8a
         "stream_correction": "Borrador anterior, reemplazado: una parte no era correcta.",  # K8a
+        "stream_working_text": "Notas de trabajo, no forman parte de la respuesta.",  # #1128
         "card_credential_write": "¿Escribir {name}? Guarda datos de inicio de sesión o ajustes que carga otro programa.",  # #1131
         "stream_unverified_note": "Nota: una parte de la respuesta anterior no se pudo comprobar, así que puede no ser correcta.",  # K8a (#694 review)
         "links_not_verified": "Estos enlaces no se verificaron: {links}",  # K8a
@@ -461,6 +465,7 @@ MESSAGES = {
         "model_retried": "(Arslan hat es {attempts}-mal über {seconds} s versucht und dann aufgehört.)",
         "stream_interrupted": "(Die Antwort wurde unterbrochen. Bitte mich, weiterzumachen.)",  # K8a
         "stream_correction": "Früherer Entwurf, ersetzt: Ein Teil davon war nicht richtig.",  # K8a
+        "stream_working_text": "Arbeitsnotizen, nicht Teil der Antwort.",  # #1128
         "card_credential_write": "{name} schreiben? Die Datei enthält Anmeldedaten oder Einstellungen, die ein anderes Programm lädt.",  # #1131
         "stream_unverified_note": "Hinweis: Ein Teil der Antwort oben ließ sich nicht prüfen und ist vielleicht nicht richtig.",  # K8a (#694 review)
         "links_not_verified": "Diese Links wurden nicht geprüft: {links}",  # K8a
@@ -567,6 +572,7 @@ MESSAGES = {
         "model_retried": "(Arslan a essayé {attempts} fois pendant {seconds} s avant de s'arrêter.)",
         "stream_interrupted": "(La réponse a été interrompue. Demandez-moi de continuer.)",  # K8a
         "stream_correction": "Brouillon précédent, remplacé : une partie n’était pas juste.",  # K8a
+        "stream_working_text": "Notes de travail, ne font pas partie de la réponse.",  # #1128
         "card_credential_write": "Écrire {name} ? Ce fichier contient des identifiants ou des réglages qu’un autre programme charge.",  # #1131
         "stream_unverified_note": "Remarque : une partie de la réponse ci-dessus n’a pas pu être vérifiée ; elle n’est peut-être pas juste.",  # K8a (#694 review)
         "links_not_verified": "Ces liens n’ont pas été vérifiés : {links}",  # K8a
