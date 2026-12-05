@@ -7,10 +7,9 @@ this into `docs/releases/v0.1.66.md`.
 
 - Going back from 0.1.66 to 0.1.65 needs the backup Arslan makes when it upgrades; going back from beta.2 to beta.1
   does not. That backup is in `~/Library/Application Support/Arslan/backups/`, named `upgrade-from-schema-…zip`
-  (Arslan keeps the latest three). To go back: quit Arslan, keep your current data folder as a copy, restore the
-  backup into a new folder and move it into place while Arslan is closed, as "Backup and restore" in
-  `docs/RELIABILITY.md` describes, then install 0.1.65. Keep the same secret key. Installing 0.1.65 over the upgraded
-  data is not a way back.
+  (Arslan keeps the latest three). Going back means restoring that backup and installing 0.1.65, with the same secret
+  key. Installing 0.1.65 over the upgraded data is not a way back. The restore commands in `docs/RELIABILITY.md` need
+  a copy of Arslan's source.
 
 ### Security fixes
 
