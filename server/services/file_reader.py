@@ -64,8 +64,31 @@ async def roots() -> list[Path]:
 
 
 def _hidden(path: Path, root: Path) -> bool:
-    rel = path.relative_to(root) if path != root else Path()
+    rel = _below(path, root)
     return any(part.startswith(".") for part in rel.parts) or is_secret_name(path.name)
+
+
+def _below(path: Path, root: Path) -> Path:
+    """`path` relative to `root`, also when the two are spelt differently (case, Unicode form, the Data volume's): from
+    the folder above `path` that is `root` by identity."""
+    if path == root:
+        return Path()
+    try:
+        return path.relative_to(root)
+    except ValueError:
+        pass
+    try:
+        want = os.stat(root)
+    except OSError:
+        return path
+    for above in path.parents:
+        try:
+            st = os.stat(above)
+        except OSError:
+            continue
+        if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
+            return path.relative_to(above)
+    return path
 
 
 def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
@@ -80,9 +103,10 @@ def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
         resolved = p.resolve()
     except (OSError, RuntimeError):
         raise NotReadable("invalid_path") from None
-    holding = [r for r in readable if _contained(resolved, r)]
-    # The root nearest the path, by spelling. Fails closed, read only: with Desktop, Documents and Downloads on, a case
-    # variant inside Documents (~/documents/x) is held by ~ rather than ~/Documents, so `_closed_below` refuses it.
+    # The roots holding the path, by spelling or else by identity (#1205 round 2: a project typed as ~/documents/proj
+    # is recorded as ~/Documents/proj, and its own files keep the typed spelling); the nearest one decides.
+    from server.services import workspace_paths
+    holding = [r for r in readable if _contained(resolved, r) or workspace_paths._within(resolved, r)]
     root = max(holding, key=lambda r: len(r.parts), default=None)
     if root is None:
         raise NotReadable("outside")

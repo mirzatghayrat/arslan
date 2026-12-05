@@ -179,7 +179,7 @@ async def record(db, project, *, typed: bool) -> str | None:
         if typed:
             raise
         await _set(db, project.id, None)
-        return note(project.name, text, exc.why, exc.real if exc.code == "project_folder_through_link" else None)
+        return note(project.name, text, _cause(exc))
     try:
         fd, st, vol = _held(real)
     except OSError:
@@ -295,7 +295,7 @@ async def opened(db, *, project_ids=None) -> tuple[list[Opened], list[str]]:
                 judge(text)
                 cause, real = (_REPLACED if pin else "it hasn't been confirmed since this update"), None
             except Refused as exc:
-                cause, real = exc.why, (exc.real if exc.code == "project_folder_through_link" else None)
+                cause, real = _cause(exc), None
             notes.append(note(project.name, text, cause, real))
             continue
         real = Path(pin["real"])
@@ -347,9 +347,30 @@ async def turn_notice(db, conversation_id: str | None) -> str:
     return f"<project_folder_note>{notes[0].replace('for this command', 'in this conversation')}</project_folder_note>"
 
 
+_LINKED = ("a link was put where the folder was, or on the way to it, and Arslan doesn't follow it. They check the "
+           "folder in Finder and choose it again")
+
+
+def _cause(exc: Refused) -> str:
+    """A refusal's cause for a note built at use or at start-up (#1205 round 2, N1-N3): never where a link leads.
+    Anyone who can write the folder chose that target: it could be a forged line for the turn, advice to open a closed
+    folder, or the target of a link inside a folder the sandbox closes. Only a save the user typed names it (422)."""
+    return _LINKED if exc.code == "project_folder_through_link" else exc.why
+
+
+def _plain(text: str) -> str:
+    """Folder text for a note: no tag, control character or line break, and no frame marker (`untrusted`)."""
+    from server.orchestrator import untrusted
+    text = "".join(ch for ch in str(text) if ch.isprintable() and ch not in "<>")
+    return untrusted._strip_injection(text)
+
+
 def note(name: str, path: str, cause: str, real: Path | None = None) -> str:
-    """What the model reads on the step, and tells the user (#1193 round 4)."""
-    tail = (f" (if the folder is reached through a link, they enter its real path: {real})" if real is not None else "")
-    return (f"{name}'s folder ({path}) was not opened for this command: {cause}. Don't change the project's folder or "
-            "recreate it yourself, and don't work around this; tell the user. To use the folder again they open "
-            f"Projects › {name} › Edit project, check \"Which folder?\" and Save{tail}.")
+    """What the model reads on the step, and tells the user (#1193 round 4). Every part that comes from a folder or
+    the user is made plain (`_plain`); `real` is never set from a link's target (`_cause`)."""
+    name, path = _plain(name), _plain(path)
+    tail = (f" (if the folder is reached through a link, they enter its real path: {_plain(real)})"
+            if real is not None else "")
+    return (f"{name}'s folder ({path}) was not opened for this command: {_plain(cause)}. Don't change the project's "
+            "folder or recreate it yourself, and don't work around this; tell the user. To use the folder again they "
+            f"open Projects › {name} › Edit project, check \"Which folder?\" and Save{tail}.")

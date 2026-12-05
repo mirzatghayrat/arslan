@@ -560,8 +560,8 @@ xfail = 0
 # a swap for a link in four layouts with their controls, a link above, the user's own link, /tmp, a recreated folder,
 # an upgrade, un-archiving, a changed record, Messages, and the records' store closed to commands.
 ["server/test_project_folder_pin_1193.py"]
-markers = 23
-cases = 45
+markers = 25
+cases = 47
 xfail = 0
 
 # 2026-10-20 (0.1.63 S2a-1): real sandbox-exec runs — an Apple Event from the sandbox reaches no app

@@ -56,7 +56,7 @@ def _shown(path: Path, home: Path) -> str:
 def _clean(text: str) -> str:
     """Forged frame markers out: ours, the turn block's, and the data-only ones (untrusted._strip_injection)."""
     text = untrusted._strip_injection(text)
-    for tag in ("folder_rules", "turn_context"):
+    for tag in ("folder_rules", "turn_context", "project_folder_note"):
         text = text.replace(f"</{tag}", f"</{tag.replace('_', '-')}").replace(f"<{tag}", f"<{tag.replace('_', '-')}")
     return text
 
@@ -203,7 +203,8 @@ def _block(folder: Path, home: Path, *, conversation_id: str | None) -> tuple[st
     # "folder_rules>" would otherwise spell the closing tag).
     body = "\n\n".join(f"## {_clean(shown)}\n{_clean(text).strip()}" for shown, text in reversed(kept))
     if notes:
-        body += "\n\n" + "\n".join(f"(Note: {_clean(n)}.)" for n in notes)
+        # a note names a folder, and a folder's name is anyone's: one line each, no line break (#1205 round 3)
+        body += "\n\n" + "\n".join(f"(Note: {_clean(' '.join(n.split()))}.)" for n in notes)
         outside += 1
     return f"{OPEN}\n{body.strip()}\n{CLOSE}", len(kept), outside
 
