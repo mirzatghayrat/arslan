@@ -131,7 +131,7 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
         const left = leftRunning(d);
         rows.push(<div key="l" className="text-muted-foreground" data-testid="step-left-running">
           {t("process.leftRunningDetail", { list: left.map((p) => `${p.command} (pid ${p.pid})`).join(", "),
-            name: programName(left[0].command) })}</div>);
+            name: programName(left[0].command), pid: left[0].pid })}</div>);
       } else if (d.left_check === "unreadable") {
         rows.push(<div key="l" className="text-muted-foreground" data-testid="step-left-unchecked">{t("process.leftUnchecked")}</div>);
       }

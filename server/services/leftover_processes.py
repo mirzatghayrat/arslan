@@ -51,11 +51,12 @@ class Proc:
     command: str
 
 
-def _table() -> list[Proc]:
+def _table(timeout: float = 20) -> list[Proc]:
     """Every live process (zombies write nothing). Raises Unreadable unless this server itself is in it."""
     try:
         out = subprocess.run(["/bin/ps", "-axww", "-o", "pid=,ppid=,pgid=,stat=,lstart=,command="], capture_output=True,
-                             text=True, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}, check=False, timeout=20).stdout
+                             text=True, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}, check=False,
+                             timeout=timeout).stdout
     except (OSError, subprocess.SubprocessError) as exc:
         raise Unreadable(str(exc)) from exc
     procs, seen = [], set()
@@ -240,26 +241,58 @@ def _argv(pid: int) -> str | None:
     return " ".join(words) or None
 
 
-def left_by(group: int, tmpdir: str | None, since: float) -> list[Proc]:
-    """#1194: what one command left running when it returned. Only what is attributed to it: the members of its process
-    group (`group`, its shell's pid), and processes started after it (`since`) whose environment still carries its run's
-    TMPDIR (one that left the group with `setsid` but kept its environment). Never one that left its session and
-    cleared its environment: that is the stated residual. Detect only. Raises Unreadable when no process list can be
-    read; the caller says it couldn't check, never "nothing left"."""
+def processes(timeout: float = 2.0) -> list[Proc]:
+    """#1194: every live process, from libproc (a few milliseconds), or from `ps` where libproc isn't there (the frozen
+    app, another platform), bounded by `timeout`. Raises Unreadable when neither can be read."""
     try:
-        procs = _fast_table()
+        return _fast_table()
     except (OSError, AttributeError, ValueError):
-        procs = _table()                                   # Unreadable propagates
-    mine = _ours(procs)
+        return _table(timeout)
+
+
+#: Two start times of one process, read by libproc and `ps` (whole seconds), are within this.
+_SAME_PROCESS_S = 1.1
+
+
+def left_by(group: int, tmpdir: str | None, since: float, before: dict[int, float]) -> list[Proc]:
+    """#1194: what one command left running when it returned, and only what that command started (the audit on
+    d61eec095: never what a process alive before it started, such as a dev server an earlier step left, starts later).
+
+    A candidate is a member of its process group (`group`, its shell's pid) or a process whose environment carries its
+    run's TMPDIR (one that left the group with `setsid` but kept its environment), started after it (`since`, with a
+    second's slack for `ps`'s whole seconds; for a group member this also closes a reused group id). It is the
+    command's only if it wasn't running before the command began (`before`: pid to start time, `processes()` taken
+    right before the spawn), no process above it was (its parents up to this server or launchd), and no process
+    that was shares its group. Never one that left its session and cleared its environment: the stated residual.
+    Detect only. Raises Unreadable when no process list can be read: the caller says it couldn't check."""
+    procs = processes()
+    mine, by_pid = _ours(procs), {p.pid: p for p in procs}
+
+    def earlier(p: Proc) -> bool:
+        started = before.get(p.pid)
+        return started is not None and abs(started - p.started) <= _SAME_PROCESS_S
+    old_groups = {p.pgid for p in procs if earlier(p) and p.pid not in mine}
     folder = os.path.realpath(tmpdir.rstrip("/")) if tmpdir else None
+
+    def descends_from_earlier(p: Proc) -> bool:
+        seen, pid = set(), p.ppid
+        while pid > 1 and pid not in mine and pid not in seen:
+            seen.add(pid)
+            parent = by_pid.get(pid)
+            if parent is None:
+                return False
+            if earlier(parent):
+                return True
+            pid = parent.ppid
+        return False
     found = []
     for p in procs:
-        if p.pid in mine:
+        if p.pid in mine or p.started < since - 1.0 or earlier(p) or (p.pgid != group and p.pgid in old_groups):
             continue
-        if p.pgid == group:
-            found.append(p)
-        elif folder is not None and p.started >= since - 1.0:
+        ours = p.pgid == group
+        if not ours and folder is not None:
             tmp = _tmpdir(p.pid)
-            if tmp is not None and os.path.realpath(tmp.rstrip("/")) == folder:
-                found.append(p)
+            ours = tmp is not None and os.path.realpath(tmp.rstrip("/")) == folder
+        if ours and not descends_from_earlier(p):
+            found.append(p)
     return [Proc(p.pid, p.ppid, p.pgid, p.started, _argv(p.pid) or p.command) for p in found]

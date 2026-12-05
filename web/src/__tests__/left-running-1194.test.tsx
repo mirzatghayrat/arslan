@@ -44,6 +44,7 @@ describe("a command that left a process running", () => {
     const line = screen.getByTestId("step-left-running");
     expect(line).toHaveTextContent("process.leftRunningDetail");
     expect(line).toHaveTextContent('"name":"node"');
+    expect(line).toHaveTextContent('"pid":4123');
     expect(line).toHaveTextContent("/usr/local/bin/node server.js (pid 4123)");
   });
 
@@ -60,6 +61,7 @@ describe("a command that left a process running", () => {
         expect(m[key], `${lang} ${key}`).toBeTruthy();
       }
       expect(m.leftRunningDetail, lang).toContain("{{name}}");
+      expect(m.leftRunningDetail, lang).toContain("{{pid}}");
       expect(m.leftRunningDetail, lang).toContain("{{list}}");
       expect(m.leftRunning_other, lang).toContain("{{first}}");
     }

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,9 @@ from server.services import command_sandbox, leftover_processes, run_process, te
 
 MAC = pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt and libproc are macOS-only")
 PY = os.path.realpath(sys.executable)
+#: This session's own token: another run of this file on the same Mac (a review) never ends our processes,
+#: nor we its.
+TOKEN = f"T1194{uuid.uuid4().hex[:8]}"
 
 
 @pytest.fixture
@@ -32,7 +36,7 @@ def work(tmp_path, monkeypatch):
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(tempfile, "tempdir", str((tmp_path / "T").resolve()))
     yield home / "W"
-    subprocess.run(["/usr/bin/pkill", "-9", "-f", "TOKEN-1194-"], capture_output=True)
+    subprocess.run(["/usr/bin/pkill", "-9", "-f", TOKEN], capture_output=True)
 
 
 async def _run(work: Path, command: str) -> dict:
@@ -48,35 +52,35 @@ def _alive(token: str) -> list[str]:
 @MAC
 async def test_a_process_left_in_the_commands_group_is_told(work):
     """It drops TMPDIR (`env -u`), so only its process group ties it to this command."""
-    out = await _run(work, f"/usr/bin/env -u TMPDIR {PY} -c 'import time; time.sleep(300)' TOKEN-1194-group "
+    out = await _run(work, f"/usr/bin/env -u TMPDIR {PY} -c 'import time; time.sleep(300)' {TOKEN}-group "
                            ">/dev/null 2>&1 & echo started")
     print("PROBE group:", out.get("left_running"), out.get("note"))
-    assert _alive("TOKEN-1194-group")                       # CONTROL: it is running
+    assert _alive(f"{TOKEN}-group")                       # CONTROL: it is running
     assert out["ok"] and "started" in out["stdout"]         # the command's own result is unchanged
     left = out["left_running"]
-    assert len(left) == 1 and "TOKEN-1194-group" in left[0]["command"] and left[0]["pid"] > 0
+    assert len(left) == 1 and f"{TOKEN}-group" in left[0]["command"] and left[0]["pid"] > 0
     assert "left a process running" in out["note"] and "The user sees this on the step" in out["note"]
     assert "clears its environment isn't found" in out["note"]       # the residual, stated
-    assert _alive("TOKEN-1194-group")                       # detect only: nothing was signalled
+    assert _alive(f"{TOKEN}-group")                       # detect only: nothing was signalled
 
 
 @pytest.mark.macos
 @MAC
 async def test_a_process_that_left_its_session_but_kept_its_environment_is_told(work):
-    out = await _run(work, f"{PY} -c 'import os, time; os.setsid(); time.sleep(300)' TOKEN-1194-setsid "
+    out = await _run(work, f"{PY} -c 'import os, time; os.setsid(); time.sleep(300)' {TOKEN}-setsid "
                            ">/dev/null 2>&1 & sleep 1; echo started")
     print("PROBE setsid:", out.get("left_running"))
-    assert _alive("TOKEN-1194-setsid")
-    assert any("TOKEN-1194-setsid" in p["command"] for p in out["left_running"])
+    assert _alive(f"{TOKEN}-setsid")
+    assert any(f"{TOKEN}-setsid" in p["command"] for p in out["left_running"])
 
 
 @pytest.mark.macos
 @MAC
 async def test_one_that_left_its_session_and_cleared_its_environment_isnt_found_the_stated_residual(work):
     out = await _run(work, f"/usr/bin/env -i {PY} -c 'import os, time; os.setsid(); time.sleep(300)' "
-                           "TOKEN-1194-envi >/dev/null 2>&1 & sleep 1; echo started")
+                           f"{TOKEN}-envi >/dev/null 2>&1 & sleep 1; echo started")
     print("PROBE env -i:", out.get("left_running"), out.get("left_check"))
-    assert _alive("TOKEN-1194-envi")                        # CONTROL: it is running
+    assert _alive(f"{TOKEN}-envi")                        # CONTROL: it is running
     assert not out.get("left_running") and "left_check" not in out
 
 
@@ -90,12 +94,12 @@ async def test_a_dev_server_the_user_asked_for_is_shown_as_a_plain_fact(work):
     if not npm:
         pytest.skip("npm isn't installed")
     (work / "package.json").write_text('{"name": "d", "version": "1.0.0", "scripts": {"dev": '
-                                       '"node -e \\"setInterval(() => {}, 1000)\\" TOKEN-1194-dev"}}')
+                                       '"node -e \\"setInterval(() => {}, 1000)\\" ' + TOKEN + '-dev"}}')
     out = await _run(work, f"{npm} run dev >/dev/null 2>&1 & sleep 2; echo started")
     print("PROBE dev:", out.get("left_running"), out.get("note"))
-    if not _alive("TOKEN-1194-dev"):
+    if not _alive(f"{TOKEN}-dev"):
         pytest.skip(f"npm didn't start in the sandbox here: {out.get('stderr', '')[-200:]}")
-    assert any("TOKEN-1194-dev" in p["command"] or "npm" in p["command"] for p in out["left_running"])
+    assert any(f"{TOKEN}-dev" in p["command"] or "npm" in p["command"] for p in out["left_running"])
     assert "Arslan didn't stop it" in out["note"] and "mention it if they didn't ask" in out["note"]
 
 
@@ -114,7 +118,7 @@ async def test_an_earlier_commands_leftover_isnt_pinned_on_a_later_command(work)
     command's step."""
     from server.services import execution_context
     with execution_context.bind_run(911940):
-        first = await _run(work, f"{PY} -c 'import os, time; os.setsid(); time.sleep(300)' TOKEN-1194-earlier "
+        first = await _run(work, f"{PY} -c 'import os, time; os.setsid(); time.sleep(300)' {TOKEN}-earlier "
                                  ">/dev/null 2>&1 & sleep 1; echo ok")
         assert first["left_running"]                        # CONTROL: told on its own step
         await asyncio.sleep(1.5)
@@ -122,6 +126,8 @@ async def test_an_earlier_commands_leftover_isnt_pinned_on_a_later_command(work)
     assert "left_running" not in later, later.get("left_running")
 
 
+@pytest.mark.macos
+@MAC
 @pytest.mark.parametrize("failure", [leftover_processes.Unreadable("no table"), RuntimeError("libproc misbehaved")])
 async def test_a_detector_failure_never_fails_the_command_and_is_said(work, monkeypatch, failure):
     def broken(*_a, **_k):
@@ -134,6 +140,8 @@ async def test_a_detector_failure_never_fails_the_command_and_is_said(work, monk
     assert "nothing" not in out["note"].lower()
 
 
+@pytest.mark.macos
+@MAC
 async def test_a_slow_detector_is_cut_off_and_said(work, monkeypatch):
     monkeypatch.setattr(leftover_processes, "left_by", lambda *_a, **_k: time.sleep(5) or [])
     began = time.monotonic()
@@ -145,18 +153,18 @@ async def test_a_slow_detector_is_cut_off_and_said(work, monkeypatch):
 @MAC
 def test_the_ps_fallback_finds_the_same_when_libproc_isnt_there(work, monkeypatch):
     """The frozen app or another platform without libproc: the detector reads `ps` instead and finds the same."""
-    proc = subprocess.Popen([PY, "-c", "import time; time.sleep(300)", "TOKEN-1194-fallback"], start_new_session=True,
+    proc = subprocess.Popen([PY, "-c", "import time; time.sleep(300)", f"{TOKEN}-fallback"], start_new_session=True,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(0.3)
-        fast = leftover_processes.left_by(proc.pid, None, time.time() - 5)
+        fast = leftover_processes.left_by(proc.pid, None, time.time() - 5, {})
 
         def no_libproc():
             raise OSError("dlopen(/usr/lib/libproc.dylib) failed")
         monkeypatch.setattr(leftover_processes, "_fast_table", no_libproc)
-        slow = leftover_processes.left_by(proc.pid, None, time.time() - 5)
+        slow = leftover_processes.left_by(proc.pid, None, time.time() - 5, {})
         assert [p.pid for p in fast] == [p.pid for p in slow] == [proc.pid]
-        assert "TOKEN-1194-fallback" in fast[0].command and "TOKEN-1194-fallback" in slow[0].command
+        assert f"{TOKEN}-fallback" in fast[0].command and f"{TOKEN}-fallback" in slow[0].command
     finally:
         proc.kill()
 
@@ -167,9 +175,10 @@ def test_the_check_costs_a_few_milliseconds(work):
     costs = []
     for _ in range(9):
         began = time.perf_counter()
-        leftover_processes.left_by(os.getpgrp(), os.environ.get("TMPDIR"), time.time())
+        before = {p.pid: p.started for p in leftover_processes.processes()}
+        leftover_processes.left_by(os.getpgrp(), os.environ.get("TMPDIR"), time.time(), before)
         costs.append((time.perf_counter() - began) * 1000)
-    print("PROBE cost ms, median:", round(statistics.median(costs), 1), "max:", round(max(costs), 1))
+    print("PROBE cost ms (the snapshot before and the check after), median:", round(statistics.median(costs), 1), "max:", round(max(costs), 1))
     assert statistics.median(costs) < 50
 
 
@@ -182,3 +191,64 @@ def test_the_step_view_carries_what_was_left_or_that_it_couldnt_check():
     assert unchecked["left_check"] == "unreadable" and "left_running" not in unchecked
     plain = run_process.plain("run_command", {"command": "true"}, {"exit_code": 0}, ok=True)
     assert "left_running" not in plain and "left_check" not in plain
+
+
+
+#: A leftover server starting two kinds of worker: one in a session of its own (only its parent ties it to the server),
+#: and one handed off through a shell that exits (launchd adopts it; only its group ties it to the server).
+_SERVER = """
+import os, subprocess, sys, time
+for _ in range(60):
+    subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)', '{TOKEN}-worker'], start_new_session=True)
+    subprocess.run(['/bin/sh', '-c', sys.executable + " -c 'import time; time.sleep(4)' {TOKEN}-worker >/dev/null 2>&1 &"])
+    time.sleep(0.3)
+"""
+
+
+@pytest.mark.macos
+@MAC
+@pytest.mark.parametrize("left_session", [False, True])
+async def test_what_an_earlier_leftover_starts_later_is_never_pinned_on_a_later_command(work, left_session):
+    """The audit on d61eec095 (F1): step 1 leaves a server that starts a worker every 0.3 s (as `npm run dev` starts
+    esbuild on a rebuild); step 2 runs while workers keep starting. Its step lists none of them: they descend from a
+    process that was running before it began. CONTROL: step 1 is told the server; workers do start during step 2."""
+    from server.services import execution_context
+    (work / "server.py").write_text(_SERVER.replace("{TOKEN}", TOKEN))
+    start = "os.setsid(); " if left_session else ""
+    with execution_context.bind_run(911941):
+        first = await _run(work, f"{PY} -c \"import os, runpy; {start}runpy.run_path('server.py')\" {TOKEN}-server "
+                                 ">/dev/null 2>&1 & sleep 1; echo ok")
+        # CONTROL: step 1 is told what it started (the server, and the workers it started already)
+        assert any(TOKEN in p["command"] for p in first["left_running"]), first.get("left_running")
+        before = set(_alive(f"{TOKEN}-worker"))
+        later = await _run(work, "sleep 2; echo later")
+        during = set(_alive(f"{TOKEN}-worker")) - before
+    print("PROBE F1:", left_session, "workers started during step 2:", len(during), "told:", later.get("left_running"))
+    assert during                                           # CONTROL: workers did start while step 2 ran
+    assert "left_running" not in later, later["left_running"]
+
+
+@pytest.mark.macos
+@MAC
+async def test_a_secret_in_a_leftovers_command_line_is_taken_off(work):
+    out = await _run(work, f"{PY} -c 'import time; time.sleep(300)' {TOKEN}-secret "
+                           "--api-key=sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAA https://user:pass@example.com/x "
+                           ">/dev/null 2>&1 & echo started")
+    shown = out["left_running"][0]["command"] + out["note"]
+    print("PROBE secret:", out["left_running"][0]["command"])
+    assert f"{TOKEN}-secret" in shown                     # CONTROL: it is the process
+    assert "sk-ant-api03" not in shown and "user:pass" not in shown
+
+
+
+@pytest.mark.macos
+@MAC
+async def test_a_snapshot_that_cant_be_taken_is_said_never_a_guess(work, monkeypatch):
+    """Without the processes running before it began, what a command started can't be told apart: the step says
+    Arslan couldn't check, and the command's result is unchanged."""
+    async def no_snapshot():
+        return None                 # as `_before` returns when the process list couldn't be read before the spawn
+    monkeypatch.setattr(terminal_exec, "_before", no_snapshot)
+    out = await _run(work, f"{PY} -c 'import time; time.sleep(300)' {TOKEN}-nosnap >/dev/null 2>&1 & echo fine")
+    assert out["ok"] and "fine" in out["stdout"]
+    assert out["left_check"] == "unreadable" and "left_running" not in out

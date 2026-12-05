@@ -534,7 +534,9 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         command_sandbox.check_pins(profile)        # SBX-9: the roots are still the folders the profile names
     except root_pin.Swapped as exc:
         return _swapped(cwd, mode, exc)
-    began = time.time()          # #1194: a process started from here on, carrying this run's TMPDIR, is this command's
+    # #1194: what is running before it starts, so only what this command started is told on its step (`_tell_left`)
+    before = await _before()
+    began = time.time()
     proc = await asyncio.create_subprocess_exec(
         *prefix, *SHELL, "-c", command, cwd=str(cwd), env=env,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -610,17 +612,51 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["ended_left_running"] = True
     if unread_left and not timed_out:       # #1149 round 2: told what was ended
         result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
-    await _tell_left(result, proc.pid, env.get("TMPDIR"), began)
+    await _tell_left(result, proc.pid, env.get("TMPDIR"), began, before)
     return result
 
 
-async def _tell_left(result: dict, group: int, tmpdir: str | None, began: float) -> None:
-    """#1194: what this command left running, on its result (the step shows it, `run_process`; the model gets
-    LEFT_NOTE). Detect only: nothing is signalled. A check that fails or takes too long never fails or delays the
-    command beyond its bound: the result says it couldn't check (`left_check`), never that nothing was left."""
+#: #1194 audit: the check's own threads, so a slow `ps` never holds the shared default executor.
+_LEFT_POOL = None
+
+
+async def _in_pool(fn, *args, bound: float = 2.0):
+    global _LEFT_POOL
+    if _LEFT_POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _LEFT_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="left-running")
+    return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(_LEFT_POOL, fn, *args), bound)
+
+
+async def _before() -> dict[int, float] | None:
+    """#1194: pid to start time of what is running before a command starts; None when it can't be read (then the
+    step says Arslan couldn't check)."""
     from server.services import leftover_processes
     try:
-        left = await asyncio.wait_for(asyncio.to_thread(leftover_processes.left_by, group, tmpdir, began), 2.0)
+        return {p.pid: p.started for p in await _in_pool(leftover_processes.processes)}
+    except Exception:  # noqa: BLE001 — never fails or delays the command: said on the step instead
+        return None
+
+
+def _cleaned(command: str, limit: int) -> str:
+    """#1194 audit: a leftover's command line as the step and the model see it, a secret or a url's sign-in taken off
+    (content_policy's screen, then card_purpose's `shown_words`, as the cards do), then cut."""
+    from arslan.companion.content_policy import without_credentials
+    from server.services import card_purpose
+    return card_purpose.shown_words(without_credentials(command))[:limit]
+
+
+async def _tell_left(result: dict, group: int, tmpdir: str | None, began: float, before: dict | None) -> None:
+    """#1194: what this command left running, on its result (the step shows it, `run_process`; the model gets
+    LEFT_NOTE). Detect only: nothing is signalled. A check that fails or takes too long never fails or delays the
+    command beyond its bound: the result says it couldn't check (`left_check`), never that nothing was left. Not told:
+    on a stop the command's group is ended and the stop is raised, with no result to carry it, so a process that left
+    the group then isn't reported (a time limit returns its result, so it is)."""
+    from server.services import leftover_processes
+    try:
+        if before is None:
+            raise leftover_processes.Unreadable("the processes running before it couldn't be read")
+        left = await _in_pool(leftover_processes.left_by, group, tmpdir, began, before)
     except Exception:  # noqa: BLE001 — Unreadable, a libproc or ps failure, the bound: said, never raised
         result["left_check"] = "unreadable"
         result["note"] = f"{result.get('note') or ''} {LEFT_UNCHECKED_NOTE}".strip()
@@ -628,10 +664,10 @@ async def _tell_left(result: dict, group: int, tmpdir: str | None, began: float)
     if not left:
         return
     shown = left[:5]
-    result["left_running"] = [{"pid": p.pid, "command": p.command[:200]} for p in shown]
+    result["left_running"] = [{"pid": p.pid, "command": _cleaned(p.command, 200)} for p in shown]
     if len(left) > len(shown):
         result["left_running_more"] = len(left) - len(shown)
-    which = ", ".join(f"pid {p.pid} ({p.command[:80]})" for p in shown) + (", …" if len(left) > len(shown) else "")
+    which = ", ".join(f"pid {p.pid} ({_cleaned(p.command, 80)})" for p in shown) + (", …" if len(left) > len(shown) else "")
     what = "a process" if len(left) == 1 else f"{len(left)} processes"
     result["note"] = f"{result.get('note') or ''} {LEFT_NOTE.format(what=what, which=which)}".strip()
 
