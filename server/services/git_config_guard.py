@@ -352,6 +352,9 @@ class Snapshot:
     #: hook-name rule waits for the include step; and the repositories whose pointer that step undid (its include moved).
     pointed: list = field(default_factory=list)
     undone: set = field(default_factory=set)
+    #: The config folders' identities at the snapshot (held or not): a folder found under another recorded name that is
+    #: one of these is the user's own repository, never the command's (`_found_instead`).
+    repo_ids: set = field(default_factory=set)
 
 
 def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False) -> Snapshot:
@@ -384,6 +387,8 @@ def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False)
             if path.parent not in saved.held and (i := _folder_id(_real_spelling(path.parent, folder))) is not None:
                 saved.unheld_ids.setdefault(path.parent, i)
         saved.include_files.update(_include_targets(files) | saved.include_files)
+        saved.repo_ids.update({(os.fstat(fd).st_dev, os.fstat(fd).st_ino) for fd in saved.held.values()},
+                              saved.unheld_ids.values())
     except BaseException:
         release(saved)
         raise
@@ -1218,7 +1223,7 @@ def _restore(saved: Snapshot, outcome: Outcome | None) -> Outcome:
                 outcome.reverted.extend(reverted)
     if seen is not None:
         first = seen
-        if outcome.reverted or outcome.restored or outcome.replaced:
+        if outcome.reverted or outcome.restored or outcome.replaced or outcome.found_instead:
             try:                                      # judged on what git reads after the put-back
                 seen = _survey(_walk(saved.folder, saved.closed)[1])
             except GuardError:
@@ -1314,12 +1319,14 @@ def _put(outcome: Outcome, saved: Snapshot, path: Path, data: bytes | None, mode
 
 
 def _found_instead(saved: Snapshot, outcome: Outcome, path: Path, scratch: Path) -> None:
-    """#1187 (the audit's name-trade row): when `path`'s name now leads to another folder than the one read at the
-    snapshot (the command, or a process it left, put another repository there: three renames trade two names), the
-    user's saved settings are never written into it, and it isn't left as the command made it: the settings in its
-    config that name a program are taken out, as for a new repository, through a descriptor on that folder (its config
-    as it was is kept in the quarantine folder), so git under that name reads none of them, and the hooks check then
-    sees the hooks folder git uses there. Its repository waits for a full check."""
+    """#1187 (the audit's name-trade rows): when `path`'s name now leads to another folder than the one read at the
+    snapshot, the user's saved settings are never written into it. If that folder is itself one of the snapshot's
+    repositories (by identity: two of the user's own traded names), its own settings are left as they are. Otherwise it
+    is the command's, and whatever its config is (one file, a second name of another, a link, past the size limit,
+    unreadable), the config entry under that name is replaced through a descriptor on that folder, never read through:
+    by git's bytes with every setting that names a program taken out where it can be read, else by an empty config. A
+    regular file's old bytes are kept in the quarantine folder (a second name's other name, or a link's target, is left
+    as it is); the hooks check then sees the hooks folder git uses there. Its repository waits for a full check."""
     recorded = saved.held.get(path.parent)
     want = (os.fstat(recorded).st_dev, os.fstat(recorded).st_ino) if recorded is not None else \
         saved.unheld_ids.get(path.parent)
@@ -1330,35 +1337,59 @@ def _found_instead(saved: Snapshot, outcome: Outcome, path: Path, scratch: Path)
     except OSError:
         return                                  # nothing there now (or a link): nothing git reads by that name
     try:
-        if (os.fstat(fd).st_dev, os.fstat(fd).st_ino) == want:
+        found = (os.fstat(fd).st_dev, os.fstat(fd).st_ino)
+        if found == want:
             return
-        outcome.unresolved.setdefault(_owner(saved, path), "another folder is under its name since the command")
-        saved.stuck.add(_owner(saved, path))
+        owner = _owner(saved, path)
+        if found in saved.repo_ids:
+            outcome.unresolved.setdefault(owner, "another of the repositories checked before the command is now under "
+                                                 "its name")
+            return                              # the user's own: its settings are its own
+        outcome.unresolved.setdefault(owner, "another folder is under its name since the command")
+        saved.stuck.add(owner)
+        after, mode, what = None, 0o644, "it couldn't be read"
         try:
-            cfd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
-        except OSError:
-            return
-        try:
-            st = os.fstat(cfd)
-            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > _MAX_CONFIG:
-                return
-            after = os.read(cfd, _MAX_CONFIG + 1)
-        finally:
-            os.close(cfd)
-        try:
-            data, reverted = _revised(path, None, after, scratch)
-        except GuardError:
-            return
-        if not reverted:
-            return
-        from server.config import data_dir
-        base = QUARANTINE or Path(os.path.abspath(data_dir())) / "quarantine" / "git-hooks"
-        kept = base / f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(4)}"
-        kept.mkdir(parents=True, mode=0o700)
-        (kept / "0-config").write_bytes(after)
-        _replace(path, data, stat.S_IMODE(st.st_mode), fd)
-        outcome.found_instead.append(f"{_relative(path, saved.folder)} (its config as it was: {kept / '0-config'})")
-        outcome.reverted.extend(reverted)
+            entry = os.lstat(path.name, dir_fd=fd)
+        except FileNotFoundError:
+            return                              # no config there: git reads nothing of the command's
+        if stat.S_ISLNK(entry.st_mode):
+            what = f"it was a link to {os.readlink(path.name, dir_fd=fd)}"
+        elif stat.S_ISREG(entry.st_mode):
+            mode = stat.S_IMODE(entry.st_mode)
+            try:
+                cfd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+            except OSError:
+                cfd = None
+            if cfd is not None:
+                try:
+                    st = os.fstat(cfd)
+                    if os.path.samestat(st, entry) and st.st_size <= 4 * _MAX_CONFIG:
+                        after = b""
+                        while chunk := os.read(cfd, 1 << 20):
+                            after += chunk
+                finally:
+                    os.close(cfd)
+            if entry.st_nlink > 1:
+                what = "it was a second name of another file, which keeps it"
+        data = b""
+        if after is not None and len(after) <= _MAX_CONFIG and entry.st_nlink == 1:
+            try:
+                data, reverted = _revised(path, None, after, scratch)
+            except GuardError:
+                data, reverted = b"", []
+            if data is None and not reverted:
+                return                          # nothing in it names a program: git's file stays
+            outcome.reverted.extend(reverted)
+        kept = ""
+        if after is not None:
+            from server.config import data_dir
+            base = QUARANTINE or Path(os.path.abspath(data_dir())) / "quarantine" / "git-hooks"
+            box = base / f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(4)}"
+            box.mkdir(parents=True, mode=0o700)
+            (box / "0-config").write_bytes(after)
+            kept = f"its config as it was: {box / '0-config'}"
+        _replace(path, data or b"", mode, fd)       # renamed over the name: a link or a second name is replaced
+        outcome.found_instead.append(f"{_relative(path, saved.folder)} ({kept or what})")
     finally:
         os.close(fd)
 

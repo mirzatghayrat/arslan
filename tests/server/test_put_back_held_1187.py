@@ -664,3 +664,69 @@ def test_a_repository_the_command_made_that_trades_names_with_the_users_is_neutr
     assert ((ws / "new.git" / "config") if bare else (ws / "new.git" / ".git" / "config")).read_bytes() == theirs
     assert "remote.origin.url" not in _git(ws / "other.git", "config", "--list", check=False).stdout   # none of theirs
     assert Path(os.path.realpath(ws / "other.git")) in outcome.unresolved
+
+
+def _by_inode(folder: Path, inode: int) -> Path:
+    return next(p for p in folder.iterdir() if p.stat().st_ino == inode)
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("variant", ["A: a second name", "B: a link", "C: past the size limit"])
+def test_a_traded_repository_s_config_of_any_shape_is_replaced_by_name(home, variant):  # noqa: F811
+    """The audit's rows A to C: as the name-trade row, but before the trade the command makes new.git's config a
+    second name (`ln config ../cfg2`), a link (to `../realcfg`), or pads it past 1 MiB. Whatever it is, under the name
+    other.git git reads none of the command's settings and finds no hook it planted; the user's folder keeps its
+    config; none of the user's settings are written into the command's folder."""
+    ws = home / "ws"
+    ws.mkdir()
+    _git(ws, "init", "-q", "--bare", "--template=", "other.git")
+    _git(ws / "other.git", "config", "remote.origin.url", "https://example.invalid/theirs.git")
+    theirs, inode = (ws / "other.git" / "config").read_bytes(), (ws / "other.git").stat().st_ino
+    saved = g.snapshot(ws, grant=False, view=True)
+    _git(ws, "init", "-q", "--bare", "--template=", "new.git")
+    for key, value in (("core.hooksPath", "../evilhooks"), ("core.sshCommand", "sh -c evil-ssh"),
+                       ("core.alternateRefsCommand", "sh -c evil-alt")):
+        _git(ws / "new.git", "config", key, value)
+    _plant(ws / "new.git" / "hooks", "post-receive", home / "RAN")
+    _plant(ws / "evilhooks", "update", home / "RAN")
+    if variant.startswith("A"):
+        os.link(ws / "new.git" / "config", ws / "cfg2")
+    elif variant.startswith("B"):
+        os.rename(ws / "new.git" / "config", ws / "realcfg")
+        (ws / "new.git" / "config").symlink_to("../realcfg")
+    else:
+        with open(ws / "new.git" / "config", "a") as f:
+            f.write("# pad pad pad pad pad pad pad pad pad pad pad pad pad pad pad\n" * 20000)
+    os.rename(ws / "other.git", ws / "zz-keep")
+    os.rename(ws / "new.git", ws / "other.git")
+    os.rename(ws / "zz-keep", ws / "new.git")
+    outcome = g.restore(saved)
+    for key in ("core.hooksPath", "core.sshCommand", "core.alternateRefsCommand", "remote.origin.url"):
+        assert _git(ws / "other.git", "config", "--get", key, check=False).stdout == "", (key, outcome.message())
+    assert not (ws / "other.git" / "hooks" / "post-receive").exists() and outcome.found_instead, outcome.message()
+    assert (_by_inode(ws, inode) / "config").read_bytes() == theirs
+    if variant.startswith("A"):
+        assert b"evil-ssh" in (ws / "cfg2").read_bytes()          # the other name keeps the file: nothing lost
+
+
+@pytest.mark.macos
+def test_two_of_the_user_s_own_repositories_trading_names_keep_their_own_settings(home):  # noqa: F811
+    """The audit's row D (its P3): the user's other.git and second.git trade names. A folder found under a recorded
+    name that is itself one of the snapshot's repositories is the user's: each keeps the config it had; nothing is
+    taken out and nothing of the other's is written into it."""
+    ws = home / "ws"
+    ws.mkdir()
+    configs = {}
+    for name, url, key in (("other.git", "theirs", "user-key-other"), ("second.git", "second", "user-key-second")):
+        _git(ws, "init", "-q", "--bare", "--template=", name)
+        _git(ws / name, "config", "remote.origin.url", f"https://example.invalid/{url}.git")
+        _git(ws / name, "config", "core.sshCommand", f"ssh -i {key}")
+        configs[(ws / name).stat().st_ino] = (ws / name / "config").read_bytes()
+    saved = g.snapshot(ws, grant=False, view=True)
+    os.rename(ws / "other.git", ws / "zz-keep")
+    os.rename(ws / "second.git", ws / "other.git")
+    os.rename(ws / "zz-keep", ws / "second.git")
+    outcome = g.restore(saved)
+    for inode, config in configs.items():
+        assert (_by_inode(ws, inode) / "config").read_bytes() == config, outcome.message()
+    assert outcome.found_instead == [] and outcome.reverted == [], outcome.message()
