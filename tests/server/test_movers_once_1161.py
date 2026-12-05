@@ -5,6 +5,7 @@ touched."""
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -402,7 +403,7 @@ def _image(tmp_path: Path, fs: str, name: str) -> Path:
     """A scratch disk image of `fs`, attached at a folder in `tmp_path` (detached by the fixture below)."""
     image, mount = tmp_path / f"{name}.dmg", tmp_path / "mnt" / name
     mount.mkdir(parents=True)
-    subprocess.run(["/usr/bin/hdiutil", "create", "-quiet", "-size", "32m", "-fs", fs, "-volname", name, str(image)],
+    subprocess.run(["/usr/bin/hdiutil", "create", "-quiet", "-size", "64m", "-fs", fs, "-volname", name, str(image)],
                    check=True, capture_output=True)
     subprocess.run(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(mount), str(image)],
                    check=True, capture_output=True)
@@ -427,11 +428,12 @@ def images(tmp_path):
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil is macOS-only")
-def test_smart8_on_exfat_refuses_and_on_apfs_makes_its_trash_through_the_disk(images, scratch_home, tmp_path,
-                                                                               monkeypatch):
-    """P3-2 and P3-6: on exFAT a rename can't refuse to replace an item, so SMART-8 refuses ("not moved"), never
-    risking an earlier Trash item; on an APFS disk whose `.Trashes` has no folder for this user yet, it is made
-    (0700) through the held `.Trashes`, and the item goes there."""
+def test_smart8_on_exfat_goes_in_under_a_random_name_and_on_apfs_makes_its_trash_through_the_disk(
+        images, scratch_home, tmp_path, monkeypatch):
+    """P3-6, and #1181 redo: on exFAT a rename can't refuse to replace an item, so the item goes into that disk's
+    Trash once, under its name with a 128-bit random ending (never over an earlier Trash item), as beta.1 moved it
+    there; on an APFS disk whose `.Trashes` has no folder for this user yet, it is made (0700) through the held
+    `.Trashes`, and the item goes there under its own name."""
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     uid = str(os.getuid())
     exfat, apfs = images("ExFAT", "EXF"), images("APFS", "APF")
@@ -439,7 +441,9 @@ def test_smart8_on_exfat_refuses_and_on_apfs_makes_its_trash_through_the_disk(im
         (disk / ".Trashes").mkdir()
         (disk / "x.txt").write_text("x")
     out = delete_to_trash.move(f"rm {exfat / 'x.txt'}", exfat)
-    assert not out["ok"] and (exfat / "x.txt").exists() and "nothing was moved" in out["note"]
+    landed = [n for n in os.listdir(exfat / ".Trashes" / uid) if not n.startswith("._")]
+    assert out["ok"] and not (exfat / "x.txt").exists() and len(landed) == 1, (out, landed)
+    assert re.fullmatch(r"x\.txt [0-9a-f]{32}", landed[0]) and (exfat / ".Trashes" / uid / landed[0]).read_text() == "x"
     out = delete_to_trash.move(f"rm {apfs / 'x.txt'}", apfs)
     assert out["ok"] and (apfs / ".Trashes" / uid / "x.txt").read_text() == "x"
     assert os.stat(apfs / ".Trashes" / uid).st_mode & 0o777 == 0o700

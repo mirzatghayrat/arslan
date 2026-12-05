@@ -114,7 +114,10 @@ def test_another_disk_without_a_trash_is_refused_and_nothing_is_copied(home, tmp
         return Stat(st, 999) if str(tmp_path / "ext") in str(path) else st
     monkeypatch.setattr(dt.os, "lstat", lstat)
     out = dt.move(f"rm -r {target}", tmp_path)
-    assert not out["ok"] and "no Trash" in out["stderr"] and (target / "notes.txt").exists()
+    # #1181 review: the stand-in makes the item's own disk differ from its folder's, which is what a disk mounted at
+    # its name looks like; that is refused first, as "no Trash" is
+    assert not out["ok"] and (target / "notes.txt").exists()
+    assert "no Trash" in out["stderr"] or "another disk mounted there" in out["stderr"]
 
 
 # ── Arslan never empties the Trash ───────────────────────────────────────────
@@ -197,7 +200,7 @@ class _Exec:
         self.denied_first = denied_first
 
     async def execute(self, args):
-        self.ran.append(dt.TRASH.get())
+        self.ran.append(dt.TRASH.get() is not None)
         if self.denied_first and len(self.ran) == 1:
             return {"ok": False, "exit_code": 1, "stdout": "", "stderr": "", "sandbox_denied": True}
         return {"ok": True, "exit_code": 0, "stdout": "", "stderr": ""}
@@ -285,7 +288,7 @@ async def test_the_executor_moves_and_never_runs_the_command(home, tmp_path, mon
     monkeypatch.setattr(checkpoints, "ensure", nothing)
     monkeypatch.setattr(terminal_exec, "run", never)
     old = _folder(tmp_path / "outside" / "old")
-    token = dt.TRASH.set(True)
+    token = dt.TRASH.set(dt.decide(f"rm -r {old}", ws))         # the card's decision, as the tool loop sets it
     try:
         out = await RunCommandExecutor().execute({"command": f"rm -r {old}"})
     finally:
@@ -444,10 +447,11 @@ def test_another_disks_trash_that_is_a_link_is_refused(home, tmp_path, monkeypat
 
 @pytest.mark.parametrize("command,mode", [
     ("rm -rf ~/.arslan", "protected"), ("rm -rf ~/Library", "protected"), ("rm -rf ~/old ~/.arslan/secret_key", "protected"),
-    ("rm -rf ~/old", "trash"), ("rm -rf .arslan", "trash"),        # relative: resolved only when allowed, then refused
+    ("rm -rf ~/old", "trash"),
+    ("rm -rf .arslan", "no_folder"),        # #1181 review (P3-6): relative with no run folder: refused before any card
 ])
 def test_the_card_says_when_arslan_s_own_files_are_among_the_targets(protected, command, mode):
-    assert dt.card_mode(command, outside=True) == mode
+    assert dt.decide(command).mode == mode
 
 
 async def test_a_card_with_a_protected_target_still_moves_the_rest(monkeypatch, protected):
@@ -536,6 +540,6 @@ async def test_both_titles_carry_the_mode(tmp_path, monkeypatch):
                                   "/./.vol/16777220/12345/f", "/private/../.vol/16777220/12345/f"])
 def test_a_file_by_device_and_inode_stays_where_it_is(word, tmp_path):
     """What it is can't be read from its name, whichever way the path spells it, so it's treated as Arslan's own."""
-    assert dt.card_mode(f"rm {word}", outside=True) == "protected"
+    assert dt.decide(f"rm {word}").mode == "protected"
     out = dt.move(f"rm {word}", tmp_path)
     assert out["ok"] is False

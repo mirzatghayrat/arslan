@@ -536,6 +536,15 @@ class CommandPlan:
     kept_for_comment: bool = False  # kept wrapped only for its comments, outside a sub-session: the hint says so
     network: dict = field(default_factory=dict)     # {"offline", "note"} after outside content
     deletes_outside: bool = False
+    #: #1173: what the delete's card said allow does (`delete_to_trash.decide`, a `Decision`): "trash", "protected" or
+    #: "renamed" moves its targets to the Trash; "permanent" deletes them through the folders the card judged when the
+    #: command was read with certainty (#1181 redo), and otherwise runs the command itself. Decided once, before the
+    #: card; None when no delete card is decided (in the sandbox, the sandbox's own card).
+    trash_decision: object = None
+
+    @property
+    def trash_mode(self) -> str:
+        return getattr(self.trash_decision, "mode", "")
     confined: bool = False
     offline_reason: str = ""        # S2a-3 step 3: why it runs offline with no card (`unreadable`), for SBX-8's count
     #: v0.1.66 (loosening 2): an unread command with no card runs online, judged by destination (`net_policy.Run.unread`)
@@ -709,6 +718,7 @@ class _Draft:
     own: bool = False                  # SUB5c: a sub-session's command, which writes only in its own folder
     sandbox_on: bool = False
     deletes_outside: bool = False      # SMART-8: an allowed delete outside the working folder; the sandbox holds it
+    trash_decision: object = None      # #1173: `delete_to_trash.decide`, once, for the card and the execute stage
     confined: bool = False
     wants_out: bool = False            # the call asks to leave the sandbox (`outside_sandbox: true`)
     outside_grant: object = None       # S4a: this conversation's stored grant to leave the sandbox, as first read
@@ -740,15 +750,19 @@ class _Draft:
                            sandbox_on=self.sandbox_on, unwrapped=self.unwrapped, kept_wrapped=self.kept_wrapped,
                            kept_for_comment=self._kept_for_comment(),
                            network=self.network, deletes_outside=self.deletes_outside, confined=self.confined,
+                           trash_decision=self.trash_decision,
                            offline_reason=self.offline_reason, unread_online=self.unread_online,
                            holds_run_later=self.run_outside and self.by_grant and not self.clicked,
                            holds_launchctl=(self.run_outside or not self.sandbox_on) and not self.clicked)
 
 
 def _delete_kw(d: _Draft, outside: bool) -> dict:
-    """SMART-8: how allow deletes, for the card of a delete outside the working folder."""
-    from server.services import delete_to_trash
-    return {"delete": delete_to_trash.card_mode(d.command, outside=outside or not d.confined)} if d.deletes_outside else {}
+    """SMART-8: how allow deletes, for the card of a delete outside the working folder. #1173: the mode decided once
+    (`_where_it_runs`), which the execute stage acts on too."""
+    if not d.deletes_outside:
+        return {}
+    mode = getattr(d.trash_decision, "mode", "")
+    return {"delete": mode if (outside or not d.confined) and mode else "sandboxed"}
 
 
 def _never_runs(d: _Draft) -> dict | None:
@@ -853,6 +867,20 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     # are, so an allowed delete outside the sandbox the card asked `delete-outside` for goes to the Trash where it can.
     d.deletes_outside = "delete-outside" in terminal_policy.ask_rules(command, cwd=d.cwd,
                                                                       outside=d.outside or d.wants_out)
+    if d.deletes_outside and (d.outside or d.wants_out):
+        # #1173: before any card, by the move's own checks (off the event loop: it opens folders), so the card says
+        # what allow does: to the Trash, or permanently where its disk's Trash can't be used for a reason Arslan
+        # observed. Never "allow" then "not moved". #1181 review: per target; what no single card could say honestly is
+        # refused here, before any card. #1181 redo, rule 3: only for a delete that runs outside the sandbox (or may,
+        # by the outside card); in the sandbox it keeps the sandbox's own card, and the sandbox closes every Trash.
+        import asyncio
+        from pathlib import Path
+        from server.services import delete_to_trash
+        decided = await asyncio.to_thread(delete_to_trash.decide, command, Path(d.cwd) if d.cwd is not None else None)
+        d.trash_decision = decided
+        if decided.mode in delete_to_trash.REFUSED:
+            return {"ok": False, "executed": False, "error": delete_to_trash.REFUSED[decided.mode],
+                    "note": decided.note()}
     d.out_kw = {"outside": True} if d.verdict.rule == terminal_policy.OUTSIDE_REACH[0] else {}
     # HR-3 part 1, the click-lift rule: in the sandbox the kernel holds the files that run later (HR-1). Wherever this
     # command would run outside it (a grant, the setting off, seatbelt unable to start), a write into one, by a direct

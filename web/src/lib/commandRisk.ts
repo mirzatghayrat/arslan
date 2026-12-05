@@ -51,7 +51,7 @@ export const RULES = new Set(["delete-outside", "send-mail", "send-message", "up
 /** Why the server could not read a command (server/services/command_confirm.py `UNREADABLE`), each with its line. */
 export const UNREADABLE_KINDS = new Set(["fetched-code", "script-reach", "quoting", "complex", "option-command"]);
 /** The delete modes with a line of their own; "permanent" is the rule's plain line. */
-const DELETE_MODE_LINES = new Set(["trash", "protected", "sandboxed"]);
+const DELETE_MODE_LINES = new Set(["trash", "renamed", "protected", "sandboxed"]);
 
 /**
  * The card's 「风险」 row, from what the server decided about the command (never the model's words): every terminal
@@ -72,7 +72,7 @@ export function commandRisk(f: { rule?: string; rules?: string[]; unreadable?: s
   const ordered = [...rules.filter(r => IRREVERSIBLE.has(r)), ...rules.filter(r => !IRREVERSIBLE.has(r))];
   let unknown = false;
   for (const rule of ordered) {
-    // SMART-8: how Allow deletes, from the server (`delete_to_trash.card_mode`). What goes to the Trash can come back.
+    // SMART-8: how Allow deletes, from the server (`delete_to_trash.decide`). What goes to the Trash can come back.
     if (rule === "delete-outside" && f.deleteMode && DELETE_MODE_LINES.has(f.deleteMode)) {
       keys.push({ key: `rule.delete-outside-${f.deleteMode}` });
       raise(f.deleteMode === "sandboxed" ? "irreversible" : "warn");
@@ -93,7 +93,8 @@ export function commandRisk(f: { rule?: string; rules?: string[]; unreadable?: s
 
 /** A delete that moves its targets to the Trash says so: word for word with server/services/card_purpose.py. */
 export function deletePurpose(p: Purpose, deleteMode?: string): Purpose {
-  return p.key === "delete" && (deleteMode === "trash" || deleteMode === "protected") ? { ...p, key: "toTrash" } : p;
+  return p.key === "delete" && (deleteMode === "trash" || deleteMode === "renamed" || deleteMode === "protected")
+    ? { ...p, key: "toTrash" } : p;
 }
 
 /** A purpose in the user's words: a step run on another machine says that step inside its own sentence. */

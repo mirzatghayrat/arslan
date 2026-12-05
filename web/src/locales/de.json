@@ -982,6 +982,7 @@
         "unreadable-option-command": "Führt einen Befehl aus, der in einer seiner Optionen versteckt ist (er steht im Befehl oben)",
         "unreadable-send": "Arslan kann nicht ganz lesen, was das sendet; es kann lokale Daten senden",
         "delete-outside-trash": "Legt sie in den Papierkorb; von dort kannst du sie wiederherstellen",
+        "delete-outside-renamed": "Legt sie in den Papierkorb ihres eigenen Laufwerks, unter geändertem Namen; von dort kannst du sie wiederherstellen",
         "delete-outside-protected": "Arslans eigene Daten und Schlüssel bleiben, wo sie sind; der Rest kommt in den Papierkorb",
         "delete-outside-sandboxed": "Läuft in der Sandbox; was es dort löscht, ist endgültig gelöscht"
       }

@@ -1,6 +1,6 @@
 /**
  * SMART-8 delete cards (#686): the card says what Allow really does. The mode is the server's
- * (`delete_to_trash.card_mode`), on the frame as `delete_mode`; every mode has its words, in every language, and a
+ * (`delete_to_trash.decide`), on the frame as `delete_mode`; every mode has its words, in every language, and a
  * move to the Trash never reads as a permanent delete, or the other way round.
  */
 import { describe, it, expect, vi } from "vitest";
@@ -28,6 +28,7 @@ const card = (deleteMode?: string, deleteTargets?: string[]) => render(
 describe("the risk row by delete mode", () => {
   it.each([
     ["trash", "warn", "rule.delete-outside-trash"],
+    ["renamed", "warn", "rule.delete-outside-renamed"],
     ["protected", "warn", "rule.delete-outside-protected"],
     ["sandboxed", "irreversible", "rule.delete-outside-sandboxed"],
     ["permanent", "irreversible", "rule.delete-outside"],
@@ -47,7 +48,7 @@ describe("the risk row by delete mode", () => {
 describe("the purpose by delete mode", () => {
   const read = serverSummary("rm -rf ~/old ~/older").purpose;
   it("a move to the Trash says so, with its count", () => {
-    for (const mode of ["trash", "protected"]) expect(deletePurpose(read, mode)).toEqual({ ...read, key: "toTrash" });
+    for (const mode of ["trash", "renamed", "protected"]) expect(deletePurpose(read, mode)).toEqual({ ...read, key: "toTrash" });
   });
   it("anything else stays a delete", () => {
     for (const mode of ["permanent", "sandboxed", undefined]) expect(deletePurpose(read, mode).key).toBe("delete");
@@ -61,6 +62,11 @@ describe("the card", () => {
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("runcmd.purpose.toTrash");
     expect(document.body.textContent).toContain("runcmd.risk.rule.delete-outside-trash");
     expect(document.body.textContent).not.toContain("runcmd.risk.rule.delete-outside ");
+  });
+  it("#1181 redo: a move under a changed name (exFAT, FAT) says so, and is not drawn as irreversible", () => {
+    card("renamed");
+    expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("runcmd.purpose.toTrash");
+    expect(document.body.textContent).toContain("runcmd.risk.rule.delete-outside-renamed");
   });
   it("a permanent delete keeps the delete purpose and its line", () => {
     card("permanent");
@@ -79,7 +85,7 @@ describe("every language has every line", () => {
     const run = (text as typeof en).runcmd;
     expect(run.purpose.toTrash).toBeTruthy();
     expect(run.purpose.toTrash_one).toBeTruthy();
-    for (const mode of ["trash", "protected", "sandboxed"] as const) {
+    for (const mode of ["trash", "renamed", "protected", "sandboxed"] as const) {
       expect(run.risk.rule[`delete-outside-${mode}`]).toBeTruthy();
     }
   });

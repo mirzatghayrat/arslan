@@ -438,6 +438,18 @@ markers = 2
 cases = 2
 xfail = 0
 
+# v0.1.66 (#1173, #1181 redo): the delete card says what allow does; images, O_SEARCH.
+["server/test_delete_card_outcome_1173.py"]
+markers = 6
+cases = 13
+xfail = 0
+
+# v0.1.66 (#1181 redo): the held delete under the real floor, exFAT/FAT renamed, ACLs, seatbelt rows.
+["server/test_delete_redo_1181.py"]
+markers = 7
+cases = 12
+xfail = 0
+
 ["server/test_e16_tool_cache_0166.py"]
 markers = 7
 cases = 7

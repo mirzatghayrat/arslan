@@ -389,10 +389,10 @@ async def test_the_executor_keeps_a_sub_sessions_command_in_its_folders_sandbox_
     async def closed(db):
         return False
     monkeypatch.setattr(terminal_exec, "run", run)
-    monkeypatch.setattr(delete_to_trash, "move", lambda command, cwd: trashed.append(cwd) or {"ok": True})
+    monkeypatch.setattr(delete_to_trash, "move", lambda command, cwd, card=None: trashed.append(cwd) or {"ok": True})
     monkeypatch.setattr(settings_service, "default_read_enabled", closed)
     tokens = (terminal_exec.OUTSIDE_SANDBOX.set(True), terminal_exec.UNWRAPPED.set(True),
-              delete_to_trash.TRASH.set(True))
+              delete_to_trash.TRASH.set(delete_to_trash.Decision("trash")))     # #1181 redo: the card's decision
     try:
         with pc.bind(_ctx(names)), permissions.asking_with(_no_card):
             assert (await _REAL["run_command"].execute({"command": "rm ../x"}))["ok"] is True

@@ -982,6 +982,7 @@
         "unreadable-option-command": "Exécute une commande cachée dans l'une de ses options (elle figure dans la commande ci-dessus)",
         "unreadable-send": "Arslan ne peut pas lire entièrement ce que cela envoie ; cela peut envoyer des données locales",
         "delete-outside-trash": "Les place dans la corbeille ; vous pouvez les y récupérer",
+        "delete-outside-renamed": "Les place dans la corbeille de leur propre disque, sous un nom modifié ; vous pouvez les y récupérer",
         "delete-outside-protected": "Les données et clés d'Arslan restent en place ; le reste va dans la corbeille",
         "delete-outside-sandboxed": "S'exécute dans le bac à sable ; ce qu'il y supprime est supprimé définitivement"
       }

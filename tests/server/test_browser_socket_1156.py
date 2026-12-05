@@ -510,6 +510,8 @@ STARTERS = {
     "server/services/capability_install.py": (1, "npm/pip with scripts off, for an install the user clicked"),
     "server/services/code_sandbox.py": (4, "run_python and skill scripts: the computation profile; dev-only pip"),
     "server/services/command_sandbox.py": (2, "fixed probes of seatbelt itself"),
+    "server/services/delete_held.py": (1, "#1181: the held delete's helper, under the outside floor, given only the "
+                                          "folders the card judged"),
     "server/services/file_reader.py": (1, "textutil on a file: a fixed tool"),
     "server/services/git_changes.py": (4, "git readers with hooks and fsmonitor off; gh"),
     "server/services/git_config_guard.py": (3, "git config readers in a scratch folder; /bin/chmod"),

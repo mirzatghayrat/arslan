@@ -98,9 +98,14 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             read_only = terminal_exec.READ_ONLY.set(plan.read_only)
             whose = terminal_exec.CONVERSATION.set(conversation_id if tool_key == "run_command" else None)
             # SMART-8: allowed, outside the sandbox and read with certainty: its targets go to the Trash.
-            trash = delete_to_trash.TRASH.set(tool_key == "run_command" and deletes_outside
-                                              and (outside or not confined)
-                                              and delete_to_trash.plan(command) is not None)
+            # #1173: as the card said (`plan.trash_decision`, the gate's one decision): never a move the card didn't
+            # promise. #1181 redo: a "permanent" delete Arslan read is done through the folders the card judged too; one
+            # it couldn't read (no targets held) runs as written.
+            decided = plan.trash_decision
+            acts = decided is not None and (decided.mode in ("trash", "protected", "renamed")
+                                            or (decided.mode == "permanent" and bool(decided.targets)))
+            trash = delete_to_trash.TRASH.set(decided if tool_key == "run_command" and deletes_outside
+                                              and (outside or not confined) and acts else None)
             # S2a-1 piece 2: offline after outside content (wrap-up may have set it too).
             cut = terminal_exec.OFFLINE.set(True) if network.get("offline") else None
             try:

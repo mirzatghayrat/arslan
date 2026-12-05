@@ -982,6 +982,7 @@
         "unreadable-option-command": "Runs a command hidden in one of its options (it's in the command above)",
         "unreadable-send": "Arslan can't fully read what this sends; it may send local data",
         "delete-outside-trash": "Moves them to the Trash; you can restore them from there",
+        "delete-outside-renamed": "Moves them to the Trash on their own disk, under a changed name; you can restore them from there",
         "delete-outside-protected": "Arslan's own data and keys stay where they are; the rest go to the Trash",
         "delete-outside-sandboxed": "Runs in the sandbox; what it deletes there is deleted permanently"
       }
