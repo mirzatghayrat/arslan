@@ -566,8 +566,8 @@ xfail = 0
 
 # v0.1.66 (#1187): no git setting written through a link; the fallback; held folders released and never inherited.
 ["server/test_put_back_held_1187.py"]
-markers = 8
-cases = 10
+markers = 17
+cases = 22
 xfail = 0
 
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
@@ -580,8 +580,8 @@ cases = 8
 xfail = 0
 
 ["server/test_quarantine_r2_1161.py"]
-markers = 21
-cases = 30
+markers = 22
+cases = 32
 xfail = 0
 
 ["server/test_read_file_images_1134.py"]

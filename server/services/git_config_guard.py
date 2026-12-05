@@ -247,7 +247,12 @@ def _folder_of(saved: Snapshot, path: Path) -> tuple[int, bool]:
     """The descriptor of `path`'s folder, and whether the caller closes it: held, else opened now (no link)."""
     if (fd := saved.held.get(path.parent)) is not None:
         return fd, False
-    return _open_dir(_real_spelling(path.parent, saved.folder)), True
+    fd = _open_dir(_real_spelling(path.parent, saved.folder))
+    want = saved.unheld_ids.get(path.parent)
+    if want is not None and (os.fstat(fd).st_dev, os.fstat(fd).st_ino) != want:
+        os.close(fd)                    # #1187 round 2: another folder under that name (past the cap, a swap)
+        raise OSError(errno.ELOOP, "not the folder the check before the command read")
+    return fd, True
 
 
 def _read_in(saved: Snapshot, path: Path) -> tuple[os.stat_result, bytes] | None:
@@ -338,6 +343,9 @@ class Snapshot:
     settled: set[Path] = field(default_factory=set)
     #: v5 rule 3: the repositories (real top) whose put-back couldn't be written: their pointer is still there.
     stuck: set[Path] = field(default_factory=set)
+    #: #1187 round 2: an unheld config folder's (device, inode) at the snapshot; the put-back writes there only if the
+    #: folder under that name is still it (else the repository is stuck, as for a held one moved).
+    unheld_ids: dict[Path, tuple[int, int]] = field(default_factory=dict)
 
 
 def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False) -> Snapshot:
@@ -367,6 +375,8 @@ def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False)
             if found is None or (grant and path in _BASELINES and _BASELINES[path] is None):
                 continue                                  # gone, or a new repository's whose put-back failed
             files[path], modes[path] = (grant and _BASELINES.get(path)) or (found[1], stat.S_IMODE(found[0].st_mode))
+            if path.parent not in saved.held and (i := _folder_id(_real_spelling(path.parent, folder))) is not None:
+                saved.unheld_ids.setdefault(path.parent, i)
         saved.include_files.update(_include_targets(files) | saved.include_files)
     except BaseException:
         release(saved)
@@ -870,6 +880,9 @@ class Outcome:
     neutralised: list[str] = field(default_factory=list)
     neutralised_no_bits: list[str] = field(default_factory=list)
     neutralised_links: list[str] = field(default_factory=list)
+    #: #1187 round 2: new hooks that could be neither moved nor renamed (a full disk, a name taken), made not
+    #: executable where they are, through a descriptor that is the file checked; git doesn't run them.
+    bits_off: list[str] = field(default_factory=list)
     #: #1161: what is in the quarantine folder under a name where the item checked was expected but isn't.
     unconfirmed: list[str] = field(default_factory=list)
     #: #1161: a repository's own `hooks` that was a link, renamed aside where it is (new path); nothing it pointed at
@@ -904,6 +917,8 @@ class Outcome:
         """What the model reads and the step shows: key names, hook names and paths only, never a value or content.
         "" when nothing was done."""
         parts = []
+        # #1187 round 2: a folder whose hook-named files were moved (`by_name`) is said there, once, not also as left
+        pointed = [f for f in self.pointed if not any(n.startswith(f.rstrip("/") + "/") for n in self.by_name)]
         if self.reverted:
             shown = [_clean(n) for n in self.reverted[:_NAMES_SHOWN]]
             more = len(self.reverted) - len(shown)
@@ -935,6 +950,9 @@ class Outcome:
                 (self.neutralised_no_bits, "These are on another disk than Arslan's quarantine folder, one that keeps "
                                            "no permission bits, so Arslan renamed them where they are to a name git "
                                            "never reads (they are still marked executable)"),
+                (self.bits_off, "Arslan could neither move these new git hooks into its quarantine folder nor rename "
+                                "them where they are (a full disk, or a name already there), so it took away their "
+                                "executable bits where they are, and git doesn't run them"),
                 (self.neutralised_links, "These links are on another disk than Arslan's quarantine folder, so Arslan "
                                          "renamed them where they are to a name git never reads"),
                 (self.includes_neutralised, "Config files git includes, changed by this command, are on another disk "
@@ -948,7 +966,7 @@ class Outcome:
                             "they are, so it left them as they are"),
                 (self.closed, "These got a new git hook or setting but are in a folder closed to commands, so Arslan "
                               "left them as they are"),
-                (self.pointed, "These folders only became hooks folders during this command (core.hooksPath), so "
+                (pointed, "These folders only became hooks folders during this command (core.hooksPath), so "
                                "Arslan left their files as they are"),
                 (self.linked, "These hooks folders got a new hook but git reaches them only through a link, so Arslan "
                               "left them as they are"),
@@ -960,9 +978,9 @@ class Outcome:
                 (self.unanswered, "Arslan couldn't ask git about these repositories, so they weren't checked")):
             if names:
                 wide = any(names is wide for wide in (self.includes_moved, self.neutralised, self.neutralised_no_bits,
-                                                      self.neutralised_links, self.includes_neutralised,
+                                                      self.bits_off, self.neutralised_links, self.includes_neutralised,
                                                       self.unconfirmed, self.hooks_aside, self.left, self.closed,
-                                                      self.pointed, self.linked, self.includes_left))
+                                                      pointed, self.linked, self.includes_left))
                 parts.append(f"{text}: {_shown(names, _PATH_MAX if wide else _NAME_MAX)}.")
         if self.quarantine_at:
             parts.append(f"What Arslan moved is in {self.quarantine_at}, each under its name with a number in front "
@@ -1185,7 +1203,9 @@ def _restore(saved: Snapshot, outcome: Outcome | None) -> Outcome:
             except GuardError:
                 _every(outcome, seen, real, "git couldn't be asked again after a setting was put back")
         try:
-            _check_includes(saved, seen, outcome, _check_hooks(saved, seen, outcome, real), real)
+            box = _check_hooks(saved, seen, outcome, real)
+            _check_includes(saved, seen, outcome, box, real)
+            _staged_includes(saved, seen, outcome, box, real)
             if seen is not first:
                 _put_back_hooks_path(saved, first, seen, outcome)
         except (OSError, GuardError):
@@ -1292,6 +1312,12 @@ def _named(path: Path, folder: Path) -> str:
 def _inside(path: Path, folder: Path) -> bool:
     real = Path(os.path.realpath(path))
     return real == folder or folder in real.parents
+
+
+def _closed_apart(saved: Snapshot, folder: Path) -> list[Path]:
+    """#1187 round 2 (R1): the closed folders that don't hold the work folder. A work folder inside a closed one
+    (`~/Documents/proj` with Documents off) is opened to the run, so its own hooks and includes aren't "closed"."""
+    return [p for p in (Path(os.path.realpath(q)) for q in saved.closed) if not (p == folder or p in folder.parents)]
 
 
 def _below(path: Path, saved: Snapshot, folder: Path) -> Path | None:
@@ -1415,7 +1441,7 @@ def _one_hooks_folder(where: Path, fresh: list[str], saved: Snapshot, seen: _Sur
             with contextlib.suppress(OSError):
                 probe = root_pin.open_folder(str(where))
         try:
-            closed = probe is None or project_verify._inside_closed(probe, saved.closed)
+            closed = probe is None or project_verify._inside_closed(probe, _closed_apart(saved, folder))
             if probe is not None:
                 now_id = (os.fstat(probe).st_dev, os.fstat(probe).st_ino)
         finally:
@@ -1445,7 +1471,7 @@ def _one_hooks_folder(where: Path, fresh: list[str], saved: Snapshot, seen: _Sur
         with contextlib.suppress(OSError):
             fd = root_pin.open_folder(str(where))
             try:
-                if _same(fd, seen.hook_ids.get(where)) and not project_verify._inside_closed(fd, saved.closed):
+                if _same(fd, seen.hook_ids.get(where)) and not project_verify._inside_closed(fd, _closed_apart(saved, folder)):
                     by_name(fd, where)
             finally:
                 os.close(fd)
@@ -1555,6 +1581,9 @@ def _quarantine(held: int, here: Path, name: str, box: list[Path], outcome: Outc
         try:
             _neutralise(held, here, name, outcome)
         except OSError:
+            if _bits_off(held, name, entry):      # #1187 round 2: a full disk refuses the rename, not fchmod
+                outcome.bits_off.append(str(path))
+                return "neutralised"
             outcome.left.append(str(path))      # round 2, condition 4: fails closed, never said as done
             wait("a new hook there could be neither moved nor renamed")
             return "left"
@@ -1573,6 +1602,25 @@ def _quarantine(held: int, here: Path, name: str, box: list[Path], outcome: Outc
         outcome.unconfirmed.append(str(target))
         raise unconfirmed
     return "moved"
+
+
+def _bits_off(held: int, name: str, entry: os.stat_result) -> bool:
+    """The regular file `name` in `held`, the one checked (`entry`) and with one name, made not executable through a
+    descriptor opened without following; whether its bits are now off."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=held)
+    except OSError:
+        return False
+    try:
+        st = os.fstat(fd)
+        if not (stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and os.path.samestat(st, entry)):
+            return False
+        os.fchmod(fd, stat.S_IMODE(st.st_mode) & ~0o111)
+        return not os.fstat(fd).st_mode & 0o111
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
 
 
 #: The rename into the box can't be made: another disk (EXDEV), or a disk whose rename has no RENAME_EXCL (exFAT, FAT).
@@ -1675,6 +1723,31 @@ def _check_includes(saved: Snapshot, seen: _Survey, outcome: Outcome, box: list[
                                               if what == "unsafe" else "an included file there is in a closed folder")
 
 
+def _staged_includes(saved: Snapshot, seen: _Survey, outcome: Outcome, box: list[Path], folder: Path) -> None:
+    """#1187 round 2: an include target named at the snapshot that git doesn't read now (its condition false, as
+    `onbranch:` before a later switch), new or changed during the command inside the work folder, and setting a key
+    off the allowlist, is the command's: quarantined now, as a read one is, so a later command can't make git read it.
+    Read through the one descriptor checked (`_file_read`), and parsed from a copy."""
+    read = {Path(os.path.realpath(p)) for p in seen.origins}
+    for path, was in list(saved.include_files.items()):
+        if path in read or not _inside(path, folder) or (got := _file_read(path)) is None or got[0] == was:
+            continue
+        with tempfile.TemporaryDirectory(prefix="arslan-git-staged-") as name:
+            home, copy = Path(name) / "home", Path(name) / "staged.cfg"
+            home.mkdir()
+            copy.write_bytes(got[1])
+            try:
+                values, _ = parse(copy, home)
+            except GuardError:
+                values = None                   # unreadable: not shown safe
+        if values is not None and all(allowed(key) for key in values):
+            continue
+        what = _one_include(path, saved, outcome, box, folder)
+        if what in ("moved", "neutralised"):
+            (outcome.includes_moved if what == "moved" else outcome.includes_neutralised).append(
+                f"{_named(path, folder)} (named by an include git doesn't read now)")
+
+
 def _one_include(path: Path, saved: Snapshot, outcome: Outcome, box: list[Path], folder: Path) -> str:
     """#1174: an included file whose settings changed during the command. It is moved (or, on another disk, renamed
     where it is) only when it is the run's own: changed since the snapshot, or newer than it; spelt below the work
@@ -1694,7 +1767,7 @@ def _one_include(path: Path, saved: Snapshot, outcome: Outcome, box: list[Path],
     except OSError:
         return "outside"
     try:
-        if project_verify._inside_closed(held, saved.closed):
+        if project_verify._inside_closed(held, _closed_apart(saved, folder)):
             return "closed"
         try:
             os.lstat(path.name, dir_fd=held)

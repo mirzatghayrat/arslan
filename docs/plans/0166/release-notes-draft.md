@@ -68,11 +68,14 @@ this into `docs/releases/v0.1.66.md`.
   `~/.ssh`, or an included file such as `~/.pypirc` the command made git read. And it could leave a planted hook live:
   one in a hooks folder that two repositories reach, one in a repository git didn't answer for, or one on another disk.
   Now it acts through the folder it holds open, never on anything in a folder the sandbox closes; on another disk it
-  renames them where they are so git never runs them; and whatever it can't make safe it names, and git there waits
-  for a new check (#1161, #1174). Every git setting it puts back is written through the repository's folder held open
-  from before the command (past 32 repositories, opened when it is put back, with no link anywhere on the way), never
-  by path, so a folder swapped for a link to `~/.ssh` gets nothing written there; and it
-  tells a file an include names that the command wrote from one that was there, without a clock (#1187).
+  renames them where they are, or, when even that can't be done (a full disk), takes away their executable bits, so
+  git never runs them; and whatever it can't make safe it names, and git there waits for a new check (#1161, #1174).
+  Every git setting it puts back is written through the repository's folder held open from before the command, or,
+  past 32 repositories, through the folder opened again when it is put back, with no link anywhere on the way and only
+  if it is still the folder seen before the command; so a folder swapped for a link to `~/.ssh`, or for another of
+  your repositories, gets nothing written there. It tells a file an include names that the command wrote from one that
+  was there without a clock, and judges one an `includeIf` names whose condition is false now (`onbranch:release`) when
+  the command writes it, not after a later command switches the branch (#1187).
 
 ### Changes
 
@@ -150,6 +153,11 @@ this into `docs/releases/v0.1.66.md`.
   move each back from there and drop the number in front of its name (`0-build.sh`); its mode and dates come back with
   it. Only a folder inside the working folder is affected. beta.1 did the same; telling your files apart is planned
   (#1187).
+- If a command makes a `.git` that points outside the working folder, and the git folder it points to sets
+  `core.hooksPath` to a hooks folder of one of your repositories (`app/.githooks`), Arslan renames that `.git` aside
+  but then skips that hooks folder for every repository, so a hook the same command planted there stays and runs the
+  next time you use git in that repository. beta.1 and 0.1.65 did the same; the fix is planned (#1187). Until then, if
+  a step says Arslan renamed a `.git` aside, look at the hooks folders of your repositories in that work folder.
 - If your project is in Documents and Desktop or Downloads resolves to a folder inside it, `verify` reports the
   project's test as failing ("Operation not permitted" at a `node_modules` link, exit 2). That result is about where
   the folders are, not about your project's code; nothing is read that shouldn't be. A fix follows before the release

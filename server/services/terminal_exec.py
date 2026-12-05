@@ -301,13 +301,29 @@ def _pycache():
 
 async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool):
     """`git_config_guard.snapshot` off the loop. #1187 (the audit's P2): a stop that lands while it runs can't stop the
-    thread, so whatever the snapshot then holds is released when it finishes, never left held for the process."""
+    thread, so what the snapshot holds is handed over under a lock: to this coroutine when it is still waiting, else
+    released by whichever side finishes last (the thread, or the stop), whatever cancels the wait and whatever
+    becomes of the loop."""
+    import threading
     from server.services import git_config_guard
-    task = asyncio.ensure_future(asyncio.to_thread(git_config_guard.snapshot, cwd, closed, grant=grant, view=view))
+    lock, state = threading.Lock(), {"stopped": False, "saved": None}
+
+    def work():
+        saved = git_config_guard.snapshot(cwd, closed, grant=grant, view=view)
+        with lock:
+            if not state["stopped"]:
+                state["saved"] = saved
+                return saved
+        git_config_guard.release(saved)
+        return None
     try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        task.add_done_callback(lambda t: t.cancelled() or t.exception() or git_config_guard.release(t.result()))
+        return await asyncio.to_thread(work)
+    except BaseException:
+        with lock:
+            state["stopped"] = True
+            saved, state["saved"] = state["saved"], None
+        if saved is not None:
+            git_config_guard.release(saved)
         raise
 
 

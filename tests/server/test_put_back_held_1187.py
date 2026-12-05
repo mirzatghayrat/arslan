@@ -241,10 +241,13 @@ async def test_a_stop_during_the_snapshot_releases_what_it_holds(home, monkeypat
 
 
 @pytest.mark.macos
-def test_past_the_cap_a_git_folder_replaced_by_a_file_is_said(home, monkeypatch):  # noqa: F811
-    """The audit's P3: past the cap the folder is opened at the put-back; a `.git` replaced by a plain file there
-    (ENOTDIR, on macOS too) must not read as "nothing to say": the repository is named."""
-    monkeypatch.setattr(g, "_HOLD_EACH", 0)
+@pytest.mark.parametrize("held", [False, True])
+def test_a_git_folder_replaced_by_a_file_is_said_and_put_back_where_git_reads(home, monkeypatch, held):  # noqa: F811
+    """The audit's P3: a `.git` folder replaced by a plain file (`gitdir: ../aside.git`) after the command set
+    core.hooksPath. Past the cap the folder is opened at the put-back and gets ENOTDIR (on macOS too), which must not
+    read as "nothing to say": held or not, the setting is put back where git now reads it, and the step says both
+    that and that git's metadata moved."""
+    monkeypatch.setattr(g, "_HOLD_EACH", 32 if held else 0)
     ws = home / "ws"
     repo = ws / "r"
     repo.mkdir(parents=True)
@@ -255,4 +258,235 @@ def test_past_the_cap_a_git_folder_replaced_by_a_file_is_said(home, monkeypatch)
     (repo / ".git").write_text("gitdir: ../aside.git\n")
     outcome = g.restore(saved)
     said = outcome.message()
-    assert said and ("r/.git" in said or str(repo) in said or outcome.unresolved), (said, outcome)
+    assert outcome.reverted == ["core.hookspath"] and outcome.moved == ["r/.git"], said
+    assert "put back git settings" in said and "metadata or hooks changed during this command: r/.git" in said
+    assert _git(ws / "aside.git", "config", "--get", "core.hooksPath", check=False).stdout == ""
+
+
+@pytest.mark.macos
+def test_a_stop_whose_loop_ends_with_it_still_releases_what_the_snapshot_holds(home, monkeypatch):  # noqa: F811
+    """The audit's P2, as measured on the Mac: the stop ends the loop too (`asyncio.run` cancels what is left, the
+    snapshot's own wait included). The thread still finishes its snapshot; what it holds is released then, so after
+    three such stops nothing is held and a later snapshot holds again."""
+    import asyncio
+    import time
+    from server.services import terminal_exec
+    monkeypatch.setattr(g, "_HOLDING", [0])
+    ws, _srv = _bare(home)
+    for n in range(5):
+        _git(ws, "init", "-q", "--bare", "--template=", f"more{n}.git")
+    real = g.snapshot
+
+    def slow(*a, **k):
+        time.sleep(0.4)
+        return real(*a, **k)
+    monkeypatch.setattr(g, "snapshot", slow)
+
+    async def stopped():
+        task = asyncio.ensure_future(terminal_exec._snapshot(ws, [], grant=False, view=True))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    for _ in range(3):
+        asyncio.run(stopped())
+        time.sleep(1.0)
+        assert g._HOLDING[0] == 0
+    monkeypatch.setattr(g, "snapshot", real)
+    later = g.snapshot(ws, grant=False, view=True)
+    assert len(later.held) == 6
+    g.release(later)
+
+
+@pytest.mark.macos
+async def test_a_stop_after_the_snapshot_was_handed_over_still_releases_it(home, monkeypatch):  # noqa: F811
+    """The audit's P2, the narrow order: the thread finished and handed its snapshot over, and the stop lands before
+    the wait resumes. The stop's side releases it."""
+    import asyncio
+    from server.services import terminal_exec
+    monkeypatch.setattr(g, "_HOLDING", [0])
+    ws, _srv = _bare(home)
+
+    async def finished_then_stopped(work):
+        work()                                         # the thread's whole run, its snapshot handed over
+        raise asyncio.CancelledError
+    monkeypatch.setattr(asyncio, "to_thread", finished_then_stopped)
+    with pytest.raises(asyncio.CancelledError):
+        await terminal_exec._snapshot(ws, [], grant=False, view=True)
+    assert g._HOLDING[0] == 0
+
+
+# ── round 2: the four rows worse than main, and the mutants that survived ──────────────────────────────────────────
+
+@pytest.mark.macos
+def test_a_work_folder_inside_a_closed_folder_still_has_its_hooks_moved(home):  # noqa: F811
+    """R1: with Desktop, Documents and Downloads off, the work folder `~/Documents/proj` is opened to the run, so a
+    hook a command plants in its own repository is moved, as on main; never called "closed" and left to run."""
+    docs = home / "Documents"
+    ws = docs / "proj"
+    ws.mkdir(parents=True)
+    _git(ws, "init", "-q", "--bare", "--template=", "srv.git")
+    saved = g.snapshot(ws, (docs, home / "Downloads"), grant=False, view=True)
+    hook = _plant(ws / "srv.git" / "hooks", "update", home / "RAN")
+    outcome = g.restore(saved)
+    assert not hook.exists() and outcome.quarantined and outcome.closed == [], outcome.message()
+    assert not outcome.unresolved and not _runs(ws / "srv.git", "update", home / "RAN")
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("key", ["core.fsmonitor", "user.name"])
+def test_an_include_git_doesnt_read_yet_is_judged_when_the_command_writes_it(home, key):  # noqa: F811
+    """Round 2: `includeIf "onbranch:release"` names rel.cfg, which git doesn't read on main. Command 1 writes it with
+    core.fsmonitor; a later command switches the branch. It is the command's: moved at command 1, so git never runs
+    the program. CONTROL: one that sets only allowed keys stays."""
+    ws = home / "ws"
+    repo = ws / "r"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "--template=", "-b", "main")
+    with open(repo / ".git" / "config", "a") as f:
+        f.write('[includeIf "onbranch:release"]\n\tpath = ../../rel.cfg\n')
+    saved = g.snapshot(ws, grant=False, view=True)
+    mark = home / "RAN"
+    run = _plant(home / "bin", "fsmonitor", mark)
+    (ws / "rel.cfg").write_text(f"[core]\n\tfsmonitor = {run}\n" if key == "core.fsmonitor" else "[user]\n\tname = x\n")
+    outcome = g.restore(saved)
+    if key == "core.fsmonitor":
+        assert not (ws / "rel.cfg").exists() and len(outcome.includes_moved) == 1, outcome.message()
+        assert "rel.cfg" in outcome.includes_moved[0] and "doesn't read now" in outcome.includes_moved[0]
+        (repo / ".git" / "HEAD").write_text("ref: refs/heads/release\n")
+        _git(repo, "status", check=False)
+        assert not mark.exists()
+    else:
+        assert (ws / "rel.cfg").exists() and outcome.includes_moved == [], outcome.message()
+
+
+@pytest.mark.macos
+def test_unheld_a_swap_with_another_real_repository_writes_nothing_there(home, monkeypatch):  # noqa: F811
+    """Round 2 (fix 3): past the cap, a leftover swaps the repository with the user's `other.git` (a real folder) as
+    the put-back opens it. The folder under that name isn't the one read at the snapshot, so nothing is written there
+    (main and the round before wrote into other.git's config), the repository waits, and the planted hook doesn't run
+    (the hook-name fallback). CONTROL: held, the setting is put back."""
+    for held in (False, True):
+        monkeypatch.setattr(g, "_HOLD_EACH", 32 if held else 0)
+        ws = home / "ws"
+        ws.mkdir()
+        _git(ws, "init", "-q", "--bare", "--template=", "srv.git")
+        _git(ws, "init", "-q", "--bare", "--template=", "other.git")
+        _git(ws / "other.git", "remote", "add", "origin", "https://example.invalid/other.git")
+        theirs = (ws / "other.git" / "config").read_bytes()
+        saved = g.snapshot(ws, grant=False, view=True)
+        _git(ws / "srv.git", "config", "core.hooksPath", "../evilhooks")
+        _plant(ws / "evilhooks", "update", home / "RAN")
+        real, fired = g._write, []
+
+        def swapped(s, path, *a, **k):
+            if not fired and "srv.git" in str(path):
+                fired.append(True)
+                _swap(ws / "srv.git", ws / "other.git")
+                try:
+                    return real(s, path, *a, **k)
+                finally:
+                    _swap(ws / "srv.git", ws / "other.git")
+            return real(s, path, *a, **k)
+        monkeypatch.setattr(g, "_write", swapped)
+        outcome = g.restore(saved)
+        assert fired and (ws / "other.git" / "config").read_bytes() == theirs
+        assert not _runs(ws / "srv.git", "update", home / "RAN")
+        if held:
+            assert outcome.reverted == ["core.hookspath"] and not outcome.unresolved, outcome.message()
+        else:
+            assert Path(os.path.realpath(ws / "srv.git")) in outcome.unresolved, outcome.message()
+            assert len(outcome.by_name) == 1 and outcome.by_name[0].startswith(str(ws / "evilhooks" / "update"))
+            said = outcome.message()      # one line for that folder: moved by name, not also "left as they are"
+            assert "moved every file there with a git hook's name" in said and "only became hooks folders" not in said
+        monkeypatch.undo()
+        subprocess.run(["/bin/rm", "-rf", str(ws)], check=True)
+        monkeypatch.setenv("HOME", str(home))
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("lock", ["uchg", "acl"])
+def test_a_locked_config_is_unlocked_through_its_descriptor_and_put_back(home, lock):  # noqa: F811
+    """Point 5: a command that locks the config it changed (`chflags uchg`, or an ACL that denies deleting it) doesn't
+    keep its setting: the flag or ACL is cleared through the descriptor, and the setting is put back."""
+    ws, srv = _bare(home)
+    saved = g.snapshot(ws, grant=False, view=True)
+    _git(srv, "config", "core.hooksPath", "../evilhooks")
+    config = srv / "config"
+    if lock == "uchg":
+        os.chflags(config, stat_module().UF_IMMUTABLE)
+    else:
+        subprocess.run(["/bin/chmod", "+a", "everyone deny delete", str(config)], check=True)
+    try:
+        outcome = g.restore(saved)
+    finally:
+        with contextlib_suppress():
+            os.chflags(config, 0)
+        subprocess.run(["/bin/chmod", "-N", str(config)], check=False)
+    assert outcome.reverted == ["core.hookspath"] and not outcome.unresolved, outcome.message()
+    assert _git(srv, "config", "--get", "core.hooksPath", check=False).stdout == ""
+
+
+@pytest.mark.macos
+def test_a_pointer_outside_the_work_folder_marks_the_repository_stuck(home, tmp_path):  # noqa: F811
+    """v5 row 1: a `.git` made by the command whose `commondir` points outside the work folder isn't one Arslan
+    undoes: the repository is stuck, so its hooks folders get the hook-name fallback and nothing settles it."""
+    ws = home / "ws"
+    ws.mkdir()
+    saved = g.snapshot(ws, grant=False, view=True)
+    common = tmp_path / "C"
+    for d in ("objects", "refs"):
+        (common / d).mkdir(parents=True)
+    (common / "HEAD").write_text("ref: refs/heads/main\n")
+    (common / "config").write_text("[core]\n\tbare = false\n")
+    x = ws / "x" / ".git"
+    x.mkdir(parents=True)
+    (x / "HEAD").write_text("ref: refs/heads/main\n")
+    (x / "commondir").write_text(f"{common}\n")
+    outcome = g.restore(saved)
+    top = Path(os.path.realpath(ws / "x"))
+    assert top in saved.stuck and top not in saved.settled, (saved.stuck, outcome.message())
+
+
+@pytest.mark.macos
+def test_the_caps_are_32_a_snapshot_and_64_in_the_process(home, monkeypatch):  # noqa: F811
+    """The caps themselves (not patched): 34 repositories, three snapshots. The first holds 32, the second 32 more,
+    the third none (the process holds 64); each later one holds again once the others are released."""
+    monkeypatch.setattr(g, "_HOLDING", [0])
+    ws = home / "ws"
+    ws.mkdir()
+    for n in range(34):
+        _git(ws, "init", "-q", "--bare", "--template=", f"r{n:02d}.git")
+    first, second, third = (g.snapshot(ws, grant=False, view=True) for _ in range(3))
+    try:
+        assert [len(s.held) for s in (first, second, third)] == [32, 32, 0] and g._HOLDING[0] == 64
+    finally:
+        for s in (first, second, third):
+            g.release(s)
+    assert g._HOLDING[0] == 0
+
+
+@pytest.mark.macos
+def test_a_config_that_is_a_link_is_never_read_through_it(home):  # noqa: F811
+    """Property 1: a config that is a link (here to ~/.ssh/config) is never opened through the link: it reads as
+    Linked, never as ~/.ssh's bytes."""
+    ws, srv = _bare(home)
+    (srv / "config").unlink()
+    (srv / "config").symlink_to(home / ".ssh" / "config")
+    saved = g.snapshot(ws, grant=False, view=False)
+    try:
+        with pytest.raises(g.Linked):
+            g._read_in(saved, srv / "config")
+        assert srv / "config" not in saved.files
+    finally:
+        g.release(saved)
+
+
+def stat_module():
+    import stat
+    return stat
+
+
+def contextlib_suppress():
+    import contextlib
+    return contextlib.suppress(OSError)

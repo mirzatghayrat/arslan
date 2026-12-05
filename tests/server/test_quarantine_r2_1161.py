@@ -270,7 +270,9 @@ def _another_disk(monkeypatch) -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_planted_name_on_a_disk_without_exclusive_rename_fails_closed(home, monkeypatch):
     """Condition 4: on exFAT the rename is "look, then rename" to a random name. A name planted in advance makes it
-    fail closed: nothing is overwritten, the hook is named as left, git there waits, and nothing says it was done."""
+    fail: nothing is overwritten and nothing says it was renamed. #1187 round 2: on a disk that keeps permission bits
+    the hook then loses its executable bits where it is (git doesn't run it), said as that; where the bits can't be
+    taken off (real exFAT keeps none) it is named as left and git there waits (the next test)."""
     ws = home / "ws"
     saved, hook = _bare_with_hook(ws, home / "RAN")
     _another_disk(monkeypatch)
@@ -282,10 +284,38 @@ def test_a_planted_name_on_a_disk_without_exclusive_rename_fails_closed(home, mo
     planted = hook.parent / git_config_guard._neutral_name("pre-receive")
     planted.write_text("PLANTED")
     outcome = git_config_guard.restore(saved)
-    assert planted.read_text() == "PLANTED" and hook.exists()
-    assert outcome.left == [str(hook)] and outcome.neutralised == outcome.neutralised_no_bits == [], outcome.message()
-    assert outcome.quarantined == [] and Path(os.path.realpath(ws / "x.git")) in outcome.unresolved
-    assert "renamed them" not in outcome.message() and "moved git hooks" not in outcome.message()
+    assert planted.read_text() == "PLANTED" and hook.exists() and not hook.stat().st_mode & 0o111
+    assert outcome.bits_off == [str(hook)] and outcome.left == [], outcome.message()
+    assert outcome.neutralised == outcome.neutralised_no_bits == outcome.quarantined == []
+    said = outcome.message()
+    assert "took away their executable bits" in said and "renamed them" not in said and "moved git hooks" not in said
+    assert not _runs(ws / "x.git", "pre-receive", home / "RAN")
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
+@pytest.mark.parametrize("bits", ["taken off", "kept (a disk with none)"])
+def test_a_full_disk_takes_a_hook_s_bits_off_where_it_can_and_else_fails_closed(home, monkeypatch, bits):
+    """#1187 round 2 (fix 4): on a full disk (APFS, measured) the rename in place gets ENOSPC, but fchmod through a
+    descriptor works: the hook loses its executable bits and git doesn't run it (main copied it and unlinked it).
+    Where the bits can't be taken off, it is named as left and git there waits, never said as done."""
+    ws = home / "ws"
+    saved, hook = _bare_with_hook(ws, home / "RAN")
+    _another_disk(monkeypatch)
+
+    def full(*a):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(git_config_guard, "_rename_in", full)
+    if bits != "taken off":
+        monkeypatch.setattr(git_config_guard.os, "fchmod", lambda fd, mode: None)
+    outcome = git_config_guard.restore(saved)
+    monkeypatch.undo()
+    if bits == "taken off":
+        assert outcome.bits_off == [str(hook)] and outcome.left == [], outcome.message()
+        assert not hook.stat().st_mode & 0o111 and not _runs(ws / "x.git", "pre-receive", home / "RAN")
+    else:
+        assert outcome.left == [str(hook)] and outcome.bits_off == [], outcome.message()
+        assert Path(os.path.realpath(ws / "x.git")) in outcome.unresolved
 
 
 @pytest.mark.macos
