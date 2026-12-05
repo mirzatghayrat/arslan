@@ -385,9 +385,11 @@ def track_turn(conversation_id: str | None = None) -> contextvars.Token:
     NET-a: `conversation_id`, whose record of outside content's sites the turn's marks add to."""
     run = _CARRIED.get()
     seen = bool(run and run["seen"])
-    if seen:
+    network = bool(run and run.get("network", run["seen"]))
+    if network:
         _note_outside(conversation_id, "\n".join(run["texts"]))
-    return _EXTERNAL.set({"seen": seen, "off_list": _PUT_IN.get(), "conversation": conversation_id})
+    return _EXTERNAL.set({"seen": seen, "network": network, "off_list": _PUT_IN.get(),
+                          "conversation": conversation_id})
 
 
 @contextlib.contextmanager
@@ -400,6 +402,7 @@ def carried(seen: bool, text: str | None = None):
     records."""
     outer = _CARRIED.get()
     run = {"seen": bool(seen) or bool(outer and outer["seen"]),
+           "network": bool(seen) or bool(outer and outer.get("network", outer["seen"])),
            "texts": [*(outer["texts"] if outer else ()), *([text] if seen and text else [])]}
     token = _CARRIED.set(run)
     try:
@@ -408,6 +411,8 @@ def carried(seen: bool, text: str | None = None):
         _CARRIED.reset(token)
         if outer is not None and run["seen"]:
             outer["seen"] = True          # what an inner run read, the run around it read
+        if outer is not None and run["network"]:
+            outer["network"] = True
 
 
 def end_turn(token: contextvars.Token) -> bool:
@@ -416,6 +421,9 @@ def end_turn(token: contextvars.Token) -> bool:
     seen = bool(holder and holder["seen"])
     if seen and (run := _CARRIED.get()) is not None:
         run["seen"] = True
+        # v0.1.66 (3): a turn that read only the user's own files leaves the run's network mark as it was, so the
+        # run's next turn doesn't record the conversation as having read outside content (`track_turn`).
+        run["network"] = run.get("network", False) or bool(holder.get("network", True))
     return seen
 
 
@@ -425,7 +433,18 @@ def mark_external(text: str | None = None) -> None:
     holder = _EXTERNAL.get()
     if holder is not None:
         holder["seen"] = True
+        holder["network"] = True
         _note_outside(holder.get("conversation"), text)
+
+
+def mark_own_files() -> None:
+    """v0.1.66 (3), #1102: this turn read the user's own files (`own_files`). It counts as outside content for
+    everything but the network rules: lessons and Arslan's own notes, the skill-save flag, a sub-session's or job's
+    mark. No sites are recorded, the conversation isn't marked for the address rule (`net_policy.note_outside`), and
+    the network mark (`external_seen(network=True)`) stays as it was."""
+    holder = _EXTERNAL.get()
+    if holder is not None:
+        holder["seen"] = True
 
 
 # ── v0.1.64 INB2 (#475 F2): the user's allowlist for "about you" memory ─────────────────────────
@@ -542,13 +561,16 @@ def outside_summary(summary) -> str:
     return text if SUMMARY_FROM_OUTSIDE in text else ""
 
 
-def turn_so_far():
+def turn_so_far(network: bool = False):
     """The current turn's mark as it stands whenever it is asked later (the turn may read more after
-    now); outside a turn, yes. S64-0: a background job asks when it gets its slot."""
+    now); outside a turn, yes. S64-0: a background job asks when it gets its slot.
+    v0.1.66 (3): `network`, the network rules' mark, which reading the user's own files doesn't set (net_policy only)."""
     holder = _EXTERNAL.get()
-    return (lambda: True) if holder is None else (lambda: bool(holder["seen"]))
+    key = "network" if network else "seen"
+    return (lambda: True) if holder is None else (lambda: bool(holder.get(key, holder["seen"])))
 
 
-def external_seen() -> bool:
+def external_seen(network: bool = False) -> bool:
+    """Whether this turn read outside content; outside a turn, yes. `network`: as `turn_so_far`'s."""
     holder = _EXTERNAL.get()
-    return True if holder is None else bool(holder["seen"])
+    return True if holder is None else bool(holder.get("network" if network else "seen", holder["seen"]))

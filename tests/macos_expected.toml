@@ -157,6 +157,13 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 loosening (3), #1102: "own" reads a folder's date added (getattrlist) and the file system (statfs), so the
+# tests that need an own file run on a Mac; off macOS nothing is own (fail closed).
+["server/sbx/test_own_files_not_outside.py"]
+markers = 16
+cases = 19
+xfail = 0
+
 # 0.1.64 S4b-0, the user's allowed folders as extra writable roots: an allowed root pinned and a swap after the build
 # refused (1 case); a link given as one refused, and a walk root still pinned in its place (1 case); `cp` into one
 # works and the folder beside it stays denied (1 case); inside one, a git hook, the `.git` folder and a hooksPath
