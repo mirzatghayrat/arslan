@@ -349,6 +349,79 @@ def test_a_work_folder_given_through_a_link_still_finds_its_clean_spelling(home,
     assert outcome.quarantined == ["pre-receive"], outcome.message()
 
 
+def test_an_unanswered_repository_in_a_work_folder_given_through_a_link(home, tmp_path, monkeypatch):
+    """R7 where it matters: with no answer from git, the spelling is the walk's own, under the work folder as given
+    (`alias`), so `_below` must rebase from that spelling too, not only from its real path."""
+    ws = home / "ws"
+    ws.mkdir()
+    (home / "alias").symlink_to(ws)
+    _git(ws, "init", "-q", "--bare", "--template=", "x.git")
+    saved = git_config_guard.snapshot(home / "alias", grant=False, view=True)
+    _plant(ws / "x.git" / "hooks", "pre-receive", tmp_path / "RAN")
+    real = git_config_guard._each
+    monkeypatch.setattr(git_config_guard, "_each", lambda entries, args: dict.fromkeys(real(entries, args))
+                        if args == git_config_guard._ASK else real(entries, args))
+    outcome = git_config_guard.restore(saved)
+    assert outcome.quarantined == ["pre-receive"], outcome.message()
+
+
+def test_the_folder_acted_on_is_the_folder_judged(home, tmp_path, monkeypatch):
+    """(c): the clean spelling is opened and compared with the hooks folder git named; one swapped for another folder
+    between the two (holding the user's own `pre-commit`) is not acted on: nothing is moved, and git there waits."""
+    repo = home / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q", "--template=")
+    saved = git_config_guard.snapshot(home / "r", grant=False, view=True)
+    hooks = repo / ".git" / "hooks"
+    _plant(hooks, "pre-commit", tmp_path / "RAN")
+    real = git_config_guard._below
+
+    def swapped(path, *a):
+        out = real(path, *a)
+        if path is not None and path.name == "hooks" and not (repo / ".git" / "hooks-was").exists():
+            os.rename(hooks, repo / ".git" / "hooks-was")
+            hooks.mkdir()
+            (hooks / "pre-commit").write_text("the user's own")
+        return out
+    monkeypatch.setattr(git_config_guard, "_below", swapped)
+    outcome = git_config_guard.restore(saved)
+    assert (hooks / "pre-commit").read_text() == "the user's own" and outcome.quarantined == [], outcome.message()
+    assert Path(os.path.realpath(repo)) in outcome.unresolved
+
+
+def test_a_hook_with_another_name_elsewhere_is_never_moved(home, tmp_path):
+    """A new "hook" that is a hard link (here to ~/.ssh/id_test, made by the test; the sandbox refuses such a link,
+    P6): where its other names are can't be told, so it is never moved: named as left, and git there waits."""
+    repo = home / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q", "--template=")
+    saved = git_config_guard.snapshot(repo, grant=False, view=True)
+    (repo / ".git" / "hooks").mkdir()
+    os.link(home / ".ssh" / "id_test", repo / ".git" / "hooks" / "pre-commit")
+    outcome = git_config_guard.restore(saved)
+    assert (repo / ".git" / "hooks" / "pre-commit").exists() and outcome.quarantined == [], outcome.message()
+    assert any(p.endswith("pre-commit") for p in outcome.left)
+    assert Path(os.path.realpath(repo)) in outcome.unresolved
+
+
+def test_a_hook_that_is_a_closed_file_by_identity_is_never_moved(home, tmp_path):
+    """#1174 by identity: a hooks folder from before the command that holds a closed file (`~/.docker`, whose
+    `config.json` is closed though the folder isn't): a change to that file reads as a new hook, and it is never moved:
+    named as closed, and git there waits."""
+    repo = home / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q", "--template=")
+    (home / ".docker").mkdir()
+    (home / ".docker" / "config.json").write_text("{}")
+    _git(repo, "config", "core.hooksPath", str(home / ".docker"))
+    saved = git_config_guard.snapshot(home, grant=False, view=True)          # home is the work folder
+    (home / ".docker" / "config.json").write_text('{"auths": {}}')
+    outcome = git_config_guard.restore(saved)
+    assert (home / ".docker" / "config.json").exists() and outcome.quarantined == [], outcome.message()
+    assert any(p.endswith("config.json") for p in outcome.closed)
+    assert Path(os.path.realpath(repo)) in outcome.unresolved
+
+
 def test_a_hooks_link_swapped_for_a_folder_is_never_renamed(home, monkeypatch):
     """R12: `_aside(link=True)` renames only a link: a `hooks` that is a regular file by the time of the rename
     (swapped after the judgment) is left, and git there waits."""

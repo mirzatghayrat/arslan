@@ -665,6 +665,8 @@ class _Survey:
     configs: list[Path]
     included: dict[Path, Included]
     origins: set[Path] = field(default_factory=set)     # #1174: every file git read a setting from, as spelt
+    #: #1161: each hooks folder's identity when it was surveyed: the folder held to act on must be that folder.
+    hook_ids: dict[Path, tuple[int, int]] = field(default_factory=dict)
 
 
 def _origins(out: bytes | None, direct: set[Path]) -> set[Path]:
@@ -684,8 +686,9 @@ def _survey(repos: list[Path]) -> _Survey:
     direct = {entry: {Path(os.path.realpath(p)) for p in _configs(answers[entry])} for entry in asked}
     included = {entry: _parse_included(listed.get(entry), direct[entry]) for entry in asked}
     origins = {path for entry in asked for path in _origins(listed.get(entry), direct[entry])}
-    return _Survey(answers, {answer[2]: _hooks(answer[2]) for answer in used},
-                   sorted({path for answer in used for path in _configs(answer)}), included, origins)
+    hooks = {answer[2]: _hooks(answer[2]) for answer in used}
+    return _Survey(answers, hooks, sorted({path for answer in used for path in _configs(answer)}), included, origins,
+                   {where: i for where in hooks if (i := _folder_id(where)) is not None})
 
 
 def _merged(walked: list[Path], seen: list[Path], keep=lambda path: True) -> list[Path]:
@@ -1173,7 +1176,7 @@ def _one_hooks_folder(where: Path, fresh: list[str], saved: Snapshot, seen: _Sur
             fd = root_pin.open_folder(str(below))
         except OSError:
             continue
-        if _same(fd, where):
+        if _same(fd, seen.hook_ids.get(where)):      # the folder surveyed, not whatever is at its path now
             held, here = fd, below
             break
         os.close(fd)
@@ -1228,12 +1231,10 @@ def _links_aside(reachers, saved: Snapshot, outcome: Outcome, folder: Path, wait
     return bool(waiting)
 
 
-def _same(fd: int, path: Path) -> bool:
-    """The folder held by `fd` is the one at `path` now (device and inode)."""
-    try:
-        return os.path.samestat(os.fstat(fd), os.stat(path))
-    except OSError:
-        return False
+def _same(fd: int, identity: tuple[int, int] | None) -> bool:
+    """The folder held by `fd` is the one with `identity` (device, inode), as surveyed."""
+    st = os.fstat(fd)
+    return identity is not None and (st.st_dev, st.st_ino) == identity
 
 
 def _aside(entry: Path, saved: Snapshot, folder: Path, *, link: bool = False) -> str | None:
@@ -1291,9 +1292,13 @@ def _quarantine(held: int, here: Path, name: str, box: list[Path], outcome: Outc
     except FileNotFoundError:
         return "gone"
     if (entry.st_dev, entry.st_ino) in project_verify._identities([*project_verify._closed(), *saved.closed]):
-        outcome.closed.append(str(path))                # #1174: never one of the closed folders' items, by identity
+        outcome.closed.append(str(path))                # #1174: never one of the closed files, by identity
         wait("a new hook there is in a folder closed to commands")
         return "closed"
+    if stat.S_ISREG(entry.st_mode) and entry.st_nlink > 1:
+        outcome.left.append(str(path))      # another name, anywhere (a closed folder too): not moved; git waits
+        wait("a new hook there has another name elsewhere, so it was left as it is")
+        return "left"
     if not box:
         from server.config import data_dir
         base = QUARANTINE or Path(os.path.abspath(data_dir())) / "quarantine" / "git-hooks"
