@@ -150,9 +150,23 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
     """Copy `src` to `dst` (which must not exist): files and links as they are, never following a link; the folders
     in LINKED as links to where they are; no SKIPPED caches, sockets or devices, and no folder whose real path is in
     `left_out` (a folder the user keeps closed: in place the sandbox refuses it, so the copy must not carry it).
-    TooBig past MAX_FILES or MAX_BYTES."""
-    from server.services.sandbox_profile import real
+    #1168 review: nor a Trash (a `.Trashes` folder, or the home folder's `.Trash` by identity), which every profile
+    closes. TooBig past MAX_FILES or MAX_BYTES."""
+    from server.services.sandbox_profile import real, trash_paths
     count = {"files": 0, "bytes": 0}
+    trashes = set()
+    for path in trash_paths():
+        try:
+            st = os.stat(path)
+            trashes.add((st.st_dev, st.st_ino))
+        except OSError:
+            pass
+
+    def a_trash(entry) -> bool:
+        if entry.name.casefold() == ".trashes":
+            return True
+        st = entry.stat(follow_symlinks=False)
+        return (st.st_dev, st.st_ino) in trashes
 
     def walk(here: Path, there: Path) -> None:
         there.mkdir(mode=0o700)
@@ -162,7 +176,7 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
                 if entry.is_symlink():
                     os.symlink(os.readlink(entry.path), target)
                 elif entry.is_dir(follow_symlinks=False):
-                    if left_out and real(Path(entry.path)) in left_out:
+                    if left_out and real(Path(entry.path)) in left_out or a_trash(entry):
                         continue
                     if entry.name in LINKED:
                         os.symlink(entry.path, target)
@@ -179,12 +193,14 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
 
 def _overlaps_protected(folder: Path) -> bool:
     """The folder is inside a path the sandbox keeps closed, or holds one: copying it would carry that path's files
-    to where the run can read them."""
+    to where the run can read them. #1168 review: a Trash counts (`sandbox_profile.is_trash`, `trash_paths`), which
+    every profile closes: copied, its files were readable from the run's temp folder."""
     from server.services import command_sandbox
-    from server.services.sandbox_profile import real
-    shut = [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data()]
+    from server.services.sandbox_profile import is_trash, real, trash_paths
+    shut = [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data(),
+            *trash_paths()]
     here = real(folder)
-    return any(here == p or p in here.parents or here in p.parents for p in map(real, shut))
+    return is_trash(here) or any(here == p or p in here.parents or here in p.parents for p in map(real, shut))
 
 
 def _tail(text: str, limit: int) -> str:
@@ -260,7 +276,7 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
                                                "code only inside it: nothing was run")
     if _overlaps_protected(folder):
         return _refused("protected", "this folder is, or holds, a place the sandbox keeps closed (Arslan's data, "
-                                     "keys or another app's data): nothing was run")
+                                     "keys, another app's data or the Trash): nothing was run")
     plan = discover(folder)
     if plan is None:
         return _refused("no_runner", "found no way to run this project's tests: verify looks for a test script in "

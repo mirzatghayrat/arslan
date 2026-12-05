@@ -30,6 +30,14 @@ this into `docs/releases/v0.1.66.md`.
   browser is up and after every browser action. Only a program Arslan starts with no sandbox at all (an AppleScript or
   Shortcut you approve, a file you open, an MCP server you added yourself) could reach it in the moment before, and
   such a program can read the browser's profile anyway (#1156).
+- Commands could read your Trash, so files you allowed Arslan to delete were still within reach, including ones from
+  folders closed to commands (an old key removed from `~/.ssh`, for example), and with your home folder as the working
+  folder they could also add to it. The Trash (`~/.Trash`, and every disk's `.Trashes`) is now closed to commands in
+  the sandbox, plugin hooks, commands under Arslan's floor outside it, the MCP servers it installed and Python runs:
+  they can't read, list, write, copy out of or run anything from it, and Arslan's `verify` refuses a project in the
+  Trash or holding it. Not covered: Arslan's own file tools, a program you start yourself, what a command outside the
+  sandbox opens with `open`, iCloud Drive's own Trash folders, and whether a name someone guesses is in the Trash
+  (#1162). A race in `verify`'s copy while another command runs is tracked separately (#1172).
 - Undoing a turn, or allowing a delete outside the working folder, while a command was running or had left a process
   running, could move the wrong item: a process that swapped a folder at the right moment made Arslan move something
   other than what it checked, and that could be Arslan's whole data folder, its database and keys included. Earlier
@@ -39,6 +47,11 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Changes
 
+- A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
+  now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
+  file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
+  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
+  use the Finder (#1162).
 - On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
   replace an item), an allowed delete outside the working folder is now refused with "not moved". Undo saves a turn
   only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
@@ -98,12 +111,14 @@ this into `docs/releases/v0.1.66.md`.
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
   it left running, first. A fix is planned for beta.2 (#1161).
-- The sandbox doesn't close your Trash. Any command in it can read what's in your Trash, whatever its working folder,
-  and with your home folder (or a folder that holds it) as the working folder it can also add to it; that is the side
-  the race above needs. Files you allow Arslan to delete are moved there, including files from folders otherwise
-  closed to commands (an old key removed from `~/.ssh`, for example). macOS's own privacy protection on the Trash may
-  still refuse the read when Arslan doesn't have Full Disk Access; this part is not measured. Meanwhile, empty the
-  Trash after you allow a delete of a sensitive file. Closing the Trash to the sandbox is planned for beta.2 (#1162).
+- Verifying a project (running its tests, which Arslan also does on its own, with no card, to check its work) while a
+  command has left a process running in the background can expose files the sandbox closes, Arslan's own data and keys
+  among them. The process can swap a folder for a link while Arslan copies the project for the test run, and what the
+  link points to ends up in the run's output. There is no full workaround until the fix. The exposure depends on
+  Arslan working, with commands, on content you don't trust (a web page, a downloaded repository, a document) that
+  steers it into leaving a process running and then verifying. Ending a process a command left running, before you ask
+  Arslan to verify a project, only narrows the case where you ask for the verify yourself. The fix is planned for
+  beta.2 (#1172).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
