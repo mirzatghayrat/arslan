@@ -323,7 +323,9 @@ def _holds_closed(fd: int, closed) -> frozenset[Path]:
     """#1182 round 1 (P3-1): the closed folders that the folder held by `fd` holds, by identity: each closed folder is
     opened for search and walked up through `..` (as `_inside_closed` walks), and each folder above it is compared with
     the held folder, so the answer is what is on disk whatever the closed list's spelling (`/.vol/<device>/<inode>`,
-    case, `/System/Volumes/Data`). One that can't be opened is judged by its real path's folders, by stat."""
+    case, `/System/Volumes/Data`). One that can't be opened is judged by its real path's folders, by stat. #1185
+    follow-up (F3): a walk that fails part way counts as holding it (fail closed: a grant that might reopen it isn't
+    given)."""
     mine = os.fstat(fd)
     found = set()
     for path in closed:
@@ -333,9 +335,16 @@ def _holds_closed(fd: int, closed) -> frozenset[Path]:
         except OSError:
             try:
                 chain = [os.stat(above) for above in place.parents]
+            except FileNotFoundError:
+                continue                            # not there: nothing to hold
             except OSError:
+                found.add(place)                    # can't be told
                 continue
         else:
+            # #1185 follow-up: by where it is (F_GETPATH), not as the list spelt it (`/.vol/<device>/<inode>`): the
+            # deny that closes it again after a literal grant must name the path seatbelt matches
+            from server.services import workspace_paths
+            place = Path(workspace_paths.fd_path(here) or place)
             chain = []
             try:
                 while True:
@@ -347,7 +356,7 @@ def _holds_closed(fd: int, closed) -> frozenset[Path]:
                         break
                     chain.append(above)
             except OSError:
-                pass
+                found.add(place)                    # the walk stopped part way: can't be told
             finally:
                 os.close(here)
         if any(os.path.samestat(mine, st) for st in chain):
@@ -370,8 +379,13 @@ def _pinned_folders(paths, closed) -> list:
             continue
         try:
             where = workspace_paths.fd_path(fd)
-            if where is None or _holds_closed(fd, closed):
-                continue
+            try:
+                kept_closed = _inside_closed(fd) or bool(_holds_closed(fd, closed))
+            except OSError:
+                kept_closed = True          # can't be told: left out
+            if where is None or kept_closed:
+                continue                    # #1185 follow-up: inside a place the sandbox always keeps closed (another
+                                            # app's data, Arslan's own), or holding a closed folder
             st = os.fstat(fd)
             pins.append(root_pin.Pin(Path(where), (st.st_dev, st.st_ino)))
         finally:
@@ -722,7 +736,7 @@ def _result(plan: Plan, out: dict, online: bool) -> dict:
               "stderr_tail": _tail(stderr, STDERR_TAIL), "ran_on": "a copy of the folder",
               "network": "on, this once" if online else "off", "sandbox": out.get("sandbox"),
               "outside_text": OUTSIDE_TEXT}
-    for key in ("error", "code", "full_output_path", "truncated", "ended_left_running"):
+    for key in ("error", "code", "note", "full_output_path", "truncated", "ended_left_running"):
         if key in out:
             result[key] = out[key]
     if out.get("net_refused"):
@@ -849,12 +863,12 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
             # seatbelt matches), never resolved again, its identity checked against the held folder right before the
             # spawn; and so is each of the caller's readable folders (`_pinned_folders`), never a path resolved again. Seatbelt matches the resolved path of what is
             # touched, so a link at or above that path never matches it; only the folder itself (or another real
-            # folder renamed to that name, by a process that may write there) is read. A project that also holds a
-            # closed folder (`held`) gets no literal: the grant comes after the closed folders' denies, so it would
-            # reopen the one it holds (only protected paths and the Trash are closed again after it, and
-            # `_overlaps_protected` refuses a project holding any other place the sandbox closes).
+            # folder renamed to that name, by a process that may write there) is read. #1185 follow-up (F1): a project
+            # that also holds a closed folder (`held`, `~/Downloads` a link to `proj/dl`) gets its literal too, and
+            # those folders are closed again after it (`closed_again`), so the grant reopens none of them; before, it
+            # got no literal and its dependency links failed (EPERM, exit 2).
             literal = None
-            if inside_any and not held:
+            if inside_any:
                 from server.services import workspace_paths
                 where = workspace_paths.fd_path(root)
                 if where is None:
@@ -867,10 +881,11 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
             with root_pin.carried(pins):     # a swap: terminal_exec doesn't start it
                 out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
                                               sandbox=True, closed=closed, readable=[pin.path for pin in pins],
-                                              private=area)
+                                              private=area, closed_again=sorted(held) if literal is not None else [])
             if out.get("code") == "root_swapped":       # #1182 round 1 (P3-3): said for what verify's run holds
-                out["error"] = ("not started: a folder the run writes or reads (the project's copy, the project, or a "
-                                "project folder it reads) was moved or replaced while the sandbox was starting")
+                out["error"] = ("not started: a folder the run writes or reads (the project's copy, its temp or cache "
+                                "folder, the project, or a project folder it reads) was moved or replaced while the "
+                                "sandbox was starting")
         finally:
             left = await asyncio.to_thread(_cleanup, area)
             if left is not None:

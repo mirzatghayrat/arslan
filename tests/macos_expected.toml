@@ -691,6 +691,12 @@ markers = 3
 cases = 4
 xfail = 0
 
+# v0.1.66 (#1185's follow-up): a project holding a closed folder runs from its literal and reads nothing of it.
+["server/test_verify_closed_followup_1185.py"]
+markers = 2
+cases = 3
+xfail = 0
+
 ["server/test_verify_copy_fds_1172.py"]
 markers = 1
 cases = 2

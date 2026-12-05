@@ -598,7 +598,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      plugin_folder: Path | None = None, plugin_read: Path | None = None,
                      git_config_ok: bool = False, walk_root: Path | None = None,
                      open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
-                     unread: bool = False, decided: dict | None = None, private: Path | None = None) -> str:
+                     unread: bool = False, decided: dict | None = None, private: Path | None = None,
+                     closed_again: Sequence[Path] = ()) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, no listening (the user's D1, 2026-11-01), and writes only to the writable roots.
@@ -713,6 +714,11 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.allow_paths("file-read* file-map-executable", open_r, file_or_folder)
     if open_rw or open_r:
         after.deny("file-read* file-write* file-map-executable", *(file_or_folder(_real(p)) for p in protected))
+    # #1185 follow-up (F1): folders closed again after those grants, as each was spelt: a verify run's project inside a
+    # closed folder is granted by its literal path, and the closed folders it holds (`~/Downloads` a link to
+    # `proj/dl`) stay closed under that grant
+    if closed_again:
+        after.deny("file-read* file-write* file-map-executable", *(file_or_folder(_real(p)) for p in closed_again))
     if plugin_read is not None:             # HOOK-2: after every CAP6b deny, reads only
         after.allow("file-read*", subpath(plugin_read))
     if open_once is not None:               # SBX-5b: after every closed and protected deny, reads only, this command
@@ -877,7 +883,8 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             trust_service: bool = False, git_config_ok: bool = False,
             walk_root: Path | None = None, open_once: Path | None = None,
             allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False,
-            decided: dict | None = None, private: Path | None = None) -> list[str] | None:
+            decided: dict | None = None, private: Path | None = None,
+            closed_again: Sequence[Path] = ()) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -918,7 +925,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
                                     closed=closed, readable=readable, copies=copies, proxy_port=proxy_port,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
                                     open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
-                                    unread=unread, decided=decided, private=private,
+                                    unread=unread, decided=decided, private=private, closed_again=closed_again,
                                     cache=pins[2 if temp is not None else 1].path
                                     if private is not None and cache.exists() else None)
     except BaseException:
