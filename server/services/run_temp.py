@@ -53,6 +53,14 @@ def cache(preset: str) -> Path:
     return base.parent / base.name.replace("arslan-runs-", "arslan-cache-") / preset
 
 
+def verify_root() -> Path:
+    """#1188: where verify keeps each run's own area (its copy of the project, its temp and its cache), next to the runs'
+    root and named like it. Every profile Arslan writes closes it (`sandbox_profile.close_verify`); a verify run's own
+    profile reopens only its own area. Named, not made (`project_verify` makes it, 0700 and ours)."""
+    base = root()
+    return base.parent / base.name.replace("arslan-runs-", "arslan-verify-")
+
+
 def folder(key: int) -> Path:
     """The folder of run `key` (a run id), made on first use: 0700, resolved."""
     path = _folders.get(key)
