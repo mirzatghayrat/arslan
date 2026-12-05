@@ -294,6 +294,40 @@ def test_a_planted_name_on_a_disk_without_exclusive_rename_fails_closed(home, mo
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
+@pytest.mark.parametrize("shape", ["link", "second name"])
+def test_a_full_disk_removes_a_link_or_second_name_hook_and_nothing_else(home, tmp_path, monkeypatch, shape):
+    """#1187 round 3: on a full disk a hook that is a link, or a second name of another file, can't lose its bits
+    (fchmod would follow the link, or change the other name's mode): that name is removed instead, as main's copy and
+    unlink did. The link's text is kept in the quarantine folder; the other name keeps its bytes and its mode."""
+    ws = home / "ws"
+    other = ws / "scripts" / "build.sh"
+    other.parent.mkdir(parents=True)
+    other.write_text("#!/bin/sh\necho build\n")
+    other.chmod(0o755)
+    bare = ws / "x.git"
+    bare.mkdir(parents=True)
+    _git(bare, "init", "-q", "--bare", "--template=")
+    saved = git_config_guard.snapshot(ws, grant=False, view=True)
+    (bare / "hooks").mkdir()
+    hook = bare / "hooks" / "pre-receive"
+    if shape == "link":
+        hook.symlink_to(other)
+    else:
+        os.link(other, hook)
+    _another_disk(monkeypatch)
+
+    def full(*a):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(git_config_guard, "_rename_in", full)
+    outcome = git_config_guard.restore(saved)
+    monkeypatch.undo()
+    assert not os.path.lexists(hook) and outcome.names_off == [str(hook)] and outcome.left == [], outcome.message()
+    assert other.read_text() == "#!/bin/sh\necho build\n" and stat.S_IMODE(other.stat().st_mode) == 0o755
+    assert "removed that name" in outcome.message() and "took away their executable bits" not in outcome.message()
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 @pytest.mark.parametrize("bits", ["taken off", "kept (a disk with none)"])
 def test_a_full_disk_takes_a_hook_s_bits_off_where_it_can_and_else_fails_closed(home, monkeypatch, bits):
     """#1187 round 2 (fix 4): on a full disk (APFS, measured) the rename in place gets ENOSPC, but fchmod through a

@@ -81,12 +81,13 @@ this into `docs/releases/v0.1.66.md`.
   `~/.ssh`, or an included file such as `~/.pypirc` the command made git read. And it could leave a planted hook live:
   one in a hooks folder that two repositories reach, one in a repository git didn't answer for, or one on another disk.
   Now it acts through the folder it holds open, never on anything in a folder the sandbox closes; on another disk it
-  renames them where they are, or, when even that can't be done (a full disk), takes away their executable bits, so
-  git never runs them; and whatever it can't make safe it names, and git there waits for a new check (#1161, #1174).
+  renames them where they are, or, when even that can't be done (a full disk), takes away their executable bits (a
+  link, or a second name of another file, loses that name instead), so git never runs them; and whatever it can't make safe it names, and git there waits for a new check (#1161, #1174).
   Every git setting it puts back is written through the repository's folder held open from before the command, or,
   past 32 repositories, through the folder opened again when it is put back, with no link anywhere on the way and only
-  if it is still the folder seen before the command; so a folder swapped for a link to `~/.ssh`, or for another of
-  your repositories, gets nothing written there. It tells a file an include names that the command wrote from one that
+  if it is still the folder it read; so a folder swapped for a link to `~/.ssh`, or for another of your
+  repositories, after Arslan read it gets nothing written there, and a repository whose name no longer leads to the
+  folder written waits, and the hooks its setting points at go by name. It tells a file an include names that the command wrote from one that
   was there without a clock, and judges one an `includeIf` names whose condition is false now (`onbranch:release`) when
   the command writes it, not after a later command switches the branch (#1187).
 

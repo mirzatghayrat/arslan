@@ -248,9 +248,11 @@ def _folder_of(saved: Snapshot, path: Path) -> tuple[int, bool]:
     if (fd := saved.held.get(path.parent)) is not None:
         return fd, False
     fd = _open_dir(_real_spelling(path.parent, saved.folder))
-    want = saved.unheld_ids.get(path.parent)
-    if want is not None and (os.fstat(fd).st_dev, os.fstat(fd).st_ino) != want:
-        os.close(fd)                    # #1187 round 2: another folder under that name (past the cap, a swap)
+    # #1187 round 2: another folder under that name (past the cap, a swap) gets nothing. Round 3: the first open
+    # records it, so a repository the command made is held to the folder read before its put-back too.
+    want = saved.unheld_ids.setdefault(path.parent, (os.fstat(fd).st_dev, os.fstat(fd).st_ino))
+    if (os.fstat(fd).st_dev, os.fstat(fd).st_ino) != want:
+        os.close(fd)
         raise OSError(errno.ELOOP, "not the folder the check before the command read")
     return fd, True
 
@@ -346,6 +348,10 @@ class Snapshot:
     #: #1187 round 2: an unheld config folder's (device, inode) at the snapshot; the put-back writes there only if the
     #: folder under that name is still it (else the repository is stuck, as for a held one moved).
     unheld_ids: dict[Path, tuple[int, int]] = field(default_factory=dict)
+    #: #1187 round 3, for the check after the command: hooks folders git reaches only now (core.hooksPath), whose
+    #: hook-name rule waits for the include step; and the repositories whose pointer that step undid (its include moved).
+    pointed: list = field(default_factory=list)
+    undone: set = field(default_factory=set)
 
 
 def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False) -> Snapshot:
@@ -883,6 +889,8 @@ class Outcome:
     #: #1187 round 2: new hooks that could be neither moved nor renamed (a full disk, a name taken), made not
     #: executable where they are, through a descriptor that is the file checked; git doesn't run them.
     bits_off: list[str] = field(default_factory=list)
+    #: #1187 round 3: such hooks that were a link or a second name of another file: that name removed (`_name_off`).
+    names_off: list[str] = field(default_factory=list)
     #: #1161: what is in the quarantine folder under a name where the item checked was expected but isn't.
     unconfirmed: list[str] = field(default_factory=list)
     #: #1161: a repository's own `hooks` that was a link, renamed aside where it is (new path); nothing it pointed at
@@ -953,6 +961,10 @@ class Outcome:
                 (self.bits_off, "Arslan could neither move these new git hooks into its quarantine folder nor rename "
                                 "them where they are (a full disk, or a name already there), so it took away their "
                                 "executable bits where they are, and git doesn't run them"),
+                (self.names_off, "Arslan could neither move these new git hooks into its quarantine folder nor rename "
+                                 "them where they are, and each was a link or a second name of another file, so it "
+                                 "removed that name (a link's target is noted in its quarantine folder; the other name "
+                                 "keeps the file), and git doesn't run them"),
                 (self.neutralised_links, "These links are on another disk than Arslan's quarantine folder, so Arslan "
                                          "renamed them where they are to a name git never reads"),
                 (self.includes_neutralised, "Config files git includes, changed by this command, are on another disk "
@@ -978,7 +990,7 @@ class Outcome:
                 (self.unanswered, "Arslan couldn't ask git about these repositories, so they weren't checked")):
             if names:
                 wide = any(names is wide for wide in (self.includes_moved, self.neutralised, self.neutralised_no_bits,
-                                                      self.bits_off, self.neutralised_links, self.includes_neutralised,
+                                                      self.bits_off, self.names_off, self.neutralised_links, self.includes_neutralised,
                                                       self.unconfirmed, self.hooks_aside, self.left, self.closed,
                                                       pointed, self.linked, self.includes_left))
                 parts.append(f"{text}: {_shown(names, _PATH_MAX if wide else _NAME_MAX)}.")
@@ -1206,6 +1218,7 @@ def _restore(saved: Snapshot, outcome: Outcome | None) -> Outcome:
             box = _check_hooks(saved, seen, outcome, real)
             _check_includes(saved, seen, outcome, box, real)
             _staged_includes(saved, seen, outcome, box, real)
+            _pointed_fallback(saved, seen, outcome, box, real)
             if seen is not first:
                 _put_back_hooks_path(saved, first, seen, outcome)
         except (OSError, GuardError):
@@ -1279,24 +1292,30 @@ def _put(outcome: Outcome, saved: Snapshot, path: Path, data: bytes | None, mode
         if saved.grant:
             _keep_baseline(path, None if data is None else (data, mode))
         return False
-    if (held := saved.held.get(path.parent)) is not None:
-        if not _still(saved, path.parent, held):
-            outcome.unresolved[_owner(saved, path)] = LEFT_RUNNING
-            return False
+    held = saved.held.get(path.parent)
+    if not _still(saved, path.parent, held if held is not None else saved.unheld_ids.get(path.parent)):
+        outcome.unresolved[_owner(saved, path)] = LEFT_RUNNING
+        saved.stuck.add(_owner(saved, path))        # #1187 round 3: its pointer may be live: the hook-name rule
+        return False
+    if held is not None:
         saved.settled.add(_real_spelling(path.parent, saved.folder))
     if saved.grant:
         _BASELINES.pop(path, None) if data is None else _keep_baseline(path, (data, 0o644 if mode is None else mode))
     return True
 
 
-def _still(saved: Snapshot, where: Path, held: int) -> bool:
-    """Whether `where`, opened again with no link in any component, is the folder held (what git will read)."""
+def _still(saved: Snapshot, where: Path, held) -> bool:
+    """Whether `where`, opened again with no link in any component, is the folder held (a descriptor) or recorded
+    (device, inode): what git will read. Nothing recorded (a config removed with its folder): True."""
+    if held is None:
+        return True
     try:
         fd = _open_dir(_real_spelling(where, saved.folder))
     except OSError:
         return False
     try:
-        return os.path.samestat(os.fstat(fd), os.fstat(held))
+        want = (os.fstat(held).st_dev, os.fstat(held).st_ino) if isinstance(held, int) else held
+        return (os.fstat(fd).st_dev, os.fstat(fd).st_ino) == want
     finally:
         os.close(fd)
 
@@ -1455,8 +1474,8 @@ def _one_hooks_folder(where: Path, fresh: list[str], saved: Snapshot, seen: _Sur
         if now_id not in saved.hook_ids and not any(os.path.realpath(used[1] / "hooks") == str(where)
                                                     for _, used, _ in reachers):     # (b), by identity
             outcome.pointed.append(str(where))
-            if held is not None:
-                by_name(held, here)
+            if held is not None:            # round 3: decided after the include step (`_pointed_fallback`)
+                saved.pointed.append((where, here, fresh, [e for e, _, _ in reachers]))
             wait("it reaches a new hooks folder through core.hooksPath, whose files were left as they are")
             return
         if held is not None:                                                # (c)
@@ -1584,6 +1603,9 @@ def _quarantine(held: int, here: Path, name: str, box: list[Path], outcome: Outc
             if _bits_off(held, name, entry):      # #1187 round 2: a full disk refuses the rename, not fchmod
                 outcome.bits_off.append(str(path))
                 return "neutralised"
+            if _name_off(held, name, entry, box):  # round 3: a link, or a file with another name: this name goes
+                outcome.names_off.append(str(path))
+                return "neutralised"
             outcome.left.append(str(path))      # round 2, condition 4: fails closed, never said as done
             wait("a new hook there could be neither moved nor renamed")
             return "left"
@@ -1602,6 +1624,27 @@ def _quarantine(held: int, here: Path, name: str, box: list[Path], outcome: Outc
         outcome.unconfirmed.append(str(target))
         raise unconfirmed
     return "moved"
+
+
+def _name_off(held: int, name: str, entry: os.stat_result, box: list[Path]) -> bool:
+    """#1187 round 3 (the review's verified fix): when neither the move nor the rename can be made (a full APFS disk),
+    a link (its text kept in the quarantine folder, as `link-<name>`) or a regular file with another name (its bytes
+    stay under that name) loses this name, the entry checked: nothing is lost, and git has nothing to run there."""
+    try:
+        st = os.lstat(name, dir_fd=held)
+        if not os.path.samestat(st, entry):
+            return False
+        if stat.S_ISLNK(st.st_mode):
+            text = os.readlink(name, dir_fd=held)
+            if box:
+                with contextlib.suppress(OSError):
+                    os.symlink(text, box[0] / f"link-{name}")
+        elif not (stat.S_ISREG(st.st_mode) and st.st_nlink > 1):
+            return False
+        os.unlink(name, dir_fd=held)
+        return True
+    except OSError:
+        return False
 
 
 def _bits_off(held: int, name: str, entry: os.stat_result) -> bool:
@@ -1709,6 +1752,8 @@ def _check_includes(saved: Snapshot, seen: _Survey, outcome: Outcome, box: list[
                 continue
             if what in ("moved", "neutralised"):
                 (outcome.includes_moved if what == "moved" else outcome.includes_neutralised).append(said)
+                if "core.hookspath" in {k.casefold() for k in keys}:
+                    saved.undone.add(entry)         # round 3: the pointer it set is gone with it
                 continue
             if what == "left":
                 outcome.includes_left.append(said)
@@ -1721,6 +1766,34 @@ def _check_includes(saved: Snapshot, seen: _Survey, outcome: Outcome, box: list[
             if what in ("unsafe", "closed"):    # never live: git there waits for a full check
                 outcome.unresolved.setdefault(top, "an included file changed there could be neither moved nor renamed"
                                               if what == "unsafe" else "an included file there is in a closed folder")
+
+
+def _pointed_fallback(saved: Snapshot, seen: _Survey, outcome: Outcome, box: list[Path], folder: Path) -> None:
+    """#1187 round 3 (v5 rule 3, decided after the include step): a hooks folder git reaches only now through a
+    pointer that is still there afterwards (its put-back failed, or an include Arslan leaves in place set it: the user's
+    own `includeIf "onbranch:…"` whose condition the command made true) loses every new entry with a git hook's name,
+    whatever its age, named with where it went; other names stay. One whose every pointer went (the setting put back,
+    or its include moved) keeps its files."""
+    from server.services import project_verify, root_pin
+    for where, here, fresh, entries in saved.pointed:
+        tops = {_top_real(e) for e in entries}
+        if not tops & saved.stuck and all(e in saved.undone for e in entries):
+            continue
+
+        def wait(why: str) -> None:
+            for top in tops or {folder}:
+                outcome.unresolved.setdefault(top, why)
+        with contextlib.suppress(OSError):
+            fd = root_pin.open_folder(str(here))
+            try:
+                if not _same(fd, seen.hook_ids.get(where)) or \
+                        project_verify._inside_closed(fd, _closed_apart(saved, folder)):
+                    continue
+                for name in (n for n in fresh if n.casefold() in HOOK_NAMES):
+                    if _quarantine(fd, here, name, box, outcome, saved, wait) == "moved":
+                        outcome.by_name.append(f"{here / name} (now in {box[0]})")
+            finally:
+                os.close(fd)
 
 
 def _staged_includes(saved: Snapshot, seen: _Survey, outcome: Outcome, box: list[Path], folder: Path) -> None:

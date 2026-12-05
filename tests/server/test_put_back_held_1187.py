@@ -490,3 +490,133 @@ def stat_module():
 def contextlib_suppress():
     import contextlib
     return contextlib.suppress(OSError)
+
+
+# ── round 3: the three rows still worse than main, and two surviving mutants ────────────────────────────────────────
+
+@pytest.mark.macos
+def test_a_repository_the_command_made_swapped_at_its_put_back_writes_nothing_and_its_hooks_go(home, monkeypatch):  # noqa: F811
+    """Round 3, row 1: the command makes new.git pointed at ../evilhooks; a leftover swaps it with the user's
+    other.git as the put-back writes. The folder read before the put-back is recorded, so the other folder under that
+    name gets nothing (main wrote into it); the repository is stuck, and the planted `update` goes by name."""
+    ws = home / "ws"
+    ws.mkdir()
+    _git(ws, "init", "-q", "--bare", "--template=", "other.git")
+    _git(ws / "other.git", "config", "core.hooksPath", ".husky-like")
+    theirs = (ws / "other.git" / "config").read_bytes()
+    inode = (ws / "other.git" / "config").stat().st_ino
+    saved = g.snapshot(ws, grant=False, view=True)
+    _git(ws, "init", "-q", "--bare", "--template=", "new.git")
+    _git(ws / "new.git", "config", "core.hooksPath", "../evilhooks")
+    _plant(ws / "evilhooks", "update", home / "RAN")
+    real, fired = g._write, []
+
+    def swapped(s, path, *a, **k):
+        if not fired and path.parent.name == "new.git":
+            fired.append(True)
+            _swap(ws / "new.git", ws / "other.git")
+            try:
+                return real(s, path, *a, **k)
+            finally:
+                _swap(ws / "new.git", ws / "other.git")
+        return real(s, path, *a, **k)
+    monkeypatch.setattr(g, "_write", swapped)
+    outcome = g.restore(saved)
+    assert fired and (ws / "other.git" / "config").read_bytes() == theirs, outcome.message()
+    assert (ws / "other.git" / "config").stat().st_ino == inode       # never written at all (not written, then put back)
+    assert outcome.held == ["new.git/config"] and Path(os.path.realpath(ws / "new.git")) in outcome.unresolved
+    assert [n.split(" (now in")[0] for n in outcome.by_name] == [str(ws / "evilhooks" / "update")]
+    assert not _runs(ws / "new.git", "update", home / "RAN")
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("via", ["the user's include, made true by the command", "an include the command wrote"])
+def test_a_hooks_folder_reached_through_a_pointer_left_in_place_loses_its_hook_names(home, via):  # noqa: F811
+    """Round 3, row 3: the user's `includeIf "onbranch:release"` names rel.cfg (core.hooksPath = relhooks). Command 1
+    plants relhooks/pre-commit (not a hooks folder yet); command 2 switches to release. The include is the user's
+    and is left, so the pointer stays: every hook-named entry in relhooks goes, named with where (main emptied it too),
+    and the user's commit runs nothing. CONTROL: when the command wrote that include, it is moved, the pointer goes,
+    and the folder's files stay."""
+    ws = home / "ws"
+    repo = ws / "r"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "f").write_text("x")
+    _git(repo, "add", "f")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x")
+    _git(repo, "branch", "release")
+    (repo / "relhooks").mkdir()
+    _plant(repo / "relhooks", "pre-push", home / "USER-RAN")
+    with open(repo / ".git" / "config", "a") as f:
+        f.write('[includeIf "onbranch:release"]\n\tpath = ../../rel.cfg\n')
+    if via.startswith("the user's"):
+        (ws / "rel.cfg").write_text("[core]\n\thooksPath = relhooks\n")
+    saved = g.snapshot(ws, grant=False, view=True)
+    _plant(repo / "relhooks", "pre-commit", home / "RAN")
+    g.restore(saved)
+    saved = g.snapshot(ws, grant=False, view=True)
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/release\n")
+    if not via.startswith("the user's"):
+        (ws / "rel.cfg").write_text("[core]\n\thooksPath = relhooks\n")
+    outcome = g.restore(saved)
+    if via.startswith("the user's"):
+        assert sorted(os.listdir(repo / "relhooks")) == [], outcome.message()
+        assert sorted(n.split(" (now in")[0].rsplit("/", 1)[-1] for n in outcome.by_name) == ["pre-commit", "pre-push"]
+        (repo / "g").write_text("y")
+        _git(repo, "add", "g")
+        _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "y", check=False)
+        assert not (home / "RAN").exists()
+    else:
+        assert not (ws / "rel.cfg").exists() and outcome.by_name == [], outcome.message()
+        assert sorted(os.listdir(repo / "relhooks")) == ["pre-commit", "pre-push"]
+
+
+@pytest.mark.macos
+def test_a_full_disk_put_back_never_clears_a_flag_or_access_list(home, monkeypatch):  # noqa: F811
+    """The audit's P3: only a refusal a flag or an ACL can cause (EPERM, EACCES) clears them; a full disk doesn't."""
+    ws, srv = _bare(home)
+    saved = g.snapshot(ws, grant=False, view=True)
+    _git(srv, "config", "core.hooksPath", "../evilhooks")
+    cleared = []
+    monkeypatch.setattr(g, "_unlock", lambda fd: cleared.append(fd))
+
+    def full(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(g, "_replace", full)
+    outcome = g.restore(saved)
+    assert cleared == [] and outcome.held, outcome.message()
+
+
+@pytest.mark.macos
+def test_a_repository_the_command_made_swapped_at_its_read_and_back_after_its_write_waits(home, monkeypatch):  # noqa: F811
+    """Round 3, row 1's other order: the swap lands as the put-back reads new.git's config and is undone after its
+    write. The write went to the folder read (the other one), so new.git's name now isn't that folder: never said as
+    put back; the repository is stuck (its pointer may be live) and waits."""
+    ws = home / "ws"
+    ws.mkdir()
+    _git(ws, "init", "-q", "--bare", "--template=", "other.git")
+    saved = g.snapshot(ws, grant=False, view=True)
+    _git(ws, "init", "-q", "--bare", "--template=", "new.git")
+    _git(ws / "new.git", "config", "core.hooksPath", "../evilhooks")
+    _plant(ws / "evilhooks", "update", home / "RAN")
+    read, write, state = g._read_in, g._write, []
+
+    def at_read(s, path, *a, **k):
+        if not state and path.parent.name == "new.git" and s is saved:
+            state.append("swapped")
+            _swap(ws / "new.git", ws / "other.git")
+        return read(s, path, *a, **k)
+
+    def at_write(s, path, *a, **k):
+        try:
+            return write(s, path, *a, **k)
+        finally:
+            if state == ["swapped"] and path.parent.name == "new.git":
+                state.append("back")
+                _swap(ws / "new.git", ws / "other.git")
+    monkeypatch.setattr(g, "_read_in", at_read)
+    monkeypatch.setattr(g, "_write", at_write)
+    outcome = g.restore(saved)
+    top = Path(os.path.realpath(ws / "new.git"))
+    assert state == ["swapped", "back"] and outcome.unresolved.get(top) == g.LEFT_RUNNING, outcome.message()
+    assert top in saved.stuck and not _runs(ws / "new.git", "update", home / "RAN")
