@@ -40,6 +40,7 @@ class NotReadable(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+        self.closed: Path | None = None
 
 
 async def roots() -> list[Path]:
@@ -81,8 +82,12 @@ def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
         raise NotReadable("invalid_path") from None
     holding = [r for r in readable if _contained(resolved, r)]
     root = max(holding, key=lambda r: len(r.parts), default=None)        # the root nearest the path
-    if root is None or _closed_below(resolved, root):
+    if root is None:
         raise NotReadable("outside")
+    if _closed_below(resolved, root):
+        refused = NotReadable("outside")
+        refused.closed = resolved           # for a caller that names the place (attach_file: whose data it is)
+        raise refused
     if _hidden(resolved, root):
         raise NotReadable("hidden")
     if not resolved.exists():

@@ -796,6 +796,12 @@ class AttachFileExecutor:
         try:
             path, _ = file_reader.resolve(str(path), await file_reader.roots())
         except file_reader.NotReadable as exc:
+            if exc.closed is not None:      # #1193: a closed place below the root: say whose it is
+                try:
+                    workspace_paths._refuse_app_data(exc.closed, raw.strip(), None)
+                except PathEscape as app:
+                    name = app.app if isinstance(app, workspace_paths.AppData) else "another app"
+                    return refused(f"cannot attach {_home_rel(exc.closed)}: it is {name}'s private data")
             return refused(f"cannot attach {raw.strip()}: {_ATTACH_REFUSED.get(exc.code, exc.code)}")
         # The bytes leave this Mac: a wide workspace (~) must not hand over Arslan's database or a keychain.
         from server.services import project_folders
