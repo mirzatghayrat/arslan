@@ -136,33 +136,27 @@ this into `docs/releases/v0.1.66.md`.
   those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys. Meanwhile, keep the projects Arslan
   verifies directly in the working folder, or make the project the working folder: then no folder above it can be
   swapped by a command in the sandbox. A fix (the run gets only the copy) is planned for beta.2 (#1182).
-- The temporary copy that `verify` makes of a project can be read by other sandboxed commands while it exists: the
-  commands of another working folder or another conversation, and processes such commands left running, the files of a
-  project in a folder closed to them included, such as Documents when Arslan may not read it. A project's tests can
-  make it stay after the run, and it may also stay when Arslan is force-quit or crashes during the run; it stays
-  readable then. Every version since 0.1.64 makes this copy, in `$TMPDIR/arslan-verify-*`. The tests can also link the
-  project's files into the cache folder commands share, where they stay, and Arslan doesn't end the processes the
-  tests leave running. Meanwhile, avoid `verify` on a project inside a closed folder, and look for leftover
-  `arslan-verify-*` folders in your temp folder (`$TMPDIR`; `open $TMPDIR` in Terminal shows it) and delete them. A
-  fix is planned for beta.2 (#1188).
 - A sandboxed command can replace an active project's folder with a link to a place Arslan keeps closed, such as
   another app's data (Messages) or the rest of your home folder. Whatever your settings, Arslan's file window can then
   show files from that place, and a rules file there (`AGENTS.md`) is read into the model's context; for places other
   than app data and keys, the attach-file tool can also send a file from there to a paired iPhone. While Desktop,
-  Documents and Downloads are off, the next sandboxed command can read the place directly as well. 0.1.65 has it too;
-  0.1.64 hasn't been measured. Meanwhile, under either setting, don't keep a project's folder inside another work
-  folder, and don't use your home folder as a work folder or as a project's folder. A fix is planned for beta.2
-  (#1193).
-- In a work folder that holds a bare git repository, a process a command leaves running can write a git hook into it
-  after Arslan has checked the command, and without the git settings grant also `core.sshCommand`. Nothing is said,
-  and the hook runs later when you use git there yourself; it may also run from that repository's worktrees.
-  Meanwhile, if a work folder holds a bare repository, look at its `hooks` folder and its `config` before you use git
-  there after Arslan has run commands in that folder (#1194).
+  Documents and Downloads are off, the next sandboxed command can read the place directly as well. Until it's fixed,
+  under either setting, don't keep a project's folder inside another work folder, and don't use your home folder as a
+  work folder or as a project's folder (#1193).
+- The temporary copy that `verify` makes of a project can be read by other sandboxed commands while it exists, and a
+  project's tests can make it stay after the run. Until it's fixed, avoid `verify` on a project inside a closed
+  folder, and look for leftover `arslan-verify-*` folders in your temp folder (`$TMPDIR`) (#1188).
 - While a sandboxed command is running in a work folder, it can keep replacing a folder there with a link to a place
   Arslan keeps closed. A file Arslan reads from that folder at that moment, to show it in its file window or to check
   a task's result, can then be a file from the closed place, and a checked result is sent to the model; the model's
-  own folder listing (`list_dir`) can likewise return the names in the closed place. Until it's fixed, be careful with
-  commands that come from content you don't trust (#1195).
+  own folder listing (`list_dir`) can likewise return the names in the closed place (measured on 0.1.66-beta.1 and
+  main). Until it's fixed, be careful with commands that come from content you don't trust (#1195).
+- A process that a command leaves running can write a git hook into a bare git repository in the work folder after
+  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said, and the
+  hook runs later when you use git there yourself. Until it's fixed, if a work folder holds a bare repository, look at
+  its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
+- The four issues above also affect 0.1.65. #1188 also affects 0.1.64; #1193, #1194 and #1195 have not been measured
+  on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
