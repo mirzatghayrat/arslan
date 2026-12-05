@@ -13,7 +13,8 @@ from server.services.sandbox_profile import NetworkMode, default_deny_profile
 from tests.server.sbx.harness import Harness
 
 
-def test_default_deny_golden():
+def test_default_deny_golden(monkeypatch):
+    monkeypatch.setenv("HOME", "/nonexistent-golden-home")     # #1162: the Trash closed last names the home folder
     expected = (Path(__file__).parent / "default-deny.sb").read_text()
     assert default_deny_profile() == expected
 
@@ -43,7 +44,8 @@ def test_protection_is_last_even_inside_a_grant(tmp_path):
     alias = tmp_path / "alias"
     alias.symlink_to(protected)
     text = default_deny_profile([tmp_path], [alias], readable=[tmp_path], closed=[tmp_path / "closed"])
-    assert text.endswith(f'(deny network-outbound (subpath "{protected.resolve()}"))\n')
+    from tests.server.sbx.test_sbx3a_commands_profile import trash_closed      # #1162: then the Trash, last
+    assert text.endswith(f'(deny network-outbound (subpath "{protected.resolve()}"))\n' + trash_closed())
     assert text.index("(allow file-write*") < text.index("(deny file-read*")
     assert str(alias) not in text
 

@@ -30,13 +30,28 @@ this into `docs/releases/v0.1.66.md`.
   browser is up and after every browser action. Only a program Arslan starts with no sandbox at all (an AppleScript or
   Shortcut you approve, a file you open, an MCP server you added yourself) could reach it in the moment before, and
   such a program can read the browser's profile anyway (#1156).
+- Commands could read your Trash, so files you allowed Arslan to delete were still within reach, including ones from
+  folders closed to commands (an old key removed from `~/.ssh`, for example), and with your home folder as the working
+  folder they could also add to it. The Trash (`~/.Trash`, and every disk's `.Trashes`) is now closed to commands in
+  the sandbox, plugin hooks, commands under Arslan's floor outside it, the MCP servers it installed and Python runs:
+  they can't read, list, write, copy out of or run anything from it, and Arslan's `verify` refuses a project in the
+  Trash or holding it. Not covered: Arslan's own file tools, a program you start yourself, what a command outside the
+  sandbox opens with `open`, iCloud Drive's own Trash folders, and whether a name someone guesses is in the Trash
+  (#1162).
 - `verify` copied a project by path, so a process left running in your working folder could swap a folder in it for
-  a link while the copy ran and get your `~/.ssh`, or Arslan's own data and keys, into the copy the test run reads.
-  The copy now goes by open folders, never following a link, and stops with nothing run if it reaches a folder the
-  sandbox keeps closed. The race was in beta.1 too (#1172).
+  a link while the copy ran and get your `~/.ssh`, or Arslan's own data and keys, into the copy the test run reads;
+  and the test run could read the project's name again after a swap. The copy now goes by open folders, never
+  following a link, and stops with nothing run if it reaches a folder or file the sandbox keeps closed, a folder you
+  keep closed included; the run reads the project only as the folder that was checked. The race was in beta.1 too
+  (#1172).
 
 ### Changes
 
+- A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
+  now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
+  file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
+  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
+  use the Finder (#1162).
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
   the command. Phones on the current App Store build show no reason on these cards until the v0.1.66 iOS update, which
   ships with this release (#1089).
@@ -97,12 +112,6 @@ this into `docs/releases/v0.1.66.md`.
   folder, where it puts a git hook a command added. The file isn't read or sent anywhere; it is moved. Meanwhile, the
   same as above: wait for a running command, or end a process it left running, first. A fix is planned for beta.2
   (#1161).
-- The sandbox doesn't close your Trash. Any command in it can read what's in your Trash, whatever its working folder,
-  and with your home folder (or a folder that holds it) as the working folder it can also add to it; that is the side
-  the race above needs. Files you allow Arslan to delete are moved there, including files from folders otherwise
-  closed to commands (an old key removed from `~/.ssh`, for example). macOS's own privacy protection on the Trash may
-  still refuse the read when Arslan doesn't have Full Disk Access; this part is not measured. Meanwhile, empty the
-  Trash after you allow a delete of a sensitive file. Closing the Trash to the sandbox is planned for beta.2 (#1162).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).

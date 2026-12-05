@@ -502,3 +502,29 @@ async def test_d_discover_runs_off_the_event_loop(home, monkeypatch):
     (home / "W" / "empty").mkdir()
     out = await _verify(home / "W" / "empty")
     assert out["code"] == "no_runner" and seen == [False]
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+async def test_pd2_a_static_link_to_the_trash_reads_nothing(home, tmp_path):
+    """PD2 (with #1168 in): a project holding a plain link to ~/.Trash. The copy keeps it as a link, and the run's
+    profile closes the Trash, so the run reads nothing through it."""
+    if not command_sandbox.available():
+        pytest.skip("no seatbelt")
+    (home / ".Trash").mkdir()
+    (home / ".Trash" / "deleted_secret.txt").write_text("TRASH-CANARY")
+    proj = _printer(home / "W" / "race", reads=["t"])
+    (proj / "t").symlink_to(home / ".Trash")
+    out = await _verify(proj)
+    assert "TRASH-CANARY" not in (out.get("stdout_tail") or ""), out
+
+
+def test_pd3_the_trash_is_closed_by_path_and_by_identity(home):
+    """PD3: `trash_paths()` is in `_closed()`, the one list: the Trash is refused by path, and held, by identity."""
+    (home / ".Trash" / "proj").mkdir(parents=True)
+    assert project_verify._overlaps_protected(home / ".Trash" / "proj")
+    fd = os.open(home / ".Trash" / "proj", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert project_verify._inside_closed(fd) is True
+    finally:
+        os.close(fd)

@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.services import root_pin, run_later
-from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile,
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_trash,
                                              default_deny_profile, file_or_folder, literal, real as _real, regex,
                                              subpath)
 
@@ -470,6 +470,13 @@ def app_data_folders() -> list[tuple[str, Path]]:
     return out
 
 
+def closed_to_reads(closed=()) -> list[Path]:
+    """The folders a sandboxed command can't read, for server code that reads for it (`move_report`'s summary): the
+    user's closed folders, the protected paths, other apps' data and (#1168 review) every Trash."""
+    from server.services.sandbox_profile import trash_paths
+    return [*closed, *default_protected(), *app_data(), *trash_paths()]
+
+
 def app_data() -> list[Path]:
     return [folder for _, folder in app_data_folders()]
 
@@ -737,6 +744,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
     after.allow_paths("file-read*", given_copies(copies), literal)
+    close_trash(after)                      # #1162: last, after every grant and reopen above
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
 
@@ -985,6 +993,8 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     if hold is not None and hold.by_name:
         rules.deny("file-write*", *hold.by_name)
     rules.allow_paths("file-read*", given_copies(copies), literal)
+    # #1162: the Trash is closed out here too, last; the user's secrets stay open, the Trash Arslan moves them to doesn't
+    close_trash(rules)
     return rules.text()
 
 

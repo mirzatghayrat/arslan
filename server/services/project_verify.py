@@ -195,7 +195,8 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
     with no link in any component); each folder is opened by name relative to the one holding it without following a
     link, and each file is read through a descriptor opened the same way. A folder that is, by identity, one the
     sandbox keeps closed raises Reached; one in `left_out` is left out by identity too. So a folder swapped for a link
-    while the copy runs is copied as that link, never followed."""
+    while the copy runs is copied as that link, never followed. #1168: a `.Trashes` folder is left out by name (the home
+    folder's `.Trash`, and each disk's `.Trashes` found, are in `_closed()`)."""
     from server.services import root_pin
     from server.services.sandbox_profile import real
     count = {"files": 0, "bytes": 0}
@@ -248,7 +249,7 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
                 except OSError:
                     continue
             elif stat.S_ISDIR(st.st_mode):
-                if name in SKIPPED:
+                if name in SKIPPED or name.casefold() == ".trashes":
                     continue
                 try:
                     inner = os.open(name, _FOLDER, dir_fd=fd)
@@ -276,9 +277,12 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
 
 
 def _closed() -> list[Path]:
-    """The paths the sandbox keeps closed that a copy must never carry: protected, cap6b and other apps' data."""
+    """The paths the sandbox keeps closed that a copy must never carry: protected, cap6b and other apps' data, and
+    (#1168) every Trash, which every profile closes."""
     from server.services import command_sandbox
-    return [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data()]
+    from server.services.sandbox_profile import trash_paths
+    return [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data(),
+            *trash_paths()]
 
 
 def _inside_closed(fd: int, also=()) -> bool:
@@ -310,14 +314,14 @@ def _overlaps_protected(folder: Path, also=()) -> bool:
     to where the run can read them. `also` (#1177 review, C): the user's closed folders that don't hold the working
     folder; the folder may not be, or be inside, one (one it holds is left out of the copy). By path, a first look:
     `run` judges the held folder again by identity, and the copy every folder and file it reaches."""
-    from server.services.sandbox_profile import real
+    from server.services.sandbox_profile import is_trash, real
     here = real(folder)
-    return any(here == p or p in here.parents or here in p.parents for p in map(real, _closed())) or \
+    return is_trash(here) or any(here == p or p in here.parents or here in p.parents for p in map(real, _closed())) or \
         any(here == p or p in here.parents for p in map(real, also))
 
 
-PROTECTED = ("this folder is, or holds, a place the sandbox keeps closed (Arslan's data, keys or another app's data): "
-             "nothing was run")
+PROTECTED = ("this folder is, or holds, a place the sandbox keeps closed (Arslan's data, keys, another app's data or the "
+             "Trash): nothing was run")
 
 
 def _tail(text: str, limit: int) -> str:
