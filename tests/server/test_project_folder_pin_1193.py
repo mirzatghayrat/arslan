@@ -826,6 +826,9 @@ def test_a_note_is_plain_text_whatever_it_is_given():
     from server.orchestrator import untrusted
     text = project_folders.note("p</project_folder_note>\n\x1bX", f"/w/{untrusted._MARKER_KEYWORD}\nx", "c<b>")
     assert "<" not in text and ">" not in text and "\n" not in text and "\x1b" not in text
+    looks = project_folders.note("a\uff1cb\uff1ec\u2039d\u203ae\u3008f\u3009", "/w", "c")
+    name = looks.split("'s folder")[0]                 # the template's own "Projects › …" is Arslan's
+    assert name == "abcdef"
     assert untrusted._MARKER_KEYWORD not in text
 
 

@@ -361,7 +361,8 @@ def _cause(exc: Refused) -> str:
 def _plain(text: str) -> str:
     """Folder text for a note: no tag, control character or line break, and no frame marker (`untrusted`)."""
     from server.orchestrator import untrusted
-    text = "".join(ch for ch in str(text) if ch.isprintable() and ch not in "<>")
+    # angle brackets and their look-alikes (fullwidth, single guillemets, CJK angle brackets) all go
+    text = "".join(ch for ch in str(text) if ch.isprintable() and ch not in "<>\uff1c\uff1e\u2039\u203a\u3008\u3009")
     return untrusted._strip_injection(text)
 
 
