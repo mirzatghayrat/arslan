@@ -30,6 +30,14 @@ this into `docs/releases/v0.1.66.md`.
   browser is up and after every browser action. Only a program Arslan starts with no sandbox at all (an AppleScript or
   Shortcut you approve, a file you open, an MCP server you added yourself) could reach it in the moment before, and
   such a program can read the browser's profile anyway (#1156).
+- Commands could read your Trash, so files you allowed Arslan to delete were still within reach, including ones from
+  folders closed to commands (an old key removed from `~/.ssh`, for example), and with your home folder as the working
+  folder they could also add to it. The Trash (`~/.Trash`, and every disk's `.Trashes`) is now closed to commands in
+  the sandbox, plugin hooks, commands under Arslan's floor outside it, the MCP servers it installed and Python runs:
+  they can't read, list, write, copy out of or run anything from it, and Arslan's `verify` refuses a project in the
+  Trash or holding it. Not covered: Arslan's own file tools, a program you start yourself, what a command outside the
+  sandbox opens with `open`, iCloud Drive's own Trash folders, and whether a name someone guesses is in the Trash
+  (#1162).
 - Undoing a turn, or allowing a delete outside the working folder, while a command was running or had left a process
   running, could move the wrong item: a process that swapped a folder at the right moment made Arslan move something
   other than what it checked, and that could be Arslan's whole data folder, its database and keys included. Earlier
@@ -37,9 +45,14 @@ this into `docs/releases/v0.1.66.md`.
   and never moves anything back out of the Trash. If what lands in the Trash isn't what it checked, it tells you the
   name there instead (#1161).
 - `verify` copied a project by path, so a process left running in your working folder could swap a folder in it for
-  a link while the copy ran and get your `~/.ssh`, or Arslan's own data and keys, into the copy the test run reads.
-  The copy now goes by open folders, never following a link, and stops with nothing run if it reaches a folder the
-  sandbox keeps closed. The race was in beta.1 too (#1172).
+  a link while the copy ran and get any folder the sandbox closes into the copy the test run reads: Arslan's own data
+  and keys, `~/.ssh` and the Trash among them. The copy now goes by open folders, never following a link, and stops
+  with nothing run if it reaches a folder or file the sandbox keeps closed, a folder you keep closed included (no leak
+  in repeated races under the sandbox). And a
+  project folder swapped for a link as the test run started let the test read where it pointed: other apps' private
+  data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and
+  Downloads, those folders. The run's read of a project directly in the working folder is now pinned to the folder
+  that was checked; for a project below another folder a route remains, see Known issues (#1172, #1182).
 
 - Arslan's check of git hooks after a command could move your own files into its quarantine folder: a hooks folder
   swapped for a link at the right moment by a process a command left running, a `core.hooksPath` the command pointed at
@@ -51,6 +64,11 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Changes
 
+- A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
+  now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
+  file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
+  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
+  use the Finder (#1162).
 - After a command that adds a git hook Arslan can't safely move (in a folder git reaches only through a hooks path the
   command set, through a link, or in a folder closed to commands), or whose hooks path Arslan had to put back, the next
   command in that repository is checked again first, and refused until that check is complete. Before, some of these
@@ -111,12 +129,13 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
-- The sandbox doesn't close your Trash. Any command in it can read what's in your Trash, whatever its working folder,
-  and with your home folder (or a folder that holds it) as the working folder it can also add to it; that is the side
-  the race above needs. Files you allow Arslan to delete are moved there, including files from folders otherwise
-  closed to commands (an old key removed from `~/.ssh`, for example). macOS's own privacy protection on the Trash may
-  still refuse the read when Arslan doesn't have Full Disk Access; this part is not measured. Meanwhile, empty the
-  Trash after you allow a delete of a sensitive file. Closing the Trash to the sandbox is planned for beta.2 (#1162).
+- Verifying a project that isn't directly in your working folder (`a/proj`) while a command has left a process
+  running in the background can still expose closed files: the process can swap a folder above the project for a
+  link as the test run's sandbox is built, and the test then reads where it points: other apps' private data (Mail,
+  Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and Downloads,
+  those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys. Meanwhile, keep the projects Arslan
+  verifies directly in the working folder, or make the project the working folder: then no folder above it can be
+  swapped by a command in the sandbox. A fix (the run gets only the copy) is planned for beta.2 (#1182).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).

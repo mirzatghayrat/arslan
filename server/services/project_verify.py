@@ -72,13 +72,23 @@ class TooBig(Exception):
 
 
 def _config_text(path: Path) -> str | None:
-    """A config file's text, or None: missing, a link (it could point anywhere), not a file or too big."""
+    """A config file's text, or None: missing, a link (it could point anywhere), not a regular file or too big.
+    #1177 review (P7): opened without following and without waiting, and judged by what was opened, so a FIFO swapped
+    in never blocks (`run` calls `discover` off the event loop too)."""
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > _CONFIG_MAX:
-            return None
-        return path.read_text(encoding="utf-8", errors="replace")
+        fd = os.open(path, _FILE)
     except OSError:
         return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > _CONFIG_MAX:
+            return None
+        data = os.read(fd, _CONFIG_MAX + 1)
+        return None if len(data) > _CONFIG_MAX else data.decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 def _npm(folder: Path) -> Plan | None:
@@ -153,6 +163,8 @@ class Reached(OSError):
 
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC     # NONBLOCK: a FIFO swapped in never waits
+#: A folder above the project, for `_inside_closed`: opened to pass through and fstat, not to list (macOS O_SEARCH).
+_ABOVE = (getattr(os, "O_SEARCH", 0) or os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def _identities(paths) -> frozenset[tuple[int, int]]:
@@ -173,7 +185,8 @@ def _names(fd: int) -> list[str]:
         return [entry.name for entry in entries]
 
 
-def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(), root: int | None = None) -> None:
+def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(), root: int | None = None,
+                 also=()) -> None:
     """Copy `src` to `dst` (which must not exist): files and links as they are, never following a link; the folders
     in LINKED as links to where they are; no SKIPPED caches, sockets or devices, and no folder whose real path is in
     `left_out` (a folder the user keeps closed: in place the sandbox refuses it, so the copy must not carry it).
@@ -183,11 +196,11 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
     link, and each file is read through a descriptor opened the same way. A folder that is, by identity, one the
     sandbox keeps closed raises Reached; one in `left_out` is left out by identity too. So a folder swapped for a link
     while the copy runs is copied as that link, never followed. #1168: a `.Trashes` folder is left out by name (the home
-    folder's `.Trash` is in `_closed()`)."""
+    folder's `.Trash`, and each disk's `.Trashes` found, are in `_closed()`)."""
     from server.services import root_pin
     from server.services.sandbox_profile import real
     count = {"files": 0, "bytes": 0}
-    closed = _identities(_closed())
+    closed = _identities([*_closed(), *also])       # #1177 review (C): `also`, the run's closed folders that apply
     skipped = _identities(left_out)
     base = real(src)
 
@@ -200,6 +213,8 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
             st = os.fstat(source)
             if not stat.S_ISREG(st.st_mode):
                 return                          # a FIFO, socket or device swapped in: never copied
+            if (st.st_dev, st.st_ino) in closed:        # #1177 review (B): a closed FILE (~/.docker/config.json)
+                raise Reached(f"{base / name} is a file the sandbox keeps closed")
             count["files"] += 1
             if count["files"] > MAX_FILES:
                 raise TooBig(f"more than {MAX_FILES} files or {MAX_BYTES // (1024 * 1024)} MB")
@@ -263,7 +278,7 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
 
 def _closed() -> list[Path]:
     """The paths the sandbox keeps closed that a copy must never carry: protected, cap6b and other apps' data, and
-    (#1168) every Trash."""
+    (#1168) every Trash, which every profile closes."""
     from server.services import command_sandbox
     from server.services.sandbox_profile import trash_paths
     return [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data(),
@@ -274,7 +289,9 @@ def _inside_closed(fd: int, also=()) -> bool:
     """#1172: the folder held by `fd`, or a folder above it, is one the sandbox keeps closed, by identity: each parent
     is opened through `..` from the one below (never a link), up to the top of its disk. So a folder swapped after
     `_overlaps_protected` judged its path is judged again where it is now, whatever spelling reaches it. `also`: more
-    closed folders (the user's own, for git_config_guard's quarantine, #1174), judged the same way."""
+    closed folders, judged the same way. #1177 review: each folder above is opened for search only (`O_SEARCH`), so one
+    that can be passed through but not listed is still judged; an error is raised (the caller says it couldn't be
+    checked), not read as "closed"."""
     closed = _identities([*_closed(), *also])
     here = os.dup(fd)
     try:
@@ -282,25 +299,25 @@ def _inside_closed(fd: int, also=()) -> bool:
             st = os.fstat(here)
             if (st.st_dev, st.st_ino) in closed:
                 return True
-            up = os.open("..", _FOLDER, dir_fd=here)
+            up = os.open("..", _ABOVE, dir_fd=here)
             above = os.fstat(up)
             os.close(here)
             here = up
             if (above.st_dev, above.st_ino) == (st.st_dev, st.st_ino):
                 return False
-    except OSError:
-        return True                             # can't be told: judged closed
     finally:
         os.close(here)
 
 
-def _overlaps_protected(folder: Path) -> bool:
+def _overlaps_protected(folder: Path, also=()) -> bool:
     """The folder is inside a path the sandbox keeps closed, or holds one: copying it would carry that path's files
-    to where the run can read them. #1168 review: a Trash counts (`sandbox_profile.is_trash`, and `trash_paths` in
-    `_closed()`), which every profile closes: copied, its files were readable from the run's temp folder."""
+    to where the run can read them. `also` (#1177 review, C): the user's closed folders that don't hold the working
+    folder; the folder may not be, or be inside, one (one it holds is left out of the copy). By path, a first look:
+    `run` judges the held folder again by identity, and the copy every folder and file it reaches."""
     from server.services.sandbox_profile import is_trash, real
     here = real(folder)
-    return is_trash(here) or any(here == p or p in here.parents or here in p.parents for p in map(real, _closed()))
+    return is_trash(here) or any(here == p or p in here.parents or here in p.parents for p in map(real, _closed())) or \
+        any(here == p or p in here.parents for p in map(real, also))
 
 
 PROTECTED = ("this folder is, or holds, a place the sandbox keeps closed (Arslan's data, keys, another app's data or the "
@@ -371,17 +388,24 @@ def _result(plan: Plan, out: dict, online: bool) -> dict:
 
 
 async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: list[Path], readable: list[Path],
-              conversation_id: str | None, job_id: str | None) -> dict:
-    """Run the project's smoke test in `folder` (resolved, inside the working folder) once, as the module says."""
+              conversation_id: str | None, job_id: str | None, workspace: Path | None = None) -> dict:
+    """Run the project's smoke test in `folder` (resolved, inside the working folder `workspace`) once, as the module
+    says."""
     from server.services import command_sandbox, terminal_exec
     from server.services.sandbox_profile import real
     if not command_sandbox.available():
         return _refused("sandbox_unavailable", "the sandbox can't start on this system, and verify runs a project's "
                                                "code only inside it: nothing was run")
-    here = real(folder)                     # #1172: resolved once; the folder judged is the folder opened below
-    if _overlaps_protected(here):
+    # #1177 review (P4): the caller resolved `folder`; resolving it again here was a window of its own. It is taken as
+    # given, opened below with no link in any component, and judged again where it is held.
+    here = Path(os.path.abspath(folder))
+    # #1177 review (C): the user's closed folders (default read off) close the copy too, except one that holds the
+    # working folder: that is the user's own folder there, reopened as run_command's is (0.1.59).
+    top = Path(os.path.abspath(workspace if workspace is not None else folder))
+    also = [p for p in map(real, closed) if not (p == top or p in top.parents)]
+    if _overlaps_protected(here, also):
         return _refused("protected", PROTECTED)
-    plan = discover(folder)
+    plan = await asyncio.to_thread(discover, here)      # #1177 review (P7): never on the event loop
     if plan is None:
         return _refused("no_runner", "found no way to run this project's tests: verify looks for a test script in "
                                      "package.json, pytest (pytest.ini, pyproject.toml, setup.cfg, tox.ini, "
@@ -412,28 +436,47 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
         root = root_pin.open_folder(str(here))
     except OSError as exc:
         return _refused("copy_failed", f"the folder could not be opened to copy: {exc}")
+    pin = None
     try:
-        if _inside_closed(root):
+        try:
+            inside = _inside_closed(root, also)
+        except OSError as exc:
+            return _refused("copy_failed", f"the folders above this one couldn't be checked ({exc.strerror or exc}): "
+                                           "nothing was run")
+        if inside:
             return _refused("protected", PROTECTED)
         with tempfile.TemporaryDirectory(prefix="arslan-verify-", dir=real(Path(tempfile.gettempdir())),
                                          ignore_cleanup_errors=True) as scratch:
             copy = Path(scratch) / (folder.name or "project")
             try:
-                await asyncio.to_thread(copy_project, here, copy, left_out=held, root=root)
+                await asyncio.to_thread(copy_project, here, copy, left_out=held, root=root, also=also)
             except TooBig as exc:
                 return _refused("too_big", f"this folder is too big to copy for a smoke test ({exc}): nothing was run")
             except Reached:
-                return _refused("protected", "a folder in this project changed while it was copied and reached a "
-                                             "place the sandbox keeps closed: nothing was run")
+                return _refused("protected", "a folder or file in this project is, or changed while it was copied "
+                                             "into, a place the sandbox keeps closed: nothing was run")
             except OSError as exc:
                 return _refused("copy_failed", f"the folder could not be copied: {exc}")
+            # #1177 review (A, P0): the run may read the project where it is (the dependency folders the copy links to),
+            # granted by the path judged, pinned (SBX-9): the profile names `here` as it is, never resolving it again,
+            # so a link put at the project's name after this is judged by where it leads. Pinned only while it is
+            # still the folder held; else nothing runs.
+            try:
+                pin = root_pin.pin(here)
+            except OSError as exc:
+                return _refused("copy_failed", f"the folder changed before the run started ({exc}): nothing was run")
+            if pin.identity != (os.fstat(root).st_dev, os.fstat(root).st_ino):
+                return _refused("copy_failed", "the folder changed before the run started: nothing was run")
             os.close(root)
             root = None
-            out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
-                                          sandbox=True, closed=closed, readable=[folder, *readable])
+            with root_pin.pinned([pin]):
+                out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
+                                              sandbox=True, closed=closed, readable=[here, *readable])
     finally:
         if root is not None:
             os.close(root)
+        if pin is not None:
+            root_pin.release([pin])
     # The commands profile is offline when Arslan's own listening ports or the Mac's proxies can't be read (SBX-6,
     # #1149): the runner says so (`fell_offline`, #1154 review), so the result says what the run had, not what was
     # allowed. Read again here, they could differ from what the profile read.

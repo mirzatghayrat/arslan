@@ -208,8 +208,8 @@ async def test_the_top_folder_swapped_after_the_check_is_never_copied(home, runs
     (work / "other" / "test_other.py").write_text("def test_other():\n    pass\n")
     judged = project_verify._overlaps_protected
 
-    def then_swap(folder):
-        verdict = judged(folder)
+    def then_swap(folder, also=()):
+        verdict = judged(folder, also)
         os.rename(race, work / "race.aside")
         (work / "race").symlink_to(home if target == "home" else work / "other")
         return verdict
@@ -220,15 +220,16 @@ async def test_the_top_folder_swapped_after_the_check_is_never_copied(home, runs
 
 async def test_a_folder_put_in_place_after_the_open_is_not_what_is_copied(home, runs, monkeypatch, tmp_path):
     """After the folder is held, `race` is renamed away and another real folder put at its name: the copy is still of
-    the folder held (`root` is handed to the copy), not of what the name holds now."""
+    the folder held (`root` is handed to the copy), never of what the name holds now; and since the run would be
+    granted the project's name (pinned, #1177 review), which is another folder now, nothing runs."""
     from server.services import terminal_exec
     work, race = home / "W", home / "W" / "race"
     (work / "other").mkdir()
     (work / "other" / "test_other.py").write_text("def test_other():\n    pass\n")
     judged = project_verify._inside_closed
 
-    def then_swap(fd):
-        verdict = judged(fd)
+    def then_swap(fd, also=()):
+        verdict = judged(fd, also)
         os.rename(race, work / "race.aside")
         os.rename(work / "other", race)
         return verdict
@@ -239,8 +240,8 @@ async def test_a_folder_put_in_place_after_the_open_is_not_what_is_copied(home, 
         listed.append(sorted(os.listdir(cwd)))
         return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
     monkeypatch.setattr(terminal_exec, "run", run)
-    await _verify(race)
-    assert listed == [["data", "test_x.py"]]
+    out = await _verify(race)
+    assert listed == [] and out["code"] == "copy_failed" and "changed before the run" in out["error"]
 
 
 async def test_a_held_folder_inside_a_closed_one_is_refused(home, runs, monkeypatch):
@@ -249,7 +250,7 @@ async def test_a_held_folder_inside_a_closed_one_is_refused(home, runs, monkeypa
     inside = home / ".ssh" / "proj"
     inside.mkdir()
     (inside / "test_x.py").write_text("def test_x():\n    pass\n")
-    monkeypatch.setattr(project_verify, "_overlaps_protected", lambda folder: False)
+    monkeypatch.setattr(project_verify, "_overlaps_protected", lambda folder, also=(): False)
     result = await _verify(inside)
     assert result["code"] == "protected" and runs == []
     ok = await _verify(home / "W" / "race")
