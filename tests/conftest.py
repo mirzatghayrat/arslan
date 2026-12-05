@@ -21,6 +21,10 @@ from tests import real_data_dir_guard
 
 _SUITE_HOME = real_data_dir_guard.pin_suite_home()
 real_data_dir_guard.forbid_real_secret_folder()   # no open under the real ~/.arslan (incident 2026-10-24)
+# #1214: the server's lifespan takes secret-looking variables off the C environment block; in the test process that
+# would take them from every child a test starts. Marked done here; the scrub's own tests run it in a child.
+from server import env_scrub as _env_scrub  # noqa: E402
+_env_scrub._done = []
 
 import functools  # noqa: E402 — after the HOME pin, on purpose
 import re  # noqa: E402

@@ -1,0 +1,279 @@
+"""#1214 item 1: the server's own secrets come off the environment block other processes read (`server/env_scrub.py`).
+
+Each row starts a fresh process with synthetic secrets in its environment (low-entropy values, never a token's shape)
+and reads that process the way any other process of the user can (`sysctl(KERN_PROCARGS2)`); a sandboxed command reads
+the same bytes (tests/server/sbx/test_procargs_token_1214.py: `READ True`). The rows:
+- another process reads `x…` where each secret was, and the server still works with the values it was given;
+- later reads in the server (the settings' reload, the secret key's bootstrap) get the value read at start;
+- a child that runs server code refuses to start rather than run with no key; with no scrub (CONTROL) it gets the value;
+- a child that isn't server code inherits neither a value nor a name;
+- git and gh, started with an environment built from the server's, don't get them back.
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from server import env_scrub
+from server.services import git_changes
+
+ROOT = Path(__file__).resolve().parents[2]
+_MAC_ONLY = pytest.mark.skipif(sys.platform != "darwin", reason="KERN_PROCARGS2 and _NSGetEnviron are macOS's")
+#: Synthetic, low-entropy: never a token's shape.
+KEY, TOKEN, USERS = "k" * 40, "t" * 40, "u" * 40
+SECRETS = {"ARSLAN_SECRET_KEY": KEY, "ARSLAN_API_TOKEN": TOKEN, "MY_SERVICE_API_KEY": USERS}
+
+
+def _read_environment(pid: int) -> dict[str, str]:
+    """`pid`'s environment as another process of the user reads it (KERN_PROCARGS2: argc, the executable's path, the
+    arguments, then the environment). Only names that have a value matter here."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    buf = ctypes.create_string_buffer(1 << 20)
+    size = ctypes.c_size_t(1 << 20)
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    assert libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) == 0, ctypes.get_errno()
+    raw = buf.raw[:size.value]
+    argc = int.from_bytes(raw[:4], "little")
+    strings = [s for s in raw[4:].split(b"\0") if s]
+    return dict(s.decode(errors="replace").split("=", 1) for s in strings[1 + argc:] if b"=" in s)
+
+
+def _environment(tmp_path: Path) -> dict[str, str]:
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    return {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PYTHONPATH": str(ROOT), "ARSLAN_DATA_DIR": str(data),
+            "ARSLAN_SECRET_KEY_FILE": "", "MY_SERVICE_TOKEN_FILE": "/somewhere/token", "PLAIN": "kept", **SECRETS}
+
+
+#: The server's start as far as #1214 goes: the scrub (or not, the CONTROL), the settings read after it and read again,
+#: then a child that isn't server code and one that is, both started with no environment of their own.
+_SERVER = r"""
+import importlib, json, subprocess, sys
+from server import env_scrub
+taken = env_scrub.scrub() if sys.argv[1] == "scrub" else []
+import server.config
+first = server.config.settings
+again = importlib.reload(server.config).settings
+plain = subprocess.run([sys.executable, "-I", "-c", "import json, os; print(json.dumps(dict(os.environ)))"],
+                       capture_output=True, text=True)
+server_code = subprocess.run([sys.executable, "-c", "from server.config import settings; print(settings.secret_key)"],
+                             capture_output=True, text=True)
+print(json.dumps({"taken": taken, "key": first.secret_key, "token": first.api_token, "key_again": again.secret_key,
+                  "token_again": again.api_token, "plain": json.loads(plain.stdout),
+                  "server_code": [server_code.returncode, server_code.stdout.strip(), server_code.stderr[-400:]]}),
+      flush=True)
+sys.stdin.read()
+"""
+
+
+def _start(tmp_path: Path, mode: str) -> tuple[dict, dict[str, str]]:
+    """Run `_SERVER`; what it says, and its environment read from outside while it is still running."""
+    proc = subprocess.Popen([sys.executable, "-c", _SERVER, mode], cwd=ROOT, env=_environment(tmp_path),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        line = proc.stdout.readline()
+        assert line, proc.stderr.read()[-2000:]
+        return json.loads(line), _read_environment(proc.pid)
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=30)
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_another_process_reads_xs_where_the_servers_secrets_were_and_the_server_keeps_them(tmp_path):
+    said, seen = _start(tmp_path, "scrub")
+    assert said["taken"] == sorted(SECRETS)
+    for name, value in SECRETS.items():
+        assert seen[name] == "x" * len(value), name           # the bytes are gone, not just the pointer
+        assert value not in json.dumps(seen), name
+    assert seen["MY_SERVICE_TOKEN_FILE"] == "/somewhere/token" and seen["PLAIN"] == "kept"
+    # This process's later reads (the settings, read again on reload; the key's bootstrap) get what it was given.
+    assert (said["key"], said["token"], said["key_again"], said["token_again"]) == (KEY, TOKEN, KEY, TOKEN)
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_control_without_the_scrub_another_process_reads_every_secret(tmp_path):
+    said, seen = _start(tmp_path, "plain")
+    assert said["taken"] == []
+    assert {name: seen.get(name) for name in SECRETS} == SECRETS
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_a_child_that_isnt_server_code_inherits_neither_the_values_nor_the_names(tmp_path):
+    said, _ = _start(tmp_path, "scrub")
+    child = said["plain"]
+    assert not set(SECRETS) & set(child), sorted(set(SECRETS) & set(child))
+    assert not any(v in json.dumps(child) for v in SECRETS.values())
+    assert child["MY_SERVICE_TOKEN_FILE"] == "/somewhere/token" and child["PLAIN"] == "kept"
+    # What it does see names only what server code would need: never the user's own secrets' names.
+    assert child[env_scrub.MARKER] == "ARSLAN_API_TOKEN,ARSLAN_SECRET_KEY"
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_a_child_that_runs_server_code_refuses_rather_than_run_with_no_key(tmp_path):
+    said, _ = _start(tmp_path, "scrub")
+    code, out, err = said["server_code"]
+    assert code != 0 and out == "", said["server_code"]
+    assert "ARSLAN_SECRET_KEY was given to the parent server in its environment" in err
+
+
+@pytest.mark.parametrize("taken", ["ARSLAN_SECRET_KEY", "ARSLAN_API_TOKEN"])
+def test_server_code_refuses_for_each_needed_name_taken_off_alone(tmp_path, taken):
+    """Each refusal on its own: a parent given only the key (or only the token) in its environment."""
+    env = {**_environment(tmp_path), env_scrub.MARKER: taken}
+    for name in SECRETS:
+        env.pop(name)
+    done = subprocess.run([sys.executable, "-c", "import server.config"], cwd=ROOT, env=env, capture_output=True,
+                          text=True)
+    assert done.returncode != 0 and f"{taken} was given to the parent server" in done.stderr, done.stderr[-600:]
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_control_without_the_scrub_a_server_code_child_gets_the_real_key(tmp_path):
+    said, _ = _start(tmp_path, "plain")
+    assert said["server_code"][:2] == [0, KEY], said["server_code"]
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _get(port: int, path: str, token: str) -> int:
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as answer:
+            return answer.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+    except OSError:
+        return 0                                    # not listening yet
+
+
+def _children(pid: int) -> list[int]:
+    done = subprocess.run(["/usr/bin/pgrep", "-P", str(pid)], capture_output=True, text=True)
+    return [int(p) for p in done.stdout.split()]
+
+
+def _serve(tmp_path: Path, how: list[str]):
+    """uvicorn serving `server.main:app` with `how`, once every worker has started; its log in `tmp_path`."""
+    port = _free_port()
+    workers = 2 if how[:1] == ["--workers"] else 1
+    log = tmp_path / "server.log"
+    with open(log, "w") as out:
+        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "server.main:app", "--host", "127.0.0.1", "--port",
+                                 str(port), *how], cwd=ROOT, env=_environment(tmp_path), stdout=out,
+                                stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + 60
+    while log.read_text().count("Application startup complete") < workers or \
+            _get(port, "/api/v1/health", TOKEN) != 200:
+        if proc.poll() is not None or time.monotonic() > deadline:
+            proc.kill()
+            raise AssertionError(log.read_text()[-3000:])
+        time.sleep(0.2)
+    return proc, port
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+@pytest.mark.parametrize("how", [[], ["--reload", "--reload-dir", "server"], ["--workers", "2"]],
+                         ids=["one-process", "reload", "two-workers"])
+def test_the_dev_server_scrubs_as_it_starts_and_still_takes_its_token(tmp_path, how):
+    """The real server as a dev run starts it (uvicorn), so its lifespan's scrub is the one measured. With `--reload`
+    or `--workers`, uvicorn's own parent never runs the lifespan and keeps the values (a dev-only residual); each worker
+    it starts is server code, gets the real values from it, and scrubs itself as it starts."""
+    if how[:1] == ["--workers"]:
+        first, _ = _serve(tmp_path, [])        # two workers would both create the new database's tables at once
+        first.terminate()
+        first.wait(timeout=30)
+    proc, port = _serve(tmp_path, how)
+    try:
+        servers = [c for c in _children(proc.pid) if _listens(c)] if how else [proc.pid]
+        assert len(servers) == (2 if how[0:1] == ["--workers"] else 1), servers
+        for pid in servers:
+            seen = _read_environment(pid)
+            for name, value in SECRETS.items():
+                assert seen[name] == "x" * len(value), (pid, name)
+        for _ in range(4):                                  # whichever worker answers took the real token
+            assert _get(port, "/api/v1/settings/providers", TOKEN) == 200
+        assert _get(port, "/api/v1/settings/providers", "x" * len(TOKEN)) == 401
+    finally:
+        proc.terminate()
+        proc.wait(timeout=30)
+
+
+def _listens(pid: int) -> bool:
+    """uvicorn's workers, not its other helpers: a worker serves, so it has the listening socket."""
+    done = subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"], capture_output=True,
+                          text=True)
+    return "n" in done.stdout
+
+
+# ── children given an environment built from the server's ──────────────────────────────────────────────────────────
+
+@pytest.fixture
+def scrubbed(monkeypatch):
+    """As after the scrub: the names taken off, while os.environ keeps the values (env_scrub's design)."""
+    for name, value in {**SECRETS, "GH_TOKEN": "g" * 40}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(env_scrub, "_done", sorted([*SECRETS, "GH_TOKEN"]))
+
+
+def test_git_never_gets_the_servers_secrets_back(scrubbed, monkeypatch, tmp_path):
+    seen = {}
+
+    def run(args, **kw):
+        seen.update(kw["env"])
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+    monkeypatch.setattr(git_changes, "_git_exe", lambda: "/usr/bin/true")
+    monkeypatch.setattr(git_changes.subprocess, "run", run)
+    git_changes._git(tmp_path, "status")
+    assert not set(seen) & {*SECRETS, "GH_TOKEN"}
+    assert seen["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_gh_gets_its_own_token_and_none_of_the_servers(scrubbed, monkeypatch):
+    seen = []
+
+    def run(args, **kw):
+        seen.append(kw["env"])
+        return subprocess.CompletedProcess(args, 1, b"", b"")
+    monkeypatch.setattr(git_changes.shutil, "which", lambda *a, **k: "/usr/bin/false")
+    monkeypatch.setattr(git_changes.subprocess, "run", run)
+    git_changes._pr_cache.clear()
+    git_changes.prs("owner/name", "branch-1214")
+    (env,) = seen
+    assert env["GH_TOKEN"] == "g" * 40
+    assert not set(env) & set(SECRETS)
+
+
+def test_with_nothing_taken_off_the_environment_is_passed_on_whole(monkeypatch):
+    monkeypatch.setenv("MY_SERVICE_API_KEY", USERS)
+    monkeypatch.setattr(env_scrub, "_done", [])
+    assert env_scrub.inherited(drop=("PLAIN",))["MY_SERVICE_API_KEY"] == USERS
+
+
+@pytest.mark.parametrize(("name", "secret"), [
+    ("ARSLAN_SECRET_KEY", True), ("ARSLAN_API_TOKEN", True), ("OPENAI_API_KEY", True), ("AWS_SECRET_ACCESS_KEY", True),
+    ("GH_TOKEN", True), ("DB_PASSWORD", True), ("GOOGLE_APPLICATION_CREDENTIALS", True), ("PRIVATE_KEY", True),
+    ("ARSLAN_SECRET_KEY_FILE", False), ("SSH_AUTH_SOCK", False), ("KEYCHAIN_PATH", False), ("TOKEN_URL", False),
+    ("MONKEY", False), ("PATH", False), ("HOME", False), (env_scrub.MARKER, False),
+])
+def test_which_names_read_as_secrets(name, secret):
+    assert (env_scrub.secret_names([name]) == [name]) is secret

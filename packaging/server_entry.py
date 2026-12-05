@@ -592,6 +592,8 @@ def main() -> int:
         return 2
 
     _sanitize_env()
+    from server import env_scrub
+    env_scrub.scrub()           # #1214: before anything starts a process (the lifespan does it again, a no-op then)
 
     from server.profile_paths import resolve_database
     from server.services.data_profile_lock import hold

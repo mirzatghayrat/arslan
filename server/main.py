@@ -350,6 +350,10 @@ async def _boot_mcp() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Create tables and run boot migrations/backfills on startup."""
+    # #1214: first, before anything here starts another process: the secrets this server was given in its environment
+    # come off the block other processes can read (`env_scrub`); this process keeps reading them from os.environ.
+    from server import env_scrub
+    env_scrub.scrub()
     app.state.shutdown_complete = False
     from pathlib import Path
 
