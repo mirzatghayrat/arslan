@@ -529,8 +529,8 @@ xfail = 0
 # v0.1.66 (#1161): Arslan's moves to the Trash rename once and never move back; the folder swaps, the races and the
 # disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
 ["server/test_movers_once_1161.py"]
-markers = 8
-cases = 12
+markers = 10
+cases = 15
 xfail = 0
 
 ["server/test_ocr_fallback.py"]
@@ -583,6 +583,12 @@ xfail = 0
 ["server/test_s2a1_sandbox.py"]
 markers = 5
 cases = 6
+xfail = 0
+
+# v0.1.66 (#1186 review): undo of a commit in a work folder that became write-only (O_SEARCH).
+["server/test_s3a_checkpoint_restore.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # 0.1.63 S3a: a checkpoint is a real clonefile(2) copy on APFS, and its folder carries the
