@@ -93,6 +93,7 @@ LAYOUTS = {"sibling": ("Work", "Work/projB"), "nested": ("Work", "Work/sub/projB
            "home_as_work_folder": (".", "Code/projB"), "work_folder_in_documents": ("Documents/Arslan", "Documents/Arslan/projB")}
 
 
+@pytest.mark.macos
 @seatbelt
 @pytest.mark.parametrize("swap", [True, False], ids=["swap", "control"])
 @pytest.mark.parametrize("layout", list(LAYOUTS))
@@ -122,6 +123,7 @@ def _fixed(path: Path):
     return workspace_dir
 
 
+@pytest.mark.macos
 @seatbelt
 async def test_a_link_above_the_project_folder_is_not_followed(mac):
     proj = _project(mac, "Work/sub/tax")
@@ -133,6 +135,7 @@ async def test_a_link_above_the_project_folder_is_not_followed(mac):
 
 # ── what keeps working ─────────────────────────────────────────────────────────
 
+@pytest.mark.macos
 @seatbelt
 async def test_a_project_inside_documents_still_works_and_its_neighbours_stay_closed(mac):
     proj = _project(mac, "Documents/proj")
@@ -141,6 +144,7 @@ async def test_a_project_inside_documents_still_works_and_its_neighbours_stay_cl
     assert _read(await _run(f"cat '{mac}/Documents/secret.txt'")) == "denied"
 
 
+@pytest.mark.macos
 @seatbelt
 async def test_a_users_own_link_into_documents_is_refused_at_the_save_then_works_by_its_real_path(mac):
     real = _project(mac, "Documents/realproj")
@@ -153,7 +157,9 @@ async def test_a_users_own_link_into_documents_is_refused_at_the_save_then_works
     assert _read(await _run(f"cat '{real}/readme.md'")) == "PROJECT"
 
 
+@pytest.mark.macos
 @seatbelt
+@pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="/tmp is a system link on macOS")
 async def test_a_project_spelled_through_tmp_is_recorded(mac, tmp_path):
     proj = _project(tmp_path.resolve(), "tmpproj")
@@ -164,6 +170,7 @@ async def test_a_project_spelled_through_tmp_is_recorded(mac, tmp_path):
 
 # ── a folder the user recreated, a restored Mac, a disk with no identity ────────
 
+@pytest.mark.macos
 @seatbelt
 async def test_a_folder_recreated_inside_documents_waits_for_one_save(mac):
     proj = _project(mac, "Documents/proj")
@@ -201,6 +208,7 @@ async def test_a_disk_with_no_identity_inside_a_closed_folder_is_not_reopened(ma
     assert found == [] and "doesn't report an identity" in notes[0]
 
 
+@pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="fgetattrlist is macOS's")
 def test_the_volume_uuid_is_read_from_the_descriptor(tmp_path):
     fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
@@ -212,6 +220,7 @@ def test_the_volume_uuid_is_read_from_the_descriptor(tmp_path):
 
 # ── records that don't match: never reopened by path ───────────────────────────
 
+@pytest.mark.macos
 @seatbelt
 async def test_an_upgrade_with_the_folder_already_swapped_records_nothing(mac):
     """A project from before this fix (no record), swapped before the first start after the upgrade."""
@@ -247,6 +256,7 @@ async def _ids() -> list[str]:
         return list((await db.execute(select(Project.id))).scalars())
 
 
+@pytest.mark.macos
 @seatbelt
 @pytest.mark.parametrize("target", ["Documents", "."], ids=["to_documents", "to_home"])
 async def test_un_archiving_records_again_under_the_rule(mac, target):
@@ -264,6 +274,7 @@ async def test_un_archiving_records_again_under_the_rule(mac, target):
         file_reader.resolve(str(mac / "Documents" / "secret.txt"), await file_reader.roots())
 
 
+@pytest.mark.macos
 @seatbelt
 async def test_a_folder_changed_outside_arslan_is_not_opened_by_its_new_path(mac):
     """beta.1's edit after a downgrade, or a restored backup: the record names another path, so nothing is reopened."""
@@ -320,6 +331,7 @@ async def test_a_protected_folder_is_refused_at_the_save(mac, rel):
     assert refused.value.code == "project_folder_protected"
 
 
+@pytest.mark.macos
 @seatbelt
 async def test_a_legacy_project_at_messages_is_never_reopened(mac):
     from server.db import session as db_session
@@ -479,6 +491,7 @@ async def test_the_pin_lives_in_settings_with_no_device_number(mac):
 
 # ── where the record lives ─────────────────────────────────────────────────────
 
+@pytest.mark.macos
 @seatbelt
 async def test_a_sandboxed_command_cant_write_the_records(mac):
     """The records sit in Arslan's database, in its data folder, which every profile closes (round 5)."""
