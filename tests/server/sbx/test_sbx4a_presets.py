@@ -66,7 +66,10 @@ def test_the_bases_parameterised_lines_match_too(home):
     the preset exactly and in the base's order (a preset closes what it doesn't need after them)."""
     modes = {"run-python": NetworkMode.NONE, "artifact": NetworkMode.NONE, "mcp": NetworkMode.NONE,
              "mcp-online": NetworkMode.PROXY}
+    from tests.server.sbx.test_sbx3a_commands_profile import trash_closed
     for name, text in _presets(home).items():
+        assert text.endswith(trash_closed()), name          # #1162: each preset closes the Trash again, last
+        text = text.removesuffix(trash_closed())
         kw = {"proxy_port": 41000} if modes[name] == NetworkMode.PROXY else {}
         base = [line for line in default_deny_profile(network=modes[name], **kw).splitlines()
                 if line.startswith(_PARAMETERISED)]

@@ -14,3 +14,6 @@
 (deny appleevent-send)
 (deny user-preference-write)
 (deny network*)
+(deny file-read* file-read-metadata file-write* file-map-executable (subpath "/nonexistent-golden-home/.Trash") (regex #"/\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))
+(deny process-exec (subpath "/nonexistent-golden-home/.Trash") (regex #"/\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))
+(deny network-outbound (subpath "/nonexistent-golden-home/.Trash") (regex #"/\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))

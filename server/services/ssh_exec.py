@@ -40,7 +40,7 @@ from pathlib import Path
 
 from server.services import ssh_keys
 from server.services.code_sandbox import _seatbelt_wrapper
-from server.services.sandbox_profile import Profile, remote_tcp
+from server.services.sandbox_profile import Profile, close_trash, remote_tcp
 from arslan.aio import within
 
 logger = logging.getLogger(__name__)
@@ -93,6 +93,7 @@ def ssh_profile() -> str:
     rules = Profile("allow")
     rules.deny("network*")
     rules.allow("network-outbound", remote_tcp("*", SSH_PORT))
+    close_trash(rules)                      # #1162: the Trash is closed in every profile Arslan writes, this one too
     return rules.text()
 
 
