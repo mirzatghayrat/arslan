@@ -891,6 +891,9 @@ class Outcome:
     bits_off: list[str] = field(default_factory=list)
     #: #1187 round 3: such hooks that were a link or a second name of another file: that name removed (`_name_off`).
     names_off: list[str] = field(default_factory=list)
+    #: #1187 (the name-trade row): configs under a recorded name that is now another folder, whose program-naming
+    #: settings were taken out (`_found_instead`).
+    found_instead: list[str] = field(default_factory=list)
     #: #1161: what is in the quarantine folder under a name where the item checked was expected but isn't.
     unconfirmed: list[str] = field(default_factory=list)
     #: #1161: a repository's own `hooks` that was a link, renamed aside where it is (new path); nothing it pointed at
@@ -961,6 +964,9 @@ class Outcome:
                 (self.bits_off, "Arslan could neither move these new git hooks into its quarantine folder nor rename "
                                 "them where they are (a full disk, or a name already there), so it took away their "
                                 "executable bits where they are, and git doesn't run them"),
+                (self.found_instead, "Under these names is now another folder than the repository Arslan checked "
+                                     "before this command, so Arslan wrote none of that repository's settings into it "
+                                     "and took out its settings that name a program, as for a new repository"),
                 (self.names_off, "Arslan could neither move these new git hooks into its quarantine folder nor rename "
                                  "them where they are, and each was a link or a second name of another file, so it "
                                  "removed that name (a link's target is noted in its quarantine folder; the other name "
@@ -990,7 +996,8 @@ class Outcome:
                 (self.unanswered, "Arslan couldn't ask git about these repositories, so they weren't checked")):
             if names:
                 wide = any(names is wide for wide in (self.includes_moved, self.neutralised, self.neutralised_no_bits,
-                                                      self.bits_off, self.names_off, self.neutralised_links, self.includes_neutralised,
+                                                      self.bits_off, self.names_off, self.found_instead,
+                                                      self.neutralised_links, self.includes_neutralised,
                                                       self.unconfirmed, self.hooks_aside, self.left, self.closed,
                                                       pointed, self.linked, self.includes_left))
                 parts.append(f"{text}: {_shown(names, _PATH_MAX if wide else _NAME_MAX)}.")
@@ -1179,6 +1186,8 @@ def _restore(saved: Snapshot, outcome: Outcome | None) -> Outcome:
         scratch.mkdir()
         for path in paths:
             before, mode = saved.files.get(path), saved.modes.get(path)
+            if path in saved.files:             # round 3 fix push: a recorded name now leads to another folder
+                _found_instead(saved, outcome, path, scratch)
             if not saved.grant and before is None and _linked(path):
                 continue                                  # without the grant a hard link is accepted, as before it
 
@@ -1302,6 +1311,56 @@ def _put(outcome: Outcome, saved: Snapshot, path: Path, data: bytes | None, mode
     if saved.grant:
         _BASELINES.pop(path, None) if data is None else _keep_baseline(path, (data, 0o644 if mode is None else mode))
     return True
+
+
+def _found_instead(saved: Snapshot, outcome: Outcome, path: Path, scratch: Path) -> None:
+    """#1187 (the audit's name-trade row): when `path`'s name now leads to another folder than the one read at the
+    snapshot (the command, or a process it left, put another repository there: three renames trade two names), the
+    user's saved settings are never written into it, and it isn't left as the command made it: the settings in its
+    config that name a program are taken out, as for a new repository, through a descriptor on that folder (its config
+    as it was is kept in the quarantine folder), so git under that name reads none of them, and the hooks check then
+    sees the hooks folder git uses there. Its repository waits for a full check."""
+    recorded = saved.held.get(path.parent)
+    want = (os.fstat(recorded).st_dev, os.fstat(recorded).st_ino) if recorded is not None else \
+        saved.unheld_ids.get(path.parent)
+    if want is None:
+        return
+    try:
+        fd = _open_dir(_real_spelling(path.parent, saved.folder))
+    except OSError:
+        return                                  # nothing there now (or a link): nothing git reads by that name
+    try:
+        if (os.fstat(fd).st_dev, os.fstat(fd).st_ino) == want:
+            return
+        outcome.unresolved.setdefault(_owner(saved, path), "another folder is under its name since the command")
+        saved.stuck.add(_owner(saved, path))
+        try:
+            cfd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+        except OSError:
+            return
+        try:
+            st = os.fstat(cfd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > _MAX_CONFIG:
+                return
+            after = os.read(cfd, _MAX_CONFIG + 1)
+        finally:
+            os.close(cfd)
+        try:
+            data, reverted = _revised(path, None, after, scratch)
+        except GuardError:
+            return
+        if not reverted:
+            return
+        from server.config import data_dir
+        base = QUARANTINE or Path(os.path.abspath(data_dir())) / "quarantine" / "git-hooks"
+        kept = base / f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(4)}"
+        kept.mkdir(parents=True, mode=0o700)
+        (kept / "0-config").write_bytes(after)
+        _replace(path, data, stat.S_IMODE(st.st_mode), fd)
+        outcome.found_instead.append(f"{_relative(path, saved.folder)} (its config as it was: {kept / '0-config'})")
+        outcome.reverted.extend(reverted)
+    finally:
+        os.close(fd)
 
 
 def _still(saved: Snapshot, where: Path, held) -> bool:

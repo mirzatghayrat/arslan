@@ -87,7 +87,8 @@ this into `docs/releases/v0.1.66.md`.
   past 32 repositories, through the folder opened again when it is put back, with no link anywhere on the way and only
   if it is still the folder it read; so a folder swapped for a link to `~/.ssh`, or for another of your
   repositories, after Arslan read it gets nothing written there, and a repository whose name no longer leads to the
-  folder written waits, and the hooks its setting points at go by name. It tells a file an include names that the command wrote from one that
+  folder written waits, and the hooks its setting points at go by name. A repository a command made and put under the
+  name of one of yours has its settings that name a program taken out, and its hooks checked. It tells a file an include names that the command wrote from one that
   was there without a clock, and judges one an `includeIf` names whose condition is false now (`onbranch:release`) when
   the command writes it, not after a later command switches the branch (#1187).
 

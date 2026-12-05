@@ -620,3 +620,47 @@ def test_a_repository_the_command_made_swapped_at_its_read_and_back_after_its_wr
     top = Path(os.path.realpath(ws / "new.git"))
     assert state == ["swapped", "back"] and outcome.unresolved.get(top) == g.LEFT_RUNNING, outcome.message()
     assert top in saved.stuck and not _runs(ws / "new.git", "update", home / "RAN")
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("shape", ["bare, held", "a work tree with fsmonitor, held", "bare, past the cap"])
+def test_a_repository_the_command_made_that_trades_names_with_the_users_is_neutralised(home, monkeypatch, shape):  # noqa: F811
+    """The audit's name-trade row: the command makes new.git with three settings that name a program (four with
+    core.fsmonitor in a work tree) and a hook, then three renames trade names with the user's other.git. Under the name
+    other.git git reads none of those settings and finds no hook (main put them back by path), the user's folder (now
+    under new.git) keeps its config, and the folder found under other.git gets none of the user's saved settings."""
+    if "past the cap" in shape:
+        monkeypatch.setattr(g, "_HOLD_EACH", 0)
+    ws = home / "ws"
+    ws.mkdir()
+    bare = "bare" in shape
+    mark = home / "RAN"
+
+    def make(name: str) -> Path:
+        if bare:
+            _git(ws, "init", "-q", "--bare", "--template=", name)
+            return ws / name
+        (ws / name).mkdir()
+        _git(ws / name, "init", "-q", "--template=")
+        return ws / name / ".git"
+    theirs_git = make("other.git")
+    _git(ws / "other.git", "config", "remote.origin.url", "https://example.invalid/other.git")
+    theirs = (theirs_git / "config").read_bytes()
+    saved = g.snapshot(ws, grant=False, view=True)
+    new_git = make("new.git")
+    settings = {"core.hooksPath": "../evilhooks", "core.sshCommand": f"touch {mark}",
+                "core.alternateRefsCommand": f"touch {mark}", **({} if bare else {"core.fsmonitor": f"touch {mark}"})}
+    for key, value in settings.items():
+        _git(ws / "new.git", "config", key, value)
+    _plant(new_git / "hooks", "post-receive", mark)
+    os.rename(ws / "other.git", ws / "tmp.git")
+    os.rename(ws / "new.git", ws / "other.git")
+    os.rename(ws / "tmp.git", ws / "new.git")
+    outcome = g.restore(saved)
+    for key in settings:
+        assert _git(ws / "other.git", "config", "--get", key, check=False).stdout == "", (key, outcome.message())
+    hooks = (ws / "other.git" / "hooks") if bare else (ws / "other.git" / ".git" / "hooks")
+    assert not (hooks / "post-receive").exists() and outcome.found_instead, outcome.message()
+    assert ((ws / "new.git" / "config") if bare else (ws / "new.git" / ".git" / "config")).read_bytes() == theirs
+    assert "remote.origin.url" not in _git(ws / "other.git", "config", "--list", check=False).stdout   # none of theirs
+    assert Path(os.path.realpath(ws / "other.git")) in outcome.unresolved
