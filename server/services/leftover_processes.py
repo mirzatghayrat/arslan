@@ -67,14 +67,29 @@ def _table(timeout: float = 20) -> list[Proc]:
         seen.add(int(words[0]))
         if words[3].startswith("Z"):
             continue
-        try:
-            started = time.mktime(time.strptime(" ".join(words[4:9]), "%a %b %d %H:%M:%S %Y"))
-        except ValueError:
+        started = _lstart(words[4:9])
+        if started is None:
             continue
         procs.append(Proc(int(words[0]), int(words[1]), int(words[2]), started, words[9] if len(words) > 9 else ""))
-    if os.getpid() not in seen:
-        raise Unreadable("this server is not in the process table")
+    if os.getpid() not in seen or not any(p.pid == os.getpid() for p in procs):
+        raise Unreadable("this server is not in the process table, or its row didn't parse")
     return procs
+
+
+_MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+                                       "Dec"), start=1)}
+
+
+def _lstart(words: list[str]) -> float | None:
+    """`ps -o lstart` ("Sat Dec  6 01:29:08 2026", in English: `ps` runs with LC_ALL=C) as seconds since the epoch, by
+    fixed tables, never `strptime`, which reads month names in this server's own locale (#1208 review, N3: with de, fr
+    or zh no row parsed and the table came back empty)."""
+    try:
+        _day, month, mday, clock, year = words
+        hour, minute, second = (int(x) for x in clock.split(":"))
+        return time.mktime((int(year), _MONTHS[month], int(mday), hour, minute, second, 0, 0, -1))
+    except (KeyError, ValueError):
+        return None
 
 
 _libc = None
@@ -263,8 +278,10 @@ def left_by(group: int, tmpdir: str | None, since: float, before: dict[int, floa
     second's slack for `ps`'s whole seconds; for a group member this also closes a reused group id). It is the
     command's only if it wasn't running before the command began (`before`: pid to start time, `processes()` taken
     right before the spawn), no process above it was (its parents up to this server or launchd), and no process
-    that was shares its group. Never one that left its session and cleared its environment: the stated residual.
-    Detect only. Raises Unreadable when no process list can be read: the caller says it couldn't check."""
+    that was shares its group. The stated residual: a process that leaves its session isn't found if it clears its
+    environment, or if it is one of macOS's own programs (sh, bash, perl, sleep…), whose environment macOS doesn't let
+    another process read (#1208 review, N1). Detect only. Raises Unreadable when no process list can be read: the
+    caller says it couldn't check."""
     procs = processes()
     mine, by_pid = _ours(procs), {p.pid: p for p in procs}
 

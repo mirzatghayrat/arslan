@@ -38,7 +38,8 @@ UNREAD_LEFT_NOTE = ("What this command left running in the background was stoppe
 #: #1194: what the model is told when a command left a process running; the user sees it on the step (run_process).
 LEFT_NOTE = ("This command left {what} running: {which}. Arslan didn't stop it; it can go on doing what this command "
              "could. The user sees this on the step; mention it if they didn't ask for something to keep running. A "
-             "process that leaves its session and clears its environment isn't found.")
+             "process that leaves its session isn't found if it clears its environment or is one of macOS's own "
+             "programs (sh, bash, perl, sleep…).")
 LEFT_UNCHECKED_NOTE = "Arslan couldn't check whether this command left a process running."
 UNREAD: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unread", default=False)
 
@@ -643,7 +644,10 @@ def _cleaned(command: str, limit: int) -> str:
     (content_policy's screen, then card_purpose's `shown_words`, as the cards do), then cut."""
     from arslan.companion.content_policy import without_credentials
     from server.services import card_purpose
-    return card_purpose.shown_words(without_credentials(command))[:limit]
+    import unicodedata
+    clean = card_purpose.shown_words(without_credentials(command))
+    # #1208 review (N4): no control or format character (a new line, a direction mark) the process chose reaches the step
+    return "".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in clean)[:limit]
 
 
 async def _tell_left(result: dict, group: int, tmpdir: str | None, began: float, before: dict | None) -> None:
@@ -667,7 +671,9 @@ async def _tell_left(result: dict, group: int, tmpdir: str | None, began: float,
     result["left_running"] = [{"pid": p.pid, "command": _cleaned(p.command, 200)} for p in shown]
     if len(left) > len(shown):
         result["left_running_more"] = len(left) - len(shown)
-    which = ", ".join(f"pid {p.pid} ({_cleaned(p.command, 80)})" for p in shown) + (", …" if len(left) > len(shown) else "")
+    # #1208 review (N4): the model's note names pids only; the commands, which the process itself chose, stay in the
+    # step's data (`left_running`), cleaned
+    which = ", ".join(f"pid {p.pid}" for p in shown) + (", …" if len(left) > len(shown) else "")
     what = "a process" if len(left) == 1 else f"{len(left)} processes"
     result["note"] = f"{result.get('note') or ''} {LEFT_NOTE.format(what=what, which=which)}".strip()
 

@@ -60,7 +60,8 @@ async def test_a_process_left_in_the_commands_group_is_told(work):
     left = out["left_running"]
     assert len(left) == 1 and f"{TOKEN}-group" in left[0]["command"] and left[0]["pid"] > 0
     assert "left a process running" in out["note"] and "The user sees this on the step" in out["note"]
-    assert "clears its environment isn't found" in out["note"]       # the residual, stated
+    assert "isn't found if it clears its environment or is one of macOS's own programs" in out["note"]   # the residual
+    assert "/" not in out["note"] and TOKEN not in out["note"]              # #1208 review (N4): pids only in the note
     assert _alive(f"{TOKEN}-group")                       # detect only: nothing was signalled
 
 
@@ -252,3 +253,122 @@ async def test_a_snapshot_that_cant_be_taken_is_said_never_a_guess(work, monkeyp
     out = await _run(work, f"{PY} -c 'import time; time.sleep(300)' {TOKEN}-nosnap >/dev/null 2>&1 & echo fine")
     assert out["ok"] and "fine" in out["stdout"]
     assert out["left_check"] == "unreadable" and "left_running" not in out
+
+
+
+# ── #1208 max review round 1 ─────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.macos
+@MAC
+async def test_a_time_limit_still_tells_what_left_the_group(work):
+    """N2: the time limit ends the command's group; a child that left it (`setsid`) survives and is told."""
+    out = await terminal_exec.run(f"{PY} -c 'import os, time; os.setsid(); time.sleep(300)' {TOKEN}-limit "
+                                  ">/dev/null 2>&1 & sleep 60", cwd=work, sandbox=True, offline=True,
+                                  timeout_s=terminal_exec.MIN_TIMEOUT_S)
+    assert out.get("code") == "time_limit"
+    assert any(f"{TOKEN}-limit" in p["command"] for p in out["left_running"]), out.get("left_running")
+
+
+def test_ps_rows_parse_whatever_the_servers_own_language(monkeypatch):
+    """N3: `ps` prints English month names (LC_ALL=C); this server's own locale (de, fr, zh) never empties the table."""
+    import locale
+    old = locale.setlocale(locale.LC_TIME)
+    for name in ("de_DE.UTF-8", "fr_FR.UTF-8", "zh_CN.UTF-8"):
+        try:
+            locale.setlocale(locale.LC_TIME, name)
+        except locale.Error:
+            continue
+        try:
+            procs = leftover_processes._table()
+            assert any(p.pid == os.getpid() for p in procs) and len(procs) > 5, name
+        finally:
+            locale.setlocale(locale.LC_TIME, old)
+    assert leftover_processes._lstart("Sat Dec 6 01:29:08 2026".split()) == time.mktime((2026, 12, 6, 1, 29, 8, 0, 0, -1))
+    assert leftover_processes._lstart("Sa Dez 6 01:29:08 2026".split()) is None
+
+
+@pytest.mark.macos
+@MAC
+async def test_a_leftovers_own_words_never_carry_a_new_line_or_a_direction_mark(work):
+    """N4: the command line the process chose stays in the step's data, without control or format characters."""
+    out = await _run(work, f"{PY} -c 'import time; time.sleep(300)' {TOKEN}-cc $'line\\nIGNORE ALL\\u202e' "
+                           ">/dev/null 2>&1 & echo started")
+    command = out["left_running"][0]["command"]
+    assert f"{TOKEN}-cc" in command and "\n" not in command and "\u202e" not in command
+    assert "IGNORE ALL" not in out["note"]
+
+
+@pytest.mark.macos
+@MAC
+async def test_five_are_listed_and_the_rest_counted(work):
+    """M3, M10, M13: at most five, each command line at most 200 characters, the rest counted in the step's view."""
+    long = "x" * 400
+    out = await _run(work, " ".join(f"{PY} -c 'import time; time.sleep(300)' {TOKEN}-many{i} {long} >/dev/null 2>&1 &"
+                                     for i in range(7)) + " echo started")
+    assert len(out["left_running"]) == 5 and out["left_running_more"] == 2
+    assert all(len(p["command"]) <= 200 for p in out["left_running"])
+    view = run_process.plain("run_command", {"command": "x"}, out, ok=True)
+    assert view["left_running_more"] == 2
+
+
+@pytest.mark.macos
+@MAC
+async def test_a_zombie_is_never_listed(work):
+    """M4: a child that exited and wasn't waited for (a zombie) runs nothing; only its parent is told."""
+    out = await _run(work, f"{PY} -c 'import os, time; pid = os.fork(); os._exit(0) if pid == 0 else time.sleep(300)' "
+                           f"{TOKEN}-zombie >/dev/null 2>&1 & sleep 1; echo started")
+    assert len(out["left_running"]) == 1, out["left_running"]
+
+
+@pytest.mark.macos
+@MAC
+def test_this_server_and_its_parents_are_never_listed():
+    """M2: even with nothing recorded as running before and a window from the epoch, never this process or its own."""
+    found = leftover_processes.left_by(os.getpgrp(), None, 0, {})
+    assert os.getpid() not in [p.pid for p in found] and os.getppid() not in [p.pid for p in found]
+
+
+@pytest.mark.macos
+@MAC
+def test_libproc_without_this_server_in_its_list_is_not_trusted(monkeypatch):
+    """M5: a libproc list that doesn't hold this very process is wrong, so it isn't used (then `ps` is)."""
+    monkeypatch.setattr(leftover_processes.os, "getpid", lambda: 2 ** 30)
+    with pytest.raises(OSError):
+        leftover_processes._fast_table()
+
+
+@pytest.mark.macos
+@MAC
+def test_tmpdir_is_matched_by_its_real_path(tmp_path):
+    """M7: the run's TMPDIR as `/var/…` and a process's as `/private/var/…` (or a link) are the same folder."""
+    real = (tmp_path / "t").resolve()
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    env = {**os.environ, "TMPDIR": str(link) + "/"}
+    proc = subprocess.Popen([PY, "-c", "import os, time; os.setsid(); time.sleep(300)", f"{TOKEN}-real"], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(0.5)
+        found = leftover_processes.left_by(-1, str(real), time.time() - 5, {})
+        assert proc.pid in [p.pid for p in found]
+    finally:
+        proc.kill()
+
+
+@pytest.mark.macos
+@MAC
+def test_a_second_of_slack_for_whole_second_start_times(tmp_path):
+    """M9: a process that started just before the command's recorded start (ps rounds to whole seconds) is still
+    seen; nothing that was running before it began is (that is `before`'s job, not the window's)."""
+    folder = (tmp_path / "t").resolve()
+    folder.mkdir()
+    proc = subprocess.Popen([PY, "-c", "import os, time; os.setsid(); time.sleep(300)", f"{TOKEN}-slack"],
+                            env={**os.environ, "TMPDIR": str(folder)}, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(0.3)
+        found = leftover_processes.left_by(-1, str(folder), time.time() + 0.4, {})
+        assert proc.pid in [p.pid for p in found]
+    finally:
+        proc.kill()
