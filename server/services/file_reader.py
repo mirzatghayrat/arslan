@@ -5,7 +5,8 @@ The boundary is the same one Arslan's read tools use (workspace_paths.read_roots
 workspace, plus Desktop/Documents/Downloads when "default read" is on), plus each active
 project's folder and Arslan's own artifacts. Inside it:
 
-* a path is resolved (symlinks followed) before it is judged, so a link cannot lead out;
+* a path is resolved (symlinks followed) before it is judged, so a link cannot lead out; then it is opened with no
+  link on it and judged again on the open descriptor, and the bytes and names come from that descriptor (#1195);
 * dot-files and dot-folders are neither listed nor read, nor are credential-shaped names
   (workspace_paths.is_secret_name);
 * bytes go to the page only through an authenticated fetch, never as a page served from
@@ -18,11 +19,15 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import os
 import re
+import stat as _stat         # `stat` is this module's batch stat below
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from server.services import workspace_paths
 from server.services.workspace_paths import _contained, is_secret_name, read_roots
 from arslan.aio import within
 
@@ -94,22 +99,71 @@ def _home(path: Path) -> str:
     return "~/" + str(path.relative_to(home)) if path != home and path.is_relative_to(home) else str(path)
 
 
+def _allowed(readable: list[Path]) -> Path | None:
+    """Arslan's artifacts are a root of the window's reader though they sit in Arslan's own data: the descriptor's
+    judgement lets them be read only when the caller's roots carry them (the validator's don't)."""
+    from server.services import artifact_store
+    store = artifact_store.root().resolve()
+    return store if store in readable else None
+
+
+def _hidden_where(real: Path, readable: list[Path]) -> bool:
+    """`_hidden`, judged on where the open object is (its descriptor's path) under the root holding it."""
+    root = next((r for r in readable if workspace_paths._within(real, r)), None)
+    if root is None:
+        return True
+    try:
+        rel = real.relative_to(root).parts
+    except ValueError:                        # the same root spelt another way (case, Unicode form): by depth
+        rel = real.parts[len(root.parts):]
+    return any(part.startswith(".") for part in rel) or is_secret_name(real.name)
+
+
+@contextmanager
+def _judged(kind: str, path: Path, raw: str, readable: list[Path]):
+    """#1195: open what `resolve` judged with no link on it, and judge the open object again where it is: inside a
+    root, not hidden, not Arslan's data. A folder swapped for a link since the judgement is refused, never followed."""
+    opener = workspace_paths.open_folder_checked if kind == "folder" else workspace_paths.open_checked
+    try:
+        with opener(path, raw, readable, allowed=_allowed(readable)) as (handle, info):
+            real = info if kind == "folder" else workspace_paths.fd_path(handle.fileno())
+            if real is None or _hidden_where(real, readable):
+                raise NotReadable("hidden")
+            yield handle, info
+    except workspace_paths.PathEscape:
+        raise NotReadable("outside") from None
+    except OSError:
+        raise NotReadable("missing") from None
+
+
+def _entry(fd: int, path: Path, name: str, readable: list[Path]) -> dict | None:
+    """One listed entry, read relative to the listed folder's descriptor. A link is judged where it leads before its
+    target's size and date are shown: a link out of the roots is listed with neither."""
+    try:
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except OSError:
+        return None
+    if _stat.S_ISLNK(st.st_mode):
+        try:
+            target, _ = resolve(str(path / name), readable)
+        except NotReadable:
+            target = None
+        st = None if target is None else workspace_paths.judged_stat(target)
+        if st is None:
+            return {"name": name, "path": _home(path / name), "is_dir": False, "bytes": None, "modified": None}
+    is_dir = _stat.S_ISDIR(st.st_mode)
+    return {"name": name, "path": _home(path / name), "is_dir": is_dir, "bytes": None if is_dir else st.st_size,
+            "modified": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat()}
+
+
 def listing(raw: str, readable: list[Path], *, offset: int = 0) -> dict:
     path, root = resolve(raw, readable)
     if not path.is_dir():
         raise NotReadable("not_a_folder")
-    children = []
-    for child in path.iterdir():
-        if child.name.startswith(".") or is_secret_name(child.name):
-            continue
-        try:
-            st = child.stat()
-            is_dir = child.is_dir()
-        except OSError:
-            continue
-        children.append({"name": child.name, "path": _home(child), "is_dir": is_dir,
-                         "bytes": None if is_dir else st.st_size,
-                         "modified": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat()})
+    with _judged("folder", path, raw, readable) as (fd, _real):
+        with os.scandir(fd) as found:
+            names = [e.name for e in found if not e.name.startswith(".") and not is_secret_name(e.name)]
+        children = [c for c in (_entry(fd, path, name, readable) for name in names) if c is not None]
     children.sort(key=lambda c: (not c["is_dir"], c["name"].lower()))
     page = children[offset:offset + LIST_LIMIT]
     crumbs = []
@@ -127,9 +181,13 @@ def read_bytes(raw: str, readable: list[Path]) -> tuple[Path, bytes]:
     path, _ = resolve(raw, readable)
     if not path.is_file():
         raise NotReadable("not_a_file")
-    if path.stat().st_size > MAX_BYTES:
+    with _judged("file", path, raw, readable) as (handle, info):        # #1195: the bytes of what was judged
+        if info.st_size > MAX_BYTES:
+            raise NotReadable("too_big")
+        data = handle.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
         raise NotReadable("too_big")
-    return path, path.read_bytes()
+    return path, data
 
 
 def stat(paths: list[str], readable: list[Path]) -> list[dict]:
@@ -221,15 +279,22 @@ def _xlsx(data: bytes) -> dict:
         raise NotReadable("unreadable") from None
 
 
-async def as_html(path: Path) -> str:
-    """docx / doc / rtf / odt → HTML with macOS's own textutil (shown sandboxed, no scripts)."""
-    if path.suffix.lower() not in (".docx", ".doc", ".rtf", ".rtfd", ".odt", ".wordml", ".webarchive"):
+#: textutil's input formats, by suffix (an .rtfd is a folder: `read_bytes` never returns one).
+_DOCUMENTS = {".docx": "docx", ".doc": "doc", ".rtf": "rtf", ".odt": "odt", ".wordml": "wordml",
+              ".webarchive": "webarchive"}
+
+
+async def as_html(path: Path, data: bytes) -> str:
+    """docx / doc / rtf / odt → HTML with macOS's own textutil (shown sandboxed, no scripts). #1195: it converts the
+    bytes `read_bytes` read from the file it judged, on its stdin, never the path opened again by name."""
+    kind = _DOCUMENTS.get(path.suffix.lower())
+    if kind is None:
         raise NotReadable("not_a_document")
     proc = await asyncio.create_subprocess_exec(
-        "/usr/bin/textutil", "-convert", "html", "-stdout", str(path),
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        "/usr/bin/textutil", "-format", kind, "-convert", "html", "-stdout", "-stdin",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:
-        out, _ = await within(proc.communicate(), 20)
+        out, _ = await within(proc.communicate(data), 20)
     except asyncio.TimeoutError:
         proc.kill()
         raise NotReadable("unreadable") from None

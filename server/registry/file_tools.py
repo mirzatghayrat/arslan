@@ -518,6 +518,28 @@ class ReadFileExecutor:
                 "content": text[:MAX_READ_CHARS], "truncated": truncated}
 
 
+def _listed(fd: int, folder: Path, name: str, roots: list[Path], own: list[Path], apps: list[Path]) -> dict | None:
+    """One list_dir entry, read relative to the listed folder's descriptor. #1131: nothing that is, or leads into,
+    Arslan's own data (an entry whose link can't be followed can't be judged, so it is left out). #1195: a link's
+    target size and kind are shown only when the target is inside a read root, not credential-shaped and not another
+    app's data, and opens as judged (`judged_stat`); else it is a "link"."""
+    try:
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        leads_to = (folder / name).resolve() if stat.S_ISLNK(st.st_mode) else folder / name
+    except (RuntimeError, OSError):
+        return None
+    if workspace_paths.is_arslan_data(leads_to, own):
+        return None
+    if stat.S_ISLNK(st.st_mode):
+        readable = (any(workspace_paths._contained(leads_to, r) for r in roots) and not is_secret_name(leads_to.name)
+                    and not any(workspace_paths._contained(leads_to, app) for app in apps))
+        st = workspace_paths.judged_stat(leads_to) if readable else None
+        if st is None:
+            return {"name": name, "type": "link", "size": None}
+    kind = "dir" if stat.S_ISDIR(st.st_mode) else "file"
+    return {"name": name, "type": kind, "size": st.st_size if stat.S_ISREG(st.st_mode) else None}
+
+
 class ListDirExecutor:
     """List one level of a readable folder. Secret-shaped names are omitted.
 
@@ -551,31 +573,19 @@ class ListDirExecutor:
                 return _refusal(exc)
         if not path.is_dir():
             return {"ok": False, "error": f"not a directory: {_home_rel(path)}"}
-        entries = []
         from server.services import command_sandbox
-        own = command_sandbox.arslan_protected()
-        for child in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-            # #1131: nor Arslan's own data, judged where each entry leads (a link to a file or folder inside it too), so
-            # a listing never shows what read_file refuses. An entry whose link can't be followed (a loop: RuntimeError
-            # on Python 3.11, OSError later) can't be judged, so it is left out; the rest of the folder is listed.
-            if is_secret_name(child.name):
-                continue
-            try:
-                leads_to = child.resolve()
-            except (RuntimeError, OSError):
-                continue
-            if workspace_paths.is_arslan_data(leads_to, own):
-                continue
-            try:
-                size = child.stat().st_size if child.is_file() else None
-            except OSError:
-                size = None
-            entries.append({"name": child.name,
-                            "type": "dir" if child.is_dir() else "file",
-                            "size": size})
-            if len(entries) >= MAX_ENTRIES:
-                break
-        return {"ok": True, "path": _home_rel(path), "entries": entries,
+        own, apps = command_sandbox.arslan_protected(), command_sandbox.app_data()
+        try:
+            # #1195: the folder judged is the folder listed: opened with no link on it, judged on its descriptor, and
+            # its names and each entry read from that descriptor, never from the folder's name again.
+            with workspace_paths.open_folder_checked(path, raw or str(path), roots) as (fd, _real):
+                with os.scandir(fd) as found:
+                    names = [e.name for e in found if not is_secret_name(e.name)]
+                entries = [e for e in (_listed(fd, path, name, roots, own, apps) for name in names) if e is not None]
+        except (PathEscape, OSError):
+            return {"ok": False, "error": f"{_home_rel(path)} changed while it was being listed; list it again"}
+        entries.sort(key=lambda e: (e["type"] != "dir", e["name"].lower()))
+        return {"ok": True, "path": _home_rel(path), "entries": entries[:MAX_ENTRIES],
                 "truncated": len(entries) >= MAX_ENTRIES}
 
 
@@ -792,8 +802,9 @@ class AttachFileExecutor:
             if ws is None:
                 return refused("a relative path needs a workspace; give an absolute or ~/ path")
             path = ws / path
+        roots = await file_reader.roots()
         try:
-            path, _ = file_reader.resolve(str(path), await file_reader.roots())
+            path, _ = file_reader.resolve(str(path), roots)
         except file_reader.NotReadable as exc:
             return refused(f"cannot attach {raw.strip()}: {_ATTACH_REFUSED.get(exc.code, exc.code)}")
         # The bytes leave this Mac: a wide workspace (~) must not hand over Arslan's database or a keychain.
@@ -815,6 +826,13 @@ class AttachFileExecutor:
             fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW)
         except OSError as exc:
             return refused(f"cannot read {_home_rel(path)}: {exc.strerror or exc}")
+        try:
+            # #1195: judged again on what was opened (where O_NOFOLLOW_ANY is missing, Linux, a folder on the way
+            # swapped for a link since the check is followed by the open, and only this refuses it)
+            workspace_paths.judge_fd(fd, raw.strip(), roots)
+        except PathEscape:
+            os.close(fd)
+            return refused(f"cannot attach {raw.strip()}: {_ATTACH_REFUSED['outside']}")
         budget = current()
 
         def over_budget(size: int) -> str | None:

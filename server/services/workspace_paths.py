@@ -585,20 +585,64 @@ def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
     PathEscape (ArslanData) or OSError otherwise."""
     # O_NONBLOCK: a FIFO swapped in after the caller's is_file opens at once (S_ISREG then refuses it) instead of
     # blocking the event loop until a writer comes (#1135 max review). A regular file's reads are unaffected.
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW))
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW_OPEN)
     try:
-        real = fd_path(fd)
         info = os.fstat(fd)
-        if real is None or not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode):
             raise PathEscape(f"refusing to read {user_path}: can't tell what was opened")
-        _refuse_arslan_data(real, user_path, roots, verb="read", allowed=allowed)
-        # By identity, not spelling: the descriptor's path is the disk's spelling, and a root may be saved in another
-        # (letter case, Unicode form, /System/Volumes/Data's) on a volume that folds them (#1131 audit).
-        if not any(_within(real, root) for root in roots) and not (allowed is not None and _within(real, allowed)):
-            raise PathEscape(f"path is outside the readable folders: {user_path}")
+        judge_fd(fd, user_path, roots, allowed=allowed)
         blocking(fd)
         with os.fdopen(fd, "rb", closefd=False) as f:
             yield f, info
+    finally:
+        os.close(fd)
+
+
+#: macOS 11+: no component of the path may be a link at the open. Elsewhere only the last one: there the descriptor's
+#: judgement (`judge_fd`, where the open object actually is) is what refuses a folder on the way swapped for a link.
+_NOFOLLOW_OPEN = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
+
+
+def judge_fd(fd: int, user_path, roots, *, allowed: Path | None = None) -> Path:
+    """#1131/#1195: the judgement made on what was opened, never on a name: the descriptor's own path (F_GETPATH,
+    /proc elsewhere) is inside a read root by identity and isn't Arslan's own data. Returns that path; PathEscape
+    (ArslanData) otherwise."""
+    real = fd_path(fd)
+    if real is None:
+        raise PathEscape(f"refusing to read {user_path}: can't tell what was opened")
+    _refuse_arslan_data(real, user_path, roots, verb="read", allowed=allowed)
+    # By identity, not spelling: the descriptor's path is the disk's spelling, and a root may be saved in another
+    # (letter case, Unicode form, /System/Volumes/Data's) on a volume that folds them (#1131 audit).
+    if not any(_within(real, root) for root in roots) and not (allowed is not None and _within(real, allowed)):
+        raise PathEscape(f"path is outside the readable folders: {user_path}")
+    return real
+
+
+@contextmanager
+def open_folder_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
+    """#1195: `open_checked` for a folder: opened with no link on it, judged on the descriptor (`judge_fd`). Yields the
+    descriptor and its judged path; a listing reads names from it (`os.scandir(fd)`) and each entry relative to it
+    (`dir_fd`), never by the folder's name again. PathEscape or OSError otherwise."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | _NOFOLLOW_OPEN)
+    try:
+        yield fd, judge_fd(fd, user_path, roots, allowed=allowed)
+    finally:
+        os.close(fd)
+
+
+def judged_stat(target: Path) -> os.stat_result | None:
+    """#1195: a link entry's target metadata (size, date, folder or not) for a listing. `target` is a real path the
+    caller already judged readable (resolved, inside a root, not a refused place); it is opened with no link on it, and
+    where O_NOFOLLOW_ANY is missing its descriptor's path must be `target` itself, so a folder on the way swapped for a
+    link since shows nothing. None when it can't be opened as judged."""
+    try:
+        fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | _NOFOLLOW_OPEN)
+    except OSError:
+        return None
+    try:
+        if _NOFOLLOW_OPEN == os.O_NOFOLLOW and fd_path(fd) != target:
+            return None
+        return os.fstat(fd)
     finally:
         os.close(fd)
 
