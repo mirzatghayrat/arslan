@@ -182,8 +182,8 @@ async def record(db, project, *, typed: bool) -> str | None:
     try:
         fd, st, vol = _held(real)
     except OSError:
-        await _set(db, project.id, None)      # not there yet: recorded at the next save or start-up once it is
-        return None
+        await _set(db, project.id, None)      # not there yet: recorded on its first use once it is (`opened`)
+        return note(project.name, text, _NOT_YET) if _missing(text) else None
     from server.services import workspace_paths
     # #1205 audit F1: recorded as the system names the folder held (F_GETPATH), not as typed: `~/documents/proj` on a
     # case-folding disk is ~/Documents/proj, and the profile, the roots and every closed check then see that spelling
@@ -236,6 +236,26 @@ class Opened:
 
 
 _REPLACED = "since it was chosen it was replaced, moved or became a link, or this Mac was restored or migrated"
+_NOT_YET = "it doesn't exist yet; Arslan opens it once it's there"
+
+
+def _missing(text: str) -> bool:
+    return not os.path.lexists(_literal(text))
+
+
+async def _record_now(project_id: str) -> dict | None:
+    """Record a project's folder under the rule (`record`, not typed) and return the record, or None."""
+    from server.db import session as db_session
+    from server.db.companion_models import Project
+    from server.db.models import Setting
+    async with db_session.AsyncSessionLocal() as db:
+        project = await db.get(Project, project_id)
+        if project is None:
+            return None
+        await record(db, project, typed=False)
+        await db.commit()
+        value = await db.scalar(select(Setting.value).where(Setting.key == PREFIX + project_id))
+    return _load(value) if value else None
 
 
 async def opened(db, *, project_ids=None) -> tuple[list[Opened], list[str]]:
@@ -252,7 +272,15 @@ async def opened(db, *, project_ids=None) -> tuple[list[Opened], list[str]]:
     for project in projects:
         text = project.workspace_ref.strip()
         pin = pins.get(project.id) or {}
-        if pin.get("text") != text or not pin.get("real"):       # never recorded, or recorded for another path
+        if not pin:
+            # #1205 round 1 (P2): never recorded, as when the folder didn't exist yet at the save: recorded now, under
+            # the same rule as a save (no link, not a protected place), in a session of its own
+            pin = await _record_now(project.id)
+            if pin is None and _missing(text):
+                notes.append(note(project.name, text, _NOT_YET))
+                continue
+            pin = pin or {}
+        if pin.get("text") != text or not pin.get("real"):       # not recordable, or recorded for another path
             try:
                 judge(text)
                 cause, real = (_REPLACED if pin else "it hasn't been confirmed since this update"), None

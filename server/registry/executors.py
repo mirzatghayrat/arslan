@@ -1118,7 +1118,10 @@ async def _project_folders() -> tuple[list, list[str]]:
     from server.services import project_folders, root_pin
     async with db_session.AsyncSessionLocal() as db:
         found, notes = await project_folders.opened(db)
-    return [root_pin.Pin(f.real, f.identity) for f in found], notes[:5]
+    # Only a folder inside Desktop, Documents or Downloads needs reopening (`commands_profile` reopens nothing else),
+    # so only those are carried and checked at the spawn: one elsewhere swapped meanwhile can't stop a command (#1205
+    # round 1).
+    return [root_pin.Pin(f.real, f.identity) for f in found if project_folders._inside_closed(f.real)], notes[:5]
 
 
 class ReadSkillExecutor:

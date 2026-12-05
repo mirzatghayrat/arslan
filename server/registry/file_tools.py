@@ -755,7 +755,8 @@ class EditFileExecutor:
 # 0.1.63 D1: why a file was not attached, by file_reader's refusal code.
 _ATTACH_REFUSED = {
     "invalid_path": "give the path of a file (absolute, ~/ or relative to the workspace)",
-    "outside": "it is outside the folders Arslan can read",
+    "outside": "it is outside the folders Arslan can read (a project's folder is read only as you chose it: if this is "
+               "in one, its notice says how to choose it again)",
     "hidden": "a hidden or credential-shaped file is never attached",
     "missing": "there is no such file",
 }
@@ -797,7 +798,9 @@ class AttachFileExecutor:
         except file_reader.NotReadable as exc:
             return refused(f"cannot attach {raw.strip()}: {_ATTACH_REFUSED.get(exc.code, exc.code)}")
         # The bytes leave this Mac: a wide workspace (~) must not hand over Arslan's database or a keychain.
-        if any(path == folder or folder in path.parents for folder in command_sandbox.default_protected()):
+        from server.services import project_folders
+        # #1205 round 1: by identity, so ~/library/application support/arslan is Arslan's data like the exact spelling
+        if project_folders.holds(path, project_folders.identities(command_sandbox.default_protected())):
             return refused(f"cannot attach {_home_rel(path)}: it is in a protected folder "
                            "(Arslan's own data, keychains, ssh keys)")
         # SBX-5b: nor another app's listed private data (its bytes would leave this Mac; no card here).

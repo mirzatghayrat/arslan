@@ -626,3 +626,88 @@ async def test_a_cloud_drive_project_says_so_in_the_conversation_and_one_save_fi
         await db.commit()
     assert real in await file_reader.roots()
     assert (await _pin(pid))["real"] == str(real)
+
+
+# ── round 1 of max review ───────────────────────────────────────────────────────
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a case-folding disk is macOS's")
+@pytest.mark.parametrize("rel,spelt", [
+    ("Documents/tax.txt", "documents/tax.txt"),
+    ("Library/Messages/chat.db", "library/messages/chat.db"),
+    ("Library/Application Support/Arslan/notes.txt", "library/application support/arslan/notes.txt")],
+    ids=["documents", "messages", "arslan_data"])
+@pytest.mark.parametrize("spelling", ["exact", "case"])
+async def test_the_reviewers_spellings_are_refused_by_the_window_the_task_check_and_attach(
+        mac, rel, spelt, spelling, monkeypatch, tmp_path):
+    from server.registry import file_tools
+    from server.services import artifact_store, execution_context, file_reader, task_validation
+    (mac / rel).parent.mkdir(parents=True, exist_ok=True)
+    (mac / rel).write_text("CLOSED\n")
+    monkeypatch.setattr(artifact_store, "root", lambda: tmp_path / "store")
+    await _save(mac)                                              # the work folder's project at ~
+    target = mac / (rel if spelling == "exact" else spelt)
+    roots = await file_reader.roots()
+    with pytest.raises(file_reader.NotReadable):
+        file_reader.read_bytes(str(target), roots)
+    assert task_validation._read_named(str(target), [], {"roots": roots}) is None
+    with execution_context.bind_run(1205):
+        sent = await file_tools.AttachFileExecutor().execute({"path": str(target)})
+    assert sent["ok"] is False and not artifact_store.list_artifacts(1205)
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="APFS keeps NFC and NFD names as one")
+async def test_a_home_spelled_in_nfd_is_the_same_home(tmp_path, monkeypatch):
+    import unicodedata
+    from tests.server.test_workspace_tool_gate import _wire
+    home = tmp_path / unicodedata.normalize("NFC", "Hômé")
+    (home / ".ssh").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    engine = await _wire(tmp_path, monkeypatch, workspace=str(home), default_read=False)
+    try:
+        with pytest.raises(project_folders.Refused):
+            await _save(Path(unicodedata.normalize("NFD", str(home / ".ssh"))))
+    finally:
+        await engine.dispose()
+
+
+async def test_a_folder_on_another_volume_or_restored_disk_is_not_reopened(mac):
+    """Mutant M10: the identity is the volume UUID AND the inode."""
+    from sqlalchemy import update
+    from server.db import session as db_session
+    from server.db.models import Setting
+    proj = _project(mac, "Documents/proj")
+    pid = await _save(proj)
+    pin = await _pin(pid)
+    async with db_session.AsyncSessionLocal() as db:
+        await db.execute(update(Setting).where(Setting.key == project_folders.PREFIX + pid).values(
+            value=json.dumps({**pin, "vol_uuid": "00000000-0000-0000-0000-000000000001"})))
+        await db.commit()
+        found, notes = await project_folders.opened(db)
+    assert found == [] and "restored or migrated" in notes[0]
+
+
+async def test_a_folder_made_after_the_save_is_opened_on_first_use(mac):
+    """Round 1's P2 (a regression against main): the project saved first, its folder made after."""
+    from server.db import session as db_session
+    proj = mac / "Work" / "later"
+    pid = await _save(proj)
+    assert await _pin(pid) is None
+    async with db_session.AsyncSessionLocal() as db:
+        _, notes = await project_folders.opened(db)
+    assert "doesn't exist yet" in notes[0]
+    proj.mkdir()
+    async with db_session.AsyncSessionLocal() as db:
+        found, notes = await project_folders.opened(db)
+    assert [f.real for f in found] == [proj] and not notes and (await _pin(pid))["real"] == str(proj)
+
+
+async def test_only_folders_inside_the_closed_list_are_carried_to_the_spawn(mac):
+    """A folder elsewhere needs no reopening, so a swap of it can't stop a command from starting (round 1 P3)."""
+    from server.registry import executors
+    inside, outside = _project(mac, "Documents/proj"), _project(mac, "Work/projB")
+    await _save(inside)
+    await _save(outside)
+    pins, notes = await executors._project_folders()
+    assert [p.path for p in pins] == [inside] and not notes
