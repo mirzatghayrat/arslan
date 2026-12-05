@@ -1008,7 +1008,7 @@ class RunCommandExecutor:
         if delete_to_trash.TRASH.get() and not in_sub and not read_only:
             import asyncio
             result = await asyncio.to_thread(delete_to_trash.move, command, cwd)
-            result["summary"] = f"moved {len(result.get('trashed') or [])} item(s) to the Trash"
+            result["summary"] = delete_to_trash.summary(result)
             return result
         # S2a-1 piece 5: the saved tool outputs this conversation was given stay readable, file by file.
         from server.services import move_report, tool_outputs
