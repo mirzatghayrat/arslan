@@ -362,11 +362,21 @@ def test_each_round_3_class_has_its_hook_quarantined(ws, tmp_path, name):
     else:
         _hook(hooks)
     outcome = git_config_guard.restore(saved)
+    if name == "symlink hooks":     # #1161: a hooks folder that is a link: the link renamed aside, nothing moved
+        assert outcome.quarantined == [] and [Path(p).parent.name for p in outcome.hooks_aside] == [".git"]
+        assert outcome.unanswered == [] and (ws / f"{STAND_IN}-hooks" / "pre-commit").exists(), outcome.message()
+        return
+    if name == "included hooksPath":
+        # #1161 round 2 (§1b): a folder git reaches only now, through a changed core.hooksPath, is never emptied (its
+        # files need not be the run's); the run's own included file that set it is moved, so git no longer reads the
+        # setting, and the repository waits for a full check. The hook can't run.
+        assert outcome.quarantined == [] and outcome.pointed == [str(hooks)] and (hooks / "pre-commit").exists()
+        assert outcome.includes_moved == ["core.hookspath in " + f"{STAND_IN}.cfg"], outcome.message()
+        assert Path(os.path.realpath(ws / "r")) in outcome.unresolved
+        assert not (ws / f"{STAND_IN}.cfg").exists()
+        return
     assert outcome.quarantined == ["pre-commit"] and outcome.unanswered == [], outcome.message()
-    assert outcome.moved == ([os.path.join("r", ".git")] if name in ("symlink hooks", "included hooksPath") else [])
-    # HR-1c: the included file that set the hooks path is quarantined too.
-    assert outcome.includes_moved == (["core.hookspath in " + f"{STAND_IN}.cfg"] if name == "included hooksPath"
-                                      else [])
+    assert outcome.moved == [] and outcome.includes_moved == []
 
 
 # ── the allowlist without the grant ──────────────────────────────────────────
@@ -554,7 +564,8 @@ async def test_g2_a_check_after_the_command_that_cant_finish_refuses_the_next_co
                        git_config_guard.GuardError("stand-in: git couldn't be asked"), after=1)
         elif what == "quarantine":
             _hook(r1 / ".git" / "hooks")
-            _in_r1(monkeypatch, r1, "_quarantine", lambda path, box: path, PermissionError(1, "Operation not permitted"))
+            _in_r1(monkeypatch, r1, "_quarantine", lambda held, here, name, *a: here,
+                   PermissionError(1, "Operation not permitted"))
         else:
             _in_r1(monkeypatch, r1, "restore", lambda saved, *a: saved.folder, OSError(5, "Input/output error"))
     ran = _fake_run(monkeypatch, effect)

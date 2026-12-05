@@ -270,11 +270,12 @@ def _closed() -> list[Path]:
             *trash_paths()]
 
 
-def _inside_closed(fd: int) -> bool:
+def _inside_closed(fd: int, also=()) -> bool:
     """#1172: the folder held by `fd`, or a folder above it, is one the sandbox keeps closed, by identity: each parent
     is opened through `..` from the one below (never a link), up to the top of its disk. So a folder swapped after
-    `_overlaps_protected` judged its path is judged again where it is now, whatever spelling reaches it."""
-    closed = _identities(_closed())
+    `_overlaps_protected` judged its path is judged again where it is now, whatever spelling reaches it. `also`: more
+    closed folders (the user's own, for git_config_guard's quarantine, #1174), judged the same way."""
+    closed = _identities([*_closed(), *also])
     here = os.dup(fd)
     try:
         while True:
