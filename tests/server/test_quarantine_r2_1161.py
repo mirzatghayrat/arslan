@@ -531,8 +531,9 @@ def test_a_wait_after_a_put_back_ends_at_the_next_command_with_no_restart(home, 
     _git(repo, "config", "core.hooksPath", str(ws / "newhooks"))
     outcome = git_config_guard.restore(saved)
     top = Path(os.path.realpath(repo))
-    assert top in outcome.unresolved and "with no restart" in outcome.message()
-    assert "remove what they didn't add" in outcome.message()
+    said = outcome.message()
+    assert top in outcome.unresolved and "with no restart" in said and "remove what they didn't add" in said
+    assert "checks again before each such command and runs it once a check is complete" in said      # how it ends
     git_config_guard.keep_unresolved(outcome.unresolved, saved)
     again = git_config_guard.resolve("git status", repo)
     assert again is not None and top not in git_config_guard.UNRESOLVED
