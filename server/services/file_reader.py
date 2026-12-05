@@ -102,7 +102,8 @@ def _home(path: Path) -> str:
 
 def _allowed(readable: list[Path]) -> Path | None:
     """Arslan's artifacts are a root of the window's reader though they sit in Arslan's own data: the descriptor's
-    judgement lets them be read only when the caller's roots carry them (the validator's don't)."""
+    judgement lets them be read when the caller's roots carry them (the window's and the validator's do). The roots
+    decide in any case: `_hidden_where` refuses anything outside them."""
     from server.services import artifact_store
     store = artifact_store.root().resolve()
     return store if store in readable else None
@@ -291,10 +292,10 @@ _DOCUMENTS = {".docx": "docx", ".doc": "doc", ".rtf": "rtf", ".odt": "odt", ".wo
               ".webarchive": "webarchive"}
 
 
-def _document_format(path: Path, data: bytes) -> str:
-    """What the bytes are, as textutil names it (#1202 review: on stdin it doesn't sniff, as it does for a file, so a
-    mislabelled document, an RTF saved as .doc, would come out blank); the suffix when the bytes don't say."""
-    head = data[:512].lstrip()
+def _document_format(data: bytes) -> str | None:
+    """What the bytes clearly are, as textutil names it; None when they don't say for sure (#1202 review: on stdin
+    textutil doesn't sniff the content, as it does for a file, so a mislabelled document would come out blank)."""
+    head = data[:512].removeprefix(b"\xef\xbb\xbf").lstrip()
     if head.startswith(b"{\\rtf"):
         return "rtf"
     if data.startswith(b"PK\x03\x04"):
@@ -302,29 +303,21 @@ def _document_format(path: Path, data: bytes) -> str:
             with zipfile.ZipFile(io.BytesIO(data)) as package:
                 kind = package.read("mimetype") if "mimetype" in package.namelist() else b""
         except (zipfile.BadZipFile, KeyError, OSError):
-            kind = b""
+            return None
         return "odt" if b"opendocument.text" in kind else "docx"
     if data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
         return "doc"
-    lower = head[:64].lower()
-    if lower.startswith((b"<!doctype html", b"<html")):
-        return "html"
-    if lower.startswith(b"<?xml"):
-        return "wordml"
     if data.startswith(b"bplist"):
         return "webarchive"
-    return _DOCUMENTS[path.suffix.lower()]
+    if head[:64].lower().startswith((b"<!doctype html", b"<html")):
+        return "html"
+    return None
 
 
-async def as_html(path: Path, data: bytes) -> str:
-    """docx / doc / rtf / odt → HTML with macOS's own textutil (shown sandboxed, no scripts). #1195: it converts the
-    bytes `read_bytes` read from the file it judged, on its stdin, never the path opened again by name."""
-    if path.suffix.lower() not in _DOCUMENTS:
-        raise NotReadable("not_a_document")
-    kind = _document_format(path, data)
+async def _textutil(args: list[str], data: bytes | None) -> str:
     proc = await asyncio.create_subprocess_exec(
-        "/usr/bin/textutil", "-format", kind, "-convert", "html", "-stdout", "-stdin",
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        "/usr/bin/textutil", *args, stdin=asyncio.subprocess.PIPE if data is not None else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:
         out, _ = await within(proc.communicate(data), 20)
     except asyncio.TimeoutError:
@@ -333,6 +326,34 @@ async def as_html(path: Path, data: bytes) -> str:
     if proc.returncode != 0:
         raise NotReadable("unreadable")
     return out.decode("utf-8", errors="replace")
+
+
+async def as_html(path: Path, data: bytes) -> str:
+    """docx / doc / rtf / odt → HTML with macOS's own textutil (shown sandboxed, no scripts). #1195: it converts the
+    bytes `read_bytes` read from the file it judged, never the path opened again by name: on its stdin when the bytes
+    say what they are; otherwise from a private copy (0600, in a fresh folder in Arslan's own data, which every
+    sandboxed command is closed out of), under the file's own suffix, so textutil sniffs it as it does on main, and the
+    copy is removed. HTML never loads or writes subsidiary resources."""
+    import shutil
+    import tempfile
+    from server import config
+    if path.suffix.lower() not in _DOCUMENTS:
+        raise NotReadable("not_a_document")
+    quiet = ["-noload", "-nostore"]
+    if (kind := _document_format(data)) is not None:
+        return await _textutil(["-format", kind, *(quiet if kind == "html" else []), "-convert", "html", "-stdout",
+                                "-stdin"], data)
+    area = Path(config.data_dir()) / "reader"
+    area.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(dir=area))
+    try:
+        copy = folder / ("document" + path.suffix.lower())
+        fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        return await _textutil([*quiet, "-convert", "html", "-stdout", str(copy)], None)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def pdf_page(data: bytes, page: int) -> tuple[bytes, int]:

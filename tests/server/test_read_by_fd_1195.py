@@ -558,6 +558,135 @@ def test_a_dangling_link_is_listed_as_a_link(tree, monkeypatch):
     assert model["dangling"] == {"name": "dangling", "type": "link", "size": None}
 
 
+# ── round 3 (#1202 max review round 2) ──────────────────────────────────────
+
+_RAW = {
+    "bomhtml-as.doc": b"\xef\xbb\xbf<html><body><p>TEXTUTILOK</p></body></html>",
+    "headhtml-as.doc": b"<head><title>t</title></head><body><p>TEXTUTILOK</p></body>",
+    "mhtml-as.doc": (b"MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\n"
+                     b"Content-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>TEXTUTILOK</p></body></html>\r\n"
+                     b"--b--\r\n"),
+    "txt-as.doc": b"TEXTUTILOK in plain text\n",
+    "xhtml-as.doc": (b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n'
+                     b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>TEXTUTILOK</p></body></html>'),
+}
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="textutil is macOS's")
+@pytest.mark.parametrize("name", list(_RAW))
+def test_files_html_converts_what_main_converts(tree, monkeypatch, name):
+    """The bytes that don't say what they are go to textutil as a private copy under their own suffix, so it sniffs
+    them as it does a file on main."""
+    from server.api import files as files_api
+    W, _ = tree
+    (W / name).write_bytes(_RAW[name])
+
+    async def roots():
+        return [W]
+    monkeypatch.setattr(file_reader, "roots", roots)
+    assert "TEXTUTILOK" in asyncio.run(files_api.as_html(path=str(W / name)))["html"]
+
+
+def test_a_link_to_a_device_is_never_opened(tree, monkeypatch):
+    """Unmarked. Opening a device runs its driver: a link to /dev/null shows nothing and is never opened."""
+    from server.services import workspace_paths as wp
+    W, _ = tree
+    os.symlink("/dev/null", W / "devlink")
+    opened = []
+    real_open = os.open
+
+    def watching(path, flags, mode=0o777, *, dir_fd=None):
+        opened.append(str(path))
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+    monkeypatch.setattr(wp.os, "open", watching)
+    entries = {e["name"]: e for e in file_reader.listing(str(W), [W])["entries"]}
+    assert entries["devlink"]["bytes"] is None and "devlink" not in opened
+
+
+def test_recent_files_count_folders_toward_their_bound(tree, monkeypatch):
+    from server.api import workspace as workspace_api
+    W, _ = tree
+    for i in range(60):
+        (W / f"empty{i:02d}").mkdir()
+    monkeypatch.setattr(workspace_api, "SCAN_LIMIT", 10)
+    walked = []
+    real_fwalk = os.fwalk
+
+    def counting(*args, **kw):
+        for item in real_fwalk(*args, **kw):
+            walked.append(item[0])
+            yield item
+    monkeypatch.setattr(workspace_api.os if hasattr(workspace_api, "os") else os, "fwalk", counting)
+    workspace_api.recent_files(W)
+    assert len(walked) <= 2
+
+
+@pytest.mark.parametrize("kind", ["secrets", "app_data"])
+def test_attach_on_linux_refuses_secrets_and_app_data_on_the_descriptor(tmp_path, monkeypatch, kind):
+    """Unmarked (M7c, M7d). A swap that lands the open in the user's secrets or another app's data inside the root."""
+    from server.registry import file_tools
+    from server.services import artifact_store, command_sandbox, execution_context
+    W = (tmp_path / "W").resolve()
+    (W / "real").mkdir(parents=True)
+    (W / "real" / "config").write_bytes(b"decoy")
+    closed = W / "Closed"
+    closed.mkdir()
+    (closed / "config").write_bytes(CLOSED)
+    if kind == "secrets":
+        monkeypatch.setattr(command_sandbox, "user_secrets", lambda: [closed])
+    else:
+        monkeypatch.setattr(command_sandbox, "app_data_folders", lambda: [("Messages", closed)])
+    monkeypatch.setattr(artifact_store, "root", lambda: tmp_path / "store")
+    _last_part_only(monkeypatch)
+
+    async def roots():
+        return [W]
+    monkeypatch.setattr(file_reader, "roots", roots)
+    real_open = os.open
+
+    def swapped_at_the_open(path, flags, mode=0o777, *, dir_fd=None):
+        # after every check on the name, right before attach's own open of it
+        if str(path).endswith("/real/config") and not (W / "real").is_symlink():
+            os.rename(W / "real", W / "keep")
+            os.symlink(closed, W / "real")
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+    monkeypatch.setattr(os, "open", swapped_at_the_open)
+    with execution_context.bind_run(1203):
+        result = asyncio.run(file_tools.AttachFileExecutor().execute({"path": str(W / "real" / "config")}))
+    assert result["ok"] is False and not artifact_store.list_artifacts(1203)
+
+
+def test_the_window_shows_nothing_of_a_link_into_arslans_data(tree, monkeypatch):
+    """M20: a link in the root to a file in Arslan's own data shows neither its size nor its date."""
+    from server.services import command_sandbox
+    W, _ = tree
+    own = W / "ArslanData"
+    own.mkdir()
+    (own / "db.sqlite").write_bytes(b"x" * 99)
+    os.symlink(own / "db.sqlite", W / "dblink")
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [own])
+    entries = {e["name"]: e for e in file_reader.listing(str(W), [W])["entries"]}
+    assert entries["dblink"]["bytes"] is None and entries["dblink"]["modified"] is None
+
+
+def test_a_swap_between_the_look_and_the_open_of_a_link_shows_nothing(tree, monkeypatch):
+    """M27: the target is judged on what was opened. A folder above it swapped for a link to the closed folder right
+    before the open shows nothing of the closed file."""
+    from server.services import workspace_paths as wp
+    W, C = tree
+    os.symlink(W / "real" / "tax.txt", W / "lnk")
+    real_open = os.open
+
+    def swap_first(path, flags, mode=0o777, *, dir_fd=None):
+        if path == "lnk" and (W / "real").is_dir() and not (W / "real").is_symlink():
+            _swap(W, C)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+    monkeypatch.setattr(wp.os, "open", swap_first)
+    entries = {e["name"]: e for e in file_reader.listing(str(W), [W])["entries"]}
+    assert entries["lnk"]["bytes"] is None
+
+
 # ── every opener in the reader modules is held or named ─────────────────────────
 
 #: Every call that opens a file or folder, or hands a path to another program, in the modules that read under the
@@ -620,8 +749,10 @@ OPENERS = {
         "held: each entry by dir_fd, no link followed; a link's target through link_target",
     ('server/services/file_reader.py', '_xlsx', 'zipfile.ZipFile'):
         'the bytes read_bytes read from the judged descriptor',
-    ('server/services/file_reader.py', 'as_html', 'asyncio.create_subprocess_exec'):
-        'held: textutil converts the judged bytes on its stdin',
+    ('server/services/file_reader.py', '_textutil', 'asyncio.create_subprocess_exec'):
+        'held: textutil converts the judged bytes, on its stdin or from a private copy of them in Arslan\'s data',
+    ('server/services/file_reader.py', 'as_html', 'os.open'):
+        'held: the private copy of the judged bytes (0600, O_EXCL, in a fresh folder in Arslan\'s own data)',
     ('server/services/file_reader.py', 'listing', '.is_dir'):
         'metadata of the path before the judged open, which decides; nothing of it is shown',
     ('server/services/file_reader.py', 'listing', 'os.scandir'):

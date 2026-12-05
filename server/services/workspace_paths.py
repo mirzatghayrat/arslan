@@ -641,12 +641,19 @@ def link_target(dir_fd: int, name: str) -> tuple[Path, os.stat_result] | None:
     path (inside a root, not a refused place) before showing anything. None when it can't be opened (a dangling link, a
     loop, a target the user can't open) or where it is can't be told."""
     try:
+        # #1202 review N1: only a plain file or a folder is opened. Opening a device runs its driver (a serial port
+        # can reset the board on it), so a link to /dev/… is looked at, never opened, and shows nothing.
+        seen = os.stat(name, dir_fd=dir_fd)
+        if not (stat.S_ISREG(seen.st_mode) or stat.S_ISDIR(seen.st_mode)):
+            return None
         fd = os.open(name, _LOOK, dir_fd=dir_fd)
     except OSError:
         return None
     try:
-        real = fd_path(fd)
-        return (real, os.fstat(fd)) if real is not None else None
+        real, opened = fd_path(fd), os.fstat(fd)
+        if real is None or (opened.st_dev, opened.st_ino) != (seen.st_dev, seen.st_ino):
+            return None                     # swapped between the look and the open: nothing shown
+        return real, opened
     finally:
         os.close(fd)
 
