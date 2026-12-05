@@ -549,7 +549,7 @@ def test_a_write_only_folder_under_a_link_is_refused_by_both_movers(tmp_path, mo
     S = Path(os.path.realpath(tmp_path))
     box = S / "real" / "box"
     box.mkdir(parents=True)
-    for name in ("x.txt", "made.txt", "ctl.txt"):
+    for name in ("x.txt", "made.txt", "ctl.txt", "ctl-undo.txt"):
         (box / name).write_text(name)
     (S / "via").symlink_to(S / "real")
     if read_open.startswith("refused as"):
@@ -563,7 +563,8 @@ def test_a_write_only_folder_under_a_link_is_refused_by_both_movers(tmp_path, mo
         with pytest.raises(OSError):
             checkpoints._trash_inside(S, "via/box/made.txt")
         controlled = delete_to_trash._move(box / "ctl.txt")
+        undone = checkpoints._trash_inside(S / "real", "box/ctl-undo.txt")      # CONTROL for undo, under the seam too
     finally:
         box.chmod(0o755)
     assert sorted(os.listdir(box)) == ["made.txt", "x.txt"]
-    assert controlled.read_text() == "ctl.txt"
+    assert controlled.read_text() == "ctl.txt" and undone.read_text() == "ctl-undo.txt"

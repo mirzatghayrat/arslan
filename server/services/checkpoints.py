@@ -1243,7 +1243,9 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
     # A try with failures can be tried again for what failed (⓪Plan's review); a whole one cannot. v0.1.66 (audit P2):
     # one that left paths (unticked) stays undoable for them, path by path, each still checked
     # against how the run left it; it is undone (`restored_at`) once nothing is left.
-    data["restore_failed_at" if out["failed"] else "partly_restored_at" if out["left"] else "restored_at"] = time.time()
+    # #1186 review: a `.git` that couldn't be put back is a failure too, so the run stays undoable for it
+    failed = out["failed"] or out["git"] == "failed"
+    data["restore_failed_at" if failed else "partly_restored_at" if out["left"] else "restored_at"] = time.time()
     _save(run_id, data)
     return out
 
@@ -1339,6 +1341,8 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             out["git"] = _restore_git(root, clone, entry, out["trash"])
         except OSError as exc:
             out["git"] = "failed"
+            if ".git" in out["trash"]:          # #1186 review: it went to the Trash, and the sheet says under what name
+                out["in_trash"][".git"] = out["trash"][".git"]
             if isinstance(exc, delete_to_trash.Unconfirmed):      # #1161: the saved `.git` is not moved in
                 out["unconfirmed"][".git"] = str(exc.where)
             elif isinstance(exc, delete_to_trash.NoTrash):
@@ -1529,14 +1533,22 @@ def _restore_git(root: Path, clone: Path, entry: dict, trash: dict | None = None
     if not _git_as_left(root, clone, entry["finished"]) or recorded is None \
             or _git_hashes(saved_git) != recorded:
         return "kept"
-    if os.path.lexists(root / ".git"):
-        moved = _trash_inside(root, ".git")
-        if trash is not None:
-            trash[".git"] = moved.name
-    if not os.path.lexists(saved_git):
-        return "trashed"
-    folder = _open_folder(root, ())
+    # #1186 review (P2-1): the work folder held once, for search only when it can't be read (0o300), and both the move
+    # out and the move back go through that one hold; opened again to read after the move out, a write-only folder
+    # refused it, and `.git` was gone with the saved copy never put back
+    from server.services import delete_to_trash
+    folder = delete_to_trash._open_held(Path(os.path.realpath(root)))
     try:
+        try:
+            os.lstat(".git", dir_fd=folder)
+        except FileNotFoundError:
+            pass
+        else:
+            moved = _trash_inside(root, ".git", folder)
+            if trash is not None:
+                trash[".git"] = moved.name
+        if not os.path.lexists(saved_git):
+            return "trashed"
         os.rename(saved_git, ".git", dst_dir_fd=folder)  # the same volume: checked when it was saved
     finally:
         os.close(folder)
