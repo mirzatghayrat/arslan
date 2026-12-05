@@ -6,7 +6,11 @@ this into `docs/releases/v0.1.66.md`.
 ### If you're upgrading
 
 - Going back from 0.1.66 to 0.1.65 needs the backup Arslan makes when it upgrades; going back from beta.2 to beta.1
-  does not.
+  does not. That backup is in `~/Library/Application Support/Arslan/backups/`, named `upgrade-from-schema-…zip`
+  (Arslan keeps the latest three). To go back: quit Arslan, keep your current data folder as a copy, restore the
+  backup into a new folder and move it into place while Arslan is closed, as "Backup and restore" in
+  `docs/RELIABILITY.md` describes, then install 0.1.65. Keep the same secret key. Installing 0.1.65 over the upgraded
+  data is not a way back.
 
 ### Security fixes
 
@@ -149,11 +153,16 @@ this into `docs/releases/v0.1.66.md`.
   0.1.64 hasn't been measured. Meanwhile, under either setting, don't keep a project's folder inside another work
   folder, and don't use your home folder as a work folder or as a project's folder. A fix is planned for beta.2
   (#1193).
-- A process a command leaves running can write a git hook into a bare git repository after Arslan has checked the
-  command, and without the git settings grant also `core.sshCommand`. Nothing is said, and the hook runs later when
-  you use git yourself, in that bare repository or any of its worktrees. Meanwhile, after a command that starts
-  background processes, check for any it left running before you use git in a bare repository, and look at its `hooks`
-  folder (#1194).
+- In a work folder that holds a bare git repository, a process a command leaves running can write a git hook into it
+  after Arslan has checked the command, and without the git settings grant also `core.sshCommand`. Nothing is said,
+  and the hook runs later when you use git there yourself; it may also run from that repository's worktrees.
+  Meanwhile, if a work folder holds a bare repository, look at its `hooks` folder and its `config` before you use git
+  there after Arslan has run commands in that folder (#1194).
+- While a sandboxed command is running in a work folder, it can keep replacing a folder there with a link to a place
+  Arslan keeps closed. A file Arslan reads from that folder at that moment, to show it in its file window or to check
+  a task's result, can then be a file from the closed place, and a checked result is sent to the model; the model's
+  own folder listing (`list_dir`) can likewise return the names in the closed place. Until it's fixed, be careful with
+  commands that come from content you don't trust (#1195).
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
