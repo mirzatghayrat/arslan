@@ -155,9 +155,6 @@ this into `docs/releases/v0.1.66.md`.
   Documents and Downloads are off, the next sandboxed command can read the place directly as well. Until it's fixed,
   under either setting, don't keep a project's folder inside another work folder, and don't use your home folder as a
   work folder or as a project's folder (#1193).
-- The temporary copy that `verify` makes of a project can be read by other sandboxed commands while it exists, and a
-  project's tests can make it stay after the run. Until it's fixed, avoid `verify` on a project inside a closed
-  folder, and look for leftover `arslan-verify-*` folders in your temp folder (`$TMPDIR`) (#1188).
 - While a sandboxed command is running in a work folder, it can keep replacing a folder there with a link to a place
   Arslan keeps closed. A file Arslan reads from that folder at that moment, to show it in its file window or to check
   a task's result, can then be a file from the closed place, and a checked result is sent to the model; the model's
@@ -167,8 +164,7 @@ this into `docs/releases/v0.1.66.md`.
   Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said, and the
   hook runs later when you use git there yourself. Until it's fixed, if a work folder holds a bare repository, look at
   its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
-- The four issues above also affect 0.1.65. #1188 also affects 0.1.64; #1193, #1194 and #1195 have not been measured
-  on 0.1.64.
+- The three issues above also affect 0.1.65; they have not been measured on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
