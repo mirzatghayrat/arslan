@@ -265,14 +265,98 @@ def test_find_is_judged_by_what_it_deletes_inside_its_start_folder(home, monkeyp
     isn't a delete of it, one that is or is inside it is."""
     (home / ".arslan").mkdir()
     monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
-    assert dt.reach("find ~ -name zz -delete", home).protected == ()
-    assert dt.reach("find ~/.arslan -name zz -delete", home).protected == (str((home / ".arslan").resolve()),)
+    nothing = dt.Reach((), (), False)
+    for command in ("find ~ -name zz -delete", "find . -name '*.pyc' -delete", "find . -type d -empty -delete",
+                    f"find {home} -name '*.o' -delete", "npm run build && find . -name '*.map' -delete"):
+        assert dt.reach(command, home) == nothing, command          # the work folder is where it deletes inside
+    assert dt.reach("find ~/.arslan -name zz -delete", home) == dt.Reach((), (str((home / ".arslan").resolve()),), False)
     assert dt.reach("rm -rf ~", home).protected == (str(home.resolve()),)                  # rm takes the folder itself
 
 
 def test_with_no_working_folder_every_resolved_target_reads_as_outside(home):
     """`reach` with no folder has nothing for a target to be inside (the gate then refuses only Arslan's own data)."""
     assert dt.reach("rm -r /tmp/zz-x", None).outside == (str(Path("/tmp").resolve() / "zz-x"),)
+
+
+#: #1207 round 2: what the audit and the review ran through the gate, read as the shell and the kernel would.
+_ROUND2 = [
+    # F2: a redirect's file is no target
+    ("rm -f x 2> /dev/null", "inside"), ("rm -f x > /dev/null 2>&1", "inside"), ("rm -f x 2>/dev/null", "inside"),
+    ("rm 2>&1 ~/x", "outside"), ("rm>/dev/null ~/x", "outside"), ("rm -f x <<E\n/tmp/a\nE", "inside"),
+    # F3: a newline ends a command where the shell ends one, and only there
+    ("rm -rf build\nls /usr/lib", "inside"), ("rm -rf dist\nmkdir dist\ncp /etc/hosts dist/", "inside"),
+    ("cd sub\nrm -rf /tmp/zz-x", "outside"),
+    ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "inside"), ("echo 'a\nrm -rf /tmp/zz-x'", "inside"),
+    ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "inside"),
+    ("cat <<E > notes.md\nrun rm -rf /tmp/build first\nE", "inside"), ("cat <<-E\n\trm -rf /tmp/a\n\tE\nrm x", "inside"),
+    ("rm -rf build \\\ndist", "inside"), ("rm -rf build &&\nmkdir build", "inside"), ("rm -rf \\\n/tmp/zz-old", "outside"),
+    # F4: resolved as the kernel reaches it
+    ("rm -rf link/../victim", "outside"), ("rm -rf link/*", "outside"), ("rm -rf sub/../x", "inside"),
+    # `#` starts a comment only at the start of a word
+    ("rm -rf build#1 /tmp/zz-y", "outside"), ("rm -rf build # /tmp/zz-y", "inside"),
+    # words before the command that don't change where it deletes are read through
+    ("FOO=1 rm ~/x", "outside"), ("env rm ~/x", "outside"), ("nice -n 5 rm ~/x", "outside"),
+    ("timeout 5 rm ~/x", "outside"), ("sudo rm ~/x", "outside"), ("if rm ~/x; then :; fi", "outside"),
+    ("{ rm ~/x; }", "outside"), ("command -v rm", "inside"),
+    # changes of folder
+    ("cd -- .. && rm x", "outside"), ("cd -P link/.. && rm x", "outside"), ("cd link/.. && rm x", "inside"),
+    # find's own options and deleters
+    ("find -x /tmp -delete", "outside"), ("find -f /tmp -delete", "outside"), ("find /tmp -exec rm {} +", "outside"),
+    ("find . \\( -name a \\) -delete", "inside"), ("find /tmp -name x -print", "inside"),
+    # what can't be told keeps main's card
+    ("env -C / rm x", "unsure"), ("sudo -u x rm ~/y", "unsure"), ("cd - && rm x", "unsure"),
+    ("pushd /tmp && popd && rm x", "unsure"), ("CDPATH=~ cd Documents && rm x", "unsure"), ("find -L . -delete", "unsure"),
+    ("rm -rf */../x", "unsure"), ("rm -rf '~/x'", "unsure"), ('rm "x', "unsure"),
+]
+
+
+@pytest.mark.parametrize("command,expect", _ROUND2)
+def test_round_2_rows_read_as_the_shell_and_the_kernel_would(ws, home, command, expect):
+    (home / "outdir" / "victim").mkdir()
+    (home / "Documents").mkdir()
+    found = dt.reach(command, ws)
+    got = "outside" if found.outside else "unsure" if found.unsure else "inside"
+    assert got == expect and not found.protected, (command, found)
+
+
+def test_with_no_folder_a_redirect_s_fd_number_is_no_target():
+    """`2>`: the fd number is the redirect's, not an operand (with no folder, a relative operand can't be told)."""
+    assert dt.reach("rm -f /tmp/zz-x 2>/dev/null", None) == dt.Reach((str(Path("/tmp").resolve() / "zz-x"),), (), False)
+
+
+@pytest.mark.parametrize("sandbox_on", [False, True])
+async def test_a_find_only_delete_of_arslan_s_data_is_refused_at_the_gate(home, tmp_path, monkeypatch, sandbox_on):
+    """A `find … -delete` with no `rm` in the line, inside the work folder by its words (no `delete-outside`), that
+    deletes in Arslan's own data, is still read by the gate (`DELETES` holds `-delete`) and refused."""
+    (home / ".arslan").mkdir()
+    (home / ".arslan" / "secret_key").write_text("k")
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+
+    async def folder():
+        return home
+    monkeypatch.setattr(command_gate, "run_folder", folder)
+    ex, asked = await _run(monkeypatch, {"command": "find .arslan -name secret_key -delete"}, sandbox_on=sandbox_on,
+                           click=True)
+    assert ex.ran == [] and asked == [] and (home / ".arslan" / "secret_key").exists()
+
+
+def test_through_a_link_is_said(ws, home):
+    assert dt.reach("rm -rf link/sub", ws).outside == (f"{(home / 'outdir').resolve()}/sub (through a link)",)
+    assert dt.reach("rm -rf link/../victim", ws).outside == (f"{home.resolve()}/victim (through a link)",)
+
+
+def test_another_letter_case_is_judged_by_identity(ws, home, monkeypatch):
+    """On a Mac's disk `.ARSLAN` is `.arslan`, and the work folder in capitals is the work folder: by identity, a glob
+    or `find` into Arslan's data is refused as its own data, and a target inside the work folder spelled in capitals
+    is inside (the folder itself in capitals is still the folder itself)."""
+    (home / ".arslan").mkdir()
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    if not (home / ".ARSLAN").exists():
+        pytest.skip("a case-sensitive disk")
+    for command in ("rm -rf ~/.ARSLAN/*", "find ~/.ARSLAN -delete", "rm -rf .ARSLAN"):
+        assert dt.reach(command, home).protected, command
+    assert dt.reach(f"rm -rf {str(ws).upper()}/x", ws) == dt.Reach((), (), False)
+    assert dt.reach(f"rm -rf {ws.parent}/{ws.name.upper()}", ws).outside
 
 
 def test_a_link_reached_through_is_named_as_one(ws, home):
@@ -440,3 +524,31 @@ async def test_with_no_working_folder_only_arslan_s_own_data_is_refused_at_the_g
     assert asked == [] and ex.ran == [] and (home / ".arslan").exists()
     ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=False, click=True)
     assert len(asked) == 1 and ex.ran == [True]
+
+
+#: #1207 round 2 through the gate, with the sandbox off and on: what main ran still runs, what reaches outside doesn't.
+_GATE_ROWS = [("find . -name '*.pyc' -delete", "runs"), ("rm -f x 2> /dev/null", "runs"),
+              ("rm -f x > /dev/null 2>&1", "runs"), ("rm -rf build\nls /usr/lib", "runs"),
+              ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "runs"),
+              ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "runs"), ("rm -rf build \\\ndist", "runs"),
+              ("rm -rf link/../victim", "refused"), ("cd sub\nrm -rf /tmp/zz-x", "refused"),
+              ("rm -rf \\\n/tmp/zz-old", "refused"), ("find /tmp/zz-find -delete", "refused")]
+
+
+@pytest.mark.parametrize("sandbox_on", [False, True])
+@pytest.mark.parametrize("command,expect", _GATE_ROWS)
+async def test_round_2_rows_through_the_gate(monkeypatch, _work_folder, tmp_path, command, expect, sandbox_on):
+    (_work_folder / "sub").mkdir()
+    (tmp_path / "outdir" / "victim").mkdir(parents=True)
+    (_work_folder / "link").symlink_to(tmp_path / "outdir")
+    ex, asked = await _run(monkeypatch, {"command": command}, sandbox_on=sandbox_on, click=True)
+    if expect == "runs":
+        assert ex.ran == [True], (command, asked)
+    else:
+        assert ex.ran == [] and asked == [], (command, asked)
+        assert (tmp_path / "outdir" / "victim").exists()
+
+
+async def test_a_nul_byte_is_refused_not_a_crash(monkeypatch):
+    ex, asked = await _run(monkeypatch, {"command": "rm x\x00; rm ~/y"}, sandbox_on=False)
+    assert ex.ran == [] and asked == []
