@@ -135,14 +135,6 @@ this into `docs/releases/v0.1.66.md`.
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
   it left running, first. A fix is planned for beta.2 (#1161).
-<<<<<<< origin/claude/0166-known-issue-1188
-- Verifying a project that isn't directly in your working folder (`a/proj`) while a command has left a process
-  running in the background can still expose closed files: the process can swap a folder above the project for a
-  link as the test run's sandbox is built, and the test then reads where it points: other apps' private data (Mail,
-  Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and Downloads,
-  those folders. It doesn't reach `~/.ssh` or Arslan's own data and keys. Meanwhile, keep the projects Arslan
-  verifies directly in the working folder, or make the project the working folder: then no folder above it can be
-  swapped by a command in the sandbox. A fix (the run gets only the copy) is planned for beta.2 (#1182).
 - A sandboxed command can replace an active project's folder with a link to a place Arslan keeps closed, such as
   another app's data (Messages) or the rest of your home folder. Whatever your settings, Arslan's file window can then
   show files from that place, and a rules file there (`AGENTS.md`) is read into the model's context; for places other
@@ -164,8 +156,6 @@ this into `docs/releases/v0.1.66.md`.
   its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
 - The four issues above also affect 0.1.65. #1188 also affects 0.1.64; #1193, #1194 and #1195 have not been measured
   on 0.1.64.
-=======
->>>>>>> origin/main
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
