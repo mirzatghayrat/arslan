@@ -3,6 +3,14 @@
 Every lane appends its user-facing lines here, in plain English, one per change, with its PR. The release step turns
 this into `docs/releases/v0.1.66.md`.
 
+### If you're upgrading
+
+- Going back from 0.1.66 to 0.1.65 needs the backup Arslan makes when it upgrades; going back from beta.2 to beta.1
+  does not. That backup is in `~/Library/Application Support/Arslan/backups/`, named `upgrade-from-schema-…zip`
+  (Arslan keeps the latest three). Going back means restoring that backup and installing 0.1.65, with the same secret
+  key. Installing 0.1.65 over the upgraded data is not a way back. The restore commands in `docs/RELIABILITY.md` need
+  a copy of Arslan's source.
+
 ### Security fixes
 
 - Outside the sandbox (a conversation allowed to run commands outside it, Full access, or the sandbox off), a delete
@@ -142,12 +150,31 @@ this into `docs/releases/v0.1.66.md`.
   move each back from there and drop the number in front of its name (`0-build.sh`); its mode and dates come back with
   it. Only a folder inside the working folder is affected. beta.1 did the same; telling your files apart is planned
   (#1187).
-- A process a command left running in a session of its own can change a git setting or hook between commands, and
-  the next check takes that as how things were; nothing tells you yet (#1194).
 - If your project is in Documents and Desktop or Downloads resolves to a folder inside it, `verify` reports the
   project's test as failing ("Operation not permitted" at a `node_modules` link, exit 2). That result is about where
   the folders are, not about your project's code; nothing is read that shouldn't be. A fix follows before the release
   (#1182).
+- A sandboxed command can replace an active project's folder with a link to a place Arslan keeps closed, such as
+  another app's data (Messages) or the rest of your home folder. Whatever your settings, Arslan's file window can then
+  show files from that place, and a rules file there (`AGENTS.md`) is read into the model's context; for places other
+  than app data and keys, the attach-file tool can also send a file from there to a paired iPhone. While Desktop,
+  Documents and Downloads are off, the next sandboxed command can read the place directly as well. Until it's fixed,
+  under either setting, don't keep a project's folder inside another work folder, and don't use your home folder as a
+  work folder or as a project's folder (#1193).
+- The temporary copy that `verify` makes of a project can be read by other sandboxed commands while it exists, and a
+  project's tests can make it stay after the run. Until it's fixed, avoid `verify` on a project inside a closed
+  folder, and look for leftover `arslan-verify-*` folders in your temp folder (`$TMPDIR`) (#1188).
+- While a sandboxed command is running in a work folder, it can keep replacing a folder there with a link to a place
+  Arslan keeps closed. A file Arslan reads from that folder at that moment, to show it in its file window or to check
+  a task's result, can then be a file from the closed place, and a checked result is sent to the model; the model's
+  own folder listing (`list_dir`) can likewise return the names in the closed place (measured on 0.1.66-beta.1 and
+  main). Until it's fixed, be careful with commands that come from content you don't trust (#1195).
+- A process that a command leaves running can write a git hook into a bare git repository in the work folder after
+  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said, and the
+  hook runs later when you use git there yourself. Until it's fixed, if a work folder holds a bare repository, look at
+  its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
+- The four issues above also affect 0.1.65. #1188 also affects 0.1.64; #1193, #1194 and #1195 have not been measured
+  on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
