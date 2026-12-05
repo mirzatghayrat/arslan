@@ -570,6 +570,14 @@ markers = 22
 cases = 30
 xfail = 0
 
+# v0.1.66 (#1195): a reader returns what it judged. The macOS job runs /files/html through textutil (the swap before
+# the open, twice, and after it; five mislabelled documents), a root spelled through /tmp, and a race against a swapper
+# under the commands profile.
+["server/test_read_by_fd_1195.py"]
+markers = 8
+cases = 18
+xfail = 0
+
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
 # tests (an image and a text file each) run on both platforms; the macOS job runs them against O_NOFOLLOW_ANY and
 # F_GETPATH. An image in ~/.ARSLAN is Arslan's data only on a volume that folds letter case.

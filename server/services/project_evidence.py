@@ -47,7 +47,9 @@ def scan_folder(folder: Path) -> list[str]:
     root = folder.resolve()
     found: list[str] = []
     seen = 0
-    for current, dirs, files in os.walk(root, followlinks=False):
+    # #1202 review: walked by folder descriptors (`os.fwalk`), so a folder swapped for a link while it walks is never
+    # entered, and no name from where the link leads becomes a checkpoint's evidence
+    for current, dirs, files, _fd in os.fwalk(root, follow_symlinks=False):
         rel = Path(current).relative_to(root)
         depth = 0 if str(rel) == "." else len(rel.parts)
         # Files at most SCAN_DEPTH folders down: deeper folders are not walked.
