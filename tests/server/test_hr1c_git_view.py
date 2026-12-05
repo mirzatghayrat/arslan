@@ -157,7 +157,7 @@ def test_a_hook_that_appeared_during_the_command_is_quarantined_and_one_from_bef
     assert outcome.quarantined == ["pre-commit"] and _quarantined(tmp_path) == ["pre-commit"]
     assert sorted(os.listdir(git / "hooks")) == ["post-checkout", f"{STAND_IN}.sample"]
     kept = next((tmp_path / "quarantine").iterdir()) / "0-pre-commit"
-    assert not stat.S_IMODE(kept.stat().st_mode) & 0o111
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o755      # #1187: kept, so moving it back restores it
     assert "pre-commit" in outcome.message() and STAND_IN not in outcome.message()
 
 

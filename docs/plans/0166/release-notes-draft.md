@@ -58,9 +58,11 @@ this into `docs/releases/v0.1.66.md`.
   swapped for a link at the right moment by a process a command left running, a `core.hooksPath` the command pointed at
   `~/.ssh`, or an included file such as `~/.pypirc` the command made git read. And it could leave a planted hook live:
   one in a hooks folder that two repositories reach, one in a repository git didn't answer for, or one on another disk.
-  Now it moves only the command's own hooks and included files, through the folder it holds open, never anything in a
-  folder the sandbox closes; on another disk it renames them where they are so git never runs them; and whatever it
-  can't make safe it names, and git there waits for a new check (#1161, #1174).
+  Now it acts through the folder it holds open, never on anything in a folder the sandbox closes; on another disk it
+  renames them where they are so git never runs them; and whatever it can't make safe it names, and git there waits
+  for a new check (#1161, #1174). Every git setting it puts back is written through the repository's folder held open
+  from before the command, never by path, so a folder swapped for a link to `~/.ssh` gets nothing written there; and it
+  tells a file an include names that the command wrote from one that was there, without a clock (#1187).
 
 ### Changes
 
@@ -70,8 +72,9 @@ this into `docs/releases/v0.1.66.md`.
   `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
   use the Finder (#1162).
 - After a command that adds a git hook Arslan can't safely move (in a folder git reaches only through a hooks path the
-  command set, through a link, or in a folder closed to commands), or whose hooks path Arslan had to put back, the next
-  command in that repository is checked again first, and refused until that check is complete. Before, some of these
+  command set, through a link, or in a folder closed to commands), or whose setting Arslan couldn't put back through
+  its held folder, the next command in that repository is checked again first, and refused until that check is
+  complete. Before, some of these
   ran on. No restart is needed; if it stays refused, look at the hooks or settings Arslan names and remove what you
   didn't add (#1161).
 - On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
@@ -129,6 +132,14 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
+- If a command makes a new git repository whose `hooks` folder is a link to one of your folders (`scripts/` or
+  `.vscode/`, say), Arslan's check counts that folder's files as new hooks and moves them into its quarantine folder,
+  `quarantine/git-hooks` in Arslan's data folder, and the step names that folder. Nothing runs and nothing is deleted:
+  move each back from there and drop the number in front of its name (`0-build.sh`); its mode and dates come back with
+  it. Only a folder inside the working folder is affected. beta.1 did the same; telling your files apart is planned
+  (#1187).
+- A process a command left running in a session of its own can change a git setting or hook between commands, and
+  the next check takes that as how things were (#1194).
 - Verifying a project that isn't directly in your working folder (`a/proj`) while a command has left a process
   running in the background can still expose closed files: the process can swap a folder above the project for a
   link as the test run's sandbox is built, and the test then reads where it points: other apps' private data (Mail,

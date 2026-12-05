@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -238,9 +239,9 @@ def test_a_hooks_path_set_any_way_leaves_no_hook_that_runs(home, tmp_path, how):
     outcome = git_config_guard.restore(saved)
     assert outcome.quarantined == [] and (ws / "newhooks" / "pre-commit").exists()     # never emptied
     waits = Path(os.path.realpath(repo)) in outcome.unresolved
-    # the hook can't run, and (the audit, #1171: a put-back by path isn't all that closes it) git there waits for a
-    # recheck, whichever way the setting was made
-    assert not _runs(repo, "pre-commit", mark) and waits, (how, outcome.message())
+    # the hook can't run. #1187 (v5): a setting put back through the repository's folder held since the snapshot,
+    # which its path still is, is closed, so nothing waits; one in an included file (not held) still waits for a recheck
+    assert not _runs(repo, "pre-commit", mark) and waits == (how == "a changed include"), (how, outcome.message())
 
 
 # ── another disk: neutralised in place, each item said as it happened ───────────────────────────────────────────────
@@ -417,19 +418,22 @@ def test_the_folder_acted_on_is_the_folder_judged(home, tmp_path, monkeypatch):
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
-def test_a_hook_with_another_name_elsewhere_is_never_moved(home, tmp_path):
-    """A new "hook" that is a hard link (here to ~/.ssh/id_test, made by the test; the sandbox refuses such a link,
-    P6): where its other names are can't be told, so it is never moved: named as left, and git there waits."""
+def test_a_hook_with_another_name_elsewhere_loses_only_this_name(home, tmp_path):
+    """#1187 (v5 row 8): a new "hook" that is a hard link (here to ~/.ssh/id_test, made by the test; the sandbox
+    refuses such a link, P6) is renamed into the quarantine: a rename moves only this name, so it no longer runs, and
+    no mode is changed: the other name keeps its bytes and its mode (main's chmod stripped them)."""
     repo = home / "r"
     repo.mkdir()
     _git(repo, "init", "-q", "--template=")
+    other = home / ".ssh" / "id_test"
+    other.chmod(0o755)
+    before = other.read_bytes()
     saved = git_config_guard.snapshot(repo, grant=False, view=True)
     (repo / ".git" / "hooks").mkdir()
-    os.link(home / ".ssh" / "id_test", repo / ".git" / "hooks" / "pre-commit")
+    os.link(other, repo / ".git" / "hooks" / "pre-commit")
     outcome = git_config_guard.restore(saved)
-    assert (repo / ".git" / "hooks" / "pre-commit").exists() and outcome.quarantined == [], outcome.message()
-    assert any(p.endswith("pre-commit") for p in outcome.left)
-    assert Path(os.path.realpath(repo)) in outcome.unresolved
+    assert not os.path.lexists(repo / ".git" / "hooks" / "pre-commit") and outcome.quarantined == ["pre-commit"]
+    assert other.read_bytes() == before and stat.S_IMODE(other.stat().st_mode) == 0o755
 
 
 @pytest.mark.macos
@@ -477,9 +481,10 @@ def test_a_hooks_link_swapped_for_a_folder_is_never_renamed(home, monkeypatch):
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
-def test_an_include_reached_through_a_link_below_the_work_folder_is_not_moved(home):
-    """R20: an included file is judged by the path git reaches it by: one reached through a link below the work folder
-    (git's spelling) is never moved, though its real path is inside the work folder too."""
+def test_an_include_reached_through_a_link_below_the_work_folder_is_moved_by_its_real_path(home):
+    """#1187 (v5 R2), replacing R20: an included file the run wrote, reached through a link below the work folder, is
+    moved as main moves it, by its real path inside the work folder, through that path's folder held with no link; so
+    the setting doesn't stay live (R20 left it, and git ran it). The link itself is never acted on."""
     ws = home / "ws"
     repo = ws / "r"
     repo.mkdir(parents=True)
@@ -493,8 +498,9 @@ def test_an_include_reached_through_a_link_below_the_work_folder_is_not_moved(ho
     with (ws / "team.cfg").open("a") as f:     # an included file includes it, by a path through the link
         f.write(f"[include]\n\tpath = {ws / 'via' / 'inc.cfg'}\n")
     outcome = git_config_guard.restore(saved)
-    assert (ws / "real" / "inc.cfg").exists(), outcome.message()
-    assert not any("inc.cfg" in s for s in outcome.includes_moved + outcome.includes_neutralised)
+    assert not (ws / "real" / "inc.cfg").exists() and (ws / "via").is_symlink(), outcome.message()
+    assert any("inc.cfg" in s for s in outcome.includes_moved)
+    assert _git(repo, "config", "--get", "core.fsmonitor", check=False).stdout == ""
 
 
 @pytest.mark.macos
@@ -519,16 +525,19 @@ def test_a_hooks_folder_swapped_at_its_path_is_judged_by_identity(home, tmp_path
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
 def test_a_wait_after_a_put_back_ends_at_the_next_command_with_no_restart(home, tmp_path):
-    """The audit's condition: "git waits" is no dead end. After a hooksPath was put back, the repository waits; the
-    next command that touches it is checked again (`resolve`) and runs once the check is complete. The message says
-    so, and what the user can do."""
+    """The audit's condition: "git waits" is no dead end. After a hooksPath set through an included file (not held)
+    was put back, the repository waits; the next command that touches it is checked again (`resolve`) and runs once the
+    check is complete. The message says so, and what the user can do."""
     ws = home / "ws"
     repo = ws / "r"
     repo.mkdir(parents=True)
     _git(repo, "init", "-q", "--template=")
+    (ws / "inc.cfg").write_text("[user]\n\tname = t\n")
+    _git(repo, "config", "include.path", "../../inc.cfg")
     saved = git_config_guard.snapshot(ws, grant=False, view=True)
     _plant(ws / "newhooks", "pre-commit", tmp_path / "RAN")
-    _git(repo, "config", "core.hooksPath", str(ws / "newhooks"))
+    with (ws / "inc.cfg").open("a") as f:
+        f.write(f"[core]\n\thooksPath = {ws / 'newhooks'}\n")
     outcome = git_config_guard.restore(saved)
     top = Path(os.path.realpath(repo))
     said = outcome.message()
@@ -541,22 +550,25 @@ def test_a_wait_after_a_put_back_ends_at_the_next_command_with_no_restart(home, 
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="the guard asks git under seatbelt (macOS)")
-def test_an_included_file_that_was_already_there_unchanged_is_never_moved(home):
-    """#1174's rule apart from closed folders: the command makes git include a file of the user's that was already
-    there, unchanged (not a closed one). It isn't the run's own: never moved, named, and the next git command there
-    asks first. CONTROL: an included file the run wrote is moved."""
+def test_an_include_target_recorded_unchanged_is_never_moved_and_one_never_named_is_judged_as_main(home):
+    """#1187 (v5 point 4), replacing round 1's clock: every include target named at the snapshot is recorded. One
+    named then and unchanged is the user's: never moved, named, and the next git command there asks first. A file in
+    the work folder no include named at the snapshot can't be told from one the run renamed in (its change time can
+    stay old on HFS+, exFAT and FAT), so it is judged as main judges it: moved. CONTROL: the run's own file, moved."""
     ws = home / "ws"
     repo = ws / "r"
     repo.mkdir(parents=True)
     _git(repo, "init", "-q", "--template=")
-    (ws / "notes.cfg").write_text("[core]\n\tfsmonitor = true\n")       # the user's, from before
-    (ws / "team.cfg").write_text("[user]\n\tname = t\n")
+    (ws / "notes.cfg").write_text("[core]\n\tfsmonitor = true\n")       # the user's, from before, not included
+    (ws / "kept.cfg").write_text("[core]\n\tpager = cat\n")              # the user's, named (if false) at the snapshot
+    (ws / "team.cfg").write_text(f'[user]\n\tname = t\n[includeIf "gitdir:/nowhere/"]\n\tpath = {ws / "kept.cfg"}\n')
     _git(repo, "config", "include.path", "../../team.cfg")
     saved = git_config_guard.snapshot(ws, grant=False, view=True)
     (ws / "run.cfg").write_text("[core]\n\tsshCommand = x\n")             # the run's own
     with (ws / "team.cfg").open("a") as f:
-        f.write(f"[include]\n\tpath = {ws / 'notes.cfg'}\n\tpath = {ws / 'run.cfg'}\n")
+        f.write(f"[include]\n\tpath = {ws / 'notes.cfg'}\n\tpath = {ws / 'run.cfg'}\n\tpath = {ws / 'kept.cfg'}\n")
     outcome = git_config_guard.restore(saved)
-    assert (ws / "notes.cfg").exists() and any("notes.cfg" in s for s in outcome.includes_left), outcome.message()
+    assert (ws / "kept.cfg").exists() and any("kept.cfg" in s for s in outcome.includes_left), outcome.message()
     assert not (ws / "run.cfg").exists() and any("run.cfg" in s for s in outcome.includes_moved)
+    assert not (ws / "notes.cfg").exists() and any("notes.cfg" in s for s in outcome.includes_moved)
     assert Path(os.path.realpath(repo)) in outcome.marks

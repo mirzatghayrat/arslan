@@ -321,6 +321,8 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
                 break
     missing = git_config_guard.incomplete(saved) if saved is not None else {}
     if viewed and (saved is None or missing):
+        if saved is not None:
+            git_config_guard.release(saved)      # #1187 (v5 property 5): it never runs, so nothing is put back
         why = (git_config_guard._unresolved_names(missing) if missing
                else f"the working folder ({failed or 'it could not be read'})")
         return _unchecked(kw["cwd"], kw["sandbox"], f"{note} Arslan couldn't fully check git in {why} before this "
