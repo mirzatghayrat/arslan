@@ -701,6 +701,18 @@ markers = 12
 cases = 21
 xfail = 0
 
+# v0.1.66 (#1182): the literal grant, measured on real seatbelt with a sandboxed attacker; mounts and hdiutil.
+["server/test_verify_literal_grant_1182.py"]
+markers = 11
+cases = 25
+xfail = 0
+
+# v0.1.66 (#1182): verify's run gets only the copy, its dependency folders links; real seatbelt, macOS only.
+["server/test_verify_run_copy_only_1182.py"]
+markers = 6
+cases = 17
+xfail = 0
+
 ["server/test_write_no_links.py"]
 markers = 1
 cases = 1

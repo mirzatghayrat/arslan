@@ -8,8 +8,9 @@ project's files say is put into it. That one command runs once, in SBX's default
 - on a copy of the folder (`copy_project`), which is the one folder the run may write, with its run's temp and Arslan's
   commands cache as for every sandboxed command. The project's own folder is never written. The copy is walked by
   descriptors from the folder judged, never following a link (#1172). Dependency folders and
-  `.git` are not copied but linked, so they are read where they are and never written (a planted git hook would run
-  outside the sandbox later);
+  `.git` are links in the copy to where they are, read there as the sandbox allows: in an ordinary place as any
+  command reads them; for a project inside a closed folder, through the project's literal grant (`run`, #1182). The
+  original is never written (a planted git hook would run outside the sandbox later);
 - offline, unless the model asks for the network and the user allows it on a card that offers this time only
   (`permissions`, kind `network`, `once_only`): no grant or rule answers it, and a run with nobody to ask gets no.
   Online, the proxy judges each site it reaches as for every sandboxed command (NET-a): one it refused stays on the
@@ -188,7 +189,8 @@ def _names(fd: int) -> list[str]:
 def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(), root: int | None = None,
                  also=()) -> None:
     """Copy `src` to `dst` (which must not exist): files and links as they are, never following a link; the folders
-    in LINKED as links to where they are; no SKIPPED caches, sockets or devices, and no folder whose real path is in
+    in LINKED as links to where they are (#1182 round 1: never carried, so nothing of them is readable in the copy to
+    a command that couldn't read them in place); no SKIPPED caches, sockets or devices, and no folder whose real path is in
     `left_out` (a folder the user keeps closed: in place the sandbox refuses it, so the copy must not carry it).
     TooBig past MAX_FILES or MAX_BYTES.
     #1172: walked by descriptors, never by path. `root` is the folder `run` judged, held open (else `src` is opened
@@ -260,7 +262,10 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
                     if (st.st_dev, st.st_ino) in skipped:
                         continue
                     if name in LINKED:
-                        os.symlink(base / rel / name, target)     # read in place, where the sandbox judges it
+                        # #1182: a link to the folder as spelt; the kernel judges each access by where it resolves then
+                        # (a folder above swapped for a link leads where it is denied), under the literal grant for a
+                        # project inside a closed folder
+                        os.symlink(Path(os.path.abspath(src)) / rel / name, target)
                     else:
                         walk(inner, rel / name, target)
                 finally:
@@ -307,6 +312,66 @@ def _inside_closed(fd: int, also=()) -> bool:
                 return False
     finally:
         os.close(here)
+
+
+def _holds_closed(fd: int, closed) -> frozenset[Path]:
+    """#1182 round 1 (P3-1): the closed folders that the folder held by `fd` holds, by identity: each closed folder is
+    opened for search and walked up through `..` (as `_inside_closed` walks), and each folder above it is compared with
+    the held folder, so the answer is what is on disk whatever the closed list's spelling (`/.vol/<device>/<inode>`,
+    case, `/System/Volumes/Data`). One that can't be opened is judged by its real path's folders, by stat."""
+    mine = os.fstat(fd)
+    found = set()
+    for path in closed:
+        place = Path(os.path.realpath(path))
+        try:
+            here = os.open(str(path), _ABOVE)
+        except OSError:
+            try:
+                chain = [os.stat(above) for above in place.parents]
+            except OSError:
+                continue
+        else:
+            chain = []
+            try:
+                while True:
+                    up = os.open("..", _ABOVE, dir_fd=here)
+                    above, below = os.fstat(up), os.fstat(here)
+                    os.close(here)
+                    here = up
+                    if os.path.samestat(above, below):
+                        break
+                    chain.append(above)
+            except OSError:
+                pass
+            finally:
+                os.close(here)
+        if any(os.path.samestat(mine, st) for st in chain):
+            found.add(place)
+    return frozenset(found)
+
+
+def _pinned_folders(paths, closed) -> list:
+    """#1182 round 1 (the audit's P2): the caller's readable folders (the project folders set in Settings, read with the
+    setting that lets Arslan read Desktop, Documents and Downloads off) go to the run as the project's literal does:
+    each held with no link in any component and granted by where it is (F_GETPATH), never resolved again, its identity
+    checked right before the spawn. One that holds a closed folder is left out: its grant would reopen that folder."""
+    from server.services import root_pin, workspace_paths
+    from server.services.sandbox_profile import real
+    pins = []
+    for path in paths:
+        try:
+            fd = root_pin.open_folder(str(real(Path(path))))
+        except OSError:
+            continue
+        try:
+            where = workspace_paths.fd_path(fd)
+            if where is None or _holds_closed(fd, closed):
+                continue
+            st = os.fstat(fd)
+            pins.append(root_pin.Pin(Path(where), (st.st_dev, st.st_ino)))
+        finally:
+            os.close(fd)
+    return pins
 
 
 def _overlaps_protected(folder: Path, also=()) -> bool:
@@ -436,7 +501,6 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
         root = root_pin.open_folder(str(here))
     except OSError as exc:
         return _refused("copy_failed", f"the folder could not be opened to copy: {exc}")
-    pin = None
     try:
         try:
             inside = _inside_closed(root, also)
@@ -445,10 +509,13 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
                                            "nothing was run")
         if inside:
             return _refused("protected", PROTECTED)
+        held = held | _holds_closed(root, closed)       # #1182 round 1 (P3-1): by identity too, whatever the spelling
         with tempfile.TemporaryDirectory(prefix="arslan-verify-", dir=real(Path(tempfile.gettempdir())),
                                          ignore_cleanup_errors=True) as scratch:
             copy = Path(scratch) / (folder.name or "project")
             try:
+                # #1182: whether the project is inside a closed folder (by identity), for its literal grant below
+                inside_any = _inside_closed(root, closed)
                 await asyncio.to_thread(copy_project, here, copy, left_out=held, root=root, also=also)
             except TooBig as exc:
                 return _refused("too_big", f"this folder is too big to copy for a smoke test ({exc}): nothing was run")
@@ -457,26 +524,36 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
                                              "into, a place the sandbox keeps closed: nothing was run")
             except OSError as exc:
                 return _refused("copy_failed", f"the folder could not be copied: {exc}")
-            # #1177 review (A, P0): the run may read the project where it is (the dependency folders the copy links to),
-            # granted by the path judged, pinned (SBX-9): the profile names `here` as it is, never resolving it again,
-            # so a link put at the project's name after this is judged by where it leads. Pinned only while it is
-            # still the folder held; else nothing runs.
-            try:
-                pin = root_pin.pin(here)
-            except OSError as exc:
-                return _refused("copy_failed", f"the folder changed before the run started ({exc}): nothing was run")
-            if pin.identity != (os.fstat(root).st_dev, os.fstat(root).st_ino):
-                return _refused("copy_failed", "the folder changed before the run started: nothing was run")
+            # #1182: the run gets the copy, whose dependency folders are links to where they are. For a project inside a
+            # closed folder, which the run couldn't otherwise read (those links, an editable install's `.pth`, a
+            # script's `#!`), the project is granted by a literal: the real path of the folder held (F_GETPATH, the form
+            # seatbelt matches), never resolved again, its identity checked against the held folder right before the
+            # spawn; and so is each of the caller's readable folders (`_pinned_folders`), never a path resolved again. Seatbelt matches the resolved path of what is
+            # touched, so a link at or above that path never matches it; only the folder itself (or another real
+            # folder renamed to that name, by a process that may write there) is read. A project that also holds a
+            # closed folder (`held`) gets no literal: the grant comes after the closed folders' denies, so it would
+            # reopen the one it holds (only protected paths and the Trash are closed again after it, and
+            # `_overlaps_protected` refuses a project holding any other place the sandbox closes).
+            literal = None
+            if inside_any and not held:
+                from server.services import workspace_paths
+                where = workspace_paths.fd_path(root)
+                if where is None:
+                    return _refused("copy_failed", "where the folder is can't be told: nothing was run")
+                st = os.fstat(root)
+                literal = root_pin.Pin(Path(where), (st.st_dev, st.st_ino))
             os.close(root)
             root = None
-            with root_pin.pinned([pin]):
+            pins = [*([literal] if literal is not None else []), *_pinned_folders(readable, closed)]
+            with root_pin.carried(pins):     # a swap: terminal_exec doesn't start it
                 out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
-                                              sandbox=True, closed=closed, readable=[here, *readable])
+                                              sandbox=True, closed=closed, readable=[pin.path for pin in pins])
+            if out.get("code") == "root_swapped":       # #1182 round 1 (P3-3): said for what verify's run holds
+                out["error"] = ("not started: a folder the run writes or reads (the project's copy, the project, or a "
+                                "project folder it reads) was moved or replaced while the sandbox was starting")
     finally:
         if root is not None:
             os.close(root)
-        if pin is not None:
-            root_pin.release([pin])
     # The commands profile is offline when Arslan's own listening ports or the Mac's proxies can't be read (SBX-6,
     # #1149): the runner says so (`fell_offline`, #1154 review), so the result says what the run had, not what was
     # allowed. Read again here, they could differ from what the profile read.
