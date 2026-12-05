@@ -471,6 +471,8 @@ def test_a_finder_made_trashes_with_no_read_still_takes_the_first_delete(images,
     assert os.stat(disk / ".Trashes" / uid).st_mode & 0o777 == 0o700
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="O_SEARCH is macOS-only")
 def test_the_search_open_never_follows_a_link_above_it(tmp_path, monkeypatch):
     """R14: the fallback, taken when opening to read is refused, still refuses a link in ANY component of its path,
     not only the last one (O_NOFOLLOW_ANY): the read open refused (as macOS's privacy protection would), and by then a
