@@ -630,21 +630,37 @@ def open_folder_checked(path: Path, user_path, roots, *, allowed: Path | None = 
         os.close(fd)
 
 
-def judged_stat(target: Path) -> os.stat_result | None:
-    """#1195: a link entry's target metadata (size, date, folder or not) for a listing. `target` is a real path the
-    caller already judged readable (resolved, inside a root, not a refused place); it is opened with no link on it, and
-    where O_NOFOLLOW_ANY is missing its descriptor's path must be `target` itself, so a folder on the way swapped for a
-    link since shows nothing. None when it can't be opened as judged."""
+#: A link target is opened for its metadata only: macOS's O_EVTONLY reads nothing and never waits on a FIFO;
+#: elsewhere read-only and non-blocking.
+_LOOK = (getattr(os, "O_EVTONLY", 0) or os.O_RDONLY) | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+def link_target(dir_fd: int, name: str) -> tuple[Path, os.stat_result] | None:
+    """#1195: where the link `name` in the folder open on `dir_fd` leads, and its metadata, both read from the target
+    the kernel opened (the link followed in one step, never by a path walked in Python): the caller judges the returned
+    path (inside a root, not a refused place) before showing anything. None when it can't be opened (a dangling link, a
+    loop, a target the user can't open) or where it is can't be told."""
     try:
-        fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | _NOFOLLOW_OPEN)
+        fd = os.open(name, _LOOK, dir_fd=dir_fd)
     except OSError:
         return None
     try:
-        if _NOFOLLOW_OPEN == os.O_NOFOLLOW and fd_path(fd) != target:
-            return None
-        return os.fstat(fd)
+        real = fd_path(fd)
+        return (real, os.fstat(fd)) if real is not None else None
     finally:
         os.close(fd)
+
+
+def own_identities(own) -> set[tuple[int, int]]:
+    """(st_dev, st_ino) of each of Arslan's own folders, read once per listing: an entry is one of them by identity."""
+    found = set()
+    for folder in own:
+        try:
+            st = os.stat(folder)
+        except OSError:
+            continue
+        found.add((st.st_dev, st.st_ino))
+    return found
 
 
 def read_checked(path: Path, user_path, roots, *, allowed: Path | None = None) -> str:

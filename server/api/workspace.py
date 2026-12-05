@@ -45,17 +45,34 @@ def inside(root: Path, relative: str) -> Path | None:
 
 
 def recent_files(root: Path, limit: int = RECENT_LIMIT) -> list[dict]:
+    """The newest files in the work folder. #1202 review: walked by folder descriptors (`os.fwalk`, never following a
+    link, so a folder swapped for a link while it walks is not entered) and only plain files, each read where it is
+    (`dir_fd`, no link followed): a link to a closed file shows nothing of it, not its size or date."""
+    import os
+    import stat as _stat
     found, seen = [], 0
-    for path in root.rglob("*"):
-        seen += 1
+    for folder, dirs, files, dir_fd in os.fwalk(root, follow_symlinks=False):
+        rel_folder = Path(folder).relative_to(root)
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        if any(part.startswith(".") for part in rel_folder.parts):
+            continue
+        for name in files:
+            seen += 1
+            if seen > SCAN_LIMIT:
+                break
+            if name.startswith("."):
+                continue
+            try:
+                st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if not _stat.S_ISREG(st.st_mode):
+                continue
+            rel = rel_folder / name
+            found.append({"path": str(rel), "name": name, "bytes": st.st_size,
+                          "modified": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat()})
         if seen > SCAN_LIMIT:
             break
-        rel = path.relative_to(root)
-        if any(part.startswith(".") for part in rel.parts) or not path.is_file():
-            continue
-        stat = path.stat()
-        found.append({"path": str(rel), "name": path.name, "bytes": stat.st_size,
-                      "modified": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()})
     found.sort(key=lambda f: f["modified"], reverse=True)
     return found[:limit]
 
@@ -75,6 +92,8 @@ async def _open(args: list[str]) -> None:
 
 @router.post("/workspace/open")
 async def open_file(body: PathIn):
+    """#1195, not held: `open` takes a path, so a folder on the way swapped for a link between `inside`'s check and the
+    launch opens what the name leads to then. The app reads it as the user, on the user's screen (SECURITY.md)."""
     root, _ = await _root()
     target = inside(root, body.path)
     if target is None:

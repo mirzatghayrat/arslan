@@ -13,6 +13,7 @@ unbounded read is a context bomb rather than a capability.
 from __future__ import annotations
 
 import asyncio
+import errno
 import base64
 import io
 import os
@@ -518,24 +519,27 @@ class ReadFileExecutor:
                 "content": text[:MAX_READ_CHARS], "truncated": truncated}
 
 
-def _listed(fd: int, folder: Path, name: str, roots: list[Path], own: list[Path], apps: list[Path]) -> dict | None:
+def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set, apps: list[Path]) -> dict | None:
     """One list_dir entry, read relative to the listed folder's descriptor. #1131: nothing that is, or leads into,
-    Arslan's own data (an entry whose link can't be followed can't be judged, so it is left out). #1195: a link's
-    target size and kind are shown only when the target is inside a read root, not credential-shaped and not another
-    app's data, and opens as judged (`judged_stat`); else it is a "link"."""
+    Arslan's own data (an entry by its identity; a link by where it leads, and one that can't be followed is left
+    out). #1195: a link's target size and kind are shown only when the target (`link_target`: the kernel follows it
+    once) is inside a read root, not credential-shaped and not another app's data; else it is a "link"."""
     try:
         st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-        leads_to = (folder / name).resolve() if stat.S_ISLNK(st.st_mode) else folder / name
-    except (RuntimeError, OSError):
-        return None
-    if workspace_paths.is_arslan_data(leads_to, own):
+    except OSError:
         return None
     if stat.S_ISLNK(st.st_mode):
-        readable = (any(workspace_paths._contained(leads_to, r) for r in roots) and not is_secret_name(leads_to.name)
-                    and not any(workspace_paths._contained(leads_to, app) for app in apps))
-        st = workspace_paths.judged_stat(leads_to) if readable else None
-        if st is None:
+        target = workspace_paths.link_target(fd, name)
+        if target is None:
             return {"name": name, "type": "link", "size": None}
+        real, st = target
+        if workspace_paths.is_arslan_data(real, own):
+            return None
+        if (not any(workspace_paths._contained(real, r) for r in roots) or is_secret_name(real.name)
+                or any(workspace_paths._contained(real, app) for app in apps)):
+            return {"name": name, "type": "link", "size": None}
+    elif (st.st_dev, st.st_ino) in own_ids:
+        return None
     kind = "dir" if stat.S_ISDIR(st.st_mode) else "file"
     return {"name": name, "type": kind, "size": st.st_size if stat.S_ISREG(st.st_mode) else None}
 
@@ -575,17 +579,33 @@ class ListDirExecutor:
             return {"ok": False, "error": f"not a directory: {_home_rel(path)}"}
         from server.services import command_sandbox
         own, apps = command_sandbox.arslan_protected(), command_sandbox.app_data()
+        own_ids = workspace_paths.own_identities(own)
         try:
-            # #1195: the folder judged is the folder listed: opened with no link on it, judged on its descriptor, and
-            # its names and each entry read from that descriptor, never from the folder's name again.
-            with workspace_paths.open_folder_checked(path, raw or str(path), roots) as (fd, _real):
+            # #1195: the folder judged is the folder listed: opened with no link on it, judged on its descriptor (inside a
+            # root, not Arslan's data, not another app's data unless clicked), and its names and each entry read from
+            # that descriptor, never from the folder's name again. Sorted by the kinds the descriptor gives (a link
+            # sorts as a file) and judged in that order only until MAX_ENTRIES are kept, as before (#1202 review).
+            with workspace_paths.open_folder_checked(path, raw or str(path), roots) as (fd, real):
+                workspace_paths._refuse_app_data(real, raw or str(path), approved)
                 with os.scandir(fd) as found:
-                    names = [e.name for e in found if not is_secret_name(e.name)]
-                entries = [e for e in (_listed(fd, path, name, roots, own, apps) for name in names) if e is not None]
-        except (PathEscape, OSError):
+                    names = sorted((not e.is_dir(follow_symlinks=False), e.name.lower(), e.name) for e in found
+                                   if not is_secret_name(e.name))
+                entries = []
+                for *_, name in names:
+                    if (entry := _listed(fd, name, roots, own, own_ids, apps)) is not None:
+                        entries.append(entry)
+                        if len(entries) >= MAX_ENTRIES:
+                            break
+        except workspace_paths.AppData as exc:
+            return _app_data_refusal(exc)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM):
+                return {"ok": False, "error": f"can't read {_home_rel(path)}: macOS doesn't let Arslan open this folder"}
+            return {"ok": False, "error": f"{_home_rel(path)} changed while it was being listed; list it again"}
+        except PathEscape:
             return {"ok": False, "error": f"{_home_rel(path)} changed while it was being listed; list it again"}
         entries.sort(key=lambda e: (e["type"] != "dir", e["name"].lower()))
-        return {"ok": True, "path": _home_rel(path), "entries": entries[:MAX_ENTRIES],
+        return {"ok": True, "path": _home_rel(path), "entries": entries,
                 "truncated": len(entries) >= MAX_ENTRIES}
 
 
@@ -829,7 +849,14 @@ class AttachFileExecutor:
         try:
             # #1195: judged again on what was opened (where O_NOFOLLOW_ANY is missing, Linux, a folder on the way
             # swapped for a link since the check is followed by the open, and only this refuses it)
-            workspace_paths.judge_fd(fd, raw.strip(), roots)
+            real = workspace_paths.judge_fd(fd, raw.strip(), roots)
+            # the same refusals as for the name, judged on what was opened (#1202 review: on Linux a swap could land
+            # the open on ~/.ssh/config, which the name's checks had never seen)
+            if file_reader._hidden_where(real, roots):
+                raise PathEscape("hidden")
+            if any(real == folder or folder in real.parents for folder in command_sandbox.default_protected()):
+                raise PathEscape("protected")
+            workspace_paths._refuse_app_data(real, raw.strip(), None)
         except PathEscape:
             os.close(fd)
             return refused(f"cannot attach {raw.strip()}: {_ATTACH_REFUSED['outside']}")

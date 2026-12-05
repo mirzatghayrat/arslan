@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import errno
 import io
 import os
 import re
@@ -119,10 +120,14 @@ def _hidden_where(real: Path, readable: list[Path]) -> bool:
     return any(part.startswith(".") for part in rel) or is_secret_name(real.name)
 
 
+_UNREADABLE = {errno.EACCES, errno.EPERM}
+
+
 @contextmanager
 def _judged(kind: str, path: Path, raw: str, readable: list[Path]):
     """#1195: open what `resolve` judged with no link on it, and judge the open object again where it is: inside a
-    root, not hidden, not Arslan's data. A folder swapped for a link since the judgement is refused, never followed."""
+    root, not hidden, not Arslan's data. A folder swapped for a link since the judgement is refused, never followed.
+    One the user can't open (permissions) is `unreadable`, not taken for a change."""
     opener = workspace_paths.open_folder_checked if kind == "folder" else workspace_paths.open_checked
     try:
         with opener(path, raw, readable, allowed=_allowed(readable)) as (handle, info):
@@ -132,40 +137,42 @@ def _judged(kind: str, path: Path, raw: str, readable: list[Path]):
             yield handle, info
     except workspace_paths.PathEscape:
         raise NotReadable("outside") from None
-    except OSError:
-        raise NotReadable("missing") from None
+    except OSError as exc:
+        raise NotReadable("unreadable" if exc.errno in _UNREADABLE else "missing") from None
 
 
-def _entry(fd: int, path: Path, name: str, readable: list[Path]) -> dict | None:
-    """One listed entry, read relative to the listed folder's descriptor. A link is judged where it leads before its
-    target's size and date are shown: a link out of the roots is listed with neither."""
+def _entry(fd: int, path: Path, name: str, readable: list[Path], own: list[Path]) -> dict | None:
+    """One listed entry, read relative to the listed folder's descriptor. A link's target size and date are shown only
+    when where it leads (`link_target`: the kernel follows it once) is inside a root, not hidden and not Arslan's data;
+    else it is listed with neither (a link to a closed file shows nothing of it)."""
     try:
         st = os.stat(name, dir_fd=fd, follow_symlinks=False)
     except OSError:
         return None
     if _stat.S_ISLNK(st.st_mode):
-        try:
-            target, _ = resolve(str(path / name), readable)
-        except NotReadable:
-            target = None
-        st = None if target is None else workspace_paths.judged_stat(target)
-        if st is None:
+        target = workspace_paths.link_target(fd, name)
+        if target is None or _hidden_where(target[0], readable) or any(_contained(target[0], o) for o in own):
             return {"name": name, "path": _home(path / name), "is_dir": False, "bytes": None, "modified": None}
+        st = target[1]
     is_dir = _stat.S_ISDIR(st.st_mode)
     return {"name": name, "path": _home(path / name), "is_dir": is_dir, "bytes": None if is_dir else st.st_size,
             "modified": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat()}
 
 
 def listing(raw: str, readable: list[Path], *, offset: int = 0) -> dict:
+    from server.services import command_sandbox
     path, root = resolve(raw, readable)
     if not path.is_dir():
         raise NotReadable("not_a_folder")
+    own = [Path(os.path.realpath(p)) for p in command_sandbox.arslan_protected()]
     with _judged("folder", path, raw, readable) as (fd, _real):
+        # Names and kinds from the descriptor (a link sorts as a file), sorted and cut to the page before any entry
+        # is judged, so a big folder costs what one page does (#1202 review).
         with os.scandir(fd) as found:
-            names = [e.name for e in found if not e.name.startswith(".") and not is_secret_name(e.name)]
-        children = [c for c in (_entry(fd, path, name, readable) for name in names) if c is not None]
-    children.sort(key=lambda c: (not c["is_dir"], c["name"].lower()))
-    page = children[offset:offset + LIST_LIMIT]
+            names = sorted((not e.is_dir(follow_symlinks=False), e.name.lower(), e.name) for e in found
+                           if not e.name.startswith(".") and not is_secret_name(e.name))
+        page = [c for c in (_entry(fd, path, name, readable, own) for *_, name in names[offset:offset + LIST_LIMIT])
+                if c is not None]
     crumbs = []
     cur = path
     while True:
@@ -174,7 +181,7 @@ def listing(raw: str, readable: list[Path], *, offset: int = 0) -> dict:
             break
         cur = cur.parent
     return {"path": _home(path), "root": _home(root), "crumbs": list(reversed(crumbs)), "entries": page,
-            "total": len(children), "more": offset + LIST_LIMIT < len(children)}
+            "total": len(names), "more": offset + LIST_LIMIT < len(names)}
 
 
 def read_bytes(raw: str, readable: list[Path]) -> tuple[Path, bytes]:
@@ -284,12 +291,37 @@ _DOCUMENTS = {".docx": "docx", ".doc": "doc", ".rtf": "rtf", ".odt": "odt", ".wo
               ".webarchive": "webarchive"}
 
 
+def _document_format(path: Path, data: bytes) -> str:
+    """What the bytes are, as textutil names it (#1202 review: on stdin it doesn't sniff, as it does for a file, so a
+    mislabelled document, an RTF saved as .doc, would come out blank); the suffix when the bytes don't say."""
+    head = data[:512].lstrip()
+    if head.startswith(b"{\\rtf"):
+        return "rtf"
+    if data.startswith(b"PK\x03\x04"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as package:
+                kind = package.read("mimetype") if "mimetype" in package.namelist() else b""
+        except (zipfile.BadZipFile, KeyError, OSError):
+            kind = b""
+        return "odt" if b"opendocument.text" in kind else "docx"
+    if data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
+        return "doc"
+    lower = head[:64].lower()
+    if lower.startswith((b"<!doctype html", b"<html")):
+        return "html"
+    if lower.startswith(b"<?xml"):
+        return "wordml"
+    if data.startswith(b"bplist"):
+        return "webarchive"
+    return _DOCUMENTS[path.suffix.lower()]
+
+
 async def as_html(path: Path, data: bytes) -> str:
     """docx / doc / rtf / odt → HTML with macOS's own textutil (shown sandboxed, no scripts). #1195: it converts the
     bytes `read_bytes` read from the file it judged, on its stdin, never the path opened again by name."""
-    kind = _DOCUMENTS.get(path.suffix.lower())
-    if kind is None:
+    if path.suffix.lower() not in _DOCUMENTS:
         raise NotReadable("not_a_document")
+    kind = _document_format(path, data)
     proc = await asyncio.create_subprocess_exec(
         "/usr/bin/textutil", "-format", kind, "-convert", "html", "-stdout", "-stdin",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)

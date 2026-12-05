@@ -370,32 +370,306 @@ def test_a_sandboxed_swapper_never_gets_a_closed_file_read(tmp_path, monkeypatch
     assert got["closed"] == 0 and got["open"] > 0, got
 
 
+# ── round 2 (#1202 max review) ───────────────────────────────────────────────
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="textutil is macOS's")
+@pytest.mark.parametrize("make,name", [("rtf", "rtf-as.doc"), ("html", "html-as.doc"), ("docx", "docx-as.doc"),
+                                       ("rtf", "rtf-as.docx"), ("odt", "odt-as.docx")])
+def test_files_html_reads_what_the_bytes_are_not_the_suffix(tree, monkeypatch, tmp_path, make, name):
+    """On stdin textutil doesn't sniff the content, as it does for a file: the format comes from the bytes."""
+    import subprocess
+    from server.api import files as files_api
+    W, _ = tree
+    src = tmp_path / "src.rtf"
+    src.write_bytes(b"{\\rtf1 TEXTUTILOK}")
+    if make == "rtf":
+        data = src.read_bytes()
+    elif make == "html":
+        data = b"<html><body><p>TEXTUTILOK</p></body></html>"
+    else:
+        out = tmp_path / f"src.{make}"
+        subprocess.run(["/usr/bin/textutil", "-convert", make, "-output", str(out), str(src)], check=True)
+        data = out.read_bytes()
+    (W / name).write_bytes(data)
+
+    async def roots():
+        return [W]
+    monkeypatch.setattr(file_reader, "roots", roots)
+    assert "TEXTUTILOK" in asyncio.run(files_api.as_html(path=str(W / name)))["html"]
+
+
+def test_a_link_to_a_fifo_never_hangs_a_listing(tree, monkeypatch):
+    """Unmarked. A link target is opened only for its metadata, never waiting on a FIFO (O_EVTONLY / O_NONBLOCK)."""
+    import threading
+    from server.registry import file_tools
+    W, _ = tree
+    os.mkfifo(W / "pipe")
+    os.symlink(W / "pipe", W / "pipelink")
+
+    async def read_ctx():
+        return [W], W
+    monkeypatch.setattr(file_tools, "_read_ctx", read_ctx)
+    done = {}
+    worker = threading.Thread(target=lambda: done.update(
+        window=file_reader.listing(str(W), [W]),
+        model=asyncio.run(file_tools.ListDirExecutor().execute({"path": str(W)}))), daemon=True)
+    worker.start()
+    worker.join(10)
+    assert "window" in done and "model" in done, "a listing waited on a FIFO"
+
+
+def test_rules_never_come_from_a_folder_above_swapped_on_linux(tmp_path, monkeypatch):
+    """Unmarked. Opened as Linux does (O_NOFOLLOW guards the last component only), only the descriptor's path check
+    refuses a touched folder whose parent was swapped for a link."""
+    _last_part_only(monkeypatch)
+    home = (tmp_path / "home").resolve()
+    W, C = home / "W", tmp_path / "C"
+    (W / "sub" / "inner").mkdir(parents=True)
+    (W / "sub" / "inner" / "AGENTS.md").write_text("OPEN-RULES")
+    (C / "inner").mkdir(parents=True)
+    (C / "inner" / "AGENTS.md").write_text("CLOSED-RULES")
+    folder_rules.note_touch("c1195l", W / "sub" / "inner" / "x.txt")
+    os.rename(W / "sub", W / "keep")
+    os.symlink(C, W / "sub")
+    assert "CLOSED-RULES" not in folder_rules._block(W, home, conversation_id="c1195l")[0]
+
+
+def test_the_artifact_store_is_readable_only_when_the_caller_carries_it(tree, monkeypatch, tmp_path):
+    """Unmarked. A swap that lands the open in the artifact store (Arslan's data) is refused for a caller whose roots
+    don't carry it (the validator's), which only the descriptor's judgement can see on Linux."""
+    from server.services import artifact_store
+    W, _ = tree
+    store = (tmp_path / "store").resolve()
+    store.mkdir()
+    (store / "tax.txt").write_bytes(CLOSED)
+    monkeypatch.setattr(artifact_store, "root", lambda: store)
+    _last_part_only(monkeypatch)
+    judge = file_reader.resolve
+
+    def judged_then_swapped(raw, readable):
+        found = judge(raw, readable)
+        os.rename(W / "real", W / "keep")
+        os.symlink(store, W / "real")
+        return found
+    monkeypatch.setattr(file_reader, "resolve", judged_then_swapped)
+    with pytest.raises(file_reader.NotReadable):
+        file_reader.read_bytes(str(W / "real" / "tax.txt"), [W])
+
+
+def test_attach_on_linux_refuses_what_the_name_would_have(tmp_path, monkeypatch):
+    """Unmarked. A swap that lands the open in a hidden folder inside the root (the reviewer's ~/.ssh/config) is refused
+    on the descriptor too."""
+    from server.registry import file_tools
+    from server.services import artifact_store, execution_context
+    W = (tmp_path / "W").resolve()
+    (W / "real").mkdir(parents=True)
+    (W / "real" / "config").write_bytes(b"decoy")
+    (W / ".ssh").mkdir()
+    (W / ".ssh" / "config").write_bytes(b"SSH-CONFIG-CANARY")
+    monkeypatch.setattr(artifact_store, "root", lambda: tmp_path / "store")
+    _last_part_only(monkeypatch)
+
+    async def roots():
+        return [W]
+    monkeypatch.setattr(file_reader, "roots", roots)
+    judge = file_reader.resolve
+
+    def judged_then_swapped(raw, readable):
+        found = judge(raw, readable)
+        os.rename(W / "real", W / "keep")
+        os.symlink(W / ".ssh", W / "real")
+        return found
+    monkeypatch.setattr(file_reader, "resolve", judged_then_swapped)
+    with execution_context.bind_run(1202):
+        result = asyncio.run(file_tools.AttachFileExecutor().execute({"path": str(W / "real" / "config")}))
+    assert result["ok"] is False and not artifact_store.list_artifacts(1202)
+
+
+def test_list_dir_on_linux_refuses_another_apps_data(tmp_path, monkeypatch):
+    """Unmarked. A swap that lands the listed folder in another app's data inside the root is refused on the
+    descriptor."""
+    from server.registry import file_tools
+    from server.services import command_sandbox
+    W = (tmp_path / "W").resolve()
+    (W / "real" / "inner").mkdir(parents=True)
+    messages = W / "Library" / "Messages"
+    (messages / "inner").mkdir(parents=True)
+    (messages / "inner" / "chat.txt").write_bytes(CLOSED)
+    monkeypatch.setattr(command_sandbox, "app_data_folders", lambda: [("Messages", messages)])
+    _last_part_only(monkeypatch)
+
+    async def read_ctx():
+        return [W], W
+    monkeypatch.setattr(file_tools, "_read_ctx", read_ctx)
+    judge = file_tools.resolve_for_read
+
+    def judged_then_swapped(raw, roots, **kw):
+        found = judge(raw, roots, **kw)
+        os.rename(W / "real", W / "keep")
+        os.symlink(messages, W / "real")
+        return found
+    monkeypatch.setattr(file_tools, "resolve_for_read", judged_then_swapped)
+    result = asyncio.run(file_tools.ListDirExecutor().execute({"path": str(W / "real" / "inner")}))
+    assert "chat.txt" not in {e["name"] for e in result.get("entries", [])}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_folder_the_user_cant_open_is_unreadable_not_changed(tree, monkeypatch):
+    from server.registry import file_tools
+    W, _ = tree
+    (W / "locked").mkdir()
+    os.chmod(W / "locked", 0)
+
+    async def read_ctx():
+        return [W], W
+    monkeypatch.setattr(file_tools, "_read_ctx", read_ctx)
+    try:
+        result = asyncio.run(file_tools.ListDirExecutor().execute({"path": str(W / "locked")}))
+        assert result["ok"] is False and "can't read" in result["error"] and "again" not in result["error"]
+        with pytest.raises(file_reader.NotReadable) as caught:
+            file_reader.listing(str(W / "locked"), [W])
+        assert caught.value.code == "unreadable"
+    finally:
+        os.chmod(W / "locked", 0o755)
+
+
+def test_recent_files_never_show_a_closed_files_size_or_date(tree):
+    from server.api import workspace as workspace_api
+    W, C = tree
+    os.symlink(C / "tax.txt", W / "closedlink")
+    os.symlink(C, W / "closeddir")
+    names = {f["name"] for f in workspace_api.recent_files(W)}
+    assert "tax.txt" in names                                   # W/real/tax.txt, a plain file in the work folder
+    assert "closedlink" not in names and "closed-only.txt" not in names
+
+
+def test_a_dangling_link_is_listed_as_a_link(tree, monkeypatch):
+    from server.registry import file_tools
+    W, _ = tree
+    os.symlink(W / "gone", W / "dangling")
+
+    async def read_ctx():
+        return [W], W
+    monkeypatch.setattr(file_tools, "_read_ctx", read_ctx)
+    window = {e["name"]: e for e in file_reader.listing(str(W), [W])["entries"]}
+    assert window["dangling"]["bytes"] is None and window["dangling"]["is_dir"] is False
+    model = {e["name"]: e for e in asyncio.run(file_tools.ListDirExecutor().execute({"path": str(W)}))["entries"]}
+    assert model["dangling"] == {"name": "dangling", "type": "link", "size": None}
+
+
 # ── every opener in the reader modules is held or named ─────────────────────────
 
 #: Every call that opens a file or folder, or hands a path to another program, in the modules that read under the
 #: readable roots for the model or the window: (module, function, call) → how it is held, or why it is not (#1195). A
 #: new opener there fails this test until it goes through the descriptor helpers or is named here with its reason.
 OPENERS = {
-    ("server/services/file_reader.py", "listing", "os.scandir"): "held: names from the judged folder's descriptor",
-    ("server/services/file_reader.py", "as_html", "asyncio.create_subprocess_exec"):
-        "held: textutil converts the judged bytes on its stdin",
-    ("server/api/files.py", "_open", "asyncio.create_subprocess_exec"):
-        "NOT HELD: /files/open and /files/reveal hand a path to `open`; the app reads it as the user, on the screen",
-    ("server/registry/file_tools.py", "_write_inside", "os.open"): "held: a write under the pinned work folder (#1131)",
-    ("server/registry/file_tools.py", "_read_inside", "os.open"): "held: walked from the pinned work folder (#1131)",
-    ("server/registry/file_tools.py", "ListDirExecutor.execute", "os.scandir"):
+    ('server/api/files.py', '_open', 'asyncio.create_subprocess_exec'):
+        'NOT HELD: /files/open and /files/reveal hand a path to `open`; the app reads it as the user, on the screen',
+    ('server/api/files.py', 'home', '.is_dir'):
+        'where the Files tab starts: a path, never read here',
+    ('server/api/files.py', 'reveal', '.exists'):
+        'Show in Finder: Finder shows it, Arslan reads nothing',
+    ('server/api/projects.py', 'files', '.is_dir'):
+        "#1193's: the project folder itself (a swap below its top level is not listed: top level only)",
+    ('server/api/projects.py', 'files', '.iterdir'):
+        "NOT HELD here, #1193's: the project page's top-level names of the project folder, by path",
+    ('server/api/projects.py', 'project_folder', '.is_dir'):
+        "#1193's: the project folder itself",
+    ('server/api/workspace.py', '_open', 'asyncio.create_subprocess_exec'):
+        'NOT HELD: /workspace/open and /reveal hand a path to `open`; the app reads it as the user, on the screen',
+    ('server/api/workspace.py', 'inside', '.exists'):
+        'the path checked before /workspace/open (see `_open`)',
+    ('server/api/workspace.py', 'recent_files', 'os.fwalk'):
+        'held: walked by folder descriptors, never following a link',
+    ('server/api/workspace.py', 'recent_files', 'os.stat'):
+        'held: each name read by dir_fd, no link followed; plain files only',
+    ('server/orchestrator/env_snapshot.py', 'folder_counts', '.is_dir'):
+        'NOT HELD: counts only (folders, files, by type), never a name or a byte',
+    ('server/orchestrator/env_snapshot.py', 'folder_counts', 'os.scandir'):
+        'NOT HELD: counts only (folders, files, by type), never a name or a byte',
+    ('server/registry/file_tools.py', 'AttachFileExecutor.execute', 'os.open'):
+        'held: O_NOFOLLOW(_ANY), then judged on the descriptor (judge_fd, hidden, protected, app data)',
+    ('server/registry/file_tools.py', 'EditFileExecutor._edit', '.is_file'):
+        'metadata of the path before the judged open, which decides; nothing of it is shown',
+    ('server/registry/file_tools.py', 'ListDirExecutor.execute', '.is_dir'):
+        'metadata of the path before the judged open, which decides; nothing of it is shown',
+    ('server/registry/file_tools.py', 'ListDirExecutor.execute', 'os.scandir'):
         "held: names from the judged folder's descriptor",
-    ("server/registry/file_tools.py", "SearchFilesExecutor.execute", "os.walk"):
-        "held: names walked by path, but every file's text is read through read_checked (judged on its descriptor); "
-        "a match shows only a judged file's own lines",
-    ("server/registry/file_tools.py", "AttachFileExecutor.execute", "os.open"):
-        "held: O_NOFOLLOW(_ANY), then judged on the descriptor (judge_fd)",
-    ("server/services/task_validation.py", "_changed_files", "os.scandir"):
-        "NOT HELD: a by-path scan that returns only a count of changed files, never a name or a byte",
-    ("server/services/task_validation.py", "_read_named", ".read_bytes"): "held: file_reader.read_bytes",
-    ("server/services/folder_rules.py", "_read", "os.open"):
+    ('server/registry/file_tools.py', 'ReadFileExecutor.execute', '.is_file'):
+        'metadata of the path before the judged open, which decides; nothing of it is shown',
+    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.is_file'):
+        "a file's kind and size before read_checked, which judges the descriptor",
+    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.stat'):
+        "a file's kind and size before read_checked, which judges the descriptor",
+    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', 'os.walk'):
+        "names walked by path, but every file's text goes through read_checked (judged on its descriptor); a match shows only a judged file's own lines",
+    ('server/registry/file_tools.py', '_image_payload', 'Image.open'):
+        'the bytes read_file already read from the judged descriptor',
+    ('server/registry/file_tools.py', '_listed', 'os.stat'):
+        "held: each entry by dir_fd, no link followed; a link's target through link_target",
+    ('server/registry/file_tools.py', '_read_inside', 'os.open'):
+        'held: walked from the pinned work folder (#1131)',
+    ('server/registry/file_tools.py', '_write_inside', 'os.open'):
+        'held: a write under the pinned work folder (#1131)',
+    ('server/registry/file_tools.py', '_write_inside', 'os.stat'):
+        'held: a write under the pinned work folder (#1131)',
+    ('server/services/file_reader.py', '_document_format', 'zipfile.ZipFile'):
+        'the bytes read_bytes read from the judged descriptor',
+    ('server/services/file_reader.py', '_entry', 'os.stat'):
+        "held: each entry by dir_fd, no link followed; a link's target through link_target",
+    ('server/services/file_reader.py', '_xlsx', 'zipfile.ZipFile'):
+        'the bytes read_bytes read from the judged descriptor',
+    ('server/services/file_reader.py', 'as_html', 'asyncio.create_subprocess_exec'):
+        'held: textutil converts the judged bytes on its stdin',
+    ('server/services/file_reader.py', 'listing', '.is_dir'):
+        'metadata of the path before the judged open, which decides; nothing of it is shown',
+    ('server/services/file_reader.py', 'listing', 'os.scandir'):
+        "held: names from the judged folder's descriptor",
+    ('server/services/file_reader.py', 'pdf_page', 'pdfium.PdfDocument'):
+        'the bytes read_bytes read from the judged descriptor',
+    ('server/services/file_reader.py', 'read_bytes', '.is_file'):
+        'metadata of the path before the judged open, which decides; nothing of it is shown',
+    ('server/services/file_reader.py', 'resolve', '.exists'):
+        'metadata of the path before the judged open, which decides; nothing of it is shown',
+    ('server/services/file_reader.py', 'roots', '.is_dir'):
+        "a root's existence; roots are judged by every read",
+    ('server/services/file_reader.py', 'stat', '.exists'):
+        "NOT HELD: the window's batch stat says whether a path exists and is a folder, by path (metadata only)",
+    ('server/services/file_reader.py', 'stat', '.is_dir'):
+        "NOT HELD: the window's batch stat says whether a path exists and is a folder, by path (metadata only)",
+    ('server/services/folder_rules.py', '_read', 'os.listdir'):
+        "held: the names of the folder's descriptor",
+    ('server/services/folder_rules.py', '_read', 'os.open'):
         "held: the folder with no link on it (O_NOFOLLOW_ANY, else its descriptor's path), the file by dir_fd",
-    ("server/services/folder_rules.py", "_read", "os.listdir"): "held: the names of the folder's descriptor",
+    ('server/services/folder_rules.py', '_read', 'os.stat'):
+        'held: the rules file by dir_fd, no link followed',
+    ('server/services/folder_rules.py', 'conversation_folder', '.is_dir'):
+        "#1193's: the project folder itself",
+    ('server/services/project_evidence.py', 'newest_change', '.stat'):
+        "NOT HELD: a file's change time by path, for activity only (a time, never a name or a byte)",
+    ('server/services/project_evidence.py', 'scan_folder', 'os.fwalk'):
+        'held: walked by folder descriptors, never following a link',
+    ('server/services/task_validation.py', '_changed_files', '.is_dir'):
+        'NOT HELD: a by-path scan that returns only a count of changed files',
+    ('server/services/task_validation.py', '_changed_files', '.is_file'):
+        'NOT HELD: a by-path scan that returns only a count of changed files',
+    ('server/services/task_validation.py', '_changed_files', '.stat'):
+        'NOT HELD: a by-path scan that returns only a count of changed files',
+    ('server/services/task_validation.py', '_changed_files', 'os.scandir'):
+        'NOT HELD: a by-path scan that returns only a count of changed files',
+    ('server/services/task_validation.py', '_file_saved_on_disk', '.is_dir'):
+        "NOT HELD: whether a named file or folder is there, its size and file count, by path (metadata only, for the goal judge's verdict)",
+    ('server/services/task_validation.py', '_file_saved_on_disk', '.is_file'):
+        "NOT HELD: whether a named file or folder is there, its size and file count, by path (metadata only, for the goal judge's verdict)",
+    ('server/services/task_validation.py', '_file_saved_on_disk', '.stat'):
+        "NOT HELD: whether a named file or folder is there, its size and file count, by path (metadata only, for the goal judge's verdict)",
+    ('server/services/task_validation.py', '_not_a_file', '.exists'):
+        'NOT HELD: whether a named target is a folder, by path (one bit)',
+    ('server/services/task_validation.py', '_not_a_file', '.is_file'):
+        'NOT HELD: whether a named target is a folder, by path (one bit)',
+    ('server/services/task_validation.py', '_read_named', '.read_bytes'):
+        'held: file_reader.read_bytes',
 }
 _READER_MODULES = sorted({module for module, _, _ in OPENERS})
 
@@ -418,12 +692,16 @@ def _openers(module: str) -> set[tuple[str, str, str]]:
                 key = "open"
             elif isinstance(f, ast.Attribute):
                 base = f.value.id if isinstance(f.value, ast.Name) else None
-                if base == "os" and f.attr in {"open", "listdir", "scandir", "walk"}:
+                if base == "os" and f.attr in {"open", "listdir", "scandir", "walk", "fwalk", "stat", "lstat"}:
                     key = f"os.{f.attr}"
-                elif base in {"asyncio", "subprocess"} and f.attr in {"create_subprocess_exec", "run", "Popen"}:
+                elif base in {"asyncio", "subprocess"} and f.attr in {"create_subprocess_exec", "run", "Popen",
+                                                                       "check_output", "call", "check_call"}:
                     key = f"{base}.{f.attr}"
-                elif f.attr in {"read_bytes", "read_text", "open", "iterdir", "glob", "rglob"} and \
-                        base not in {"os", "zipfile", "io", "Image", "pdfium", "csv"}:
+                elif (base, f.attr) in {("Image", "open"), ("zipfile", "ZipFile"), ("pdfium", "PdfDocument")}:
+                    key = f"{base}.{f.attr}"
+                elif f.attr in {"read_bytes", "read_text", "open", "iterdir", "glob", "rglob", "stat", "lstat",
+                                "is_dir", "is_file", "exists"} and \
+                        base not in {"os", "zipfile", "io", "Image", "pdfium", "csv", "asyncio", "subprocess"}:
                     key = f".{f.attr}"
             if key:
                 found.add((module, ".".join(stack), key))
