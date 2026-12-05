@@ -5,6 +5,10 @@
   },
   "designed-html-report": {
     "name": "Designed HTML reports",
-    "description": "Create long-form reports, briefs, or proposals as a single HTML file with a design system, not plain Markdown."
+    "description": "A report or page with a full design system, only when you ask for a designed or styled one."
+  },
+  "html-report": {
+    "name": "HTML reports",
+    "description": "Reports and HTML pages as one compact single-file page: the default."
   }
 }

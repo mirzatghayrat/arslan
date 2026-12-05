@@ -122,11 +122,14 @@ _S = "safe"
 _O = "orchestrator"
 _REG = "registered"
 SKILLS: list[tuple[str, str, str, str, str, str]] = [
-    # C9 (v0.1.63, U13 item 3): two skills ship with Arslan; the other 53 are retired (seeder.py).
+    # C9 (v0.1.63, U13 item 3): Arslan ships its own few skills; the other 53 are retired (seeder.py). #1144 adds html-report.
     # META (adapted from anthropics/skills, Apache-2.0; see THIRD_PARTY_NOTICES.md)
     ("skill-creator", "skill-creator", "meta",
      "Package a reusable method into a high-quality SKILL.md; lets users/Arslan self-author skills.", _S, _REG),
-    # CREATIVE (Arslan's own)
+    # CREATIVE (Arslan's own). #1144 (the user's decision, 12-04): reports are compact by default (html-report); the
+    # designed style is read only when the user asks for it. The index shows each description's first 100 characters.
     ("designed-html-report", "designed-html-report", "creative",
-     "Designed HTML report: reports, briefs, proposals and other long deliverables come out as a single-file HTML document with its own design system, not a wall of Markdown.", _S, _REG),
+     "Designed HTML report: only when the user asks for a designed or styled page; else html-report.", _S, _REG),
+    ("html-report", "html-report", "creative",
+     "Reports and HTML pages as one compact single-file page: the default (designed style on request).", _S, _REG),
 ]

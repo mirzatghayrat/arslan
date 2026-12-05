@@ -1,14 +1,14 @@
 ---
 name: designed-html-report
-description: Designed report — for reports, briefs, research, proposals and other long deliverables, produce by default a single-file HTML document with a complete design system (rounded-card layout, sticky navigation, semantic callouts, editable text) instead of a wall of Markdown.
-version: 0.3.0
+description: Designed report, only on request — when the user asks for a designed or styled page (or a skill or design.md of theirs asks for this style), a single-file HTML document with a complete design system (rounded-card layout, sticky navigation, semantic callouts, editable text). Every other report or page uses html-report's compact template.
+version: 0.4.0
 authors:
   - Arslan
 ---
 
 ## Trigger
 
-Activate when the user asks for a report, brief, research write-up, proposal, analysis, retrospective or insight report, or any long deliverable that will clearly be saved, forwarded or printed: produce a **complete single-file HTML document**, not a wall of Markdown.
+Read this **only when the user asks for a designed or styled report or page** (for example "make it a designed report", "use the full design"), when Memory says they prefer designed reports, or when a skill or `design.md` of theirs asks for this style; `html-report` sends you here then. Every other report, brief or HTML page uses `html-report`'s compact template, so never pick this style by yourself. When it applies, produce a **complete single-file HTML document**, not a wall of Markdown.
 
 **How to output it (this matters):** the whole reply is the HTML document itself — it starts with `<!DOCTYPE html>` and ends with `</html>`, with **no explanatory text before it and no ```html code fence around it**. The client renders a preview / copy / download card only when the whole message starts with `<!DOCTYPE html>`; a fence or one extra sentence at the start breaks that and turns the reply back into a wall of code. (The fenced skeleton below is a reference for you; do not fence the real reply.)
 
@@ -18,7 +18,7 @@ Everyday questions, short replies and chat stay plain text — do not over-trigg
 
 1. **A project design spec overrides everything:** if the task context (attached material or knowledge-base results) contains a project design spec — a file like `*-design.md` or `design.md` — **follow it completely** for tokens, fonts and layout, and set this skill's default design system aside. Each project can have its own spec (project A → A-design.md).
 2. **Next, what the user has said:** style preferences the user stated in the conversation (accent colour, tone, brand feel) come first within the default layout structure.
-3. **Otherwise use the default design system without asking:** for an ordinary report, **do not** ask the user about design preferences; deliver the finished document.
+3. **Otherwise use the default design system without asking further:** the user already asked for the designed style, so **do not** ask about design preferences again; deliver the finished document.
 4. **Exception for large or external branded deliverables:** when the deliverable is clearly a large client-facing or branded artifact (a deck, a client report) and there is no design.md, it is worth asking **one short question** with three options: use the default style / describe a preference / provide a design.md (which can be saved to the knowledge base and reused for this project). Continue as soon as there is an answer; do not press.
 5. **Honest data:** every number in the report comes from the conversation or a tool result; never invent metrics or cases; when something is unknown, write "unknown / to be confirmed" in the report's language.
 6. **Single file, no external dependencies:** no external CDN scripts, fonts or images; use the system font stack with 'PingFang SC' / 'Noto Sans SC' as fallbacks; the file opens complete when double-clicked from disk, and prints cleanly under `@media print`.
