@@ -239,3 +239,13 @@ def test_a_folder_that_holds_the_project_is_never_counted_as_held_when_it_cant_b
     finally:
         monkeypatch.undo()
         os.close(fd)
+
+
+def test_a_settings_folder_that_cant_be_opened_is_said(tmp_path):
+    """A Settings folder whose recorded path is now a link (refused, #1193) or gone is named as left out."""
+    real, link = tmp_path / "real", tmp_path / "lib"
+    real.mkdir()
+    link.symlink_to(real)
+    left: list = []
+    assert project_verify._pinned_folders([link, tmp_path / "gone"], [], left) == [] and \
+        left == [str(link), str(tmp_path / "gone")]

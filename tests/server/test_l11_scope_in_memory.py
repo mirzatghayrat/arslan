@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from server.services import project_folders
+
 from server.db.companion_models import ConversationContext, Project
 from server.db.models import Lesson
 from server.services import folder_rules, judgment, lessons
@@ -31,6 +33,8 @@ async def project(db, cid: str, folder: Path):
         s.add(Project(id=f"p-{cid}", name=cid, workspace_ref=str(folder)))
         await s.flush()
         s.add(ConversationContext(id=cid, project_id=f"p-{cid}"))
+        await s.commit()
+        await project_folders.startup(s)      # #1193: the folder recorded, as the user's save would
         await s.commit()
 
 

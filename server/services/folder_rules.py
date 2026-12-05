@@ -56,9 +56,17 @@ def _shown(path: Path, home: Path) -> str:
 def _clean(text: str) -> str:
     """Forged frame markers out: ours, the turn block's, and the data-only ones (untrusted._strip_injection)."""
     text = untrusted._strip_injection(text)
-    for tag in ("folder_rules", "turn_context"):
+    for tag in ("folder_rules", "turn_context", "project_folder_note"):
         text = text.replace(f"</{tag}", f"</{tag.replace('_', '-')}").replace(f"<{tag}", f"<{tag.replace('_', '-')}")
     return text
+
+
+def _shut() -> list[Path]:
+    """The folders the rules reader never reads in, for a workspace or a project: a named exception to the readable
+    roots still doesn't cross what the sandbox keeps closed to every command."""
+    from server.services import command_sandbox
+    return [Path(os.path.realpath(p)) for p in [*command_sandbox.arslan_protected(), *command_sandbox.user_secrets(),
+                                                 *command_sandbox.app_data()]]
 
 
 def _walk(folder: Path, home: Path) -> list[Path]:
@@ -85,11 +93,16 @@ def _walk(folder: Path, home: Path) -> list[Path]:
 def _read(folder: Path) -> tuple[str, str | None, str | None]:
     """(name, text, why not) for the folder's rules file: AGENTS.md, else CLAUDE.md. A link or a non-regular file is
     refused, and a refused AGENTS.md is not replaced by CLAUDE.md. ("", None, None) when there is none."""
+    from server.services import workspace_paths
     try:
-        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        # #1195: the folders walked are real paths (resolved), so one that is, or sits under, a link now was swapped
+        # since: never followed (O_NOFOLLOW_ANY; where that is missing, the descriptor's own path must be the folder)
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | workspace_paths._NOFOLLOW_OPEN)
     except OSError:
         return "", None, None
     try:
+        if workspace_paths._NOFOLLOW_OPEN == os.O_NOFOLLOW and workspace_paths.fd_path(fd) != folder:
+            return "", None, None
         try:
             present = set(os.listdir(fd))           # the exact names, not APFS's case-folded match
         except OSError:
@@ -156,7 +169,11 @@ def _found(folder: Path, home: Path, conversation_id: str | None) -> tuple[list[
                 below.append(step)
     found: list[tuple[str, str, Path]] = []
     notes: list[str] = []
+    from server.services import project_folders
+    shut = project_folders.identities(_shut())
     for where in [*folders, *below]:
+        if project_folders.holds(where, shut):     # by identity: ~/.SSH is ~/.ssh (#1205 audit F1)
+            continue            # #1193: never a rules file from Arslan's data, your keys and secrets, or an app's data
         name, text, why = _read(where)
         if why:
             notes.append(f"{_shown(where / name, home)} {why}")
@@ -191,7 +208,8 @@ def _block(folder: Path, home: Path, *, conversation_id: str | None) -> tuple[st
     # "folder_rules>" would otherwise spell the closing tag).
     body = "\n\n".join(f"## {_clean(shown)}\n{_clean(text).strip()}" for shown, text in reversed(kept))
     if notes:
-        body += "\n\n" + "\n".join(f"(Note: {_clean(n)}.)" for n in notes)
+        # a note names a folder, and a folder's name is anyone's: one line each, no line break (#1205 round 3)
+        body += "\n\n" + "\n".join(f"(Note: {_clean(' '.join(n.split()))}.)" for n in notes)
         outside += 1
     return f"{OPEN}\n{body.strip()}\n{CLOSE}", len(kept), outside
 
@@ -204,12 +222,13 @@ async def conversation_folder(db, conversation_id: str | None) -> Path | None:
         ctx = await db.get(ConversationContext, conversation_id)
         if ctx is not None and ctx.project_id:
             project = await db.get(Project, ctx.project_id)
-            raw = (project.workspace_ref or "").strip() if project is not None else ""
-            try:
-                if raw and Path(raw).expanduser().is_dir():
-                    return Path(raw).expanduser().resolve()
-            except (RuntimeError, OSError):     # ~someone_unknown/…, or an unreadable parent: read as a folder that's gone
-                pass
+            if project is not None and (project.workspace_ref or "").strip():
+                from server.services import project_folders
+                # #1193: the folder as the user chose it, never its path resolved again; one not reopened is read as
+                # a folder that's gone (the workspace's rules then apply)
+                found = await project_folders.folder(db, project)
+                if found is not None:
+                    return found
     ws = await settings_service.workspace_dir(db)
     return ws.resolve() if ws else None
 
@@ -218,17 +237,20 @@ async def for_turn(conversation_id: str | None) -> tuple[str, int]:
     """This turn's rules block and how many of its files are outside content (D3: all of them); ("", 0) when switched
     off or there are none. It is context: a failure leaves it out and the turn goes on."""
     from server.db import session as db_session
-    from server.services import settings_service
+    from server.services import project_folders, settings_service
     try:
         async with db_session.AsyncSessionLocal() as db:
+            # #1205 audit F2: a project whose folder isn't reopened (a link such as a cloud drive's after the update,
+            # replaced, a restored Mac) says so in the conversation once, whatever the settings: not only on its page
+            notice = await project_folders.turn_notice(db, conversation_id)
             if not await settings_service.folder_rules_enabled(db):
-                return "", 0
+                return notice, 0
             folder = await conversation_folder(db, conversation_id)
         if folder is None:
-            return "", 0
+            return notice, 0
         import asyncio
         text, _count, outside = await asyncio.to_thread(_block, folder, _home(), conversation_id=conversation_id)
-        return text, outside
+        return (f"{notice}\n{text}" if notice and text else notice or text), outside
     except Exception:  # noqa: BLE001 — the rules are context: without them the turn goes on
         logger.warning("folder rules not read", exc_info=True)
         return "", 0

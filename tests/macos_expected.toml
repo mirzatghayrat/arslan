@@ -556,12 +556,28 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 (#1193): a project's folder is reopened only as the folder the user chose. Under seatbelt with a scratch home:
+# a swap for a link in four layouts with their controls, a link above, the user's own link, /tmp, a recreated folder,
+# an upgrade, un-archiving, a changed record, Messages, and the records' store closed to commands.
+["server/test_project_folder_pin_1193.py"]
+markers = 25
+cases = 47
+xfail = 0
+
 # 2026-10-20 (0.1.63 S2a-1): real sandbox-exec runs — an Apple Event from the sandbox reaches no app
 # (-600), a command reads its own conversation's saved output and nothing else in that folder, and
 # outside the sandbox the minimal profile keeps Arslan's data closed and the user's secrets open.
 ["server/test_publish_credentials_0166.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# v0.1.66 (#1195): a reader returns what it judged. The macOS job runs /files/html through textutil (the swap before
+# the open, twice, and after it; five mislabelled documents), a root spelled through /tmp, and a race against a swapper
+# under the commands profile.
+["server/test_read_by_fd_1195.py"]
+markers = 8
+cases = 18
 xfail = 0
 
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check

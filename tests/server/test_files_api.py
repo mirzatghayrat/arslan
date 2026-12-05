@@ -136,6 +136,9 @@ async def test_the_roots_are_the_read_tools_plus_project_folders_and_artifacts(c
         db.add(Project(id="p1", name="P", kind="general", workspace_ref=str(proj)))
         db.add(Project(id="p2", name="Old", kind="general", workspace_ref=str(tmp_path), status="archived"))
         await db.commit()
+        from server.services import project_folders
+        await project_folders.startup(db)     # #1193: the folders recorded, as the user's save would
+        await db.commit()
     got = await file_reader.roots()
     assert set(got) == {ws_dir.resolve(), proj.resolve(), arts.resolve()}
 

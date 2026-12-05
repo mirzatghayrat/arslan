@@ -9,7 +9,7 @@ import NewProject, { TEMPLATES } from "../projects/NewProject";
 import ProjectPage from "../projects/ProjectPage";
 import ProjectsBoard from "../projects/ProjectsBoard";
 import CompanionDialog, { buttonClass, inputClass, primaryClass } from "./CompanionDialog";
-import { companionError } from "./errors";
+import { companionError, companionErrorParams } from "./errors";
 
 /** A project's settings (name, type, finish line, folder, materials, App Store binding). */
 export function ProjectEditor({ project, onClose, onSaved }: { project?: Project; onClose: () => void; onSaved: () => void }) {
@@ -21,6 +21,7 @@ export function ProjectEditor({ project, onClose, onSaved }: { project?: Project
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorParams, setErrorParams] = useState<Record<string, string> | undefined>();
   useEffect(() => {
     let alive = true;
     api.listCollections().then(rows => { if (alive) setCollections(rows); })
@@ -36,7 +37,7 @@ export function ProjectEditor({ project, onClose, onSaved }: { project?: Project
         finish_line: draft.finish_line?.trim() || null };
       if (project) await companionApi.editProject(project, body); else await companionApi.createProject(body);
       onSaved();
-    } catch (cause) { setError(companionError(cause)); }
+    } catch (cause) { setError(companionError(cause)); setErrorParams(companionErrorParams(cause)); }
     finally { setBusy(false); }
   }
   return <CompanionDialog title={t(project ? "companion.editProject" : "companion.addProject")} onClose={onClose} busy={busy}>
@@ -70,7 +71,7 @@ export function ProjectEditor({ project, onClose, onSaved }: { project?: Project
         </select></label>
         <p className="text-xs text-muted-foreground sm:col-span-2">{t("companion.ascDisabled")}</p>
       </div>}
-      {error && <p role="alert" className="text-destructive">{t(error)}</p>}
+      {error && <p role="alert" className="text-destructive">{t(error, errorParams)}</p>}
       <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={busy} onClick={onClose}>{t("companion.cancel")}</button>
         <button className={primaryClass} disabled={busy || !draft.name.trim()}>{t("companion.save")}</button></div>
     </form>

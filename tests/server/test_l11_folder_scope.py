@@ -10,6 +10,8 @@ record of where they were corrected, so they stay global (no backfill). Detours 
 Project rows and both folder lookups are real here, and the judge reports conflicts: #718's review found three bugs
 that a mocked lookup and a judge that never conflicts had hidden."""
 import pytest
+
+from server.services import project_folders
 from sqlalchemy import select
 
 from server.db.companion_models import ConversationContext, Project
@@ -41,6 +43,8 @@ async def project(db, cid: str, ref: str | None):
         s.add(Project(id=f"p-{cid}", name=cid, workspace_ref=ref))
         await s.flush()
         s.add(ConversationContext(id=cid, project_id=f"p-{cid}"))
+        await s.commit()
+        await project_folders.startup(s)      # #1193: the folder recorded, as the user's save would
         await s.commit()
 
 
