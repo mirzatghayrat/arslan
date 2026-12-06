@@ -389,8 +389,8 @@ xfail = 0
 # v0.1.66 (#1190, PR 2): one commands cache per work folder under real seatbelt: another folder's area is closed, the old
 # shared cache is read by no command, copies work in its own area.
 ["server/test_cache_areas_1190.py"]
-markers = 5
-cases = 5
+markers = 8
+cases = 8
 xfail = 0
 
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.

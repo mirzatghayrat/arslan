@@ -185,6 +185,18 @@ def _own_areas(root: Path, owns: Iterable[Path | None]) -> list[Path]:
     return out
 
 
+_CACHE_AREA = re.compile(r"[0-9a-f]{16}")
+
+
+def _own_cache_area(root: Path, own: Path | None) -> list[Path]:
+    """#1190 (PR 2): a command's cache area is reopened only by its own name, as given (`run_temp.cache_area`, never
+    resolved): a 16-hex name directly in the root. A link at that name to another folder's area reopens nothing of it
+    (seatbelt judges the resolved path, which stays closed); anything else reopens nothing."""
+    if own is None or own.parent != root or not _CACHE_AREA.fullmatch(own.name):
+        return []
+    return [own]
+
+
 def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Path | None = None,
                   own_server: Iterable[Path] = (), own_cache: Path | None = None) -> None:
     """#1190, #1188's `close_verify` for every root Arslan keeps in the per-user temp folder (`private_roots`): each is
@@ -209,7 +221,7 @@ def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Pa
     owns = {"own_run": [own_run], "own_verify": [own_verify], "own_server": list(own_server),
             "own_cache": [own_cache]}
     for name, root in private_roots().items():
-        areas = _own_areas(root, owns[name])
+        areas = _own_cache_area(root, own_cache) if name == "own_cache" else _own_areas(root, owns[name])
         inside = f"(require-all {subpath(root)} (require-not {literal(root)})"
         inside += "".join(f" (require-not {subpath(area)})" for area in areas) + ")"
         rules.deny(TRASH_OPERATIONS, inside)

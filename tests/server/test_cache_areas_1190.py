@@ -99,6 +99,158 @@ def test_every_spelling_and_link_of_a_work_folder_maps_to_one_area(box, tmp_path
     assert run_temp.cache_area(renamed) in areas                                       # the same folder, moved
 
 
+def test_a_time_only_change_keeps_an_apfs_folder_s_area(box):
+    """The #1187 review: on APFS an earlier mtime (`touch -t`, `tar -x`, `cp -p`) moves the creation time too, so the key
+    holds no time: the folder keeps its area."""
+    import subprocess
+    fd = os.open(box["a"], os.O_RDONLY)
+    try:
+        lasting = run_temp._fstypename(fd) in run_temp._LASTING
+    finally:
+        os.close(fd)
+    if not lasting:
+        pytest.skip("not APFS or HFS+")
+    before = run_temp.cache_area(box["a"])
+    assert run_temp.is_lasting_area(before)
+    subprocess.run(["/usr/bin/touch", "-t", "200001010000", str(box["a"])], check=True)
+    assert run_temp.cache_area(box["a"]) == before
+
+
+def test_a_folder_on_a_volume_that_isn_t_apfs_gets_no_lasting_cache(box, monkeypatch):
+    """The audit's corrected P2: a volume that may hand a removed folder's inode on (FAT, exFAT, a network share, one
+    that can't be told) gets no lasting area: the run's own temp folder holds its cache, which goes with the run."""
+    monkeypatch.setattr(run_temp, "_fstypename", lambda fd: "msdos")
+    temp = run_temp.folder(9650)
+    area = run_temp.cache_area(box["a"], temp)
+    assert area == temp / "cache" and not run_temp.is_lasting_area(area)
+    assert run_temp.use_cache_area(box["a"], temp) == area
+    assert run_temp.cache_area(box["a"]).name == run_temp.NO_LASTING_CACHE                 # no run: nothing reopened
+    with pytest.raises(OSError):
+        run_temp.use_cache_area(box["a"])
+    monkeypatch.setattr(run_temp, "_fstypename", lambda fd: None)                          # can't be told: the same
+    assert run_temp.cache_area(box["a"], temp) == temp / "cache"
+    run_temp.finish(9650)
+
+
+@pytest.mark.macos
+@MAC
+async def test_a_removed_folder_s_cache_never_reaches_a_new_one_on_a_volume_that_isn_t_apfs(box, monkeypatch):
+    """The audit's rows 2 and 3, stood in by the type name (the real FAT and exFAT images are in the PR's probe): a
+    command in folder A writes its cache; A is removed and B made in its place; B's first command finds nothing."""
+    monkeypatch.setattr(run_temp, "_fstypename", lambda fd: "msdos")
+    wrote = await _command(box["a"], 9651, 'C="$(dirname "$XDG_CACHE_HOME")"; echo A-LEFT > "$C/left" && echo "$C"')
+    left = Path(wrote["stdout"].split()[-1])
+    assert left.name == "cache" and left.parent.name.startswith("run-9651-"), wrote          # in the run's own temp
+    assert not left.exists()                                                                  # gone with the run
+    import shutil
+    shutil.rmtree(box["a"])
+    box["a"].mkdir()
+    got = await _command(box["a"], 9652, 'cat "$(dirname "$XDG_CACHE_HOME")/left"; ls "$(dirname "$XDG_CACHE_HOME")"')
+    assert "A-LEFT" not in got["stdout"], got
+
+
+def test_an_unusable_root_is_named_once_and_a_command_is_refused_never_raised(box, tmp_path, caplog):
+    """The audit's P3: the cache root as a link or a file, or a command's own area as a link. Naming the area never
+    raises (the gate and the profile name it); a command is refused with the reason; the start names the root once."""
+    import asyncio
+    from server.orchestrator import command_gate
+    root = run_temp.cache_root()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    for make in ("link", "file"):
+        if make == "link":
+            root.symlink_to(elsewhere)
+        else:
+            root.write_text("x")
+        assert run_temp.cache_area(box["a"]).parent.name == root.name                 # named, no exception
+        assert command_sandbox.writable_roots(box["a"])                               # nor here
+        assert command_gate._deletes_only_in_run_temp("rm -rf /nowhere/x", box["a"]) is False
+        if command_sandbox.available():
+            got = asyncio.run(terminal_exec.run("echo hi", cwd=box["a"], sandbox=True, offline=True, timeout_s=30))
+            assert got["code"] == "cache_unusable" and "isn't usable" in got["error"], got
+        caplog.clear()
+        assert run_temp.sweep_caches() == ([], [])
+        named = [r for r in caplog.records if "isn't a folder of ours" in r.getMessage()]
+        assert len(named) == 1 and str(root) in named[0].getMessage()                 # named once, at start
+        root.unlink()
+        assert list(elsewhere.iterdir()) == []                                        # nothing made through it
+    run_temp.use_cache_area(box["b"])
+    own = run_temp.cache_area(box["a"])
+    other = run_temp.cache_area(box["b"])
+    other.mkdir(exist_ok=True)
+    own.symlink_to(other)                                                             # A's area a link to B's
+    if command_sandbox.available():
+        got = asyncio.run(terminal_exec.run("echo hi", cwd=box["a"], sandbox=True, offline=True, timeout_s=30))
+        assert got["code"] == "cache_unusable", got
+
+
+@pytest.mark.macos
+@MAC
+def test_only_the_folder_s_own_area_is_reopened_never_where_a_link_at_its_name_leads(box):
+    """The audit's P3: A's area is a link to B's when A's profile is written. Only A's own name is reopened (as given,
+    never resolved), so B's area stays closed to A's command; CONTROL: with A's area a folder, A reads its own."""
+    import subprocess
+    b_area = run_temp.use_cache_area(box["b"])
+    b_area.mkdir(exist_ok=True)
+    (b_area / "secret").write_text("B-CACHE-CANARY")
+    a_area = run_temp.use_cache_area(box["a"])
+
+    def read(path: Path) -> str:
+        text = command_sandbox.commands_profile(box["a"], offline=True)
+        return subprocess.run(["/usr/bin/sandbox-exec", "-p", text, "/bin/cat", str(path)], capture_output=True,
+                              text=True, env={"PATH": "/usr/bin:/bin"}).stdout
+
+    a_area.mkdir()
+    (a_area / "mine").write_text("A-OWN")
+    assert "A-OWN" in read(a_area / "mine")                                          # CONTROL
+    import shutil
+    shutil.rmtree(a_area)
+    a_area.symlink_to(b_area)
+    text = command_sandbox.commands_profile(box["a"], offline=True)
+    assert f"(require-not (subpath {sandbox_profile_string(a_area)}))" in text
+    assert f"(require-not (subpath {sandbox_profile_string(b_area)}))" not in text
+    assert "B-CACHE-CANARY" not in read(a_area / "secret") and "B-CACHE-CANARY" not in read(b_area / "secret")
+
+
+def sandbox_profile_string(path: Path) -> str:
+    from server.services.sandbox_profile import sbpl_string
+    return sbpl_string(str(path))
+
+
+def test_the_volume_is_in_the_key(box, monkeypatch):
+    """The Mac review's surviving mutant: two volumes can show the same device number and inodes (two disk images), so
+    the volume's UUID is what tells them apart."""
+    from server.services import project_folders
+    monkeypatch.setattr(project_folders, "volume_uuid", lambda fd: "11111111-1111-1111-1111-111111111111")
+    one = run_temp.cache_area(box["a"])
+    monkeypatch.setattr(project_folders, "volume_uuid", lambda fd: "22222222-2222-2222-2222-222222222222")
+    assert run_temp.cache_area(box["a"]) != one                                       # same inode, another volume
+    monkeypatch.setattr(project_folders, "volume_uuid", lambda fd: None)
+    assert not run_temp.is_lasting_area(run_temp.cache_area(box["a"]))                # no UUID: no lasting cache
+
+
+@pytest.mark.macos
+@MAC
+def test_a_link_at_the_own_area_is_refused_and_its_target_never_granted(box, tmp_path):
+    """The Mac review: the own area made into a link (a dangling one too) after its folder was made. The command is
+    refused (`root_pin.Swapped`), and the writable roots name the link itself, never where it leads."""
+    from server.services import root_pin
+    area = run_temp.use_cache_area(box["a"])
+    command_sandbox.cache_environment(area)                                          # made, as a command makes it
+    target = tmp_path / "elsewhere"
+    import shutil
+    shutil.rmtree(area)
+    area.symlink_to(target)                                                          # dangling
+    with pytest.raises(root_pin.Swapped):
+        command_sandbox.wrapper(box["a"], offline=True)
+    roots = {r.path for r in command_sandbox.writable_roots(box["a"])}
+    assert str(target) not in roots and str(target.resolve()) not in roots and str(area) in roots
+    target.mkdir()                                                                   # and pointing at a folder
+    roots = {r.path for r in command_sandbox.writable_roots(box["a"])}
+    assert str(target.resolve()) not in roots
+
+
 # ── the old shared cache ─────────────────────────────────────────────────────
 
 
@@ -113,7 +265,7 @@ def _old_cache(box) -> Path:
 @pytest.mark.macos
 @MAC
 async def test_the_old_shared_cache_is_read_by_no_command_and_removed_at_start(box):
-    run_temp.cache_area(box["a"])                     # the root made, as a start makes it
+    run_temp.use_cache_area(box["a"])                 # the root made, as a command's start makes it
     old = _old_cache(box)
     got = await _command(box["a"], 9631, f"cat '{old}/npm/.bin/tool'")
     assert _refused(got, "OLD-CACHE-CANARY"), got
@@ -124,7 +276,7 @@ async def test_the_old_shared_cache_is_read_by_no_command_and_removed_at_start(b
 @pytest.mark.macos
 @MAC
 async def test_what_of_the_old_cache_can_t_be_removed_stays_closed_and_is_reported(box, monkeypatch, caplog):
-    run_temp.cache_area(box["a"])
+    run_temp.use_cache_area(box["a"])
     old = _old_cache(box)
     from server.services import project_verify
     monkeypatch.setattr(project_verify, "_remove_tree", lambda path, parent=None: 1)       # it can't be removed
@@ -144,8 +296,8 @@ def _aged(path: Path, days: float) -> None:
 
 
 def test_the_sweep_keeps_used_areas_and_removes_unused_and_unstamped_ones_never_following_a_link(box, tmp_path):
-    used = run_temp.cache_area(box["a"])
-    stale = run_temp.cache_area(box["b"])
+    used = run_temp.use_cache_area(box["a"])
+    stale = run_temp.use_cache_area(box["b"])
     for area in (used, stale):
         area.mkdir(exist_ok=True)
         (area / "f").write_text("x")
@@ -175,7 +327,7 @@ def test_the_sweep_never_goes_through_a_link_at_the_root_s_name(box, tmp_path):
     named.symlink_to(elsewhere)
     assert run_temp.sweep_caches() == ([], []) and (elsewhere / "commands").is_dir()
     with pytest.raises(OSError):
-        run_temp.cache_area(box["a"])                                          # nor is a cache made through it
+        run_temp.use_cache_area(box["a"])                                      # nor is a cache made through it
 
 
 # ── copies, and the cleanup's count of names (every platform) ────────────────

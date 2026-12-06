@@ -110,45 +110,93 @@ def cache_root() -> Path:
     return _beside("arslan-cache-")
 
 
-def _identity(workspace: Path) -> str:
-    """A work folder's identity: its volume's UUID and its inode (`project_folders.volume_uuid`), read on one descriptor
-    of the folder, so every spelling of it and every link to it give the same. Where the volume has no UUID, its
-    device number; where the folder can't be opened, its resolved path (a folder that can't be opened gets no cache
-    that another one has)."""
+#: #1190 (PR 2): the file systems whose folder identity (volume UUID and inode) lasts: they never hand a removed folder's
+#: inode to a new one. On any other (FAT, exFAT, SMB, NFS, AFP, one that can't be told) a work folder gets no lasting
+#: cache: FAT hands a removed folder's inode on (measured 30 of 30), and a creation time doesn't help (a sandboxed
+#: command can set it, and on APFS an ordinary `tar -x` moves it, the #1187 review measured).
+_LASTING = frozenset({"apfs", "hfs"})
+
+
+def _fstypename(fd: int) -> str | None:
+    """The file system type of what `fd` holds (`fstatfs`, `f_fstypename`); None where it can't be told."""
+    import ctypes
+    import sys
+    if sys.platform != "darwin":
+        return None
+    libc = ctypes.CDLL(None, use_errno=True)
+    buf = ctypes.create_string_buffer(4096)       # struct statfs (64-bit inodes): f_fstypename[16] at offset 72
+    if libc.fstatfs(fd, buf) != 0:
+        return None
+    return buf.raw[72:88].split(b"\0", 1)[0].decode("ascii", "replace")
+
+
+def _identity(workspace: Path) -> str | None:
+    """A work folder's lasting identity: its volume's UUID and its inode (`project_folders.volume_uuid`), read on one
+    descriptor of the folder, so every spelling of it, every link to it and the folder after a rename give the same.
+    None, so no lasting cache, where that identity can't be trusted to last: a volume that isn't APFS or HFS+
+    (`_LASTING`), a volume with no UUID, or a folder that can't be opened."""
     from server.services.project_folders import volume_uuid
     try:
         fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError:
-        from server.services.sandbox_profile import real
-        return f"path:{real(workspace)}"
+        return None
     try:
+        if _fstypename(fd) not in _LASTING:
+            return None
         st = os.fstat(fd)
-        volume = volume_uuid(fd) or f"dev:{st.st_dev}"
+        volume = volume_uuid(fd)
     finally:
         os.close(fd)
-    return f"{volume}:{st.st_ino}"
+    return f"{volume}:{st.st_ino}" if volume else None
 
 
-def cache_area(workspace: Path) -> Path:
+#: The name a work folder with no lasting cache and no run gets: never an area's (16 hex), so nothing reopens it.
+NO_LASTING_CACHE = "no-lasting-cache"
+
+
+def cache_area(workspace: Path, temp: Path | None = None) -> Path:
     """#1190 (PR 2): the commands cache of the work folder `workspace`, one per work folder by identity (`_identity`),
     instead of one for every command of every conversation: what one work folder's commands write in it (a package, a
-    build) is run only by commands in that same folder, which can already write each other's files. The cache root is
-    made 0700 and ours; the area is named, made by `command_sandbox.cache_environment`. Its use is stamped beside it, in
-    the root (`<area>.used`, which no command can reach), for the 30-day sweep."""
-    import hashlib
+    build) is run only by commands in that same folder, which can already write each other's files. Named only, never
+    raises (the profile and the gate name it): `<cache root, not resolved itself>/<16 hex>`. `use_cache_area` makes it
+    ready for a command.
+
+    A work folder with no lasting identity (a USB stick, an SD card, a network share, `_identity`) gets a fresh cache in
+    its run's own temp folder, `<temp>/cache`, removed with it when the run ends: nothing outlives the run, so nothing
+    can be inherited. With no `temp`, a name no profile reopens (`NO_LASTING_CACHE`)."""
     from server.services.sandbox_profile import real
     named = cache_root()
-    base = real(named.parent) / named.name
+    key = _identity(workspace)
+    if key is None:
+        return Path(temp) / "cache" if temp is not None else real(named.parent) / named.name / NO_LASTING_CACHE
+    return real(named.parent) / named.name / hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def is_lasting_area(path: Path) -> bool:
+    """`path` is a lasting cache area (`cache_area`'s 16-hex name in the cache root), not a run's own cache."""
+    return _AREA_NAME.fullmatch(Path(path).name) is not None and Path(path).parent.name == cache_root().name
+
+
+def use_cache_area(workspace: Path, temp: Path | None = None) -> Path:
+    """`cache_area`, for a command about to run. A lasting area: the cache root made 0700 and ours (OSError when it
+    isn't a folder of ours: a link or a file there; the command is refused and says so), and the use stamped beside the
+    area, in the root (`<area>.used`, which no command can reach), for the 30-day sweep. A run's own cache needs neither.
+    The area itself is made by `command_sandbox.cache_environment`, which refuses one that isn't a folder of ours."""
+    area = cache_area(workspace, temp)
+    if not is_lasting_area(area):
+        if area.name == NO_LASTING_CACHE:
+            raise OSError(f"no cache for a work folder with no lasting identity outside a run: {workspace}")
+        return area
+    base, name = area.parent, area.name
     _private_root(base)
-    name = hashlib.sha256(_identity(workspace).encode()).hexdigest()[:16]
     stamp = base / f"{name}.used"
     try:
         fd = os.open(stamp, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         os.close(fd)
         os.utime(stamp, follow_symlinks=False)
     except OSError:
-        logger.warning("commands cache: the use of %s couldn't be stamped", base / name)
-    return base / name
+        logger.warning("commands cache: the use of %s couldn't be stamped", area)
+    return area
 
 
 def _private_root(path: Path) -> None:
@@ -183,7 +231,11 @@ def sweep_caches(*, now: float | None = None) -> tuple[list[str], list[str]]:
     left: list[str] = []
     try:
         root_fd = os.open(real(named.parent) / named.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError:
+    except FileNotFoundError:
+        return removed, left
+    except OSError as exc:      # a link or a file at its name: named once, here; each sandboxed command is refused
+        logger.warning("commands cache: %s isn't a folder of ours (%s); sandboxed commands are refused until it is "
+                       "removed", named, exc)
         return removed, left
     try:
         with os.scandir(root_fd) as entries:

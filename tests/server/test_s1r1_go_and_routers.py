@@ -104,6 +104,7 @@ async def test_a_delete_in_the_runs_own_temp_folder_by_its_path(gate, monkeypatc
     from server.services import execution_context, run_temp
     monkeypatch.setattr(run_temp, "folder", lambda key: tmp_path / "run-temp")
     monkeypatch.setattr(run_temp, "cache_area", lambda workspace: tmp_path / "commands-cache")
+    monkeypatch.setattr(run_temp, "is_lasting_area", lambda path: True)      # a lasting area (#1190 PR 2)
 
     async def folder():                 # #1190 (PR 2): the cache is the work folder's own area, so it needs one
         return tmp_path
@@ -389,6 +390,7 @@ async def test_the_cache_path_written_out_follows_the_same_rule(gate, monkeypatc
     from server.services import run_temp
     cache = "/zz/arslan-cache/commands"
     monkeypatch.setattr(run_temp, "cache_area", lambda workspace: cache)
+    monkeypatch.setattr(run_temp, "is_lasting_area", lambda path: True)      # a lasting area (#1190 PR 2)
 
     async def folder():                 # #1190 (PR 2): the cache is the work folder's own area, so it needs one
         return tmp_path
@@ -437,6 +439,7 @@ def cache(monkeypatch, tmp_path):
     """The commands cache at a fixed path, and a real work folder (the reader follows `cd` out of it)."""
     from server.services import run_temp
     monkeypatch.setattr(run_temp, "cache_area", lambda workspace: CACHE)
+    monkeypatch.setattr(run_temp, "is_lasting_area", lambda path: True)      # a lasting area (#1190 PR 2)
     work = tmp_path / "work"
     work.mkdir()
 
