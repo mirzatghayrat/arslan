@@ -108,6 +108,22 @@ this into `docs/releases/v0.1.66.md`.
   checked. It tells a file an include names that the command wrote from one that
   was there without a clock, and judges one an `includeIf` names whose condition is false now (`onbranch:release`) when
   the command writes it, not after a later command switches the branch (#1187).
+- Every command in the sandbox could read and write what other conversations' commands kept in their temp folders,
+  the server's own temp files, and the one download cache every command shared, so a command in one work folder could
+  plant a package that a build in another work folder then installed. Each run's temp folder, the server's temp area
+  and `verify`'s area are now closed to every other sandboxed process, and copies that keep a file's attributes
+  (Python's `copy2` and `copytree`) work inside them. Each work folder has a download cache of its own, closed to
+  commands in other folders; two conversations in the same work folder share it. The cost: each work folder's first
+  install downloads again, and disk use grows with the number of work folders until a cache unused for 30 days is
+  removed; a work folder on a USB stick, an SD card or a network share gets a fresh cache for each run, so every
+  install there downloads. The first start after the update removes the old shared cache (#1190).
+- After a Python run (`run_python`), Arslan's cleanup could change the permissions of a file of yours outside the
+  run's folder: through a second name for that file (a hard link) the code left in the run's folder, with no race
+  needed, or through a link put there at the right moment. The cleanup now changes nothing by name (#1225).
+- While a sandboxed command ran in a work folder, it could replace a folder there with a link to a place Arslan keeps
+  closed, and what Arslan read from it at that moment could come from the closed place: the file window, the task
+  check (whose result is sent to the model), the model's own listing (`list_dir`) and the attach-file tool. Each now
+  reads only the folder it opened and judged (#1195).
 
 ### Changes
 
@@ -234,7 +250,7 @@ this into `docs/releases/v0.1.66.md`.
   macOS's own programs such as sh, bash, perl or sleep, or no longer carries the command's marker). Until it's fixed,
   if a work folder holds a bare repository, look at its `hooks` folder and its `config` before you use git there after
   Arslan has run commands in that folder (#1194).
-- #1195 and #1194 also affect 0.1.65; they have not been measured on 0.1.64.
+- #1214, #1195 and #1194 also affect 0.1.65; they have not been measured on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
@@ -293,6 +309,10 @@ this into `docs/releases/v0.1.66.md`.
   of its choosing: it has to remove the folder's cache and put a link in its place in the moment the command starts.
   Before this version every command shared one cache, which was easier to misuse. This version tells you on the step
   when a command leaves a process running (#1208) (#1236).
+- After a Python run (`run_python`), the list of the files it made and their export as the run's downloads still read
+  the run's folder by path. A process its code left running can replace a folder there with a link at that moment,
+  and a file's size, or its contents, from outside the run's folder can then reach the model or the run's downloads,
+  as in 0.1.65 (#1231).
 - A delete command whose target Arslan can't follow still gets the card that says the delete is permanent, as in
   0.1.65, and under Full access runs where it leads, outside the working folder too: a target with a variable in it
   (`rm -rf $HOME/x`), a delete run through `sh -c` or `bash -c`, and a few other forms of the shell. A delete Arslan
