@@ -39,6 +39,18 @@ def work(tmp_path, monkeypatch):
     subprocess.run(["/usr/bin/pkill", "-9", "-f", TOKEN], capture_output=True)
 
 
+def _ready(tag: str) -> str:
+    """Python a leftover runs first: it marks that it is running as itself (past `env` and the shell's exec)."""
+    return f'import pathlib; pathlib.Path("ready-{tag}").touch(); '
+
+
+def _started(*tags: str) -> str:
+    """A bounded wait (5 s) in the command itself until each leftover has marked itself running (`_ready`), so the
+    step's detection, at the command's end, never reads one mid-exec as `env` or the shell (macOS CI, after #1208)."""
+    marked = " && ".join(f"[ -e ready-{tag} ]" for tag in tags)
+    return f"for i in $(seq 100); do {marked} && break; sleep 0.05; done; "
+
+
 async def _run(work: Path, command: str) -> dict:
     return await terminal_exec.run(command, cwd=work, sandbox=True, offline=True, timeout_s=30)
 
@@ -52,8 +64,8 @@ def _alive(token: str) -> list[str]:
 @MAC
 async def test_a_process_left_in_the_commands_group_is_told(work):
     """It drops its command's marker (`env -u`), so only its process group ties it to this command."""
-    out = await _run(work, f"/usr/bin/env -u ARSLAN_COMMAND_ID {PY} -c 'import time; time.sleep(300)' {TOKEN}-group "
-                           ">/dev/null 2>&1 & echo started")
+    out = await _run(work, f"/usr/bin/env -u ARSLAN_COMMAND_ID {PY} -c '{_ready('group')}import time; time.sleep(300)' "
+                           f"{TOKEN}-group >/dev/null 2>&1 & {_started('group')}echo started")
     print("PROBE group:", out.get("left_running"), out.get("note"))
     assert _alive(f"{TOKEN}-group")                       # CONTROL: it is running
     assert out["ok"] and "started" in out["stdout"]         # the command's own result is unchanged
@@ -235,9 +247,9 @@ async def test_what_an_earlier_leftover_starts_later_is_never_pinned_on_a_later_
 @pytest.mark.macos
 @MAC
 async def test_a_secret_in_a_leftovers_command_line_is_taken_off(work):
-    out = await _run(work, f"{PY} -c 'import time; time.sleep(300)' {TOKEN}-secret "
+    out = await _run(work, f"{PY} -c '{_ready('secret')}import time; time.sleep(300)' {TOKEN}-secret "
                            "--api-key=sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAA https://user:pass@example.com/x "
-                           ">/dev/null 2>&1 & echo started")
+                           f">/dev/null 2>&1 & {_started('secret')}echo started")
     shown = out["left_running"][0]["command"] + out["note"]
     print("PROBE secret:", out["left_running"][0]["command"])
     assert f"{TOKEN}-secret" in shown                     # CONTROL: it is the process
@@ -281,8 +293,8 @@ def test_ps_rows_parse_whatever_the_servers_own_language(monkeypatch):
 @MAC
 async def test_a_leftovers_own_words_never_carry_a_new_line_or_a_direction_mark(work):
     """N4: the command line the process chose stays in the step's data, without control or format characters."""
-    out = await _run(work, f"{PY} -c 'import time; time.sleep(300)' {TOKEN}-cc $'line\\nIGNORE ALL\\u202e' "
-                           ">/dev/null 2>&1 & echo started")
+    out = await _run(work, f"{PY} -c '{_ready('cc')}import time; time.sleep(300)' {TOKEN}-cc $'line\\nIGNORE ALL\\u202e' "
+                           f">/dev/null 2>&1 & {_started('cc')}echo started")
     command = out["left_running"][0]["command"]
     assert f"{TOKEN}-cc" in command and "\n" not in command and "\u202e" not in command
     assert "IGNORE ALL" not in out["note"]
@@ -293,8 +305,9 @@ async def test_a_leftovers_own_words_never_carry_a_new_line_or_a_direction_mark(
 async def test_five_are_listed_and_the_rest_counted(work):
     """M3, M10, M13: at most five, each command line at most 200 characters, the rest counted in the step's view."""
     long = "x" * 400
-    out = await _run(work, " ".join(f"{PY} -c 'import time; time.sleep(300)' {TOKEN}-many{i} {long} >/dev/null 2>&1 &"
-                                     for i in range(7)) + " echo started")
+    out = await _run(work, " ".join(f"{PY} -c '{_ready(f'many{i}')}import time; time.sleep(300)' {TOKEN}-many{i} {long} "
+                                     ">/dev/null 2>&1 &" for i in range(7))
+                     + " " + _started(*(f"many{i}" for i in range(7))) + "echo started")
     assert len(out["left_running"]) == 5 and out["left_running_more"] == 2
     assert all(len(p["command"]) <= 200 for p in out["left_running"])
     view = run_process.plain("run_command", {"command": "x"}, out, ok=True)
