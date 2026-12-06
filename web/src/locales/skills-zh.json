@@ -5,6 +5,10 @@
   },
   "designed-html-report": {
     "name": "设计版 HTML 报告",
-    "description": "将长篇报告、简报或方案制作成自带设计系统的单文件 HTML，而非纯 Markdown。"
+    "description": "带完整设计系统的报告或网页，只在你要求精美版或指定样式时使用。"
+  },
+  "html-report": {
+    "name": "HTML 报告",
+    "description": "报告和网页默认做成一个简洁的单文件页面。"
   }
 }

@@ -5,6 +5,10 @@
   },
   "designed-html-report": {
     "name": "Gestaltete HTML-Berichte",
-    "description": "Längere Berichte, Briefings oder Vorschläge als einzelne HTML-Datei mit Designsystem statt als reines Markdown erstellen."
+    "description": "Ein Bericht oder eine Seite mit vollem Designsystem, nur wenn Sie eine gestaltete Fassung verlangen."
+  },
+  "html-report": {
+    "name": "HTML-Berichte",
+    "description": "Berichte und HTML-Seiten als eine kompakte Einzeldatei: die Voreinstellung."
   }
 }
