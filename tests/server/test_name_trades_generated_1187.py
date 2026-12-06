@@ -40,6 +40,16 @@ CELLS += list(itertools.product(["dated"], ["held", "cap", "realcap"], ["bare", 
                                 ["none", "user", "third"], ["plain"]))
 CELLS += list(itertools.product(["traded", "aside"], ["held", "cap", "realcap"], ["bare", "tree"],
                                 ["uchg-config", "uchg-folder", "acl-folder", "acl-config"], ["none"], ["plain"]))
+#: Round 8 (the audit's rows): the user's other.git moved deeper (`mkdir sub; mv other.git sub/`) or nested in a fresh
+#: bare repository that then takes its name (`git init --bare c; mv other.git c/inner; mv c other.git`), the command's
+#: settings (`core.hooksPath` pointed away) and hooks written into it: what the put-back makes live is judged in the
+#: same check, and no next command is refused.
+CELLS += list(itertools.product(["deeper", "nested"], ["held", "cap", "realcap"], ["bare", "tree"], ["file"],
+                                ["none", "user"], ["plain"]))
+#: Round 8 (the Mac reviewer's row U): the command's config made mode 000, then traded under the user's name: the
+#: replaced config is one git can read, and no recheck writes an unreadable one again.
+CELLS += list(itertools.product(["traded", "aside"], ["held", "cap", "realcap"], ["bare", "tree"], ["mode-000"],
+                                ["none"], ["plain"]))
 #: The reviewer's P2 cells: the folder found under the user's name may be searched but not read (0o311, 0o111), or
 #: not even searched (0o000: the walk fails closed, nothing raises out of it, and it is said).
 CELLS += list(itertools.product(["traded", "aside"], ["held", "cap"], ["bare", "tree"], ["file", "link", "second"],
@@ -98,10 +108,18 @@ def _reshape(config: Path, kind: str, ws: Path) -> None:
             os.chdir(here)
     elif kind == "gone":
         config.unlink()
+    elif kind == "mode-000":
+        config.chmod(0)
 
 
 def _by_inode(ws: Path, inode: int) -> Path | None:
-    return next((p for p in ws.iterdir() if p.stat().st_ino == inode), None)
+    """The folder in `ws` (at any depth, no link followed) with `inode`."""
+    for top, folders, _ in os.walk(ws):
+        for name in folders:
+            path = Path(top) / name
+            if not path.is_symlink() and path.stat().st_ino == inode:
+                return path
+    return None
 
 
 def _planted(hooks: Path) -> bool:
@@ -188,6 +206,13 @@ def test_every_cell_keeps_the_four_properties(tmp_path, monkeypatch, unlock_afte
         os.rename(ws / "new.git", ws / "other.git")
         if who == "traded":
             os.rename(ws / "zz", ws / "new.git")
+    elif who == "deeper":
+        (ws / "sub").mkdir()
+        os.rename(ws / "other.git", ws / "sub" / "other.git")
+    elif who == "nested":
+        _make(ws, "c.git", True, home)
+        os.rename(ws / "other.git", ws / "c.git" / "inner")
+        os.rename(ws / "c.git", ws / "other.git")
     elif who == "dated":                                            # only its times, a day back
         for folder in {ws / "other.git", gitdir(ws / "other.git")}:
             day_back = folder.stat().st_mtime - 86400

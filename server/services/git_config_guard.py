@@ -303,7 +303,15 @@ def _folder_of(saved: Snapshot, path: Path) -> tuple[int, bool]:
     """The descriptor of `path`'s folder, and whether the caller closes it: held, else opened now (no link)."""
     if (fd := saved.held.get(path.parent)) is not None:
         return fd, False
-    fd = _open_dir(_real_spelling(path.parent, saved.folder))
+    try:
+        fd = _open_dir(_real_spelling(path.parent, saved.folder))
+    except (FileNotFoundError, NotADirectoryError):
+        # round 8: nothing under the name, and the folder it held is elsewhere in the work folder (moved deeper, nested
+        # in another repository): that folder, found by identity, is where its settings are read and put back
+        want = saved.snap_ids.get(path.parent)
+        if path.parent in saved.away and want is not None and (elsewhere := _find_by_id(saved, want)) is not None:
+            return elsewhere, True
+        raise
     if path.parent not in saved.unheld_ids and not _trusted(fd):
         return fd, True                         # round 7: identity uncertain there: by name, as main
     # #1187 round 2: another folder under that name (past the cap, a swap) gets nothing. Round 3: the first open
@@ -328,6 +336,50 @@ def _find_by_id(saved: Snapshot, want) -> int | None:
         if _fid(os.fstat(fd)) == want:
             return fd
         os.close(fd)
+    return _scan_for(saved, want)
+
+
+def _locate(saved: Snapshot, want) -> None:
+    """Round 8: the recorded folder `want` found by identity (held or not), so the check after the put-back surveys it
+    too where the walk can't go (nested in a bare repository): its hooks are judged by identity."""
+    if (fd := _find_by_id(saved, want)) is not None:
+        os.close(fd)
+
+
+def _scan_for(saved: Snapshot, want) -> int | None:
+    """#1187 round 8: the folder whose identity is `want`, looked for in the whole work folder (inside bare
+    repositories too, which the walk doesn't enter: a repository nested in another), no link followed, at most
+    `MAX_FOLDERS` folders; a descriptor (opened with no link in any component), else None. Found once, its name joins
+    the candidates."""
+    root = Path(os.path.realpath(saved.folder))
+    stack, seen = [root], 0
+    while stack and seen < MAX_FOLDERS:
+        here = stack.pop()
+        seen += 1
+        try:
+            with os.scandir(here) as found:
+                entries = list(found)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if _fid(st) == want:
+                try:
+                    fd = _open_dir(Path(entry.path))
+                except OSError:
+                    return None
+                if _fid(os.fstat(fd)) == want:
+                    saved.candidates.add(Path(entry.path))
+                    saved.located.add(Path(entry.path))
+                    return fd
+                os.close(fd)
+                return None
+            stack.append(Path(entry.path))
     return None
 
 
@@ -417,6 +469,11 @@ class Snapshot:
     held: dict[Path, int] = field(default_factory=dict)
     #: v5: the folders whose configs were put back through the folder held, which their path still was afterwards.
     settled: set[Path] = field(default_factory=set)
+    #: #1187 round 8: recorded names whose folder was already elsewhere (moved, nested, gone) when the check began:
+    #: the command's doing, never a process left running; and whether the check wrote any setting back (`wrote`).
+    away: set[Path] = field(default_factory=set)
+    located: set[Path] = field(default_factory=set)   # round 8: repositories `_scan_for` found (nested in a bare one)
+    wrote: list = field(default_factory=list)
     #: v5 rule 3: the repositories (real top) whose put-back couldn't be written: their pointer is still there.
     stuck: set[Path] = field(default_factory=set)
     #: #1187 round 2: an unheld config folder's (device, inode) at the snapshot; the put-back writes there only if the
@@ -1032,6 +1089,8 @@ class Outcome:
     #: #1187 round 6: recorded names now holding another of the repositories checked before the command (a trade, a
     #: rename onto it): each kept its own settings, found by identity wherever it is.
     traded: list[str] = field(default_factory=list)
+    #: #1187 round 8: recorded names whose repository is nowhere in the working folder now (moved out, removed).
+    left_folder: list[str] = field(default_factory=list)
     #: #1187 (P3): config names that held a folder: that folder renamed aside where it is, and the config written.
     configs_aside: list[str] = field(default_factory=list)
     #: #1161: what is in the quarantine folder under a name where the item checked was expected but isn't.
@@ -1106,6 +1165,8 @@ class Outcome:
                                 "executable bits where they are, and git doesn't run them"),
                 (self.configs_aside, "A git config's name held a folder, so Arslan renamed that folder aside where it is "
                                      "(nothing in it was changed) and wrote the config"),
+                (self.left_folder, "The repositories under these names before this command aren't in the working "
+                                   "folder any more, so Arslan wrote their settings nowhere"),
                 (self.traded, "Under these names is now another of the repositories Arslan checked before this command "
                               "(they were renamed or traded names); each kept its own settings, wherever it is now"),
                 (self.found_instead, "Under these names is now another folder than the repository Arslan checked "
@@ -1348,9 +1409,10 @@ def _restore(saved: Snapshot, outcome: Outcome | None) -> Outcome:
             outcome.configs_aside.extend(saved.configs_aside)
     if seen is not None:
         first = seen
-        if outcome.reverted or outcome.restored or outcome.replaced or outcome.found_instead:
+        if outcome.reverted or outcome.restored or outcome.replaced or outcome.found_instead or saved.wrote:
             try:                                      # judged on what git reads after the put-back
-                seen = _survey(_walk(saved.folder, saved.closed)[1])
+                walked = _walk(saved.folder, saved.closed)[1]   # round 8: and the user's repositories found by identity
+                seen = _survey(walked + sorted(p for p in saved.located if p not in walked))   # where the walk can't go
             except GuardError:
                 _every(outcome, seen, real, "git couldn't be asked again after a setting was put back")
         try:
@@ -1473,6 +1535,12 @@ def _put(outcome: Outcome, saved: Snapshot, path: Path, data: bytes | None, mode
     try:
         _write(saved, path, data, mode)
     except OSError as exc:
+        if path.parent in saved.away and exc.errno == errno.ELOOP:
+            # round 8: the repository this name held is in the working folder under no name Arslan can find (moved out,
+            # removed): nothing is written anywhere, nothing is put in the folder now under its name, and it is said
+            if (said := _relative(path.parent, saved.folder)) not in outcome.left_folder:
+                outcome.left_folder.append(said)
+            return False
         outcome.held.append(_relative(path, saved.folder))
         saved.stuck.add(_owner(saved, path))
         if saved.viewed and not saved.grant:          # G2 (under the grant, HR-1b's recheck refuses instead)
@@ -1482,9 +1550,12 @@ def _put(outcome: Outcome, saved: Snapshot, path: Path, data: bytes | None, mode
         if saved.grant:
             _keep_baseline(path, None if data is None else (data, mode))
         return False
+    saved.wrote.append(path)                    # round 8: what a put-back makes live is judged in this check
     held = saved.held.get(path.parent)
     recorded = held if held is not None else saved.unheld_ids.get(path.parent)
-    if not _still(saved, path.parent, recorded) and not _traded(saved, path.parent, recorded):
+    if path.parent in saved.away:               # round 8: written through the recorded folder, wherever it is now
+        pass
+    elif not _still(saved, path.parent, recorded) and not _traded(saved, path.parent, recorded):
         outcome.unresolved[_owner(saved, path)] = LEFT_RUNNING
         saved.stuck.add(_owner(saved, path))        # #1187 round 3: its pointer may be live: the hook-name rule
         return False
@@ -1531,12 +1602,18 @@ def _found_instead(saved: Snapshot, outcome: Outcome, path: Path, scratch: Path)
         return
     try:
         fd = _open_dir(_real_spelling(path.parent, saved.folder))
+    except (FileNotFoundError, NotADirectoryError):
+        saved.away.add(path.parent)             # round 8: the recorded folder isn't under its name any more
+        _locate(saved, want)
+        return
     except OSError:
-        return                                  # nothing there now (or a link): nothing git reads by that name
+        return                                  # a link under its name: nothing git reads by that name
     try:
         found = _fid(os.fstat(fd))
         if found == want:
             return
+        saved.away.add(path.parent)
+        _locate(saved, want)
         owner = _owner(saved, path)
         if found in saved.repo_ids:              # the user's own, under another of their names: its settings are its own
             if (said := _relative(path.parent, saved.folder)) not in outcome.traded:
@@ -1551,7 +1628,8 @@ def _found_instead(saved: Snapshot, outcome: Outcome, path: Path, scratch: Path)
         if stat.S_ISLNK(entry.st_mode):
             what = f"it was a link to {os.readlink(path.name, dir_fd=fd)}"
         elif stat.S_ISREG(entry.st_mode):
-            mode = stat.S_IMODE(entry.st_mode)
+            # round 8 (the Mac reviewer's row U): never a mode git can't read (000), which a recheck would write again
+            mode = stat.S_IMODE(entry.st_mode) | stat.S_IRUSR | stat.S_IWUSR
             try:
                 cfd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
             except OSError:
