@@ -9,7 +9,8 @@ environment (a source install, a dev server, a login session that sets them).
 What another process reads is the block of strings the process was started with, not the C `environ` array: unsetting
 a variable (`os.environ.pop`) or setting it again only moves pointers, and the bytes from the start stay readable. So
 `scrub()` finds the variables in that block itself, on macOS by reading this process's own `KERN_PROCARGS2` and
-finding where those strings are in memory (`_exec_strings`), whatever was done to `os.environ` before it ran. Off
+finding where those strings are in memory (`_place`, which confirms the place by the arguments' and variables'
+addresses before reading anything there but `argv[0]`), whatever was done to `os.environ` before it ran. Off
 macOS it doesn't: there the pass over the current `environ` reaches only the strings still in that block, so a variable
 unset or set again before the scrub stays readable (`/proc/<pid>/environ` on Linux). For each
 variable whose name reads as a secret (`_SECRET`: by name, see there) it:
@@ -67,26 +68,27 @@ def _procargs(libc, pid: int) -> bytes:
     return buf.raw[:size.value]
 
 
-def _exec_strings(libc) -> list[tuple[int, bytes]]:
-    """macOS: each string after the arguments in the block this process was started with (its environment, then the
-    system's own `key=value` strings), with its address, as `KERN_PROCARGS2` reads them: argc, the executable's path,
-    padding, the arguments, the rest. Placed by `argv[0]`, whose string must be where the block says; otherwise none."""
-    if sys.platform != "darwin":
-        return []
-    raw = _procargs(libc, os.getpid())
+def _place(raw: bytes, argv: list[int], environ: list[int]) -> list[tuple[int, bytes]]:
+    """Each string after the arguments in `raw` (this process's `KERN_PROCARGS2`: argc, the executable's path, padding,
+    the arguments, its environment, then the system's own `key=value` strings), with its address in memory, placed by
+    `argv` (the arguments' addresses, `_NSGetArgv`); none unless the placement is confirmed without reading memory
+    beyond `argv[0]`'s own string:
+    - `argv[0]`'s string there reads as the block says;
+    - every other argument's address is where the block puts it;
+    - no address in `environ` (the current one) falls inside the block anywhere but at the start of one of its strings;
+    - and one of those, an argument or a variable nothing has moved, confirms the placement beyond `argv[0]`'s content
+      (an identical copy of it elsewhere would place everything wrong)."""
     if len(raw) < 8:
         return []
     argc = int.from_bytes(raw[:4], sys.byteorder)
+    if argc < 1 or len(argv) < argc or not argv[0]:
+        return []
     at = raw.index(b"\0", 4)                          # past the executable's path
     while at < len(raw) and raw[at] == 0:            # and its padding
         at += 1
-    libc._NSGetArgv.restype = ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
-    first = libc._NSGetArgv().contents[0]
-    end = raw.index(b"\0", at)
-    if not first or ctypes.string_at(first, end - at) != raw[at:end]:
-        return []                                    # not the layout measured: leave the block as it is
-    pos = at
+    offsets, pos = [], at
     for _ in range(argc):
+        offsets.append(pos)
         pos = raw.index(b"\0", pos) + 1
     found = []
     while pos < len(raw):
@@ -95,9 +97,45 @@ def _exec_strings(libc) -> list[tuple[int, bytes]]:
             continue
         end = raw.find(b"\0", pos)
         end = len(raw) if end < 0 else end
-        found.append((first + pos - at, raw[pos:end]))
+        found.append((pos, raw[pos:end]))
         pos = end + 1
-    return found
+    base = argv[0] - at                              # the address of offset 0, were raw in memory from there
+    if ctypes.string_at(argv[0], raw.index(b"\0", at) - at) != raw[at:raw.index(b"\0", at)]:
+        return []
+    if any(argv[i] != base + offsets[i] for i in range(1, argc)):
+        return []
+    starts = {base + o for o in offsets} | {base + o for o, _ in found}
+    inside = [p for p in environ if base + 4 <= p < base + len(raw)]
+    if any(p not in starts for p in inside):
+        return []
+    if argc == 1 and not inside:
+        return []                                    # nothing beyond argv[0]'s content confirms where the block is
+    return [(base + o, text) for o, text in found]
+
+
+def _exec_strings(libc) -> list[tuple[int, bytes]]:
+    """macOS: the block this process was started with, placed (`_place`); none when it can't be."""
+    if sys.platform != "darwin":
+        return []
+    raw = _procargs(libc, os.getpid())
+    if len(raw) < 8:
+        return []
+    argc = int.from_bytes(raw[:4], sys.byteorder)
+    libc._NSGetArgv.restype = ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
+    pointers = libc._NSGetArgv().contents
+    argv = [pointers[i] or 0 for i in range(argc)]
+    return _place(raw, argv, [address for address, _ in _current(libc)])
+
+
+def _current(libc) -> list[tuple[int, bytes]]:
+    """The current `environ`: each string's address and bytes."""
+    environ = _environ(libc)
+    slots = ctypes.cast(environ, ctypes.POINTER(ctypes.c_void_p))
+    current, i = [], 0
+    while environ[i]:
+        current.append((slots[i], environ[i]))
+        i += 1
+    return current
 
 
 def _environ(libc):
@@ -144,23 +182,18 @@ def scrub() -> list[str]:
         started = _exec_strings(libc)
     except Exception:  # noqa: BLE001 — the second pass then says so
         pass
-    names = secret_names([*os.environ, *(e.partition(b"=")[0].decode(errors="replace") for _, e in started)])
+    # Names as the OS has them: one that isn't UTF-8 is a str with surrogates here (os.fsencode gives its bytes back).
+    names = secret_names([*os.environ, *(os.fsdecode(e.partition(b"=")[0]) for _, e in started)])
     if not names:
         return _done
-    wanted = {n.encode() for n in names}
+    wanted = {os.fsencode(n) for n in names}
     unsure: set[str] = set()
     try:                                             # 1. the current environ, whatever the block from the start does
-        environ = _environ(libc)
-        slots = ctypes.cast(environ, ctypes.POINTER(ctypes.c_void_p))
-        current, i = [], 0
-        while environ[i]:
-            current.append((slots[i], environ[i]))
-            i += 1
-        _overwrite(current, wanted)
+        _overwrite(_current(libc), wanted)
         libc.unsetenv.argtypes = [ctypes.c_char_p]
         libc.setenv.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
         for name in names:
-            if libc.unsetenv(name.encode()) == 0:
+            if libc.unsetenv(os.fsencode(name)) == 0:
                 _done.append(name)
         needed = [n for n in _done if n in NEEDED]      # never the names of the user's own secrets
         if needed:
@@ -171,10 +204,10 @@ def scrub() -> list[str]:
     if sys.platform == "darwin":                     # 2. the block from the start, what another process reads
         try:
             if not started:
-                raise LookupError("the block from the start wasn't found")
+                raise LookupError("the block from the start wasn't found or couldn't be placed")
             hit = _overwrite(started, wanted)
             there = {e.partition(b"=")[0] for _, e in started}
-            unsure.update(n for n in names if n.encode() in there and n.encode() not in hit)
+            unsure.update(n for n in names if os.fsencode(n) in there and os.fsencode(n) not in hit)
         except Exception:  # noqa: BLE001
             unsure.update(names)
     if unsure:
@@ -186,7 +219,8 @@ def _unsure(names: list[str]) -> None:
     if names:
         logging.getLogger(__name__).warning(
             "Couldn't take %s off this process's environment where other processes of this user read it (#1214): "
-            "they may stay readable there while the server runs", ", ".join(names))
+            "they may stay readable there while the server runs",
+            ", ".join(os.fsencode(n).decode("ascii", "backslashreplace") for n in names))
 
 
 def inherited(drop=(), keep=()) -> dict[str, str]:

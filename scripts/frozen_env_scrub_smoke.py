@@ -17,6 +17,7 @@ the token and took its names from `os.environ` (#1217 at 3393a5df1): the smoke f
 from __future__ import annotations
 
 import ctypes
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -41,6 +42,22 @@ def environment_of(pid: int) -> dict[str, str]:
     return dict(s.decode(errors="replace").split("=", 1) for s in strings[1 + argc:] if b"=" in s)
 
 
+def _descendants(pid: int) -> list[int]:
+    found, todo = [], [pid]
+    while todo:
+        done = subprocess.run(["/usr/bin/pgrep", "-P", str(todo.pop())], capture_output=True, text=True)
+        children = [int(c) for c in done.stdout.split()]
+        found += children
+        todo += children
+    return found
+
+
+def _listens(pid: int) -> bool:
+    done = subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"],
+                          capture_output=True, text=True)
+    return "n" in done.stdout
+
+
 def main() -> None:
     binary = Path(sys.argv[1]).resolve()
     temp = Path(tempfile.gettempdir()).resolve()
@@ -51,11 +68,17 @@ def main() -> None:
         process, client, _token = start(binary, Path(folder), secret=SECRET, extra={"ARSLAN_API_TOKEN": TOKEN,
                                                                                         "MY_SERVICE_API_KEY": USERS})
         try:
-            seen = environment_of(process.pid)
-            for name, value in (("ARSLAN_SECRET_KEY", SECRET), ("ARSLAN_API_TOKEN", TOKEN),
-                                ("MY_SERVICE_API_KEY", USERS)):
-                if seen.get(name) != "x" * len(value):
-                    raise SystemExit(f"FAIL: {name} is readable in the frozen sidecar's environment")
+            # The pid started is the one serving (no bootloader child does it in its place), and it and every
+            # process under it read `x…` or nothing for each value.
+            if not _listens(process.pid):
+                raise SystemExit("FAIL: the process started isn't the one listening")
+            for pid in [process.pid, *_descendants(process.pid)]:
+                seen = environment_of(pid)
+                for name, value in (("ARSLAN_SECRET_KEY", SECRET), ("ARSLAN_API_TOKEN", TOKEN),
+                                    ("MY_SERVICE_API_KEY", USERS)):
+                    if seen.get(name, "x" * len(value)) != "x" * len(value) or value in seen.values():
+                        raise SystemExit(f"FAIL: {name} is readable in the frozen sidecar's environment (pid "
+                                         f"{'started' if pid == process.pid else 'under it'})")
             assert client.get("/api/v1/settings").status_code == 200
         finally:
             client.close()

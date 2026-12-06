@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 from server import env_scrub
+from server.env_scrub import _overwrite, _place
 from server.services import git_changes
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -410,3 +411,120 @@ def test_with_nothing_taken_off_the_environment_is_passed_on_whole(monkeypatch):
 ])
 def test_which_names_read_as_secrets(name, secret):
     assert (env_scrub.secret_names([name]) == [name]) is secret
+
+
+# ── names the OS has that aren't UTF-8 ─────────────────────────────────────────────────────────────────────────────
+
+ODD = os.fsdecode(b"MY_\xff_TOKEN")          # a secret's name that isn't UTF-8 (the Mac max review on 70b4e8b1d)
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_a_name_that_isnt_utf8_neither_stops_the_scrub_nor_stays_readable(tmp_path):
+    env = {**_environment(tmp_path), ODD: "z" * 30}
+    script = ("import json, subprocess, sys\nfrom server import env_scrub\ntaken = env_scrub.scrub()\n"
+              "show = [sys.executable, '-I', '-c', 'import os, sys; sys.stdout.write(repr(sorted(os.environb)))']\n"
+              "print(json.dumps([len(taken), subprocess.run(show, capture_output=True, text=True).stdout]),"
+              " flush=True)\nsys.stdin.read()\n")
+    proc = subprocess.Popen([sys.executable, "-c", script], cwd=ROOT, env=env, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        taken, child = json.loads(proc.stdout.readline())
+        raw = _raw_block(proc.pid)
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=30)
+    assert taken == len(SECRETS) + 1
+    assert "b'MY_\\xff_TOKEN'" not in child and "b'ARSLAN_SECRET_KEY'" not in child, child
+    assert b"z" * 30 not in raw and KEY.encode() not in raw and TOKEN.encode() not in raw
+    assert b"MY_\xff_TOKEN=" + b"x" * 30 in raw
+
+
+def _raw_block(pid: int) -> bytes:
+    libc = ctypes.CDLL(None, use_errno=True)
+    buf = ctypes.create_string_buffer(1 << 20)
+    size = ctypes.c_size_t(1 << 20)
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    assert libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) == 0, ctypes.get_errno()
+    return buf.raw[:size.value]
+
+
+# ── placing the block from the start (`_place`), and writing only what is still there (`_overwrite`) ───────────────
+
+def _block(args: list[bytes], env: list[bytes]):
+    """A block laid out as KERN_PROCARGS2 gives it, in memory: (raw, the buffer, each argument's and variable's
+    address)."""
+    path = b"/usr/bin/exe\0\0\0\0"
+    strings = path + b"".join(a + b"\0" for a in args) + b"".join(e + b"\0" for e in env) + \
+        b"\0ptr_munge=\0"
+    raw = len(args).to_bytes(4, sys.byteorder) + strings
+    buf = ctypes.create_string_buffer(strings, len(strings))
+    base = ctypes.addressof(buf) - 4                 # raw offset o is at base + o
+    first = 4 + len(path)
+    addresses, pos = [], first
+    for text in [*args, *env]:
+        addresses.append(base + pos)
+        pos += len(text) + 1
+    return raw, buf, addresses[:len(args)], addresses[len(args):]
+
+
+def test_the_block_is_placed_when_its_arguments_and_variables_are_where_it_says():
+    raw, buf, argv, env = _block([b"exe", b"-c"], [b"PLAIN=1", b"A_TOKEN=abc"])
+    placed = _place(raw, argv, [env[0]])
+    texts = {text: address for address, text in placed}
+    assert texts[b"A_TOKEN=abc"] == env[1] and ctypes.string_at(env[1], 11) == b"A_TOKEN=abc"
+    assert b"ptr_munge=" in texts
+
+
+def test_with_argv0_reading_otherwise_nothing_is_placed():
+    raw, buf, argv, env = _block([b"exe", b"-c"], [b"A_TOKEN=abc"])
+    other = ctypes.create_string_buffer(b"not\0")
+    assert _place(raw, [ctypes.addressof(other), argv[1]], env) == []
+
+
+def test_with_argv0_changed_in_memory_since_it_was_read_nothing_is_placed():
+    """Its address is right, but what is there isn't what the block read (rewritten in place since, as a process title
+    can be): nothing is trusted to be where it was read."""
+    raw, buf, argv, env = _block([b"exe", b"-c"], [b"A_TOKEN=abc"])
+    ctypes.memmove(argv[0], b"EXE", 3)
+    assert _place(raw, argv, env) == []
+
+
+def test_with_argv0_at_an_identical_copy_nothing_is_placed():
+    raw, buf, argv, env = _block([b"exe", b"-c"], [b"A_TOKEN=abc"])
+    copy = ctypes.create_string_buffer(b"exe\0")
+    assert _place(raw, [ctypes.addressof(copy), argv[1]], env) == []           # its argument isn't where it says
+    raw1, buf1, argv1, env1 = _block([b"exe"], [b"A_TOKEN=abc"])
+    assert _place(raw1, [ctypes.addressof(copy)], env1) == []                  # one argument: nothing else agrees
+
+
+def test_a_variable_pointing_inside_the_block_but_not_at_a_string_places_nothing():
+    raw, buf, argv, env = _block([b"exe", b"-c"], [b"A_TOKEN=abc"])
+    assert _place(raw, argv, [env[0] + 2]) == []
+
+
+def test_with_one_argument_a_variable_where_the_block_says_confirms_it():
+    raw, buf, argv, env = _block([b"exe"], [b"PLAIN=1", b"A_TOKEN=abc"])
+    assert [t for _, t in _place(raw, argv, [env[0]])][:2] == [b"PLAIN=1", b"A_TOKEN=abc"]
+    assert _place(raw, argv, []) == []
+
+
+def test_only_bytes_still_as_read_are_overwritten():
+    buf = ctypes.create_string_buffer(b"K_TOKEN=abc")
+    address = ctypes.addressof(buf)
+    assert _overwrite([(address, b"K_TOKEN=xyz")], {b"K_TOKEN"}) == set()     # not what was read: nothing written
+    assert buf.value == b"K_TOKEN=abc"
+    assert _overwrite([(address, b"K_TOKEN=abc")], {b"K_TOKEN"}) == {b"K_TOKEN"}
+    assert buf.value == b"K_TOKEN=xxx"
+    assert _overwrite([(address, b"K_TOKEN=abc")], {b"K_TOKEN"}) == {b"K_TOKEN"}  # already: vouched for, not rewritten
+
+
+def test_the_frozen_entry_scrubs_before_it_does_anything_else():
+    """`main()`'s first two statements: the import and the call, before `_sanitize_env` and every mode (#1217)."""
+    import ast
+    tree = ast.parse((ROOT / "packaging" / "server_entry.py").read_text())
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    first, second = main.body[:2]
+    assert isinstance(first, ast.ImportFrom) and first.module == "server" and first.names[0].name == "env_scrub"
+    call = second.value
+    assert isinstance(call, ast.Call) and ast.unparse(call.func) == "env_scrub.scrub"
