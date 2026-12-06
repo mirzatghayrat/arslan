@@ -20,7 +20,7 @@ from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text  # HR-1's 
 
 #: #1162: the base's and every preset's last three rules, the Trash closed (the home folder's is <T>/home/.Trash here).
 #: #1188, #1190: just before them, the per-user temp folder's roots closed (`close_private`): the runs', verify's and the
-#: server's (<T>/runs, <T>/verify and <T>/server here), in that order.
+#: server's and the commands caches' (<T>/runs, <T>/verify, <T>/server and <T>/caches here), in that order.
 
 
 def _closed(root: str) -> str:
@@ -30,7 +30,7 @@ def _closed(root: str) -> str:
             f'(deny process-exec {inside})\n(deny network-outbound {inside})\n')
 
 
-VERIFY = _closed("runs") + _closed("verify") + _closed("server")
+VERIFY = _closed("runs") + _closed("verify") + _closed("server") + _closed("caches")
 TRASH = VERIFY + ('(deny file-read* file-read-metadata file-write* file-map-executable (subpath "<T>/home/.Trash") '
          '(regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n'
          '(deny process-exec (subpath "<T>/home/.Trash") (regex #"/\\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"))\n'
@@ -57,7 +57,8 @@ def _fixed_home_and_caches(T, monkeypatch):
     (next to the runs' root): fixed under <T>, so the texts don't depend on this machine."""
     from server.services import run_temp
     monkeypatch.setattr(Path, "home", lambda: Path(os.path.realpath(T)) / "home")
-    monkeypatch.setattr(run_temp, "cache", lambda preset: Path(os.path.realpath(T)) / f"cache-{preset}")
+    monkeypatch.setattr(run_temp, "cache_root", lambda: Path(os.path.realpath(T)) / "caches")         # #1190 (PR 2)
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: Path(os.path.realpath(T)) / "caches" / "area")
     monkeypatch.setattr(run_temp, "verify_root", lambda: Path(os.path.realpath(T)) / "verify")     # #1188
     monkeypatch.setattr(run_temp, "root", lambda: Path(os.path.realpath(T)) / "runs")              # #1190
     monkeypatch.setattr(run_temp, "server_root", lambda: Path(os.path.realpath(T)) / "server")
@@ -246,8 +247,8 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (deny network-bind network-inbound)
 (deny appleevent-send)
 (deny user-preference-write)
-(deny file-read* file-write* file-map-executable (subpath "<T>/cache-commands"))
-(deny network-outbound (subpath "<T>/cache-commands"))
+(deny file-read* file-write* file-map-executable (subpath "<T>/caches"))
+(deny network-outbound (subpath "<T>/caches"))
 (deny file-read* file-write* file-map-executable (subpath "<T>/prot") (literal "<T>/prot.key"))
 (deny network-outbound (subpath "<T>/prot") (literal "<T>/prot.key"))
 """ + TRASH + """(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))
@@ -280,8 +281,8 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (deny appleevent-send)
 (deny user-preference-write)
 (deny network*)
-(deny file-read* file-write* file-map-executable (subpath "<T>/cache-commands"))
-(deny network-outbound (subpath "<T>/cache-commands"))
+(deny file-read* file-write* file-map-executable (subpath "<T>/caches"))
+(deny network-outbound (subpath "<T>/caches"))
 (deny file-read* file-write* file-map-executable (subpath "<T>/prot") (literal "<T>/prot.key"))
 (deny network-outbound (subpath "<T>/prot") (literal "<T>/prot.key"))
 """ + TRASH + """(deny file-read* file-write* (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/(pty|tty)[p-w][0-9a-f]$"))

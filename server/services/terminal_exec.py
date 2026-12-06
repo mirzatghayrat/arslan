@@ -426,8 +426,13 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
     proxy_port = None
     decided: dict = {}          # #1149 review: whether its profile went online (`command_sandbox.wrapper`)
     if sandbox:
-        cache = run_temp.cache("commands") if private is None else Path(private) / "cache"     # #1188: verify's own
-        env.update(command_sandbox.cache_environment(cache))     # SBX-5 §1c: its own cache
+        # #1188: verify's own; #1190 (PR 2): else the work folder's own area of the commands cache
+        try:
+            cache = run_temp.use_cache_area(cwd, tmp) if private is None else Path(private) / "cache"
+            env.update(command_sandbox.cache_environment(cache))     # SBX-5 §1c: its own cache
+        except OSError as exc:      # #1190 (PR 2): a link or a file where its cache goes: refused, and it says so
+            return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd), "sandbox": "workspace",
+                    "code": "cache_unusable", "error": f"not started: the commands cache isn't usable ({exc})"}
         env.update(command_sandbox.tool_environment(cache))      # E16: uv's and pipx's tool folders
         # SBX-6: online, the sandbox lets TCP out only to Arslan's local proxy, and the child is told to use
         # it (below, with its token); dev servers on loopback are reached directly. No proxy means the profile is offline.

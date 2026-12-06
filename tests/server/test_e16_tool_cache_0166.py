@@ -154,7 +154,7 @@ async def test_a_git_file_git_cannot_read_still_stops_the_command(ws):
 @pytest.mark.macos
 @seatbelt
 async def test_the_tool_folders_point_into_the_commands_cache_and_an_assignment_wins(ws):
-    cache = run_temp.cache("commands")
+    cache = run_temp.cache_area(ws)                   # #1190 (PR 2): the work folder's own area
     shown = await _run('printf "%s\\n" "$UV_TOOL_DIR" "$UV_TOOL_BIN_DIR" "$PIPX_HOME" "$PIPX_BIN_DIR" "$PIPX_MAN_DIR"', ws)
     assert shown["ok"], shown
     assert shown["stdout"].split() == [str(cache / name.lower()) for name in command_sandbox.TOOL_ENV]

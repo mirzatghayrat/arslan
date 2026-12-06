@@ -9,7 +9,7 @@ from server.services import command_sandbox, execution_context, run_temp, termin
 
 def _record(seen: list) -> None:
     product = getattr(run_temp.root, "__wrapped__", run_temp.root)      # the product's own rule, without the suite's
-    seen.append({"product": str(product()), "suite": str(run_temp.root()), "cache": str(run_temp.cache("commands"))})
+    seen.append({"product": str(product()), "suite": str(run_temp.root()), "cache": str(run_temp.cache_root())})
 
 
 async def _a_run(tmp_path, run_id: int) -> None:
@@ -19,7 +19,7 @@ async def _a_run(tmp_path, run_id: int) -> None:
     run_temp.finish(run_id)                                              # the run ended
     outside = await terminal_exec.run("true", cwd=tmp_path)             # a command outside any run
     assert outside["ok"], outside
-    command_sandbox.cache_environment(run_temp.cache("commands"))       # the commands' cache, as a sandboxed run makes it
+    command_sandbox.cache_environment(run_temp.cache_area(tmp_path))    # a work folder's cache, as a sandboxed run makes it
 
 
 async def test_a_run_for_each_of_two_data_folders(tmp_path, monkeypatch):

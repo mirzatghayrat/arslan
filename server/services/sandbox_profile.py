@@ -166,10 +166,10 @@ def close_trash(rules: Profile) -> None:
 def private_roots() -> dict[str, Path]:
     """#1190: the roots in the per-user temp folder that every profile closes (`close_private`), by the name of the
     argument that reopens a profile's own area in each: the runs' root (`run_temp.root`), verify's root (#1188) and the
-    server's own temp root (`run_temp.server_root`)."""
+    server's own temp root (`run_temp.server_root`); PR 2: and the commands caches' root (`run_temp.cache_root`)."""
     from server.services import run_temp
     return {"own_run": real(run_temp.root()), "own_verify": real(run_temp.verify_root()),
-            "own_server": real(run_temp.server_root())}
+            "own_server": real(run_temp.server_root()), "own_cache": real(run_temp.cache_root())}
 
 
 def _own_areas(root: Path, owns: Iterable[Path | None]) -> list[Path]:
@@ -185,8 +185,20 @@ def _own_areas(root: Path, owns: Iterable[Path | None]) -> list[Path]:
     return out
 
 
+_CACHE_AREA = re.compile(r"[0-9a-f]{16}(-run)?")       # a lasting area, or a run's own (`run_temp.run_cache`)
+
+
+def _own_cache_area(root: Path, own: Path | None) -> list[Path]:
+    """#1190 (PR 2): a command's cache area is reopened only by its own name, as given (`run_temp.cache_area`, never
+    resolved): a 16-hex name directly in the root. A link at that name to another folder's area reopens nothing of it
+    (seatbelt judges the resolved path, which stays closed); anything else reopens nothing."""
+    if own is None or own.parent != root or not _CACHE_AREA.fullmatch(own.name):
+        return []
+    return [own]
+
+
 def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Path | None = None,
-                  own_server: Iterable[Path] = ()) -> None:
+                  own_server: Iterable[Path] = (), own_cache: Path | None = None) -> None:
     """#1190, #1188's `close_verify` for every root Arslan keeps in the per-user temp folder (`private_roots`): each is
     closed to reading, listing, writing, running a program from it and connecting to a socket in it, but for the
     profile's own area there, which is left as the rest of the profile has it:
@@ -195,7 +207,9 @@ def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Pa
       it leaves still read and write it; another run's folder, and the root's listing, stay closed;
     - `own_verify`: a verify run's own area (`project_verify`);
     - `own_server`: a sandboxed helper's own scratch in the server's temp area (run_python, the artifact check, the git
-      guard's view, ssh's folder and key).
+      guard's view, ssh's folder and key);
+    - `own_cache` (PR 2): a command's commands cache, its work folder's area (`run_temp.cache_area`); another work
+      folder's area, and the shared cache an earlier version left, stay closed.
 
     Each is named as a subpath whether or not it is there yet, so a process started before it is made is closed out of
     it too. A root's own metadata stays readable (a step on the way to an own area), its listing doesn't. An own area
@@ -204,9 +218,10 @@ def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Pa
     broke `shutil.copy2` and `copytree`, which always call chflags); its cleanup clears them first, outside the sandbox
     (`project_verify._remove_tree`), so they can't make it fail. The base and each preset call this after all their allows, just before `close_trash` (the Trash stays the last
     rule), so no grant reopens a root; `test_private_temp_1190` walks every function that writes a profile."""
-    owns = {"own_run": [own_run], "own_verify": [own_verify], "own_server": list(own_server)}
+    owns = {"own_run": [own_run], "own_verify": [own_verify], "own_server": list(own_server),
+            "own_cache": [own_cache]}
     for name, root in private_roots().items():
-        areas = _own_areas(root, owns[name])
+        areas = _own_cache_area(root, own_cache) if name == "own_cache" else _own_areas(root, owns[name])
         inside = f"(require-all {subpath(root)} (require-not {literal(root)})"
         inside += "".join(f" (require-not {subpath(area)})" for area in areas) + ")"
         rules.deny(TRASH_OPERATIONS, inside)
@@ -268,6 +283,7 @@ def default_deny_profile(
     verify_own: Path | None = None,
     own_run: Path | None = None,
     own_server: Iterable[Path] = (),
+    own_cache: Path | None = None,
 ) -> str:
     """SBX-2's candidate preset; no product entry point uses it yet.
 
@@ -387,6 +403,6 @@ def default_deny_profile(
             rules.deny("file-read* file-write* file-map-executable", *filters)
             rules.deny("network-outbound", *filters)
     # #1188, #1190: the per-user temp folder's roots, whatever is writable or readable above
-    close_private(rules, own_run=own_run, own_verify=verify_own, own_server=own_server)
+    close_private(rules, own_run=own_run, own_verify=verify_own, own_server=own_server, own_cache=own_cache)
     close_trash(rules)                  # #1162: every Trash, whatever is writable or readable above
     return rules.text()
