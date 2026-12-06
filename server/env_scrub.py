@@ -197,8 +197,17 @@ def _scrub(done: list[str]) -> None:
         started = _exec_strings(libc)
     except Exception:  # noqa: BLE001 — the second pass then says so
         pass
+    # On Linux, what another process reads (/proc/self/environ) also names what was unset before the scrub: the
+    # read-back after pass 1 must look for those names too (the audit on 4233244c4).
+    block = b""
+    if sys.platform.startswith("linux"):
+        try:
+            block = Path("/proc/self/environ").read_bytes()
+        except Exception:  # noqa: BLE001 — the read-back then says so
+            pass
     # Names as the OS has them: one that isn't UTF-8 is a str with surrogates here (os.fsencode gives its bytes back).
-    names = secret_names([*os.environ, *(os.fsdecode(e.partition(b"=")[0]) for _, e in started)])
+    names = secret_names([*os.environ, *(os.fsdecode(e.partition(b"=")[0]) for _, e in started),
+                          *(os.fsdecode(e.partition(b"=")[0]) for e in block.split(b"\0") if b"=" in e)])
     if not names:
         return
     wanted = {os.fsencode(n) for n in names}

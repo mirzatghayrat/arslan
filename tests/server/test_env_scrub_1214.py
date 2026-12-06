@@ -244,6 +244,8 @@ from server import env_scrub
 step = sys.argv[1] if len(sys.argv) > 1 else "-"
 if step == "pop":
     os.environ.pop("ARSLAN_API_TOKEN")
+elif step == "set":
+    os.environ["ARSLAN_SECRET_KEY"] = "r" * 40
 elif step != "-":
     def broken(*a, **k):
         raise RuntimeError("injected")
@@ -253,7 +255,7 @@ elif step != "-":
     kept = getattr(where, name)
     setattr(where, name, broken)
 taken = env_scrub.scrub()
-if step not in ("-", "pop"):
+if step not in ("-", "pop", "set"):
     setattr(where, name, kept)                 # for what this script does next
 show = [sys.executable, "-I", "-c", "import json, os; print(json.dumps({os.fsencode(k).decode('ascii', "
         "'backslashreplace'): os.fsencode(v).decode('ascii', 'backslashreplace') for k, v in os.environ.items()}))"]
@@ -295,6 +297,23 @@ def test_on_linux_a_secret_unset_before_the_scrub_is_named_in_the_warning(tmp_pa
                           capture_output=True, text=True)
     warning = [line for line in done.stderr.splitlines() if "Couldn't take" in line]
     assert len(warning) == 1 and "ARSLAN_API_TOKEN" in warning[0] and TOKEN not in done.stderr, done.stderr[-800:]
+
+
+def test_a_secret_set_again_before_the_scrub_is_overwritten_or_named_on_any_platform(tmp_path):
+    """Unmarked, so the Linux job runs it whatever the pop row does: set again, the value from the start is left where
+    another process reads it unless the scrub reaches it there. macOS overwrites it (pass 2), so nothing is said;
+    Linux doesn't, so the read-back names it. Never a value in the log."""
+    done = subprocess.run([sys.executable, "-c", _NEUTRAL, "set"], cwd=ROOT, env=_environment(tmp_path),
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-800:]
+    taken, child = json.loads(done.stdout)
+    assert sorted(taken) == sorted(SECRETS) and not set(SECRETS) & set(child)
+    warning = [line for line in done.stderr.splitlines() if "Couldn't take" in line]
+    if sys.platform == "darwin":
+        assert warning == [], done.stderr[-800:]
+    else:
+        assert len(warning) == 1 and "ARSLAN_SECRET_KEY" in warning[0], done.stderr[-800:]
+    assert KEY not in done.stderr and "r" * 40 not in done.stderr
 
 
 def test_the_warning_names_a_name_that_isnt_utf8_without_raising(caplog):
