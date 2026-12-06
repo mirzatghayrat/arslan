@@ -413,7 +413,7 @@ def pin_root(ws_root):
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def open_inside(pin, parts, *, make: bool = False) -> int:
+def open_inside(pin, parts, *, make: bool = False, mode: int = 0o777) -> int:
     """SBX-9: a descriptor on the folder `<pinned working folder>/parts...`, walked from the pin's own descriptor (never
     the root reopened by its path) one name at a time: each opened `O_NOFOLLOW` relative to the one before (a link at
     any step is refused, never followed), and with `make` a missing one made there first (`mkdir(dir_fd=...)`,
@@ -426,7 +426,7 @@ def open_inside(pin, parts, *, make: bool = False) -> int:
                 raise PathEscape(f"not a folder name: {part!r}")
             if make:
                 try:
-                    os.mkdir(part, 0o777, dir_fd=fd)
+                    os.mkdir(part, mode, dir_fd=fd)
                 except FileExistsError:
                     pass
             try:
@@ -483,16 +483,11 @@ def sub_folder(ws_root: Path, names) -> Path:
         parts = [part for name in names for part in (SUB_DIR, name)]
         if not parts or any(not part or part in (".", "..") or "/" in part or part != part.strip() for part in parts):
             raise PathEscape(f"not a sub-session folder name: {list(names)}")
-        path = root
-        for part in parts:
-            path = path / part
-            try:
-                os.mkdir(path, 0o755)                # never follows a link: an existing one is EEXIST, judged below
-            except FileExistsError:
-                pass
-            st = os.lstat(path)
-            if not stat.S_ISDIR(st.st_mode):
-                raise PathEscape(f"refusing a sub-session folder that isn't a plain folder: {path}")
+        # #1228: made and walked through descriptors from the pin's own (mkdirat, then openat O_NOFOLLOW), never by
+        # path: a sandboxed command can write the work folder, and what it left running can swap a folder on the way
+        # for a link after a check by path. A link, a file or another folder on the way is refused (PathEscape).
+        os.close(open_inside(pinned, parts, make=True, mode=0o755))
+        path = root.joinpath(*parts)
         _same_spelling(path, parts)
         if resolve_in_workspace(str(path), root, for_write=True, pin=pinned) != path:
             raise PathEscape(f"refusing a sub-session folder that resolves elsewhere: {path}")
