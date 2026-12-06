@@ -75,7 +75,7 @@ def _place(raw: bytes, argv: list[int], environ: list[int]) -> list[tuple[int, b
     the arguments, its environment, then the system's own `key=value` strings), with its address in memory, placed by
     `argv` (the arguments' addresses, `_NSGetArgv`); none unless the placement is confirmed without reading memory
     beyond `argv[0]`'s own string:
-    - `argv[0]`'s string there reads as the block says;
+    - `argv[0]`'s string there, read to its own NUL (never past a shorter one), reads as the block says;
     - every other argument's address is where the block puts it;
     - no address in `environ` (the current one) falls inside the block anywhere but at the start of one of its strings;
     - and one of those, an argument or a variable nothing has moved, confirms the placement beyond `argv[0]`'s content
@@ -102,7 +102,7 @@ def _place(raw: bytes, argv: list[int], environ: list[int]) -> list[tuple[int, b
         found.append((pos, raw[pos:end]))
         pos = end + 1
     base = argv[0] - at                              # the address of offset 0, were raw in memory from there
-    if ctypes.string_at(argv[0], raw.index(b"\0", at) - at) != raw[at:raw.index(b"\0", at)]:
+    if ctypes.string_at(argv[0]) != raw[at:raw.index(b"\0", at)]:    # up to its own NUL: never past a shorter one
         return []
     if any(argv[i] != base + offsets[i] for i in range(1, argc)):
         return []
@@ -116,7 +116,9 @@ def _place(raw: bytes, argv: list[int], environ: list[int]) -> list[tuple[int, b
 
 
 def _exec_strings(libc) -> list[tuple[int, bytes]]:
-    """macOS: the block this process was started with, placed (`_place`); none when it can't be."""
+    """macOS: the block this process was started with, placed (`_place`); none when it can't be. The current
+    environ's addresses help confirm the place, but pass 2 doesn't need pass 1's reading of them: if they can't be read,
+    the arguments alone confirm it (with one argument, nothing does, and nothing is placed)."""
     if sys.platform != "darwin":
         return []
     raw = _procargs(libc, os.getpid())
@@ -126,7 +128,22 @@ def _exec_strings(libc) -> list[tuple[int, bytes]]:
     libc._NSGetArgv.restype = ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
     pointers = libc._NSGetArgv().contents
     argv = [pointers[i] or 0 for i in range(argc)]
-    return _place(raw, argv, [address for address, _ in _current(libc)])
+    try:
+        environ = [address for address, _ in _current(libc)]
+    except Exception:  # noqa: BLE001 — not needed: then only the arguments confirm the place (with one, nothing does)
+        environ = []
+    return _place(raw, argv, environ)
+
+
+def _after_args(raw: bytes) -> bytes:
+    """The strings after the arguments in a `KERN_PROCARGS2` block (the environment, then the system's own)."""
+    argc = int.from_bytes(raw[:4], sys.byteorder)
+    pos = raw.index(b"\0", 4)
+    while pos < len(raw) and raw[pos] == 0:
+        pos += 1
+    for _ in range(argc):
+        pos = raw.index(b"\0", pos) + 1
+    return raw[pos:]
 
 
 def _current(libc) -> list[tuple[int, bytes]]:
@@ -170,8 +187,9 @@ def scrub() -> list[str]:
     Once per process; never raises, whatever any step does (it runs first in the frozen entry and the lifespan, and a
     raise there would stop the server). Two passes, each on its own: the current `environ` (what a child inherits,
     and on every platform the strings still in the block from the start), then on macOS the block from the start
-    itself; on Linux that block is read back after. A name it couldn't vouch for is logged once (`_unsure`), never its
-    value."""
+    itself; that block is then read back (`KERN_PROCARGS2` on macOS, `/proc/self/environ` on Linux), the last word on what
+    is still there. A name counts as taken off only if it was in the environment and was removed, or its value from the
+    start now reads `x…`; a name it couldn't vouch for is logged once (`_unsure`), never its value."""
     global _done
     if _done is not None:
         return _done
@@ -212,19 +230,23 @@ def _scrub(done: list[str]) -> None:
         return
     wanted = {os.fsencode(n) for n in names}
     unsure: set[str] = set()
+    removed: list[str] = []
     try:                                             # 1. the current environ, whatever the block from the start does
-        _overwrite(_current(libc), wanted)
+        current = _current(libc)
+        present = {e.partition(b"=")[0] for _, e in current}
+        _overwrite(current, wanted)
         libc.unsetenv.argtypes = [ctypes.c_char_p]
         libc.setenv.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
-        for name in names:
-            if libc.unsetenv(os.fsencode(name)) == 0:
-                done.append(name)
-        needed = [n for n in done if n in NEEDED]      # never the names of the user's own secrets
+        for name in names:                           # unsetenv succeeds on a name that isn't set: only what is
+            if os.fsencode(name) in present and libc.unsetenv(os.fsencode(name)) == 0:
+                removed.append(name)
+        needed = [n for n in removed if n in NEEDED]   # never the names of the user's own secrets
         if needed:
             libc.setenv(MARKER.encode(), ",".join(needed).encode(), 1)
     except Exception:  # noqa: BLE001
         pass
-    unsure.update(n for n in names if n not in done and n in os.environ)
+    done.extend(removed)
+    unsure.update(n for n in names if n not in removed and n in os.environ)
     if sys.platform.startswith("linux"):              # read back: what another process reads there (/proc)
         try:
             unsure.update(os.fsdecode(k) for k in _leftover(Path("/proc/self/environ").read_bytes(), wanted))
@@ -236,7 +258,11 @@ def _scrub(done: list[str]) -> None:
                 raise LookupError("the block from the start wasn't found or couldn't be placed")
             hit = _overwrite(started, wanted)
             there = {e.partition(b"=")[0] for _, e in started}
-            unsure.update(n for n in names if os.fsencode(n) in there and os.fsencode(n) not in hit)
+            # Read back what another process reads, the last word on what is still there.
+            left = _leftover(_after_args(_procargs(libc, os.getpid())), wanted)
+            unsure.update(n for n in names if os.fsencode(n) in there and (os.fsencode(n) not in hit or
+                                                                             os.fsencode(n) in left))
+            done.extend(n for n in names if n not in done and os.fsencode(n) in hit and os.fsencode(n) not in left)
         except Exception:  # noqa: BLE001
             unsure.update(names)
     if unsure:

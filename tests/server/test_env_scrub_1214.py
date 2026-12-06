@@ -618,3 +618,78 @@ def test_the_frozen_entry_scrubs_before_it_does_anything_else():
     assert isinstance(first, ast.ImportFrom) and first.module == "server" and first.names[0].name == "env_scrub"
     call = second.value
     assert isinstance(call, ast.Call) and ast.unparse(call.func) == "env_scrub.scrub"
+
+
+# ── the follow-up to #1217 (the Mac max review's and the audit's last P3s) ─────────────────────────────────────────
+
+def test_argv0_is_read_to_its_own_nul_not_to_the_length_the_block_says():
+    """In memory it runs on past where the block ends it: read to its own NUL, it doesn't match, and nothing is placed
+    (read to the block's length, it would, and the rest would be trusted)."""
+    raw, buf, argv, env = _block([b"exe", b"-c"], [b"A_TOKEN=abc"])
+    ctypes.memmove(argv[0] + 3, b"X", 1)            # its NUL gone: "exeX-c" in memory, "exe" in the block
+    assert _place(raw, argv, env) == []
+
+
+def test_a_popped_name_is_not_in_the_marker_a_child_sees(tmp_path):
+    """unsetenv succeeds on a name that isn't set: only what was in the environment counts as taken off it, so a name
+    the process itself dropped before the scrub (as the frozen entry drops ARSLAN_API_TOKEN) isn't in the marker."""
+    done = subprocess.run([sys.executable, "-c", _NEUTRAL, "pop"], cwd=ROOT, env=_environment(tmp_path),
+                          capture_output=True, text=True)
+    taken, child = json.loads(done.stdout)
+    assert child[env_scrub.MARKER] == "ARSLAN_SECRET_KEY", child.get(env_scrub.MARKER)
+    assert "ARSLAN_API_TOKEN" not in child
+
+
+#: macOS: a scrub with one step changed (`sys.argv[1]`), then its own block read as another process reads it.
+_STEP = r"""
+import json, logging, os, sys
+logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(message)s")
+from server import env_scrub
+real = env_scrub._overwrite
+if sys.argv[1] == "pass2-claims":
+    os.environ.pop("ARSLAN_API_TOKEN")
+    calls = []
+    def claims(entries, wanted):
+        calls.append(1)
+        return real(entries, wanted) if len(calls) == 1 else set(wanted)    # pass 2 says done, writes nothing
+    env_scrub._overwrite = claims
+elif sys.argv[1] == "current-raises":
+    def broken(libc):
+        raise RuntimeError("injected")
+    env_scrub._current = broken
+print(json.dumps(env_scrub.scrub()), flush=True)
+sys.stdin.read()
+"""
+
+
+def _step(tmp_path, step):
+    proc = subprocess.Popen([sys.executable, "-c", _STEP, step], cwd=ROOT, env=_environment(tmp_path),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        taken = json.loads(proc.stdout.readline())
+        seen = _read_environment(proc.pid)
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=30)
+        err = proc.stderr.read()
+    return taken, seen, [line for line in err.splitlines() if "Couldn't take" in line], err
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_what_pass_2_claims_is_checked_by_reading_the_block_back(tmp_path):
+    taken, seen, warning, err = _step(tmp_path, "pass2-claims")
+    assert seen["ARSLAN_API_TOKEN"] == TOKEN                    # pass 2 wrote nothing: the popped value is there
+    assert len(warning) == 1 and "ARSLAN_API_TOKEN" in warning[0] and TOKEN not in err
+    assert "ARSLAN_API_TOKEN" not in taken
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_pass_2_doesnt_need_the_environ_pass(tmp_path):
+    """With the current environ unreadable, pass 1 does nothing; pass 2, placed by the arguments alone, still
+    overwrites every value where another process reads it, and the warning names what is still in the environ."""
+    taken, seen, warning, err = _step(tmp_path, "current-raises")
+    for name, value in SECRETS.items():
+        assert seen[name] == "x" * len(value), name
+    assert len(warning) == 1 and all(name in warning[0] for name in SECRETS)
