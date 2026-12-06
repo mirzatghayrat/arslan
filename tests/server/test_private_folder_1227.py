@@ -51,6 +51,33 @@ def test_a_link_swapped_in_after_the_check_gets_nothing_chmodded(monkeypatch, tm
     assert _mode(outside) == 0o755
 
 
+def test_a_parent_swapped_for_a_link_after_its_check_gets_nothing_made_outside(monkeypatch, tmp_path):
+    """The Mac max review on #1235: `cache_environment` checks the parent, then makes `parent/cache`. A link swapped in
+    for the parent between the two must not send the cache folder (made, then chmodded 0700) outside."""
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    os.chmod(outside, 0o755)
+    real = os.fstat
+    swapped = []
+
+    def check(target, *a, **k):
+        info = real(target, *a, **k)
+        mine = sys._getframe(1).f_globals.get("__name__") == command_sandbox.__name__
+        if mine and not swapped:                            # the parent's check, the first one
+            root.rename(tmp_path / "root-moved")
+            root.symlink_to(outside)
+            swapped.append(True)
+        return info
+    monkeypatch.setattr(command_sandbox.os, "fstat", check)
+    try:
+        command_sandbox.cache_environment(root / "cache")
+    except OSError:
+        pass                                                # refusing is as good
+    assert swapped, "the check never ran"
+    assert os.listdir(outside) == [] and _mode(outside) == 0o755
+
+
 @pytest.mark.parametrize("kind", ["link", "file"])
 def test_what_isnt_a_folder_is_still_refused(tmp_path, kind):
     path = tmp_path / "cache"

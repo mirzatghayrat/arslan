@@ -118,18 +118,21 @@ def shared_caches() -> list[Path]:
     return _resolved(Path.home() / name for name in _SHARED_CACHES)
 
 
-def _private_folder(path: Path) -> None:
-    """Make `path` a 0700 folder of ours, or refuse one that is already there and isn't (a link, a file, or a
-    folder someone else owns): a cache another account prepared could hand a tool its packages (SBX-5a review)."""
+def _private_fd(name, *, dir_fd: int | None = None, shown: Path) -> int:
+    """`name` (a path, or a name in the folder `dir_fd` holds) made a 0700 folder of ours, or refused when what is there
+    isn't (a link, a file, or a folder someone else owns): a cache another account prepared could hand a tool its
+    packages (SBX-5a review). Its descriptor, which the caller closes.
+
+    #1227: made, checked and chmodded through descriptors (mkdirat, openat O_NOFOLLOW, fstat, fchmod), never by path
+    again: a sandboxed command can write where these folders are, and what it left running can swap a link in after a
+    check by path."""
     try:
-        path.mkdir(mode=0o700)
+        os.mkdir(name, 0o700, dir_fd=dir_fd)
     except FileExistsError:
         pass
-    # #1227: checked and chmodded through one descriptor, never by path again: a sandboxed command can write where
-    # this folder is, and what it left running can swap a link in after a check by path.
-    refused = OSError(f"refusing a cache folder that isn't a folder of ours: {path}")
+    refused = OSError(f"refusing a cache folder that isn't a folder of ours: {shown}")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
     except OSError:
         raise refused from None                         # a link (ELOOP), or not a folder (ENOTDIR)
     try:
@@ -138,15 +141,27 @@ def _private_folder(path: Path) -> None:
             raise refused
         if stat.S_IMODE(info.st_mode) & 0o077:
             os.fchmod(fd, 0o700)
-    finally:
+    except BaseException:
         os.close(fd)
+        raise
+    return fd
+
+
+def _private_folder(path: Path) -> None:
+    """Make `path` a 0700 folder of ours, or refuse one that is already there and isn't (`_private_fd`)."""
+    os.close(_private_fd(path, shown=path))
 
 
 def cache_environment(folder: Path) -> dict[str, str]:
     """The environment that sends a preset's tools to `folder` instead of the user's caches. `folder` and its
-    parent are made 0700 and must be ours (`_private_folder`); OSError otherwise."""
-    _private_folder(folder.parent)
-    _private_folder(folder)
+    parent are made 0700 and must be ours (`_private_fd`); OSError otherwise. The folder is made and checked from
+    the parent's own descriptor, never by its path again: a parent swapped for a link after its check can't send it
+    elsewhere (#1227; verify's area, an MCP server's folder and a hook's run temp are writable where it is)."""
+    parent = _private_fd(folder.parent, shown=folder.parent)
+    try:
+        os.close(_private_fd(folder.name, dir_fd=parent, shown=folder))
+    finally:
+        os.close(parent)
     return {name: str(folder / name.lower()) for name in CACHE_ENV}
 
 
