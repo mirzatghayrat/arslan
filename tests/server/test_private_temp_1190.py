@@ -692,23 +692,40 @@ async def test_the_cleanup_never_changes_a_file_whose_other_name_is_outside(box,
         run_temp._remove(folder)
 
 
-def test_two_names_inside_flagged_and_with_acls_are_removed_and_one_outside_isn_t_changed(tmp_path):
-    """`_remove_tree` on its own (host side): a file with two names in the tree, uchg and a deny-delete ACL, at depth,
-    is cleared and removed; a file with a name outside keeps its flags, mode, ACL and bytes, and is only unlinked."""
-    from server.services.project_verify import _remove_tree
+def _two_names_and_one_outside(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A tree with a file of two names in it (one at depth), and a file of the outside with two names in it too."""
     top = tmp_path / "area"
     deep = top / "a" / "b" / "c"
     deep.mkdir(parents=True)
     (deep / "one").write_text("TWO-NAMES")
     os.link(deep / "one", top / "a" / "two")
-    subprocess.run(["/bin/chmod", "+a", "everyone deny delete", str(top / "a" / "two")], check=True)
-    os.chflags(deep / "one", 0x2)                                                # uchg, on both names
     outside = tmp_path / "outside.txt"
     outside.write_text("OUT")
-    subprocess.run(["/bin/chmod", "+a", "everyone deny write", str(outside)], check=True)
     os.chmod(outside, 0o400)
     os.link(outside, deep / "out-link")
     os.link(outside, top / "a" / "out-link-2")          # two names inside, one outside: still never changed
+    return top, deep, outside
+
+
+def test_two_names_inside_are_removed_and_one_outside_isn_t_changed(tmp_path):
+    """`_remove_tree` on its own (host side, every platform): the layout without flags or ACLs."""
+    from server.services.project_verify import _remove_tree
+    top, _deep, outside = _two_names_and_one_outside(tmp_path)
+    before = (os.stat(outside).st_mode, outside.read_bytes())
+    assert _remove_tree(top) == 0 and not top.exists()
+    assert (os.stat(outside).st_mode, outside.read_bytes()) == before and os.stat(outside).st_nlink == 1
+
+
+@pytest.mark.macos
+@MAC
+def test_two_names_inside_flagged_and_with_acls_are_removed_and_one_outside_isn_t_changed(tmp_path):
+    """The same on macOS with uchg and deny-delete ACLs: the file with both names inside is cleared and removed; the
+    outside file keeps its flags, mode, ACL and bytes, and is only unlinked."""
+    from server.services.project_verify import _remove_tree
+    top, deep, outside = _two_names_and_one_outside(tmp_path)
+    subprocess.run(["/bin/chmod", "+a", "everyone deny delete", str(top / "a" / "two")], check=True)
+    os.chflags(deep / "one", 0x2)                                                # uchg, on both names
+    subprocess.run(["/bin/chmod", "+a", "everyone deny write", str(outside)], check=True)
     before = (os.stat(outside).st_mode, os.stat(outside).st_flags, _acl(outside), outside.read_bytes())
     assert _remove_tree(top) == 0 and not top.exists()
     assert (os.stat(outside).st_mode, os.stat(outside).st_flags, _acl(outside), outside.read_bytes()) == before
