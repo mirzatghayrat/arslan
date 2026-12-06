@@ -183,7 +183,10 @@ def _walk(folder: Path, closed=()) -> tuple[list[Path], list[Path]]:
         except (FileNotFoundError, NotADirectoryError):
             continue
         except PermissionError as exc:          # #1187 (P2 cells): a git folder git reads by name is one here too
-            entries = _by_name(current, ("HEAD", "objects", "refs"))
+            try:
+                entries = _by_name(current, ("HEAD", "objects", "refs"))
+            except OSError:
+                entries = []                    # not even searchable: fails closed below
             if len(entries) < len(_GIT_FOLDER):
                 raise GuardError(f"a folder could not be read: {exc.strerror or exc}") from None
         except OSError as exc:
