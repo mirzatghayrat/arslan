@@ -203,6 +203,79 @@ def test_why_the_spawn_guard_exists_close_fds_false_hands_the_secrets_back(tmp_p
     assert set(SECRETS) <= set(posix_spawn)
 
 
+#: A scrub with its macOS pass made to fail (`how`: it raises, or finds no block), then a child with no environment.
+_FAILING = r"""
+import json, logging, subprocess, sys
+logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(message)s")
+from server import env_scrub
+def broken(libc):
+    if sys.argv[1] == "raises":
+        raise OSError("injected")
+    return []
+env_scrub._exec_strings = broken
+taken = env_scrub.scrub()
+show = [sys.executable, "-I", "-c", "import json, os; print(json.dumps(sorted(os.environ)))"]
+child = json.loads(subprocess.run(show, capture_output=True, text=True).stdout)
+print(json.dumps({"taken": taken, "child": child}), flush=True)
+sys.stdin.read()
+"""
+
+
+def test_on_every_platform_the_scrub_takes_every_secret_off_what_a_child_inherits(tmp_path):
+    """Not macOS-only (the audit on 70b4e8b1d: on Linux the scrub had removed nothing): the pass over the current
+    environment runs wherever the scrub does."""
+    script = "import json, subprocess, sys\nfrom server import env_scrub\ntaken = env_scrub.scrub()\n" \
+             "show = [sys.executable, '-I', '-c', 'import json, os; print(json.dumps(sorted(os.environ)))']\n" \
+             "print(json.dumps([taken, json.loads(subprocess.run(show, capture_output=True, text=True).stdout)]))\n"
+    done = subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=_environment(tmp_path), capture_output=True,
+                          text=True)
+    taken, child = json.loads(done.stdout)
+    assert sorted(taken) == sorted(SECRETS), done.stderr[-800:]
+    assert not set(SECRETS) & set(child)
+    assert "PLAIN" in child and "MY_SERVICE_TOKEN_FILE" in child
+    assert "Couldn't take" not in done.stderr
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc/<pid>/environ is Linux's")
+def test_on_linux_the_values_from_the_start_read_as_xs(tmp_path):
+    """Off macOS there is no pass over the block from the start, but a variable nothing unset or set again still
+    points into it, so the pass over the current environment overwrites it there."""
+    proc = subprocess.Popen([sys.executable, "-c", "import sys\nfrom server import env_scrub\n"
+                             "print(env_scrub.scrub(), flush=True)\nsys.stdin.read()\n"], cwd=ROOT,
+                            env=_environment(tmp_path), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        proc.stdout.readline()
+        raw = Path(f"/proc/{proc.pid}/environ").read_bytes()
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=30)
+    seen = dict(e.decode().split("=", 1) for e in raw.split(b"\0") if b"=" in e)
+    for name, value in SECRETS.items():
+        assert seen[name] == "x" * len(value), name
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+@pytest.mark.parametrize("how", ["raises", "finds-nothing"])
+def test_when_the_block_from_the_start_cant_be_read_the_rest_still_runs_and_says_so(tmp_path, how):
+    proc = subprocess.Popen([sys.executable, "-c", _FAILING, how], cwd=ROOT, env=_environment(tmp_path),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        said = json.loads(proc.stdout.readline())
+        seen = _read_environment(proc.pid)
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=30)
+        err = proc.stderr.read()
+    assert sorted(said["taken"]) == sorted(SECRETS)
+    assert not set(SECRETS) & set(said["child"])
+    for name, value in SECRETS.items():        # untouched since the start: the first pass reached them there too
+        assert seen[name] == "x" * len(value), name
+    warning = [line for line in err.splitlines() if "Couldn't take" in line]
+    assert len(warning) == 1 and all(name in warning[0] for name in SECRETS), err[-800:]
+    assert not any(value in err for value in SECRETS.values())
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

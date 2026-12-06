@@ -9,7 +9,9 @@ environment (a source install, a dev server, a login session that sets them).
 What another process reads is the block of strings the process was started with, not the C `environ` array: unsetting
 a variable (`os.environ.pop`) or setting it again only moves pointers, and the bytes from the start stay readable. So
 `scrub()` finds the variables in that block itself, on macOS by reading this process's own `KERN_PROCARGS2` and
-finding where those strings are in memory (`_exec_strings`), whatever was done to `os.environ` before it ran. For each
+finding where those strings are in memory (`_exec_strings`), whatever was done to `os.environ` before it ran. Off
+macOS it doesn't: there the pass over the current `environ` reaches only the strings still in that block, so a variable
+unset or set again before the scrub stays readable (`/proc/<pid>/environ` on Linux). For each
 variable whose name reads as a secret (`_SECRET`: by name, see there) it:
 - overwrites the value's bytes in place, in that block and in the current `environ`, so another process reads `x…`;
 - removes the name from the current `environ` (`unsetenv`, called directly), so a child started without an
@@ -20,13 +22,15 @@ Between the process's start and the scrub, another process of the user can still
 Python's `os.environ`, a copy made at start, is left as it is: every later read in this process (settings, the secret
 key's bootstrap, crypto) gets the value read at start. A child that runs server code and would need the secret key or
 the API token doesn't get them that way either: `MARKER` names what was taken off, and `config` refuses to start such a
-child (`refuse_if_scrubbed`) rather than let it run with no key or another one. Never raises: a block it can't reach
-is left as it was.
+child (`refuse_if_scrubbed`) rather than let it run with no key or another one. C code in this process that reads one
+of these names with `getenv` no longer finds it (`os.environ` still does); none in product code does. Never raises:
+the two passes run apart, and a name it couldn't overwrite where other processes read it is logged once, by name.
 """
 from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import logging
 import os
 import re
 import sys
@@ -34,7 +38,8 @@ import sys
 #: A name that reads as a secret, by name only: one ending in a key, a token, a secret, a password, a credential, a
 #: personal access token (`_PAT`), an auth value (`_AUTH`, npm's `_authToken`) or a cookie, after `_` or alone; one ending
 #: in PASSWORD or PASSWD anywhere (`PGPASSWORD`); and `MYSQL_PWD`. Not a secret by this rule, though it may hold one: a
-#: URL with a password in it (`DATABASE_URL`, a proxy address), or a name that says nothing of it (`MY_SERVICE_AUTHZ`).
+#: URL with a password in it (`DATABASE_URL`, a proxy address), or a name that says nothing of it (`MY_SERVICE_AUTHZ`,
+#: the 1Password CLI's `OP_SESSION_<account>`).
 _SECRET = re.compile(r"(?i)(?:(?:^|_)(?:API_?KEY|ACCESS_?KEY|SECRET_?KEY|PRIVATE_?KEY|KEY|TOKEN|AUTHTOKEN|SECRET|PAT|"
                      r"AUTH|COOKIE|CREDENTIALS?)|PASSWORD|PASSWD)$|^MYSQL_PWD$")
 #: What was taken off, by name, for a child that runs server code (`refuse_if_scrubbed`).
@@ -50,6 +55,8 @@ def secret_names(names) -> list[str]:
 
 
 def _procargs(libc, pid: int) -> bytes:
+    libc.sysctl.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                            ctypes.c_size_t]
     mib = (ctypes.c_int * 3)(1, 49, pid)            # CTL_KERN, KERN_PROCARGS2
     size = ctypes.c_size_t(0)
     if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
@@ -101,32 +108,49 @@ def _environ(libc):
     return ctypes.POINTER(ctypes.c_char_p).in_dll(libc, "environ")
 
 
-def _overwrite(entries, wanted: set[bytes]) -> None:
-    """In place: the value of each `NAME=VALUE` at its address whose name is wanted, if the bytes there are still it."""
+def _overwrite(entries, wanted: set[bytes]) -> set[bytes]:
+    """In place: the value of each `NAME=VALUE` at its address whose name is wanted, if the bytes there are still it.
+    The names whose value now reads as `x…` there (overwritten now, or already)."""
+    done = set()
     for address, entry in entries:
         key, sep, value = entry.partition(b"=")
-        if sep and value and key in wanted and ctypes.string_at(address, len(entry)) == entry:
+        if not (sep and value and key in wanted):
+            continue
+        now = ctypes.string_at(address, len(entry))
+        if now == entry:
             ctypes.memset(address + len(key) + 1, ord("x"), len(value))
+            now = ctypes.string_at(address, len(entry))
+        if now == key + b"=" + b"x" * len(value):
+            done.add(key)
+    return done
 
 
 def scrub() -> list[str]:
     """Take this process's secret-looking variables off its environment, as the module says; the names taken off.
-    Once per process; never raises."""
+    Once per process; never raises. Two passes, each on its own: the current `environ` (what a child inherits, and
+    on every platform the strings still in the block from the start), then on macOS the block from the start itself.
+    A name either pass couldn't vouch for is logged once (`_unsure`), never its value."""
     global _done
     if _done is not None:
         return _done
     _done = []
     try:
         libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
-        libc.sysctl.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                                ctypes.c_size_t]
+    except Exception:  # noqa: BLE001
+        _unsure(secret_names(os.environ))
+        return _done
+    started: list[tuple[int, bytes]] = []
+    try:
         started = _exec_strings(libc)
-        names = secret_names([*os.environ, *(e.partition(b"=")[0].decode(errors="replace") for _, e in started)])
-        if not names:
-            return _done
-        wanted = {n.encode() for n in names}
-        _overwrite(started, wanted)                  # what another process reads
-        environ = _environ(libc)                     # and a copy set since, which a child would inherit
+    except Exception:  # noqa: BLE001 — the second pass then says so
+        pass
+    names = secret_names([*os.environ, *(e.partition(b"=")[0].decode(errors="replace") for _, e in started)])
+    if not names:
+        return _done
+    wanted = {n.encode() for n in names}
+    unsure: set[str] = set()
+    try:                                             # 1. the current environ, whatever the block from the start does
+        environ = _environ(libc)
         slots = ctypes.cast(environ, ctypes.POINTER(ctypes.c_void_p))
         current, i = [], 0
         while environ[i]:
@@ -141,9 +165,28 @@ def scrub() -> list[str]:
         needed = [n for n in _done if n in NEEDED]      # never the names of the user's own secrets
         if needed:
             libc.setenv(MARKER.encode(), ",".join(needed).encode(), 1)
-    except Exception:  # noqa: BLE001 — never stops the server: what couldn't be reached stays as it was
+    except Exception:  # noqa: BLE001
         pass
+    unsure.update(n for n in names if n not in _done and n in os.environ)
+    if sys.platform == "darwin":                     # 2. the block from the start, what another process reads
+        try:
+            if not started:
+                raise LookupError("the block from the start wasn't found")
+            hit = _overwrite(started, wanted)
+            there = {e.partition(b"=")[0] for _, e in started}
+            unsure.update(n for n in names if n.encode() in there and n.encode() not in hit)
+        except Exception:  # noqa: BLE001
+            unsure.update(names)
+    if unsure:
+        _unsure(sorted(unsure))
     return _done
+
+
+def _unsure(names: list[str]) -> None:
+    if names:
+        logging.getLogger(__name__).warning(
+            "Couldn't take %s off this process's environment where other processes of this user read it (#1214): "
+            "they may stay readable there while the server runs", ", ".join(names))
 
 
 def inherited(drop=(), keep=()) -> dict[str, str]:
