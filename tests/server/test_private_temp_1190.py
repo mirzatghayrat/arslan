@@ -91,7 +91,13 @@ async def test_another_run_s_temp_is_closed_alive_and_left_over_and_its_own_stay
     late = await _command(box, "b", 9003, f"cat '{a_temp}/secret.txt'")
     assert _refused(late, "RUN-A-CANARY"), late
     deadline = time.monotonic() + 10
-    while not (a_temp / "left.txt").exists() and time.monotonic() < deadline:
+    # the shell's `>` makes the file before the leftover's `cat` writes into it: wait until it holds something
+    while time.monotonic() < deadline:
+        try:
+            if (a_temp / "left.txt").read_text().strip():
+                break
+        except FileNotFoundError:
+            pass
         await asyncio.sleep(0.1)
     assert (a_temp / "left.txt").read_text().strip() == "RUN-A-CANARY"
     run_temp.finish(9002)
