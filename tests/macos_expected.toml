@@ -157,6 +157,13 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 loosening (3), #1102: "own" reads a folder's date added (getattrlist) and the file system (statfs), so the
+# tests that need an own file run on a Mac; off macOS nothing is own (fail closed).
+["server/sbx/test_own_files_not_outside.py"]
+markers = 16
+cases = 19
+xfail = 0
+
 # 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy
 # refuses it (1 case); the CONTROL with `net_policy.owns` forced lets the same token through (1 case).
 ["server/sbx/test_procargs_token_1214.py"]

@@ -18,6 +18,7 @@ import base64
 import io
 import os
 import hashlib
+import json
 import secrets
 import stat
 
@@ -27,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.db import session as db_session
-from server.services import checkpoints, execution_context, root_pin, settings_service, workspace_paths
+from server.services import checkpoints, execution_context, own_files, root_pin, settings_service, workspace_paths
 from server.services.workspace_paths import (
     PathEscape,
     SecretFile,
@@ -501,6 +502,9 @@ class ReadFileExecutor:
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {rel}: {exc}"}
         text = raw.decode("utf-16" if head.startswith(_UTF16_BOMS) else "utf-8", errors="replace")
+        # v0.1.66 (3): the user's own file is not outside content for the network rules (own_files), asked after the
+        # read so a change during it counts. Kept out of what the model reads (tool_loop).
+        own = {"own": True} if own_files.is_own(path, await own_files.scope()) else {}
         offset, limit = args.get("offset"), args.get("limit")
         if offset is not None or limit is not None:
             if (offset is not None and (type(offset) is not int or offset < 0)) or \
@@ -513,10 +517,10 @@ class ReadFileExecutor:
             truncated = len(page) > MAX_READ_CHARS
             return {"ok": True, "path": _home_rel(path), "content": page[:MAX_READ_CHARS],
                     "offset": start, "lines_returned": len(lines[start:end]), "total_lines": len(lines),
-                    "truncated": truncated or end < len(lines)}
+                    "truncated": truncated or end < len(lines), **own}
         truncated = len(text) > MAX_READ_CHARS
         return {"ok": True, "path": _home_rel(path),
-                "content": text[:MAX_READ_CHARS], "truncated": truncated}
+                "content": text[:MAX_READ_CHARS], "truncated": truncated, **own}
 
 
 def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set, apps: list[Path]) -> dict | None:
@@ -623,6 +627,8 @@ class SearchFilesExecutor:
                     "error": "nothing is readable — default read is off and no "
                              "workspace is set"}
         matches: list[dict] = []
+        not_own: list[dict] = []     # v0.1.66 (3): the matches from files that aren't the user's own (own_files)
+        where = await own_files.scope()
         truncated = False
         scanned = 0
         # SBX-5b: other apps' listed private data is never searched (no card: a search names no one folder). Read once.
@@ -658,10 +664,15 @@ class SearchFilesExecutor:
                         text = workspace_paths.read_checked(checked, str(path), roots)     # #1131: no race to a swap
                     except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
                         continue
+                    own = None
                     for i, line in enumerate(text.splitlines(), start=1):
                         if query in line:
-                            matches.append({"path": _home_rel(path), "line": i,
-                                            "text": line.strip()[:_SNIPPET_CHARS]})
+                            match = {"path": _home_rel(path), "line": i, "text": line.strip()[:_SNIPPET_CHARS]}
+                            matches.append(match)
+                            if own is None:
+                                own = own_files.is_own(path, where)
+                            if not own:
+                                not_own.append(match)
                             if len(matches) >= MAX_MATCHES:
                                 truncated = True
                                 break
@@ -669,7 +680,10 @@ class SearchFilesExecutor:
                         break
                 if truncated:
                     break
-        return {"ok": True, "query": query, "matches": matches, "truncated": truncated}
+        # v0.1.66 (3): all of it the user's own, or the text from the rest, which alone is recorded as outside content
+        # (tool_loop). Neither reaches the model.
+        return {"ok": True, "query": query, "matches": matches, "truncated": truncated,
+                **({"outside_text": json.dumps(not_own, ensure_ascii=False)} if not_own else {"own": True})}
 
 
 class WriteFileExecutor:
@@ -705,12 +719,15 @@ class WriteFileExecutor:
         except OSError as exc:
             return {"ok": False, "error": f"cannot create folder {_rel(path.parent, root)}: {exc}"}
         artifact = _snapshot_write(root, path, content)
+        where = await own_files.scope()     # v0.1.66 (3): what the file tools write stays the user's own if it was
+        was_own = not os.path.lexists(path) or own_files.is_own(path, where)
         try:
             _write_inside(pin, path, content, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot write {_rel(path, root)}: {exc}"}
+        own_files.note_written(path, where, was_own, content)
         return {"ok": True, "path": _rel(path, root), "bytes": len(content.encode("utf-8")),
                 **({"artifact": artifact} if artifact else {})}
 
@@ -773,12 +790,15 @@ class EditFileExecutor:
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         artifact = _snapshot_write(root, path, updated)
+        where = await own_files.scope()     # v0.1.66 (3): an edit of the user's own file keeps it their own
+        was_own = own_files.is_own(path, where)
         try:
             _write_inside(pin, path, updated, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot write {_rel(path, root)}: {exc}"}
+        own_files.note_written(path, where, was_own, updated)
         return {"ok": True, "path": _rel(path, root), "line": line, **({"artifact": artifact} if artifact else {})}
 
 
