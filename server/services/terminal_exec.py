@@ -20,6 +20,8 @@ import contextvars
 import os
 import re
 import signal
+import time
+import uuid
 from pathlib import Path
 
 from server.mcp.spawn_env import child_environment, merged_path
@@ -34,6 +36,13 @@ OFFLINE: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_offline
 UNREAD_LEFT_NOTE = ("What this command left running in the background was stopped when it ended: Arslan can't fully "
                     "read it, so nothing it started outlives it. Run a job that must keep going in the foreground, "
                     "within this command.")
+#: #1194: what the model is told when a command left a process running; the user sees it on the step (run_process).
+LEFT_NOTE = ("This command left {what} running: {which}. Arslan didn't stop it; it can go on doing what this command "
+             "could. The user sees this on the step; mention it if they didn't ask for something to keep running. A "
+             "process that left its group isn't found when its environment can't be read (macOS hides it for its own "
+             "programs, such as sh, bash, perl or sleep) or no longer carries the command's marker (cleared, or removed "
+             "on purpose).")
+LEFT_UNCHECKED_NOTE = "Arslan couldn't check whether this command left a process running."
 UNREAD: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unread", default=False)
 
 # 0.1.51 P3: set by the tool loop (never by the model), and only after the user
@@ -404,6 +413,8 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
     # Off the event loop: before the supervisor's prewarm, the first call reads the login shell (#674 review).
     env = child_environment({}, {"PATH": await asyncio.to_thread(merged_path), "TERM": "dumb", "NO_COLOR": "1",
                                  "HOMEBREW_NO_AUTO_UPDATE": "1", "TMPDIR": str(tmp),
+                                 # #1194: this command's own marker, inherited by what it starts (`_tell_left`)
+                                 "ARSLAN_COMMAND_ID": uuid.uuid4().hex,
                                  "TMPPREFIX": os.path.join(tmp, "zsh")})
     from server.services import command_sandbox, net_policy, root_pin, run_later, run_temp, sandbox_proxy
     if pycache is not None:     # L7-5: a goal job's command; set after the child's environment, so nothing undoes it
@@ -535,6 +546,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         command_sandbox.check_pins(profile)        # SBX-9: the roots are still the folders the profile names
     except root_pin.Swapped as exc:
         return _swapped(cwd, mode, exc)
+    began = time.time()          # #1194: what it starts carries its marker and starts from here on (`_tell_left`)
     proc = await asyncio.create_subprocess_exec(
         *prefix, *SHELL, "-c", command, cwd=str(cwd), env=env,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -610,7 +622,71 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["ended_left_running"] = True
     if unread_left and not timed_out:       # #1149 round 2: told what was ended
         result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
+    await _tell_left(result, proc.pid, env.get("ARSLAN_COMMAND_ID"), began)
     return result
+
+
+#: #1194 audit: the check's own threads, so a slow `ps` never holds the shared default executor.
+_LEFT_POOL = None
+
+
+async def _in_pool(fn, *args, bound: float = 2.0):
+    global _LEFT_POOL
+    if _LEFT_POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _LEFT_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="left-running")
+    from arslan.aio import within
+    return await within(asyncio.get_running_loop().run_in_executor(_LEFT_POOL, fn, *args), bound)
+
+
+#: #1208 review round 2: a flag that names a secret and its value (`--token=v`, `--token v`, `--password v`,
+#: `--api-key v`), a short `-p` with its value glued on (`mysql -psecret`), and HTTP Basic credentials.
+_SECRET_FLAG = re.compile(r"(?i)(?<!\S)(--?[\w.-]*(?:token|password|passwd|secret|auth|api[_-]?key|apikey|key)[\w.-]*)"
+                          r"(=|\s+)(?!-)\S+")
+_SHORT_P = re.compile(r"(?<!\S)-p(?=[^\s=])\S+")
+_BASIC = re.compile(r"(?i)\b(Basic|Bearer|Token)\s+[A-Za-z0-9+/=._~-]{4,}")
+_OVERLAP = re.compile(r"(\[secret removed\])(?:[^\s]*\s*removed\])+")
+
+
+def _cleaned(command: str, limit: int) -> str:
+    """#1194 audit: a leftover's command line as the step shows it (the model gets pids only): a secret or a url's
+    sign-in taken off, then cut. The flags and forms `_SECRET_FLAG`, `_SHORT_P` and `_BASIC` name first (#1208 review
+    round 2), then content_policy's screen and card_purpose's `shown_words` (a url's sign-in, as the cards do); where
+    two screens overlap one "[secret removed]" stands."""
+    from arslan.companion.content_policy import REMOVED, without_credentials
+    from server.services import card_purpose
+    import unicodedata
+    text = _SECRET_FLAG.sub(lambda m: f"{m.group(1)}{m.group(2)}{REMOVED}", command)
+    text = _BASIC.sub(lambda m: f"{m.group(1)} {REMOVED}", _SHORT_P.sub(f"-p{REMOVED}", text))
+    clean = _OVERLAP.sub(r"\1", card_purpose.shown_words(without_credentials(text)))
+    # #1208 review (N4): no control or format character (a new line, a direction mark) the process chose reaches the step
+    return "".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in clean)[:limit]
+
+
+async def _tell_left(result: dict, group: int, marker: str | None, began: float) -> None:
+    """#1194: what this command left running, on its result (the step shows it, `run_process`; the model gets
+    LEFT_NOTE). Detect only: nothing is signalled. A check that fails or takes too long never fails or delays the
+    command beyond its bound: the result says it couldn't check (`left_check`), never that nothing was left. Not told:
+    on a stop the command's group is ended and the stop is raised, with no result to carry it, so a process that left
+    the group then isn't reported (a time limit returns its result, so it is)."""
+    from server.services import leftover_processes
+    try:
+        left = await _in_pool(leftover_processes.left_by, group, marker, began)
+    except Exception:  # noqa: BLE001 — Unreadable, a libproc or ps failure, the bound: said, never raised
+        result["left_check"] = "unreadable"
+        result["note"] = f"{result.get('note') or ''} {LEFT_UNCHECKED_NOTE}".strip()
+        return
+    if not left:
+        return
+    shown = left[:5]
+    result["left_running"] = [{"pid": p.pid, "command": _cleaned(p.command, 200)} for p in shown]
+    if len(left) > len(shown):
+        result["left_running_more"] = len(left) - len(shown)
+    # #1208 review (N4): the model's note names pids only; the commands, which the process itself chose, stay in the
+    # step's data (`left_running`), cleaned
+    which = ", ".join(f"pid {p.pid}" for p in shown) + (", …" if len(left) > len(shown) else "")
+    what = "a process" if len(left) == 1 else f"{len(left)} processes"
+    result["note"] = f"{result.get('note') or ''} {LEFT_NOTE.format(what=what, which=which)}".strip()
 
 
 def _launchctl_refused(command: str, result: dict) -> bool:

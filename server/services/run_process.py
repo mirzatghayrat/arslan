@@ -117,7 +117,11 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         out = {"view": "command", "command": _short(_shell(args), TEXT_CAP),
                "exit_code": result.get("exit_code"), "head": _head(output), **_command_title(args),
                # v0.1.66: it ran outside the sandbox, through the leave-sandbox card; the list reads it as that card did
-               **({"outside": True} if result.get("sandbox") == "outside" else {})}
+               **({"outside": True} if result.get("sandbox") == "outside" else {}),
+               # #1194: what it left running (detect only), or that Arslan couldn't check, never "nothing"
+               **({"left_running": result["left_running"], "left_running_more": result.get("left_running_more", 0)}
+                  if isinstance(result.get("left_running"), list) and result["left_running"] else {}),
+               **({"left_check": "unreadable"} if result.get("left_check") == "unreadable" else {})}
     elif tool == "run_python":
         out = {"view": "code", "head": _head(result.get("stdout") or result.get("output") or ""),
                "files": [a.get("title") or a.get("filename") for a in (result.get("artifacts") or []) if isinstance(a, dict)]}
