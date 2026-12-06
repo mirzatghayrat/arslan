@@ -79,6 +79,16 @@ describe('a replaced answer', () => {
     expect(store().streamingDrafts).toEqual([]);
   });
 
+  it('working text shows once: the draft, not also the note that follows it (#1128)', () => {
+    const working = '工作记录，不是回答的一部分。';
+    turn({ type: 'stream_chunk', content: 'I need to save my progress.' }, { type: 'stream_restart', label: working, keep: '' },
+         { type: 'note', text: 'I need to save my progress.' }, { type: 'note', text: 'Let me check.' },
+         { type: 'stream_chunk', content: 'the answer' });
+    expect(store().streamingDrafts).toEqual([{ label: working, text: 'I need to save my progress.' }]);
+    expect(store().activitySteps.map((s) => s.text)).toEqual(['Let me check.']);    // a plain note still shows
+    expect(store().streamingText).toBe('the answer');
+  });
+
   it('a cancelled reply keeps its drafts with its partial answer', () => {
     turn({ type: 'stream_chunk', content: 'draft' }, { type: 'stream_restart', label: LABEL },
          { type: 'stream_chunk', content: 'partial' }, { type: 'run_cancelled', run_id: 3 });
