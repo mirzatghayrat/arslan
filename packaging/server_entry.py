@@ -573,6 +573,10 @@ print("COMPUTE_CANARY_OK")
 
 
 def main() -> int:
+    # #1214: first, before anything changes the environment or starts a process, in every mode: the secrets this
+    # process was started with come off the block other processes read (the lifespan's call is then a no-op).
+    from server import env_scrub
+    env_scrub.scrub()
     arguments = sys.argv[1:]
     if arguments[:1] == ["--restore-offline"]:
         from server.services.recovery_cli import main as restore_offline

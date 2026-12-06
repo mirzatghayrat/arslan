@@ -127,8 +127,8 @@ _LAUNCHED = (r"(?:command" + _H + r"+(?:-p" + _H + r"+)?"
              r"(?:[^\s=]*/)?")         # a path, never a VAR=value assignment
 _CMD = _ONCE_POS + _LAUNCHED
 # SMART-8: a delete reaching into a Trash. Finder emptying it needs Apple Events, which both profiles deny, and
-# mac_applescript refuses it itself (`hands_service`). A permanent delete from the Trash is the user's own act;
-# allowed deletes go to the Trash (`delete_to_trash`), so Arslan never takes them out of it. It reads commands: a
+# mac_applescript refuses it itself (`hands_service`). A permanent delete from the Trash is the user's own act; Arslan
+# runs no delete outside the working folder (v0.1.66) and never takes anything out of the Trash. It reads commands: a
 # launcher (`/bin/rm`, `command rm`, `FOO=1 rm`, `timeout 5 rm`) is read through, and prose or a read-only `find` that
 # only names the Trash is not refused. Forms this can't prove (a glob or variable naming the folder) stay on the
 # delete card, which no grant answers (#686 review).

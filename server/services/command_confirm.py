@@ -83,8 +83,8 @@ class Confirmations:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
-        machine as the card names it; `host`, its address (S4a: the ledger's `remote:<host>`). `delete` (SMART-8):
-        for a delete outside the working folder, how allow deletes (`delete_to_trash.card_mode`); the card says it.
+        machine as the card names it; `host`, its address (S4a: the ledger's `remote:<host>`). `delete`: for a delete
+        the gate couldn't place inside the working folder, that it is permanent ("permanent", or "sandboxed").
         `run_later` (HR-3 part 1): what it writes that runs later, where the kernel's hold doesn't stand (the gate's
         click-lift rule): the outside card names it, and the command's own card is this time only
         (`approvals._command_request`). `once` (S1-R1): the gate routed a rule to the card that leaves the sandbox, so

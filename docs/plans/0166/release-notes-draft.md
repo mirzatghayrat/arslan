@@ -13,6 +13,12 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Security fixes
 
+- A command in the sandbox could read the secrets Arslan's server process was given in its environment, such as its
+  secret key and access token when a source install or the shell that started it sets them, off the running server;
+  and git and gh, which Arslan runs for the changes view, were given them too. The server process now overwrites them
+  in place as the first thing it does, before it starts any other program, so another process reads `x…` there, and
+  no program it starts gets them. The app's own window process, and the server for a moment as it starts, still hold
+  them; see Known issues (#1214).
 - Outside the sandbox (a conversation allowed to run commands outside it, Full access, or the sandbox off), a delete
   through a link made earlier in the same line landed where the link pointed, with no card: `ln -s ~/Documents d &&
   rm -rf d/*` read as a delete inside the working folder. Such a line now asks, as a delete outside the working folder
@@ -91,12 +97,22 @@ this into `docs/releases/v0.1.66.md`.
   before; reading them by the folder checked for each is tracked in #1193 (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
   now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
-  file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
-  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
-  use the Finder (#1162).
-- On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
-  replace an item), an allowed delete outside the working folder is now refused with "not moved". Undo saves a turn
-  only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
+  file back out of the Trash by command, even after you click to allow it. Undo is unaffected. To look in, restore
+  from or empty the Trash, use the Finder (#1162).
+- Arslan no longer moves a delete outside the working folder to the Trash. A delete whose target it can see is outside
+  the working folder, or is Arslan's own data, isn't run, in the sandbox or out: the step names each path, and you
+  delete it yourself in the Finder or Terminal. A delete whose targets are all inside the working folder runs as any
+  command there does; written with an absolute path (`rm -r /…/project/build`) it used to go to the Trash, and now it
+  is deleted like the same command written relatively: undo takes it back where the checkpoint saved it (not
+  `node_modules`, a virtual environment, build output, secret files, files over 50 MB on a disk that can't clone, or
+  a folder past 20,000 files or 5 GB). Arslan reads the command as the shell splits it and each path as the Mac
+  reaches it (`link/../x` is beside where the link points), so a cleanup inside the folder (`find . -name '*.pyc'
+  -delete`, `rm -f x 2> /dev/null`, a script written with a heredoc) runs as before. In the sandbox, such a delete
+  outside is refused too, where it used to show the sandbox's card. A delete whose targets can't be told from its words
+  (a variable, a substitution, `xargs`, `cd -`) keeps its card, which says it's permanent, and under Full access it
+  deletes as before. This is a rule about what Arslan runs, not a wall: a move into the Trash, a script's own delete or
+  `git clean` aren't read as deletes (#1173, #1198).
+- Undo saves a turn only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
   there, and the undo sheet says "this disk has no Trash Arslan can use, so it can't be undone". Before, undo copied
   such a file to your home folder's Trash and deleted it. Nothing is ever copied between disks now (#1161).
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
@@ -149,6 +165,16 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
+- A command the model runs, in the sandbox, offline or online, can read the keys other programs running as you were
+  given in their environment or arguments: a key you gave an MCP server in its settings, or one you exported in a
+  terminal (every program started from that terminal has it). It can put what it reads in its output, which the model
+  sees, write it to a file in the work folder, or send it to a site it is allowed to reach. This is a macOS limit the
+  sandbox can't close: a process can read the arguments and environment of another process of the same user, and no
+  sandbox rule refuses it (measured on macOS 27.2). This version closes it for Arslan's own server process (see
+  Security fixes), with two gaps: the Arslan app's own window process keeps whatever it was started with (what a
+  login session sets for every app, or the shell you opened it from), and while the server starts, for about two
+  seconds in a source install and less in the app, a process already running can still read its keys. Meanwhile, give MCP servers keys scoped to what they need, prefer servers that read their key from a file or
+  the Keychain, and replace a key after running commands from content you don't trust (#1214).
 - A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process

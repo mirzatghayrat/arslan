@@ -957,10 +957,7 @@ def phrase(shell: str, why: str = "", rules: str | list[str] | None = None, *, l
     git setting), or, for a line the reader understood but couldn't pin down, says it may."""
     facts = []
     s = dict(reading) if reading is not None else summarize(shell, outside=outside or unsandboxed)
-    # SMART-8: a delete card says how allow deletes (`delete_to_trash.card_mode`), so the phone's heading never
-    # reads the same for a move to the Trash and a permanent delete. Word for word with web `deleteMode`.
-    if delete_mode in ("trash", "protected") and s["purpose"]["key"] == "delete":
-        s["purpose"] = {**s["purpose"], "key": "toTrash"}
+    # A delete card says the delete is permanent ("permanent", or the sandbox's); v0.1.66 moves nothing to the Trash.
     if delete_mode in _DELETE_FACTS:
         facts.append(_say(lang, "fact", _DELETE_FACTS[delete_mode], {}))
     on_network = s["purpose"]["key"] == "overNetwork"              # the reading already says it uses the network
@@ -1034,7 +1031,7 @@ def frame_reading(frame: dict | None, shell: str) -> dict | None:
     return frame.get("summary") if frame and frame.get("pretty") == shell else None
 
 
-_DELETE_FACTS = {"protected": "ownFilesStay", "permanent": "permanent", "sandboxed": "permanentSandbox"}
+_DELETE_FACTS = {"permanent": "permanent", "sandboxed": "permanentSandbox"}
 
 
 def _cut(text: str, room: int) -> str:

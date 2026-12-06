@@ -702,5 +702,9 @@ def test_a_trash_that_cant_be_opened_to_read_is_opened_for_search(tmp_path, monk
     (tmp_path / "x.txt").write_text("x")
     if not getattr(os, "O_SEARCH", 0):
         pytest.skip("no O_SEARCH here")
-    out = delete_to_trash.move(f"rm {tmp_path / 'x.txt'}", tmp_path)
-    assert out["ok"] and (Path(trash) / "x.txt").read_text() == "x"
+    folder = delete_to_trash._open_held(tmp_path)           # the mover that stays (undo's; v0.1.66 removed SMART-8)
+    try:
+        delete_to_trash.into_trash(folder, "x.txt")
+    finally:
+        os.close(folder)
+    assert (Path(trash) / "x.txt").read_text() == "x"
