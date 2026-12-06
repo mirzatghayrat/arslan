@@ -125,6 +125,12 @@ this into `docs/releases/v0.1.66.md`.
   check (whose result is sent to the model) and the model's own listing (`list_dir`). Each now reads only the folder
   it opened and judged; the attach-file tool already refused a link on the way and now also judges the opened file
   again (#1195).
+- A command could make your own git run a program it planted, or lose your repository's objects, without changing any git
+  setting: by putting a pointer at a repository's name (a bare repository replaced by a `gitdir:` file), rewriting a
+  worktree's `commondir` or `.git` file, or adding an objects source (`alternates`) that the run's temp folder holds and
+  then deletes. Arslan now checks those pointers after every command like the settings: one that leads through the
+  run's temp folder or commands cache, or to another repository, is put back, and a repository the command moved
+  there is moved back to its name (#1206).
 
 ### Changes
 

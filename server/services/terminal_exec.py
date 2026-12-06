@@ -319,7 +319,30 @@ def _pycache():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool):
+def _places(cwd: Path, kw: dict) -> tuple[tuple[Path, ...], str]:
+    """#1206: where this command could write other than its work folder, from its sandbox's own writable roots as given
+    here (the run's temp and its commands cache area; no allowed folder is passed), and Arslan's data folder: a git
+    pointer the guard finds leading through one of them is undone (`git_pointers`). With what couldn't be told, for the
+    step to say (rule (a) is off for it), never the command stopped."""
+    from server import config
+    from server.services import command_sandbox, run_temp
+    places: list[Path] = []
+    missing: list[str] = []
+    try:
+        cache = Path(kw["private"]) / "cache" if kw.get("private") else run_temp.cache_area(cwd, kw.get("tmp"))
+        real = Path(os.path.realpath(cwd))
+        places += [Path(r.path) for r in command_sandbox.writable_roots(cwd, kw.get("tmp"), cache)
+                   if r.tag != command_sandbox.DEVICE and Path(os.path.realpath(r.path)) != real]
+    except Exception as exc:  # noqa: BLE001 — said on the step
+        missing.append(f"its temp and cache folders ({type(exc).__name__})")
+    try:
+        places.append(Path(os.path.realpath(config.data_dir())))
+    except Exception as exc:  # noqa: BLE001 — said on the step
+        missing.append(f"Arslan's data folder ({type(exc).__name__})")
+    return tuple(places), "; ".join(missing)
+
+
+async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool, places=()):
     """`git_config_guard.snapshot` off the loop. #1187 (the audit's P2): a stop that lands while it runs can't stop the
     thread, so what the snapshot holds is handed over under a lock: to this coroutine when it is still waiting, else
     released by whichever side finishes last (the thread, or the stop), whatever cancels the wait and whatever
@@ -329,7 +352,7 @@ async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool):
     lock, state = threading.Lock(), {"stopped": False, "saved": None}
 
     def work():
-        saved = git_config_guard.snapshot(cwd, closed, grant=grant, view=view)
+        saved = git_config_guard.snapshot(cwd, closed, grant=grant, view=view, places=places)
         with lock:
             if not state["stopped"]:
                 state["saved"] = saved
@@ -354,9 +377,10 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
     the command doesn't start; a check after it that can't finish leaves the repository unresolved (`_put_back`)."""
     from server.services import git_config_guard
     note, saved, failed = "", None, ""
+    places, unknown = _places(cwd, kw)
     for lift in (True, False) if granted else (False,):
         try:
-            saved = await _snapshot(cwd, kw["closed"], grant=lift, view=viewed)
+            saved = await _snapshot(cwd, kw["closed"], grant=lift, view=viewed, places=places)
             break
         except (git_config_guard.GuardError, OSError) as exc:
             if lift:
@@ -380,6 +404,10 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
         result = await _run(**kw)
         result["git_config_note"] = note
         return result
+    if viewed and unknown:                           # #1206 (P3): rule (a) is off for what couldn't be told
+        note = (f"{note} Arslan couldn't tell where this command could write outside the working folder ({unknown}), "
+                "so a git pointer leading there isn't undone after it, and a repository moved there could go with "
+                "that folder. Tell the user.").strip()
     lifted = saved.grant
     if lifted:
         git_config_guard.watch(cwd, kw["closed"])      # review delta 3: checked before every later command
