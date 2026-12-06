@@ -480,7 +480,7 @@ def sweep() -> list[str]:
             left = 1
         if left:
             notes.append(f"{entry.path} couldn't be removed; it stays in the verify folder, closed to other commands")
-    temp = real(Path(tempfile.gettempdir()))
+    temp = run_temp.user_temp()          # #1190: where the copies were, not the server's own area
     for entry in os.scandir(temp):
         path = Path(entry.path)
         if not _OLD_NAME.fullmatch(entry.name) or path == root:
@@ -605,20 +605,29 @@ def _no_acl(fd: int) -> None:
             _c().acl_free(acl)
 
 
-def _unlock(fd: int, name: str, st: os.stat_result) -> None:
+def _unlock(fd: int, name: str, st: os.stat_result, inside: dict[tuple[int, int], int] | None = None) -> None:
     """Make `name`, in the folder `fd` holds, removable: no flags, no ACL, and a folder its owner may list and change.
-    Best effort: what still refuses is counted as left by the caller. Every inode here is the run's own: its sandbox
-    can't hard-link a file from anywhere it may not write (measured, `test_verify_private_1188`), and a file with
-    another name somewhere (`st_nlink` > 1) is left as it is all the same; a link is never followed."""
-    if stat.S_ISLNK(st.st_mode) or (not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1):
+    Best effort: what still refuses is counted as left by the caller. A link is never followed; #1190: a link's own
+    flags are cleared (`chflags -h uchg` refuses its removal; `_no_flags` never follows it), nothing else of it.
+
+    #1190: a file with more than one name (`st_nlink` > 1) is changed only when every one of its names is inside the
+    tree being removed (`inside`, the names counted there and not yet removed): `ln a b && chflags uchg a` in a run's
+    own area is cleared and removed. A file with a name outside is never changed (its mode, flags, ACL and bytes stay as
+    they are there): its name here is unlinked as it is, or, when that is refused, left and counted. A sandboxed run
+    can't hard-link or flag a file it may not write anyway (measured under the commands profile, test_private_temp_1190).
+    """
+    if stat.S_ISLNK(st.st_mode):
+        if getattr(st, "st_flags", 0):
+            _no_flags(fd, name)
+        return
+    if not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1 and (inside or {}).get((st.st_dev, st.st_ino), 0) < st.st_nlink:
         return
     if getattr(st, "st_flags", 0):     # macOS's stat only
         _no_flags(fd, name)
-    if stat.S_ISDIR(st.st_mode):
-        try:
-            os.chmod(name, 0o700, dir_fd=fd, follow_symlinks=False)
-        except (OSError, NotImplementedError):      # Linux has no fchmodat that leaves a link alone
-            pass
+    try:            # a folder its owner may list and change; a file it may open (to clear its ACL)
+        os.chmod(name, 0o700 if stat.S_ISDIR(st.st_mode) else 0o600, dir_fd=fd, follow_symlinks=False)
+    except (OSError, NotImplementedError):      # Linux has no fchmodat that leaves a link alone
+        pass
     try:
         inner = os.open(name, _FOLDER if stat.S_ISDIR(st.st_mode) else _FILE, dir_fd=fd)
     except OSError:
@@ -629,20 +638,68 @@ def _unlock(fd: int, name: str, st: os.stat_result) -> None:
         os.close(inner)
 
 
-def _remove_tree(path: Path) -> int:
-    """Remove the folder `path` and everything in it, never following a link, by descriptors (a path past PATH_MAX is
-    no obstacle): each entry's flags, ACL and mode are cleared first (`_unlock`), its folder's ACL too. The run's own
-    profile already refuses it ACLs and flags, so this is for an area left by an earlier version or made some other way;
-    a folder made unlistable (`chmod 000`) is the case a run can still make. Returns
-    how many entries are left: refused, still being written, deeper than _DEPTH_MAX, or past _STEPS_MAX or
-    _SECONDS_MAX."""
+def _names_inside(top: int, disk: int) -> dict[tuple[int, int], int]:
+    """#1190: how many names each file with more than one name has inside the folder `top` holds, on its disk, never
+    following a link; a folder that can't be listed is made listable first (a folder has one name). Within the same
+    limits as `_remove_tree`; what is past them isn't counted, so such a file is left, never changed."""
+    counts: dict[tuple[int, int], int] = {}
+    stack = [os.dup(top)]
+    steps = 0
     try:
-        top = os.open(path, _FOLDER)
+        while stack:
+            fd = stack.pop()
+            try:
+                for name in _names(fd):
+                    steps += 1
+                    if steps > _STEPS_MAX:
+                        return counts
+                    try:
+                        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if st.st_dev != disk:
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        if len(stack) < _DEPTH_MAX:
+                            try:
+                                os.chmod(name, 0o700, dir_fd=fd, follow_symlinks=False)
+                            except (OSError, NotImplementedError):
+                                pass
+                            try:
+                                stack.append(os.open(name, _FOLDER, dir_fd=fd))
+                            except OSError:
+                                pass
+                    elif not stat.S_ISLNK(st.st_mode) and st.st_nlink > 1:
+                        key = (st.st_dev, st.st_ino)
+                        counts[key] = counts.get(key, 0) + 1
+            except OSError:
+                pass
+            finally:
+                os.close(fd)
+    finally:
+        for fd in stack:
+            os.close(fd)
+    return counts
+
+
+def _remove_tree(path: Path, *, parent: int | None = None) -> int:
+    """Remove the folder `path` and everything in it, never following a link, by descriptors (a path past PATH_MAX is
+    no obstacle): each entry's flags, ACL and mode are cleared first (`_unlock`), its folder's ACL too. #1190: this is
+    what keeps a run from making its own cleanup fail (a run may set flags and ACLs in its area: refusing them in the
+    profile broke `shutil.copy2` and `copytree`, which always call chflags); also for run temps and the server's temp
+    areas (`run_temp`, `server_temp`). Returns
+    how many entries are left: refused, still being written, deeper than _DEPTH_MAX, or past _STEPS_MAX or
+    _SECONDS_MAX.
+
+    #1190: `parent`, a descriptor of the folder holding it: `path` is then a name in that folder, opened and removed
+    relative to it, so a folder above swapped for a link meanwhile can't send the removal elsewhere."""
+    try:
+        top = os.open(path, _FOLDER, dir_fd=parent)
     except FileNotFoundError:
         return 0
     disk = os.fstat(top).st_dev           # #1188 review (F2): never past a mount point; what's mounted is left, counted
     try:
-        above = os.stat(path.parent).st_dev
+        above = os.fstat(parent).st_dev if parent is not None else os.stat(path.parent).st_dev
     except OSError:
         above = None
     if above != disk:                     # the folder itself is a disk mounted there: left whole, counted
@@ -652,6 +709,10 @@ def _remove_tree(path: Path) -> int:
         _no_acl(top)
     except Exception:  # noqa: BLE001 — best effort (#1188 audit): a failing ACL step never stops the removal
         pass
+    try:
+        inside = _names_inside(top, disk)
+    except Exception:  # noqa: BLE001 — best effort: uncounted, a file with two names is left as it is, never changed
+        inside = {}
     stack: list[tuple[int, str]] = [(top, "")]
     stuck: set[tuple[int, int]] = set()
     steps = 0
@@ -675,7 +736,7 @@ def _remove_tree(path: Path) -> int:
                     stuck.add((st.st_dev, st.st_ino))
                     continue
                 try:
-                    _unlock(fd, name, st)
+                    _unlock(fd, name, st, inside)
                 except Exception:  # noqa: BLE001 — best effort, as above: what still refuses is counted as left
                     pass
                 if stat.S_ISDIR(st.st_mode):
@@ -690,6 +751,9 @@ def _remove_tree(path: Path) -> int:
                     break
                 try:
                     os.unlink(name, dir_fd=fd)
+                    key = (st.st_dev, st.st_ino)
+                    if key in inside:           # one name fewer inside, and one fewer in all
+                        inside[key] -= 1
                 except FileNotFoundError:
                     pass
                 except OSError:
@@ -703,7 +767,7 @@ def _remove_tree(path: Path) -> int:
                 if stack:
                     os.rmdir(name, dir_fd=stack[-1][0])
                 else:
-                    os.rmdir(path)
+                    os.rmdir(path, dir_fd=parent)
             except FileNotFoundError:
                 pass
             except OSError:

@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.services import root_pin, run_later
-from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_trash, close_verify,
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
                                              default_deny_profile, file_or_folder, literal, real as _real, regex,
                                              subpath)
 
@@ -657,9 +657,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     base's devices: the work folder, the allowed folders and the commands cache are read, never written. Everything else is as above, so it
     denies more, never less; the caller makes it offline.
 
-    #1188: every command is closed out of verify's root (`run_temp.verify_root`, `close_verify`), last. `private`, a
-    verify run's own area there: its profile leaves that area as the rest of this profile has it, and nothing there may
-    get an ACL or a file flag. `workspace`, `temp` and `cache` must all be in it, or no profile is built (ValueError)."""
+    #1188, #1190: every command is closed out of the per-user temp folder's roots (`close_private`), last: verify's
+    root, the server's temp, and the runs' root but for `temp`, its own run's folder. `private`, a
+    verify run's own area there: its profile leaves that area as the rest of this profile has it (#1190: flags and ACLs
+    included; the cleanup clears them, `project_verify._remove_tree`). `workspace`, `temp` and `cache` must all be in it, or no profile is built (ValueError)."""
     root = PLUGIN_FOLDER if plugin_folder is None else plugin_folder
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
                                     or _real(root) not in plugin_read.parents):
@@ -702,7 +703,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
                                 denied_ports=denied_ports, ipc_prefix=ipc_prefix,
                                 terminals=False,    # v0.1.66: no terminal but the ptys it opens itself
-                                verify_own=private)
+                                verify_own=private, own_run=temp)
     # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
     # again so a reopened folder can't uncover them, then let the saved copies be read (S2a-1 piece 5).
@@ -769,7 +770,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
     after.allow_paths("file-read*", given_copies(copies), literal)
-    close_verify(after, own=private)        # #1188: verify's root, but for a verify run's own area
+    close_private(after, own_run=temp, own_verify=private)  # #1188, #1190: the temp roots, but its own run or area
     close_trash(after)                      # #1162: last, after every grant and reopen above
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
@@ -956,7 +957,8 @@ _TERMINAL_OPS = "file-read* file-read-data file-write* file-write-data file-ioct
 
 
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
-                    run_later_in: Path | None = None, closed: list[Path] = (), no_launchctl: bool = False) -> str:
+                    run_later_in: Path | None = None, closed: list[Path] = (), no_launchctl: bool = False,
+                    temp: Path | None = None) -> str:
     """S2a-1 piece 4 (decision U11): what a command the user let out of the sandbox, or one run with
     the sandbox off, still may not do — send Apple Events, reach the network when offline, read or
     write Arslan's own data, keys and Hands' folder (files and sockets). The user's secrets stay open:
@@ -984,7 +986,10 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     could otherwise issue one for the user's terminal, consume it and open it, and a token saved by a clicked run would
     reach later runs nobody clicked). Other classes, Mach and IOKit issuing stay open. Not held here: a token minted by
     the user's own unsandboxed software and handed in (consumed, it opens that terminal); `open x.command` (Terminal
-    runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket)."""
+    runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket).
+
+    #1190: the per-user temp folder's roots are closed out here too (`close_private`): another run's folder, verify's
+    areas and the server's own temp. `temp`, the command's run folder (its TMPDIR), stays its own."""
     rules = Profile("allow")
     rules.deny("appleevent-send")
     if offline:
@@ -1028,7 +1033,7 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
         rules.deny("file-write*", *hold.by_name)
     rules.allow_paths("file-read*", given_copies(copies), literal)
     # #1162: the Trash is closed out here too, last; the user's secrets stay open, the Trash Arslan moves them to doesn't
-    close_verify(rules)                     # #1188: verify's root is closed out here too
+    close_private(rules, own_run=temp)      # #1188, #1190: the temp roots are closed out here too, but its run's folder
     close_trash(rules)
     return rules.text()
 
@@ -1055,7 +1060,7 @@ def given_copies(copies) -> list[Path]:
 
 def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
                     run_later_in: Path | None = None, closed: list[Path] = (),
-                    no_launchctl: bool = False) -> list[str] | None:
+                    no_launchctl: bool = False, temp: Path | None = None) -> list[str] | None:
     """The sandbox-exec prefix with the minimal profile, or None where seatbelt cannot start (then a
     command outside the sandbox runs as before). As `wrapper`: `-f` and a file the caller removes; `TooManyLinks`
     past the link cap when it holds the run-later files. SBX-9: the work folder it holds them in is pinned, as in
@@ -1066,7 +1071,8 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
     try:
         with root_pin.pinned(pins):
             text = minimal_profile(offline=offline, copies=copies, closed=closed,
-                                   run_later_in=pins[0].path if pins else None, no_launchctl=no_launchctl)
+                                   run_later_in=pins[0].path if pins else None, no_launchctl=no_launchctl,
+                                   temp=temp)
     except BaseException:
         root_pin.release(pins)
         raise
