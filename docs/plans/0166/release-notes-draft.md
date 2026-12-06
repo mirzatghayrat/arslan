@@ -93,16 +93,33 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Changes
 
+- A command that leaves a process running (a dev server, `cmd &`) now says so on its step: which process, by its
+  command and pid, and what you can do. Leave it if you wanted it to keep running, or end it in Activity Monitor by
+  its PID; Arslan doesn't end the processes it tells you about. Only what that command started is listed, never what
+  an earlier one's server starts later, unless a process copies a later command's marker on purpose. A command you
+  stop isn't checked. A process that left the command's group isn't found when its environment can't be read (macOS
+  hides it for its own programs, such as sh, bash, perl or sleep) or no longer carries the command's marker (cleared,
+  or removed on purpose). If Arslan can't check, the step says that instead (#1194).
 - `verify`'s test run reads the project folders you set in Settings where their path leads when it starts, as
   before; reading them by the folder checked for each is tracked in #1193 (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
   now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
-  file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
-  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
-  use the Finder (#1162).
-- On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
-  replace an item), an allowed delete outside the working folder is now refused with "not moved". Undo saves a turn
-  only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
+  file back out of the Trash by command, even after you click to allow it. Undo is unaffected. To look in, restore
+  from or empty the Trash, use the Finder (#1162).
+- Arslan no longer moves a delete outside the working folder to the Trash. A delete whose target it can see is outside
+  the working folder, or is Arslan's own data, isn't run, in the sandbox or out: the step names each path, and you
+  delete it yourself in the Finder or Terminal. A delete whose targets are all inside the working folder runs as any
+  command there does; written with an absolute path (`rm -r /…/project/build`) it used to go to the Trash, and now it
+  is deleted like the same command written relatively: undo takes it back where the checkpoint saved it (not
+  `node_modules`, a virtual environment, build output, secret files, files over 50 MB on a disk that can't clone, or
+  a folder past 20,000 files or 5 GB). Arslan reads the command as the shell splits it and each path as the Mac
+  reaches it (`link/../x` is beside where the link points), so a cleanup inside the folder (`find . -name '*.pyc'
+  -delete`, `rm -f x 2> /dev/null`, a script written with a heredoc) runs as before. In the sandbox, such a delete
+  outside is refused too, where it used to show the sandbox's card. A delete whose targets can't be told from its words
+  (a variable, a substitution, `xargs`, `cd -`) keeps its card, which says it's permanent, and under Full access it
+  deletes as before. This is a rule about what Arslan runs, not a wall: a move into the Trash, a script's own delete or
+  `git clean` aren't read as deletes (#1173, #1198).
+- Undo saves a turn only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
   there, and the undo sheet says "this disk has no Trash Arslan can use, so it can't be undone". Before, undo copied
   such a file to your home folder's Trash and deleted it. Nothing is ever copied between disks now (#1161).
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
@@ -182,9 +199,12 @@ this into `docs/releases/v0.1.66.md`.
   own folder listing (`list_dir`) can likewise return the names in the closed place (measured on 0.1.66-beta.1 and
   main). Until it's fixed, be careful with commands that come from content you don't trust (#1195).
 - A process that a command leaves running can write a git hook into a bare git repository in the work folder after
-  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said, and the
-  hook runs later when you use git there yourself. Until it's fixed, if a work folder holds a bare repository, look at
-  its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
+  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said about
+  the hook, and it runs later when you use git there yourself. Arslan now tells you on the command's step when a
+  command leaves a process running (not one that left the command's group when its environment can't be read, as for
+  macOS's own programs such as sh, bash, perl or sleep, or no longer carries the command's marker). Until it's fixed,
+  if a work folder holds a bare repository, look at its `hooks` folder and its `config` before you use git there after
+  Arslan has run commands in that folder (#1194).
 - The three issues above also affect 0.1.65; they have not been measured on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan

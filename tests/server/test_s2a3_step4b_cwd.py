@@ -84,7 +84,13 @@ async def test_a_change_of_folder_out_of_the_working_folder_asks_delete_outside(
                                                                                  monkeypatch):
     work, elsewhere = folders
     _work_folder(monkeypatch, work)
+    # A name the words resolve outside is refused, with no card (the SMART-8 removal): the user deletes it themselves.
     command = f"cd {elsewhere} && rm {STAND_IN}"
+    result = await _check(command, command_confirm.Confirmations("c1").command)
+    assert result["ok"] is False and "outside the working folder" in result["error"], result
+    assert shown == []
+    # A target the words can't resolve (a variable) after the same change of folder keeps the card.
+    command = f'cd {elsewhere} && rm "$ZZ_STAND_IN"'
     result = await _check(command, command_confirm.Confirmations("c1").command)
     assert isinstance(result, dict) and result["ok"] is False, result        # a card, answered no: not a run
     assert len(shown) == 1
@@ -112,7 +118,7 @@ async def test_under_full_access_the_outside_card_still_asks_delete_outside(fold
     async def asker(frame):
         frames.append(frame)
         return {"approved": False, "scope": None, "note": "", "by": "mac"}
-    command = f"cd {elsewhere} && rm {STAND_IN}"
+    command = f'cd {elsewhere} && rm "$ZZ_STAND_IN"'        # can't be resolved: the card
     turn = untrusted.track_turn()
     try:
         with permissions.asking_with(asker):

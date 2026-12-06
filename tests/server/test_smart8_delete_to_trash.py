@@ -1,11 +1,11 @@
-"""SMART-8 delete cards (docs/plans/0164/SMART-feels-smart.md, "Delete cards"): allowing a delete outside the
-working folder moves its targets to the Trash, when the delete reads with certainty and runs outside the sandbox.
-
-A delete that can't be read runs as it always has, and its card says it is permanent; one the sandbox holds keeps
-the sandbox's limits. Arslan never deletes from the Trash or empties it.
+"""Deletes outside the working folder (v0.1.66, the user's rule 2; SMART-8 removed): Arslan no longer moves them to
+the Trash. A delete whose target resolves outside the working folder, or is Arslan's own data or keys, isn't run, in the
+sandbox or out, and the step names the path for the user. One whose targets are inside, or can't be told from the
+words, keeps the card it had ("permanent" outside the sandbox, the sandbox's in it) and runs. Arslan never deletes from
+the Trash or empties it.
 """
-import os
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -13,7 +13,7 @@ import pytest
 
 from server.orchestrator import tool_loop
 from server.orchestrator.turn_state import ToolTurn
-from server.services import command_sandbox, delete_to_trash as dt, task_service, terminal_exec, terminal_policy as tp
+from server.services import command_sandbox, delete_to_trash as dt, task_service, terminal_policy as tp
 from server.orchestrator import command_gate
 
 
@@ -52,69 +52,6 @@ def test_a_plain_delete_reads_with_certainty(command, targets):
 def test_anything_else_does_not(command):
     assert dt.plan(command) is None
 
-
-# ── the move itself ──────────────────────────────────────────────────────────
-
-def test_allow_moves_the_targets_to_the_trash_and_the_originals_are_gone(home, tmp_path):
-    old = _folder(tmp_path / "outside" / "old")
-    (tmp_path / "outside" / "a.log").write_text("x")
-    out = dt.move(f"rm -r {old} {tmp_path / 'outside' / 'a.log'}", tmp_path)
-    assert out["ok"] and not old.exists() and not (tmp_path / "outside" / "a.log").exists()
-    assert (home / ".Trash" / "old" / "notes.txt").read_text() == "keep me"
-    assert (home / ".Trash" / "a.log").exists()
-    assert [Path(m["to"]).name for m in out["trashed"]] == ["old", "a.log"]
-
-
-def test_a_name_already_in_the_trash_gets_a_number(home, tmp_path):
-    (home / ".Trash").mkdir()
-    (home / ".Trash" / "a.log").write_text("earlier")
-    (tmp_path / "a.log").write_text("now")
-    dt.move(f"rm {tmp_path / 'a.log'}", tmp_path)
-    assert (home / ".Trash" / "a.log").read_text() == "earlier"
-    assert (home / ".Trash" / "a 2.log").read_text() == "now"
-
-
-def test_a_link_is_moved_itself_never_what_it_points_to(home, tmp_path):
-    real = _folder(tmp_path / "real")
-    (tmp_path / "link").symlink_to(real)
-    out = dt.move(f"rm {tmp_path / 'link'}", tmp_path)
-    assert out["ok"] and out["trashed"] == [{"from": str(tmp_path / "link"), "to": str(home / ".Trash" / "link")}]
-    assert (home / ".Trash" / "link").is_symlink() and (real / "notes.txt").exists()
-
-
-@pytest.mark.parametrize("command,why", [
-    ("rm {d}", "is a directory"), ("rmdir {d}", "Directory not empty"), ("rm -d {d}", "Directory not empty"),
-    ("unlink {d}", "is a directory"), ("rm {missing}", "No such file or directory"),
-])
-def test_a_target_the_command_would_fail_on_is_left_where_it_is(home, tmp_path, command, why):
-    d = _folder(tmp_path / "d")
-    out = dt.move(command.format(d=d, missing=tmp_path / "missing"), tmp_path)
-    assert not out["ok"] and why in out["stderr"] and (d / "notes.txt").exists()
-    assert not (home / ".Trash").exists() or not any((home / ".Trash").iterdir())
-
-
-def test_rm_f_on_nothing_is_quiet(home, tmp_path):
-    out = dt.move(f"rm -f {tmp_path / 'missing'}", tmp_path)
-    assert out["ok"] and out["trashed"] == []
-
-
-def test_another_disk_without_a_trash_is_refused_and_nothing_is_copied(home, tmp_path, monkeypatch):
-    target = _folder(tmp_path / "ext" / "x")
-    real_lstat = os.lstat
-
-    class Stat:
-        def __init__(self, st, dev):
-            self.st_dev, self._st = dev, st
-
-        def __getattr__(self, name):
-            return getattr(self._st, name)
-
-    def lstat(path, *a, **k):     # everything under ext/ is on another device, and that disk has no .Trashes
-        st = real_lstat(path, *a, **k)
-        return Stat(st, 999) if str(tmp_path / "ext") in str(path) else st
-    monkeypatch.setattr(dt.os, "lstat", lstat)
-    out = dt.move(f"rm -r {target}", tmp_path)
-    assert not out["ok"] and "no Trash" in out["stderr"] and (target / "notes.txt").exists()
 
 
 # ── Arslan never empties the Trash ───────────────────────────────────────────
@@ -163,11 +100,6 @@ def test_a_command_cant_freeze_the_server_reading_it(command):
     assert time.perf_counter() - start < 5
 
 
-def test_the_move_refuses_a_target_in_the_trash(home, tmp_path):
-    inside = _folder(home / ".Trash" / "kept")
-    out = dt.move(f"rm -r {inside}", tmp_path)
-    assert not out["ok"] and "never deletes from the Trash" in out["stderr"] and inside.exists()
-
 
 _DETECTORS = {"terminal_policy.py", "hands_service.py"}
 
@@ -187,6 +119,7 @@ def test_no_server_code_deletes_from_or_empties_the_trash():
     assert hits == []
 
 
+
 # ── the tool loop: which card, and what allow does ───────────────────────────
 
 class _Exec:
@@ -197,10 +130,22 @@ class _Exec:
         self.denied_first = denied_first
 
     async def execute(self, args):
-        self.ran.append(dt.TRASH.get())
+        self.ran.append(True)
         if self.denied_first and len(self.ran) == 1:
             return {"ok": False, "exit_code": 1, "stdout": "", "stderr": "", "sandbox_denied": True}
         return {"ok": True, "exit_code": 0, "stdout": "", "stderr": ""}
+
+
+@pytest.fixture(autouse=True)
+def _work_folder(monkeypatch, tmp_path):
+    """The gate reads a working folder, as a run with a workspace does (with none known, the executor refuses it)."""
+    work = tmp_path / "zz-work"
+    work.mkdir()
+
+    async def folder():
+        return work
+    monkeypatch.setattr(command_gate, "run_folder", folder)
+    return work
 
 
 async def _run(monkeypatch, args, *, sandbox_on, available=True, exec_=None, click=False):
@@ -236,68 +181,202 @@ async def _run(monkeypatch, args, *, sandbox_on, available=True, exec_=None, cli
     return ex, asked
 
 
-async def test_with_no_sandbox_an_allowed_delete_goes_to_the_trash(monkeypatch):
+
+async def test_with_no_sandbox_a_delete_outside_is_refused_before_any_card(monkeypatch):
     ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=False)
-    assert asked == [{"delete": "trash", "let_out": True}] and ex.ran == [True]
+    assert asked == [] and ex.ran == []
 
 
-async def test_the_outside_card_moves_it_to_the_trash_too(monkeypatch):
+async def test_through_the_outside_card_too(monkeypatch):
     ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old", "outside_sandbox": True, "why": "w"},
                            sandbox_on=True)
-    assert asked == [{"sandbox": "outside", "why": "w", "delete": "trash"}] and ex.ran == [True]
+    assert asked == [] and ex.ran == []
 
 
-async def test_in_the_sandbox_it_keeps_the_sandboxs_limits(monkeypatch):
-    """The server never moves for a sandboxed command what the sandbox would refuse; the card says it's permanent
-    there. When the sandbox stops it, it goes back to the model with no second card; if the model then asks to run it
-    outside, it goes to the Trash (the test above)."""
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=True,
-                           exec_=_Exec(denied_first=True))
-    assert asked == [{"delete": "sandboxed"}] and ex.ran == [False]
+async def test_in_the_sandbox_a_delete_outside_is_refused_in_one_step(monkeypatch):
+    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=True)
+    assert asked == [] and ex.ran == []
 
 
-@pytest.mark.parametrize("command", ["rm -rf ~/smart8/*", "ls | xargs rm", "find ~/smart8 -delete", 'rm -rf "$D"'])
-async def test_a_delete_that_cant_be_read_runs_as_before_and_its_card_says_permanent(monkeypatch, command):
+@pytest.mark.parametrize("command", ["ls | xargs rm", 'rm -rf "$D"', 'for f in *.tmp; do rm "$f"; done'])
+async def test_a_delete_that_cant_be_told_keeps_main_s_permanent_card_and_runs(monkeypatch, command):
     # HR-3 part 1: outside the sandbox an unread command may write a file that runs later, so only the user's click
-    # on its card runs it (a yes with no recorded click runs nothing).
+    # on its card runs it.
     ex, asked = await _run(monkeypatch, {"command": command}, sandbox_on=False, click=True)
-    assert asked == [{"delete": "permanent", "let_out": True}] and ex.ran == [False]
+    assert asked == [{"delete": "permanent", "let_out": True}] and ex.ran == [True]
 
 
 async def test_a_delete_inside_the_working_folder_is_unchanged(monkeypatch):
     ex, asked = await _run(monkeypatch, {"command": "rm -r build"}, sandbox_on=False)
-    assert all("delete" not in kw for kw in asked) and ex.ran == [False]
+    assert all("delete" not in kw for kw in asked) and ex.ran == [True]
 
 
-async def test_the_executor_moves_and_never_runs_the_command(home, tmp_path, monkeypatch):
-    from server.registry.executors import RunCommandExecutor
-    from server.services import checkpoints
+async def test_the_refusal_names_the_path_and_never_runs(home, tmp_path, monkeypatch):
     from tests.server.test_workspace_tool_gate import _wire
     ws = tmp_path / "ws"
     ws.mkdir()
     await _wire(tmp_path, monkeypatch, workspace=str(ws))
-
-    async def nothing(*a, **k):
-        return None
-
-    async def never(*a, **k):
-        raise AssertionError("the command ran")
-    monkeypatch.setattr(checkpoints, "ensure", nothing)
-    monkeypatch.setattr(terminal_exec, "run", never)
     old = _folder(tmp_path / "outside" / "old")
-    token = dt.TRASH.set(True)
-    try:
-        out = await RunCommandExecutor().execute({"command": f"rm -r {old}"})
-    finally:
-        dt.TRASH.reset(token)
-    assert out["ok"] and not old.exists() and (home / ".Trash" / "old" / "notes.txt").exists()
+    found = dt.reach(f"rm -r {old}", ws)
+    refused = dt.refusal(found)
+    assert found.outside == (str(old.resolve()),) and str(old.resolve()) in refused["error"]
+    assert not refused["ok"] and "Nothing was deleted or moved" in refused["error"] and "another form" in refused["note"]
+    assert (old / "notes.txt").exists()
 
 
-# ── what the card says ───────────────────────────────────────────────────────
+# ── where a delete reaches (`reach`), measured against main's reading in the removal table ─────────────────────────
+
+@pytest.fixture
+def ws(home, tmp_path):
+    ws = home / "proj"
+    (ws / "sub" / "old").mkdir(parents=True)
+    (ws / "x").write_text("x")
+    (home / "outdir").mkdir()
+    (ws / "link").symlink_to(home / "outdir")
+    (home / "Documents").mkdir(exist_ok=True)
+    return ws
+
+
+@pytest.mark.parametrize("command,expect", [
+    ("rm -rf dist/*", "inside"), ("make clean && rm -rf out", "inside"), ("rm -rf out && mkdir out", "inside"),
+    ('for f in *.tmp; do rm "$f"; done', "unsure"), ('rm -rf "$TMPDIR/x"', "unsure"), ('rm -rf "$PWD/x"', "unsure"),
+    ("rm $(git ls-files -o)", "unsure"), ("ls | xargs rm", "unsure"), ("rm -rf '~/Library'", "unsure"),
+    ("rm -f /tmp/x.log", "outside"), ("rm {ws}/x", "inside"), ("rm -rf link/sub", "outside"), ("rm link", "inside"),
+    ("rm -rf link/", "outside"), ("cd ~/Documents && rm -rf old", "outside"), ("pushd ~ && rm x", "outside"),
+    ("(cd /tmp && rm -rf x)", "outside"), ("cd .. && rm -rf x", "outside"), ("cd sub && rm -rf old", "inside"),
+    ("(cd /tmp) && rm -rf x", "inside"), ("rm ./x ~/b*", "outside"), ("rm -r build", "inside"),
+    ("rm -rf {ws}", "outside"),                                                 # the working folder itself
+])
+def test_each_shape_reads_as_the_table_says(ws, command, expect):
+    found = dt.reach(command.format(ws=ws), ws)
+    got = "outside" if found.outside else "unsure" if found.unsure else "inside"
+    assert got == expect and not found.protected, (command, found)
+
+
+def test_the_runs_temp_and_cache_count_as_inside(ws, home):
+    """Deletes in the run's own temp folder or the commands cache keep main's rules (a go for one plain name, else the
+    card), so reach doesn't refuse them as outside."""
+    temp, cache = home / "zz-run-temp", home / "zz-cache"
+    for command in (f"rm -rf {temp}/x", f"rm -rf {cache}/npm", f"rm -rf {cache}"):
+        assert dt.reach(command, ws, also=(temp, cache)) == dt.Reach((), (), False), command
+    assert dt.reach(f"rm -rf {temp}/x ~/y", ws, also=(temp, cache)).outside == (str(home / "y"),)
+
+
+def test_find_is_judged_by_what_it_deletes_inside_its_start_folder(home, monkeypatch):
+    """`find <folder> ... -delete` deletes what it matches inside the folder: a start folder that holds Arslan's data
+    isn't a delete of it, one that is or is inside it is."""
+    (home / ".arslan").mkdir()
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    nothing = dt.Reach((), (), False)
+    for command in ("find ~ -name zz -delete", "find . -name '*.pyc' -delete", "find . -type d -empty -delete",
+                    f"find {home} -name '*.o' -delete", "npm run build && find . -name '*.map' -delete"):
+        assert dt.reach(command, home) == nothing, command          # the work folder is where it deletes inside
+    assert dt.reach("find ~/.arslan -name zz -delete", home) == dt.Reach((), (str((home / ".arslan").resolve()),), False)
+    assert dt.reach("rm -rf ~", home).protected == (str(home.resolve()),)                  # rm takes the folder itself
+
+
+def test_with_no_working_folder_every_resolved_target_reads_as_outside(home):
+    """`reach` with no folder has nothing for a target to be inside (the gate then refuses only Arslan's own data)."""
+    assert dt.reach("rm -r /tmp/zz-x", None).outside == (str(Path("/tmp").resolve() / "zz-x"),)
+
+
+#: #1207 round 2: what the audit and the review ran through the gate, read as the shell and the kernel would.
+_ROUND2 = [
+    # F2: a redirect's file is no target
+    ("rm -f x 2> /dev/null", "inside"), ("rm -f x > /dev/null 2>&1", "inside"), ("rm -f x 2>/dev/null", "inside"),
+    ("rm 2>&1 ~/x", "outside"), ("rm>/dev/null ~/x", "outside"), ("rm -f x <<E\n/tmp/a\nE", "inside"),
+    # F3: a newline ends a command where the shell ends one, and only there
+    ("rm -rf build\nls /usr/lib", "inside"), ("rm -rf dist\nmkdir dist\ncp /etc/hosts dist/", "inside"),
+    ("cd sub\nrm -rf /tmp/zz-x", "outside"),
+    ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "inside"), ("echo 'a\nrm -rf /tmp/zz-x'", "inside"),
+    ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "inside"),
+    ("cat <<E > notes.md\nrun rm -rf /tmp/build first\nE", "inside"), ("cat <<-E\n\trm -rf /tmp/a\n\tE\nrm x", "inside"),
+    ("rm -rf build \\\ndist", "inside"), ("rm -rf build &&\nmkdir build", "inside"), ("rm -rf \\\n/tmp/zz-old", "outside"),
+    # F4: resolved as the kernel reaches it
+    ("rm -rf link/../victim", "outside"), ("rm -rf link/*", "outside"), ("rm -rf sub/../x", "inside"),
+    # `#` starts a comment only at the start of a word
+    ("rm -rf build#1 /tmp/zz-y", "outside"), ("rm -rf build # /tmp/zz-y", "inside"),
+    # words before the command that don't change where it deletes are read through
+    ("FOO=1 rm ~/x", "outside"), ("env rm ~/x", "outside"), ("nice -n 5 rm ~/x", "outside"),
+    ("timeout 5 rm ~/x", "outside"), ("sudo rm ~/x", "outside"), ("if rm ~/x; then :; fi", "outside"),
+    ("{ rm ~/x; }", "outside"), ("command -v rm", "inside"),
+    # changes of folder
+    ("cd -- .. && rm x", "outside"), ("cd -P link/.. && rm x", "outside"), ("cd link/.. && rm x", "inside"),
+    # find's own options and deleters
+    ("find -x /tmp -delete", "outside"), ("find -f /tmp -delete", "outside"), ("find /tmp -exec rm {} +", "outside"),
+    ("find . \\( -name a \\) -delete", "inside"), ("find /tmp -name x -print", "inside"),
+    # what can't be told keeps main's card
+    ("env -C / rm x", "unsure"), ("sudo -u x rm ~/y", "unsure"), ("cd - && rm x", "unsure"),
+    ("pushd /tmp && popd && rm x", "unsure"), ("CDPATH=~ cd Documents && rm x", "unsure"), ("find -L . -delete", "unsure"),
+    ("rm -rf */../x", "inside"), ("rm -rf '~/x'", "unsure"), ('rm "x', "unsure"),   # */../x: expanded on disk, as bash
+]
+
+
+@pytest.mark.parametrize("command,expect", _ROUND2)
+def test_round_2_rows_read_as_the_shell_and_the_kernel_would(ws, home, command, expect):
+    (home / "outdir" / "victim").mkdir()
+    (home / "Documents").mkdir(exist_ok=True)
+    found = dt.reach(command, ws)
+    got = "outside" if found.outside else "unsure" if found.unsure else "inside"
+    assert got == expect and not found.protected, (command, found)
+
+
+def test_with_no_folder_a_redirect_s_fd_number_is_no_target():
+    """`2>`: the fd number is the redirect's, not an operand (with no folder, a relative operand can't be told)."""
+    assert dt.reach("rm -f /tmp/zz-x 2>/dev/null", None) == dt.Reach((str(Path("/tmp").resolve() / "zz-x"),), (), False)
+
+
+@pytest.mark.parametrize("sandbox_on", [False, True])
+async def test_a_find_only_delete_of_arslan_s_data_is_refused_at_the_gate(home, tmp_path, monkeypatch, sandbox_on):
+    """A `find … -delete` with no `rm` in the line, inside the work folder by its words (no `delete-outside`), that
+    deletes in Arslan's own data, is still read by the gate (`DELETES` holds `-delete`) and refused."""
+    (home / ".arslan").mkdir()
+    (home / ".arslan" / "secret_key").write_text("k")
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+
+    async def folder():
+        return home
+    monkeypatch.setattr(command_gate, "run_folder", folder)
+    ex, asked = await _run(monkeypatch, {"command": "find .arslan -name secret_key -delete"}, sandbox_on=sandbox_on,
+                           click=True)
+    assert ex.ran == [] and asked == [] and (home / ".arslan" / "secret_key").exists()
+
+
+def test_through_a_link_is_said(ws, home):
+    assert dt.reach("rm -rf link/sub", ws).outside == (f"{(home / 'outdir').resolve()}/sub (through a link)",)
+    assert dt.reach("rm -rf link/../victim", ws).outside == (f"{home.resolve()}/victim (through a link)",)
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a disk that ignores case (the Mac's)")
+def test_another_letter_case_is_judged_by_identity(ws, home, monkeypatch):
+    """On a Mac's disk `.ARSLAN` is `.arslan`, and the work folder in capitals is the work folder: by identity, a glob
+    or `find` into Arslan's data is refused as its own data, and a target inside the work folder spelled in capitals
+    is inside (the folder itself in capitals is still the folder itself)."""
+    (home / ".arslan").mkdir()
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    if not (home / ".ARSLAN").exists():
+        pytest.skip("a case-sensitive disk")
+    for command in ("rm -rf ~/.ARSLAN/*", "find ~/.ARSLAN -delete", "rm -rf .ARSLAN"):
+        assert dt.reach(command, home).protected, command
+    assert dt.reach(f"rm -rf {str(ws).upper()}/x", ws) == dt.Reach((), (), False)
+    assert dt.reach(f"rm -rf {ws.parent}/{ws.name.upper()}", ws).outside
+
+
+def test_a_link_reached_through_is_named_as_one(ws, home):
+    assert dt.reach("rm -rf link/", ws).outside == (f"{(home / 'outdir').resolve()} (a link)",)
+
+
+def test_more_than_ten_paths_say_how_many_more(ws):
+    found = dt.reach("rm " + " ".join(f"~/o{i}" for i in range(12)), ws)
+    assert len(found.outside) == 12 and "and 2 more" in dt.refusal(found)["error"]
+
+
+
+
 
 @pytest.mark.parametrize("mode,words", [
-    ("trash", "moves them to the Trash"), ("permanent", "deletes permanently; it can't go to the Trash"),
-    ("sandboxed", "deleted permanently"), ("protected", "neither moved nor deleted"),
+    ("permanent", "deletes permanently; it can't go to the Trash"), ("sandboxed", "deleted permanently"),
 ])
 async def test_the_card_says_how_allow_deletes(tmp_path, monkeypatch, mode, words):
     from server.services import command_confirm, permissions
@@ -329,10 +408,12 @@ async def test_the_mac_frame_carries_the_mode_and_targets_on_every_delete_card(t
     confirm = command_confirm.Confirmations("c1")
     kw = {"sandbox": sandbox} if sandbox else {}
     await confirm.command("rm -rf ~/smart8/*", [], delete="permanent", **kw)
-    await confirm.command("rm -r /tmp/smart8 b", [], delete="trash", **kw)
+    await confirm.command("rm -r /tmp/smart8 b", [], delete="permanent", **kw)
     await confirm.command("rm -r /tmp/smart8", [], **kw)                  # not a delete card: no keys
     assert [(r.frame.get("delete_mode"), r.frame.get("delete_targets")) for r in seen] == [
-        ("permanent", []), ("trash", ["/tmp/smart8", "b"]), (None, None)]
+        ("permanent", []), ("permanent", ["/tmp/smart8", "b"]), (None, None)]
+
+
 
 
 @pytest.mark.parametrize("script", [
@@ -373,129 +454,28 @@ def protected(home, monkeypatch):
     return own
 
 
-@pytest.mark.parametrize("target", [
-    "~/.arslan",                                  # the folder itself
-    "~/.arslan/secret_key",                       # inside it
-    "{home}/Library/Application Support",         # a folder that holds it
-    "{home}/Library",
-    "~/.ARSLAN",                                  # the Mac's disk ignores case
-])
-def test_arslan_s_own_data_and_keys_are_never_moved(home, tmp_path, protected, target):
-    out = dt.move(f"rm -rf '{target.format(home=home)}'" if "{home}" in target else f"rm -rf {target}", tmp_path)
-    assert not out["ok"] and "Arslan's own data or keys" in out["stderr"]
-    assert (home / ".arslan" / "secret_key").read_text() == "k"
-    assert (home / "Library" / "Application Support" / "Arslan" / "notes.txt").exists()
-    assert "in the Trash" not in out["note"] and "Not moved" in out["note"]
+
+
+@pytest.mark.parametrize("word", ["~/.arslan", "~/.arslan/secret_key", "{home}/Library/Application Support",
+                                  "{home}/Library", "~/.ARSLAN", ".arslan", "{home}/.arslan"])
+def test_arslan_s_own_data_and_keys_are_never_run_against(home, protected, word):
+    """Whatever the working folder (here home), in absolute, `~` and relative forms: refused, and said."""
+    target = word.format(home=home)
+    found = dt.reach("rm -rf " + (f"'{target}'" if " " in target else target), home)
+    assert found.protected and "Arslan's own data or keys" in dt.refusal(found)["error"], (word, found)
 
 
 def test_the_real_protected_list_covers_the_secret_key(home):
     assert dt.touches_protected(home / ".arslan") and dt.touches_protected(home)
 
 
-def test_other_targets_of_the_same_command_still_move(home, tmp_path, protected):
-    old = _folder(tmp_path / "old")
-    out = dt.move(f"rm -rf {old} ~/.arslan", tmp_path)
-    assert not old.exists() and (home / ".Trash" / "old").exists() and (home / ".arslan" / "secret_key").exists()
-    assert "in the Trash" in out["note"] and "Not moved" in out["note"]
-
-
-async def test_a_quoted_tilde_is_not_moved_and_its_card_says_permanent(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -rf '~/Library'"}, sandbox_on=False)
-    assert asked == [{"delete": "permanent", "let_out": True}] and ex.ran == [False]
-
-
-def test_a_missing_home_trash_is_made_private(home, tmp_path):
-    (tmp_path / "a.log").write_text("x")
-    dt.move(f"rm {tmp_path / 'a.log'}", tmp_path)
-    assert (os.stat(home / ".Trash").st_mode & 0o777) == 0o700
-
-
-def test_a_home_trash_that_is_a_link_is_refused(home, tmp_path):
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    (home / ".Trash").symlink_to(elsewhere)
-    (tmp_path / "a.log").write_text("x")
-    out = dt.move(f"rm {tmp_path / 'a.log'}", tmp_path)
-    assert not out["ok"] and (tmp_path / "a.log").exists() and not any(elsewhere.iterdir())
-
-
-@pytest.mark.parametrize("linked", [".Trashes", ".Trashes/{uid}"])
-def test_another_disks_trash_that_is_a_link_is_refused(home, tmp_path, monkeypatch, linked):
-    ext = tmp_path / "ext"
-    target = _folder(ext / "x")
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    link = ext / linked.format(uid=os.getuid())
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(elsewhere)
-    real_lstat = os.lstat
-
-    class Stat:
-        def __init__(self, st, dev):
-            self.st_dev, self.st_mode, self.st_ino = dev, st.st_mode, st.st_ino
-
-    def lstat(path, *a, **k):
-        st = real_lstat(path, *a, **k)
-        return Stat(st, 999) if str(ext) in str(path) else st
-    monkeypatch.setattr(dt.os, "lstat", lstat)
-    out = dt.move(f"rm -r {target}", tmp_path)
-    assert not out["ok"] and (target / "notes.txt").exists() and not any(elsewhere.iterdir())
-
-
-@pytest.mark.parametrize("command,mode", [
-    ("rm -rf ~/.arslan", "protected"), ("rm -rf ~/Library", "protected"), ("rm -rf ~/old ~/.arslan/secret_key", "protected"),
-    ("rm -rf ~/old", "trash"), ("rm -rf .arslan", "trash"),        # relative: resolved only when allowed, then refused
-])
-def test_the_card_says_when_arslan_s_own_files_are_among_the_targets(protected, command, mode):
-    assert dt.card_mode(command, outside=True) == mode
-
-
-async def test_a_card_with_a_protected_target_still_moves_the_rest(monkeypatch, protected):
-    ex, asked = await _run(monkeypatch, {"command": "rm -rf ~/smart8-old ~/.arslan"}, sandbox_on=False)
-    assert asked == [{"delete": "protected", "let_out": True}] and ex.ran == [True]
-
-
-# ── #686 delta review: the same folder by another name; both surfaces word the mode ─
-
-@pytest.mark.parametrize("word", ["{alias}/.arslan", "{alias}/.arslan/secret_key", "{alias}/Library"])
-def test_a_protected_folder_by_another_name_is_refused_by_identity(home, tmp_path, protected, monkeypatch, word):
-    """A name only a stat can tell is the same folder (/System/Volumes/Data…). A link stands in for that firmlink
-    here, with the resolving step off, since realpath would see through a link."""
-    (tmp_path / "alias").symlink_to(home)
-    monkeypatch.setattr(dt, "_absolute", lambda given, cwd: Path(given))
-    out = dt.move("rm -rf " + word.format(alias=tmp_path / "alias"), tmp_path)
-    assert not out["ok"] and "Arslan's own data or keys" in out["stderr"]
-    assert (home / ".arslan" / "secret_key").read_text() == "k"
-
-
-def test_a_name_the_trash_can_t_answer_for_is_not_overwritten(home, tmp_path, monkeypatch):
-    """An error asking whether a Trash name is free is not "free": lexists would say so, and rename overwrite. #1158
-    review: the move itself never replaces an item (RENAME_EXCL), so it takes the next free name instead."""
-    (home / ".Trash").mkdir()
-    (home / ".Trash" / "a.log").write_text("earlier")
-    (tmp_path / "a.log").write_text("now")
-    real = os.lstat
-
-    def lstat(path, *a, **k):
-        if str(path).endswith(".Trash/a.log"):
-            raise PermissionError(1, "Operation not permitted")
-        return real(path, *a, **k)
-    monkeypatch.setattr(dt.os, "lstat", lstat)
-    out = dt.move(f"rm {tmp_path / 'a.log'}", tmp_path)
-    monkeypatch.undo()
-    assert (home / ".Trash" / "a.log").read_text() == "earlier"
-    assert out["ok"] and (home / ".Trash" / "a 2.log").read_text() == "now" and not (tmp_path / "a.log").exists()
-
-
-def test_a_failure_partway_says_how_many_moved(home, tmp_path):
-    (tmp_path / "a.log").write_text("x")
-    out = dt.move(f"rm {tmp_path / 'a.log'} {tmp_path / 'missing'}", tmp_path)
-    assert out["error"] == "1 moved to the Trash, 1 not moved" and out["trashed"]
+@pytest.mark.parametrize("word", ["/.vol/16777220/12345", "/.vol/16777220/12345/secret.key"])
+def test_a_file_by_device_and_inode_is_treated_as_arslan_s_own(word, tmp_path):
+    """What it is can't be read from its name, so it's treated as Arslan's own."""
+    assert dt.reach(f"rm {word}", tmp_path).protected
 
 
 @pytest.mark.parametrize("mode,lead,reading", [
-    ("trash", None, "Move 1 file or folder to the Trash"),
-    ("protected", "Arslan's own files stay", "Move 1 file or folder to the Trash"),
     ("permanent", "Deletes permanently", "Delete 1 file or folder"),
     ("sandboxed", "Deletes permanently where the sandbox allows", "Delete 1 file or folder"),
     ("", None, "Delete 1 file or folder"),
@@ -509,33 +489,188 @@ def test_the_phones_heading_words_each_mode(mode, lead, reading):
 @pytest.mark.parametrize("lang", ["en", "zh", "ja", "es", "de", "fr"])
 def test_every_language_has_the_delete_wording(lang):
     from server.services import card_purpose
-    assert "{" not in card_purpose.phrase("rm -rf ~/x ~/y", lang=lang, delete_mode="protected")
     for mode in ("permanent", "sandboxed"):
         assert card_purpose.phrase("rm ~/x", lang=lang, delete_mode=mode) != card_purpose.phrase("rm ~/x", lang=lang)
-    assert card_purpose.phrase("rm ~/x", lang=lang, delete_mode="trash") != card_purpose.phrase("rm ~/x", lang=lang)
 
 
-async def test_both_titles_carry_the_mode(tmp_path, monkeypatch):
-    from server.services import card_purpose, command_confirm, permissions
+
+@pytest.mark.parametrize("spelling", ["rm -rf .arslan", "rm -rf ~/.arslan", "rm -rf {home}/.arslan"])
+@pytest.mark.parametrize("seatbelt", ["can start", "can't start"])
+async def test_a_delete_of_arslan_s_own_data_is_refused_through_the_gate_in_every_spelling(home, tmp_path, monkeypatch,
+                                                                                         spelling, seatbelt):
+    """#1204's rows: with home as the working folder, `rm -rf .arslan` reads no `delete-outside` (it is inside), and on
+    main it ran: the outside floor held it and `rm -f` hid the refusal, and with no seatbelt nothing held it. Now the
+    gate refuses it in relative, `~` and absolute spellings, whether seatbelt can start or not, and says why."""
     from tests.server.test_workspace_tool_gate import _wire
-    await _wire(tmp_path, monkeypatch, workspace=str(tmp_path))
-    seen = []
+    from server.services import command_sandbox
+    (home / ".arslan").mkdir()
+    (home / ".arslan" / "secret_key").write_text("k")
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    await _wire(tmp_path, monkeypatch, workspace=str(home))
 
-    async def decide(request, context):
-        seen.append(request)
-        return permissions.Decision(allowed=False, by="user")
-    monkeypatch.setattr(permissions, "decide", decide)
-    confirm = command_confirm.Confirmations("c1")
-    await confirm.command("rm -r /tmp/smart8", [], delete="trash")
-    await confirm.command("rm -r /tmp/smart8", [], delete="trash", sandbox="outside")
-    for request in seen:
-        assert card_purpose.phrase("rm", lang="en") and "to the Trash" in request.title, request.title
+    async def folder():
+        return home
+    monkeypatch.setattr(command_gate, "run_folder", folder)        # home is the working folder here
+    ex, asked = await _run(monkeypatch, {"command": spelling.format(home=home)}, sandbox_on=False,
+                           available=seatbelt == "can start")
+    assert asked == [] and ex.ran == [] and (home / ".arslan" / "secret_key").exists()
 
 
-@pytest.mark.parametrize("word", ["/.vol/16777220/12345", "/.vol/16777220/12345/secret.key", "//.vol/16777220/12345/f",
-                                  "/./.vol/16777220/12345/f", "/private/../.vol/16777220/12345/f"])
-def test_a_file_by_device_and_inode_stays_where_it_is(word, tmp_path):
-    """What it is can't be read from its name, whichever way the path spells it, so it's treated as Arslan's own."""
-    assert dt.card_mode(f"rm {word}", outside=True) == "protected"
-    out = dt.move(f"rm {word}", tmp_path)
-    assert out["ok"] is False
+async def test_with_no_working_folder_only_arslan_s_own_data_is_refused_at_the_gate(home, monkeypatch):
+    """No working folder known (the executor refuses that run anyway): an outside path isn't refused as "outside the
+    working folder", which would name none; Arslan's own data still is, before any card."""
+    async def none():
+        return None
+    monkeypatch.setattr(command_gate, "run_folder", none)
+    (home / ".arslan").mkdir()
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    ex, asked = await _run(monkeypatch, {"command": "rm -rf ~/.arslan"}, sandbox_on=False)
+    assert asked == [] and ex.ran == [] and (home / ".arslan").exists()
+    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=False, click=True)
+    assert len(asked) == 1 and ex.ran == [True]
+
+
+#: #1207 round 2 through the gate, with the sandbox off and on: what main ran still runs, what reaches outside doesn't.
+_GATE_ROWS = [("cd link && cd .. && rm -rf build", "runs"), ("pushd -n /tmp && rm -rf build", "runs"),
+              ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "runs"), ("cd /tmp | true; rm -rf build", "runs"),
+              ("echo $(rm -rf /tmp/zz-sub)", "refused"),
+              ("find . -name '*.pyc' -delete", "runs"), ("rm -f x 2> /dev/null", "runs"),
+              ("rm -f x > /dev/null 2>&1", "runs"), ("rm -rf build\nls /usr/lib", "runs"),
+              ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "runs"),
+              ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "runs"), ("rm -rf build \\\ndist", "runs"),
+              ("rm -rf link/../victim", "refused"), ("cd sub\nrm -rf /tmp/zz-x", "refused"),
+              ("rm -rf \\\n/tmp/zz-old", "refused"), ("find /tmp/zz-find -delete", "refused")]
+
+
+@pytest.mark.parametrize("sandbox_on", [False, True])
+@pytest.mark.parametrize("command,expect", _GATE_ROWS)
+async def test_round_2_rows_through_the_gate(monkeypatch, _work_folder, tmp_path, command, expect, sandbox_on):
+    (_work_folder / "sub").mkdir()
+    (tmp_path / "outdir" / "victim").mkdir(parents=True)
+    (_work_folder / "link").symlink_to(tmp_path / "outdir")
+    ex, asked = await _run(monkeypatch, {"command": command}, sandbox_on=sandbox_on, click=True)
+    if expect == "runs":
+        assert ex.ran == [True], (command, asked)
+    else:
+        assert ex.ran == [] and asked == [], (command, asked)
+        assert (tmp_path / "outdir" / "victim").exists()
+
+
+async def test_a_nul_byte_is_refused_not_a_crash(monkeypatch):
+    ex, asked = await _run(monkeypatch, {"command": "rm x\x00; rm ~/y"}, sandbox_on=False)
+    assert ex.ran == [] and asked == []
+
+
+
+# ── #1207 round 3 ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def tree(ws, home):
+    (ws / "real").mkdir()
+    (ws / "build").mkdir(exist_ok=True)
+    (home / "outdir" / "victim").mkdir(parents=True, exist_ok=True)
+    (home / "Documents" / "old").mkdir(parents=True, exist_ok=True)
+    (home / "alias-sub").symlink_to(ws / "sub")
+    (ws / "a.tmp").write_text("t")
+    (ws / "Documents").mkdir()                     # so a bare `cd Documents` reads differently under CDPATH
+    return ws
+
+
+def _verdict(found) -> str:
+    return "protected" if found.protected else "outside" if found.outside else "unsure" if found.unsure else "inside"
+
+
+_ROUND3 = [
+    # the two blockers: a `cd` is kept as the shell keeps it (logical), and `pushd -n` doesn't move
+    ("cd link && cd .. && rm -rf build", "inside"), ("cd real && cd ../link && cd .. && rm -rf build", "inside"),
+    ("pushd -n ~/Documents && rm -rf old", "inside"), ("cd ~/alias-sub && cd .. && rm -rf x", "outside"),
+    ("cd -P link && cd .. && rm -rf build", "outside"), ("cd link/../missing && rm -rf build", "unsure"),
+    # the audit's false refusals: a substitution stays in its word, quoted or not; a `cd` that doesn't move the shell
+    ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "inside"), ("cd /tmp | true; rm -rf build", "inside"),
+    ("cd /tmp & rm -rf build", "inside"), ("cd /tmp/zz-missing || true; rm -rf build", "unsure"),
+    # substitutions are read, as subshells where they stand
+    ("echo $(rm -rf ~/x)", "outside"), ('echo "$(rm -rf ~/x)"', "outside"), ("echo `rm -rf ~/x`", "outside"),
+    ("cat <(rm -rf ~/x)", "outside"), ("echo hi > >(rm -rf ~/x)", "outside"),
+    ("x=$(cd ~/Documents && rm -rf old)", "outside"), ("x=$(cd ~/Documents); rm -rf build", "inside"),
+    ("cat <<E\n$(rm -rf ~/x)\nE", "outside"), ("cat <<'E'\n$(rm -rf ~/x)\nE", "inside"),
+    ("cat <<-E\n\tE\nrm -rf /tmp/zz-abs", "outside"),                    # R6: a tab before the delimiter ends it
+    ("echo $'it\\'s' ; rm -rf ~/x", "outside"),
+    # braces and a glob in a folder on the way, as bash expands them
+    ("rm -rf {build,/tmp/zz-abs}", "outside"), ("rm -rf {~/a,build}", "outside"), ("rm -rf {.,..}/x", "outside"),
+    ("rm -rf {a,b}", "inside"), ("rm -rf {1..3}", "unsure"), ("rm -rf */victim", "outside"),
+    # find's own forms
+    ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "outside"), ("find {ws} -delete", "outside"),
+    ("find . -delete", "inside"), ("find {ws} -name x -delete", "inside"), ("find . -execdir rm {} +", "unsure"),
+    # the audit's two: a glob start is its matches, each an entry; a start that is a link is the link (no -H/-L)
+    ("find *.tmp -delete", "inside"), ("find link -delete", "inside"), ("find -H link -delete", "outside"),
+    ("find link/ -delete", "outside"), ("find *.tmp -name x -delete", "inside"), ("find lin? -delete", "inside"),
+    # launchers read through, and those that aren't
+    ("command -p rm -rf ~/x", "outside"), ("exec -a x rm -rf ~/x", "outside"), ("nice -n5 rm -rf ~/x", "outside"),
+    ("caffeinate rm -rf ~/x", "outside"), ("caffeinate -t 5 rm -rf ~/x", "outside"), ("arch -arm64 rm -rf ~/x", "outside"),
+    ("sh -c 'rm -rf ~/x'", "inside"), ("eval 'rm -rf ~/x'", "inside"),
+    # what the reader can't follow adds nothing
+    ("true |& rm -rf ~/x", "unsure"), ("rm -rf ~/x &>> log", "unsure"),     # bash 3.2 can't parse either: nothing runs
+    ("((y=1<<2))\nrm -rf ~/x", "unsure"), ("let n=1<<3\nrm -rf ~/x", "unsure"), ("case x in x) rm -rf ~/x ;; esac", "unsure"),
+    ("function f { rm -rf ~/x; }; f", "unsure"), ("f() { rm -rf ~/x; }; f", "unsure"), ("HOME=~/Documents; rm -rf ~/old", "unsure"),
+    ("export CDPATH=~; cd Documents && rm -rf old", "unsure"), ("CDPATH=~; cd Documents && rm -rf old", "unsure"),
+    ("cd Documents && rm -rf old", "inside"), ("export HOME=~/Documents; rm -rf ~/x", "unsure"),
+    ("cd /tmp || true; rm -rf build", "unsure"),  # it may not have moved (a folder it can't enter): not read as either
+    ("HOME=~/Documents rm -rf ~/x", "outside"),
+]
+
+
+@pytest.mark.parametrize("command,expect", _ROUND3)
+def test_round_3_rows_read_as_bash_would(tree, home, command, expect):
+    found = dt.reach(command.replace("{ws}", str(tree)), tree)
+    assert _verdict(found) == expect and not found.protected, (command, found)
+
+
+@pytest.mark.parametrize("command,refused", [
+    ("rm -rf /tmp/zz-abs; echo $'it\\'s'; rm -rf build", "/tmp/zz-abs"),
+    ("rm -rf /tmp/zz-abs; case x in x) rm -rf ../y ;; esac", "/tmp/zz-abs"),
+    ('rm -rf /tmp/zz-abs; echo "open', "/tmp/zz-abs"),
+    ("rm -rf /tmp/zz-abs; ((n=1<<2)); rm -rf ../y", "/tmp/zz-abs"),
+    ("rm -rf /tmp/zz-abs; f() { rm -rf ../y; }", "/tmp/zz-abs"),
+])
+def test_what_the_reader_cant_follow_adds_nothing_and_what_came_before_keeps_its_refusal(tree, command, refused):
+    """The audit's property: a form the reader isn't sure of adds nothing to `outside`, even after a surer part of the
+    same line did; and that sure part keeps its refusal."""
+    found = dt.reach(command, tree)
+    assert found.outside == (str(Path(refused).resolve()),), found
+    assert found.unsure or "$'" in command, found                  # `$'…'` is read, with its escapes
+
+
+def test_past_the_bound_on_targets_nothing_more_is_added(tree):
+    many = " ".join(f"f{i}" for i in range(dt._MAX_TARGETS + 10))
+    assert dt.reach(f"rm {many}", tree) == dt.Reach((), (), True)
+    assert dt.reach(f"rm /tmp/zz-abs {many} /tmp/zz-two", tree).outside == (str(Path("/tmp/zz-abs").resolve()),)
+
+
+@pytest.mark.parametrize("pattern", [".arsl*", ".[a-z]*", ".ARSL*"])
+def test_a_glob_that_names_arslan_s_data_is_refused_as_it(home, monkeypatch, pattern):
+    """With home as the work folder, a glob whose last name matches Arslan's data (compared without case, as the Mac's
+    disk finds it) is a delete of it. CONTROL: one that matches nothing of it isn't."""
+    (home / ".arslan").mkdir()
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    assert dt.reach(f"rm -rf {pattern}", home).protected
+    assert not dt.reach("rm -rf .cache*", home).protected
+
+
+def test_a_glob_in_application_support_that_holds_arslan_s_data_is_refused(home, monkeypatch):
+    data = home / "Library" / "Application Support" / "Arslan"
+    data.mkdir(parents=True)
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [data])
+    assert dt.reach("rm -rf ~/Library/Application\\ Support/*", home).protected
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a disk that ignores case (the Mac's)")
+def test_the_runs_temp_and_cache_are_judged_by_identity_too(ws, home):
+    """R16: the run's temp folder spelled in another letter case is still the run's temp (main's rules), not outside."""
+    temp = home / "zz-run-temp"
+    temp.mkdir()
+    spelt = home / "ZZ-RUN-TEMP"
+    if not spelt.exists():
+        pytest.skip("a case-sensitive disk")
+    assert dt.reach(f"rm -rf {spelt}/x", ws, also=(temp,)) == dt.Reach((), (), False)
+    assert dt.reach(f"rm -rf {spelt}/x", ws).outside
