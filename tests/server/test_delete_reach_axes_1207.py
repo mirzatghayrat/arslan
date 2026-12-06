@@ -92,17 +92,20 @@ def test_b_deep_substitutions_are_unsure_past_the_depth_bound(tree):
 
 
 def _counting_listings(monkeypatch) -> list[str]:
-    """Every folder the reader lists, by real path, at `os.scandir` and `os.listdir`."""
+    """Every folder the reader lists, by real path, at `os.scandir` and `os.listdir`: only a listing that opened (an
+    attempt on a name that isn't there lists nothing)."""
     listed: list[str] = []
     real_scandir, real_listdir = os.scandir, os.listdir
 
     def scandir(path="."):
+        found = real_scandir(path)
         listed.append(os.path.realpath(path))
-        return real_scandir(path)
+        return found
 
     def listdir(path="."):
+        found = real_listdir(path)
         listed.append(os.path.realpath(path))
-        return real_listdir(path)
+        return found
     monkeypatch.setattr(dt.os, "scandir", scandir)
     monkeypatch.setattr(dt.os, "listdir", listdir)
     return listed
@@ -370,12 +373,15 @@ def test_a_folder_is_listed_streamed_and_stops_at_the_bound(tree, monkeypatch):
     assert len(seen) <= 21                                   # stopped at the bound, not after the whole folder
 
 
-@pytest.mark.parametrize("spelling", ["*/x", "D*/x", "*/*/x", "{Documents,proj}/*/x", "l-docs/*/x", "DOCUMENTS/*/x"])
+@pytest.mark.parametrize("spelling", ["*/x", "D*/x", "*/*/x", "{Documents,proj}/*/x", "l-docs/*/x", "DOCUMENTS/*/x",
+                                      "Documents/inner/*/x"])
 def test_with_home_as_the_work_folder_no_protected_folder_is_listed(tmp_path, monkeypatch, spelling):
     """Round 4: the folders macOS asks about before listing (Documents, Desktop, Downloads, Library's private ones)
-    are never listed, judged by identity: a link to one and a case variant count. A walk that needs one is unsure."""
+    are never listed, judged by identity: a link to one, a case variant (on a case-sensitive disk there is no such
+    folder, and nothing is listed), and a folder inside one (`Documents/inner`) count. A walk that needs one is
+    unsure."""
     home = Path(os.path.realpath(tmp_path)) / "h"
-    for d in ("Documents/a", "Desktop/a", "Downloads/a", "Library/Mail/a", "proj/a"):
+    for d in ("Documents/a", "Documents/inner/a", "Desktop/a", "Downloads/a", "Library/Mail/a", "proj/a"):
         (home / d).mkdir(parents=True)
     (home / "l-docs").symlink_to(home / "Documents")
     monkeypatch.setenv("HOME", str(home))
