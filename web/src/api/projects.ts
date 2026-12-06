@@ -144,7 +144,7 @@ export const projectsApi = {
   conversations: (projectId: string) =>
     request<{ conversation_id: string; messages: number; last_at: string | null; opening: string | null; parent_id?: string | null }[]>(`/projects/${id(projectId)}/conversations`),
   files: (projectId: string) =>
-    request<{ folder: string | null; exists: boolean; entries: { name: string; dir: boolean }[]; truncated: boolean }>(`/projects/${id(projectId)}/files`),
+    request<{ folder: string | null; exists: boolean; changed?: boolean; entries: { name: string; dir: boolean }[]; truncated: boolean }>(`/projects/${id(projectId)}/files`),
 };
 
 /** 0.1.58 §5: what happens to a level's unfinished checkpoints when it is cleared early. */

@@ -148,9 +148,10 @@ async def home(conversation_id: str | None = Query(None, max_length=100), db: As
             row = await db.get(Project, ctx.project_id)
             if row is not None:
                 project = {"id": row.id, "name": row.name}
-                raw = (row.workspace_ref or "").strip()
-                if raw and Path(raw).expanduser().is_dir():
-                    folder = file_reader._home(Path(raw).expanduser().resolve())
+                from server.services import project_folders
+                found = await project_folders.folder(db, row)     # #1193: as the user chose it
+                if found is not None:
+                    folder = file_reader._home(found)
     if folder is None:
         ws = await settings_service.workspace_dir(db)
         folder = file_reader._home(ws.resolve()) if ws else None

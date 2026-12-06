@@ -6,6 +6,7 @@ companion.py; everything here writes the plan's own tables and `plan_version`, n
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -249,17 +250,13 @@ async def conversations(project_id: str, repo=Depends(_repository, scope="functi
     return sorted(out, key=lambda r: r["last_at"] or "", reverse=True)
 
 
-def project_folder(project: Project) -> Path | None:
-    """The project's folder (0.1.56: `workspace_ref` is it). Must exist and be a directory."""
-    raw = (project.workspace_ref or "").strip()
-    if not raw:
+async def project_folder(db, project: Project) -> Path | None:
+    """The project's folder (0.1.56: `workspace_ref` is it), as the user chose it (#1193: `project_folders.folder`, its
+    recorded real path, never the path resolved again); None when it isn't there or isn't reopened."""
+    from server.services import project_folders
+    if not (project.workspace_ref or "").strip():
         return None
-    path = Path(raw).expanduser()
-    try:
-        path = path.resolve()
-    except OSError:
-        return None
-    return path if path.is_dir() else None
+    return await project_folders.folder(db, project)
 
 
 @router.get("/projects/{project_id}/files")
@@ -267,9 +264,13 @@ async def files(project_id: str, repo=Depends(_repository, scope="function")) ->
     """The folder's top level: names only, folders first, secrets-named files left out."""
     from server.services.workspace_paths import is_secret_name
     project = await _project(repo, project_id)
-    folder = project_folder(project)
+    folder = await project_folder(repo.db, project)
     if folder is None:
-        return {"folder": project.workspace_ref or None, "exists": False, "entries": [], "truncated": False}
+        raw = (project.workspace_ref or "").strip()
+        # #1193: there, but not reopened (replaced, a link, not confirmed): the page says so and how to choose it again
+        changed = bool(raw) and os.path.isdir(os.path.expanduser(raw))
+        return {"folder": project.workspace_ref or None, "exists": False, "changed": changed, "entries": [],
+                "truncated": False}
     entries = []
     truncated = False
     for child in sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):

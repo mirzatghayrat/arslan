@@ -223,7 +223,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
               readable: list[Path] = (), copies: list[Path] = (), unwrapped: bool = False,
               hold_run_later: bool = False, git_config: bool = False, walk_root: Path | None = None,
               open_once: Path | None = None, hold_launchctl: bool = False, read_only: bool = False,
-              private: Path | None = None) -> dict:
+              private: Path | None = None, closed_again: list[Path] = ()) -> dict:
     """`sandbox`: run inside the workspace sandbox. Where seatbelt is missing or
     cannot start, the command runs as before and the result says
     sandbox="unavailable" (offline mode still refuses without isolation).
@@ -282,7 +282,8 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
         kw = dict(command=command, cwd=cwd, timeout_s=timeout_s, offline=offline, sandbox=sandbox, closed=closed,
                   readable=readable, copies=copies, unwrapped=unwrapped, tmp=tmp, temp_key=temp_key,
                   hold_run_later=hold_run_later, walk_root=walk_root, open_once=open_once if sandbox else None,
-                  pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox, private=private)
+                  pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox, private=private,
+                  closed_again=closed_again)
         viewed = (sandbox or hold_run_later) and command_sandbox.available()
         granted = git_config and sandbox
         result = await (_guarded(cwd, kw, granted=granted, viewed=viewed) if granted or viewed else _run(**kw))
@@ -397,7 +398,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                readable: list[Path], copies: list[Path], unwrapped: bool, tmp: Path, temp_key: int,
                hold_run_later: bool = False, git_config_ok: bool = False, walk_root: Path | None = None,
                open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False,
-               read_only: bool = False, private: Path | None = None) -> dict:
+               read_only: bool = False, private: Path | None = None, closed_again: list[Path] = ()) -> dict:
     # bash writes here-document temp files under TMPDIR and a nested zsh (`zsh -c`, a `#!/bin/zsh` script) under
     # TMPPREFIX: where /tmp is not writable a `python3 - <<'PY'` save would fail (0.1.49 bench). Both stay in the run's folder.
     # Off the event loop: before the supervisor's prewarm, the first call reads the login shell (#674 review).
@@ -433,7 +434,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                 command_sandbox.wrapper, cwd, temp=tmp, offline=offline, closed=closed, readable=readable,
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
                 walk_root=walk_root, open_once=open_once, read_only=read_only,
-                unread=UNREAD.get(), decided=decided, private=private) or []
+                unread=UNREAD.get(), decided=decided, private=private, closed_again=closed_again) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen

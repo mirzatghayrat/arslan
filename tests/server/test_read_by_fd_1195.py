@@ -804,16 +804,12 @@ def test_a_webarchive_makes_no_requests_when_opened(tree, monkeypatch, route):
 OPENERS = {
     ('server/api/files.py', '_open', 'asyncio.create_subprocess_exec'):
         'NOT HELD: /files/open and /files/reveal hand a path to `open`; the app reads it as the user, on the screen',
-    ('server/api/files.py', 'home', '.is_dir'):
-        'where the Files tab starts: a path, never read here',
     ('server/api/files.py', 'reveal', '.exists'):
         'Show in Finder: Finder shows it, Arslan reads nothing',
     ('server/api/projects.py', 'files', '.is_dir'):
         "#1193's: the project folder itself (a swap below its top level is not listed: top level only)",
     ('server/api/projects.py', 'files', '.iterdir'):
         "NOT HELD here, #1193's: the project page's top-level names of the project folder, by path",
-    ('server/api/projects.py', 'project_folder', '.is_dir'):
-        "#1193's: the project folder itself",
     ('server/api/workspace.py', '_open', 'asyncio.create_subprocess_exec'):
         'NOT HELD: /workspace/open and /reveal hand a path to `open`; the app reads it as the user, on the screen',
     ('server/api/workspace.py', 'inside', '.exists'):
@@ -852,6 +848,10 @@ OPENERS = {
         'held: a write under the pinned work folder (#1131)',
     ('server/registry/file_tools.py', '_write_inside', 'os.stat'):
         'held: a write under the pinned work folder (#1131)',
+    ('server/services/file_reader.py', '_below', 'os.stat'):
+        'a root\'s identity, to find the folder above a path that is that root (metadata, no read)',
+    ('server/services/file_reader.py', '_closed_below', 'os.stat'):
+        'a root\'s identity, so a closed place below it is judged by identity (#1193; metadata, no read)',
     ('server/services/file_reader.py', '_document_format', 'zipfile.ZipFile'):
         'the bytes read_bytes read from the judged descriptor',
     ('server/services/file_reader.py', '_entry', 'os.stat'):
@@ -884,8 +884,6 @@ OPENERS = {
         "held: the folder with no link on it (O_NOFOLLOW_ANY, else its descriptor's path), the file by dir_fd",
     ('server/services/folder_rules.py', '_read', 'os.stat'):
         'held: the rules file by dir_fd, no link followed',
-    ('server/services/folder_rules.py', 'conversation_folder', '.is_dir'):
-        "#1193's: the project folder itself",
     ('server/services/project_evidence.py', 'newest_change', '.stat'):
         "NOT HELD: a file's change time by path, for activity only (a time, never a name or a byte)",
     ('server/services/project_evidence.py', 'scan_folder', 'os.fwalk'):
