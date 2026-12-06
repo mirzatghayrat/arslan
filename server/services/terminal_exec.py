@@ -319,6 +319,34 @@ def _pycache():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool):
+    """`git_config_guard.snapshot` off the loop. #1187 (the audit's P2): a stop that lands while it runs can't stop the
+    thread, so what the snapshot holds is handed over under a lock: to this coroutine when it is still waiting, else
+    released by whichever side finishes last (the thread, or the stop), whatever cancels the wait and whatever
+    becomes of the loop."""
+    import threading
+    from server.services import git_config_guard
+    lock, state = threading.Lock(), {"stopped": False, "saved": None}
+
+    def work():
+        saved = git_config_guard.snapshot(cwd, closed, grant=grant, view=view)
+        with lock:
+            if not state["stopped"]:
+                state["saved"] = saved
+                return saved
+        git_config_guard.release(saved)
+        return None
+    try:
+        return await asyncio.to_thread(work)
+    except BaseException:
+        with lock:
+            state["stopped"] = True
+            saved, state["saved"] = state["saved"], None
+        if saved is not None:
+            git_config_guard.release(saved)
+        raise
+
+
 async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
     """HR-1b: under the grant, the configs saved (else it runs held, and says so), then put back however it ended.
     D (`viewed`): git's view saved and compared too, with or without the grant; a config with a second name drops the
@@ -328,7 +356,7 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
     note, saved, failed = "", None, ""
     for lift in (True, False) if granted else (False,):
         try:
-            saved = await asyncio.to_thread(git_config_guard.snapshot, cwd, kw["closed"], grant=lift, view=viewed)
+            saved = await _snapshot(cwd, kw["closed"], grant=lift, view=viewed)
             break
         except (git_config_guard.GuardError, OSError) as exc:
             if lift:
@@ -341,6 +369,8 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
                 break
     missing = git_config_guard.incomplete(saved) if saved is not None else {}
     if viewed and (saved is None or missing):
+        if saved is not None:
+            git_config_guard.release(saved)      # #1187 (v5 property 5): it never runs, so nothing is put back
         why = (git_config_guard._unresolved_names(missing) if missing
                else f"the working folder ({failed or 'it could not be read'})")
         return _unchecked(kw["cwd"], kw["sandbox"], f"{note} Arslan couldn't fully check git in {why} before this "
