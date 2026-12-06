@@ -175,20 +175,25 @@ def test_a_changed_hook_is_quarantined_too(ws, tmp_path):
 @seatbelt
 @pytest.mark.parametrize("inside", [True, False])
 def test_a_git_folder_replaced_by_a_gitdir_file(ws, tmp_path, inside):
-    """Inside the work folder the stand-in's hook is quarantined; outside it, the new `.git` file is renamed aside."""
-    _init(ws / "r")
+    """#1206 (rule b): the new `.git` file is set aside and the user's own git folder, found by identity, moved back to
+    its name, so git reads it again (on main it stayed behind the file). Inside the work folder the stand-in's hook is
+    quarantined too; outside it, the stand-in is left alone. The hooks folder git read changed, so the step says the
+    repository is checked again before the next command, which then runs."""
+    git = _init(ws / "r")
     saved = _snap(ws)
     stand_in = _init((ws if inside else tmp_path) / f"{STAND_IN}.git", "--bare")
     _hook(stand_in / "hooks")
-    os.rename(ws / "r" / ".git", ws / f"{STAND_IN}-old")
+    os.rename(git, ws / f"{STAND_IN}-old")
     (ws / "r" / ".git").write_text(f"gitdir: {stand_in}\n")
     outcome = git_config_guard.restore(saved)
-    assert outcome.moved == [os.path.join("r", ".git")]
+    assert git.is_dir() and not (ws / f"{STAND_IN}-old").exists() and outcome.moved == []
+    assert len(outcome.moved_back) == 1 and "set aside" in outcome.pointers_undone[0]
     if inside:
-        assert outcome.quarantined == ["pre-commit"] and outcome.aside == []
+        assert outcome.quarantined == ["pre-commit"]
     else:
-        assert outcome.quarantined == [] and outcome.aside == [os.path.join("r", ".git")]
-        assert not (ws / "r" / ".git").exists() and (stand_in / "hooks" / "pre-commit").exists()
+        assert outcome.quarantined == [] and (stand_in / "hooks" / "pre-commit").exists()
+    git_config_guard.keep_unresolved(outcome.unresolved, saved)
+    git_config_guard.resolve("git status", ws / "r")                     # the next command runs
 
 
 @pytest.mark.macos

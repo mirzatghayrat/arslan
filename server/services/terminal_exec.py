@@ -319,7 +319,25 @@ def _pycache():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool):
+def _places(cwd: Path, kw: dict) -> tuple[Path, ...]:
+    """#1206: where this command could write other than its work folder, from its sandbox's own writable roots (the run's
+    temp, its commands cache area, any other root the profile opens), and Arslan's data folder: a git pointer the
+    guard finds leading through one of them is undone (`git_pointers`). Best effort: a root that can't be told is
+    left out, never the command stopped."""
+    from server import config
+    from server.services import command_sandbox, run_temp
+    places: list[Path] = []
+    with contextlib.suppress(Exception):
+        cache = Path(kw["private"]) / "cache" if kw.get("private") else run_temp.cache_area(cwd, kw.get("tmp"))
+        real = Path(os.path.realpath(cwd))
+        places += [Path(r.path) for r in command_sandbox.writable_roots(cwd, kw.get("tmp"), cache)
+                   if r.tag != command_sandbox.DEVICE and Path(os.path.realpath(r.path)) != real]
+    with contextlib.suppress(Exception):
+        places.append(Path(os.path.realpath(config.data_dir())))
+    return tuple(places)
+
+
+async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool, places=()):
     """`git_config_guard.snapshot` off the loop. #1187 (the audit's P2): a stop that lands while it runs can't stop the
     thread, so what the snapshot holds is handed over under a lock: to this coroutine when it is still waiting, else
     released by whichever side finishes last (the thread, or the stop), whatever cancels the wait and whatever
@@ -329,7 +347,7 @@ async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool):
     lock, state = threading.Lock(), {"stopped": False, "saved": None}
 
     def work():
-        saved = git_config_guard.snapshot(cwd, closed, grant=grant, view=view)
+        saved = git_config_guard.snapshot(cwd, closed, grant=grant, view=view, places=places)
         with lock:
             if not state["stopped"]:
                 state["saved"] = saved
@@ -356,7 +374,7 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
     note, saved, failed = "", None, ""
     for lift in (True, False) if granted else (False,):
         try:
-            saved = await _snapshot(cwd, kw["closed"], grant=lift, view=viewed)
+            saved = await _snapshot(cwd, kw["closed"], grant=lift, view=viewed, places=_places(cwd, kw))
             break
         except (git_config_guard.GuardError, OSError) as exc:
             if lift:

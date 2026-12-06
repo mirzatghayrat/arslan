@@ -108,6 +108,12 @@ this into `docs/releases/v0.1.66.md`.
   checked. It tells a file an include names that the command wrote from one that
   was there without a clock, and judges one an `includeIf` names whose condition is false now (`onbranch:release`) when
   the command writes it, not after a later command switches the branch (#1187).
+- A command could make your own git run a program it planted, or lose your repository's objects, without changing any git
+  setting: by putting a pointer at a repository's name (a bare repository replaced by a `gitdir:` file), rewriting a
+  worktree's `commondir` or `.git` file, or adding an objects source (`alternates`) that the run's temp folder holds and
+  then deletes. Arslan now checks those pointers after every command like the settings: one that leads through the
+  run's temp folder or commands cache, or to another repository, is put back, and a repository the command moved
+  there is moved back to its name (#1206).
 
 ### Changes
 
