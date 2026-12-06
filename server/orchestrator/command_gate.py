@@ -968,7 +968,7 @@ def _deletes_only_in_run_temp(command: str, cwd) -> bool:
     from server.services import execution_context, run_temp, terminal_policy
     text = str(command or "")
     stand_in = _TMPDIR_LITERAL.sub(lambda m: f'"{_RUN_TEMP_STAND_IN}{m.group(1)}"', text)
-    folders = [str(run_temp.cache("commands"))]
+    folders = [str(run_temp.cache_area(Path(cwd)))] if cwd else []       # #1190 (PR 2): its folder's own area
     run_id = execution_context.current_run_id()
     if run_id is not None:
         folders.append(str(run_temp.folder(run_id)))

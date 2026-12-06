@@ -103,7 +103,11 @@ async def test_a_delete_in_the_runs_own_temp_folder_by_its_path(gate, monkeypatc
     """The run's temp folder and the commands cache, written as paths, count as the temp itself."""
     from server.services import execution_context, run_temp
     monkeypatch.setattr(run_temp, "folder", lambda key: tmp_path / "run-temp")
-    monkeypatch.setattr(run_temp, "cache", lambda preset: tmp_path / "commands-cache")
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace: tmp_path / "commands-cache")
+
+    async def folder():                 # #1190 (PR 2): the cache is the work folder's own area, so it needs one
+        return tmp_path
+    monkeypatch.setattr(command_gate, "run_folder", folder)
     with execution_context.bind_run(7):
         for command in (f"rm -rf {tmp_path}/run-temp/x", f"rm -rf {tmp_path}/commands-cache/npm"):
             cards = []
@@ -381,14 +385,32 @@ async def test_a_temp_delete_is_go_only_for_one_name_with_no_trailing_slash(gate
     assert len(cards) == 1, command
 
 
-async def test_the_cache_path_written_out_follows_the_same_rule(gate, monkeypatch):
+async def test_the_cache_path_written_out_follows_the_same_rule(gate, monkeypatch, tmp_path):
     from server.services import run_temp
     cache = "/zz/arslan-cache/commands"
-    monkeypatch.setattr(run_temp, "cache", lambda preset: cache)
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace: cache)
+
+    async def folder():                 # #1190 (PR 2): the cache is the work folder's own area, so it needs one
+        return tmp_path
+    monkeypatch.setattr(command_gate, "run_folder", folder)
     for command, cards_expected in ((f"rm -rf {cache}/x", 0), (f"rm -rf {cache}/x/", 1), (f"rm -rf {cache}/a/b", 1)):
         cards = []
         await _check(command, cards)
         assert len(cards) == cards_expected, command
+
+
+async def test_with_no_work_folder_a_delete_in_a_cache_keeps_its_card(gate, monkeypatch):
+    """#1190 (PR 2): the cache that goes without a card is the work folder's own area; with no work folder known there
+    is none, so a delete there keeps its card (closed)."""
+    from server.services import run_temp
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace: "/zz/arslan-cache/commands")
+
+    async def folder():
+        return None
+    monkeypatch.setattr(command_gate, "run_folder", folder)
+    cards = []
+    await _check("rm -rf /zz/arslan-cache/commands/x", cards)
+    assert len(cards) == 1
 
 
 async def test_a_routed_card_names_a_part_arslan_cant_read(execution_db, gate):
@@ -414,7 +436,7 @@ CACHE = "/zz/arslan-cache/commands"
 def cache(monkeypatch, tmp_path):
     """The commands cache at a fixed path, and a real work folder (the reader follows `cd` out of it)."""
     from server.services import run_temp
-    monkeypatch.setattr(run_temp, "cache", lambda preset: CACHE)
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace: CACHE)
     work = tmp_path / "work"
     work.mkdir()
 

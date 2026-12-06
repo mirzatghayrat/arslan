@@ -96,10 +96,10 @@ def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None
     /private/tmp or /private/var/tmp. A tool that needs one of those is stopped, and the model decides. SBX-M (#592) names none
     to reopen: a hardcoded /tmp is a cost that stands (§1a), and the Darwin temp and cache rows fail on every
     base, so they wait for a probe fix (Codex). SBX-5 (§1c): the user's shared caches are read-only now
-    (`shared_caches`); the one cache a command writes is Arslan's own for commands (`run_temp.cache`, or `cache`),
+    (`shared_caches`); the one cache a command writes is Arslan's own for its work folder (`run_temp.cache_area`, or `cache`),
     which its tools are pointed at (`CACHE_ENV`). S4b-0: `allowed` (`commands_profile`) are tagged ALLOWED."""
     from server.services import run_temp
-    own = _real(run_temp.cache("commands") if cache is None else cache)
+    own = _real(run_temp.cache_area(workspace) if cache is None else cache)
     scope = [_real(workspace), *([_real(temp)] if temp is not None else [])]
     return [*(Root(str(p), IN_SCOPE) for p in scope), Root(str(own), SHARED_CACHE),
             *(Root(str(_real(p)), ALLOWED) for p in allowed), *_DEVICES]
@@ -670,6 +670,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                                        for p in (workspace, temp, cache)):
         raise ValueError(f"a verify run's work folder, temp and cache must be in its own area: {private}")
     roots = writable_roots(workspace, temp, cache, allowed)
+    own_cache = next(Path(r.path) for r in roots if r.tag == SHARED_CACHE)    # #1190 (PR 2): its folder's area
     writable = [Path(r.path) for r in roots if r.tag != DEVICE]   # the base writes its own device list
     if read_only:                       # B5: read where it would write, write only in the run's temp
         readable = [*readable, *(Path(r.path) for r in roots if r.tag in (IN_SCOPE, ALLOWED, SHARED_CACHE))]
@@ -703,7 +704,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
                                 denied_ports=denied_ports, ipc_prefix=ipc_prefix,
                                 terminals=False,    # v0.1.66: no terminal but the ptys it opens itself
-                                verify_own=private, own_run=temp)
+                                verify_own=private, own_run=temp, own_cache=own_cache)
     # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
     # again so a reopened folder can't uncover them, then let the saved copies be read (S2a-1 piece 5).
@@ -770,7 +771,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
     after.allow_paths("file-read*", given_copies(copies), literal)
-    close_private(after, own_run=temp, own_verify=private)  # #1188, #1190: the temp roots, but its own run or area
+    close_private(after, own_run=temp, own_verify=private, own_cache=own_cache)  # #1188, #1190: the temp roots, but its own run or area
     close_trash(after)                      # #1162: last, after every grant and reopen above
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
@@ -914,7 +915,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
     if not available():
         return None
     from server.services import run_temp
-    cache = run_temp.cache("commands") if private is None else Path(private) / "cache"
+    cache = run_temp.cache_area(workspace) if private is None else Path(private) / "cache"    # #1190: its folder's
     allowed = list(allowed)
     pins = _pin_all([workspace, *([temp] if temp is not None else [])],
                     extra=[*([cache] if cache.exists() else []), *([walk_root] if walk_root is not None else []),
@@ -930,8 +931,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
                                     open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
                                     unread=unread, decided=decided, private=private, closed_again=closed_again,
-                                    cache=pins[2 if temp is not None else 1].path
-                                    if private is not None and cache.exists() else None)
+                                    cache=pins[2 if temp is not None else 1].path if cache.exists() else None)
     except BaseException:
         root_pin.release(pins)
         raise

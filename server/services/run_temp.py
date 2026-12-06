@@ -21,6 +21,7 @@ import hashlib
 import itertools
 import logging
 import os
+import re
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -96,14 +97,132 @@ def server_root() -> Path:
     return _beside(SERVER_PREFIX)
 
 
-def cache(preset: str) -> Path:
-    """SBX-5 §1c: the Arslan-owned cache folder sandboxed commands write instead of the user's ~/.npm, ~/.cache
-    and ~/Library/Caches. Next to the runs' root, outside every protected root; named, not made (the caller makes
-    it, `command_sandbox.cache_environment`). There is only "commands": an MCP server's cache is its own, under its
-    folder, so no two servers share one (SBX-5a review)."""
-    if preset != "commands":
-        raise ValueError(f"no shared cache for {preset!r}")
-    return _beside("arslan-cache-") / preset
+#: #1190 (PR 2): an area of the commands cache unused this long goes at a start (`sweep_caches`).
+CACHE_UNUSED_DAYS = 30
+#: An area's name: 16 hex characters of its work folder's identity. Anything else in the cache root (the shared
+#: `commands` folder of v0.1.64 to beta.2 among them) is not trusted and goes at a start.
+_AREA_NAME = re.compile(r"[0-9a-f]{16}")
+
+
+def cache_root() -> Path:
+    """#1190 (PR 2): the root of the commands caches, next to the runs' root, outside every protected root. Every profile
+    closes it (`sandbox_profile.close_private`) but for the command's own area (`cache_area`)."""
+    return _beside("arslan-cache-")
+
+
+def _identity(workspace: Path) -> str:
+    """A work folder's identity: its volume's UUID and its inode (`project_folders.volume_uuid`), read on one descriptor
+    of the folder, so every spelling of it and every link to it give the same. Where the volume has no UUID, its
+    device number; where the folder can't be opened, its resolved path (a folder that can't be opened gets no cache
+    that another one has)."""
+    from server.services.project_folders import volume_uuid
+    try:
+        fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        from server.services.sandbox_profile import real
+        return f"path:{real(workspace)}"
+    try:
+        st = os.fstat(fd)
+        volume = volume_uuid(fd) or f"dev:{st.st_dev}"
+    finally:
+        os.close(fd)
+    return f"{volume}:{st.st_ino}"
+
+
+def cache_area(workspace: Path) -> Path:
+    """#1190 (PR 2): the commands cache of the work folder `workspace`, one per work folder by identity (`_identity`),
+    instead of one for every command of every conversation: what one work folder's commands write in it (a package, a
+    build) is run only by commands in that same folder, which can already write each other's files. The cache root is
+    made 0700 and ours; the area is named, made by `command_sandbox.cache_environment`. Its use is stamped beside it, in
+    the root (`<area>.used`, which no command can reach), for the 30-day sweep."""
+    import hashlib
+    from server.services.sandbox_profile import real
+    named = cache_root()
+    base = real(named.parent) / named.name
+    _private_root(base)
+    name = hashlib.sha256(_identity(workspace).encode()).hexdigest()[:16]
+    stamp = base / f"{name}.used"
+    try:
+        fd = os.open(stamp, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        os.close(fd)
+        os.utime(stamp, follow_symlinks=False)
+    except OSError:
+        logger.warning("commands cache: the use of %s couldn't be stamped", base / name)
+    return base / name
+
+
+def _private_root(path: Path) -> None:
+    """`path` a 0700 folder of ours, or OSError (a link, a file, someone else's folder is refused, never used)."""
+    import stat
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    info = os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise OSError(f"refusing a cache root that isn't a folder of ours: {path}")
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        os.chmod(path, 0o700)
+
+
+def sweep_caches(*, now: float | None = None) -> tuple[list[str], list[str]]:
+    """At start: in the cache root, opened once and never through a link, everything is judged by lstat and removed
+    relative to that descriptor, flags and ACLs cleared first, never following a link (`project_verify._remove_tree`):
+    - anything that isn't an area or an area's stamp: the shared cache of v0.1.64 to beta.2 (`commands`), which every
+      command could write, so nothing in it is trusted;
+    - an area whose stamp is older than `CACHE_UNUSED_DAYS`, or that has none, and its stamp; a stamp with no area.
+    Whatever can't be removed stays in the root, which every profile closes, and is reported. Returns (removed, left);
+    logs both. Never raises for one entry."""
+    import stat
+    import time
+    from server.services.project_verify import _remove_tree
+    from server.services.sandbox_profile import real
+    now = time.time() if now is None else now
+    named = cache_root()
+    removed: list[str] = []
+    left: list[str] = []
+    try:
+        root_fd = os.open(real(named.parent) / named.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return removed, left
+    try:
+        with os.scandir(root_fd) as entries:
+            names = sorted(entry.name for entry in entries)
+        stamps = {n[:-5] for n in names if n.endswith(".used") and _AREA_NAME.fullmatch(n[:-5])}
+        for name in names:
+            try:
+                try:
+                    info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue                                    # a stamp removed with its area above
+                if name.endswith(".used") and name[:-5] in stamps:
+                    if name[:-5] not in names:
+                        os.unlink(name, dir_fd=root_fd)         # a stamp with no area
+                    continue
+                if _AREA_NAME.fullmatch(name) and stat.S_ISDIR(info.st_mode) and name in stamps:
+                    used = os.stat(f"{name}.used", dir_fd=root_fd, follow_symlinks=False).st_mtime
+                    if now - used < CACHE_UNUSED_DAYS * 86400:
+                        continue                                # in use: kept
+                if stat.S_ISDIR(info.st_mode):
+                    gone = not _remove_tree(Path(name), parent=root_fd)
+                else:
+                    os.unlink(name, dir_fd=root_fd)
+                    gone = True
+                (removed if gone else left).append(name)
+                if gone and name in stamps:
+                    os.unlink(f"{name}.used", dir_fd=root_fd)
+            except OSError as exc:
+                left.append(name)
+                logger.warning("commands cache sweep: %s couldn't be removed: %s", named / name, exc)
+    finally:
+        os.close(root_fd)
+    if removed:
+        logger.warning("commands cache sweep: removed %s from %s (an untrusted earlier cache, or unused for %d days)",
+                       ", ".join(removed), named, CACHE_UNUSED_DAYS)
+    if left:
+        logger.warning("commands cache sweep: %s left in %s, closed to every command; tried again at the next start",
+                       ", ".join(left), named)
+    return removed, left
 
 
 def verify_root() -> Path:
@@ -231,7 +350,11 @@ def for_command(run_id: int | None) -> Iterator[tuple[int, Path]]:
 
 def sweep() -> int:
     """At start: remove every folder (and record) an earlier start left whose process groups are all
-    gone. Returns how many folders went."""
+    gone. Returns how many folders went. #1190 (PR 2): the commands caches are swept too (`sweep_caches`)."""
+    try:
+        sweep_caches()
+    except Exception:  # noqa: BLE001 — never blocks the runs' sweep; logged
+        logger.exception("commands cache sweep failed")
     base = root()
     if not base.is_dir():
         return 0
