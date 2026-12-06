@@ -421,10 +421,12 @@ async def test_no_closed_place_but_protected_ones_and_the_trash_can_sit_under_th
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
-async def test_a_project_holding_a_callers_closed_folder_gets_no_literal(home, tmp_path, profiles):  # noqa: F811
-    """A project inside one of the caller's closed folders that holds another (nested closed folders: iCloud's
-    Desktop and Documents inside iCloud Drive) gets no literal grant, which would reopen the one it holds; the run
-    still runs from its copy, which leaves that folder out. CONTROL: without the inner closed folder it is granted."""
+async def test_a_project_holding_a_callers_closed_folder_gets_its_literal_and_that_folder_stays_closed(
+        home, tmp_path, profiles):  # noqa: F811
+    """#1185 follow-up (F1): a project inside one of the caller's closed folders that holds another (nested closed
+    folders: iCloud's Desktop and Documents inside iCloud Drive) gets its literal grant, and the folder it holds is
+    closed again after that grant, so nothing of it is read (in place or in the copy, which leaves it out). Before, it
+    got no literal, and its dependency links failed. CONTROL: without the inner closed folder, no deny after it."""
     _seatbelt()
     outer, proj = home / "Documents", home / "Documents" / "proj"
     inner = proj / "Desktop"
@@ -432,10 +434,15 @@ async def test_a_project_holding_a_callers_closed_folder_gets_no_literal(home, t
     (inner / "x.txt").write_text("INNER-CANARY")
     _printer(proj, reads=[str(inner / "x.txt"), "Desktop/x.txt"])
     out = await _verify(proj, closed=[outer, inner], workspace=proj)
-    assert not _grant(profiles, proj) and "INNER-CANARY" not in (out.get("stdout_tail") or ""), out
+    tail = (out.get("stdout_tail") or "") + (out.get("stderr_tail") or "")
+    assert _grant(profiles, proj) and "INNER-CANARY" not in tail, out
+    again = [line for text in profiles for line in text.splitlines()
+             if line.startswith("(deny file-read* file-write*") and str(os.path.realpath(inner)) in line]
+    assert again, profiles
     profiles.clear()
     await _verify(proj, closed=[outer], workspace=proj)
-    assert _grant(profiles, proj)
+    assert _grant(profiles, proj) and not [line for text in profiles for line in text.splitlines()
+                                           if line.startswith("(deny") and str(os.path.realpath(inner)) in line]
 
 
 # ── the literal's own guarantees: its identity checked right before the spawn, and never resolved again ────────────
@@ -464,7 +471,7 @@ async def test_another_folder_put_at_the_project_before_the_spawn_stops_the_run(
     monkeypatch.setattr(terminal_exec, "run", run)
     out = await _verify(proj, closed=workspace_paths.green_roots(), workspace=proj)
     assert out.get("executed") is False and "OTHER-CANARY" not in str(out), out
-    assert "the project's copy, the project, or a project folder it reads" in out["error"], out   # read-only, said so
+    assert "the project's copy, its temp or cache folder, the project, or a project folder it reads" in out["error"], out   # read-only, said so
 
 
 @pytest.mark.macos
