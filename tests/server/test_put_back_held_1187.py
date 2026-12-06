@@ -84,7 +84,10 @@ def test_a_swap_left_in_place_is_never_said_as_put_back(home, monkeypatch):  # n
     outcome = g.restore(saved)
     assert (home / ".ssh" / "config").read_text() == SSH and outcome.reverted == []
     assert outcome.unresolved.get(Path(os.path.realpath(ws)) / "srv.git") == g.LEFT_RUNNING, outcome.unresolved
-    _swap(ws / "srv.git", ws / "srv.git.alt")
+    # #1206: the link at the repository's name is set aside (~/.ssh untouched) and the repository, found by identity,
+    # moved back to its name; it still waits for the process left running.
+    assert not (ws / "srv.git").is_symlink() and not (ws / "srv.git.alt").exists() and outcome.moved_back
+    assert (home / ".ssh" / "config").read_text() == SSH
     assert _git(srv, "config", "--get", "core.hooksPath", check=False).stdout == ""      # the real config: put back
 
 
@@ -259,9 +262,11 @@ def test_a_git_folder_replaced_by_a_file_is_said_and_put_back_where_git_reads(ho
     (repo / ".git").write_text("gitdir: ../aside.git\n")
     outcome = g.restore(saved)
     said = outcome.message()
-    assert outcome.reverted == ["core.hookspath"] and outcome.moved == ["r/.git"], said
-    assert "put back git settings" in said and "metadata or hooks changed during this command: r/.git" in said
-    assert _git(ws / "aside.git", "config", "--get", "core.hooksPath", check=False).stdout == ""
+    # #1206 (rule b): the `.git` file is set aside and the git folder moved back to its name, where git reads it.
+    assert outcome.reverted == ["core.hookspath"] and outcome.moved == [] and outcome.moved_back, said
+    assert "put back git settings" in said and "moved these repository folders back" in said
+    assert (repo / ".git").is_dir() and not (ws / "aside.git").exists() and not outcome.unresolved, said
+    assert _git(repo, "config", "--get", "core.hooksPath", check=False).stdout == ""
 
 
 @pytest.mark.macos

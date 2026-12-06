@@ -29,6 +29,13 @@ markers = 6
 cases = 17
 xfail = 0
 
+# v0.1.66 (#1206): a sandboxed command's git pointers (S1, S3, S3b, S4 in run temp and the cache) through the real
+# profile and guard; worktree add still works.
+["server/sbx/test_git_pointers_sandbox_1206.py"]
+markers = 2
+cases = 11
+xfail = 0
+
 # 0.1.64 L-991-r2-7: no hard link from the commands profile to a protected or write-denied file (a key in ~/.ssh,
 # Arslan's data, a LaunchAgents plist, a shared cache), with the work folder apart and at home (2 cases), nor to a new
 # name inside one of those folders, likewise (2 cases).
@@ -477,6 +484,13 @@ xfail = 0
 ["server/test_file_tools_arslan_data_1131.py"]
 markers = 1
 cases = 3
+xfail = 0
+
+# v0.1.66 (#1206): the pointers git follows, judged after a command: the generated set (shape x target x where x
+# held x form) and the frozen table's rows, through real git.
+["server/test_git_pointers_1206.py"]
+markers = 15
+cases = 152
 xfail = 0
 
 # 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec
