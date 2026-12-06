@@ -478,6 +478,25 @@ def _runs_roots_in_pytest_temp(tmp_path_factory):
         yield base
 
 
+@pytest.fixture(autouse=True)
+def _server_temp_put_back():
+    """#1190: a test that runs the app's lifespan moves this process's temp into a server area (`server_temp.install`:
+    `tempfile.tempdir`, TMPDIR). Put back after it, so a later test in the same process sees the temp folder it
+    started with, and `run_temp` reads it live again."""
+    before = tempfile.tempdir, os.environ.get("TMPDIR")
+    yield
+    from server.services import run_temp, server_temp
+    if server_temp.area() is None:
+        return
+    server_temp._reset_for_tests()
+    run_temp._anchor = None
+    tempfile.tempdir = before[0]
+    if before[1] is None:
+        os.environ.pop("TMPDIR", None)
+    else:
+        os.environ["TMPDIR"] = before[1]
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _real_data_dir_untouched():
     """Fail the run if the user's real data dir gained an entry while it ran.

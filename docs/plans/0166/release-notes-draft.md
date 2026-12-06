@@ -62,6 +62,15 @@ this into `docs/releases/v0.1.66.md`.
   Downloads, those folders; so could a folder above a project that wasn't directly in the working folder. The test run
   now reads its copy; a project in a folder Arslan keeps closed is also read by the path of the folder that was
   checked, never resolved again (#1172, #1182).
+- With Desktop, Documents and Downloads off, a command could swap an active project's folder for a link and have
+  Arslan reopen what it pointed to: those folders, or another app's data such as Messages; Arslan's window and
+  `attach_file` followed it too, so a closed file could reach your iPhone. A project's folder is now recorded when you
+  save the project and reopened only as that folder. A folder reached through a link, or one in Arslan's data, your
+  keys or another app's data, is refused at the save with its real path shown. Found by the audit on v0.1.65 (#1193).
+  If you're upgrading: a project whose folder you reached through a link (a Dropbox, Google Drive or OneDrive folder
+  in your home folder is one) isn't reopened until you save it once with its real path, which Arslan shows you in the
+  conversation and on the project's page; after restoring or migrating a Mac, a project in Desktop, Documents or
+  Downloads needs one save.
 - `verify` copied a project into the shared temp folder (`$TMPDIR/arslan-verify-*`), so while its tests ran, the
   commands of another working folder or another conversation, and processes such commands left running, could read the
   project's files there, those of a project in a folder closed to them included. The copy could stay after the run,
@@ -147,10 +156,6 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
-- If your project is in Documents and Desktop or Downloads resolves to a folder inside it, `verify` reports the
-  project's test as failing ("Operation not permitted" at a `node_modules` link, exit 2). That result is about where
-  the folders are, not about your project's code; nothing is read that shouldn't be. A fix follows before the release
-  (#1182).
 - A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process

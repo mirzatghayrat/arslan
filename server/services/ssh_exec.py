@@ -36,11 +36,12 @@ import logging
 import re
 import shlex
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 from server.services import ssh_keys
 from server.services.code_sandbox import _seatbelt_wrapper
-from server.services.sandbox_profile import Profile, close_trash, close_verify, remote_tcp
+from server.services.sandbox_profile import Profile, close_private, close_trash, remote_tcp
 from arslan.aio import within
 
 logger = logging.getLogger(__name__)
@@ -86,14 +87,15 @@ def is_valid_user(user) -> bool:
     return isinstance(user, str) and bool(_USER.match(user.strip()))
 
 
-def ssh_profile() -> str:
+def ssh_profile(own: Iterable[Path] = ()) -> str:
     """Deny all network except outbound tcp/22. See the module docstring for the
     measurement behind the `*` — a literal address here is a hard sandbox-exec
-    error, not a stricter policy."""
+    error, not a stricter policy. #1190: `own`, this run's folders in the server's
+    temp area (its home and the key's folder), the only ones there it reads."""
     rules = Profile("allow")
     rules.deny("network*")
     rules.allow("network-outbound", remote_tcp("*", SSH_PORT))
-    close_verify(rules)                     # #1188: verify's root is closed in every profile Arslan writes
+    close_private(rules, own_server=own)     # #1188, #1190: the per-user temp folder's roots, but for its own folders
     close_trash(rules)                      # #1162: the Trash is closed in every profile Arslan writes, this one too
     return rules.text()
 
@@ -134,9 +136,9 @@ def _bounded(text: str) -> str:
     return text if len(text) <= MAX_OUTPUT_CHARS else text[:MAX_OUTPUT_CHARS] + "\n[truncated]"
 
 
-async def _sandboxed(argv: list[str], *, timeout_s: float, home: Path) -> dict:
-    """Run one ssh-family binary under the port-confined profile."""
-    wrapper = _seatbelt_wrapper(ssh_profile())
+async def _sandboxed(argv: list[str], *, timeout_s: float, home: Path, key: Path | None = None) -> dict:
+    """Run one ssh-family binary under the port-confined profile, `home` (and the folder of `key`) its own."""
+    wrapper = _seatbelt_wrapper(ssh_profile([home, *([key.parent] if key is not None else [])]))
     if wrapper is None:
         return {"ok": False, "exit_code": None,
                 "error": "the command sandbox is unavailable (macOS seatbelt required); "
@@ -241,7 +243,7 @@ async def run(host: str, user: str, command: str, argv: list[str], *,
                 "-p", str(SSH_PORT),
                 f"{user}@{host}",
                 remote_command_line(command, argv),
-            ], timeout_s=timeout_s, home=tmp)
+            ], timeout_s=timeout_s, home=tmp, key=key_path)
         res["host"] = host
         return res
     finally:
