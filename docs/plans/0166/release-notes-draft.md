@@ -196,6 +196,9 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
+- After a command removes a folder holding many git repositories, Arslan's check of their git settings can take up
+  to about a minute before the step finishes (about 50 s for 100 repositories in a folder of 22,000 folders). Nothing
+  is refused or lost while it runs; a fix is planned (#1241).
 - If a command makes a new git repository whose `hooks` folder is a link to one of your folders (`scripts/` or
   `.vscode/`, say), Arslan's check counts that folder's files as new hooks and moves them into its quarantine folder,
   `quarantine/git-hooks` in Arslan's data folder, and the step names that folder. Nothing runs and nothing is deleted:
