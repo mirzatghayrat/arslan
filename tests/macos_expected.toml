@@ -451,11 +451,11 @@ cases = 7
 xfail = 0
 
 # 0.1.66 #1214, the server's own secrets off its environment block: read as x's and kept, with its CONTROL (2 cases);
-# a child that isn't server code and one that is, with its CONTROL (3 cases); the dev server one process, with
-# --reload and with two workers (3 cases).
+# a secret unset or set again before the scrub still read as x's (1 case, #1217 audit); a child that isn't server code
+# and one that is, with its CONTROL (3 cases); the dev server one process, with --reload and with two workers (3 cases).
 ["server/test_env_scrub_1214.py"]
-markers = 6
-cases = 8
+markers = 7
+cases = 9
 xfail = 0
 
 ["server/test_extract_api.py"]

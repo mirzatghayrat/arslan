@@ -102,6 +102,36 @@ def test_another_process_reads_xs_where_the_servers_secrets_were_and_the_server_
     assert (said["key"], said["token"], said["key_again"], said["token_again"]) == (KEY, TOKEN, KEY, TOKEN)
 
 
+#: Before the scrub, a secret unset (as the frozen entry pops ARSLAN_API_TOKEN) and one set again: both moved only
+#: pointers, so their bytes from the start are still in the block.
+_MOVED = r"""
+import os, sys
+os.environ.pop("ARSLAN_API_TOKEN")
+os.environ["ARSLAN_SECRET_KEY"] = "r" * 40
+from server import env_scrub
+print(",".join(env_scrub.scrub()), flush=True)
+sys.stdin.read()
+"""
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_a_secret_unset_or_set_again_before_the_scrub_still_reads_as_xs(tmp_path):
+    proc = subprocess.Popen([sys.executable, "-c", _MOVED], cwd=ROOT, env=_environment(tmp_path), stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        taken = proc.stdout.readline().strip().split(",")
+        seen = _read_environment(proc.pid)
+        raw = json.dumps(seen)
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=30)
+    assert sorted(taken) == sorted(SECRETS)
+    for name, value in SECRETS.items():
+        assert seen[name] == "x" * len(value), name
+    assert "r" * 40 not in raw and TOKEN not in raw
+
+
 @pytest.mark.macos
 @_MAC_ONLY
 def test_control_without_the_scrub_another_process_reads_every_secret(tmp_path):
@@ -274,6 +304,12 @@ def test_with_nothing_taken_off_the_environment_is_passed_on_whole(monkeypatch):
     ("GH_TOKEN", True), ("DB_PASSWORD", True), ("GOOGLE_APPLICATION_CREDENTIALS", True), ("PRIVATE_KEY", True),
     ("ARSLAN_SECRET_KEY_FILE", False), ("SSH_AUTH_SOCK", False), ("KEYCHAIN_PATH", False), ("TOKEN_URL", False),
     ("MONKEY", False), ("PATH", False), ("HOME", False), (env_scrub.MARKER, False),
+    # Widened after the audit (#1214): each one measured as missed before.
+    ("PGPASSWORD", True), ("MYSQL_PWD", True), ("GITHUB_PAT", True), ("NPM_AUTH", True),
+    ("npm_config__authToken", True), ("SESSION_COOKIE", True),
+    # Still not by name: a URL that may hold a password, the working folder, other ordinary names.
+    ("DATABASE_URL", False), ("HTTPS_PROXY", False), ("PWD", False), ("OLDPWD", False), ("SSH_AUTH_SOCK", False),
+    ("XPC_SERVICE_NAME", False), ("OAUTH_CALLBACK_URL", False), ("COMPAT", False), ("MY_SERVICE_AUTHZ", False),
 ])
 def test_which_names_read_as_secrets(name, secret):
     assert (env_scrub.secret_names([name]) == [name]) is secret

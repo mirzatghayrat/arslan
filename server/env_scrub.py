@@ -6,12 +6,16 @@ a `process-info` deny, not Arslan's own commands profile without its `sysctl-rea
 the sandbox could read `ARSLAN_SECRET_KEY` or `ARSLAN_API_TOKEN` off this server whenever they were given to it in its
 environment (a source install, a dev server, a login session that sets them).
 
-`scrub()` runs as the server starts, before it starts any other process. For each variable whose name reads as a
-secret (`_SECRET`: it ends in one, so `…_KEY_FILE` or `…_TOKEN_URL`, where one is, doesn't) it:
-- overwrites the value's bytes in place, in the C environment block that `KERN_PROCARGS2` copies, so another process
-  reads `x…` there;
-- removes the name from that block (`unsetenv`, called directly), so a child started without an environment of its
-  own inherits neither the value nor the name.
+What another process reads is the block of strings the process was started with, not the C `environ` array: unsetting
+a variable (`os.environ.pop`) or setting it again only moves pointers, and the bytes from the start stay readable. So
+`scrub()` finds the variables in that block itself, on macOS by reading this process's own `KERN_PROCARGS2` and
+finding where those strings are in memory (`_exec_strings`), whatever was done to `os.environ` before it ran. For each
+variable whose name reads as a secret (`_SECRET`: by name, see there) it:
+- overwrites the value's bytes in place, in that block and in the current `environ`, so another process reads `x…`;
+- removes the name from the current `environ` (`unsetenv`, called directly), so a child started without an
+  environment of its own inherits neither the value nor the name.
+It runs as the server starts, before it starts any other process: first in the frozen entry, first in the lifespan.
+Between the process's start and the scrub, another process of the user can still read the values.
 
 Python's `os.environ`, a copy made at start, is left as it is: every later read in this process (settings, the secret
 key's bootstrap, crypto) gets the value read at start. A child that runs server code and would need the secret key or
@@ -27,9 +31,12 @@ import os
 import re
 import sys
 
-#: A name that reads as a secret: a key, a token, a secret, a password, a credential.
-_SECRET = re.compile(r"(?i)(?:^|_)(?:API_?KEY|ACCESS_?KEY|SECRET_?KEY|PRIVATE_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|"
-                     r"CREDENTIALS?)$")
+#: A name that reads as a secret, by name only: one ending in a key, a token, a secret, a password, a credential, a
+#: personal access token (`_PAT`), an auth value (`_AUTH`, npm's `_authToken`) or a cookie, after `_` or alone; one ending
+#: in PASSWORD or PASSWD anywhere (`PGPASSWORD`); and `MYSQL_PWD`. Not a secret by this rule, though it may hold one: a
+#: URL with a password in it (`DATABASE_URL`, a proxy address), or a name that says nothing of it (`MY_SERVICE_AUTHZ`).
+_SECRET = re.compile(r"(?i)(?:(?:^|_)(?:API_?KEY|ACCESS_?KEY|SECRET_?KEY|PRIVATE_?KEY|KEY|TOKEN|AUTHTOKEN|SECRET|PAT|"
+                     r"AUTH|COOKIE|CREDENTIALS?)|PASSWORD|PASSWD)$|^MYSQL_PWD$")
 #: What was taken off, by name, for a child that runs server code (`refuse_if_scrubbed`).
 MARKER = "ARSLAN_ENV_SCRUBBED"
 #: What a child that runs server code would need from this server's environment.
@@ -39,7 +46,51 @@ _done: list[str] | None = None
 
 
 def secret_names(names) -> list[str]:
-    return sorted(n for n in names if _SECRET.search(n) and n != MARKER)
+    return sorted({n for n in names if _SECRET.search(n) and n != MARKER})
+
+
+def _procargs(libc, pid: int) -> bytes:
+    mib = (ctypes.c_int * 3)(1, 49, pid)            # CTL_KERN, KERN_PROCARGS2
+    size = ctypes.c_size_t(0)
+    if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
+        return b""
+    buf = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+        return b""
+    return buf.raw[:size.value]
+
+
+def _exec_strings(libc) -> list[tuple[int, bytes]]:
+    """macOS: each string after the arguments in the block this process was started with (its environment, then the
+    system's own `key=value` strings), with its address, as `KERN_PROCARGS2` reads them: argc, the executable's path,
+    padding, the arguments, the rest. Placed by `argv[0]`, whose string must be where the block says; otherwise none."""
+    if sys.platform != "darwin":
+        return []
+    raw = _procargs(libc, os.getpid())
+    if len(raw) < 8:
+        return []
+    argc = int.from_bytes(raw[:4], sys.byteorder)
+    at = raw.index(b"\0", 4)                          # past the executable's path
+    while at < len(raw) and raw[at] == 0:            # and its padding
+        at += 1
+    libc._NSGetArgv.restype = ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
+    first = libc._NSGetArgv().contents[0]
+    end = raw.index(b"\0", at)
+    if not first or ctypes.string_at(first, end - at) != raw[at:end]:
+        return []                                    # not the layout measured: leave the block as it is
+    pos = at
+    for _ in range(argc):
+        pos = raw.index(b"\0", pos) + 1
+    found = []
+    while pos < len(raw):
+        if raw[pos] == 0:
+            pos += 1
+            continue
+        end = raw.find(b"\0", pos)
+        end = len(raw) if end < 0 else end
+        found.append((first + pos - at, raw[pos:end]))
+        pos = end + 1
+    return found
 
 
 def _environ(libc):
@@ -50,30 +101,38 @@ def _environ(libc):
     return ctypes.POINTER(ctypes.c_char_p).in_dll(libc, "environ")
 
 
+def _overwrite(entries, wanted: set[bytes]) -> None:
+    """In place: the value of each `NAME=VALUE` at its address whose name is wanted, if the bytes there are still it."""
+    for address, entry in entries:
+        key, sep, value = entry.partition(b"=")
+        if sep and value and key in wanted and ctypes.string_at(address, len(entry)) == entry:
+            ctypes.memset(address + len(key) + 1, ord("x"), len(value))
+
+
 def scrub() -> list[str]:
-    """Take this process's secret-looking variables off its environment block, as the module says; the names taken
-    off. Once per process; never raises."""
+    """Take this process's secret-looking variables off its environment, as the module says; the names taken off.
+    Once per process; never raises."""
     global _done
     if _done is not None:
         return _done
-    names = secret_names(os.environ)
     _done = []
-    if not names:
-        return _done
     try:
         libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
-        environ = _environ(libc)
+        libc.sysctl.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                ctypes.c_size_t]
+        started = _exec_strings(libc)
+        names = secret_names([*os.environ, *(e.partition(b"=")[0].decode(errors="replace") for _, e in started)])
+        if not names:
+            return _done
+        wanted = {n.encode() for n in names}
+        _overwrite(started, wanted)                  # what another process reads
+        environ = _environ(libc)                     # and a copy set since, which a child would inherit
         slots = ctypes.cast(environ, ctypes.POINTER(ctypes.c_void_p))
-        wanted = {n.encode(): n for n in names}
-        i = 0
+        current, i = [], 0
         while environ[i]:
-            entry = environ[i]
-            key = entry.split(b"=", 1)[0]
-            if key in wanted:
-                start, length = len(key) + 1, len(entry) - len(key) - 1
-                if length > 0:
-                    ctypes.memset(slots[i] + start, ord("x"), length)
+            current.append((slots[i], environ[i]))
             i += 1
+        _overwrite(current, wanted)
         libc.unsetenv.argtypes = [ctypes.c_char_p]
         libc.setenv.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
         for name in names:
