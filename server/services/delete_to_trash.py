@@ -1,35 +1,26 @@
-"""SMART-8 delete cards (the user's decision, 2026-11-02): when the user allows a
-delete outside the working folder, the targets go to the Trash instead of being deleted outright, as Finder does.
+"""Deletes outside the working folder (v0.1.66, the user's rule 2): Arslan no longer moves them to the Trash (SMART-8,
+removed). The gate reads where each target of each delete in a command resolves (`reach`); one that resolves outside
+the working folder, or is Arslan's own data or keys, isn't run, and the step names the path for the user to delete
+themselves. A delete whose every target resolves inside runs as any command there (undo where its checkpoint saved
+it); one whose targets can't be told from the words keeps the card it had ("permanent", or the sandbox's).
 
-Only a delete that reads with certainty is moved: the whole command is one `rm`, `rmdir`, `unlink` or `trash` with literal
-targets (no glob, variable, substitution, operator, redirection or xargs). Anything else runs as it always has, and
-its card says the delete is permanent; this never implies a safety net that isn't there.
-
-Only outside the sandbox: a command the sandbox confines keeps its limits (the folders the user closed among them),
-and the server never moves for it what the sandbox would refuse. So the tool loop sets `TRASH` only for a command
-that runs outside the sandbox, and the executor then moves the targets here instead of running the command.
-
-Each target is renamed into the Trash of its own volume (`~/.Trash`, or that disk's `.Trashes/<uid>`), never
-copied and never followed: a link is moved itself. Arslan never deletes from the Trash or empties it
-(`terminal_policy`'s `trash` rule refuses those commands); a permanent delete from the Trash is the user's own act.
+What stays here serves undo and the git-hook quarantine (an item of the working folder renamed into its volume's
+Trash through descriptors: `into_trash`, `move_held`, `_open_held`), `plan` (the one-`rm` reading that `command_confirm`
+and the batch gate use to list a delete's targets) and `card_note` (the card's delete sentence).
 """
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import ctypes
+import dataclasses
 import errno
 import os
 import sys
 import re
 import shlex
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-
-# Set by the tool loop only (never by the model), for one approved delete-outside command that runs outside the
-# sandbox and reads with certainty: the executor moves its targets to the Trash and runs nothing.
-TRASH: contextvars.ContextVar[bool] = contextvars.ContextVar("delete_to_trash", default=False)
 
 _VERBS = {"rm", "rmdir", "unlink", "trash"}
 _VERB_PATHS = {"/bin/rm": "rm", "/bin/rmdir": "rmdir", "/bin/unlink": "unlink", "/usr/bin/unlink": "unlink",
@@ -96,28 +87,9 @@ def _literal_target(word: str) -> bool:
     return os.path.basename(word) not in (".", "..")
 
 
-def card_mode(command: str, *, outside: bool) -> str:
-    """How allow deletes, for the card: "trash" when it moves the targets to the Trash; "protected" when one of
-    them is Arslan's own data or keys, which stay where they are (the rest go to the Trash); "sandboxed" when the
-    command runs in the sandbox, whose delete is permanent where it is allowed; "permanent" otherwise. A relative
-    target is resolved only when allowed (the card doesn't know the folder yet), and `move` refuses it then too."""
-    if not outside:
-        return "sandboxed"
-    found = plan(command)
-    if found is None:
-        return "permanent"
-    for word in found.targets:
-        if (word.startswith(("/", "~"))) and touches_protected(_absolute(word, Path("/"))):
-            return "protected"
-    return "trash"
-
-
 def card_note(mode: str) -> str:
     """The card's sentence for its delete mode (⑤CAP's shared component words the Mac card itself)."""
-    return {"trash": "Allow moves them to the Trash.",
-            "protected": "Arslan's own data and keys are among them: those stay where they are, and are neither "
-                         "moved nor deleted. Allow moves the rest to the Trash.",
-            "sandboxed": "It runs in the sandbox; what it deletes there is deleted permanently.",
+    return {"sandboxed": "It runs in the sandbox; what it deletes there is deleted permanently.",
             "permanent": "This deletes permanently; it can't go to the Trash."}.get(mode, "")
 
 
@@ -206,17 +178,6 @@ def _numbered(name: str):
     stem, dot, ext = name.partition(".") if not name.startswith(".") else (name, "", "")
     for n in range(2, 10_000):
         yield f"{stem} {n}{dot}{ext}"
-
-
-def _move(path: Path) -> Path:
-    """#1158 review: through its folder opened with no link in any component of its path (`_open_held`: one that
-    became a link since `_absolute` resolved it is refused, not followed), never by its path. Held for search only when
-    it can't be read (a folder that can be written but not read, 0o300), as beta.1 allowed: the move needs no listing."""
-    folder = _open_held(path.parent)
-    try:
-        return into_trash(folder, path.name, _numbered(path.name))
-    finally:
-        os.close(folder)
 
 
 def held_identity(entry: os.stat_result) -> bool:
@@ -357,80 +318,951 @@ def _rename_excl(src: int, name: str, dst: int, target: str) -> None:
     raise FileExistsError(errno.EEXIST, "taken", target)
 
 
-def summary(result: dict) -> str:
-    """The step's one line for `move`'s result. #1161 review: an unconfirmed move moved too, so it is counted, never
-    "moved 0 item(s)" alone."""
-    unsure = len(result.get("unconfirmed") or [])
-    return (f"moved {len(result.get('trashed') or [])} item(s) to the Trash"
-            + (f"; {unsure} moved but not confirmed" if unsure else ""))
 
 
-def move(command: str, cwd: Path) -> dict:
-    """Move what `command` would delete to the Trash, checking each target as the command would; run nothing.
-    A result in run_command's shape, with `trashed` listing where each target went."""
-    found = plan(command)
-    if found is None:
-        return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
-                "error": "this delete can't be read with certainty, so it was not moved to the Trash; nothing ran"}
-    moved: list[dict] = []
-    errors: list[str] = []
-    unsure: list[str] = []
-    for word in found.targets:
-        try:
-            path = _absolute(word, cwd)
-        except OSError as exc:
-            errors.append(f"{word}: {exc.strerror or exc}")
+# ── v0.1.66 (the user's rule 2): where a delete reaches, for the gate ─────────────────────────────────────────────────
+
+_DELETERS = {"rm", "unlink", "rmdir", "trash"}
+#: Whether a command may hold a delete at all (the gate reads `reach` only then).
+DELETES = re.compile(r"(?<![\w.-])(?:rm|rmdir|unlink|trash)(?![\w.-])|(?<![\w-])-delete\b")
+#: Words before a command that don't change where it deletes (`if rm …`, `{ rm …; }`, `time rm …`).
+_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "{", "!", "time", "builtin", "nohup", "sudo"}
+#: Words that start what this reader doesn't follow (a pattern's `)`, arithmetic's `<<`, a function body, a
+#: condition's `<`, a name made to mean something else): it stops there, and what follows adds nothing.
+_LOST = {"case", "function", "select", "coproc", "[[", "let", "alias", "((", "esac"}
+#: The shell's own variables a line may change, which change what `~` or `cd` reaches after it.
+_STATE = {"HOME", "CDPATH", "PWD", "OLDPWD"}
+_UNSURE = re.compile(r"[$`*?\[{]")
+_UNSURE_LITERAL = re.compile(r"[$`{]")      # a word whose glob characters are literal (`_Word.literal`)
+
+
+def _cant_tell(text: str, word: "_Word") -> bool:
+    return bool((_UNSURE_LITERAL if word.literal else _UNSURE).search(text))
+_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=")
+SHOWN = 10
+#: Targets read in one command at most, and substitutions in substitutions: past either, what follows adds nothing.
+_MAX_TARGETS = 4096
+_MAX_DEPTH = 8
+
+
+@dataclass(frozen=True)
+class Reach:
+    outside: tuple[str, ...]       # targets resolved outside the working folder (or the working folder itself)
+    protected: tuple[str, ...]     # targets that are, are inside, or hold Arslan's own data or keys
+    unsure: bool                   # something the reader couldn't follow (it adds nothing to the two above)
+
+
+@dataclass(frozen=True)
+class _Word:
+    text: str                      # after quote removal
+    tilde: bool                    # starts with a `~` the shell expands (not quoted, not escaped)
+    brace: bool = False            # holds a brace expansion the shell would make (`{a,b}`, `{1..3}`)
+    #: #1207 (round 4): its `*`, `?` and `[` are literal, as bash takes them: each came from quoted or escaped text, or
+    #: the word is a name a glob matched (never a pattern again).
+    literal: bool = False
+    #: Quoted and live glob characters in one word (`"a*"*`): not followed, so unsure (main's card).
+    mixed: bool = False
+
+
+@dataclass(frozen=True)
+class _Sub:
+    text: str                      # a command substitution's or process substitution's own command line
+
+
+_OPS = ("&&", "||", "|&", ";;", ";", "&", "|", "(", ")", "\n")
+
+
+class _TooDeep(ValueError):
+    """Nesting past what the reader follows (`_MAX_NEST`): the line is lost from there, never an error."""
+
+
+_MAX_NEST = 64
+
+
+def _scan(command: str, k: int, modes: list[str]) -> int:
+    """From `k`, the index just past where `modes` (each the closer awaited: `)`, `}` or `"`) all close; -1 when the
+    text ends first. Quotes, escapes and backquotes are skipped; `$(` inside double quotes, and `(`/`{` inside their
+    own kind, open another level. Iterative, with its own bound on nesting (`_TooDeep`), so no input recurses."""
+    n = len(command)
+    while k < n:
+        if len(modes) > _MAX_NEST:
+            raise _TooDeep
+        c, top = command[k], modes[-1]
+        if c == "\\":
+            k += 2
             continue
-        why = _refusal(found, path)
-        if why == "skip":
+        if c == "`":
+            q = command.find("`", k + 1)
+            k = n if q < 0 else q + 1
             continue
-        if why:
-            errors.append(f"{word}: {why}")
+        if top == '"':
+            if c == '"':
+                modes.pop()
+            elif c == "$" and command.startswith("$(", k):
+                modes.append(")")
+                k += 1
+        elif c == "'":
+            q = command.find("'", k + 1)
+            k = n if q < 0 else q + 1
             continue
-        try:
-            moved.append({"from": str(path), "to": str(_move(path))})
-        except Unconfirmed as exc:          # #1161: it moved; what is in the Trash under that name now is unknown
-            unsure.append(f"{word}: moved to the Trash as {exc.where}, but the item there now isn't the one that was "
-                          "checked; nothing was put back")
-        except OSError as exc:
-            errors.append(f"{word}: not moved to the Trash ({exc.strerror or exc}); nothing was deleted")
-    stdout = "".join(f"Moved to the Trash: {m['from']}\n" for m in moved)
-    note = ""
-    if moved:
-        note = "The user allowed this delete; what was moved is in the Trash, where the user can restore it."
-    if unsure:      # #1161: moved once, never moved back; said as it is
-        note += (" " if note else "") + "Moved, but not confirmed: " + "; ".join(unsure) + "."
-    if errors:
-        note += (" " if note else "") + "Not moved, and not deleted: " + "; ".join(errors) + "."
-    failed = [*unsure, *errors]
-    result = {"ok": not failed, "exit_code": 0 if not failed else 1, "stdout": stdout,
-              "stderr": "".join(f"{e}\n" for e in failed), "cwd": str(cwd), "trashed": moved, "note": note,
-              "unconfirmed": unsure}
-    if failed:      # a failure partway says so: some targets may be in the Trash already (#686 review)
-        result["error"] = f"{len(moved)} moved to the Trash, {len(unsure)} moved but not confirmed, " \
-                          f"{len(errors)} not moved" if unsure else f"{len(moved)} moved to the Trash, {len(errors)} not moved"
-    return result
+        elif c == '"':
+            modes.append('"')
+        elif c == "(" and top == ")" or c == "{" and top == "}":
+            modes.append(top)
+        elif c == top:
+            modes.pop()
+        k += 1
+        if not modes:
+            return k
+    return -1
 
 
-def _refusal(found: Plan, path: Path) -> str:
-    """Why this target is not moved ("" to move it, "skip" for `rm -f` on nothing), as the command would fail."""
-    if touches_protected(path):
-        return "it is or holds Arslan's own data or keys, which Arslan never moves or deletes; nothing was deleted"
-    if in_a_trash(path):
-        return "it is in the Trash; Arslan never deletes from the Trash"
-    if not os.path.lexists(path):
-        return "skip" if found.verb == "rm" and found.force else "No such file or directory"
-    is_dir = path.is_dir() and not path.is_symlink()
-    if found.verb == "unlink" and is_dir:
-        return "is a directory"
-    if found.verb == "rmdir":
-        if not is_dir:
-            return "Not a directory"
-        if any(os.scandir(path)):
-            return "Directory not empty"
-    if found.verb == "rm" and is_dir and not found.recursive:
-        if not found.empty_dirs:
-            return "is a directory"
-        if any(os.scandir(path)):
-            return "Directory not empty"
-    return ""
+def _balanced(command: str, j: int, open_: str, close: str) -> int:
+    """The index just past the `close` that matches the `open_` at `j`, quotes and escapes skipped; len when none."""
+    end = _scan(command, j + 1, [close])
+    return len(command) if end < 0 else end
+
+
+def _dquote_end(command: str, i: int) -> int:
+    """The index just past the double quote that closes the one at `i` (a `$(…)` or backquote inside skipped whole)."""
+    end = _scan(command, i + 1, ['"'])
+    return len(command) + 1 if end < 0 else end
+
+
+def _lex(command: str) -> tuple[list, bool]:
+    """The command as the shell splits it (#1207): `_Word`s, `_Sub`s (each `$(…)`, backquote, `<(…)` or `>(…)` and
+    each one in an unquoted heredoc's body, read as a subshell where it stands) and operators (`;`, `&&`, `||`, `|`,
+    `&`, `(`, `)`, newline). A newline ends a command only where the shell ends one: not inside quotes, not after a
+    backslash (a continued line), and not in a heredoc's body (data). A redirect and its file are no word of the
+    command. `#` starts a comment only at the start of a word. `$'…'` is read with its escapes. Returns (tokens, lost):
+    where the reader can't follow (an open quote, a NUL byte, `case`, `((`, a `(` inside a command), the tokens stop at
+    the last whole command before it, and `lost` is True."""
+    out: list = []
+    i, n = 0, len(command)
+    buf: list[str] = []
+    started = tilde = brace = quoted = False
+    qglob = aglob = False          # a glob character from quoted text / a live one, in the word being read
+    skip = False                   # the next word is a redirect's file
+    heredocs: list[tuple[bool, str, bool]] = []      # (strip tabs, delimiter, the body expands)
+    want_delim: bool | None = None
+    cmd_start = 0                  # where the command being read starts in `out`
+
+    def lost() -> tuple[list, bool]:
+        del out[cmd_start:]
+        return out, True
+
+    def end_word() -> None:
+        nonlocal buf, started, tilde, skip, want_delim, brace, quoted, qglob, aglob
+        if started:
+            text = "".join(buf)
+            if want_delim is not None:
+                heredocs.append((want_delim, text, not quoted))
+                want_delim = None
+            elif skip:
+                skip = False
+            else:
+                out.append(_Word(text, tilde, brace, qglob and not aglob, qglob and (aglob or brace)))
+        buf, started, tilde, brace, quoted, qglob, aglob = [], False, False, False, False, False, False
+
+    def quoted_text(text: str) -> None:
+        nonlocal qglob
+        buf.append(text)
+        qglob = qglob or any(g in text for g in "*?[")
+
+    def words_since() -> int:
+        return sum(1 for t in out[cmd_start:] if isinstance(t, _Word))
+
+    if "\x00" in command:
+        return out, True
+    try:
+        while i < n:
+            c = command[i]
+            if c in " \t":
+                end_word()
+                i += 1
+            elif c == "\\":
+                if i + 1 < n and command[i + 1] == "\n":
+                    i += 2                                     # a continued line
+                    continue
+                quoted_text(command[i + 1] if i + 1 < n else "")
+                started = quoted = True
+                i += 2
+            elif c == "'":
+                q = command.find("'", i + 1)
+                if q < 0:
+                    return lost()
+                quoted_text(command[i + 1:q])
+                started = quoted = True
+                i = q + 1
+            elif c == "$" and i + 1 < n and command[i + 1] == "'":
+                j, part = i + 2, []                            # $'…', with its backslash escapes
+                while j < n and command[j] != "'":
+                    if command[j] == "\\" and j + 1 < n:
+                        part.append({"n": "\n", "t": "\t"}.get(command[j + 1], command[j + 1]))
+                        j += 2
+                        continue
+                    part.append(command[j])
+                    j += 1
+                if j >= n:
+                    return lost()
+                quoted_text("".join(part))
+                started = quoted = True
+                i = j + 1
+            elif c == '"' or c == "$" and i + 1 < n and command[i + 1] == '"':
+                start = i + 1 if c == '"' else i + 2
+                end = _dquote_end(command, start - 1)
+                if end > n:
+                    return lost()
+                inner = command[start:end - 1]
+                k = 0
+                while k < len(inner):                          # its substitutions, read as subshells
+                    if inner[k] == "\\":
+                        k += 2
+                    elif inner.startswith("$((", k):
+                        k = _balanced(inner, k + 1, "(", ")")
+                    elif inner.startswith("$(", k):
+                        e = _balanced(inner, k + 1, "(", ")")
+                        out.append(_Sub(inner[k + 2:e - 1]))
+                        k = e
+                    elif inner[k] == "`":
+                        q = inner.find("`", k + 1)
+                        e = len(inner) if q < 0 else q + 1
+                        out.append(_Sub(inner[k + 1:e - 1]))
+                        k = e
+                    else:
+                        k += 1
+                quoted_text(re.sub(r'\\([$`"\\])', r"\1", inner.replace("\\\n", "")))
+                started = quoted = True
+                i = end
+            elif c == "#" and not started:
+                nl = command.find("\n", i)
+                i = n if nl < 0 else nl
+            elif c == "$" and command.startswith("$((", i):
+                j = _balanced(command, i + 1, "(", ")")        # arithmetic: no command in it
+                buf.append(command[i:j])
+                started = True
+                i = j
+            elif c == "$" and i + 1 < n and command[i + 1] in "({":
+                j = _balanced(command, i + 1, command[i + 1], ")" if command[i + 1] == "(" else "}")
+                if command[i + 1] == "(":
+                    out.append(_Sub(command[i + 2:j - 1]))
+                buf.append(command[i:j])
+                started = True
+                i = j
+            elif c == "`":
+                q = command.find("`", i + 1)
+                if q < 0:
+                    return lost()
+                out.append(_Sub(command[i + 1:q]))
+                buf.append(command[i:q + 1])
+                started = True
+                i = q + 1
+            elif c in "<>" and i + 1 < n and command[i + 1] == "(":
+                j = _balanced(command, i + 1, "(", ")")        # a process substitution: a subshell, never a file
+                out.append(_Sub(command[i + 2:j - 1]))
+                buf.append(command[i:j])
+                started = True
+                i = j
+            elif c in "<>" or c == "&" and i + 1 < n and command[i + 1] == ">":
+                if started and "".join(buf).isdigit():
+                    buf, started = [], False                   # `2>`: the fd number belongs to the redirect
+                end_word()
+                for op in ("<<<", "<<-", "&>>", "<<", ">>", ">|", ">&", "<&", "<>", "&>", "<", ">"):
+                    if command.startswith(op, i):
+                        break
+                if op == "&>>":
+                    return lost()                              # bash 4's; a syntax error in the Mac's bash 3.2
+                i += len(op)
+                if op in ("<<", "<<-"):
+                    want_delim = op == "<<-"
+                else:
+                    skip = True
+            elif c == "~" and not started:
+                buf.append(c)
+                started = tilde = True
+                i += 1
+            elif c == "{" and not quoted:
+                end = i + 1                                    # a brace expansion lies within its word: no blank in it
+                while end < n and command[end] not in " \t\n;&|<>()":
+                    end += 1
+                inner = command[i + 1:end]
+                close = inner.find("}")
+                if close > 0 and ("," in inner[:close] or ".." in inner[:close]):
+                    brace = True                               # a brace expansion (`{a,b}`, `{1..3}`)
+                buf.append(c)
+                started = True
+                i += 1
+            else:
+                op = next((o for o in _OPS if command.startswith(o, i)), None)
+                if op is None:
+                    buf.append(c)
+                    aglob = aglob or c in "*?["
+                    started = True
+                    i += 1
+                    continue
+                if op == "(" and (started or words_since()):
+                    return lost()                              # `name()`, `x=(…)`: not a subshell
+                if op == "(" and command.startswith("((", i):
+                    return lost()                              # arithmetic, whose `<<` is no heredoc
+                if op in ("|&", ";;"):
+                    return lost()                              # bash 3.2 (the Mac's /bin/bash) can't parse either here
+                end_word()
+                out.append(";" if op == ";;" else op)
+                i += len(op)
+                cmd_start = len(out)
+                if op == "\n":
+                    for strip, delim, expands in heredocs:     # each heredoc's body: data, up to its delimiter line
+                        body_start = i
+                        while i < n:
+                            nl = command.find("\n", i)
+                            line = command[i:n if nl < 0 else nl]
+                            i = n if nl < 0 else nl + 1
+                            if (line.lstrip("\t") if strip else line) == delim:
+                                break
+                        if expands:                            # its substitutions run, where the command runs
+                            body, _ = _lex_subs(command[body_start:i])
+                            out[cmd_start - 1:cmd_start - 1] = body
+                            cmd_start = len(out)
+                    heredocs = []
+        end_word()
+        if want_delim is not None or skip:
+            return lost()
+        return out, False
+    except _TooDeep:
+        return lost()                                      # nesting past the bound: the last whole command stands
+
+
+def _lex_subs(text: str) -> tuple[list, bool]:
+    """The substitutions in an unquoted heredoc's body (the rest of it is data)."""
+    subs, k = [], 0
+    while k < len(text):
+        if text[k] == "\\":
+            k += 2
+        elif text.startswith("$((", k):
+            k = _balanced(text, k + 1, "(", ")")
+        elif text.startswith("$(", k):
+            e = _balanced(text, k + 1, "(", ")")
+            subs.append(_Sub(text[k + 2:e - 1]))
+            k = e
+        elif text[k] == "`":
+            q = text.find("`", k + 1)
+            e = len(text) if q < 0 else q + 1
+            subs.append(_Sub(text[k + 1:e - 1]))
+            k = e
+        else:
+            k += 1
+    return subs, False
+
+
+@dataclass
+class _Ctx:
+    root: Path | None
+    root_id: tuple | None
+    scratch: list
+    scratch_ids: set
+    protected: list
+    protected_ids: set
+    outside: list = field(default_factory=list)
+    held: list = field(default_factory=list)
+    unsure: bool = False
+    targets: int = 0
+    changed: set = field(default_factory=set)       # HOME, CDPATH… set on the line: `~` or a bare `cd` not read after
+    deadline: float = 0.0                           # `_BUDGET_S` from the start of the call
+    listed: int = 0                                 # folder entries a glob walk has looked at, over the whole line
+    chained: bool = False                           # a `cd` after `&&` moved the folder for the rest of its chain only
+    only_cds: bool = True                           # every element of the current `&&` chain so far is a `cd`
+    private_ids: set | None = None                  # the folders macOS asks before listing (`_private_ids`), lazily
+
+
+class _Budget(Exception):
+    """`reach` ran out of its time or listing budget: what it read so far stands; the rest adds nothing."""
+
+
+#: What one `reach` may spend: a time budget, and folder entries listed by glob walks over the whole line (never in a
+#: folder outside the work folder). Past either, the line is unsure (main's card).
+_BUDGET_S = 0.5
+_MAX_LISTED = 4096
+
+
+#: #1207 (round 4): folders macOS protects with a privacy prompt on listing, below home. The walk never lists one, or
+#: anything inside one: judged by identity (a link to one, another spelling, a case variant), so a walk that needs one
+#: is unsure (main's card).
+_PRIVATE = ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library/Mobile Documents",
+            "Library/Mail", "Library/Messages", "Library/Safari", "Library/Containers", "Library/Group Containers",
+            "Library/Application Support/AddressBook", "Library/Calendars")
+
+
+def _private_ids(ctx: "_Ctx") -> set:
+    """The identities of `_PRIVATE`, except one that holds the working folder (the run already works there)."""
+    if ctx.private_ids is None:
+        home = Path(os.path.expanduser("~"))
+        holding = {_id(p) for p in (ctx.root, *ctx.root.parents)} if ctx.root is not None else set()
+        ctx.private_ids = {i for i in (_id(home / name) for name in _PRIVATE) if i and i not in holding}
+    return ctx.private_ids
+
+
+def _in_private(real: Path, ctx: "_Ctx") -> bool:
+    ids = _private_ids(ctx)
+    return any(_id(p) in ids for p in (real, *real.parents))
+
+
+def _names(folder: str, ctx: "_Ctx") -> list[str]:
+    """`folder`'s names, streamed: past `_MAX_LISTED` entries over the line it stops at once (`_Budget`), whatever the
+    folder's size."""
+    names = []
+    with os.scandir(folder) as found:
+        for entry in found:
+            ctx.listed += 1
+            if ctx.listed > _MAX_LISTED:
+                raise _Budget
+            names.append(entry.name)
+    _tick(ctx)
+    return names
+
+
+def _tick(ctx: "_Ctx") -> None:
+    import time
+    if time.monotonic() > ctx.deadline:
+        raise _Budget
+
+
+def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
+    """Where each target of each delete in `command` resolves, as the kernel would reach it from the working folder's
+    real path. The line is split as the shell splits it (`_lex`); `cd`, `pushd` and subshells set the folder a later
+    delete runs in, kept as the shell keeps it (logical: `cd link && cd ..` is back where it started) and resolved only
+    to judge a target; a substitution is read as a subshell where it stands. A target's folder is resolved, links and
+    then `..`, and the name kept (a link is the entry itself; `link/` reaches through it); a glob's or a `find`'s
+    folder is what it deletes inside. Inside, outside and Arslan's own data are told by path and by identity. What the
+    reader can't follow adds nothing to `outside` or `protected` (the gate then shows main's card), and what it read
+    before that keeps its verdict. `also`: folders that count as inside too (the run's own temp folder and the commands
+    cache, whose deletes keep main's rules)."""
+    root = Path(os.path.realpath(cwd)) if cwd is not None else None
+    scratch = [Path(os.path.realpath(a)) for a in also if a]
+    protected = _protected()
+    import time
+    ctx = _Ctx(root, _id(root) if root is not None else None, scratch, {i for i in map(_id, scratch) if i},
+               protected, {i for i in map(_id, protected) if i}, deadline=time.monotonic() + _BUDGET_S)
+    try:
+        _read(command, root, ctx, 0)
+    except _Budget:
+        ctx.unsure = True                           # out of budget: what was read stands, the rest adds nothing
+    except Exception:  # noqa: BLE001 — #1207 (P-b): nothing in the reader raises out of the gate
+        import logging
+        logging.getLogger(__name__).exception("reach: the delete reader failed; the line is unsure")
+        ctx.unsure = True
+    return Reach(tuple(ctx.outside), tuple(ctx.held), ctx.unsure)
+
+
+def _read(command: str, here: Path | None, ctx: _Ctx, depth: int) -> None:
+    """Read `command` from the folder `here` (logical), adding to `ctx`. A subshell's changes of folder stay in it; so
+    do a pipeline part's and a background job's, a compound command (`{ }`, a loop, `if`) included; a `cd` that may not
+    run (in a loop or `if`, after `&&`, `||` or `!`) leaves the folder unknown after it."""
+    if depth > _MAX_DEPTH:
+        ctx.unsure = True
+        return
+    tokens, lost = _lex(command)
+    ctx.unsure |= lost
+    stack: list[Path | None] = []
+    blocks: list[tuple[str, Path | None, bool]] = []    # (kind, the folder before it, whether it is piped into)
+    words: list[_Word] = []
+    before = None                                   # the operator before the command being read
+    for token in tokens:
+        _tick(ctx)
+        if isinstance(token, _Sub):
+            _read(token.text, here, ctx, depth + 1)
+            continue
+        if isinstance(token, _Word):
+            words.append(token)
+            continue
+        here, stop = _command(words, here, ctx, before, token, blocks)
+        words = []
+        if stop:
+            ctx.unsure = True
+            return
+        if token in (";", "\n", "&") and ctx.chained:
+            here, ctx.chained = None, False          # the chain ended: whether its `cd` ran isn't known
+        if token == "(":
+            stack.append(here)
+        elif token == ")":
+            if not stack:
+                ctx.unsure = True
+                return
+            here = stack.pop()
+        before = token
+    if _command(words, here, ctx, before, None, blocks)[1]:
+        ctx.unsure = True
+
+
+def _command(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, blocks: list) -> tuple[Path | None, bool]:
+    """A simple command with the compound words around it: `if`/`while`/`until`/`for`/`{` open a block, `fi`/`done`/`}`
+    close one (a block piped into, or out of, or run in the background, leaves the folder as it was before it)."""
+    piped = before in ("|", "|&")
+    i, negated = 0, False
+    while i < len(words):
+        t = words[i].text
+        if t in ("if", "while", "until"):
+            blocks.append(("cond", here, piped))
+        elif t in ("for", "select"):
+            blocks.append(("cond", here, piped))
+            return here, False                      # the loop's own words: no command
+        elif t == "{":
+            blocks.append(("group", here, piped))
+        elif t in ("fi", "done", "}"):
+            if not blocks:
+                return here, True                   # a closer with nothing open: not followed
+            _kind, was, piped_in = blocks.pop()
+            if piped_in or after in ("|", "|&", "&"):
+                here = was                          # the whole block ran in a subshell
+            elif after == "||" and here != was:
+                here = None                         # what follows runs only if the block failed: where isn't known
+        elif t == "!":
+            negated = True
+        elif t not in ("then", "do", "else", "elif"):
+            break
+        i += 1
+    cond = negated or before == "||" or any(kind == "cond" for kind, _, _ in blocks)
+    rest = words[i:]
+    is_cd = bool(rest) and os.path.basename(rest[0].text) in ("cd", "pushd", "popd")
+    if before == "&&" and is_cd:
+        if ctx.only_cds:
+            ctx.chained = True                      # it moves the folder for the rest of this `&&` chain
+        else:
+            cond = True                             # after a command whose outcome isn't known: it may not run
+    if before in ("&&", "||"):
+        ctx.only_cds = ctx.only_cds and is_cd
+    elif rest:
+        ctx.only_cds = is_cd                        # a new chain
+    return _act(rest, here, ctx, before, after, cond)
+
+
+def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, cond: bool = False) -> tuple[Path | None, bool]:
+    """One simple command: (the folder after it, whether the reader stops here)."""
+    if not words:
+        return here, False
+    names = _command_words(words)
+    if names is None:
+        return here, True                           # `env -C`, `sudo -u`: where it runs isn't read
+    assigned = {m.group(1) for w in words if (m := _ASSIGN.match(w.text))} & _STATE
+    if not names:
+        ctx.changed |= assigned                     # `HOME=x;`: from here on, `~` (or a bare `cd x`) isn't read
+        return here, False
+    first = names[0]
+    name = os.path.basename(first.text)
+    if name in _LOST or first.brace:
+        return here, True
+    alone = before in ("|", "|&") or after in ("|", "|&", "&")    # a pipeline's part or a background job: a subshell
+    if name in ("export", "declare", "typeset", "readonly", "local", "unset"):
+        ctx.changed |= {(m.group(1) if (m := _ASSIGN.match(w.text)) else w.text) for w in names[1:]} & _STATE
+        return here, False
+    if name in ("cd", "pushd", "popd"):
+        if alone:
+            return here, False
+        if name == "pushd" and any(w.text == "-n" for w in names[1:]):
+            return here, False                      # -n: the stack only
+        moved = None if name == "popd" or assigned & {"CDPATH", "HOME"} else _changed_to(names[1:], here, ctx.changed)
+        return (None if after == "||" or cond else moved), False    # it may not have run, or not have moved
+    phys = Path(os.path.realpath(here)) if here is not None else None
+    if name == "xargs" and any(os.path.basename(w.text) in _DELETERS for w in names[1:]):
+        ctx.unsure = True
+    elif name in _DELETERS:
+        for given in _operands(names[1:]):
+            words_ = _expanded(given, phys, ctx)
+            if words_ is None:
+                ctx.unsure = True
+                continue
+            for word in words_:
+                if not _judge(word, phys, ctx, inner=False):
+                    return here, True
+    elif name == "find":
+        starts, deletes, follows, only, execs, execdir, heads = _find(names[1:])
+        if deletes or execs or execdir:
+            if follows or execdir:
+                ctx.unsure = True                   # -L walks through links; -execdir's names are each match's
+            for word in _find_starts(starts, phys, ctx) if deletes and not follows else []:
+                if word is None:
+                    ctx.unsure = True
+                    continue
+                spelt = os.path.join(phys or "/", os.path.expanduser(word.text) if word.tilde else word.text)
+                if not heads and not word.text.endswith("/") and os.path.islink(spelt):
+                    if not _judge(word, phys, ctx, inner=False):    # a start that is a link: find removes the link
+                        return here, True
+                    continue
+                got, kind = _resolved(dataclasses.replace(word, text=word.text.rstrip("/") + "/"
+                                                          if word.text != "/" else "/"), phys)
+                if got is not None and only and got == ctx.root and word.text not in (".", "./"):
+                    ctx.outside.append(f"{got} (the working folder itself)")   # `find <it> -delete` removes it too
+                elif not _judge(word, phys, ctx, inner=True, resolved=(got, kind)):
+                    return here, True
+            for word in execs:
+                if not _judge(word, phys, ctx, inner=False):
+                    return here, True
+    return here, False
+
+
+def _find_starts(starts: list[_Word], cwd: Path | None, ctx: _Ctx) -> list[_Word | None]:
+    """find's start paths as bash hands them over: a glob walked on disk (`_walk`: each match, never the folder it is
+    in; none: bash passes it as it is, and find finds nothing), a brace list as `_expanded` reads it. None for one that
+    can't be read."""
+    out: list[_Word | None] = []
+    for word in starts:
+        words = _expanded(word, cwd, ctx)
+        if words is None:
+            out.append(None)
+            continue
+        for w in words:
+            raw = os.path.expanduser(w.text) if w.tilde and (w.text == "~" or w.text.startswith("~/")) else w.text
+            if w.literal or not _GLOBBED.search(raw) or "$" in raw or "`" in raw:
+                out.append(w)
+                continue
+            walked = _walk(raw, cwd, ctx)
+            out += [None] if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False, literal=True)
+                                                  for w in walked]
+    return out
+
+
+_BRACE = re.compile(r"^([^{}]*)\{([^{}]*,[^{}]*)\}(.*)$")
+_MAX_EXPANDED = 256
+
+
+def _expanded(word: _Word, cwd: Path | None, ctx: _Ctx, depth: int = 0) -> list[_Word] | None:
+    """`word` as bash expands it before `rm` sees it, where that can be read: a brace list (`{build,/x}`, each part then
+    expanded as its own word: a leading `~` included), and a glob in a folder on the way (`*/name`, matched on disk
+    now, as bash will; with no match bash passes it as it is, and that deletes nothing). Anything else is returned as
+    it is (a glob in the last name is judged by the folder it reaches into). None when it can't be read (nested or
+    ranged braces, a variable, too many matches)."""
+    text = word.text
+    if word.mixed:
+        return None
+    if word.brace:
+        m = _BRACE.match(text)
+        if m is None or depth > 3 or ".." in m.group(2) and "," not in m.group(2):
+            return None
+        out = []
+        for part in m.group(2).split(","):
+            spelt = m.group(1) + part + m.group(3)
+            sub = _Word(spelt, word.tilde or not m.group(1) and part.startswith("~"), "{" in spelt and "," in spelt)
+            got = _expanded(sub, cwd, ctx, depth + 1)
+            if got is None:
+                return None
+            out += got
+        return out if len(out) <= _MAX_EXPANDED else None
+    raw = os.path.expanduser(text) if word.tilde and (text == "~" or text.startswith("~/")) else text
+    parts = raw.rstrip("/").split("/")
+    if word.literal or not (_GLOBBED.search("/".join(parts[:-1])) or raw.endswith("/") and _GLOBBED.search(parts[-1])) \
+            or "$" in raw or "`" in raw:
+        return [word]                               # a glob in the last name: judged by the folder it reaches into
+    walked = _walk(raw, cwd, ctx)
+    return None if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False, literal=True)
+                                        for w in walked]
+
+
+_GLOBBED = re.compile(r"[*?\[]")
+
+
+def _walk(raw: str, cwd: Path | None, ctx: _Ctx) -> list[_Word] | None:
+    """A glob's matches on disk, walked as bash walks it (a pattern starting with `.` also matches `.` and `..`, as
+    the Mac's bash 3.2 does), bounded over the whole line (`_MAX_LISTED` entries, and the time budget). A folder is
+    listed only inside the work folder (or the run's temp and cache): a glob whose fixed folder resolves outside is
+    judged outside from the pattern alone (that folder, as a target), never listed. #1207 (audit, round 4): a folder the
+    walk reached through a match (a link inside leading outside) is never listed either, and only a listing there could
+    tell what bash hands over, so the word is unsure (None), never refused. A pattern ending in `/` matches folders only
+    (links to folders included), as bash's does. None when it can't be read."""
+    import fnmatch
+    if not os.path.isabs(raw) and cwd is None or ctx.root is None:
+        return None
+    parts = (raw if os.path.isabs(raw) else os.path.join(cwd, raw)).rstrip("/").split("/")
+    first = next(i for i, part in enumerate(parts) if _GLOBBED.search(part))
+    found = ["/".join(parts[:first]) or "/"]
+    for k in range(first, len(parts)):
+        part, step = parts[k], []
+        for folder in found:
+            if not _GLOBBED.search(part):
+                step.append(f"{folder.rstrip('/')}/{part}")
+                continue
+            real = Path(os.path.realpath(folder))
+            if not (_within(real, ctx.root) or _under(real, {ctx.root_id})
+                    or any(_within(real, a) for a in ctx.scratch) or _under(real, ctx.scratch_ids)):
+                if k > first:
+                    return None                                 # reached through a match: unsure, never listed
+                return [_Word(str(real) + "/", False, literal=True)]  # never listed: the folder itself is the target
+            if _in_private(real, ctx):
+                return None                                     # macOS would ask first: never listed, unsure
+            try:
+                names = _names(folder, ctx)
+            except OSError:
+                continue
+            if part.startswith("."):
+                names += [".", ".."]
+            step += [f"{folder.rstrip('/')}/{name}" for name in names
+                     if (part.startswith(".") or not name.startswith(".")) and fnmatch.fnmatchcase(name, part)]
+        found = step if k == len(parts) - 1 and not raw.endswith("/") else [f for f in step if os.path.isdir(f)]
+    return [_Word(f, False, literal=True) for f in sorted(found) if os.path.lexists(f)]
+
+
+def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=None) -> bool:
+    """Add `word`'s verdict to `ctx`; False past the bound on targets read. Raises `_Budget` past the time budget."""
+    ctx.targets += 1
+    _tick(ctx)
+    if ctx.targets > _MAX_TARGETS:
+        ctx.unsure = True
+        return False
+    if word.tilde and "HOME" in ctx.changed:
+        ctx.unsure = True                           # `~` after `HOME=…` on the same line
+        return True
+    got, kind = resolved if resolved is not None else _resolved(word, cwd)
+    if got is None:
+        ctx.unsure = True
+        return True
+    inner = inner or kind == "glob"
+    root, root_id = ctx.root, ctx.root_id
+    if any(_within(got, p) for p in ctx.protected) or _under(got, ctx.protected_ids) or \
+            not inner and touches_protected(got) or kind == "glob" and _matches_protected(word, got, ctx):
+        ctx.held.append(str(got))
+    elif any(_within(got, a) for a in ctx.scratch) or _under(got, ctx.scratch_ids):
+        return True                                 # the run's temp or cache: main's rules
+    elif root is None or not (_within(got, root) or _under(got, {root_id})) or \
+            not inner and (got == root or root_id is not None and _id(got) == root_id):
+        ctx.outside.append(f"{got}/{word.text.rsplit('/', 1)[-1]}" if kind == "glob"
+                           else str(got) + {"link": " (a link)", "via": " (through a link)"}.get(kind, ""))
+    return True
+
+
+def _matches_protected(word: _Word, got: Path, ctx: _Ctx) -> bool:
+    """A glob's last name could match Arslan's own data in the folder it reaches into (`.arsl*`, `.[a-z]*`,
+    `Application Support/*`), compared without case, as the Mac's disk finds them."""
+    import fnmatch
+    pattern = word.text.rstrip("/").rsplit("/", 1)[-1].casefold()
+    got_id = _id(got)
+    return any((p.parent == got or got_id is not None and _id(p.parent) == got_id)
+               and fnmatch.fnmatchcase(p.name.casefold(), pattern) for p in ctx.protected)
+
+
+def _command_words(words: list[_Word]) -> list[_Word] | None:
+    """The command's own words: assignments and the words before a command that don't change where it deletes
+    (`if`, `{`, `!`, `sudo`, `nice -n 5`, `timeout 5`, `env A=1`, `command`, `exec`) dropped. None when one of those
+    changes where the command runs in a way not read (`env -C`, `sudo -u x`)."""
+    i, assigned = 0, set()
+    while i < len(words):
+        text = words[i].text
+        if (m := _ASSIGN.match(text)) and not words[i].brace:
+            assigned.add(m.group(1))
+            i += 1
+        elif text == "time" and i + 1 < len(words) and words[i + 1].text == "-p":
+            i += 2
+        elif text == "nice":
+            i += 1
+            if i < len(words) and words[i].text == "-n":
+                i += 2
+            elif i < len(words) and re.fullmatch(r"-n?-?\d+", words[i].text):
+                i += 1
+        elif text == "timeout":
+            i += 1
+            while i < len(words) and words[i].text.startswith("-"):
+                i += 2 if words[i].text in ("-s", "-k") else 1
+            i += 1                                          # the duration
+        elif text in ("env", "sudo"):
+            i += 1
+            if i < len(words) and words[i].text.startswith("-"):
+                return None
+        elif text == "command":
+            i += 1
+            if i < len(words) and words[i].text in ("-v", "-V"):
+                return []                                   # a lookup: nothing runs
+            if i < len(words) and words[i].text == "-p":
+                i += 1
+        elif text in ("caffeinate", "arch"):            # macOS launchers: their own options, then the command
+            i += 1
+            while i < len(words) and words[i].text.startswith("-"):
+                i += 2 if words[i].text in ("-t", "-w", "-arch", "-e") else 1
+        elif text == "exec":
+            i += 1
+            while i < len(words) and words[i].text in ("-a", "-c", "-l", "-cl", "-lc"):
+                i += 2 if words[i].text == "-a" else 1
+        elif text in _KEYWORDS:
+            i += 1
+        else:
+            break
+    return words[i:]
+
+
+def _changed_to(args: list[_Word], here: Path | None, changed=frozenset()) -> Path | None:
+    """Where `cd`/`pushd` goes, kept as the shell keeps it: logical (`..` taken from the folder as spelt, so `cd link
+    && cd ..` is back where it started) unless `-P` (links first). None when it can't be told: `cd -`, `pushd +1`, a
+    variable, or a place that isn't a folder (it fails, or bash falls back to another reading)."""
+    physical, operands = False, []
+    for k, word in enumerate(args):
+        if word.text == "--":
+            operands = args[k + 1:]
+            break
+        if word.text == "-P":
+            physical = True
+        elif word.text == "-L":
+            physical = False
+        elif word.text.startswith(("-", "+")) and word.text != "-":
+            if word.text[1:].isdigit():
+                return None                                 # pushd +1 / -1: the stack
+            continue                                        # -e, -@: no effect on where
+        else:
+            operands = args[k:]
+            break
+    target = operands[0] if operands else _Word("~", True)
+    if target.text == "-" or target.brace:
+        return None
+    if target.tilde and "HOME" in changed or "CDPATH" in changed and not os.path.isabs(target.text) and \
+            not target.text.startswith((".", "~")):
+        return None                                 # `HOME=…` or `CDPATH=…` set on the line before it
+    text = target.text
+    if target.tilde and (text == "~" or text.startswith("~/")):
+        text = os.path.expanduser(text)
+    elif text.startswith("~") and target.tilde or target.mixed or _cant_tell(text, target) or \
+            here is None and not os.path.isabs(text):
+        return None
+    base = here if here is not None else Path("/")
+    if physical:
+        went = os.path.realpath(os.path.join(os.path.realpath(base), text))
+        return Path(went) if os.path.isdir(went) else None
+    went = os.path.normpath(os.path.join(base, text))
+    return Path(went) if os.path.isdir(went) else None
+
+
+def _find(args: list[_Word]) -> tuple[list[_Word], bool, bool, bool, list[_Word], bool, bool]:
+    """BSD and GNU find's reading: its leading options (`-H`, `-L`, `-P`, `-E`, `-X`, `-d`, `-s`, `-x`, `-f path`),
+    then its start paths up to the expression. (starts, whether it deletes what it finds (`-delete`, or an `-exec`/`-ok`
+    deleter given `{}`), whether it follows links
+    (`-L`), whether `-delete` is its whole expression, the operands of an `-exec`/`-ok` deleter (each read as `rm`'s,
+    `{}` aside), whether an `-execdir`/`-okdir` runs a deleter)."""
+    starts, mode, k = [], "P", 0
+    while k < len(args) and (args[k].text == "-f" or re.fullmatch(r"-[HLPEXdsx]+", args[k].text)):
+        if args[k].text == "-f":
+            if k + 1 < len(args):
+                starts.append(args[k + 1])
+                k += 1
+        else:
+            for letter in args[k].text[1:]:                 # BSD find: the last of -H, -L, -P wins (`-HP`, `-H -P`)
+                mode = letter if letter in "HLP" else mode
+        k += 1
+    follows, heads = mode == "L", mode == "H"           # -H: the start paths' links are followed
+    while k < len(args) and not args[k].text.startswith("-") and args[k].text not in ("!", "(", ")"):
+        starts.append(args[k])
+        k += 1
+    rest = args[k:]
+    texts = [w.text for w in rest]
+    execs, execdir, found, j = [], False, False, 0
+    while j < len(rest):
+        if texts[j] in ("-exec", "-execdir", "-ok", "-okdir") and j + 1 < len(rest) and \
+                os.path.basename(texts[j + 1]) in _DELETERS:
+            end = next((m for m in range(j + 2, len(rest)) if texts[m] in (";", "+")), len(rest))
+            if texts[j] in ("-execdir", "-okdir"):
+                execdir = True
+            else:
+                operands = _operands(rest[j + 2:end])
+                execs += [w for w in operands if "{}" not in w.text]
+                found = found or any("{}" in w.text for w in operands)
+            j = end
+        j += 1
+    return (starts or [_Word(".", False)], "-delete" in texts or found, follows, texts == ["-delete"], execs, execdir,
+            heads)
+
+
+def _operands(words: list[_Word]) -> list[_Word]:
+    """BSD rm's reading: options end at the first operand, or at `--`."""
+    out, options = [], True
+    for word in words:
+        if options and word.text == "--":
+            options = False
+        elif options and word.text.startswith("-") and word.text != "-":
+            continue
+        else:
+            options = False
+            out.append(word)
+    return out
+
+
+def _within(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _id(path: Path | None) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path) if path is not None else None
+    except (OSError, ValueError):
+        return None
+    return (st.st_dev, st.st_ino) if st else None
+
+
+def _under(path: Path, ids: set) -> bool:
+    """Whether `path` is, or is inside, a folder of `ids` by identity: the same folder in another letter case or by
+    another spelling (`/System/Volumes/Data/…`) that a comparison of paths misses."""
+    if not ids:
+        return False
+    for p in (path, *path.parents):
+        if (i := _id(p)) is not None and i in ids:
+            return True
+    return False
+
+
+def _protected() -> list[Path]:
+    from server.services import command_sandbox
+    return [Path(os.path.realpath(p)) for p in command_sandbox.arslan_protected()]
+
+
+def _resolved(word: _Word, cwd: Path | None) -> tuple[Path | None, str]:
+    """(where `word` reaches, "entry" | "link" | "via" | "glob"), or (None, "") when that can't be told. Resolved as
+    the kernel reaches it: the folder's links first, then `..` (`link/../x` is beside where the link points, never
+    `./x`); "via" when a folder on the way, below the working folder, is a link. A glob only in the last name reaches
+    into its folder; one in a folder on the way (`lin*/x`, `*/name`) or a brace expansion can't be told."""
+    raw = word.text
+    if word.brace or word.mixed:
+        return None, ""
+    if raw.startswith("~"):
+        if not word.tilde:
+            return None, ""                                              # a quoted ~ is a folder named ~
+        if raw != "~" and not raw.startswith("~/"):
+            return None, ""                                              # ~user
+        raw = os.path.expanduser(raw)
+    if not raw or cwd is None and not os.path.isabs(raw):
+        return None, ""                                                  # no folder to start from
+    if _cant_tell(raw, word):
+        parts = raw.rstrip("/").split("/")
+        cut = next(i for i, part in enumerate(parts) if _cant_tell(part, word))
+        if "$" in parts[cut] or "`" in parts[cut] or cut != len(parts) - 1:
+            return None, ""                                              # a variable; a glob in a folder on the way
+        base = "/".join(parts[:cut]) or ("/" if raw.startswith("/") else ".")
+        return Path(os.path.realpath(os.path.join(cwd or "/", base))), "glob"   # the folder it reaches into
+    joined = os.path.join(cwd or "/", raw)
+    name = os.path.basename(raw.rstrip("/"))
+    if raw.endswith("/") or name in (".", ".."):                         # through it, link or not
+        got = Path(os.path.realpath(joined))
+        return got, "link" if os.path.islink(joined.rstrip("/")) else _via(raw, cwd, got)
+    got = Path(os.path.realpath(os.path.dirname(joined) or "/")) / name
+    return got, "link" if os.path.islink(got) else _via(raw, cwd, got)
+
+
+def _via(raw: str, cwd: Path | None, got: Path) -> str:
+    """ "via" when a folder named on the way to a relative target is a link (`link/sub`), else "entry"."""
+    if cwd is None or os.path.isabs(raw):
+        return "entry"
+    p = Path(cwd)
+    for part in Path(raw.rstrip("/")).parts[:-1]:
+        p = p / part
+        if os.path.islink(p):
+            return "via"
+    return "entry"
+
+
+def refusal(found: Reach) -> dict:
+    """The gate's refusal of a delete that reaches outside the working folder, or Arslan's own data: the paths, at most
+    `SHOWN` and how many more, for the user to delete themselves; nothing ran."""
+    def shown(paths) -> str:
+        more = len(paths) - SHOWN
+        return "; ".join(f"`{p}`" for p in paths[:SHOWN]) + (f"; and {more} more" if more > 0 else "")
+    if found.protected:
+        return {"ok": False, "executed": False,
+                "error": "Not run: this deletes Arslan's own data or keys, which a command never deletes: "
+                         f"{shown(found.protected)}. Nothing was deleted.",
+                "note": "Tell the user. Don't run this delete again in another form."}
+    return {"ok": False, "executed": False,
+            "error": "Not run: this deletes outside the working folder, and Arslan doesn't delete or move anything "
+                     f"there. Nothing was deleted or moved: {shown(found.outside)}.",
+            "note": "Ask the user to delete these themselves (in the Finder or Terminal), and give them the paths "
+                    "above. Don't run this delete again in another form for these paths."}

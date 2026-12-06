@@ -548,7 +548,7 @@ xfail = 0
 # disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
 ["server/test_movers_once_1161.py"]
 markers = 10
-cases = 15
+cases = 12
 xfail = 0
 
 ["server/test_ocr_fallback.py"]
@@ -667,6 +667,12 @@ xfail = 0
 ["server/test_smart1_interactive_path.py"]
 markers = 9
 cases = 10
+xfail = 0
+
+# v0.1.66 (#1207): what a delete reaches, judged by identity on a disk that ignores case (the Mac's).
+["server/test_smart8_delete_to_trash.py"]
+markers = 2
+cases = 2
 xfail = 0
 
 # 2026-08-21, P3b: the ssh transport's two kernel facts. Same platform

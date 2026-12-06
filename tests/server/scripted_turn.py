@@ -26,7 +26,6 @@ from server.orchestrator import tool_execute, tool_gates, tool_loop, turn_model
 from server.registry import executors
 from server.services import (
     command_sandbox,
-    delete_to_trash,
     desktop_status,
     lessons,
     ocr_fallback,
@@ -185,7 +184,7 @@ def _around(turn, key, answer, timeout_s=None):
         async def execute(self, args):
             caller = tool_caller.current_caller()
             around = {"offline": terminal_exec.OFFLINE.get(), "outside": terminal_exec.OUTSIDE_SANDBOX.get(),
-                      "unwrapped": terminal_exec.UNWRAPPED.get(), "trash": bool(delete_to_trash.TRASH.get()),
+                      "unwrapped": terminal_exec.UNWRAPPED.get(),
                       "caller": caller.actor if caller else None, "model": type(turn_model.current()).__name__}
             turn.ran.append((key, copy.deepcopy(args), around))
             turn.log.append(f"ran:{key}")

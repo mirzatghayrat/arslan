@@ -32,7 +32,6 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
         turn.tool_timeout_s, turn.conversation_id, turn.caller, turn.turn_adapter)
     command, run_outside, by_grant, sandbox_on = plan.command, plan.run_outside, plan.by_grant, plan.sandbox_on
     unwrapped, kept_wrapped, network = plan.unwrapped, plan.kept_wrapped, plan.network
-    deletes_outside, confined = plan.deletes_outside, plan.confined
     # Caller identity (brain-P2 Task 1): set ONLY around the executor call so a
     # memory-write executor can read who is calling (host vs. spawn) and fail-closed
     # (refuse) when no caller was threaded through. Reset in finally — zero residual
@@ -83,7 +82,6 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
 
         async def run_once(outside: bool) -> dict:
             from server.services import terminal_exec
-            from server.services import delete_to_trash
             token = terminal_exec.OUTSIDE_SANDBOX.set(outside)
             bare = terminal_exec.UNWRAPPED.set(outside and unwrapped)
             later = terminal_exec.HOLD_RUN_LATER.set(outside and plan.holds_run_later)   # HR-1, the outside floor
@@ -97,10 +95,6 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             # B5: a plan-mode command runs read-only; the executor reads this conversation's mode again as it starts.
             read_only = terminal_exec.READ_ONLY.set(plan.read_only)
             whose = terminal_exec.CONVERSATION.set(conversation_id if tool_key == "run_command" else None)
-            # SMART-8: allowed, outside the sandbox and read with certainty: its targets go to the Trash.
-            trash = delete_to_trash.TRASH.set(tool_key == "run_command" and deletes_outside
-                                              and (outside or not confined)
-                                              and delete_to_trash.plan(command) is not None)
             # S2a-1 piece 2: offline after outside content (wrap-up may have set it too).
             cut = terminal_exec.OFFLINE.set(True) if network.get("offline") else None
             try:
@@ -109,7 +103,6 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             finally:
                 if cut is not None:
                     terminal_exec.OFFLINE.reset(cut)
-                delete_to_trash.TRASH.reset(trash)
                 terminal_exec.CONVERSATION.reset(whose)
                 terminal_exec.READ_ONLY.reset(read_only)
                 terminal_exec.SANDBOX_ONLY.reset(only)

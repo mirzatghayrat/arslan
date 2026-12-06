@@ -97,12 +97,22 @@ this into `docs/releases/v0.1.66.md`.
   before; reading them by the folder checked for each is tracked in #1193 (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
   now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
-  file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
-  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
-  use the Finder (#1162).
-- On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
-  replace an item), an allowed delete outside the working folder is now refused with "not moved". Undo saves a turn
-  only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
+  file back out of the Trash by command, even after you click to allow it. Undo is unaffected. To look in, restore
+  from or empty the Trash, use the Finder (#1162).
+- Arslan no longer moves a delete outside the working folder to the Trash. A delete whose target it can see is outside
+  the working folder, or is Arslan's own data, isn't run, in the sandbox or out: the step names each path, and you
+  delete it yourself in the Finder or Terminal. A delete whose targets are all inside the working folder runs as any
+  command there does; written with an absolute path (`rm -r /…/project/build`) it used to go to the Trash, and now it
+  is deleted like the same command written relatively: undo takes it back where the checkpoint saved it (not
+  `node_modules`, a virtual environment, build output, secret files, files over 50 MB on a disk that can't clone, or
+  a folder past 20,000 files or 5 GB). Arslan reads the command as the shell splits it and each path as the Mac
+  reaches it (`link/../x` is beside where the link points), so a cleanup inside the folder (`find . -name '*.pyc'
+  -delete`, `rm -f x 2> /dev/null`, a script written with a heredoc) runs as before. In the sandbox, such a delete
+  outside is refused too, where it used to show the sandbox's card. A delete whose targets can't be told from its words
+  (a variable, a substitution, `xargs`, `cd -`) keeps its card, which says it's permanent, and under Full access it
+  deletes as before. This is a rule about what Arslan runs, not a wall: a move into the Trash, a script's own delete or
+  `git clean` aren't read as deletes (#1173, #1198).
+- Undo saves a turn only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
   there, and the undo sheet says "this disk has no Trash Arslan can use, so it can't be undone". Before, undo copied
   such a file to your home folder's Trash and deleted it. Nothing is ever copied between disks now (#1161).
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
