@@ -221,6 +221,14 @@ def test_a_child_that_isn_t_a_helper_gets_a_writable_temp_outside_the_area(box, 
     assert out.returncode != 0 and not (area / "child-wrote").exists(), out
 
 
+def test_the_shell_that_reads_the_path_gets_the_per_user_temp_not_the_area(box):
+    """The audit's mutant: the login shell Arslan runs to read the user's PATH runs their rc files, which aren't a
+    helper of the server's: it gets the per-user temp folder, as on main."""
+    from server.mcp import spawn_env
+    env = spawn_env._resolving_environment()
+    assert os.environ["TMPDIR"] == str(box["area"]) and env["TMPDIR"] == str(box["temp"])
+
+
 def test_hands_and_the_reader_s_browser_never_take_the_server_s_temp():
     """Hands starts through LaunchServices (`open`), which hands an app none of the caller's environment; the reader's
     browser and the managed browser set their own TMPDIR (a folder of their own in /tmp, and their launch folder)."""
@@ -313,7 +321,7 @@ def test_the_git_guard_s_view_still_reads_a_repository(box, tmp_path):
 @pytest.mark.macos
 @MAC
 def test_a_socket_binds_in_an_area_under_the_real_per_user_temp_folder(tmp_path, monkeypatch):
-    """The real length: `<per-user temp>/arslan-s-<12>/<8>/` and a 16-character name fit in 104 bytes."""
+    """The real length: `<per-user temp>/arslan-s-<12>/<8>/` and a 15-character name fit in 104 bytes (103)."""
     asked = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, check=True)
     real_temp = sandbox_profile.real(asked.stdout.strip())
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data-socket"))
@@ -472,6 +480,18 @@ def test_the_sweep_removes_dead_areas_and_leaves_live_and_recent_ones_never_foll
     assert "live0001" in server_temp.sweep(root, now=time.time() + 7200)           # once its holder is gone
 
 
+def test_the_sweep_never_goes_through_a_link_at_the_root_s_name(box, tmp_path):
+    """The audit's P3: the root is opened once without following a link and everything is removed relative to it, so a
+    folder swapped for a link at the root's name (an outside-floor command renaming the per-user temp folder, say) sends
+    the sweep nowhere: an old folder behind the link is left as it is."""
+    elsewhere = tmp_path / "elsewhere"
+    old = _old_area(elsewhere if elsewhere.mkdir() is None else elsewhere, "old00001", 3600)
+    link = tmp_path / "linked-root"
+    link.symlink_to(elsewhere)
+    assert server_temp.sweep(link) == [] and (old / "f").read_text() == "OLD"
+    assert "old00001" in server_temp.sweep(elsewhere)                           # CONTROL: the folder itself is swept
+
+
 def test_a_second_install_never_takes_a_live_area_whatever_happened_beside_it(box):
     """The audit's row: liveness is the area folder's own lock, not a name beside it. Another process's live area, old
     and with a stray lock file of the old scheme beside it removed, is kept by a second start's install."""
@@ -621,6 +641,94 @@ def test_an_inherited_temp_inside_an_area_anchors_the_roots_above_it(box, monkey
     assert run_temp.user_temp() == look_alike
 
 
+# ── the cleanup and files with more than one name ────────────────────────────
+
+
+def _acl(path: Path) -> str:
+    return subprocess.run(["/bin/ls", "-led", str(path)], capture_output=True, text=True).stdout.split("\n", 1)[-1]
+
+
+@pytest.mark.macos
+@MAC
+async def test_a_run_can_t_hard_link_or_flag_a_file_it_may_not_write(box):
+    """The audit's measurement, repeated under the real commands profile: a command in working folder A can't make a
+    hard link to, or set a flag on, a file in B (readable, not writable): dropping the flags deny gives no new reach.
+    CONTROL: the same steps on a file in its own working folder work."""
+    other = box["b"] / "theirs.txt"
+    other.write_text("THEIRS")
+    (box["a"] / "mine.txt").write_text("MINE")
+    got = await _command(box, "a", 9501, f"ln '{other}' \"$TMPDIR/hl\"; echo LN=$?; /usr/bin/chflags uchg '{other}'; "
+                                         'echo FL=$?; ln mine.txt "$TMPDIR/hl2"; echo LN2=$?')
+    assert "LN=1" in got["stdout"] and "FL=1" in got["stdout"] and "LN2=0" in got["stdout"], got
+    assert not os.stat(other).st_flags and os.stat(other).st_nlink == 1
+    run_temp.finish(9501)
+
+
+@pytest.mark.macos
+@MAC
+@pytest.mark.parametrize("flag_it", [False, True])
+async def test_the_cleanup_never_changes_a_file_whose_other_name_is_outside(box, flag_it):
+    """The audit's P2: a run hard-links a file of its work folder (mode 0400, an ACL of the user's) into its temp.
+    The cleanup unlinks the name in the temp and leaves the work folder's file exactly as it was: mode, flags, ACL,
+    bytes. When the run itself flagged it (it may write its work folder), the name in the temp is refused, left and
+    logged, and the cleanup still doesn't touch the file."""
+    work = box["a"] / "kept.txt"
+    work.write_text("WORK-BYTES")
+    subprocess.run(["/bin/chmod", "+a", "everyone deny write", str(work)], check=True)
+    os.chmod(work, 0o400)
+    before = (os.stat(work).st_mode, _acl(work), work.read_bytes())
+    line = 'ln kept.txt "$TMPDIR/hl" && echo "$TMPDIR"' + (' && /usr/bin/chflags uchg kept.txt' if flag_it else "")
+    got = await _command(box, "a", 9502 + flag_it, line)
+    folder = Path(got["stdout"].strip().splitlines()[0])
+    assert (folder / "hl").exists(), got                                        # CONTROL: the second name was made
+    flags = os.stat(work).st_flags
+    run_temp.finish(9502 + flag_it)
+    assert (os.stat(work).st_mode, _acl(work), work.read_bytes()) == before
+    assert os.stat(work).st_flags == flags                                      # what the run set, untouched
+    assert folder.exists() == flag_it                                           # left (and logged) only when refused
+    os.chflags(work, 0)
+    if flag_it:
+        os.unlink(folder / "hl")
+        run_temp._remove(folder)
+
+
+def test_two_names_inside_flagged_and_with_acls_are_removed_and_one_outside_isn_t_changed(tmp_path):
+    """`_remove_tree` on its own (host side): a file with two names in the tree, uchg and a deny-delete ACL, at depth,
+    is cleared and removed; a file with a name outside keeps its flags, mode, ACL and bytes, and is only unlinked."""
+    from server.services.project_verify import _remove_tree
+    top = tmp_path / "area"
+    deep = top / "a" / "b" / "c"
+    deep.mkdir(parents=True)
+    (deep / "one").write_text("TWO-NAMES")
+    os.link(deep / "one", top / "a" / "two")
+    subprocess.run(["/bin/chmod", "+a", "everyone deny delete", str(top / "a" / "two")], check=True)
+    os.chflags(deep / "one", 0x2)                                                # uchg, on both names
+    outside = tmp_path / "outside.txt"
+    outside.write_text("OUT")
+    subprocess.run(["/bin/chmod", "+a", "everyone deny write", str(outside)], check=True)
+    os.chmod(outside, 0o400)
+    os.link(outside, deep / "out-link")
+    os.link(outside, top / "a" / "out-link-2")          # two names inside, one outside: still never changed
+    before = (os.stat(outside).st_mode, os.stat(outside).st_flags, _acl(outside), outside.read_bytes())
+    assert _remove_tree(top) == 0 and not top.exists()
+    assert (os.stat(outside).st_mode, os.stat(outside).st_flags, _acl(outside), outside.read_bytes()) == before
+    assert os.stat(outside).st_nlink == 1
+
+
+@pytest.mark.macos
+@MAC
+def test_run_python_s_scratch_holding_a_flagged_file_is_removed_and_the_tool_answers(box, monkeypatch):
+    """The audit's P3: the code run_python ran flags a file in its scratch (and links it twice); the tool still answers,
+    and the scratch is gone."""
+    monkeypatch.setattr(code_sandbox, "_env_cache", (sys.executable, "test-env"))
+    code = ("import os\nopen('f','w').write('x'); os.link('f','g'); os.chflags('f', 0x2)\n"
+            "print('FLAGGED', os.getcwd())")
+    out = asyncio.run(code_sandbox.run_python(code, timeout_s=30))
+    assert out.get("ok") and "FLAGGED" in out["stdout"], out
+    scratch = Path(out["stdout"].split("FLAGGED", 1)[1].strip())
+    assert not scratch.exists()
+
+
 # ── the lint ─────────────────────────────────────────────────────────────────
 
 #: Every server `tempfile` call with no `dir=`: each runs only in a process that called `server_temp.install()` (the
@@ -640,18 +748,39 @@ KNOWN_GETTEMPDIR = {"services/upgrade_backup.py", "services/git_changes.py"}
 _MAKERS = {"mkdtemp", "mkstemp", "TemporaryDirectory", "NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile"}
 
 
+def _tempfile_calls(tree: ast.AST):
+    """Each call of a `tempfile` function in `tree` and the function's name: `tempfile.x(...)`, a module imported under
+    another name (`import tempfile as t`), and a name imported from it (`from tempfile import mkdtemp [as m]`)."""
+    modules, names = {"tempfile"}, {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {a.asname or a.name for a in node.names if a.name == "tempfile"}
+        elif isinstance(node, ast.ImportFrom) and node.module == "tempfile":
+            names.update({a.asname or a.name: a.name for a in node.names})
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Attribute) and getattr(node.func.value, "id", None) in modules:
+            yield node, node.func.attr
+        elif isinstance(node.func, ast.Name) and node.func.id in names:
+            yield node, names[node.func.id]
+
+
+def test_the_lint_sees_every_way_of_calling_tempfile():
+    """The audit's mutant: `from tempfile import mkdtemp` escaped the lint."""
+    tree = ast.parse("import tempfile as t\nfrom tempfile import mkdtemp as m, gettempdir\n"
+                     "t.mkstemp()\nm(prefix='x')\ngettempdir()\nimport os\nos.mkdir('y')\n")
+    assert sorted(name for _, name in _tempfile_calls(tree)) == ["gettempdir", "mkdtemp", "mkstemp"]
+
+
 def test_no_server_tempfile_call_without_dir_outside_the_known_list():
     found, gettempdir = set(), set()
     for path in sorted(SERVER.rglob("*.py")):
         name = str(path.relative_to(SERVER))
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-                continue
-            if getattr(node.func.value, "id", None) != "tempfile":
-                continue
-            if node.func.attr == "gettempdir":
+        for node, called in _tempfile_calls(ast.parse(path.read_text(encoding="utf-8"))):
+            if called == "gettempdir":
                 gettempdir.add(name)
-            if node.func.attr in _MAKERS and not any(k.arg == "dir" for k in node.keywords):
+            if called in _MAKERS and not any(k.arg == "dir" for k in node.keywords):
                 prefix = next((k.value.value for k in node.keywords if k.arg == "prefix"
                                and isinstance(k.value, ast.Constant)), None)
                 found.add((name, prefix))

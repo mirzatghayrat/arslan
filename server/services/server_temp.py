@@ -14,7 +14,7 @@ guard's view, ssh) gets back only its own scratch in the area, named by its prof
 one of the server's helpers gets the per-user temp folder instead (`spawn_env.child_environment`).
 
 The names are short so a Unix socket still binds in the area: the root is `arslan-s-` and 12 hex characters, the area 8
-more, 88 bytes with the per-user temp folder and its slashes; a socket name of up to 15 characters fits in 104.
+more: 87 bytes with the per-user temp folder, and a socket name of up to 15 characters still fits (103 of 104).
 
 **Liveness is a lock on the area folder itself** (`flock` on its descriptor, held for the process's life), never a name
 beside it: whatever happens to a name, a sweep can't take a live area. The packaged server also holds the data
@@ -89,42 +89,59 @@ def _take(folder: Path) -> int | None:
     return fd
 
 
+def _take_at(root_fd: int, name: str) -> int | None:
+    """`_take` for the folder `name` in the folder `root_fd` holds."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=root_fd)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
 def sweep(root: Path, *, now: float | None = None) -> list[str]:
     """Remove what earlier processes left in `root`: each area no live process holds (its folder's lock taken here)
-    that hasn't changed for `RECENT_S`, and any file or link (never ours to keep). Entries are judged by lstat; folders
-    are removed by descriptors, flags and ACLs cleared first, never following a link (`project_verify._remove_tree`).
-    Returns, and logs, what went; logs what is left, which the next start tries again. Never raises for one entry."""
+    that hasn't changed for `RECENT_S`, and any file or link (never ours to keep, a lock file of an earlier build too).
+    The root is opened once, never through a link, and everything in it is judged (lstat), locked and removed relative
+    to that descriptor (`project_verify._remove_tree(parent=)`), flags and ACLs cleared first, never following a link:
+    a folder above swapped for a link meanwhile can't send the removal elsewhere. Returns, and logs, what went; logs
+    what is left, which the next start tries again. Never raises for one entry."""
     from server.services.project_verify import _remove_tree
     now = time.time() if now is None else now
     removed: list[str] = []
     left: list[str] = []
     try:
-        entries = list(os.scandir(root))
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError:
         return removed
-    for entry in entries:
-        path = Path(entry.path)
-        try:
-            info = entry.stat(follow_symlinks=False)
-            if not stat.S_ISDIR(info.st_mode):
-                os.unlink(path)                 # a file or a link in the root (a lock file before this change too)
-                removed.append(entry.name)
-                continue
-            if now - info.st_mtime < RECENT_S:
-                continue
-            fd = _take(path)
-            if fd is None:
-                continue                        # a live process's area
+    try:
+        with os.scandir(root_fd) as entries:
+            names = [entry.name for entry in entries]
+        for name in names:
             try:
-                if _remove_tree(path):
-                    left.append(entry.name)
-                else:
-                    removed.append(entry.name)
-            finally:
-                os.close(fd)
-        except OSError as exc:
-            left.append(entry.name)
-            logger.warning("server temp sweep: %s couldn't be removed: %s", path, exc)
+                info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                if not stat.S_ISDIR(info.st_mode):
+                    os.unlink(name, dir_fd=root_fd)     # a file or a link in the root
+                    removed.append(name)
+                    continue
+                if now - info.st_mtime < RECENT_S:
+                    continue
+                fd = _take_at(root_fd, name)
+                if fd is None:
+                    continue                            # a live process's area
+                try:
+                    (left if _remove_tree(Path(name), parent=root_fd) else removed).append(name)
+                finally:
+                    os.close(fd)
+            except OSError as exc:
+                left.append(name)
+                logger.warning("server temp sweep: %s couldn't be removed: %s", root / name, exc)
+    finally:
+        os.close(root_fd)
     if removed:
         logger.warning("server temp sweep: removed %d left by earlier processes in %s: %s",
                        len(removed), root, ", ".join(sorted(removed)))

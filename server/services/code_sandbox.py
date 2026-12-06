@@ -512,4 +512,17 @@ async def run_python(code: str, *, timeout_s: float = TIMEOUT_S,
                         p.chmod(0o644)
             except OSError:
                 pass
-        shutil.rmtree(tmp, ignore_errors=True)
+        _remove_scratch(tmp)
+
+
+def _remove_scratch(tmp: Path) -> None:
+    """#1190: the run's scratch, its flags and ACLs cleared first, never following a link (`project_verify._remove_tree`):
+    the code it ran may set them there. What is left is logged; never raises (the tool's answer stands)."""
+    try:
+        from server.services.project_verify import _remove_tree
+        left = _remove_tree(tmp)
+    except Exception:  # noqa: BLE001 — the cleanup never fails the tool
+        logger.exception("run_python: its scratch %s couldn't be removed", tmp)
+        return
+    if left:
+        logger.warning("run_python: %d entries of its scratch %s couldn't be removed", left, tmp)

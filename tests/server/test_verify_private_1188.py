@@ -154,6 +154,11 @@ ROWS = {
     "uchg_file": ("open('f.txt','w').write('x')\n"
                   "r = subprocess.run(['/usr/bin/chflags','uchg','f.txt'])\n"
                   "print('RC', r.returncode)"),
+    # #1190: a file with two names, both in the area: uchg on one, a deny-delete ACL on the other
+    "two_names": ("open('a.txt','w').write('x'); os.link('a.txt', 'b.txt')\n"
+                  "rs = [subprocess.run(['/bin/chmod','+a','everyone deny delete','b.txt']).returncode,\n"
+                  "      subprocess.run(['/usr/bin/chflags','uchg','a.txt']).returncode]\n"
+                  "print('RC', max(rs))"),
     # #1190 (d): deep, on folders and files, and on a link the run made to a file outside its area
     "deep_and_link": ("os.makedirs('a/b/c'); open('a/b/c/f.txt','w').write('x'); open('a/g.txt','w').write('x')\n"
                       "os.symlink(os.environ['OUTSIDE'], 'a/b/out')\n"
