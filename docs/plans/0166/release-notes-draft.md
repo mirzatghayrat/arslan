@@ -3,6 +3,14 @@
 Every lane appends its user-facing lines here, in plain English, one per change, with its PR. The release step turns
 this into `docs/releases/v0.1.66.md`.
 
+### If you're upgrading
+
+- Going back from 0.1.66 to 0.1.65 needs the backup Arslan makes when it upgrades; going back from beta.2 to beta.1
+  does not. That backup is in `~/Library/Application Support/Arslan/backups/`, named `upgrade-from-schema-…zip`
+  (Arslan keeps the latest three). Going back means restoring that backup and installing 0.1.65, with the same secret
+  key. Installing 0.1.65 over the upgraded data is not a way back. The restore commands in `docs/RELIABILITY.md` need
+  a copy of Arslan's source.
+
 ### Security fixes
 
 - Outside the sandbox (a conversation allowed to run commands outside it, Full access, or the sandbox off), a delete
@@ -54,6 +62,28 @@ this into `docs/releases/v0.1.66.md`.
   Downloads, those folders; so could a folder above a project that wasn't directly in the working folder. The test run
   now reads its copy; a project in a folder Arslan keeps closed is also read by the path of the folder that was
   checked, never resolved again (#1172, #1182).
+- With Desktop, Documents and Downloads off, a command could swap an active project's folder for a link and have
+  Arslan reopen what it pointed to: those folders, or another app's data such as Messages; Arslan's window and
+  `attach_file` followed it too, so a closed file could reach your iPhone. A project's folder is now recorded when you
+  save the project and reopened only as that folder. A folder reached through a link, or one in Arslan's data, your
+  keys or another app's data, is refused at the save with its real path shown. Found by the audit on v0.1.65 (#1193).
+  If you're upgrading: a project whose folder you reached through a link (a Dropbox, Google Drive or OneDrive folder
+  in your home folder is one) isn't reopened until you save it once with its real path, which Arslan shows you in the
+  conversation and on the project's page; after restoring or migrating a Mac, a project in Desktop, Documents or
+  Downloads needs one save.
+- `verify` copied a project into the shared temp folder (`$TMPDIR/arslan-verify-*`), so while its tests ran, the
+  commands of another working folder or another conversation, and processes such commands left running, could read the
+  project's files there, those of a project in a folder closed to them included. The copy could stay after the run,
+  readable: when Arslan was force-quit or crashed during it, or when the project's own tests stopped its removal; the
+  tests could also leave processes running and link the project's files into the cache folder commands share. Every
+  version since 0.1.64 did this. Each `verify` run now gets a folder of its own that every other command is closed out
+  of, for the copy, its temporary files and its cache; its process group is ended when it ends, however it ends (a
+  process the tests move to a session of their own isn't: it keeps the run's sandbox, and its folder goes at the next
+  start), and its folder is removed. If something there can't be removed, the result says so with its path, it stays
+  closed, and Arslan removes it when it next starts. If you used 0.1.64, 0.1.65 or 0.1.66-beta.1, old
+  `arslan-verify-*` folders may still be in your temporary folder: Arslan removes them when it starts, or closes them
+  when it can't, once they haven't changed for six hours (an older Arslan may still be using a newer one), so it can
+  take more than one start; it leaves alone anything it can't be sure is one of them (#1188).
 
 ### Changes
 
@@ -129,14 +159,27 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
-- If your project is in Documents and Desktop or Downloads resolves to a folder inside it, `verify` reports the
-  project's test as failing ("Operation not permitted" at a `node_modules` link, exit 2). That result is about where
-  the folders are, not about your project's code; nothing is read that shouldn't be. A fix follows before the release
-  (#1182).
 - A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
   it left running, first. A fix is planned for beta.2 (#1161).
+- A sandboxed command can replace an active project's folder with a link to a place Arslan keeps closed, such as
+  another app's data (Messages) or the rest of your home folder. Whatever your settings, Arslan's file window can then
+  show files from that place, and a rules file there (`AGENTS.md`) is read into the model's context; for places other
+  than app data and keys, the attach-file tool can also send a file from there to a paired iPhone. While Desktop,
+  Documents and Downloads are off, the next sandboxed command can read the place directly as well. Until it's fixed,
+  under either setting, don't keep a project's folder inside another work folder, and don't use your home folder as a
+  work folder or as a project's folder (#1193).
+- While a sandboxed command is running in a work folder, it can keep replacing a folder there with a link to a place
+  Arslan keeps closed. A file Arslan reads from that folder at that moment, to show it in its file window or to check
+  a task's result, can then be a file from the closed place, and a checked result is sent to the model; the model's
+  own folder listing (`list_dir`) can likewise return the names in the closed place (measured on 0.1.66-beta.1 and
+  main). Until it's fixed, be careful with commands that come from content you don't trust (#1195).
+- A process that a command leaves running can write a git hook into a bare git repository in the work folder after
+  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said, and the
+  hook runs later when you use git there yourself. Until it's fixed, if a work folder holds a bare repository, look at
+  its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
+- The three issues above also affect 0.1.65; they have not been measured on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).

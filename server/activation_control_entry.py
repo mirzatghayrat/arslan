@@ -66,6 +66,8 @@ def run(sanitize_env) -> int:
             raise ValueError("activation_control_runtime_already_loaded")
         request = decode_request(read_pipe_line(sys.stdin.fileno()))
         sanitize_env()
+        from server.services import server_temp     # #1190: a backup's snapshot and SQLite's temp files in a closed area
+        server_temp.install()
         from server.profile_paths import resolve_data_dir
         from server.services import profile_activation
 

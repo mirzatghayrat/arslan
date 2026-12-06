@@ -5,17 +5,18 @@ in which the same step succeeds against an allowed path, so a pass can't come fr
 home and data folders and scratch disk images (detached afterwards)."""
 from __future__ import annotations
 
+import asyncio
+import glob
 import os
 import re
 import subprocess
 import sys
-import tempfile
 import uuid
 from pathlib import Path
 
 import pytest
 
-from server.services import command_sandbox, project_verify, root_pin, terminal_exec, workspace_paths
+from server.services import command_sandbox, project_verify, root_pin, run_temp, terminal_exec, workspace_paths
 from tests.server.test_verify_copy_r1_1177 import VENV, _printer, _profile
 from tests.server.test_verify_run_copy_only_1182 import _verify, home, profiles  # noqa: F401  (fixtures)
 
@@ -95,8 +96,9 @@ def _reader(proj: Path, target: Path, seconds: float = 3.0) -> str:
     (proj / "test_reader.py").write_text(_READER.format(marker=f"STARTED-{token}", seconds=seconds,
                                                          target=str(target)))
     (proj / ".venv").symlink_to(VENV)
-    scratch = os.path.realpath(tempfile.gettempdir())
-    return f"{scratch}/arslan-verify-*/{proj.name}/STARTED-{token}"
+    # #1188: the copy is in verify's closed root, in its run's own area; the host waits for it (`_while_flipping`)
+    root = os.path.realpath(run_temp.verify_root())
+    return f"{root}/run-*/project/{proj.name}/STARTED-{token}"
 
 
 def _seen(out: dict) -> set[str]:
@@ -110,13 +112,26 @@ async def _while_flipping(home, tmp_path, proj, marker, a, b, mode, attacker_wor
     of `attacker_workspace` flipping `a` once the run has started. Returns what the run's reader saw and the flips."""
     closed = workspace_paths.green_roots()
     prof = _profile(tmp_path, attacker_workspace, closed)
+    # #1188: the run's copy is in verify's root, which the flipper's own profile closes, so the host watches for the
+    # run's marker and tells the flipper by a file in the flipper's own working folder.
+    go = attacker_workspace / f".go-{uuid.uuid4().hex[:8]}"
     flipper = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(prof), *_py(_FLIPPER), str(a), str(b), mode,
-                                marker, "2.5"], cwd=attacker_workspace, stdout=subprocess.PIPE, text=True,
+                                str(go), "2.5"], cwd=attacker_workspace, stdout=subprocess.PIPE, text=True,
                                env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
+
+    async def tell():
+        for _ in range(3000):
+            if glob.glob(marker):
+                go.write_text("go")
+                return
+            await asyncio.sleep(0.002)
+    teller = asyncio.ensure_future(tell())
     try:
         out = await _verify(proj, closed=closed, workspace=proj)
     finally:
+        teller.cancel()
         so, _ = flipper.communicate(timeout=90)
+        go.unlink(missing_ok=True)
     assert _grant(profiles, proj), "the run had no literal grant"
     return _seen(out), int(so.split()[1]), so
 
@@ -406,10 +421,12 @@ async def test_no_closed_place_but_protected_ones_and_the_trash_can_sit_under_th
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
-async def test_a_project_holding_a_callers_closed_folder_gets_no_literal(home, tmp_path, profiles):  # noqa: F811
-    """A project inside one of the caller's closed folders that holds another (nested closed folders: iCloud's
-    Desktop and Documents inside iCloud Drive) gets no literal grant, which would reopen the one it holds; the run
-    still runs from its copy, which leaves that folder out. CONTROL: without the inner closed folder it is granted."""
+async def test_a_project_holding_a_callers_closed_folder_gets_its_literal_and_that_folder_stays_closed(
+        home, tmp_path, profiles):  # noqa: F811
+    """#1185 follow-up (F1): a project inside one of the caller's closed folders that holds another (nested closed
+    folders: iCloud's Desktop and Documents inside iCloud Drive) gets its literal grant, and the folder it holds is
+    closed again after that grant, so nothing of it is read (in place or in the copy, which leaves it out). Before, it
+    got no literal, and its dependency links failed. CONTROL: without the inner closed folder, no deny after it."""
     _seatbelt()
     outer, proj = home / "Documents", home / "Documents" / "proj"
     inner = proj / "Desktop"
@@ -417,10 +434,15 @@ async def test_a_project_holding_a_callers_closed_folder_gets_no_literal(home, t
     (inner / "x.txt").write_text("INNER-CANARY")
     _printer(proj, reads=[str(inner / "x.txt"), "Desktop/x.txt"])
     out = await _verify(proj, closed=[outer, inner], workspace=proj)
-    assert not _grant(profiles, proj) and "INNER-CANARY" not in (out.get("stdout_tail") or ""), out
+    tail = (out.get("stdout_tail") or "") + (out.get("stderr_tail") or "")
+    assert _grant(profiles, proj) and "INNER-CANARY" not in tail, out
+    again = [line for text in profiles for line in text.splitlines()
+             if line.startswith("(deny file-read* file-write*") and str(os.path.realpath(inner)) in line]
+    assert again, profiles
     profiles.clear()
     await _verify(proj, closed=[outer], workspace=proj)
-    assert _grant(profiles, proj)
+    assert _grant(profiles, proj) and not [line for text in profiles for line in text.splitlines()
+                                           if line.startswith("(deny") and str(os.path.realpath(inner)) in line]
 
 
 # ── the literal's own guarantees: its identity checked right before the spawn, and never resolved again ────────────
@@ -449,7 +471,7 @@ async def test_another_folder_put_at_the_project_before_the_spawn_stops_the_run(
     monkeypatch.setattr(terminal_exec, "run", run)
     out = await _verify(proj, closed=workspace_paths.green_roots(), workspace=proj)
     assert out.get("executed") is False and "OTHER-CANARY" not in str(out), out
-    assert "the project's copy, the project, or a project folder it reads" in out["error"], out   # read-only, said so
+    assert "the project's copy, its temp or cache folder, the project, or a project folder it reads" in out["error"], out   # read-only, said so
 
 
 @pytest.mark.macos

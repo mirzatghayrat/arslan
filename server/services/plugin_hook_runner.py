@@ -183,7 +183,7 @@ def _prefix(temp: Path, workspace: Path, plugin_dir: Path, closed) -> list[str]:
     pins = command_sandbox._pin_all([temp])
     try:
         with root_pin.pinned(pins):
-            text = command_sandbox.commands_profile(pins[0].path, cache=pins[0].path, offline=True,
+            text = command_sandbox.commands_profile(pins[0].path, temp=pins[0].path, cache=pins[0].path, offline=True,
                                                     closed=list(closed), readable=[workspace], plugin_read=plugin_dir)
     except BaseException:
         root_pin.release(pins)

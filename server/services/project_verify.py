@@ -25,12 +25,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import stat
+import sys
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
+
+logger = logging.getLogger(__name__)
 
 #: Folders linked into the copy instead of copied, at any depth: big, and the run only reads them.
 LINKED = frozenset({"node_modules", ".venv", "venv", ".git"})
@@ -282,12 +286,13 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
 
 
 def _closed() -> list[Path]:
-    """The paths the sandbox keeps closed that a copy must never carry: protected, cap6b and other apps' data, and
-    (#1168) every Trash, which every profile closes."""
-    from server.services import command_sandbox
+    """The paths the sandbox keeps closed that a copy must never carry: protected, cap6b and other apps' data, (#1168)
+    every Trash, which every profile closes, and (#1188 review, F1) verify's root, so a work folder that holds the temp
+    folder can't have the server copy another run's live area."""
+    from server.services import command_sandbox, run_temp
     from server.services.sandbox_profile import trash_paths
     return [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders(), *command_sandbox.app_data(),
-            *trash_paths()]
+            *trash_paths(), run_temp.verify_root()]
 
 
 def _inside_closed(fd: int, also=()) -> bool:
@@ -318,19 +323,38 @@ def _holds_closed(fd: int, closed) -> frozenset[Path]:
     """#1182 round 1 (P3-1): the closed folders that the folder held by `fd` holds, by identity: each closed folder is
     opened for search and walked up through `..` (as `_inside_closed` walks), and each folder above it is compared with
     the held folder, so the answer is what is on disk whatever the closed list's spelling (`/.vol/<device>/<inode>`,
-    case, `/System/Volumes/Data`). One that can't be opened is judged by its real path's folders, by stat."""
+    case, `/System/Volumes/Data`). One that can't be opened is judged by its real path's folders, by stat. #1185
+    follow-up (F3): a walk up that fails part way (the Mac refusing `..` inside a folder it keeps private, as Desktop
+    without access) is answered by the same stat chain, by identity; only when that can't answer either does the folder
+    count as held (fail closed), and never one that is, or holds, the folder held itself (it can't be inside it)."""
+    from server.services import workspace_paths
     mine = os.fstat(fd)
+    own = str(workspace_paths.fd_path(fd) or "") or None
     found = set()
+
+    def by_stat(place: Path) -> None:
+        try:
+            chain = [os.stat(above) for above in place.parents]
+        except FileNotFoundError:
+            return                                  # not there: nothing to hold
+        except OSError:
+            if own is None or not (own == str(place) or own.startswith(str(place).rstrip("/") + "/")):
+                found.add(place)                    # can't be told (and isn't the folder holding this one)
+            return
+        if any(os.path.samestat(mine, st) for st in chain):
+            found.add(place)
+
     for path in closed:
         place = Path(os.path.realpath(path))
         try:
             here = os.open(str(path), _ABOVE)
         except OSError:
-            try:
-                chain = [os.stat(above) for above in place.parents]
-            except OSError:
-                continue
+            by_stat(place)
+            continue
         else:
+            # #1185 follow-up: by where it is (F_GETPATH), not as the list spelt it (`/.vol/<device>/<inode>`): the
+            # deny that closes it again after a literal grant must name the path seatbelt matches
+            place = Path(workspace_paths.fd_path(here) or place)
             chain = []
             try:
                 while True:
@@ -342,31 +366,43 @@ def _holds_closed(fd: int, closed) -> frozenset[Path]:
                         break
                     chain.append(above)
             except OSError:
-                pass
+                chain = None                        # the walk stopped part way: the stat chain answers
             finally:
                 os.close(here)
-        if any(os.path.samestat(mine, st) for st in chain):
+        if chain is None:
+            by_stat(place)
+        elif any(os.path.samestat(mine, st) for st in chain):
             found.add(place)
     return frozenset(found)
 
 
-def _pinned_folders(paths, closed) -> list:
+def _pinned_folders(paths, closed, left: list | None = None) -> list:
     """#1182 round 1 (the audit's P2): the caller's readable folders (the project folders set in Settings, read with the
     setting that lets Arslan read Desktop, Documents and Downloads off) go to the run as the project's literal does:
     each held with no link in any component and granted by where it is (F_GETPATH), never resolved again, its identity
     checked right before the spawn. One that holds a closed folder is left out: its grant would reopen that folder."""
     from server.services import root_pin, workspace_paths
-    from server.services.sandbox_profile import real
     pins = []
     for path in paths:
         try:
-            fd = root_pin.open_folder(str(real(Path(path))))
+            # #1193: each is a project folder's recorded real path (`project_folders.opened`): opened as it is, never
+            # resolved again, so a link put at or above it since is refused here, not followed
+            fd = root_pin.open_folder(str(path))
         except OSError:
+            if left is not None:
+                left.append(str(path))      # a link put there since, or gone: said, not dropped silently
             continue
         try:
             where = workspace_paths.fd_path(fd)
-            if where is None or _holds_closed(fd, closed):
-                continue
+            try:
+                kept_closed = _inside_closed(fd) or bool(_holds_closed(fd, closed))
+            except OSError:
+                kept_closed = True          # can't be told: left out
+            if (where is None or kept_closed) and left is not None:
+                left.append(str(path))      # said in the result, never dropped silently
+            if where is None or kept_closed:
+                continue                    # #1185 follow-up: inside a place the sandbox always keeps closed (another
+                                            # app's data, Arslan's own), or holding a closed folder
             st = os.fstat(fd)
             pins.append(root_pin.Pin(Path(where), (st.st_dev, st.st_ino)))
         finally:
@@ -383,6 +419,363 @@ def _overlaps_protected(folder: Path, also=()) -> bool:
     here = real(folder)
     return is_trash(here) or any(here == p or p in here.parents or here in p.parents for p in map(real, _closed())) or \
         any(here == p or p in here.parents for p in map(real, also))
+
+
+# ── #1188: each run's own area, and its removal ─────────────────────────────────────────────────────────────────────
+
+#: A leftover the cleanup couldn't remove: closed to every other profile all the same, removed at the next start.
+LEFT = ("Part of the run's copy couldn't be removed ({why}): {path}. It stays in Arslan's verify folder, which no "
+        "other command can read, and goes when Arslan next starts.")
+_DEPTH_MAX = 4096           # folders held open at once while removing; deeper is left (closed) for the next start
+_STEPS_MAX = 400_000        # entries looked at in one removal, so a process still writing there can't hold it forever
+_SECONDS_MAX = 20.0         # and the time one removal may take, for the same reason
+#: An old copy newer than this may belong to an earlier Arslan's verify still running beside this one (its longest time
+#: limit is terminal_exec.MAX_TIMEOUT_S, far less): it is left for a later start, and reported.
+_OLD_IDLE_S = 6 * 3600
+
+
+def _new_area() -> Path:
+    """A new 0700 area of this run's own in verify's root (`run_temp.verify_root`), which is made 0700 and must be ours
+    (`command_sandbox._private_folder`, so one someone else made or linked is refused): `project/` for the copy and
+    `tmp/` for its TMPDIR; terminal_exec makes `cache/`."""
+    from server.services import command_sandbox, run_temp
+    from server.services.sandbox_profile import real
+    root = real(run_temp.verify_root())
+    command_sandbox._private_folder(root)
+    area = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+    for name in ("project", "tmp"):
+        (area / name).mkdir(mode=0o700)
+    return area
+
+
+def _cleanup(area: Path) -> str | None:
+    """Remove `area`; what couldn't go, as the result's `cleanup` text. Never raises."""
+    try:
+        left = _remove_tree(area)
+    except Exception as exc:  # noqa: BLE001 — a cleanup failure is reported, never raised (#1188: ENAMETOOLONG)
+        return LEFT.format(why=f"{type(exc).__name__}: {getattr(exc, 'strerror', None) or 'failed'}", path=area)
+    return LEFT.format(why="something there refused it, or was still being written", path=area) if left else None
+
+
+def sweep() -> list[str]:
+    """At start: make verify's root if it isn't there (so every profile's rule holds it in place), remove every area an
+    earlier start left (a crash or a force-quit mid-run, or what a cleanup couldn't remove), and deal with the copies
+    v0.1.64 to v0.1.66-beta.1 left directly in the temp folder (`_old_copy`), which every sandboxed command could read:
+    each is removed, or, when that fails, moved into the root, where nothing else can read it. What is left, or looks
+    like an old copy without certainly being one, is logged with its path and told to the next verify run
+    (`cleanup_at_start`). Returns those notes; never raises for one item."""
+    from server.services import command_sandbox, run_temp
+    from server.services.sandbox_profile import real
+    root = real(run_temp.verify_root())
+    command_sandbox._private_folder(root)
+    notes: list[str] = []
+    for entry in os.scandir(root):
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                left = _remove_tree(Path(entry.path))
+            else:                   # the audit (P3): a file or a link here is never ours to keep
+                os.unlink(entry.path)
+                left = 0
+        except Exception:  # noqa: BLE001 — one entry never stops the sweep (#1188 audit)
+            left = 1
+        if left:
+            notes.append(f"{entry.path} couldn't be removed; it stays in the verify folder, closed to other commands")
+    temp = run_temp.user_temp()          # #1190: where the copies were, not the server's own area
+    for entry in os.scandir(temp):
+        path = Path(entry.path)
+        if not _OLD_NAME.fullmatch(entry.name) or path == root:
+            continue
+        if not _old_copy(path):
+            notes.append(f"{path} is named like a copy an earlier Arslan left, but isn't certainly one: left as it is")
+            continue
+        if not _idle(path):
+            notes.append(f"{path}, a copy an earlier Arslan left, changed in the last {_OLD_IDLE_S // 3600} hours (an "
+                         "earlier Arslan's verify may still be using it): left for a later start")
+            continue
+        try:
+            try:
+                left = _remove_tree(path)
+            except Exception:  # noqa: BLE001 — one entry never stops the sweep (#1188 audit)
+                left = 1
+            if not left:
+                logger.warning("verify sweep: removed %s, a copy an earlier Arslan left", path)    # #1188 review
+                continue
+            os.rename(path, root / f"old-{entry.name}")
+            notes.append(f"{path}, a copy an earlier Arslan left, couldn't be removed: moved into the verify folder, "
+                         "closed to other commands")
+        except OSError as exc:
+            notes.append(f"{path}, a copy an earlier Arslan left, couldn't be removed or closed "
+                         f"({exc.strerror or 'failed'})")
+    for note in notes:
+        logger.warning("verify sweep: %s", note)
+    _AT_START[:] = notes
+    return notes
+
+
+def _idle(path: Path) -> bool:
+    """Neither the old copy's folder nor the project's copy in it (`_old_copy`) changed, or had its metadata changed,
+    in the last _OLD_IDLE_S, by their own entries."""
+    import time
+    since = time.time() - _OLD_IDLE_S
+    try:
+        inner = next(os.scandir(path))
+        stats = [os.lstat(path), inner.stat(follow_symlinks=False)]
+    except (OSError, StopIteration):
+        return False
+    return all(max(st.st_mtime, st.st_ctime) < since for st in stats)
+
+
+#: What `sweep` couldn't deal with, told to the next verify run once: paths in the temp folder only, and no name from
+#: inside a project.
+_AT_START: list[str] = []
+#: v0.1.64 until #1188: `tempfile.TemporaryDirectory(prefix="arslan-verify-")` in the temp folder (8 characters).
+_OLD_NAME = re.compile(r"arslan-verify-[a-z0-9_]{8}")
+
+
+def _old_copy(path: Path) -> bool:
+    """Whether `path` is certainly a copy an earlier `verify` left: by its own entry (never following a link) a folder
+    of this user's with mode 0700, as `mkdtemp` makes it, holding exactly one entry, a folder of this user's (the
+    project's copy) that isn't a link. Anything else, or anything that can't be read, is not (fail closed)."""
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700:
+            return False
+        if st.st_dev != os.stat(path.parent).st_dev:        # #1188 review (F2): not a disk mounted there
+            return False
+        fd = os.open(path, _FOLDER)
+    except OSError:
+        return False
+    try:
+        held = os.fstat(fd)
+        names = _names(fd)
+        if (held.st_dev, held.st_ino) != (st.st_dev, st.st_ino) or len(names) != 1:
+            return False
+        inner = os.stat(names[0], dir_fd=fd, follow_symlinks=False)
+        return stat.S_ISDIR(inner.st_mode) and inner.st_uid == os.getuid()
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+_libc = None
+
+
+def _c():
+    """macOS's libc with the calls `_no_flags` and `_no_acl` use; False elsewhere (no file flags or extended ACLs to
+    clear there, and no seatbelt to run verify: its tests run the copy's lifecycle on Linux too)."""
+    global _libc
+    if _libc is None and sys.platform != "darwin":
+        _libc = False
+    if _libc is None:
+        import ctypes
+        import ctypes.util
+        _libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        _libc.acl_init.restype = ctypes.c_void_p
+        _libc.acl_init.argtypes = [ctypes.c_int]
+        _libc.acl_set_fd_np.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        _libc.acl_free.argtypes = [ctypes.c_void_p]
+        _libc.setattrlistat.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.c_size_t, ctypes.c_uint32]
+    return _libc
+
+
+def _no_flags(fd: int, name: str) -> None:
+    """Clear `name`'s file flags (uchg, uappnd: they refuse its removal) without following a link: setattrlistat with
+    ATTR_CMN_FLAGS and FSOPT_NOFOLLOW, relative to the folder held, so a path past PATH_MAX is no obstacle."""
+    import ctypes
+    fields = [(n, ctypes.c_uint32) for n in ("common", "volume", "folder", "file", "fork")]
+    attrs = type("attrlist", (ctypes.Structure,), {"_fields_": [("count", ctypes.c_ushort), ("reserved", ctypes.c_uint16),
+                                                                 *fields]})(5, 0, 0x00040000, 0, 0, 0, 0)
+    flags = ctypes.c_uint32(0)
+    if not _c():
+        return
+    _c().setattrlistat(fd, os.fsencode(name), ctypes.byref(attrs), ctypes.byref(flags), 4, 0x1)
+
+
+def _no_acl(fd: int) -> None:
+    """Remove every ACL entry of what `fd` holds (an entry that denies `delete` or `delete_child` refuses a removal)."""
+    if not _c():
+        return
+    acl = _c().acl_init(0)
+    if acl:
+        try:
+            _c().acl_set_fd_np(fd, acl, 0x00000100)         # ACL_TYPE_EXTENDED
+        finally:
+            _c().acl_free(acl)
+
+
+def _unlock(fd: int, name: str, st: os.stat_result, inside: dict[tuple[int, int], int] | None = None) -> None:
+    """Make `name`, in the folder `fd` holds, removable: no flags, no ACL, and a folder its owner may list and change.
+    Best effort: what still refuses is counted as left by the caller. A link is never followed; #1190: a link's own
+    flags are cleared (`chflags -h uchg` refuses its removal; `_no_flags` never follows it), nothing else of it.
+
+    #1190: a file with more than one name (`st_nlink` > 1) is changed only when every one of its names is inside the
+    tree being removed (`inside`, the names counted there and not yet removed): `ln a b && chflags uchg a` in a run's
+    own area is cleared and removed. A file with a name outside is never changed (its mode, flags, ACL and bytes stay as
+    they are there): its name here is unlinked as it is, or, when that is refused, left and counted. A sandboxed run
+    can't hard-link or flag a file it may not write anyway (measured under the commands profile, test_private_temp_1190).
+    """
+    if stat.S_ISLNK(st.st_mode):
+        if getattr(st, "st_flags", 0):
+            _no_flags(fd, name)
+        return
+    if not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1 and (inside or {}).get((st.st_dev, st.st_ino), 0) < st.st_nlink:
+        return
+    if getattr(st, "st_flags", 0):     # macOS's stat only
+        _no_flags(fd, name)
+    try:            # a folder its owner may list and change; a file it may open (to clear its ACL)
+        os.chmod(name, 0o700 if stat.S_ISDIR(st.st_mode) else 0o600, dir_fd=fd, follow_symlinks=False)
+    except (OSError, NotImplementedError):      # Linux has no fchmodat that leaves a link alone
+        pass
+    try:
+        inner = os.open(name, _FOLDER if stat.S_ISDIR(st.st_mode) else _FILE, dir_fd=fd)
+    except OSError:
+        return
+    try:
+        _no_acl(inner)
+    finally:
+        os.close(inner)
+
+
+def _names_inside(top: int, disk: int) -> dict[tuple[int, int], int]:
+    """#1190: how many names each file with more than one name has inside the folder `top` holds, on its disk, never
+    following a link; a folder that can't be listed is made listable first (a folder has one name). Within the same
+    limits as `_remove_tree`; what is past them isn't counted, so such a file is left, never changed."""
+    counts: dict[tuple[int, int], int] = {}
+    stack = [os.dup(top)]
+    steps = 0
+    try:
+        while stack:
+            fd = stack.pop()
+            try:
+                for name in _names(fd):
+                    steps += 1
+                    if steps > _STEPS_MAX:
+                        return counts
+                    try:
+                        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if st.st_dev != disk:
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        if len(stack) < _DEPTH_MAX:
+                            try:
+                                os.chmod(name, 0o700, dir_fd=fd, follow_symlinks=False)
+                            except (OSError, NotImplementedError):
+                                pass
+                            try:
+                                stack.append(os.open(name, _FOLDER, dir_fd=fd))
+                            except OSError:
+                                pass
+                    elif not stat.S_ISLNK(st.st_mode) and st.st_nlink > 1:
+                        key = (st.st_dev, st.st_ino)
+                        counts[key] = counts.get(key, 0) + 1
+            except OSError:
+                pass
+            finally:
+                os.close(fd)
+    finally:
+        for fd in stack:
+            os.close(fd)
+    return counts
+
+
+def _remove_tree(path: Path, *, parent: int | None = None) -> int:
+    """Remove the folder `path` and everything in it, never following a link, by descriptors (a path past PATH_MAX is
+    no obstacle): each entry's flags, ACL and mode are cleared first (`_unlock`), its folder's ACL too. #1190: this is
+    what keeps a run from making its own cleanup fail (a run may set flags and ACLs in its area: refusing them in the
+    profile broke `shutil.copy2` and `copytree`, which always call chflags); also for run temps and the server's temp
+    areas (`run_temp`, `server_temp`). Returns
+    how many entries are left: refused, still being written, deeper than _DEPTH_MAX, or past _STEPS_MAX or
+    _SECONDS_MAX.
+
+    #1190: `parent`, a descriptor of the folder holding it: `path` is then a name in that folder, opened and removed
+    relative to it, so a folder above swapped for a link meanwhile can't send the removal elsewhere."""
+    try:
+        top = os.open(path, _FOLDER, dir_fd=parent)
+    except FileNotFoundError:
+        return 0
+    disk = os.fstat(top).st_dev           # #1188 review (F2): never past a mount point; what's mounted is left, counted
+    try:
+        above = os.fstat(parent).st_dev if parent is not None else os.stat(path.parent).st_dev
+    except OSError:
+        above = None
+    if above != disk:                     # the folder itself is a disk mounted there: left whole, counted
+        os.close(top)
+        return 1
+    try:
+        _no_acl(top)
+    except Exception:  # noqa: BLE001 — best effort (#1188 audit): a failing ACL step never stops the removal
+        pass
+    try:
+        inside = _names_inside(top, disk)
+    except Exception:  # noqa: BLE001 — best effort: uncounted, a file with two names is left as it is, never changed
+        inside = {}
+    stack: list[tuple[int, str]] = [(top, "")]
+    stuck: set[tuple[int, int]] = set()
+    steps = 0
+    import time
+    deadline = time.monotonic() + _SECONDS_MAX
+    try:
+        while stack:
+            fd = stack[-1][0]
+            entered = False
+            for name in _names(fd):
+                steps += 1
+                if steps > _STEPS_MAX or (steps % 1000 == 0 and time.monotonic() > deadline):
+                    return len(stuck) + 1
+                try:
+                    st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if (st.st_dev, st.st_ino) in stuck:
+                    continue
+                if st.st_dev != disk:
+                    stuck.add((st.st_dev, st.st_ino))
+                    continue
+                try:
+                    _unlock(fd, name, st, inside)
+                except Exception:  # noqa: BLE001 — best effort, as above: what still refuses is counted as left
+                    pass
+                if stat.S_ISDIR(st.st_mode):
+                    try:
+                        if len(stack) >= _DEPTH_MAX:
+                            raise OSError("too deep")
+                        stack.append((os.open(name, _FOLDER, dir_fd=fd), name))
+                    except OSError:
+                        stuck.add((st.st_dev, st.st_ino))
+                        continue
+                    entered = True
+                    break
+                try:
+                    os.unlink(name, dir_fd=fd)
+                    key = (st.st_dev, st.st_ino)
+                    if key in inside:           # one name fewer inside, and one fewer in all
+                        inside[key] -= 1
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    stuck.add((st.st_dev, st.st_ino))
+            if entered:
+                continue
+            fd, name = stack.pop()
+            here = os.fstat(fd)
+            os.close(fd)
+            try:
+                if stack:
+                    os.rmdir(name, dir_fd=stack[-1][0])
+                else:
+                    os.rmdir(path, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                stuck.add((here.st_dev, here.st_ino))
+    finally:
+        for fd, _name in stack:
+            os.close(fd)
+    return len(stuck)
 
 
 PROTECTED = ("this folder is, or holds, a place the sandbox keeps closed (Arslan's data, keys, another app's data or the "
@@ -424,9 +817,11 @@ def _result(plan: Plan, out: dict, online: bool) -> dict:
               "stderr_tail": _tail(stderr, STDERR_TAIL), "ran_on": "a copy of the folder",
               "network": "on, this once" if online else "off", "sandbox": out.get("sandbox"),
               "outside_text": OUTSIDE_TEXT}
-    for key in ("error", "code", "full_output_path", "truncated"):
+    for key in ("error", "code", "full_output_path", "truncated", "ended_left_running"):
         if key in out:
             result[key] = out[key]
+    if out.get("code") == "root_swapped" and out.get("note"):
+        result["note"] = out["note"]        # #1185 follow-up: the refused start's own note (it names the path), no other
     if out.get("net_refused"):
         # Codex round 1, F8: the run is judged at the proxy as every sandboxed run is (NET-a). The sites it refused, for
         # the tool loop's card (tool_execute, as after run_command), and what the run was told of them, as
@@ -455,7 +850,22 @@ def _result(plan: Plan, out: dict, online: bool) -> dict:
 async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: list[Path], readable: list[Path],
               conversation_id: str | None, job_id: str | None, workspace: Path | None = None) -> dict:
     """Run the project's smoke test in `folder` (resolved, inside the working folder `workspace`) once, as the module
-    says."""
+    says. #1188: what its area's cleanup couldn't remove is on the result (`cleanup`), refusals included; the cleanup
+    never raises."""
+    cleanup: list[str] = []
+    result = await _run(folder, network=network, why=why, timeout_s=timeout_s, closed=closed, readable=readable,
+                        conversation_id=conversation_id, job_id=job_id, workspace=workspace, cleanup=cleanup)
+    if cleanup:     # the audit (#1188, P6): a pass with a leftover isn't a plain pass
+        result["cleanup"] = cleanup[0]
+        result["note"] = f"{result.get('note') or ''} The run's copy wasn't fully removed: see `cleanup`.".strip()
+    if _AT_START:
+        result["cleanup_at_start"] = list(_AT_START)
+        _AT_START.clear()
+    return result
+
+
+async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: list[Path], readable: list[Path],
+               conversation_id: str | None, job_id: str | None, workspace: Path | None, cleanup: list[str]) -> dict:
     from server.services import command_sandbox, terminal_exec
     from server.services.sandbox_profile import real
     if not command_sandbox.available():
@@ -510,9 +920,15 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
         if inside:
             return _refused("protected", PROTECTED)
         held = held | _holds_closed(root, closed)       # #1182 round 1 (P3-1): by identity too, whatever the spelling
-        with tempfile.TemporaryDirectory(prefix="arslan-verify-", dir=real(Path(tempfile.gettempdir())),
-                                         ignore_cleanup_errors=True) as scratch:
-            copy = Path(scratch) / (folder.name or "project")
+        # #1188: the copy, the run's temp and its cache are in an area of its own in verify's root, which every other
+        # profile closes; the area goes when the run has ended (`_cleanup`), and what can't go stays closed until the
+        # next start's `sweep`.
+        try:
+            area = _new_area()
+        except OSError as exc:
+            return _refused("copy_failed", f"no folder to copy into ({exc}): nothing was run")
+        try:
+            copy = area / "project" / (folder.name or "project")
             try:
                 # #1182: whether the project is inside a closed folder (by identity), for its literal grant below
                 inside_any = _inside_closed(root, closed)
@@ -530,12 +946,12 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
             # seatbelt matches), never resolved again, its identity checked against the held folder right before the
             # spawn; and so is each of the caller's readable folders (`_pinned_folders`), never a path resolved again. Seatbelt matches the resolved path of what is
             # touched, so a link at or above that path never matches it; only the folder itself (or another real
-            # folder renamed to that name, by a process that may write there) is read. A project that also holds a
-            # closed folder (`held`) gets no literal: the grant comes after the closed folders' denies, so it would
-            # reopen the one it holds (only protected paths and the Trash are closed again after it, and
-            # `_overlaps_protected` refuses a project holding any other place the sandbox closes).
+            # folder renamed to that name, by a process that may write there) is read. #1185 follow-up (F1): a project
+            # that also holds a closed folder (`held`, `~/Downloads` a link to `proj/dl`) gets its literal too, and
+            # those folders are closed again after it (`closed_again`), so the grant reopens none of them; before, it
+            # got no literal and its dependency links failed (EPERM, exit 2).
             literal = None
-            if inside_any and not held:
+            if inside_any:
                 from server.services import workspace_paths
                 where = workspace_paths.fd_path(root)
                 if where is None:
@@ -544,13 +960,23 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
                 literal = root_pin.Pin(Path(where), (st.st_dev, st.st_ino))
             os.close(root)
             root = None
-            pins = [*([literal] if literal is not None else []), *_pinned_folders(readable, closed)]
+            settings_left: list[str] = []
+            pins = [*([literal] if literal is not None else []), *_pinned_folders(readable, closed, settings_left)]
             with root_pin.carried(pins):     # a swap: terminal_exec doesn't start it
                 out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
-                                              sandbox=True, closed=closed, readable=[pin.path for pin in pins])
+                                              sandbox=True, closed=closed, readable=[pin.path for pin in pins],
+                                              private=area, closed_again=sorted(held) if literal is not None else [])
             if out.get("code") == "root_swapped":       # #1182 round 1 (P3-3): said for what verify's run holds
-                out["error"] = ("not started: a folder the run writes or reads (the project's copy, the project, or a "
-                                "project folder it reads) was moved or replaced while the sandbox was starting")
+                out["error"] = ("not started: a folder the run writes or reads (the project's copy, its temp or cache "
+                                "folder, the project, or a project folder it reads) was moved or replaced while the "
+                                "sandbox was starting")
+                out["note"] = str(out.get("note") or "").replace(
+                    "so it couldn't be sure where writes would go", "so it couldn't be sure which folder it would read "
+                    "or write")
+        finally:
+            left = await asyncio.to_thread(_cleanup, area)
+            if left is not None:
+                cleanup.append(left)
     finally:
         if root is not None:
             os.close(root)
@@ -564,4 +990,8 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
     if held:
         result["left_out"] = (f"{len(held)} folder(s) the user keeps closed (Settings: Desktop, Documents, "
                               "Downloads is off) were not copied")
+    if settings_left:
+        result["project_folders_left_out"] = (
+            "these project folders from Settings weren't given to the run: each holds, or is inside, a folder the "
+            "sandbox keeps closed, or that couldn't be checked: " + ", ".join(settings_left))
     return result

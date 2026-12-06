@@ -353,6 +353,12 @@ async def lifespan(app: FastAPI):
     app.state.shutdown_complete = False
     from pathlib import Path
 
+    # #1190: first, before anything opens SQLite or starts a child (MCP, the scheduler, ...): the server's temp moves
+    # into an area of its own, which every profile closes. A failure stops the start (the server's temp would stay
+    # where every sandboxed command reads it). Already done in the packaged entry; idempotent.
+    from server.services import server_temp
+    server_temp.install()
+
     from server import auth, token_bootstrap
     from server.config import settings
     from server.db.session import AsyncSessionLocal
@@ -375,6 +381,17 @@ async def lifespan(app: FastAPI):
 
     from server.services.storage_boot import initialize
     await initialize(engine)
+
+    # #1193: each active project's folder recorded under the rule before any command, request or MCP server starts (a
+    # record a project no longer matches is removed). Best-effort: a failure leaves folders unrecorded, so not reopened.
+    try:
+        from server.services import project_folders
+
+        async with AsyncSessionLocal() as folders_session:
+            await project_folders.startup(folders_session)
+            await folders_session.commit()
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("project folders were not recorded at boot (non-fatal): %s", exc)
 
     from server.services import native_locale
 
@@ -405,6 +422,12 @@ async def lifespan(app: FastAPI):
         run_temp.sweep()
     except Exception as exc:  # noqa: BLE001 — must never block boot
         logger.warning("run temp folders of the last start were not swept at boot (non-fatal): %s", exc)
+    try:        # #1188: verify's root made (every profile holds it closed) and the areas a cleanup left removed
+        from server.services import project_verify
+
+        project_verify.sweep()
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("verify areas of the last start were not swept at boot (non-fatal): %s", exc)
 
     from server.registry.seeder import seed_registry
 

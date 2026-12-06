@@ -65,7 +65,7 @@ const en: Messages = {
   editPlan: "Change the plan", pause: "Pause", resume: "Resume", markDone: "Mark done", drop: "Drop", reopen: "Reopen",
   dropTitle: "Drop this project?", dropBody: "It moves to Dropped. You can reopen it any time.",
   untitled: "Untitled conversation", noConversations: "No conversations in this project yet.",
-  noFolder: "No folder set. Set one in Settings.", missingFolder: "The folder {{folder}} does not exist.", truncated: "Showing the first {{count}}.",
+  noFolder: "No folder set. Set one in Settings.", missingFolder: "The folder {{folder}} does not exist.", folderChanged: "This folder was replaced or became a link since you chose it, so Arslan doesn't open it. Choose Edit project, check the folder and save.", truncated: "Showing the first {{count}}.",
   materialsBody_one: "{{count}} collection is this project's material.", materialsBody_other: "{{count}} collections are this project's material.",
   chooseMaterials: "Choose materials", typeLabel: "Type", editProject: "Edit project",
 };
@@ -133,7 +133,7 @@ const zh: Messages = {
   editPlan: "改计划", pause: "暂停", resume: "继续", markDone: "标成完成", drop: "放弃", reopen: "重新打开",
   dropTitle: "放弃这个项目？", dropBody: "它会放到「放弃」里，随时能重新打开。",
   untitled: "未命名对话", noConversations: "这个项目里还没有对话。",
-  noFolder: "还没设文件夹，在「设定」里设。", missingFolder: "文件夹 {{folder}} 不存在。", truncated: "只显示前 {{count}} 个。",
+  noFolder: "还没设文件夹，在「设定」里设。", missingFolder: "文件夹 {{folder}} 不存在。", folderChanged: "这个文件夹在你选定之后被替换或变成了链接，Arslan 不会打开它。点「编辑项目」，确认文件夹后保存。", truncated: "只显示前 {{count}} 个。",
   materialsBody: "{{count}} 个资料集是这个项目的资料。", chooseMaterials: "选资料", typeLabel: "类型", editProject: "编辑项目",
 };
 
@@ -200,7 +200,7 @@ const ja: Messages = {
   editPlan: "計画を変える", pause: "一時停止", resume: "再開", markDone: "完了にする", drop: "中止", reopen: "再開する",
   dropTitle: "このプロジェクトを中止しますか？", dropBody: "「中止」に移ります。いつでも再開できます。",
   untitled: "無題の会話", noConversations: "このプロジェクトにはまだ会話がありません。",
-  noFolder: "フォルダ未設定です。設定で指定してください。", missingFolder: "フォルダ {{folder}} がありません。", truncated: "最初の {{count}} 件を表示。",
+  noFolder: "フォルダ未設定です。設定で指定してください。", missingFolder: "フォルダ {{folder}} がありません。", folderChanged: "このフォルダは選んだ後に置き換えられたかリンクになったため、Arslan は開きません。「プロジェクトを編集」でフォルダを確認して保存してください。", truncated: "最初の {{count}} 件を表示。",
   materialsBody: "{{count}} 個のコレクションがこのプロジェクトの資料です。", chooseMaterials: "資料を選ぶ", typeLabel: "種類", editProject: "プロジェクトを編集",
 };
 
@@ -268,7 +268,7 @@ const es: Messages = {
   editPlan: "Cambiar el plan", pause: "Pausar", resume: "Reanudar", markDone: "Marcar como hecho", drop: "Abandonar", reopen: "Reabrir",
   dropTitle: "¿Abandonar este proyecto?", dropBody: "Pasa a Abandonados. Puedes reabrirlo cuando quieras.",
   untitled: "Conversación sin título", noConversations: "Aún no hay conversaciones en este proyecto.",
-  noFolder: "Sin carpeta. Ponla en Ajustes.", missingFolder: "La carpeta {{folder}} no existe.", truncated: "Se muestran los primeros {{count}}.",
+  noFolder: "Sin carpeta. Ponla en Ajustes.", missingFolder: "La carpeta {{folder}} no existe.", folderChanged: "Esta carpeta se reemplazó o pasó a ser un enlace después de elegirla, así que Arslan no la abre. Pulsa Editar proyecto, revisa la carpeta y guarda.", truncated: "Se muestran los primeros {{count}}.",
   materialsBody_one: "{{count}} colección es el material de este proyecto.", materialsBody_other: "{{count}} colecciones son el material de este proyecto.",
   chooseMaterials: "Elegir materiales", typeLabel: "Tipo", editProject: "Editar proyecto",
 };
@@ -337,7 +337,7 @@ const de: Messages = {
   editPlan: "Plan ändern", pause: "Pausieren", resume: "Fortsetzen", markDone: "Als fertig markieren", drop: "Abbrechen", reopen: "Wieder öffnen",
   dropTitle: "Dieses Projekt abbrechen?", dropBody: "Es kommt zu Abgebrochen. Du kannst es jederzeit wieder öffnen.",
   untitled: "Gespräch ohne Titel", noConversations: "Noch keine Gespräche in diesem Projekt.",
-  noFolder: "Kein Ordner gesetzt. Setze ihn in den Einstellungen.", missingFolder: "Der Ordner {{folder}} existiert nicht.", truncated: "Die ersten {{count}} werden gezeigt.",
+  noFolder: "Kein Ordner gesetzt. Setze ihn in den Einstellungen.", missingFolder: "Der Ordner {{folder}} existiert nicht.", folderChanged: "Dieser Ordner wurde nach deiner Auswahl ersetzt oder ist jetzt ein Link, daher öffnet Arslan ihn nicht. Wähle „Projekt bearbeiten“, prüfe den Ordner und speichere.", truncated: "Die ersten {{count}} werden gezeigt.",
   materialsBody_one: "{{count}} Sammlung ist das Material dieses Projekts.", materialsBody_other: "{{count}} Sammlungen sind das Material dieses Projekts.",
   chooseMaterials: "Material wählen", typeLabel: "Typ", editProject: "Projekt bearbeiten",
 };
@@ -406,7 +406,7 @@ const fr: Messages = {
   editPlan: "Changer le plan", pause: "Mettre en pause", resume: "Reprendre", markDone: "Marquer terminé", drop: "Abandonner", reopen: "Rouvrir",
   dropTitle: "Abandonner ce projet ?", dropBody: "Il passe dans Abandonnés. Vous pouvez le rouvrir à tout moment.",
   untitled: "Conversation sans titre", noConversations: "Pas encore de conversation dans ce projet.",
-  noFolder: "Aucun dossier. Choisissez-en un dans Réglages.", missingFolder: "Le dossier {{folder}} n’existe pas.", truncated: "Les {{count}} premiers sont affichés.",
+  noFolder: "Aucun dossier. Choisissez-en un dans Réglages.", missingFolder: "Le dossier {{folder}} n’existe pas.", folderChanged: "Ce dossier a été remplacé ou est devenu un lien depuis votre choix, donc Arslan ne l’ouvre pas. Choisissez Modifier le projet, vérifiez le dossier et enregistrez.", truncated: "Les {{count}} premiers sont affichés.",
   materialsBody_one: "{{count}} collection est le matériel de ce projet.", materialsBody_other: "{{count}} collections sont le matériel de ce projet.",
   chooseMaterials: "Choisir les documents", typeLabel: "Type", editProject: "Modifier le projet",
 };
