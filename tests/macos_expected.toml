@@ -533,6 +533,13 @@ markers = 10
 cases = 15
 xfail = 0
 
+# v0.1.66 (#1187): every cell of the name trades (who x held x form x entry x edit, plus the folder modes) keeps
+# the four properties, through real git.
+["server/test_name_trades_generated_1187.py"]
+markers = 1
+cases = 432
+xfail = 0
+
 ["server/test_ocr_fallback.py"]
 markers = 3
 cases = 3
@@ -566,8 +573,8 @@ xfail = 0
 
 # v0.1.66 (#1187): no git setting written through a link; the fallback; held folders released and never inherited.
 ["server/test_put_back_held_1187.py"]
-markers = 24
-cases = 34
+markers = 27
+cases = 39
 xfail = 0
 
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check

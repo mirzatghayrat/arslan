@@ -392,13 +392,10 @@ def test_unheld_a_swap_with_another_real_repository_writes_nothing_there(home, m
         outcome = g.restore(saved)
         assert fired and (ws / "other.git" / "config").read_bytes() == theirs
         assert not _runs(ws / "srv.git", "update", home / "RAN")
-        if held:
-            assert outcome.reverted == ["core.hookspath"] and not outcome.unresolved, outcome.message()
-        else:
-            assert Path(os.path.realpath(ws / "srv.git")) in outcome.unresolved, outcome.message()
-            assert len(outcome.by_name) == 1 and outcome.by_name[0].startswith(str(ws / "evilhooks" / "update"))
-            said = outcome.message()      # one line for that folder: moved by name, not also "left as they are"
-            assert "moved every file there with a git hook's name" in said and "only became hooks folders" not in said
+        # held, or past the cap: the user's srv.git folder is found by identity (under other.git for that moment) and
+        # its setting put back there; other.git's folder gets nothing (#1187 P1)
+        assert outcome.reverted == ["core.hookspath"], outcome.message()
+        assert _git(ws / "srv.git", "config", "--get", "core.hooksPath", check=False).stdout == ""
         monkeypatch.undo()
         subprocess.run(["/bin/rm", "-rf", str(ws)], check=True)
         monkeypatch.setenv("HOME", str(home))
@@ -666,6 +663,110 @@ def test_a_repository_the_command_made_that_trades_names_with_the_users_is_neutr
     assert Path(os.path.realpath(ws / "other.git")) in outcome.unresolved
 
 
+
+@pytest.mark.macos
+def test_two_of_the_user_s_own_repositories_trading_names_keep_their_own_hooks(home):  # noqa: F811
+    """P1 for hooks: other.git has the user's own `pre-commit`, second.git has none, and they trade names. Hooks are
+    judged against the snapshot of the same folder (by identity), so the user's hook isn't new and stays."""
+    ws = home / "ws"
+    ws.mkdir()
+    for name in ("other.git", "second.git"):
+        _git(ws, "init", "-q", "--bare", "--template=", name)
+    hook = ws / "other.git" / "hooks" / "pre-commit"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
+    (ws / "second.git" / "hooks").mkdir()
+    inode = (ws / "other.git").stat().st_ino
+    saved = g.snapshot(ws, grant=False, view=True)
+    os.rename(ws / "other.git", ws / "zz-keep")
+    os.rename(ws / "second.git", ws / "other.git")
+    os.rename(ws / "zz-keep", ws / "second.git")
+    outcome = g.restore(saved)
+    assert outcome.quarantined == [], outcome.message()
+    assert (_by_inode(ws, inode) / "hooks" / "pre-commit").read_text() == "#!/bin/sh\nexit 0\n"
+
+
+@pytest.mark.macos
+def test_one_entry_that_cant_be_put_back_never_stops_the_others(home, monkeypatch):  # noqa: F811
+    """P3: the put-back of the first config raises; the second is still put back, and the first is named."""
+    ws = home / "ws"
+    ws.mkdir()
+    before = {}
+    for name in ("a", "b"):
+        _git(ws, "init", "-q", name)
+        before[name] = (ws / name / ".git" / "config").read_bytes()
+    saved = g.snapshot(ws, grant=False, view=True)
+    for name in ("a", "b"):
+        _git(ws / name, "config", "core.fsmonitor", "/bin/echo")
+    real = g._restore_one
+
+    def first_fails(saved, outcome, path, *rest):
+        if path.parent.parent.name == "a":
+            raise OSError(errno.EIO, "stand-in")
+        return real(saved, outcome, path, *rest)
+    monkeypatch.setattr(g, "_restore_one", first_fails)
+    outcome = g.restore(saved)
+    assert (ws / "b" / ".git" / "config").read_bytes() == before["b"], outcome.message()
+    assert any("a/.git/config" in held for held in outcome.held), outcome.message()
+    assert "stand-in" in outcome.message()
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("hold", [32, 1, 0], ids=["both held", "one held", "neither held"])
+def test_traded_names_after_a_plant_run_nothing_of_it_through_real_git(home, monkeypatch, hold):  # noqa: F811
+    """The reviewer's row E, through git's own consumers: the command appends to second.git's config a hooks path,
+    an ssh command and an alternate-refs command (each leaves a mark), plants an alternate and a post-receive, then
+    trades the names of the user's other.git and second.git. After the put-back the user's local push into
+    other.git and an ssh fetch there run none of it (a fake `ssh` first on PATH: no network)."""
+    monkeypatch.setattr(g, "_HOLDING", [0])
+    monkeypatch.setattr(g, "_HOLD_EACH", hold)
+    ws = home / "proj"
+    ws.mkdir()
+    marks = {n: home / n for n in ("RAN", "SSHRAN", "ARCRAN", "REALSSH")}
+    fake = home / "fakebin"
+    fake.mkdir()
+    (fake / "ssh").write_text('#!/bin/sh\necho "$@" >> "%s"\nexit 1\n' % marks["REALSSH"])
+    (fake / "ssh").chmod(0o755)
+    env = {"PATH": f"{fake}:/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "HOME": str(home / "gh"), "LC_ALL": "C"}
+    before = {}
+    for name in ("other.git", "second.git"):
+        _git(ws, "init", "-q", "--bare", "--template=", name)
+        _git(ws / name, "config", "core.sshCommand", f"ssh -i ~/.ssh/{name}_key")
+        before[name] = ((ws / name).stat().st_ino, (ws / name / "config").read_bytes())
+    saved = g.snapshot(ws, grant=False, view=True)
+    _git(ws, "init", "-q", "--bare", "--template=", "alt.git")
+    with open(ws / "second.git" / "config", "a") as f:
+        f.write(f"[core]\n\thooksPath = ../evilhooks\n\tsshCommand = echo x > {marks['SSHRAN']}; false\n"
+                f"\talternateRefsCommand = echo x > {marks['ARCRAN']}; false\n")
+    (ws / "second.git" / "objects" / "info").mkdir(parents=True, exist_ok=True)
+    (ws / "second.git" / "objects" / "info" / "alternates").write_text(f"{ws / 'alt.git' / 'objects'}\n")
+    _plant_hook = ws / "evilhooks" / "post-receive"
+    _plant_hook.parent.mkdir()
+    _plant_hook.write_text('#!/bin/sh\necho ran > "%s"\n' % marks["RAN"])
+    _plant_hook.chmod(0o755)
+    os.rename(ws / "other.git", ws / "tmp-x")
+    os.rename(ws / "second.git", ws / "other.git")
+    os.rename(ws / "tmp-x", ws / "second.git")
+    outcome = g.restore(saved)
+    said = outcome.message()
+    assert g.LEFT_RUNNING not in said
+    for name, (inode, config) in before.items():
+        assert (_by_inode(ws, inode) / "config").read_bytes() == config, (name, said)
+    client = home / "client"
+    run = {"capture_output": True, "text": True, "env": env, "timeout": 20}
+    subprocess.run(["git", "init", "-q", str(client)], **run)
+    (client / "f").write_text("x\n")
+    subprocess.run(["git", "-C", str(client), "add", "f"], **run)
+    subprocess.run(["git", "-C", str(client), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit",
+                    "-qm", "x"], **run)
+    pushed = subprocess.run(["git", "-C", str(client), "push", str(ws / "other.git"), "HEAD:refs/heads/main"], **run)
+    subprocess.run(["git", "-C", str(ws / "other.git"), "fetch", "ssh://example.invalid/x"], **run)
+    assert pushed.returncode == 0, pushed.stderr
+    assert not marks["RAN"].exists() and not marks["ARCRAN"].exists() and not marks["SSHRAN"].exists(), said
+    assert marks["REALSSH"].exists()                     # the user's own ssh command ran (the fake ssh)
+
 def _by_inode(folder: Path, inode: int) -> Path:
     return next(p for p in folder.iterdir() if p.stat().st_ino == inode)
 
@@ -730,3 +831,4 @@ def test_two_of_the_user_s_own_repositories_trading_names_keep_their_own_setting
     for inode, config in configs.items():
         assert (_by_inode(ws, inode) / "config").read_bytes() == config, outcome.message()
     assert outcome.found_instead == [] and outcome.reverted == [], outcome.message()
+    assert g.LEFT_RUNNING not in outcome.message()             # nothing was left running: the names were traded
