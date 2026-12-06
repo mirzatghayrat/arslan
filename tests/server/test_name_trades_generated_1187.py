@@ -25,9 +25,10 @@ EVIL = {"core.hooksPath": "../evilhooks", "core.sshCommand": "sh -c evil-ssh", "
 CELLS = list(itertools.product(["nobody", "traded", "aside", "users"], ["held", "cap"], ["bare", "tree"],
                                ["file", "second", "link", "oversize", "folder", "fifo", "socket", "gone"],
                                ["none", "user", "third"], ["plain"]))
-#: The reviewer's P2 cells: the folder found under the user's name may be searched but not read (0o311, 0o111).
+#: The reviewer's P2 cells: the folder found under the user's name may be searched but not read (0o311, 0o111), or
+#: not even searched (0o000: the walk fails closed, nothing raises out of it, and it is said).
 CELLS += list(itertools.product(["traded", "aside"], ["held", "cap"], ["bare", "tree"], ["file", "link", "second"],
-                                ["none"], ["0o311", "0o111"]))
+                                ["none"], ["0o311", "0o111", "0o000"]))
 
 
 def _git(cwd: Path, *args, home: Path):
@@ -167,8 +168,10 @@ def test_every_cell_keeps_the_four_properties(tmp_path, monkeypatch, who, held, 
     assert not [name for name in opened if name.startswith("realcfg-")]      # a link's target is never opened
     assert {t: t.read_bytes() for t in targets} == target_bytes                # and keeps its bytes
     if mode != "plain":
-        assert oct(gitdir(ws / "other.git").stat().st_mode & 0o777) == mode   # the folder's mode is as it was
+        assert oct(gitdir(ws / "other.git").stat().st_mode & 0o777) == oct(int(mode, 8))   # its mode is as it was
     said = outcome.message()
+    if mode == "0o000":
+        assert outcome.unchecked and "couldn't look through" in said, said     # fail closed, and said
     listed = _git(ws / "other.git", "config", "--list", home=home)
     assert listed is not None, said                                 # P4
     assert "evil" not in listed.stdout, (listed.stdout, said)        # P2: none of the command's settings

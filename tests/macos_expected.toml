@@ -537,7 +537,7 @@ xfail = 0
 # the four properties, through real git.
 ["server/test_name_trades_generated_1187.py"]
 markers = 1
-cases = 432
+cases = 456
 xfail = 0
 
 ["server/test_ocr_fallback.py"]
