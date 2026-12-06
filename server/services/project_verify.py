@@ -578,8 +578,13 @@ def _unlock(fd: int, name: str, st: os.stat_result) -> None:
     """Make `name`, in the folder `fd` holds, removable: no flags, no ACL, and a folder its owner may list and change.
     Best effort: what still refuses is counted as left by the caller. Every inode here is the run's own: its sandbox
     can't hard-link a file from anywhere it may not write (measured, `test_verify_private_1188`), and a file with
-    another name somewhere (`st_nlink` > 1) is left as it is all the same; a link is never followed."""
-    if stat.S_ISLNK(st.st_mode) or (not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1):
+    another name somewhere (`st_nlink` > 1) is left as it is all the same; a link is never followed. #1190: a link's
+    own flags are cleared (`chflags -h uchg` refuses its removal; `_no_flags` never follows it), nothing else of it."""
+    if stat.S_ISLNK(st.st_mode):
+        if getattr(st, "st_flags", 0):
+            _no_flags(fd, name)
+        return
+    if not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1:
         return
     if getattr(st, "st_flags", 0):     # macOS's stat only
         _no_flags(fd, name)
@@ -600,9 +605,10 @@ def _unlock(fd: int, name: str, st: os.stat_result) -> None:
 
 def _remove_tree(path: Path) -> int:
     """Remove the folder `path` and everything in it, never following a link, by descriptors (a path past PATH_MAX is
-    no obstacle): each entry's flags, ACL and mode are cleared first (`_unlock`), its folder's ACL too. The run's own
-    profile already refuses it ACLs and flags, so this is for an area left by an earlier version or made some other way;
-    a folder made unlistable (`chmod 000`) is the case a run can still make. Returns
+    no obstacle): each entry's flags, ACL and mode are cleared first (`_unlock`), its folder's ACL too. #1190: this is
+    what keeps a run from making its own cleanup fail (a run may set flags and ACLs in its area: refusing them in the
+    profile broke `shutil.copy2` and `copytree`, which always call chflags); also for run temps and the server's temp
+    areas (`run_temp`, `server_temp`). Returns
     how many entries are left: refused, still being written, deeper than _DEPTH_MAX, or past _STEPS_MAX or
     _SECONDS_MAX."""
     try:

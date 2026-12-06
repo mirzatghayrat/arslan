@@ -553,8 +553,8 @@ xfail = 0
 # v0.1.66 (#1190): real seatbelt rows for the closed temp roots: another run's temp, the server's temp area,
 # the outside floor, run_python, ssh, the git guard's view, and a socket in an area under the real temp folder.
 ["server/test_private_temp_1190.py"]
-markers = 9
-cases = 9
+markers = 14
+cases = 14
 xfail = 0
 
 # 2026-09-19: actual loopback restricted trial at the macOS packaged path.
@@ -724,8 +724,8 @@ xfail = 0
 
 # v0.1.66 (#1188): verify's copy, temp and cache are closed to every other profile, during the run and after it.
 ["server/test_verify_private_1188.py"]
-markers = 29
-cases = 33
+markers = 30
+cases = 35
 xfail = 0
 
 # v0.1.66 (#1182): verify's run gets only the copy, its dependency folders links; real seatbelt, macOS only.

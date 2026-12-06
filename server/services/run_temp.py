@@ -21,7 +21,6 @@ import hashlib
 import itertools
 import logging
 import os
-import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -49,8 +48,9 @@ def user_temp() -> Path:
     if _anchor is not None:
         return _anchor
     temp = real(tempfile.gettempdir())
+    from server.services.server_temp import is_root_name
     for folder in (temp, *temp.parents):
-        if folder.name.startswith(SERVER_PREFIX):
+        if is_root_name(folder.name):           # a server temp root's exact name, nothing merely starting like it
             return folder.parent
     return temp
 
@@ -198,7 +198,14 @@ def _alive(group: int) -> bool:
 
 
 def _remove(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)          # never follows a link the command left inside
+    """#1190: by descriptors, each entry's flags and ACL cleared first, never following a link the command left
+    inside (`project_verify._remove_tree`), so a command can't make its run's cleanup fail by `chflags uchg` or an ACL
+    (the profile no longer refuses those: a deny of them broke `shutil.copy2`). What is left keeps its record, so the
+    next start's sweep tries again; it is logged."""
+    from server.services.project_verify import _remove_tree
+    if _remove_tree(path):
+        logger.warning("run temp: %s couldn't be removed whole; the next start tries again", path)
+        return
     _record(path).unlink(missing_ok=True)
 
 

@@ -200,8 +200,9 @@ def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Pa
     Each is named as a subpath whether or not it is there yet, so a process started before it is made is closed out of
     it too. A root's own metadata stays readable (a step on the way to an own area), its listing doesn't. An own area
     must be strictly inside its root, or it reopens nothing (`_own_areas`): a profile that can't name its own area gets
-    none, never the root. Nothing in an own area may get an ACL or a file flag, so a process can't make its cleanup
-    fail. The base and each preset call this after all their allows, just before `close_trash` (the Trash stays the last
+    none, never the root. A process may set flags and ACLs in its own area as anywhere it writes (#1190: refusing them
+    broke `shutil.copy2` and `copytree`, which always call chflags); its cleanup clears them first, outside the sandbox
+    (`project_verify._remove_tree`), so they can't make it fail. The base and each preset call this after all their allows, just before `close_trash` (the Trash stays the last
     rule), so no grant reopens a root; `test_private_temp_1190` walks every function that writes a profile."""
     owns = {"own_run": [own_run], "own_verify": [own_verify], "own_server": list(own_server)}
     for name, root in private_roots().items():
@@ -212,8 +213,6 @@ def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Pa
         rules.deny("file-read-data file-write* file-map-executable", literal(root))
         rules.deny("process-exec", inside)
         rules.deny("network-outbound", inside)
-        if areas:
-            rules.deny("file-write-acl file-write-flags", *(subpath(area) for area in areas))
 
 
 def trash_paths(home: Path | None = None, *, volumes: Path = Path("/Volumes")) -> list[Path]:

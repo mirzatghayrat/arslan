@@ -434,34 +434,165 @@ def _old_area(root: Path, name: str, age_s: float) -> Path:
     return path
 
 
+_HOLD = ("import fcntl,os,sys,time\n"
+         "fd=os.open(sys.argv[1], os.O_RDONLY|os.O_DIRECTORY)\n"
+         "fcntl.flock(fd, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(60)")
+
+
+def _holder(folder: Path) -> subprocess.Popen:
+    """Another live process holding `folder`'s lock, as a running server holds its area."""
+    holder = subprocess.Popen([sys.executable, "-c", _HOLD, str(folder)], stdout=subprocess.PIPE, text=True)
+    assert holder.stdout.readline().strip() == "held"
+    return holder
+
+
 def test_the_sweep_removes_dead_areas_and_leaves_live_and_recent_ones_never_following_a_link(box, tmp_path):
     root = run_temp.server_root().resolve()
     dead = _old_area(root, "dead0001", 3600)
     recent = _old_area(root, "recent01", 10)
     live = _old_area(root, "live0001", 3600)
-    holder = subprocess.Popen([sys.executable, "-c", "import fcntl,os,sys,time\n"
-                               "fd=os.open(sys.argv[1], os.O_RDWR|os.O_CREAT, 0o600)\n"
-                               "fcntl.flock(fd, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(60)",
-                               str(root / "live0001.lock")], stdout=subprocess.PIPE, text=True)
+    holder = _holder(live)
     try:
-        assert holder.stdout.readline().strip() == "held"
         target = tmp_path / "target"
         target.mkdir()
         (target / "keep").write_text("KEEP")
         (root / "link0001").symlink_to(target)
         (root / "file0001").write_text("x")
-        (root / "gone0001.lock").write_text("")
+        os.symlink(target / "keep", dead / "out")                                   # a link inside a dead area
+        os.chflags(dead / "f", 0x2)                                                 # uchg: cleared, then removed
+        os.utime(dead, (time.time() - 3600, time.time() - 3600))                    # old again after the link
         removed = server_temp.sweep(root)
         assert sorted(removed) == ["dead0001", "file0001", "link0001"], removed
-        assert not dead.exists() and not (root / "dead0001.lock").exists()
+        assert not dead.exists()
         assert live.is_dir() and recent.is_dir() and box["area"].is_dir()          # live, recent, and our own
         assert (target / "keep").read_text() == "KEEP"                             # not followed
-        assert not (root / "gone0001.lock").exists()                               # a lock with no area
-        assert (root / "live0001.lock").exists()
     finally:
         holder.kill()
         holder.wait()
     assert "live0001" in server_temp.sweep(root, now=time.time() + 7200)           # once its holder is gone
+
+
+def test_a_second_install_never_takes_a_live_area_whatever_happened_beside_it(box):
+    """The audit's row: liveness is the area folder's own lock, not a name beside it. Another process's live area, old
+    and with a stray lock file of the old scheme beside it removed, is kept by a second start's install."""
+    root = run_temp.server_root().resolve()
+    live = _old_area(root, "other001", 3600)
+    (root / "other001.lock").write_text("")
+    holder = _holder(live)
+    try:
+        (root / "other001.lock").unlink()
+        server_temp._reset_for_tests()
+        run_temp._reset_for_tests()
+        second = server_temp.install()
+        assert live.is_dir() and (live / "f").read_text() == "OLD" and second != live
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+@pytest.mark.macos
+@MAC
+async def test_an_area_removed_under_a_live_server_is_made_again_and_its_helpers_work(box, tmp_path, monkeypatch):
+    """The audit's row: the area removed (dirhelper after 3 days unused, or anything else): `tempfile` refuses until
+    the keeper's next tick (closed, never somewhere else), which makes it again at the same path, locked and private;
+    then ssh's profile, run_python and a backup work."""
+    import shutil
+    area = box["area"]
+    shutil.rmtree(area)
+    with pytest.raises(FileNotFoundError):
+        tempfile.mkdtemp(prefix="arslan-ssh-")
+    assert server_temp.keep() is True
+    assert area.is_dir() and (os.lstat(area).st_mode & 0o777) == 0o700
+    assert server_temp.keep() is False                                         # kept, not made again
+    holder = subprocess.run([sys.executable, "-c", _HOLD.replace("fcntl.LOCK_EX)", "fcntl.LOCK_EX|fcntl.LOCK_NB)"),
+                             str(area)], capture_output=True, text=True, timeout=10)
+    assert holder.returncode != 0 and "BlockingIOError" in holder.stderr        # locked by this process again
+    from server.services import backup, ssh_exec
+    key = _server_file("arslan-ssh-", "id_ed25519", "KEY-CANARY")
+    home = Path(tempfile.mkdtemp(prefix="arslan-sshrun-"))
+    read = subprocess.run(["/usr/bin/sandbox-exec", "-p", ssh_exec.ssh_profile([home, key.parent]), "/bin/cat",
+                           str(key)], capture_output=True, text=True)
+    assert "KEY-CANARY" in read.stdout
+    monkeypatch.setattr(code_sandbox, "_env_cache", (sys.executable, "test-env"))
+    out = await code_sandbox.run_python("print('OK-AGAIN')", timeout_s=30)
+    assert out.get("ok") and "OK-AGAIN" in out["stdout"], out
+    import sqlite3
+    data = tmp_path / "bk"
+    data.mkdir()
+    with sqlite3.connect(data / "arslan.db") as db:
+        db.execute("create table t (x)")
+    assert backup.create(data, tmp_path / "out.zip")["files"] >= 1
+
+
+# ── copies into a process's own temp (flags and ACLs are its own) ────────────
+
+_COPIES = ("import os, shutil\n"
+           "t = os.environ['TMPDIR']\n"
+           "open('src.txt','w').write('C'); os.makedirs('srcdir/sub', exist_ok=True); open('srcdir/sub/f','w').write('C')\n"
+           "shutil.copy2('src.txt', os.path.join(t, 'a.txt'))\n"
+           "shutil.copytree('srcdir', os.path.join(t, 'tree'))\n"
+           "print('COPIED', open(os.path.join(t, 'tree/sub/f')).read())\n")
+
+
+@pytest.mark.macos
+@MAC
+async def test_copy2_copytree_and_cp_p_work_in_a_command_s_own_temp(box):
+    """The audit's row (a): `shutil.copy2` and `copytree` call chflags, which a deny of file-write-flags refused (EPERM).
+    In a sandboxed command's $TMPDIR they work, and so do `cp -p` and `cp -a`."""
+    (box["a"] / "copies.py").write_text(_COPIES)
+    got = await _command(box, "a", 9401, f"{sys.executable} copies.py && echo x > s2 && cp -p s2 \"$TMPDIR/p\" && "
+                                         "cp -a s2 \"$TMPDIR/q\" && echo CP-OK")
+    assert "COPIED C" in got["stdout"] and "CP-OK" in got["stdout"], got
+    run_temp.finish(9401)
+
+
+@pytest.mark.macos
+@MAC
+async def test_npm_install_with_its_cache_and_temp_in_the_command_s_temp(box):
+    import shutil
+    npm = shutil.which("npm")
+    if npm is None:
+        pytest.skip("no npm")
+    pkg = box["a"] / "pkg"
+    pkg.mkdir()
+    (pkg / "package.json").write_text('{"name": "local-pkg-1190", "version": "1.0.0"}')
+    (pkg / "index.js").write_text("module.exports = 1;\n")
+    (box["a"] / "app").mkdir()
+    line = (f'export PATH="{Path(npm).parent}:$PATH" npm_config_cache="$TMPDIR/npm" && cd app && '
+            '"$(command -v npm)" init -y >/dev/null && npm install --offline --no-audit --no-fund ../pkg && '
+            'cp -p package.json "$TMPDIR/pj" && echo NPM-OK')
+    got = await _command(box, "a", 9402, line)
+    assert "NPM-OK" in got["stdout"], got
+    run_temp.finish(9402)
+
+
+@pytest.mark.macos
+@MAC
+def test_run_python_copies_with_copy2_in_its_scratch(box, monkeypatch):
+    """The audit's row (c)."""
+    monkeypatch.setattr(code_sandbox, "_env_cache", (sys.executable, "test-env"))
+    out = asyncio.run(code_sandbox.run_python(_COPIES.replace("os.environ['TMPDIR']", "os.getcwd()"), timeout_s=30))
+    assert out.get("ok") and "COPIED C" in out["stdout"], out
+
+
+@pytest.mark.macos
+@MAC
+async def test_flags_and_acls_a_run_sets_deep_and_through_a_link_never_block_its_cleanup(box):
+    """The audit's row (d), for a run's temp: uchg and a deny-delete ACL on files and folders, deep, and a link it made
+    to a file outside (uchg on the link itself). The run's end removes all of it, never following the link out."""
+    outside = box["b"] / "outside.txt"
+    outside.write_text("OUTSIDE-KEEP")
+    line = ('cd "$TMPDIR" && mkdir -p a/b/c && echo x > a/b/c/f && echo y > a/g && '
+            f"ln -s '{outside}' a/b/out && /usr/bin/chflags uchg a/b/c/f a/b/c && /usr/bin/chflags -h uchg a/b/out && "
+            "/bin/chmod +a 'everyone deny delete,delete_child' a/b && /bin/chmod +a 'everyone deny delete' a/g && "
+            'echo SET "$TMPDIR"')
+    got = await _command(box, "a", 9403, line)
+    assert "SET" in got["stdout"], got                                       # CONTROL: the command set them all
+    folder = Path(got["stdout"].split("SET", 1)[1].strip())
+    assert (folder / "a" / "b" / "c" / "f").exists()
+    run_temp.finish(9403)
+    assert not folder.exists(), "the run's temp outlived it"
+    assert outside.read_text() == "OUTSIDE-KEEP" and not os.stat(outside).st_flags
 
 
 def test_the_server_temp_root_must_be_a_folder_of_ours(box, tmp_path, monkeypatch):
@@ -479,11 +610,15 @@ def test_the_server_temp_root_must_be_a_folder_of_ours(box, tmp_path, monkeypatc
     assert list(target.iterdir()) == [] and tempfile.tempdir == str(box["temp"])
 
 
-def test_an_inherited_temp_inside_an_area_anchors_the_roots_above_it(box):
-    """A child of the server inherits TMPDIR=<area>: its roots are still the per-user temp folder's, never nested."""
+def test_an_inherited_temp_inside_an_area_anchors_the_roots_above_it(box, monkeypatch):
+    """A child of the server inherits TMPDIR=<area>: its roots are still the per-user temp folder's, never nested.
+    Only a server root's exact name counts (the audit's P3): a folder merely starting with `arslan-s-` doesn't."""
     run_temp._reset_for_tests()
-    assert run_temp.user_temp() == box["temp"]
-    assert run_temp.root().parent == box["temp"] or run_temp.root().name.startswith("arslan-runs-")
+    assert tempfile.gettempdir() == str(box["area"]) and run_temp.user_temp() == box["temp"]
+    look_alike = box["temp"] / "arslan-s-mine" / "x"
+    look_alike.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(look_alike))
+    assert run_temp.user_temp() == look_alike
 
 
 # ── the lint ─────────────────────────────────────────────────────────────────

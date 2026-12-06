@@ -658,8 +658,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
 
     #1188, #1190: every command is closed out of the per-user temp folder's roots (`close_private`), last: verify's
     root, the server's temp, and the runs' root but for `temp`, its own run's folder. `private`, a
-    verify run's own area there: its profile leaves that area as the rest of this profile has it, and nothing there may
-    get an ACL or a file flag. `workspace`, `temp` and `cache` must all be in it, or no profile is built (ValueError)."""
+    verify run's own area there: its profile leaves that area as the rest of this profile has it (#1190: flags and ACLs
+    included; the cleanup clears them, `project_verify._remove_tree`). `workspace`, `temp` and `cache` must all be in it, or no profile is built (ValueError)."""
     root = PLUGIN_FOLDER if plugin_folder is None else plugin_folder
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
                                     or _real(root) not in plugin_read.parents):
