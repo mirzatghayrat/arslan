@@ -10,19 +10,22 @@ For each repository the guard recorded before the command (`git_config_guard.Sna
 
 After the command, `judge` holds every recorded repository's pointers to three rules, by where they lead now, not
 only when their text changed in this command:
-(a) a pointer that now leads through a place this command could write other than the work folder (run temp, the
-    commands cache area, any other writable root of its sandbox) or Arslan's data folder is undone; when what it leads
-    to there is the repository's own git folder or objects (moved there), that folder is moved back to its name first,
-    with one no-replace rename (never over anything, never copy-then-delete);
+(a) a pointer that now leads through a place this command could write other than the work folder (the writable
+    roots its sandbox is given here: run temp and the commands cache area) or Arslan's data folder is undone; when
+    what it leads to there is the repository's own git folder or objects (moved there), that folder is moved back to
+    its name first, with one no-replace rename (never over anything, never copy-then-delete);
 (b) a gitfile or `commondir` that leads to a git folder other than its recorded one is undone, unless it is a
     worktree's or module's git folder that git made for that repository (`worktrees/<n>` with a `gitdir` pointing
     back at the gitfile, `modules/<n>` for a submodule in `.gitmodules`); a worktree's `commondir` must lead to the
     recorded common folder and nowhere else, new worktrees included;
 (c) any alternates line new or changed since the snapshot is put back, whatever it points to.
 
-A repository the command made itself is its own business; an unchanged pointer that leads where it did is left. What
-can't be undone (another volume, a name taken) is left as it is and named with what ends it: the repository is
-unresolved (`Outcome.unresolved`), so the next command that reaches it is checked again first."""
+A repository the command made itself is its own business; an unchanged pointer that leads where it did is left; a
+tracked folder that is simply gone, or holds another folder, is no pointer (only a link at its name is). What can't
+be undone (another volume, a name taken) is left as it is and named with what ends it: the repository is unresolved
+(`Outcome.unresolved`), so the next command that reaches it is checked again first. `judge` acts once, at the first
+full check of a snapshot; a later check of it (`resolve`) never writes or moves anything: a stop holds while the
+paths it names are as they were when it was made (`still`), so whatever the user, or undo, puts there ends it."""
 from __future__ import annotations
 
 import contextlib
@@ -163,7 +166,30 @@ class Judged:
     undone: list[str] = field(default_factory=list)       # pointers put back or set aside, as "path (why)"
     moved_back: list[str] = field(default_factory=list)   # folders moved back to their names
     stops: dict[Path, str] = field(default_factory=dict)  # repository (top) -> what ends it
+    #: repository (top) -> the paths each of its stops names, with their state then (`still`)
+    holds: dict[Path, list] = field(default_factory=dict)
     changed: bool = False                  # a pointer to metadata put right: the hooks are judged again (not alternates)
+
+
+def _state(path: Path) -> tuple | None:
+    """What is at `path` now, for `still`: a folder by identity; anything else by identity, size and change time."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if stat.S_ISDIR(st.st_mode):
+        return stat.S_IFMT(st.st_mode), st.st_dev, st.st_ino
+    return stat.S_IFMT(st.st_mode), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _stop(out: Judged, top: Path, why: str, *paths: Path) -> None:
+    out.stops.setdefault(top, why)
+    out.holds.setdefault(top, []).append([(path, _state(path)) for path in paths])
+
+
+def still(holds: list) -> bool:
+    """Whether a stop holds: some stop of the repository names paths that are all as they were when it was made."""
+    return any(all(_state(path) == was for path, was in group) for group in holds)
 
 
 def judge(found: Pointers, folder: Path, aside_name, top_of) -> Judged:
@@ -178,17 +204,17 @@ def judge(found: Pointers, folder: Path, aside_name, top_of) -> Judged:
         try:
             _one_name(entry, kind, data, git_dir, git_id, places, out, aside_name, top_of, found, folder)
         except OSError as exc:
-            out.stops[top_of(entry)] = (f"its git entry `{entry}` couldn't be put right ({exc.strerror or exc}); "
-                                        "put it back as it was before the command")
+            _stop(out, top_of(entry), f"its git entry `{entry}` couldn't be put right ({exc.strerror or exc}); "
+                  "put it back as it was before the command", entry)
     for path, data in found.commondirs.items():
         if path.parent.parent.parent not in same:
             continue
         try:
             _one_commondir(path, data, found, out)
         except OSError as exc:
-            out.stops[Path(os.path.realpath(path.parent.parent.parent))] = (
-                f"`{path}` couldn't be put back ({exc.strerror or exc}); write `{data.decode(errors='replace').strip()}` "
-                "into it again")
+            _stop(out, Path(os.path.realpath(path.parent.parent.parent)),
+                  f"`{path}` couldn't be put back ({exc.strerror or exc}); write "
+                  f"`{data.decode(errors='replace').strip()}` into it again", path)
     for common in same:                               # (b) new worktrees too: commondir leads to its common folder only
         with contextlib.suppress(OSError), os.scandir(common / "worktrees") as worktrees:
             for each in worktrees:
@@ -196,7 +222,7 @@ def judge(found: Pointers, folder: Path, aside_name, top_of) -> Judged:
                 if path not in found.commondirs and each.is_dir(follow_symlinks=False) and \
                         (now := _small(path)) is not None and _commondir_target(Path(each.path), now) != common:
                     _write_over(path, b"../..\n")
-                    out.undone.append(f"{path} (led to another repository)")
+                    out.undone.append(f"commondir: {path} (led to another repository)")
                     out.changed = True
     for path, data in found.alternates.items():
         if path.parents[2] not in same:
@@ -209,20 +235,20 @@ def judge(found: Pointers, folder: Path, aside_name, top_of) -> Judged:
                 path.unlink()
             else:
                 _write_over(path, data)
-            out.undone.append(f"{path} (an objects source this command added or changed)")
+            out.undone.append(f"{path.name}: {path} (an objects source this command added or changed)")
             # no `changed`: an objects source changes no setting or hook git reads, so nothing is asked again (H8)
         except OSError as exc:
-            out.stops[Path(os.path.realpath(path.parents[2]))] = (
-                f"`{path}` couldn't be put back ({exc.strerror or exc}); remove the line this command added")
+            _stop(out, Path(os.path.realpath(path.parents[2])),
+                  f"`{path}` couldn't be put back ({exc.strerror or exc}); remove the line this command added", path)
     for path, was in found.subdirs.items():
         if was is None or path.parent not in same:
             continue
         try:
             _one_subdir(path, was, places, out, aside_name)
         except OSError as exc:
-            out.stops[Path(os.path.realpath(path.parent))] = (
-                f"`{path}` was replaced ({exc.strerror or exc}); move the folder this repository had there back to "
-                f"`{path}`")
+            _stop(out, Path(os.path.realpath(path.parent)),
+                  f"`{path}` was replaced by a link ({exc.strerror or exc}); move the folder this repository had there "
+                  f"back to `{path}`", path)
     return out
 
 
@@ -231,14 +257,7 @@ def _one_name(entry, kind, data, git_dir, git_id, places, out: Judged, aside_nam
     try:
         st = os.lstat(entry)
     except FileNotFoundError:
-        # Nothing at its name: its folder may be in one of `places` (a move back that failed before, H7), where it would
-        # go with them. Back to its name; that failing stops again, saying where it is.
-        if kind == "dir" and git_id is not None:
-            for place in places:
-                if (own := _find(place, git_id)) is not None:
-                    _move_back_or_stop(own, entry, out, top_of)
-                    break
-        return
+        return                    # nothing at its name: gone, no pointer (the settings check says where it went)
     now_is_dir = stat.S_ISDIR(st.st_mode)
     if kind == "dir" and now_is_dir:
         return
@@ -255,7 +274,7 @@ def _one_name(entry, kind, data, git_dir, git_id, places, out: Judged, aside_nam
         elif target is not None and not through and _made_by_git(entry, target, found):
             return
         _write_over(entry, data)
-        out.undone.append(f"{entry} (led to {target or 'nothing'})")
+        out.undone.append(f"gitfile: {entry} (led to {target or 'nothing'})")
         out.changed = True
         return
     # A folder's name now holds a gitfile or a link (or a gitfile's name a link): set aside, never read through.
@@ -271,7 +290,8 @@ def _one_name(entry, kind, data, git_dir, git_id, places, out: Judged, aside_nam
         delete_to_trash._rename_excl(parent, entry.name, parent, new)
     finally:
         os.close(parent)
-    out.undone.append(f"{entry} (set aside as {new}; it led to {target or 'nothing'})")
+    what = "link" if stat.S_ISLNK(st.st_mode) else "gitfile"
+    out.undone.append(f"{what}: {entry} (set aside as {new}; it led to {target or 'nothing'})")
     out.changed = True
     if kind != "dir" or git_id is None:
         return
@@ -281,7 +301,7 @@ def _one_name(entry, kind, data, git_dir, git_id, places, out: Judged, aside_nam
     if own is not None:
         _move_back_or_stop(own, entry, out, top_of)
     else:
-        out.undone.append(f"{entry} (the repository it held isn't in the working folder any more)")
+        out.undone.append(f"{what}: {entry} (the repository it held isn't in the working folder any more)")
 
 
 #: How many folders `_find` looks at, at most (the guard's walk's own bound).
@@ -337,7 +357,7 @@ def _one_commondir(path: Path, data: bytes, found: Pointers, out: Judged) -> Non
             not _through(_commondir_written(path.parent, now), found.places):
         return
     _write_over(path, data)
-    out.undone.append(f"{path} (led to {_commondir_target(path.parent, now)})")
+    out.undone.append(f"commondir: {path} (led to {_commondir_target(path.parent, now)})")
     out.changed = True
 
 
@@ -346,20 +366,24 @@ def _one_subdir(path: Path, was: tuple, places, out: Judged, aside_name) -> None
         st = os.lstat(path)
     except FileNotFoundError:
         st = None
-    if st is not None and stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == was:
-        return
-    target = Path(os.path.realpath(path)) if st is not None and stat.S_ISLNK(st.st_mode) else None
-    if st is not None:                                   # a link, or another folder at the name: set aside
-        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        try:
-            new = aside_name(path.name)
-            from server.services import delete_to_trash
-            delete_to_trash._rename_excl(parent, path.name, parent, new)
-        finally:
-            os.close(parent)
-        out.undone.append(f"{path} (set aside as {new}; it led to {target or 'another folder'})")
-        out.changed = True
-    original = target if target is not None and _id(target) == was else _beside(path, was)
+    if st is None or not stat.S_ISLNK(st.st_mode):
+        return                    # gone, or a folder (its own or a copy, the user's repair or undo's): no pointer
+    target = Path(os.path.realpath(path))              # a link at the name: set aside, never read through
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        new = aside_name(path.name)
+        from server.services import delete_to_trash
+        delete_to_trash._rename_excl(parent, path.name, parent, new)
+        # a link holds nothing of the user's: removed, so no name is left in the git folder, which undo doesn't cover
+        removed = stat.S_ISLNK(os.stat(new, dir_fd=parent, follow_symlinks=False).st_mode)
+        if removed:
+            os.unlink(new, dir_fd=parent)
+    finally:
+        os.close(parent)
+    out.undone.append(f"{path.name} link: {path} ({'removed' if removed else f'set aside as {new}'}; it led to "
+                      f"{target})")
+    out.changed = True
+    original = target if _id(target) == was else _beside(path, was)
     if original is None:
         raise OSError(errno.ENOENT, "the folder it replaced isn't in the repository or behind the link")
     _move_back(original, path, out)
@@ -381,8 +405,8 @@ def _move_back_or_stop(source: Path, name: Path, out: Judged, top_of) -> None:
     try:
         _move_back(source, name, out)
     except OSError as exc:
-        out.stops[top_of(name)] = (f"your repository `{name.name}` is at `{source}`, where this command put it, and "
-                                   f"couldn't be moved back ({exc.strerror or exc}): move it back to `{name}`")
+        _stop(out, top_of(name), f"your repository `{name.name}` is at `{source}`, where this command put it, and "
+              f"couldn't be moved back ({exc.strerror or exc}): move it back to `{name}`", name, source)
 
 
 def _move_back(source: Path, name: Path, out: Judged) -> None:

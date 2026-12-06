@@ -489,8 +489,8 @@ xfail = 0
 # v0.1.66 (#1206): the pointers git follows, judged after a command: the generated set (shape x target x where x
 # held x form) and the frozen table's rows, through real git.
 ["server/test_git_pointers_1206.py"]
-markers = 12
-cases = 133
+markers = 15
+cases = 152
 xfail = 0
 
 # 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec

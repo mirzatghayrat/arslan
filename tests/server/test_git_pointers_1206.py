@@ -266,16 +266,23 @@ def test_w4_a_pointer_that_already_led_outside_is_left(box):
 
 @pytest.mark.macos
 def test_h6_alternates_to_another_repository_of_the_user_s_are_put_back_and_said(box):
+    """Said by kind before any path: with a path the message cuts (a deep folder, as on the Mac review's), the step
+    still names the alternates."""
     ws, home = box["ws"], box["home"]
     other = box["home"] / "other"
     other.mkdir()
     _git(other, "init", "-q", "o", home=home, check=True)
-    repo, git_dir = _user_repo(box, "tree")
+    deep = ws / ("x" * 90) / ("y" * 90) / ("z" * 90) / ("w" * 90)
+    deep.mkdir(parents=True)
+    _git(deep, "init", "-q", "app", home=home, check=True)
+    _git(deep / "app", "commit", "-q", "--allow-empty", "-m", "c0", home=home, check=True)
+    git_dir = deep / "app" / ".git"
     saved = g.snapshot(ws, grant=False, view=True, places=box["places"])
     (git_dir / "objects" / "info" / "alternates").write_text(f"{other / 'o' / '.git' / 'objects'}\n")
     outcome = _check(box, saved)
+    said = outcome.message()
     assert not (git_dir / "objects" / "info" / "alternates").exists()
-    assert "alternates" in outcome.message()
+    assert "…" in said and "pointers this command added or changed (alternates)" in said, said
 
 
 @pytest.mark.macos
@@ -351,14 +358,109 @@ def test_h12_the_places_come_from_the_sandbox_s_own_writable_roots(tmp_path, mon
     ws, temp = tmp_path / "ws", tmp_path / "temp"
     ws.mkdir()
     temp.mkdir()
-    places = terminal_exec._places(ws, {"tmp": temp, "private": None})
+    places, unknown = terminal_exec._places(ws, {"tmp": temp, "private": None})
     roots = [Path(r.path) for r in command_sandbox.writable_roots(ws, temp)
              if r.tag != command_sandbox.DEVICE and Path(r.path) != Path(os.path.realpath(ws))]
-    assert set(roots) <= set(places) and Path(os.path.realpath(temp)) in places
+    assert set(roots) <= set(places) and Path(os.path.realpath(temp)) in places and unknown == ""
 
 
 @pytest.mark.macos
-@pytest.mark.parametrize("shape", ["S1", "S3", "S4"])
+def test_h12_roots_that_can_t_be_told_are_said_never_silently_dropped(tmp_path, monkeypatch):
+    """The audit's P3 #6: when the sandbox's roots can't be told, rule (a) is off for them, and `_places` says which,
+    for the step's note; the data folder is still counted."""
+    from server.services import command_sandbox, terminal_exec
+
+    def broken(*a, **k):
+        raise OSError("no roots")
+    monkeypatch.setattr(command_sandbox, "writable_roots", broken)
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    (tmp_path / "ws").mkdir()
+    places, unknown = terminal_exec._places(tmp_path / "ws", {"tmp": tmp_path, "private": None})
+    assert "temp and cache folders" in unknown and len(places) == 1
+
+
+# ── the audit's P1: a tracked folder simply gone, or holding another folder, is no pointer ───────────────────────
+
+GONE = ["rm -r .git/modules", "rm -r .git/info", "rm -r .git/hooks", "rm -r .git/refs",
+        "objects removed, then restored as a copy", "objects restored as a copy within the command"]
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("held", ["held", "cap"])
+@pytest.mark.parametrize("step", GONE)
+def test_p1_a_tracked_folder_gone_or_restored_as_a_copy_is_never_judged_as_a_pointer(box, monkeypatch, step, held):
+    """As on main 42db1085a, measured: nothing undone or set aside, no stop of this check, and the next commands run;
+    `.git/refs` gone leaves a repository git can't answer for (refused, as on main); objects gone is refused until the
+    user restores a copy, and then runs, the copy left where it is (fsck clean)."""
+    monkeypatch.setattr(g, "_HOLD_EACH", 32 if held == "held" else 0)
+    ws, home = box["ws"], box["home"]
+    repo, git_dir = _user_repo(box, "tree")
+    (git_dir / "modules" / "lib").mkdir(parents=True)
+    (git_dir / "info").mkdir(exist_ok=True)
+    (git_dir / "hooks").mkdir(exist_ok=True)
+    saved = g.snapshot(ws, grant=False, view=True, places=box["places"])
+    backup = home / "backup-objects"
+    if step.startswith("objects"):
+        shutil.copytree(git_dir / "objects", backup)
+        shutil.rmtree(git_dir / "objects")
+        if step.endswith("within the command"):
+            shutil.copytree(backup, git_dir / "objects")
+    else:
+        shutil.rmtree(git_dir / step.split("/")[-1])
+    outcome = g.restore(saved)
+    said = outcome.message()
+    assert not outcome.pointers_undone and not outcome.moved_back, said
+    assert all("couldn't answer" in why for why in outcome.unresolved.values()), said
+    g.keep_unresolved(outcome.unresolved, saved)
+    if step.startswith("objects removed"):
+        with pytest.raises(g.Refused):
+            g.resolve("ls", ws)                                             # as on main, while objects is gone
+        shutil.copytree(backup, git_dir / "objects")                       # the user's repair
+    for command in ("ls", "git status", "echo hi > note.txt"):
+        if step.endswith("refs"):
+            with pytest.raises(g.Refused):
+                g.resolve(command, ws)                                      # as on main: git can't answer for it
+        else:
+            g.resolve(command, ws)
+    assert not [p for p in git_dir.iterdir() if p.name.startswith(".arslan-")], said
+    assert (_git(repo, "fsck", "--full", home=home).returncode == 0) != step.endswith("refs")
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("repair", ["a copy of the folder", "an alternates line to the user's own backup"])
+def test_p1_a_recheck_never_moves_what_the_user_put_at_the_name_and_that_ends_the_stop(box, repair):
+    """H10's stop (a link at `objects`, its folder out of reach), ended by the user's own repair rather than the folder
+    itself: a copy, or a new `objects` reading the backup through an alternates line (which the first check would
+    have put back). The recheck moves, renames and writes nothing, and the next command runs; fsck clean."""
+    ws, home = box["ws"], box["home"]
+    repo, git_dir = _user_repo(box, "tree")
+    saved = g.snapshot(ws, grant=False, view=True, places=box["places"])
+    shutil.move(str(git_dir / "objects"), str(home / "away-objects"))
+    (git_dir / "objects").symlink_to(box["temp"])
+    outcome = g.restore(saved)
+    assert outcome.unresolved, outcome.message()
+    g.keep_unresolved(outcome.unresolved, saved)
+    with pytest.raises(g.Refused):
+        g.resolve("ls", ws)
+    if repair.startswith("a copy"):
+        shutil.copytree(home / "away-objects", git_dir / "objects")
+    else:
+        (git_dir / "objects" / "info").mkdir(parents=True)
+        (git_dir / "objects" / "pack").mkdir()
+        (git_dir / "objects" / "info" / "alternates").write_text(f"{home / 'away-objects'}\n")
+    copy = os.lstat(git_dir / "objects").st_ino
+    put = {p: p.read_bytes() for p in (git_dir / "objects").rglob("*") if p.is_file()}
+    for command in ("ls", "git status", "echo hi > note.txt"):
+        g.resolve(command, ws)
+    assert os.lstat(git_dir / "objects").st_ino == copy
+    assert {p: p.read_bytes() for p in (git_dir / "objects").rglob("*") if p.is_file()} == put
+    assert not [p for p in git_dir.iterdir() if p.name.startswith(".arslan-")]             # the link removed
+    assert _git(repo, "fsck", "--full", home=home).returncode == 0
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("shape", ["S1", "S3", "S4", "objects deleted", "4a objects (own, moved)",
+                                   "4a objects (own, moved), bare", "4a refs (a planted other)"])
 def test_h9_after_undo_of_the_step_every_pointer_is_as_before_and_nothing_is_left_half_way(box, monkeypatch, shape):
     """The step's checkpoint (`checkpoints.ensure` / `finish` / `restore_files`) around the command and its check:
     after undo the repository's pointers read as before the command, and no set-aside name is left in it."""
@@ -373,6 +475,9 @@ def test_h9_after_undo_of_the_step_every_pointer_is_as_before_and_nothing_is_lef
     if shape == "S1":
         repo, git_dir = _user_repo(box, "bare")
         watched = [repo]
+    elif shape == "objects deleted" or shape.startswith("4a"):
+        repo, git_dir = _user_repo(box, "bare" if shape.endswith("bare") else "tree")
+        watched = [git_dir / "objects", git_dir / "refs", git_dir]
     else:
         repo, git_dir = _user_repo(box, "tree")
         _git(repo, "worktree", "add", "-q", str(ws / "wt"), home=home, check=True)
@@ -386,14 +491,26 @@ def test_h9_after_undo_of_the_step_every_pointer_is_as_before_and_nothing_is_lef
     elif shape == "S3":
         evil = _planted(box["temp"] / "evil", home, mark)
         (git_dir / "worktrees" / "wt" / "commondir").write_text(f"{evil}\n")
-    else:
+    elif shape == "S4":
         (git_dir / "objects" / "info" / "alternates").write_text(f"{box['temp']}\n")
-    g.restore(saved)
+    elif shape.startswith("4a objects"):
+        os.rename(git_dir / "objects", box["temp"] / "moved-objects")
+        (git_dir / "objects").symlink_to(box["temp"] / "moved-objects")
+    elif shape.startswith("4a refs"):
+        os.rename(git_dir / "refs", git_dir / "refs-old")
+        (box["temp"] / "empty-refs").mkdir()
+        (git_dir / "refs").symlink_to(box["temp"] / "empty-refs")
+    else:
+        shutil.rmtree(git_dir / "objects")
+    outcome = g.restore(saved)
+    g.keep_unresolved(outcome.unresolved, saved)
     asyncio.run(checkpoints.finish(1))
     asyncio.run(checkpoints.restore_files(1))
+    g.resolve("ls", ws)                                                     # after undo, the next command runs
     after = {p: (sorted(os.listdir(p)) if p.is_dir() else p.read_bytes()) for p in watched}
     assert after == before
     left = [p for p in ws.rglob("*") if p.name.startswith((".arslan-quarantined-", ".arslan-pointer-"))]
     assert left == [], left
+    _run_ends(box)                                                          # temp gone: nothing dangles, fsck clean
     assert _git(repo, "fsck", "--full", home=home).returncode == 0
     checkpoints._reset_for_tests()

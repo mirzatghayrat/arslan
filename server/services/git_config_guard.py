@@ -476,6 +476,9 @@ class Snapshot:
     #: write other than the work folder (its sandbox's writable roots, and Arslan's data folder)
     pointers: object = None
     places: tuple = ()
+    #: #1206: after the first full check, each repository's pointer stops (`git_pointers.Judged.holds`): a later check
+    #: of this snapshot (`resolve`) writes and moves nothing, it only asks whether each stop still holds
+    pointer_holds: object = None
     located: set[Path] = field(default_factory=set)   # round 8: repositories `_scan_for` found (nested in a bare one)
     wrote: list = field(default_factory=list)
     #: v5 rule 3: the repositories (real top) whose put-back couldn't be written: their pointer is still there.
@@ -1178,8 +1181,9 @@ class Outcome:
                                      "(nothing in it was changed) and wrote the config"),
                 (self.moved_back, "Arslan moved these repository folders back to their names, from where this command "
                                   "had put them (a folder that is deleted when the run ends, or behind a pointer)"),
-                (self.pointers_undone, "Arslan put back or set aside git pointers this command added or changed, so "
-                                       "git reaches no other repository and no folder that is deleted when the run "
+                (self.pointers_undone, "Arslan put back, removed or set aside git pointers this command added or "
+                                       f"changed ({', '.join(sorted({e.split(': ', 1)[0] for e in self.pointers_undone}))}),"
+                                       " so git reaches no other repository and no folder that is deleted when the run "
                                        "ends through them"),
                 (self.left_folder, "The repositories under these names before this command aren't in the working "
                                    "folder any more, so Arslan wrote their settings nowhere"),
@@ -1425,14 +1429,18 @@ def _restore(saved: Snapshot, outcome: Outcome | None) -> Outcome:
             outcome.configs_aside.extend(saved.configs_aside)
     if saved.pointers is not None and not unchecked:     # #1206: before the hooks are judged (what it makes live)
         from server.services import git_pointers
-        judged = git_pointers.judge(saved.pointers, saved.folder, _neutral_name, lambda entry: _top_real(entry))
-        outcome.pointers_undone.extend(judged.undone)
-        outcome.moved_back.extend(judged.moved_back)
-        for top, why in judged.stops.items():
-            outcome.unresolved.setdefault(top, why)
-            saved.stuck.add(top)
-        if judged.changed:
-            saved.wrote.append(saved.folder)
+        if saved.pointer_holds is None:                  # the first full check: the only one that acts
+            judged = git_pointers.judge(saved.pointers, saved.folder, _neutral_name, lambda entry: _top_real(entry))
+            outcome.pointers_undone.extend(judged.undone)
+            outcome.moved_back.extend(judged.moved_back)
+            if judged.changed:
+                saved.wrote.append(saved.folder)
+            object.__setattr__(saved, "pointer_holds", {top: (why, judged.holds.get(top, []))
+                                                        for top, why in judged.stops.items()})
+        for top, (why, holds) in saved.pointer_holds.items():   # a later check: whatever ends a stop is accepted
+            if git_pointers.still(holds):
+                outcome.unresolved.setdefault(top, why)
+                saved.stuck.add(top)
     if seen is not None:
         first = seen
         if outcome.reverted or outcome.restored or outcome.replaced or outcome.found_instead or saved.wrote or \
