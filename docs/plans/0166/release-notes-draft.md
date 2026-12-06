@@ -93,6 +93,13 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Changes
 
+- A command that leaves a process running (a dev server, `cmd &`) now says so on its step: which process, by its
+  command and pid, and what you can do. Leave it if you wanted it to keep running, or end it in Activity Monitor by
+  its PID; Arslan doesn't end the processes it tells you about. Only what that command started is listed, never what
+  an earlier one's server starts later, unless a process copies a later command's marker on purpose. A command you
+  stop isn't checked. A process that left the command's group isn't found when its environment can't be read (macOS
+  hides it for its own programs, such as sh, bash, perl or sleep) or no longer carries the command's marker (cleared,
+  or removed on purpose). If Arslan can't check, the step says that instead (#1194).
 - `verify`'s test run reads the project folders you set in Settings where their path leads when it starts, as
   before; reading them by the folder checked for each is tracked in #1193 (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
@@ -192,9 +199,12 @@ this into `docs/releases/v0.1.66.md`.
   own folder listing (`list_dir`) can likewise return the names in the closed place (measured on 0.1.66-beta.1 and
   main). Until it's fixed, be careful with commands that come from content you don't trust (#1195).
 - A process that a command leaves running can write a git hook into a bare git repository in the work folder after
-  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said, and the
-  hook runs later when you use git there yourself. Until it's fixed, if a work folder holds a bare repository, look at
-  its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
+  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said about
+  the hook, and it runs later when you use git there yourself. Arslan now tells you on the command's step when a
+  command leaves a process running (not one that left the command's group when its environment can't be read, as for
+  macOS's own programs such as sh, bash, perl or sleep, or no longer carries the command's marker). Until it's fixed,
+  if a work folder holds a bare repository, look at its `hooks` folder and its `config` before you use git there after
+  Arslan has run commands in that folder (#1194).
 - The three issues above also affect 0.1.65; they have not been measured on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
