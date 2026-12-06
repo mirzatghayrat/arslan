@@ -3,8 +3,22 @@
 Every lane appends its user-facing lines here, in plain English, one per change, with its PR. The release step turns
 this into `docs/releases/v0.1.66.md`.
 
+### If you're upgrading
+
+- Going back from 0.1.66 to 0.1.65 needs the backup Arslan makes when it upgrades; going back from beta.2 to beta.1
+  does not. That backup is in `~/Library/Application Support/Arslan/backups/`, named `upgrade-from-schema-…zip`
+  (Arslan keeps the latest three). Going back means restoring that backup and installing 0.1.65, with the same secret
+  key. Installing 0.1.65 over the upgraded data is not a way back. The restore commands in `docs/RELIABILITY.md` need
+  a copy of Arslan's source.
+
 ### Security fixes
 
+- A command in the sandbox could read the secrets Arslan's server process was given in its environment, such as its
+  secret key and access token when a source install or the shell that started it sets them, off the running server;
+  and git and gh, which Arslan runs for the changes view, were given them too. The server process now overwrites them
+  in place as the first thing it does, before it starts any other program, so another process reads `x…` there, and
+  no program it starts gets them. The app's own window process, and the server for a moment as it starts, still hold
+  them; see Known issues (#1214).
 - Outside the sandbox (a conversation allowed to run commands outside it, Full access, or the sandbox off), a delete
   through a link made earlier in the same line landed where the link pointed, with no card: `ln -s ~/Documents d &&
   rm -rf d/*` read as a delete inside the working folder. Such a line now asks, as a delete outside the working folder
@@ -22,9 +36,75 @@ this into `docs/releases/v0.1.66.md`.
 - Arslan now asks before changing another AI's instruction files in its own folder (`~/.claude/CLAUDE.md` and
   its skills, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`), every time, Full access included. In a project folder
   they're ordinary files (#1131).
+- Arslan's own browsers are driven through a control socket that can drive the browser and read its cookies. It was
+  in a short folder in `/tmp`, where a command in the sandbox whose working folder held `/tmp`, or Arslan's own move to
+  the Trash, could move it to a place a command run outside the sandbox could reach (#1154 closed only its first
+  place, and only under Arslan's floor). It now lives in Arslan's own data, which commands in the sandbox, commands
+  under Arslan's floor outside it, MCP servers and Python runs can't reach, and Arslan removes its name as soon as the
+  browser is up and after every browser action. Only a program Arslan starts with no sandbox at all (an AppleScript or
+  Shortcut you approve, a file you open, an MCP server you added yourself) could reach it in the moment before, and
+  such a program can read the browser's profile anyway (#1156).
+- Commands could read your Trash, so files you allowed Arslan to delete were still within reach, including ones from
+  folders closed to commands (an old key removed from `~/.ssh`, for example), and with your home folder as the working
+  folder they could also add to it. The Trash (`~/.Trash`, and every disk's `.Trashes`) is now closed to commands in
+  the sandbox, plugin hooks, commands under Arslan's floor outside it, the MCP servers it installed and Python runs:
+  they can't read, list, write, copy out of or run anything from it, and Arslan's `verify` refuses a project in the
+  Trash or holding it. Not covered: Arslan's own file tools, a program you start yourself, what a command outside the
+  sandbox opens with `open`, iCloud Drive's own Trash folders, and whether a name someone guesses is in the Trash
+  (#1162).
+- Undoing a turn, or allowing a delete outside the working folder, while a command was running or had left a process
+  running, could move the wrong item: a process that swapped a folder at the right moment made Arslan move something
+  other than what it checked, and that could be Arslan's whole data folder, its database and keys included. Earlier
+  versions had the same race. Arslan now checks and moves each item through the folder it holds open, moves it once,
+  and never moves anything back out of the Trash. If what lands in the Trash isn't what it checked, it tells you the
+  name there instead (#1161).
+- `verify` copied a project by path, so a process left running in your working folder could swap a folder in it for
+  a link while the copy ran and get any folder the sandbox closes into the copy the test run reads: Arslan's own data
+  and keys, `~/.ssh` and the Trash among them. The copy now goes by open folders, never following a link, and stops
+  with nothing run if it reaches a folder or file the sandbox keeps closed, a folder you keep closed included (no leak
+  in repeated races under the sandbox). And a
+  project folder swapped for a link as the test run started let the test read where it pointed: other apps' private
+  data (Mail, Messages, Signal, a password manager's data) and, when Arslan may not read your Desktop, Documents and
+  Downloads, those folders; so could a folder above a project that wasn't directly in the working folder. The test run
+  now reads its copy; a project in a folder Arslan keeps closed is also read by the path of the folder that was
+  checked, never resolved again (#1172, #1182).
+- With Desktop, Documents and Downloads off, a command could swap an active project's folder for a link and have
+  Arslan reopen what it pointed to: those folders, or another app's data such as Messages; Arslan's window and
+  `attach_file` followed it too, so a closed file could reach your iPhone. A project's folder is now recorded when you
+  save the project and reopened only as that folder. A folder reached through a link, or one in Arslan's data, your
+  keys or another app's data, is refused at the save with its real path shown. Found by the audit on v0.1.65 (#1193).
+  If you're upgrading: a project whose folder you reached through a link (a Dropbox, Google Drive or OneDrive folder
+  in your home folder is one) isn't reopened until you save it once with its real path, which Arslan shows you in the
+  conversation and on the project's page; after restoring or migrating a Mac, a project in Desktop, Documents or
+  Downloads needs one save.
+- `verify` copied a project into the shared temp folder (`$TMPDIR/arslan-verify-*`), so while its tests ran, the
+  commands of another working folder or another conversation, and processes such commands left running, could read the
+  project's files there, those of a project in a folder closed to them included. The copy could stay after the run,
+  readable: when Arslan was force-quit or crashed during it, or when the project's own tests stopped its removal; the
+  tests could also leave processes running and link the project's files into the cache folder commands share. Every
+  version since 0.1.64 did this. Each `verify` run now gets a folder of its own that every other command is closed out
+  of, for the copy, its temporary files and its cache; its process group is ended when it ends, however it ends (a
+  process the tests move to a session of their own isn't: it keeps the run's sandbox, and its folder goes at the next
+  start), and its folder is removed. If something there can't be removed, the result says so with its path, it stays
+  closed, and Arslan removes it when it next starts. If you used 0.1.64, 0.1.65 or 0.1.66-beta.1, old
+  `arslan-verify-*` folders may still be in your temporary folder: Arslan removes them when it starts, or closes them
+  when it can't, once they haven't changed for six hours (an older Arslan may still be using a newer one), so it can
+  take more than one start; it leaves alone anything it can't be sure is one of them (#1188).
 
 ### Changes
 
+- `verify`'s test run reads the project folders you set in Settings where their path leads when it starts, as
+  before; reading them by the folder checked for each is tracked in #1193 (#1182).
+- A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
+  now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
+  file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
+  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
+  use the Finder (#1162).
+- On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
+  replace an item), an allowed delete outside the working folder is now refused with "not moved". Undo saves a turn
+  only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
+  there, and the undo sheet says "this disk has no Trash Arslan can use, so it can't be undone". Before, undo copied
+  such a file to your home folder's Trash and deleted it. Nothing is ever copied between disks now (#1161).
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
   the command. Phones on the current App Store build show no reason on these cards until the v0.1.66 iOS update, which
   ships with this release (#1089).
@@ -59,9 +139,56 @@ this into `docs/releases/v0.1.66.md`.
 - Arslan can now look at a picture on your Mac when it opens one: a screenshot or photo goes to the model as an
   image instead of unreadable text, so comparing two screenshots no longer takes a dozen text-recognition steps.
   Other files that aren't text, such as a PDF or a zip, get a short note instead of their bytes (#1135).
+- A command Arslan can't fully read (a script it runs, for example) now runs in the sandbox online with no card, but
+  reaches only sites you approved on the internet: the package registries and GitHub, Settings › Sites, sites you
+  named in the conversation, and sites you remembered. Any other site is refused, and you're asked about it after
+  the run. Before, it ran offline, and went online only after a card when it asked for the network. It can also
+  reach servers on this Mac, such as a dev server or a local database, except Arslan's own ports and a proxy set in
+  System Settings; a local proxy that isn't set there is a known issue, below. When it ends, a background job it
+  started in its own process group is stopped, and Arslan is told so (#1104, #1149).
+- With a Secure Web Proxy (HTTPS) set on your Mac (Clash and the like), commands in the sandbox reach sites such as
+  YouTube and Google when the Mac's own DNS gives wrong answers for them, as Tailscale's DNS or a polluted ISP resolver
+  can. Arslan refused them as "local or non-public" because of the Mac's answer; on that path Arslan no longer judges
+  the Mac's answer and leaves the name to the proxy. With only a Web Proxy (HTTP), a SOCKS proxy or an automatic (PAC)
+  setup, commands still go direct and are judged as before. The trade-off: a name that really points into your local network, such as an intranet, VPN or
+  tailnet name, is the system proxy's to stop on that path, not Arslan's (SECURITY.md) (#1148).
 
 ### Known issues
 
+- A command the model runs, in the sandbox, offline or online, can read the keys other programs running as you were
+  given in their environment or arguments: a key you gave an MCP server in its settings, or one you exported in a
+  terminal (every program started from that terminal has it). It can put what it reads in its output, which the model
+  sees, write it to a file in the work folder, or send it to a site it is allowed to reach. This is a macOS limit the
+  sandbox can't close: a process can read the arguments and environment of another process of the same user, and no
+  sandbox rule refuses it (measured on macOS 27.2). This version closes it for Arslan's own server process (see
+  Security fixes), with two gaps: the Arslan app's own window process keeps whatever it was started with (what a
+  login session sets for every app, or the shell you opened it from), and while the server starts, for about two
+  seconds in a source install and less in the app, a process already running can still read its keys. Meanwhile, give MCP servers keys scoped to what they need, prefer servers that read their key from a file or
+  the Keychain, and replace a key after running commands from content you don't trust (#1214).
+- A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
+  a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
+  added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
+  it left running, first. A fix is planned for beta.2 (#1161).
+- A sandboxed command can replace an active project's folder with a link to a place Arslan keeps closed, such as
+  another app's data (Messages) or the rest of your home folder. Whatever your settings, Arslan's file window can then
+  show files from that place, and a rules file there (`AGENTS.md`) is read into the model's context; for places other
+  than app data and keys, the attach-file tool can also send a file from there to a paired iPhone. While Desktop,
+  Documents and Downloads are off, the next sandboxed command can read the place directly as well. Until it's fixed,
+  under either setting, don't keep a project's folder inside another work folder, and don't use your home folder as a
+  work folder or as a project's folder (#1193).
+- While a sandboxed command is running in a work folder, it can keep replacing a folder there with a link to a place
+  Arslan keeps closed. A file Arslan reads from that folder at that moment, to show it in its file window or to check
+  a task's result, can then be a file from the closed place, and a checked result is sent to the model; the model's
+  own folder listing (`list_dir`) can likewise return the names in the closed place (measured on 0.1.66-beta.1 and
+  main). Until it's fixed, be careful with commands that come from content you don't trust (#1195).
+- A process that a command leaves running can write a git hook into a bare git repository in the work folder after
+  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said, and the
+  hook runs later when you use git there yourself. Until it's fixed, if a work folder holds a bare repository, look at
+  its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
+- The three issues above also affect 0.1.65; they have not been measured on 0.1.64.
+- Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
+  as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
+  remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
 - Outside the sandbox (Full access, a conversation allowed to run commands outside it, or the sandbox off), some
   commands can still write your credential files with no card, because Arslan reads how the command spells the
   path, not where it writes: `curl -o`, `tar -C`, `unzip -d` or `git clone` into `~/.aws`, `~/.netrc`,
@@ -69,6 +196,34 @@ this into `docs/releases/v0.1.66.md`.
   .aws/credentials`), a redirect to a path with a quoted part (`> ~/".aws"/credentials`), or one through `~/./` or
   `../`. In the sandbox these files stay closed. Arslan's file tools already ask for these files. The fix comes in beta.2
   (#1140).
+- Opening a file in an app goes around the file tools' rules. Once you've let Arslan use an app (TextEdit, say), it
+  can open any file in that app with no further card, Arslan's own keys (`~/.arslan/secret_key`) and your
+  `~/.ssh` files included, and then read it by looking at the window. Under Full access even the first card is
+  skipped. The card that does ask names only the file, not its folder. Asking to open a file that isn't there
+  also tells Arslan, with no card, whether any path on your Mac exists. Beta.2 fixes how Arslan opens a file in
+  an app. An app Arslan may use can also open files on its own (its Open dialog, its recent files, a link in a
+  document), and what to do about that is still being designed (#1138). Meanwhile you can turn off "Let Arslan
+  use Mac apps" in Settings › Arslan Hands — Mac apps, or add an app to "Also never touch" there.
+- A command in the sandbox can reach any port on this Mac that a local program listens on, a local proxy included,
+  as it can a local dev server. If you run a proxy that doesn't set itself as the Mac's proxy (Tor, `ssh -D`, a proxy app in TUN mode),
+  a command can reach the internet through it, including sites Arslan would otherwise refuse after reading a web
+  page, and a command Arslan can't fully read, which otherwise reaches only sites you approved, can reach any site
+  through it with no card. Every command in the sandbox also reaches the other services listening on this Mac, such
+  as a browser's remote-debugging port, Docker's API or a database. This holds in every mode but Plan, where commands run offline. Meanwhile, quit such a proxy while Arslan
+  works, or set it as the Mac's proxy in System Settings (the port set there is closed to commands; a proxy app's
+  other ports, and a proxy set only through an automatic proxy configuration file, are not). How to fix it
+  is being decided (#1111).
+- With your home folder (or a folder holding it) as the working folder, Arslan's file tools can read credential
+  files its commands can't: `read_file` reads `~/.npmrc`, `~/.netrc`, `~/.aws/credentials`, `~/.ssh/config` and the
+  like, in every mode, with no card, and `search_files` finds text in those at the top of your home folder. An
+  image in such a folder is shown to Arslan as an image, as `read_file` now shows images (#1135). Files named like
+  keys (`id_rsa`, `*.pem`, `.env`) stay refused. Editing one asks on its own card first. Arslan's own data is refused. Meanwhile, use a project folder rather than your
+  whole home folder as the working folder. How to fix it is being decided (#1113).
+- Outside the sandbox, `rsync --delete` into a folder outside the working folder deletes files there with no card
+  that says so: under Full access with no card at all, and under "Ask only when risky" once the conversation may
+  run commands outside the sandbox. In the sandbox it can't. A separate `mv` of files out of such a folder isn't
+  read as a delete either. Meanwhile, keep such work in the sandbox, or use "Ask every step", where every command
+  shows its card. How to fix it is being decided (#1114).
 - In three rare cases, what Arslan is told about its own memory writes can depend on a memory of yours that it can't
   see, such as a sensitive copy of the same words. Arslan never receives the hidden memory's words or id; at most it
   can tell that something it can't see held back an earlier write of its own. The fix comes in beta.2. The three cases:
@@ -77,6 +232,9 @@ this into `docs/releases/v0.1.66.md`.
   - Arslan removes a memory it wrote that was held back: it is told the memory isn't in the set.
   - Arslan rewrites one of its notes into the same words as another note of its own that was held back: whether the
     write is accepted or refused depends on the hidden copy.
+- On a Mac whose DNS gives wrong answers for sites such as YouTube (Tailscale's DNS, a polluted ISP resolver), Arslan's
+  own browser and its web fetch and search can still refuse those sites as local, with a system proxy too. Only
+  commands in the sandbox got this fix (#1148).
 - In long tasks, rarely, a working note Arslan writes to itself, for example about saving its progress, can appear as
   part of its reply. When the task then stops at its limit, that note can be the whole reply. The fix comes in beta.2
   (#1128).

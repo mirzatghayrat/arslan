@@ -296,7 +296,10 @@ async def test_a_leading_zero_spelling_of_an_address_is_a_literal_not_a_name(mon
     with pytest.raises(net_pin._BlockedHost) as caught:
         await net_pin.pinned_get(f"https://{host}/")
     assert type(caught.value) is net_pin._BlockedHost
-    assert "private or internal address" in str(caught.value)
+    # Through a proxy the URL leaves as spelled, so a literal not in its plain form is refused for its spelling
+    # before any lookup (E16 review F2, `net_pin._refuse_respelled_literal`); direct, it is judged by its address.
+    expected = "spelling another parser may read differently" if proxied else "private or internal address"
+    assert expected in str(caught.value)
     assert not seen
 
 

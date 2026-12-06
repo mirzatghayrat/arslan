@@ -136,11 +136,22 @@ def _base_for(home, network, **kw):
 
 
 def _shared_caches_read_only() -> str:
-    """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies."""
+    """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies, the launchd gap's, and
+    the Trash closed last (#1162)."""
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text
     # v0.1.66 (the launchd gap): then launchctl never starts (`command_sandbox.LAUNCHCTL`).
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
-            + RUN_LATER_TEXT + home_text() + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n')
+            + RUN_LATER_TEXT + home_text() + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
+            + trash_closed())
+
+
+def trash_closed() -> str:
+    """#1162: every preset's last three rules, the Trash closed to files, programs and sockets (`close_trash`); #1188:
+    just before them, verify's root closed; #1190: and the runs' and the server's temp roots (`close_private`)."""
+    rules = sandbox_profile.Profile("deny")
+    sandbox_profile.close_private(rules)
+    sandbox_profile.close_trash(rules)
+    return "".join(rules.text().splitlines(True)[2:])
 
 
 def test_the_commands_profile_starts_with_the_base_text(home):
@@ -171,18 +182,22 @@ def test_the_writable_devices_are_the_bases_and_other_apps_data_is_closed(home):
         assert f'(subpath "{command_sandbox._real(home / name)}")' in closed, name
 
 
-def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_closed_again(home):
+def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_closed_again(home, monkeypatch):
     desk = home / "Desktop"
     for folder in ("Desktop/ws/.ssh", "Desktop/proj", "Library/Application Support/Arslan"):
         (home / folder).mkdir(parents=True)
     copy = home / "Library/Application Support/Arslan/out.txt"
     copy.write_text("x")
+    from server.services import tool_outputs              # #1156: a copy is a saved output, in their folder
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: copy.parent.resolve())
     text = command_sandbox.commands_profile(desk / "ws", closed=[desk], readable=[desk / "proj"], copies=[copy])
     base = _base_for(home, NetworkMode.NONE)
     assert not text.startswith(base)                        # the closed Desktop is part of the base's text
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text
     later = (RUN_LATER_TEXT + home_text().replace(os.path.realpath(home), "<H>")).splitlines()
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
+    assert text.endswith(trash_closed())                    # #1162: the Trash, last; then what is checked below
+    shown = shown[:-len(trash_closed().splitlines())]       # #1188: verify's root just before it
     tail = shown[len(shown) - 6 - len(later):]
     assert tail[0] == '(allow file-read* file-write* file-map-executable (subpath "<H>/Desktop/ws"))'
     assert tail[1] == '(allow file-read* file-map-executable (subpath "<H>/Desktop/proj"))'
@@ -241,7 +256,8 @@ def test_the_commands_profile_resolves_links_and_closes_a_protected_file_as_a_li
     text = command_sandbox.commands_profile(home / "ws-link", offline=True)
     grant = next(line for line in text.splitlines() if line.startswith("(allow file-write* "))
     assert f'(subpath "{command_sandbox._real(home / "ws")}")' in grant
-    closing = [line for line in text.splitlines() if line.startswith("(deny file-read* file-write* ")][-1]
+    closing = [line for line in text.splitlines() if line.startswith("(deny file-read* file-write* ")
+               and line not in trash_closed()][-1]                       # #1162: the Trash lines come after
     assert f'(literal "{command_sandbox._real(key)}")' in closing
     assert f'(subpath "{command_sandbox._real(data)}")' in closing
     for name in ("ws-link", "key-link", "data-link"):
@@ -273,7 +289,7 @@ async def test_the_work_folder_the_devices_and_a_pty_still_work(tmp_path):
 
 @pytest.mark.macos
 @macos
-async def test_a_work_folder_inside_a_closed_folder_and_a_saved_copy_still_work(tmp_path):
+async def test_a_work_folder_inside_a_closed_folder_and_a_saved_copy_still_work(tmp_path, monkeypatch):
     """0.1.59 and S2a-1 piece 5 on the base: the base closes `closed` and the protected paths last, and 3a's
     rules after it reopen the work folder and the copy, under real seatbelt."""
     desk = tmp_path / "Desktop"
@@ -281,6 +297,8 @@ async def test_a_work_folder_inside_a_closed_folder_and_a_saved_copy_still_work(
     ws.mkdir(parents=True)
     copy = tmp_path / "saved-output.txt"
     copy.write_text("kept")
+    from server.services import tool_outputs              # #1156: a copy is a saved output, in their folder
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: tmp_path.resolve())
     result = await terminal_exec.run(f"echo hi > made.txt && cat made.txt '{copy}'", cwd=ws, sandbox=True,
                                      closed=[desk, tmp_path], copies=[copy])
     assert result["sandbox"] == "workspace" and result["ok"], result

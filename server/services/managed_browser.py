@@ -7,6 +7,7 @@ Node/MCP remains trusted host code; this is not a general MCP filesystem sandbox
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 import hashlib
 import json
 import os
@@ -18,7 +19,7 @@ import tempfile
 
 from server import config
 from server.mcp import spawn_env
-from server.services import artifact_store, execution_context
+from server.services import artifact_store, browser_proxy, execution_context
 from server.services.browser_proxy import PublicTunnel, validate_url
 
 VERSION = "0.0.80"
@@ -153,14 +154,19 @@ async def _preview(url: str) -> dict:
     from mcp.client.stdio import stdio_client
 
     async with asyncio.timeout(45):
-        # Unix-domain socket paths have a small platform limit; macOS's default
-        # per-user temp prefix plus Chromium's singleton suffix can exceed it.
-        with tempfile.TemporaryDirectory(prefix="arslan-b-", dir="/tmp") as temp:
+        # #1149 round 2: its settings and pid file in a folder of Arslan's data, which no command can write (in /tmp,
+        # one whose work folder held /tmp could change them); round 3 (audit P2-5): its HOME and TMPDIR there too
+        # (Playwright's temp files and this throwaway profile; Chromium's own temp files go to macOS's per-user temp
+        # folder, which ignores TMPDIR). #1156: and its control socket, bound by a short relative name from that folder
+        # (`browser_proxy.mcp_place`: the absolute path is too long for a Unix socket), unnamed by `seal`. Its work
+        # folder and output stay in /tmp (#1152).
+        with (tempfile.TemporaryDirectory(prefix="arslan-b-", dir="/tmp") as temp,
+              browser_proxy.launch_folder() as launch):
             work = Path(temp)
             output = work / "output"
             output.mkdir()
-            cfg = work / "browser.json"
-            cfg.write_text(json.dumps({"browser": {"launchOptions": {"args": [
+            cfg = launch / "browser.json"
+            browser_proxy.write_launch_file(cfg, json.dumps({"browser": {"launchOptions": {"args": [
                 "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                 "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
             ]}, "contextOptions": {
@@ -180,23 +186,39 @@ async def _preview(url: str) -> dict:
                         "--output-max-size", "10000000", "--image-responses", "omit",
                         "--viewport-size", "1280x800",
                         "--timeout-navigation", "20000", "--timeout-action", "5000"]
-                params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(work),
-                    env={"PATH": "/usr/bin:/bin", "HOME": temp, "TMPDIR": temp,
-                         "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers")})
+                # #1149 review: the tunnel serves this browser only; its pid is written as it starts
+                pidfile = launch / "browser.pid"
+                args = browser_proxy.recorded(args, pidfile)
+                params = StdioServerParameters(command=args[0], args=args[1:], cwd=str(launch),
+                    env={"PATH": "/usr/bin:/bin", "HOME": str(launch), "TMPDIR": str(launch),
+                         "PLAYWRIGHT_BROWSERS_PATH": str(root / "browsers"), **browser_proxy.mcp_place(launch)})
                 # Enter/exit the SDK's AnyIO scopes in the SAME task, never a cached cross-task stack.
                 async with stdio_client(params) as (read, write):
                     async with ClientSession(read, write) as client:
                         await client.initialize()
-                        for name, arguments in (
-                            ("browser_navigate", {"url": url}),
-                            ("browser_snapshot", {"filename": str(output / "snapshot.md"), "depth": 10}),
-                            ("browser_take_screenshot", {"filename": str(output / "page.png"), "type": "png",
-                                                         "fullPage": False, "scale": "css"}),
-                        ):
-                            result = await client.call_tool(name, arguments)
-                            if result.isError:
-                                raise RuntimeError("Page preview failed: " + " ".join(
-                                    getattr(part, "text", "") for part in result.content)[:1500])
+                        # #1156: the browser starts on a page that needs no network (the tunnel serves nobody yet),
+                        # and its socket's name is taken before the page; again after every call (a relaunch), and at
+                        # the end.
+                        try:
+                            await client.call_tool("browser_navigate", {"url": "about:blank"})
+                            browser_proxy.seal(launch, first=True)
+                            proxy.serve(browser_proxy.read_root(pidfile))     # written before its exec
+                            for name, arguments in (
+                                ("browser_navigate", {"url": url}),
+                                ("browser_snapshot", {"filename": str(output / "snapshot.md"), "depth": 10}),
+                                ("browser_take_screenshot", {"filename": str(output / "page.png"), "type": "png",
+                                                             "fullPage": False, "scale": "css"}),
+                            ):
+                                try:
+                                    result = await client.call_tool(name, arguments)
+                                finally:
+                                    browser_proxy.seal(launch)
+                                if result.isError:
+                                    raise RuntimeError("Page preview failed: " + " ".join(
+                                        getattr(part, "text", "") for part in result.content)[:1500])
+                        finally:
+                            with suppress(browser_proxy.SocketLeft):
+                                browser_proxy.seal(launch)
                 # MCP never receives arbitrary output paths from the caller.
                 snapshot = output / "snapshot.md"
                 if snapshot.is_symlink() or not snapshot.is_file():

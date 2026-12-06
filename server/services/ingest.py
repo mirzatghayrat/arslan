@@ -325,9 +325,66 @@ IMAGE_MAX_PAYLOAD_BYTES = 12 * 1024 * 1024
 _FIRST_FRAME_NOTE = "[Image input: only the first frame/page was read.]"
 
 
+def _gif_frame0(data: bytes) -> tuple[int, int, int, int, int, int] | None:
+    """A GIF's logical screen and first frame (screen width, height, frame x0, y0, x1, y1), read from its header before
+    Pillow opens it: Image.open builds frame 0's canvas, max(x1, screen width) by max(y1, screen height), and its
+    disposal canvas at the frame's own extent, before any pixel cap (#1143 max review: +169 MB for 13000x13000).
+    None for a file that isn't a GIF. ValueError past IMAGE_MAX_PIXELS, and for any layout where Pillow's walk
+    (GifImagePlugin._seek) could read frame 0 differently: fail closed (#1145 max review). So: a stray byte between
+    blocks (Pillow skips it and goes on), an extension other than a comment whose first sub-block is empty (Pillow
+    reads one length past its terminator), a NETSCAPE2.0 block with no data sub-block (the same), or no image.
+
+    It mirrors Pillow 13's GIF walk (GifImagePlugin._seek, frame 0). A Pillow version bump means re-running the parity
+    and decoy tests in tests/server/test_read_file_images_1134.py, and reading that walk again if either fails."""
+    if data[:6] not in (b"GIF87a", b"GIF89a"):
+        return None
+    unsure = ValueError("a GIF laid out in a way this check can't be sure Pillow reads the same")
+    if len(data) < 13:
+        raise unsure
+    screen_w, screen_h = int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+    at = 13 + (3 << ((data[10] & 7) + 1) if data[10] & 0x80 else 0)
+    while True:
+        if at >= len(data) or data[at] not in (0x21, 0x2C):
+            raise unsure                                # a stray byte, the trailer, or the end before any image
+        if data[at] == 0x2C:
+            if at + 10 > len(data):
+                raise unsure
+            x0, y0, width, height = (int.from_bytes(data[at + 1 + 2 * i:at + 3 + 2 * i], "little") for i in range(4))
+            x1, y1 = x0 + width, y0 + height
+            if max(x1, screen_w) * max(y1, screen_h) > IMAGE_MAX_PIXELS:
+                raise ValueError("image input pixel limit exceeded")
+            return screen_w, screen_h, x0, y0, x1, y1
+        if at + 2 >= len(data):
+            raise unsure
+        label, first = data[at + 1], data[at + 2]
+        if first == 0:
+            if label != 0xFE:
+                raise unsure                            # Pillow would read a length past this terminator
+            at += 3                                     # an empty comment: Pillow stops here too
+            continue
+        block = data[at + 3:at + 3 + first]
+        at += 3 + first
+        if label == 0xFF and block.startswith(b"NETSCAPE2.0") and (at >= len(data) or data[at] == 0):
+            raise unsure                                # its data sub-block is empty: the same over-read
+        while True:                                     # the rest of the sub-blocks, to the zero length
+            if at >= len(data):
+                raise unsure
+            length = data[at]
+            at += 1 + length
+            if length == 0:
+                break
+
+
 def _vision_png(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[bytes, bool]:
-    """Decode actual bytes, not the filename/MIME claim, into bounded PNG. `formats` pins the decoders Pillow may
-    try (read_file passes the one its sniff found, #1135); None tries every one, as attachments do.
+    """`_vision_image` without the original size."""
+    png, multiple, _size = _vision_image(data, formats)
+    return png, multiple
+
+
+def _vision_image(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[bytes, bool, tuple[int, int]]:
+    """Decode actual bytes, not the filename/MIME claim, into bounded PNG; with whether there is more than one frame
+    and the original's size (read_file says it, #1143: no second probe of the original). `formats` pins the decoders
+    Pillow may try (read_file passes the one its sniff found, #1135); None tries every one, as attachments do.
 
     Missing host codecs (notably HEIC) fail before adapter construction. This
     does not change the model-refusal-only OCR fallback. Byte and pixel limits
@@ -337,18 +394,17 @@ def _vision_png(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[by
 
     if not data or len(data) > IMAGE_MAX_INPUT_BYTES:
         raise ValueError("image input byte limit exceeded or empty input")
+    _gif_frame0(data)
     with Image.open(io.BytesIO(data), formats=formats) as original:
+        size = original.size
         if original.width * original.height > IMAGE_MAX_PIXELS:
             raise ValueError("image input pixel limit exceeded")
-        # Probe only the second frame, rather than enumerating an entire TIFF.
-        try:
-            original.seek(1)
-            multiple = True
-        except EOFError:
-            multiple = False
-        original.seek(0)
-        # Again after the seeks: a GIF's later frame can widen the canvas, and seek(0) keeps it (#1135 max review: a
-        # 120-byte GIF reached 13000x13000).
+        # Whether there is a second frame, without building it: seek(1) built a GIF's disposal canvas at the frame's
+        # own extent (about +677 MB for a crafted one) before any cap, and a frame that widened the canvas kept it
+        # after seek(0). `is_animated` probes without decoding (#1135 max review), so the size stays frame 0's.
+        multiple = bool(getattr(original, "is_animated", False))
+        # Unreachable now that nothing seeks (is_animated doesn't change the size); kept as belt and braces, in case
+        # a plugin's is_animated ever does (#1143 max review).
         if original.width * original.height > IMAGE_MAX_PIXELS:
             raise ValueError("image input pixel limit exceeded")
         with ImageOps.exif_transpose(original) as oriented:
@@ -361,7 +417,7 @@ def _vision_png(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[by
     png = buf.getvalue()
     if len(png) > IMAGE_MAX_PAYLOAD_BYTES:
         raise ValueError("image output byte limit exceeded")
-    return png, multiple
+    return png, multiple, size
 
 
 async def describe_image(data: bytes, mime_type: str) -> str:

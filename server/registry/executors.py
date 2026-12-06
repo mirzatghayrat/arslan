@@ -990,11 +990,12 @@ class RunCommandExecutor:
         # 0.1.59: "Desktop, Documents, Downloads: Off" closes them to commands too (only inside the
         # sandbox; a command the user lets run outside it is not confined). The working folder and
         # the project folders kept in them stay open.
-        closed, readable = [], []
+        closed, readable, pins, folder_notes = [], [], [], []
         if not default_read:
             from server.services import workspace_paths
             closed = workspace_paths.green_roots()
-            readable = await _project_folders() + ([workspace] if in_sub and workspace is not None else [])
+            pins, folder_notes = await _project_folders()
+            readable = [p.path for p in pins] + ([workspace] if in_sub and workspace is not None else [])
         # 0.1.51 P3: inside the workspace sandbox unless the user turned it off or
         # the loop says they clicked to let THIS command out (never the model's args).
         # 0.1.63 S3: the run's first change saves the working folder first (only that folder: a
@@ -1008,7 +1009,7 @@ class RunCommandExecutor:
         if delete_to_trash.TRASH.get() and not in_sub and not read_only:
             import asyncio
             result = await asyncio.to_thread(delete_to_trash.move, command, cwd)
-            result["summary"] = f"moved {len(result.get('trashed') or [])} item(s) to the Trash"
+            result["summary"] = delete_to_trash.summary(result)
             return result
         # S2a-1 piece 5: the saved tool outputs this conversation was given stay readable, file by file.
         from server.services import move_report, tool_outputs
@@ -1016,25 +1017,28 @@ class RunCommandExecutor:
         # what is new in a folder an `mv` names, read from the folder (L7-7 T11); never a folder outside `cwd`
         # never a folder the sandbox closes to reads (#982 review round 2): this server runs outside it
         from server.services import command_sandbox
-        denied = [*closed, *command_sandbox.default_protected(), *command_sandbox.app_data()]
+        denied = command_sandbox.closed_to_reads(closed)
         before = await asyncio.to_thread(move_report.snapshot, command, cwd, denied) if "mv" in command else {}
         import time as _time
         started = _time.time()       # v0.1.66: the process's own window (any card was answered before this)
         run_id = execution_context.current_run_id()
+        from server.services import root_pin
         try:
-            result = await terminal_exec.run(command, cwd=cwd, timeout_s=limit,
-                                             offline=terminal_exec.OFFLINE.get() or read_only,
-                                             sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
-                                             or (sandboxed and not terminal_exec.OUTSIDE_SANDBOX.get()),
-                                             closed=closed, readable=readable,
-                                             copies=tool_outputs.given(tool_outputs.conversation.get()),
-                                             unwrapped=terminal_exec.UNWRAPPED.get() and not in_sub and not read_only,
-                                             hold_run_later=terminal_exec.HOLD_RUN_LATER.get(),
-                                             hold_launchctl=terminal_exec.HOLD_LAUNCHCTL.get(),
-                                             git_config=terminal_exec.GIT_CONFIG.get() and not read_only,
-                                             walk_root=workspace if in_sub else None,
-                                             open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
-                                             read_only=read_only)
+            # #1193: the recorded folders go to the profile as they are, never resolved again
+            with root_pin.carried(pins):
+                result = await terminal_exec.run(command, cwd=cwd, timeout_s=limit,
+                                                 offline=terminal_exec.OFFLINE.get() or read_only,
+                                                 sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
+                                                 or (sandboxed and not terminal_exec.OUTSIDE_SANDBOX.get()),
+                                                 closed=closed, readable=readable,
+                                                 copies=tool_outputs.given(tool_outputs.conversation.get()),
+                                                 unwrapped=terminal_exec.UNWRAPPED.get() and not in_sub and not read_only,
+                                                 hold_run_later=terminal_exec.HOLD_RUN_LATER.get(),
+                                                 hold_launchctl=terminal_exec.HOLD_LAUNCHCTL.get(),
+                                                 git_config=terminal_exec.GIT_CONFIG.get() and not read_only,
+                                                 walk_root=workspace if in_sub else None,
+                                                 open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
+                                                 read_only=read_only)
         finally:
             # v0.1.66: the process's own window, one record for both readers (agreed with Exec): the step's run time
             # against its wait for a click, and which of the folder's changes it may have made (checkpoints.note_command).
@@ -1050,6 +1054,9 @@ class RunCommandExecutor:
                              else f"`{head}` → {result['error']}")
         if result.get("git_config_note"):
             result["summary"] += f" · {result['git_config_note']}"    # HR-1b: the user sees it on the step
+        if folder_notes:     # #1193: a project folder left out says why, and how the user chooses it again
+            result["folder_notes"] = folder_notes
+            result["summary"] += f" · {len(folder_notes)} project folder(s) not opened"
         if moved := (await asyncio.to_thread(move_report.report, before) if before else ""):
             result["moved"] = moved
             result["summary"] += f" · {moved}"
@@ -1090,31 +1097,31 @@ class VerifyExecutor:
         closed, readable = [], []
         if not default_read:       # 0.1.59: closed Desktop/Documents/Downloads stay closed to the run too
             closed = workspace_paths.green_roots()
-            readable = await _project_folders()
+            pins, folder_notes = await _project_folders()
+            readable = [p.path for p in pins]
         ctx = personal_context.current()
-        return await project_verify.run(folder, network=args.get("network") is True,
-                                        why=str(args.get("why") or "").strip()[:300], timeout_s=limit,
-                                        closed=closed, readable=readable,
-                                        conversation_id=ctx.conversation_id if ctx else None,
-                                        job_id=background_jobs._inside_job.get())
+        result = await project_verify.run(folder, network=args.get("network") is True,
+                                          why=str(args.get("why") or "").strip()[:300], timeout_s=limit,
+                                          closed=closed, readable=readable, workspace=root,
+                                          conversation_id=ctx.conversation_id if ctx else None,
+                                          job_id=background_jobs._inside_job.get())
+        if not default_read and folder_notes:
+            result["folder_notes"] = folder_notes
+        return result
 
 
-async def _project_folders() -> list:
-    """Active projects' folders (0.1.59): they stay open to commands when Desktop, Documents and
-    Downloads are closed, so a project kept in Documents keeps working."""
-    from pathlib import Path
-    from sqlalchemy import select
+async def _project_folders() -> tuple[list, list[str]]:
+    """Active projects' folders (0.1.59): they stay open to commands when Desktop, Documents and Downloads are closed,
+    so a project kept in Documents keeps working. #1193: only as the user chose them (`project_folders.opened`), each
+    as a pin of its recorded real path, never resolved again; and a note for each one left out."""
     from server.db import session as db_session
-    from server.db.companion_models import Project
+    from server.services import project_folders, root_pin
     async with db_session.AsyncSessionLocal() as db:
-        refs = (await db.execute(select(Project.workspace_ref).where(
-            Project.status == "active", Project.workspace_ref.is_not(None)))).scalars().all()
-    out = []
-    for raw in refs:
-        text = str(raw or "").strip()
-        if text and Path(text).expanduser().is_dir():
-            out.append(Path(text).expanduser())
-    return out
+        found, notes = await project_folders.opened(db)
+    # Only a folder inside Desktop, Documents or Downloads needs reopening (`commands_profile` reopens nothing else),
+    # so only those are carried and checked at the spawn: one elsewhere swapped meanwhile can't stop a command (#1205
+    # round 1).
+    return [root_pin.Pin(f.real, f.identity) for f in found if project_folders._inside_closed(f.real)], notes[:5]
 
 
 class ReadSkillExecutor:

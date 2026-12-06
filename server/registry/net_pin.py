@@ -258,6 +258,12 @@ class _InvalidHost(_BlockedHost):
     """The host holds a C0 control character or DEL, so it is no host name at all."""
 
 
+class _RespelledLiteral(_BlockedHost):
+    """A PUBLIC address written in a form other than its plain one (a trailing dot, fullwidth digits, an IPv6 scope
+    id), refused where the host leaves as spelled (`_plain_literal`). Named apart by `categorize` and the sandbox
+    proxy (E16 review N3): the destination is fine, the spelling isn't, and the plain form would be fetched."""
+
+
 def _resolve_pinned(url: str, *, allow_host: str | None = None,
                     via_proxy: bool = False) -> tuple[str, str, int]:
     """Resolve ONCE, validate EVERY answer, and return the address we will connect to.
@@ -372,6 +378,82 @@ def _resolve_pinned(url: str, *, allow_host: str | None = None,
             pinned = str(ip)
     assert pinned is not None
     return pinned, host, port
+
+
+def _judge_proxied_name(url: str) -> None:
+    """The check for a request that a system proxy resolves and connects BY NAME: the sandbox proxy's tunnel to :443
+    (E16, v0.1.66, the user's decision of 2026-12-04). Raises `_BlockedHost` (or a subclass) on refusal.
+
+    🔴 A public-looking NAME is not looked up here, and this Mac's answer for it is not judged. The system proxy is what
+    reaches the name, so judging this Mac's answer refused real sites wherever this Mac's resolver is polluted
+    (Tailscale MagicDNS answering www.youtube.com with a public A plus the reserved AAAA `2001::1`, ISP DNS under a
+    Clash-type proxy in system-proxy mode). The fake-IP canary isn't asked either: with no lookup there is no fake answer
+    to explain. Some proxies DO connect to this Mac's answer (a Clash DIRECT rule with system DNS; a debugging proxy
+    such as Proxyman, Charles or mitmproxy), and that answer now goes unjudged as well.
+
+    The trade-off (SECURITY.md): any name that isn't local by its spelling passes, whatever it points to: intranet and
+    split-horizon names under a public-looking suffix, Tailscale's `*.ts.net` (100.64.0.0/10 through MagicDNS), a name
+    answering link-local, router login names with private answers (`tplogin.cn`, `miwifi.com`), wildcard-DNS services
+    (`nip.io`, `sslip.io`). Stopping those is the system proxy's. The sandboxed client runs its own TLS, so no
+    certificate check bounds this path. Before E16 the check held only while this Mac's answer agreed with the proxy's.
+
+    Still refused, as `_resolve_pinned` refuses them, judged in the canonical form: a host with a control character, a
+    local name (`_is_local_name`: localhost, *.local, a single label and the other private zones), an empty host, and
+    an address literal that isn't public. A literal is also refused unless it is written in its plain form
+    (`_plain_literal`): it goes to the system proxy as spelled, and that proxy may read `0177.0.0.1` or `192.168.1.1.`
+    as another address than this Mac does. A public literal in plain form passes.
+
+    🔴 Nothing here touches DNS, literals included: this runs on the sandbox proxy's event loop, and macOS reads a
+    literal with a trailing dot as a NAME, a lookup with no timeout that stalled every connection (review F1).
+
+    Every other path (no system proxy, a tunnel to another port, plain http) connects to the one address Arslan
+    checked and keeps `_resolve_pinned`."""
+    host = urlparse(url).hostname or ""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in host):
+        raise _InvalidHost(f"{host!r} is not a host name: it holds a control character")
+    canon = _canonical_host(host)
+    if not canon:
+        raise _BlockedHost("no host name")
+    if not _is_ip_literal(canon):
+        if _is_local_name(canon):
+            raise _BlockedHost(f"{host} is a local network name")
+        return
+    if _is_non_public(_plain_literal(host, canon)):
+        raise _BlockedHost(f"{host} is a private or internal address")
+
+
+def _plain_literal(host: str, canon: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """The address a literal host names, when it is written the one way every parser reads alike; else `_BlockedHost`.
+
+    For a request that leaves as SPELLED, to a proxy that parses the host itself. `host` is `urlparse`'s hostname and
+    `canon` its `_canonical_host`; refused: what `ipaddress` can't read (`0177.0.0.1`, `0x7f000001`, `127.1`, which
+    the OS resolver and a proxy read in different ways), a spelling the canonical form changed (a trailing dot, which
+    macOS takes for a name and a dot-trimming proxy for the address, review F2; fullwidth digits or an ideographic
+    full stop), and an IPv6 scope id (an interface of this Mac, which means nothing to the proxy). Reads text only:
+    no lookup.
+
+    A readable address refused for its spelling alone is `_RespelledLiteral` when it is public (N3: the plain form would
+    pass), and the plain `_BlockedHost` of a non-public address otherwise. A plain-form address of any kind is returned:
+    whether it may be reached is the caller's (`allow_host` widens it on `pinned_request`)."""
+    try:
+        ip = ipaddress.ip_address(canon)
+    except ValueError:
+        # Which address it is depends on the parser, so it may be a local one: refused as such.
+        raise _BlockedHost(f"{host} is an address in a spelling another parser may read differently") from None
+    if host != canon or "%" in canon:
+        if _is_non_public(ip):
+            raise _BlockedHost(f"{host} is a private or internal address, and not in its plain form")
+        # The advice is the plain form, so a scope id is dropped from it (`str` of a scoped address keeps it).
+        raise _RespelledLiteral(f"{host} is not in its plain form: write it {ipaddress.ip_address(canon.split('%')[0])}")
+    return ip
+
+
+def _refuse_respelled_literal(url: str) -> None:
+    """A literal host that will leave as spelled must be in its plain form (`_plain_literal`). A name passes."""
+    host = urlparse(url).hostname or ""
+    canon = _canonical_host(host)
+    if canon and _is_ip_literal(canon):
+        _plain_literal(host, canon)
 
 
 def _ascii_host(host: str) -> str:
@@ -492,6 +574,8 @@ def categorize(exc: Exception) -> str:
         return "behind fake-IP DNS only https:// on port 443 is fetched"
     if isinstance(exc, _InvalidHost):
         return "invalid host name"
+    if isinstance(exc, _RespelledLiteral):
+        return "address not in its plain form"
     if isinstance(exc, _BlockedHost):
         # The guard's own refusal of an address or a local name: say so, instead of
         # "unexpected error" (0.1.61 §E3).
@@ -621,6 +705,10 @@ async def pinned_request(
                 # instead of quietly believing it is protected. Once per 10 minutes for the
                 # path, each host at DEBUG: on a Mac with a system proxy this is every https
                 # hop, and a page can mint fresh names.
+                # The URL goes to the proxy as spelled, so a literal must be in the one spelling both sides read
+                # alike: `192.168.1.1.` is a name to this Mac's resolver and the address to a dot-trimming proxy
+                # (E16 review F2). Refused before any lookup.
+                _refuse_respelled_literal(current)
                 _resolve_pinned(current, allow_host=allow_host, via_proxy=True)
                 logger.debug("pinned_request: https via a configured proxy for %s — the proxy "
                              "resolves and connects", urlparse(current).hostname)

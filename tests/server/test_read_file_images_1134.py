@@ -411,7 +411,8 @@ async def test_the_decoder_is_pinned_to_what_the_bytes_said(ws, monkeypatch, nam
     monkeypatch.setattr(PIL.Image, "open", spy)
     (ws / name).write_bytes(data)
     assert (await read(name))["images"]
-    assert opened[:2] == [(pillow,), (pillow,)] and None not in opened
+    # The original is opened once, pinned to its format (#1135 follow-up L1: no second probe); then the PNG made of it.
+    assert opened[0] == (pillow,) and opened[1:] == [("PNG",)] * len(opened[1:]) and None not in opened
 
 
 async def test_a_refused_tool_schema_whose_name_holds_image_keeps_the_pictures(ws, refused_turn, monkeypatch):  # noqa: F811
@@ -665,7 +666,7 @@ async def test_an_icon_is_never_decoded(ws, monkeypatch, decoded):  # noqa: F811
     (ws / "big.ico").write_bytes(icon)
     result = await read("big.ico")
     assert result["ok"] and result["kind"] == "image" and result["format"] == "ico" and "images" not in result
-    assert "doesn't show" in result["note"] and decoded == []
+    assert "doesn't show" in result["note"] and (400, 400) not in decoded   # other code may decode small palettes
 
 
 async def test_a_tiff_is_never_decoded(ws, decoded):  # noqa: F811
@@ -674,7 +675,7 @@ async def test_a_tiff_is_never_decoded(ws, decoded):  # noqa: F811
     decoded.clear()                                       # making the file decoded it; reading it must not
     result = await read("scan.tiff")
     assert result["kind"] == "image" and result["format"] == "tiff" and "images" not in result
-    assert "doesn't show" in result["note"] and decoded == []
+    assert "doesn't show" in result["note"] and (24, 16) not in decoded
 
 
 def _gif_whose_second_frame_is(width, height) -> bytes:
@@ -687,22 +688,22 @@ def _gif_whose_second_frame_is(width, height) -> bytes:
     return bytes(data)
 
 
-async def test_a_gif_whose_second_frame_widens_the_canvas_past_the_cap_is_refused(ws, monkeypatch):  # noqa: F811
-    """#1135 max review: the cap was checked on frame 0's size; seek(1) widened the canvas and seek(0) kept it, so a
-    120-byte GIF was decoded and sent at 13000×13000. The cap is checked again after seek(0)."""
+async def test_a_gif_whose_second_frame_widens_the_canvas_is_shown_at_frame_0s_size(ws, monkeypatch):  # noqa: F811
+    """#1135 max review: seek(1) widened the canvas and seek(0) kept it, so a 120-byte GIF was decoded and sent at
+    13000×13000. The frames are probed without seeking (`is_animated`): frame 0 is shown at its own size."""
     from server.services import ingest
     monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
     (ws / "wide.gif").write_bytes(_gif_whose_second_frame_is(400, 400))
     result = await read("wide.gif")
-    assert result["ok"] and "images" not in result and "could not be decoded" in result["note"], result
+    assert result["images"] and (result["width"], result["height"]) == (16, 16), result
 
 
-def test_attachments_refuse_the_widening_gif_too(monkeypatch):
+def test_attachments_decode_the_widening_gif_at_frame_0s_size_too(monkeypatch):
     """The same function bounds a chat attachment."""
     from server.services import ingest
     monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
-    with pytest.raises(ValueError, match="pixel limit"):
-        ingest._vision_png(_gif_whose_second_frame_is(400, 400))
+    png, multiple = ingest._vision_png(_gif_whose_second_frame_is(400, 400))
+    assert _size(png) == (16, 16) and multiple
 
 
 async def test_a_fifo_swapped_in_after_is_file_is_refused_without_blocking(ws, monkeypatch, tmp_path):  # noqa: F811
@@ -780,3 +781,359 @@ async def test_an_image_in_arslans_data_in_another_letter_case_is_refused(home):
     (home / ".arslan" / "pic.png").write_bytes(_png())
     result = await _read_1131("read_file", {"path": str(home / ".ARSLAN/pic.png")})
     assert result["ok"] is False and "images" not in result and "Arslan's own data" in result["error"], result
+
+
+# ── follow-up after #1135's max review round 2 ───────────────────────────────────────────────────────────────────
+
+def _gif_disposing_a_wide_second_frame(width, height) -> bytes:
+    """Two 16x16 frames; frame 1 disposes to the background (2) with transparency, and its extent is rewritten to
+    width x height: Pillow builds that disposal canvas when it seeks to the frame."""
+    frames = [Image.new("P", (16, 16), 1), Image.new("P", (16, 16), 2)]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], optimize=False, disposal=2,
+                   transparency=0)
+    data = bytearray(buf.getvalue())
+    controls = [i for i in range(len(data) - 3) if data[i:i + 3] == b"\x21\xf9\x04"]
+    struct.pack_into("<HH", data, controls[1] + 8 + 5, width, height)
+    return bytes(data)
+
+
+@pytest.fixture
+def allocated(monkeypatch):
+    """The sizes Pillow fills a canvas at (a GIF's disposal canvas is one)."""
+    import PIL.Image
+    sizes, real_fill = [], PIL.Image.core.fill
+
+    def spy(mode, size, *rest):
+        sizes.append(tuple(size))
+        return real_fill(mode, size, *rest)
+    monkeypatch.setattr(PIL.Image.core, "fill", spy)
+    return sizes
+
+
+async def test_a_gif_is_probed_for_frames_without_building_a_later_frames_canvas(ws, allocated):  # noqa: F811
+    """#1135 max review round 2: seek(1) built frame 1's disposal canvas (about +677 MB for a huge extent) before the
+    pixel re-check. `is_animated` probes without it; the image is shown at frame 0's size, and that is the size said."""
+    (ws / "wide.gif").write_bytes(_gif_disposing_a_wide_second_frame(4000, 4000))
+    allocated.clear()
+    result = await read("wide.gif")
+    assert all(w * h <= 16 * 16 for w, h in allocated), allocated
+    assert result["images"] and (result["width"], result["height"]) == (16, 16)
+    assert result["content"] == "An image (16×16 px). Only its first frame is in it."
+
+
+@pytest.mark.parametrize("decoders, listed, unlisted", [({"HEIF", "AVIF"}, ["HEIC", "AVIF"], []),
+                                                        ({"AVIF"}, ["AVIF"], ["HEIC"]),
+                                                        (set(), [], ["HEIC", "AVIF"])],
+                         ids=["both", "avif-only", "neither"])
+async def test_the_note_lists_only_the_formats_this_mac_shows(ws, monkeypatch, decoders, listed, unlisted):  # noqa: F811
+    """AVIF and WebP by Pillow's own features (#1135 follow-up I1); HEIF by its plugin being registered (pillow-heif:
+    not a Pillow feature)."""
+    from PIL import Image, features
+    Image.init()
+    monkeypatch.setattr(Image, "OPEN", {**{k: v for k, v in Image.OPEN.items() if k != "HEIF"},
+                                        **({"HEIF": (None, None)} if "HEIF" in decoders else {})})
+    real = features.check
+    monkeypatch.setattr(features, "check", lambda name: ("AVIF" in decoders) if name == "avif" else real(name))
+    (ws / "icon.ico").write_bytes(struct.pack("<HHH", 0, 1, 1) + b"\0" * 64)
+    note = (await read("icon.ico"))["note"]
+    assert note.startswith("This is an ICO image") and all(name in note for name in ("PNG", "JPEG", "GIF", "WebP", "BMP"))
+    assert all(name in note for name in listed) and not any(name in note for name in unlisted), note
+
+
+async def test_a_tiff_note_says_a_tiff(ws):  # noqa: F811
+    (ws / "scan.tiff").write_bytes(b"II*\x00" + b"\0" * 64)
+    assert (await read("scan.tiff"))["note"].startswith("This is a TIFF image")
+
+
+async def test_edit_file_refuses_a_fifo_swapped_in_without_blocking(home, monkeypatch):  # noqa: F811
+    """#1135 max review round 2: edit_file's read (`_read_inside`) opened without O_NONBLOCK, so a FIFO swapped in
+    after its check hung the event loop."""
+    target = home / "work/notes.txt"
+    target.write_text("the user's notes")
+    real = file_tools.workspace_paths.open_inside
+
+    def swapped(pin, parts, **kw):                       # the folder is open; the file is opened right after this
+        folder = real(pin, parts, **kw)
+        if target.is_file() and not kw.get("make"):
+            target.unlink()
+            os.mkfifo(target)
+        return folder
+    monkeypatch.setattr(file_tools.workspace_paths, "open_inside", swapped)
+    import asyncio
+    out: dict = {}
+    args = {"path": str(target), "old_string": "the user's", "new_string": "x"}
+    worker = threading.Thread(target=lambda: out.update(result=asyncio.run(file_tools.EditFileExecutor().execute(args))),
+                              daemon=True)
+    worker.start()
+    worker.join(5)
+    if worker.is_alive():
+        os.close(os.open(target, os.O_WRONLY | os.O_NONBLOCK))
+        worker.join(5)
+        pytest.fail("edit_file blocked on a FIFO")
+    assert out["result"]["ok"] is False, out
+
+
+# ── second follow-up (#1143's max review) ─────────────────────────────────────────────────────────────────────────
+
+def _first_descriptor(data: bytes) -> int:
+    """Where a GIF's first image descriptor (0x2C) is: after the 13-byte header and screen, the global colour
+    table, and any extension blocks."""
+    at = 13 + (3 << ((data[10] & 7) + 1) if data[10] & 0x80 else 0)
+    while data[at] == 0x21:                                # an extension: label, then sub-blocks to a zero
+        at += 2
+        while data[at]:
+            at += data[at] + 1
+        at += 1
+    assert data[at] == 0x2C
+    return at
+
+
+def _gif_with_a_wide_first_frame(width, height, *, screen=None) -> bytes:
+    """One 16x16 frame that disposes to the background with transparency; its descriptor (or the logical screen)
+    rewritten to width x height. Pillow builds frame 0's canvas inside Image.open."""
+    buf = io.BytesIO()
+    Image.new("P", (16, 16), 1).save(buf, format="GIF", disposal=2, transparency=0)
+    data = bytearray(buf.getvalue())
+    if screen:
+        struct.pack_into("<HH", data, 6, *screen)
+    else:
+        struct.pack_into("<HH", data, _first_descriptor(data) + 5, width, height)
+    return bytes(data)
+
+
+@pytest.mark.parametrize("data", [_gif_with_a_wide_first_frame(4000, 4000),
+                                  _gif_with_a_wide_first_frame(0, 0, screen=(4000, 4000))],
+                         ids=["frame-extent", "screen"])
+async def test_a_gif_over_the_cap_is_refused_before_any_canvas(ws, monkeypatch, allocated, data):  # noqa: F811
+    """#1143 max review L1: a frame-0 GIF that disposes with transparency over a huge extent built its canvas inside
+    Image.open, before the pixel cap (+169 MB through attachments, +338 MB through read_file, whose probe kept one
+    alive while the second was built). Its header is read first, and an extent over the cap is refused unopened."""
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
+    (ws / "wide.gif").write_bytes(data)
+    allocated.clear()
+    result = await read("wide.gif")
+    assert result["ok"] and "images" not in result and "could not be decoded" in result["note"], result
+    assert all(w * h <= 10_000 for w, h in allocated), allocated
+    allocated.clear()
+    with pytest.raises(ValueError, match="pixel limit"):
+        ingest._vision_png(data)                           # attachments: the same check, before Image.open
+    assert all(w * h <= 10_000 for w, h in allocated), allocated
+
+
+async def test_an_ordinary_gif_still_passes_the_header_check(ws):  # noqa: F811
+    (ws / "pic.gif").write_bytes(_gif_with_a_wide_first_frame(16, 16))
+    assert (await read("pic.gif"))["images"]
+
+
+def _open_fds() -> int:
+    return len(os.listdir("/dev/fd"))
+
+
+async def test_edit_file_refuses_a_folder_swapped_in_and_leaks_no_descriptor(home, monkeypatch):  # noqa: F811
+    """#1143 max review L2: a folder in the file's place made os.fdopen raise before the S_ISREG check, and the
+    descriptor was never closed (one per call)."""
+    target = home / "work/notes.txt"
+    real = file_tools.workspace_paths.open_inside
+
+    def swapped(pin, parts, **kw):
+        folder = real(pin, parts, **kw)
+        if target.is_file() and not kw.get("make"):
+            target.unlink()
+            target.mkdir()
+        return folder
+    monkeypatch.setattr(file_tools.workspace_paths, "open_inside", swapped)
+    before = _open_fds()
+    for _ in range(5):
+        if target.is_dir():
+            target.rmdir()
+        target.write_text("the user's notes")
+        result = await file_tools.EditFileExecutor().execute(
+            {"path": str(target), "old_string": "the user's", "new_string": "x"})
+        assert result["ok"] is False, result
+    assert _open_fds() <= before
+
+
+async def test_reads_after_the_check_are_blocking(home, monkeypatch):  # noqa: F811
+    """#1143 max review L2: O_NONBLOCK only for the open (a FIFO); cleared after S_ISREG, so a short read on a network
+    or cloud volume can't cut edit_file's write-back or read_file's text."""
+    import fcntl
+    flags, real = [], os.fdopen
+
+    def spy(fd, *a, **kw):
+        flags.append(fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_NONBLOCK)
+        return real(fd, *a, **kw)
+    monkeypatch.setattr(os, "fdopen", spy)
+    target = home / "work/notes.txt"
+    target.write_text("the user's notes")
+    assert (await _read_1131("read_file", {"path": str(target)}))["content"] == "the user's notes"
+    edited = await file_tools.EditFileExecutor().execute({"path": str(target), "old_string": "absent", "new_string": "x"})
+    assert edited["ok"] is False and len(flags) >= 2 and not any(flags), (flags, edited)
+
+
+# ── #1145 max review: the GIF header walk must read frame 0 exactly as Pillow does, or refuse ─────────────────────
+
+# The reviewer's 71-byte repro: a stray 0x07 between the graphic control extension and the image descriptor. Pillow
+# skips it and builds a 13000x13000 frame; a walk that stopped at the first non-0x21 byte saw no descriptor.
+STRAY = bytes.fromhex("4749463839611000100080000000000000000021f9040900000000072c00000000c832c83240081d0003081c48b0a0c1"
+                      "8308132a5cc8b0a1c38710234a9c48b1a2c5810101003b")
+
+
+def _small_gif() -> bytearray:
+    buf = io.BytesIO()
+    Image.new("P", (16, 16), 1).save(buf, format="GIF", disposal=2, transparency=0)
+    return bytearray(buf.getvalue())
+
+
+def _with_extension_before_the_image(raw: bytes) -> bytes:
+    data = _small_gif()
+    at = _first_descriptor(data)
+    return bytes(data[:at] + raw + data[at:])
+
+
+@pytest.mark.parametrize("data", [
+    STRAY,
+    _with_extension_before_the_image(b"\x07"),                                    # a stray byte
+    _with_extension_before_the_image(b"\x21\x01\x00"),                            # an empty first sub-block
+    _with_extension_before_the_image(b"\x21\xff\x0bNETSCAPE2.0\x00"),             # NETSCAPE with no data sub-block
+    _with_extension_before_the_image(b"\x3b"),                                     # the trailer before any image
+], ids=["reviewer-71-bytes", "stray-byte", "empty-first-sub-block", "netscape-no-data", "trailer-first"])
+def test_a_gif_layout_pillow_could_read_differently_is_refused_unopened(monkeypatch, data):
+    """Fail closed: a stray byte between blocks, or an extension whose first sub-block is empty, is a layout where
+    Pillow's walk and this one can disagree (Pillow skips the byte; Pillow reads one length past the terminator)."""
+    from server.services import ingest
+    with pytest.raises(ValueError):
+        ingest._gif_frame0(data)
+
+
+@pytest.mark.parametrize("screen, frame, refused", [
+    ((16, 16), (0, 0, 16, 16), False),
+    ((4000, 4000), (0, 0, 16, 16), True),         # the screen alone over the cap
+    ((16, 16), (3990, 3990, 10, 10), True),       # a small frame far out: the canvas grows to its far corner
+    ((16, 16), (0, 0, 4000, 4000), True),
+], ids=["ordinary", "screen", "offset", "frame"])
+def test_the_frame_0_canvas_is_measured_as_pillow_builds_it(monkeypatch, screen, frame, refused):
+    """Pillow's frame-0 canvas is max(x1, screen width) x max(y1, screen height)."""
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
+    data = _small_gif()
+    struct.pack_into("<HH", data, 6, *screen)
+    struct.pack_into("<HHHH", data, _first_descriptor(data) + 1, *frame)
+    if refused:
+        with pytest.raises(ValueError, match="pixel limit"):
+            ingest._gif_frame0(bytes(data))
+    else:
+        assert ingest._gif_frame0(bytes(data)) == (16, 16, 0, 0, 16, 16)
+
+
+def test_parity_whenever_the_walk_accepts_pillow_reads_the_same_frame_0():
+    """Fuzz: insert 1-3 random bytes somewhere after the screen and set random small extents. Whenever the walk
+    accepts, the frame Pillow builds at open is the one the walk read (its canvas size and dispose extent)."""
+    import random
+
+    from server.services import ingest
+    rng = random.Random(1145)
+    disagree = []
+    for case in range(2000):
+        data = _small_gif()
+        at = _first_descriptor(data)
+        struct.pack_into("<HHHH", data, at + 1, rng.randrange(0, 40), rng.randrange(0, 40), rng.randrange(1, 60),
+                         rng.randrange(1, 60))
+        where = rng.randrange(13, len(data))
+        data[where:where] = bytes(rng.randrange(256) for _ in range(rng.randrange(1, 4)))
+        data = bytes(data)
+        try:
+            read = ingest._gif_frame0(data)
+        except ValueError:
+            continue
+        try:
+            with Image.open(io.BytesIO(data), formats=("GIF",)) as im:
+                pillow = (im.size, getattr(im, "dispose_extent", None))
+        except Exception:  # noqa: BLE001 — Pillow refusing it is no disagreement
+            continue
+        sw, sh, x0, y0, x1, y1 = read
+        if pillow != ((max(x1, sw), max(y1, sh)), (x0, y0, x1, y1)):
+            disagree.append((case, data.hex(), read, pillow))
+    assert not disagree, f"{len(disagree)} accepted layouts read differently; first: {disagree[0]}"
+
+
+async def test_the_note_leaves_out_webp_when_pillow_cant_read_it(ws, monkeypatch):  # noqa: F811
+    from PIL import features
+    real = features.check
+    monkeypatch.setattr(features, "check", lambda name: False if name == "webp" else real(name))
+    (ws / "icon.ico").write_bytes(struct.pack("<HHH", 0, 1, 1) + b"\0" * 64)
+    note = (await read("icon.ico"))["note"]
+    assert "WebP" not in note and "PNG" in note, note
+
+
+@pytest.mark.parametrize("raw", [b"\x21\xfe\x00", b"\x21\xfe\x03abc\x00", b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"],
+                         ids=["empty-comment", "comment", "netscape-loop"])
+def test_layouts_pillow_reads_the_same_are_accepted_and_agree(raw):
+    """An empty comment ends where Pillow ends it; an ordinary comment and a NETSCAPE loop block are read whole."""
+    from server.services import ingest
+    data = _with_extension_before_the_image(raw)
+    read = ingest._gif_frame0(data)
+    with Image.open(io.BytesIO(data), formats=("GIF",)) as im:
+        assert read == (16, 16, 0, 0, 16, 16) and im.size == (16, 16) and im.dispose_extent == (0, 0, 16, 16)
+
+
+# ── #1145 max review round 2: the decoy test (W5, W6) ─────────────────────────────────────────────────────────────
+
+# To a walk that reads the construct before it as shorter than Pillow does, this is a 16x16 image descriptor; to
+# Pillow, over-reading by one length byte, it is a 44-byte sub-block, and frame 0 is the big one after it.
+DECOY = b"\x2c" + (0).to_bytes(2, "little") * 2 + (16).to_bytes(2, "little") * 2 + b"\x00" * 36 + b"\x00"
+
+
+def _decoy_constructs() -> dict[str, bytes]:
+    constructs = {f"21 {label:02X} 00": bytes([0x21, label, 0x00]) for label in range(256)}   # empty first sub-block
+    for n in range(1, 9):
+        constructs[f"GCE size {n}"] = b"\x21\xf9" + bytes([n]) + b"\x08" + b"\x00" * (n - 1) + b"\x00"
+    constructs.update({
+        "NETSCAPE no data": b"\x21\xff\x0bNETSCAPE2.0\x00",
+        "NETSCAPE2.0xyz no data": b"\x21\xff\x0eNETSCAPE2.0xyz\x00",
+        "NETSCAPE with data": b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00",
+        "NETSCAPE data + extra": b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x02ab\x00",
+        "XMP app ext, no data": b"\x21\xff\x0bXMP DataXMP\x00",
+        "comment empty": b"\x21\xfe\x00",
+        "comment": b"\x21\xfe\x03abc\x00",
+        "comment, then empty comment": b"\x21\xfe\x03abc\x00\x21\xfe\x00",
+        "plain text": b"\x21\x01\x0c" + b"\x00" * 12 + b"\x00",
+        "label 2C with data": b"\x21\x2c\x02ab\x00",
+        "label 3B with data": b"\x21\x3b\x02ab\x00",
+        "label 21 with data": b"\x21\x21\x02ab\x00",
+    })
+    return constructs
+
+
+def test_no_construct_before_a_decoy_lets_a_frame_over_the_cap_through(monkeypatch, allocated):
+    """Each construct (every `21 xx 00`, the NETSCAPE, XMP and comment variants, GCE sizes 1-8, labels 2C/3B/21) is put
+    before the decoy and a frame 0 over the cap. A bypass: the walk accepts, and Pillow at open builds a canvas over the
+    cap or a frame other than the one the walk read. Catches an empty first sub-block accepted (W5) and the NETSCAPE
+    rule dropped (W6), which random insertions rarely build."""
+    from server.services import ingest
+    monkeypatch.setattr(ingest, "IMAGE_MAX_PIXELS", 10_000)
+    base = _small_gif()
+    struct.pack_into("<HH", base, _first_descriptor(base) + 5, 400, 400)          # frame 0: 160,000 px
+    start = 13 + (3 << ((base[10] & 7) + 1) if base[10] & 0x80 else 0)          # the first block, before the GCE
+    constructs = _decoy_constructs()
+    assert len(constructs) == 276
+    bypasses, accepted = [], 0
+    for name, construct in constructs.items():
+        data = bytes(base[:start] + construct + DECOY + base[start:])
+        try:
+            walk = ingest._gif_frame0(data)
+        except ValueError:
+            continue
+        accepted += 1
+        allocated.clear()
+        try:
+            with Image.open(io.BytesIO(data), formats=("GIF",)) as im:
+                view = (im.size, im.dispose_extent)
+        except Exception as exc:  # noqa: BLE001 — Pillow refusing it is no bypass
+            view = f"fails {type(exc).__name__}"
+        sw, sh, _x0, _y0, x1, y1 = walk
+        if any(w * h > 10_000 for w, h in allocated) or (isinstance(view, tuple) and view[0] != (max(x1, sw), max(y1, sh))):
+            bypasses.append((name, walk, view))
+    assert not bypasses, f"{len(bypasses)} bypasses of {accepted} accepted: {bypasses[:5]}"
+    assert accepted                                       # the agreeing ones (comments, NETSCAPE with data) still pass

@@ -42,8 +42,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.services import root_pin, run_later
-from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, default_deny_profile,
-                                             file_or_folder, literal, real as _real, regex, subpath)
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
+                                             default_deny_profile, file_or_folder, literal, real as _real, regex,
+                                             subpath)
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's setting
@@ -469,6 +470,15 @@ def app_data_folders() -> list[tuple[str, Path]]:
     return out
 
 
+def closed_to_reads(closed=()) -> list[Path]:
+    """The folders a sandboxed command can't read, for server code that reads for it (`move_report`'s summary): the
+    user's closed folders, the protected paths, other apps' data, (#1168 review) every Trash and (#1188 review, F1)
+    verify's root."""
+    from server.services import run_temp
+    from server.services.sandbox_profile import trash_paths
+    return [*closed, *default_protected(), *app_data(), *trash_paths(), _real(run_temp.verify_root())]
+
+
 def app_data() -> list[Path]:
     return [folder for _, folder in app_data_folders()]
 
@@ -574,6 +584,11 @@ def _no_launchctl() -> tuple[str, str]:
     return literal(Path(LAUNCHCTL)), regex(LAUNCHCTL_ANY)
 
 
+def _verify_root() -> Path:
+    from server.services import run_temp
+    return _real(run_temp.verify_root())
+
+
 def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool = False, closed: list[Path] = (),
                      readable: list[Path] = (), copies: list[Path] = (), network: NetworkMode | None = None,
                      proxy_port: int | None = None, denied_ports: tuple[int, ...] = (),
@@ -583,7 +598,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      plugin_folder: Path | None = None, plugin_read: Path | None = None,
                      git_config_ok: bool = False, walk_root: Path | None = None,
                      open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
-                     unread: bool = False) -> str:
+                     unread: bool = False, decided: dict | None = None, private: Path | None = None,
+                     closed_again: Sequence[Path] = ()) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, no listening (the user's D1, 2026-11-01), and writes only to the writable roots.
@@ -592,7 +608,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     `sandbox_proxy`) and to loopback for dev servers, with no DNS inside. Loopback excludes every port Arslan
     listens on (`bound_ports`, read now when not given) and the system proxies' loopback ports
     (`system_proxies`, likewise), so neither is a way out round the proxy. Online with no proxy port, or with
-    Arslan's own ports unknown, is offline: closed, not open. `network` and `proxy_port` go to the base as given, and `denied_ports` adds to the
+    Arslan's own ports or the system proxies unknown, is offline: closed, not open. `network` and `proxy_port` go to the base as given, and `denied_ports` adds to the
     excluded ports (SBX-3p's and SBX-6p's harness pass them). `trust_service` (the user's setting
     `sandbox_system_certificates`, default off) grants macOS's certificate trust service in proxy mode only, the
     one thing it adds, as sandbox-runtime's `enableWeakerNetworkIsolation` does: Swift, Xcode's and Go's tools
@@ -639,12 +655,20 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
 
     B5 (v0.1.66): `read_only`, a command run in plan mode. The only writable root is `temp` (none without it), plus the
     base's devices: the work folder, the allowed folders and the commands cache are read, never written. Everything else is as above, so it
-    denies more, never less; the caller makes it offline."""
+    denies more, never less; the caller makes it offline.
+
+    #1188, #1190: every command is closed out of the per-user temp folder's roots (`close_private`), last: verify's
+    root, the server's temp, and the runs' root but for `temp`, its own run's folder. `private`, a
+    verify run's own area there: its profile leaves that area as the rest of this profile has it (#1190: flags and ACLs
+    included; the cleanup clears them, `project_verify._remove_tree`). `workspace`, `temp` and `cache` must all be in it, or no profile is built (ValueError)."""
     root = PLUGIN_FOLDER if plugin_folder is None else plugin_folder
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
                                     or _real(root) not in plugin_read.parents):
         raise ValueError(f"not a plugin's own folder inside the plugin root: {plugin_read}")
     allowed = list(allowed)
+    if private is not None and not all(p is not None and _inside(_real(p), [_real(private)])
+                                       for p in (workspace, temp, cache)):
+        raise ValueError(f"a verify run's work folder, temp and cache must be in its own area: {private}")
     roots = writable_roots(workspace, temp, cache, allowed)
     writable = [Path(r.path) for r in roots if r.tag != DEVICE]   # the base writes its own device list
     if read_only:                       # B5: read where it would write, write only in the run's temp
@@ -665,28 +689,40 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if network in (NetworkMode.PROXY, NetworkMode.PORT_22):
         from server.services import sandbox_proxy
         bound = sandbox_proxy.listening_ports() if bound_ports is None else list(bound_ports)
-        if bound is None:
+        system = None if bound is None else (sandbox_proxy.system_proxies() if system_proxies is None
+                                             else list(system_proxies))
+        if system is None:              # #1149 review: the Mac's proxies unknown is offline, as Arslan's ports are
             network, proxy_port, denied_ports = NetworkMode.NONE, None, ()
         else:
-            system = sandbox_proxy.system_proxies() if system_proxies is None else list(system_proxies)
             denied_ports = tuple(sorted({*sandbox_proxy.excluded_ports(bound, system, proxy_port=proxy_port or 0),
                                          *denied_ports}))
     if network != NetworkMode.PROXY:
         proxy_port = None
+    if decided is not None:             # #1149 review: whether it went online, for what the model is told
+        decided["online"] = network == NetworkMode.PROXY
     text = default_deny_profile(writable, protected, closed=shut, network=network, proxy_port=proxy_port,
-                                denied_ports=denied_ports, ipc_prefix=ipc_prefix, loopback=not unread,
-                                terminals=False)    # v0.1.66: no terminal but the ptys it opens itself
+                                denied_ports=denied_ports, ipc_prefix=ipc_prefix,
+                                terminals=False,    # v0.1.66: no terminal but the ptys it opens itself
+                                verify_own=private, own_run=temp)
     # The base closes `closed` and then `protected` last, over every grant. Reopen what lives inside a closed
     # folder (0.1.59: the work folder read and write, project folders read only), close the protected paths
     # again so a reopened folder can't uncover them, then let the saved copies be read (S2a-1 piece 5).
     # Sockets stay closed under all of them: the base allows only its listed sockets.
     after = Profile("deny")
     open_rw = [p for p in map(_real, writable) if _inside(p, shut)]
-    open_r = [p for p in map(_real, readable) if _inside(p, shut) and p not in open_rw]
+    # #1193: a project folder reopens only what the setting closes (Desktop, Documents, Downloads), never another app's
+    # data or Arslan's peer cache, which are in `shut` too
+    user_closed = _resolved(closed)
+    open_r = [p for p in map(_real, readable) if _inside(p, user_closed) and p not in open_rw]
     after.allow_paths("file-read* file-write* file-map-executable", open_rw, file_or_folder)
     after.allow_paths("file-read* file-map-executable", open_r, file_or_folder)
     if open_rw or open_r:
         after.deny("file-read* file-write* file-map-executable", *(file_or_folder(_real(p)) for p in protected))
+    # #1185 follow-up (F1): folders closed again after those grants, as each was spelt: a verify run's project inside a
+    # closed folder is granted by its literal path, and the closed folders it holds (`~/Downloads` a link to
+    # `proj/dl`) stay closed under that grant
+    if closed_again:
+        after.deny("file-read* file-write* file-map-executable", *(file_or_folder(_real(p)) for p in closed_again))
     if plugin_read is not None:             # HOOK-2: after every CAP6b deny, reads only
         after.allow("file-read*", subpath(plugin_read))
     if open_once is not None:               # SBX-5b: after every closed and protected deny, reads only, this command
@@ -723,7 +759,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.deny("file-link file-write-flags file-write-acl", *run_later.git_config_filters())
     if hold.at_targets:                     # #813 review 10: the held names at a link's real path
         after.deny("file-write*", *hold.at_targets)
-    held = held_ancestors(writable, [*protected, *shut, *shared_caches()], planted=cap6b_spellings(plugin_folder),
+    held = held_ancestors(writable, [*protected, *shut, *shared_caches(), _verify_root()],
+                          planted=cap6b_spellings(plugin_folder),
                           kept=hold.kept)
     if held:
         after.deny("file-write*", *map(literal, held))
@@ -732,7 +769,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if trust_service and network == NetworkMode.PROXY:
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
-    after.allow_paths("file-read*", map(_real, copies), literal)
+    after.allow_paths("file-read*", given_copies(copies), literal)
+    close_private(after, own_run=temp, own_verify=private)  # #1188, #1190: the temp roots, but its own run or area
+    close_trash(after)                      # #1162: last, after every grant and reopen above
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
 
@@ -847,7 +886,9 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             readable: list[Path] = (), copies: list[Path] = (), proxy_port: int | None = None,
             trust_service: bool = False, git_config_ok: bool = False,
             walk_root: Path | None = None, open_once: Path | None = None,
-            allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False) -> list[str] | None:
+            allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False,
+            decided: dict | None = None, private: Path | None = None,
+            closed_again: Sequence[Path] = ()) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -863,11 +904,17 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
     SBX-5b: `open_once` goes to `commands_profile` as given (its ValueError propagates: the command doesn't start).
 
     S4b-0: each of `allowed` is pinned after them, like the work folder (`root_pin.Swapped` for a link or a swap), and
-    goes to `commands_profile` by its pinned real path (its ValueError propagates)."""
+    goes to `commands_profile` by its pinned real path (its ValueError propagates).
+
+    #1149 review: `decided`, when given, gets `online`: whether the profile lets it out through the proxy.
+
+    #1188: `private`, a verify run's own area (`project_verify`): its commands cache is `private/cache` (made already,
+    pinned like the shared one) instead of the shared one, and `commands_profile` leaves only that area open in
+    verify's root."""
     if not available():
         return None
     from server.services import run_temp
-    cache = run_temp.cache("commands")
+    cache = run_temp.cache("commands") if private is None else Path(private) / "cache"
     allowed = list(allowed)
     pins = _pin_all([workspace, *([temp] if temp is not None else [])],
                     extra=[*([cache] if cache.exists() else []), *([walk_root] if walk_root is not None else []),
@@ -882,11 +929,14 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
                                     closed=closed, readable=readable, copies=copies, proxy_port=proxy_port,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
                                     open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
-                                    unread=unread)
+                                    unread=unread, decided=decided, private=private, closed_again=closed_again,
+                                    cache=pins[2 if temp is not None else 1].path
+                                    if private is not None and cache.exists() else None)
     except BaseException:
         root_pin.release(pins)
         raise
-    return [_SANDBOX_EXEC, "-f", str(write_pinned(text, pins))]
+    # #1182: a caller's carried pins (verify's literal grant) are checked right before the spawn with these
+    return [_SANDBOX_EXEC, "-f", str(write_pinned(text, [*pins, *root_pin.carried_pins()]))]
 
 
 def _pin_all(names, *, extra=()) -> list[root_pin.Pin]:
@@ -907,7 +957,8 @@ _TERMINAL_OPS = "file-read* file-read-data file-write* file-write-data file-ioct
 
 
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
-                    run_later_in: Path | None = None, closed: list[Path] = (), no_launchctl: bool = False) -> str:
+                    run_later_in: Path | None = None, closed: list[Path] = (), no_launchctl: bool = False,
+                    temp: Path | None = None) -> str:
     """S2a-1 piece 4 (decision U11): what a command the user let out of the sandbox, or one run with
     the sandbox off, still may not do — send Apple Events, reach the network when offline, read or
     write Arslan's own data, keys and Hands' folder (files and sockets). The user's secrets stay open:
@@ -935,7 +986,10 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     could otherwise issue one for the user's terminal, consume it and open it, and a token saved by a clicked run would
     reach later runs nobody clicked). Other classes, Mach and IOKit issuing stay open. Not held here: a token minted by
     the user's own unsandboxed software and handed in (consumed, it opens that terminal); `open x.command` (Terminal
-    runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket)."""
+    runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket).
+
+    #1190: the per-user temp folder's roots are closed out here too (`close_private`): another run's folder, verify's
+    areas and the server's own temp. `temp`, the command's run folder (its TMPDIR), stays its own."""
     rules = Profile("allow")
     rules.deny("appleevent-send")
     if offline:
@@ -977,13 +1031,36 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
         rules.deny("file-write*", *map(literal, held))
     if hold is not None and hold.by_name:
         rules.deny("file-write*", *hold.by_name)
-    rules.allow_paths("file-read*", map(_real, copies), literal)
+    rules.allow_paths("file-read*", given_copies(copies), literal)
+    # #1162: the Trash is closed out here too, last; the user's secrets stay open, the Trash Arslan moves them to doesn't
+    close_private(rules, own_run=temp)      # #1188, #1190: the temp roots are closed out here too, but its run's folder
+    close_trash(rules)
     return rules.text()
+
+
+def given_copies(copies) -> list[Path]:
+    """The saved copies a profile opens to read, by real path. #1156 (the audit's C): each must be a saved tool output,
+    a regular file (`lstat`: not a link) directly in `tool_outputs.outputs_dir()`, which is inside Arslan's data, so a
+    profile never opens another file there (a browser's launch folder among them). One that isn't raises ValueError;
+    one gone since it was given is left out."""
+    from server.services import tool_outputs
+    folder = os.path.realpath(tool_outputs.outputs_dir())
+    opened = []
+    for copy in copies:
+        try:
+            held = os.lstat(copy)
+        except FileNotFoundError:
+            continue
+        real = os.path.realpath(copy)
+        if not stat.S_ISREG(held.st_mode) or os.path.dirname(real) != folder:
+            raise ValueError(f"{copy} isn't a saved tool output")
+        opened.append(Path(real))
+    return opened
 
 
 def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
                     run_later_in: Path | None = None, closed: list[Path] = (),
-                    no_launchctl: bool = False) -> list[str] | None:
+                    no_launchctl: bool = False, temp: Path | None = None) -> list[str] | None:
     """The sandbox-exec prefix with the minimal profile, or None where seatbelt cannot start (then a
     command outside the sandbox runs as before). As `wrapper`: `-f` and a file the caller removes; `TooManyLinks`
     past the link cap when it holds the run-later files. SBX-9: the work folder it holds them in is pinned, as in
@@ -994,7 +1071,8 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
     try:
         with root_pin.pinned(pins):
             text = minimal_profile(offline=offline, copies=copies, closed=closed,
-                                   run_later_in=pins[0].path if pins else None, no_launchctl=no_launchctl)
+                                   run_later_in=pins[0].path if pins else None, no_launchctl=no_launchctl,
+                                   temp=temp)
     except BaseException:
         root_pin.release(pins)
         raise

@@ -30,6 +30,10 @@ from server.mcp.spawn_env import child_environment, merged_path
 OFFLINE: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_offline", default=False)
 # v0.1.66 (loosening 2): set by the tool loop only, from the gate's plan: a command Arslan can't read, run online; its
 # proxy run reaches only approved sites (`net_policy.Run.unread`).
+#: #1149 round 2: what the model reads when a command Arslan can't read left something running and it was ended.
+UNREAD_LEFT_NOTE = ("What this command left running in the background was stopped when it ended: Arslan can't fully "
+                    "read it, so nothing it started outlives it. Run a job that must keep going in the foreground, "
+                    "within this command.")
 UNREAD: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unread", default=False)
 
 # 0.1.51 P3: set by the tool loop (never by the model), and only after the user
@@ -218,7 +222,8 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
               offline: bool = False, sandbox: bool = False, closed: list[Path] = (),
               readable: list[Path] = (), copies: list[Path] = (), unwrapped: bool = False,
               hold_run_later: bool = False, git_config: bool = False, walk_root: Path | None = None,
-              open_once: Path | None = None, hold_launchctl: bool = False, read_only: bool = False) -> dict:
+              open_once: Path | None = None, hold_launchctl: bool = False, read_only: bool = False,
+              private: Path | None = None, closed_again: list[Path] = ()) -> dict:
     """`sandbox`: run inside the workspace sandbox. Where seatbelt is missing or
     cannot start, the command runs as before and the result says
     sandbox="unavailable" (offline mode still refuses without isolation).
@@ -244,7 +249,12 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
     start.
 
     B5 (v0.1.66): `read_only`, a plan-mode command: in the sandbox, offline, writing only in the run's temp folder. The
-    caller passes `sandbox` and `offline` too; a write the kernel refused is told it was plan mode (`explain`)."""
+    caller passes `sandbox` and `offline` too; a write the kernel refused is told it was plan mode (`explain`).
+
+    #1188: `private`, a verify run's own area (`project_verify`), in the sandbox only: its TMPDIR is `private/tmp` and
+    its commands cache `private/cache`, not the run's temp or the shared cache, which other commands read; its profile
+    closes the rest of verify's root and lets nothing in the area get an ACL or a flag; and its process group is ended
+    when it ends, however it ends (`ended_left_running` when something was left)."""
     from server.services import command_sandbox, execution_context, git_config_guard, run_temp, tool_outputs
     note = ""
     if git_config_guard.WATCHED:
@@ -264,11 +274,16 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
         if found is not None:
             git_config_guard.mark(tool_outputs.conversation.get(), found.marks)
             note = f"{note} {found.message()}".strip()
-    with run_temp.for_command(execution_context.current_run_id()) as (temp_key, tmp), _pycache() as pycache:
+    if private is not None and not sandbox:
+        raise ValueError("a verify run's own area is for a sandboxed run only")
+    temp = (contextlib.nullcontext((None, Path(private) / "tmp")) if private is not None
+            else run_temp.for_command(execution_context.current_run_id()))
+    with temp as (temp_key, tmp), _pycache() as pycache:
         kw = dict(command=command, cwd=cwd, timeout_s=timeout_s, offline=offline, sandbox=sandbox, closed=closed,
                   readable=readable, copies=copies, unwrapped=unwrapped, tmp=tmp, temp_key=temp_key,
                   hold_run_later=hold_run_later, walk_root=walk_root, open_once=open_once if sandbox else None,
-                  pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox)
+                  pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox, private=private,
+                  closed_again=closed_again)
         viewed = (sandbox or hold_run_later) and command_sandbox.available()
         granted = git_config and sandbox
         result = await (_guarded(cwd, kw, granted=granted, viewed=viewed) if granted or viewed else _run(**kw))
@@ -383,7 +398,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                readable: list[Path], copies: list[Path], unwrapped: bool, tmp: Path, temp_key: int,
                hold_run_later: bool = False, git_config_ok: bool = False, walk_root: Path | None = None,
                open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False,
-               read_only: bool = False) -> dict:
+               read_only: bool = False, private: Path | None = None, closed_again: list[Path] = ()) -> dict:
     # bash writes here-document temp files under TMPDIR and a nested zsh (`zsh -c`, a `#!/bin/zsh` script) under
     # TMPPREFIX: where /tmp is not writable a `python3 - <<'PY'` save would fail (0.1.49 bench). Both stay in the run's folder.
     # Off the event loop: before the supervisor's prewarm, the first call reads the login shell (#674 review).
@@ -398,9 +413,11 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
     prefix: list[str] = []
     mode = "off"
     proxy_port = None
+    decided: dict = {}          # #1149 review: whether its profile went online (`command_sandbox.wrapper`)
     if sandbox:
-        env.update(command_sandbox.cache_environment(run_temp.cache("commands")))   # SBX-5 §1c: its own cache
-        env.update(command_sandbox.tool_environment(run_temp.cache("commands")))    # E16: uv's and pipx's tool folders
+        cache = run_temp.cache("commands") if private is None else Path(private) / "cache"     # #1188: verify's own
+        env.update(command_sandbox.cache_environment(cache))     # SBX-5 §1c: its own cache
+        env.update(command_sandbox.tool_environment(cache))      # E16: uv's and pipx's tool folders
         # SBX-6: online, the sandbox lets TCP out only to Arslan's local proxy, and the child is told to use
         # it (below, with its token); dev servers on loopback are reached directly. No proxy means the profile is offline.
         proxy_port = None if offline else await sandbox_proxy.port()
@@ -417,7 +434,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                 command_sandbox.wrapper, cwd, temp=tmp, offline=offline, closed=closed, readable=readable,
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
                 walk_root=walk_root, open_once=open_once, read_only=read_only,
-                unread=UNREAD.get()) or []
+                unread=UNREAD.get(), decided=decided, private=private, closed_again=closed_again) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen
@@ -437,7 +454,8 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         try:
             prefix = await command_sandbox.in_thread(
                 command_sandbox.outside_wrapper, offline=offline, copies=copies,
-                run_later_in=cwd if hold_run_later else None, closed=closed, no_launchctl=hold_launchctl) or []
+                run_later_in=cwd if hold_run_later else None, closed=closed, no_launchctl=hold_launchctl,
+                temp=tmp) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "outside", command_sandbox.links_note(cwd))
         except root_pin.Swapped as exc:
@@ -462,10 +480,17 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             # closed here, which prints "fatal: failed to store" on every fetch): none is asked about this proxy.
             env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"credential.http://127.0.0.1:{proxy_port}.helper",
                         "GIT_CONFIG_VALUE_0": ""})
-        return await _execute(command, prefix=prefix, cwd=cwd, env=env, temp_key=temp_key, timeout_s=timeout_s,
-                              offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
-                              hold_launchctl=hold_launchctl, read_only=read_only,
-                              git_config_ok=git_config_ok, net_run=run)
+        result = await _execute(command, prefix=prefix, cwd=cwd, env=env, temp_key=temp_key, timeout_s=timeout_s,
+                                offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
+                                hold_launchctl=hold_launchctl, read_only=read_only,
+                                git_config_ok=git_config_ok, net_run=run, end_group=private is not None)
+        if (sandbox and prefix and not offline and isinstance(result, dict)
+                and (proxy_port is None or decided.get("online") is False)):
+            # #1149 review: no proxy, or Arslan's ports or the Mac's proxies unknown: it ran offline after all, and
+            # the tool loop tells the model so (`command_gate`), for a command it reads as for one it can't (audit
+            # P2-3: a read one was told nothing)
+            result["fell_offline"] = True
+        return result
     finally:
         net_policy.end_run(run)             # its connections too: none outlives it (Codex round 1, F2)
         command_sandbox.remove_profile(profile)
@@ -494,7 +519,7 @@ def _swapped(cwd: Path, mode: str, exc) -> dict:
 async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, temp_key: int, timeout_s: int,
                    offline: bool, closed: list[Path], mode: str, hold_run_later: bool,
                    git_config_ok: bool = False, net_run=None, hold_launchctl: bool = False,
-                   read_only: bool = False) -> dict:
+                   read_only: bool = False, end_group: bool = False) -> dict:
     from server.services import command_sandbox, net_policy, root_pin, run_temp
     if offline and not prefix:
         return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
@@ -526,8 +551,8 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         # children included, instead of running on where nobody sees it.
         _kill_group(proc)
         await asyncio.shield(_reap_then_cancel(tasks))
-        if git_config_ok:
-            await asyncio.shield(_end_group(proc))       # HR-1b: before the put-back (`_guarded`)
+        if git_config_ok or end_group:
+            await asyncio.shield(_end_group(proc))       # HR-1b: before the put-back (`_guarded`); #1188
         raise
     if pending:
         timed_out = True
@@ -535,6 +560,15 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
         await _cancel(pending)
     left_running = await _end_group(proc) if git_config_ok else False      # HR-1b: before the put-back
+    unread_left = False
+    if UNREAD.get() and not git_config_ok:
+        # #1149 review: a command Arslan can't read leaves nothing running in its group, where it could later find a
+        # port Arslan opened after it started. One that moves to a group or session of its own (`set -m`, setpgid,
+        # setsid) escapes this.
+        unread_left = await _end_group(proc)
+    # #1188: a verify run leaves nothing running in its group, which could keep writing its area while it is removed.
+    # One that moves to a group or session of its own escapes this; it keeps the run's profile (its area, offline).
+    private_left = await _end_group(proc) if end_group and not git_config_ok else False
     full_out = out_buf.data().decode("utf-8", errors="replace")
     full_err = err_buf.data().decode("utf-8", errors="replace")
     stdout, cut_out = clip(fold_repeats(full_out))
@@ -563,10 +597,15 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["truncated"] = True
     if left_running and not timed_out:
         result["git_config_stopped"] = True
-    return explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
-                   hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
-                   net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only,
-                   temp=env.get("TMPDIR"), net_closed=tuple(net_run.closed) if net_run is not None else ())
+    result = explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
+                     hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
+                     net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only,
+                     temp=env.get("TMPDIR"), net_closed=tuple(net_run.closed) if net_run is not None else ())
+    if private_left and not timed_out:
+        result["ended_left_running"] = True
+    if unread_left and not timed_out:       # #1149 round 2: told what was ended
+        result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
+    return result
 
 
 def _launchctl_refused(command: str, result: dict) -> bool:

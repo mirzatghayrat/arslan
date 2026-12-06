@@ -130,6 +130,118 @@ TTY_DEVICES = (literal("/dev/tty"), literal("/dev/ptmx"), '(regex #"^/dev/ttys[0
 BSD_PTYS = '(regex #"^/dev/(pty|tty)[p-w][0-9a-f]$")'
 
 
+#: #1162: a disk's Trash, `.Trashes` at its root, wherever the disk is mounted (`/.Trashes`, `/Volumes/<disk>/.Trashes`,
+#: or a mount point elsewhere): macOS keeps that name for a disk's Trash, so a folder of that name anywhere is closed.
+_DISK_TRASHES = r"/\.[Tt][Rr][Aa][Ss][Hh][Ee][Ss](/|$)"
+#: What a closed Trash refuses: reading, writing (renaming in or out, and linking out, included) and mapping as code.
+#: #1168 review: `file-read-metadata` by name too, since the narrowed presets' explicit `(allow file-read-metadata)`
+#: survives a wildcard deny (stat, readlink, listxattr and a folder's entry count were open there).
+TRASH_OPERATIONS = "file-read* file-read-metadata file-write* file-map-executable"
+
+
+def trash_filters(home: Path | None = None) -> list[str]:
+    """#1162 (the user's option (a), 2026-12-04): every Trash a sandboxed process could reach. The home folder's
+    `.Trash`, as spelt and by its real path, and every disk's `.Trashes` (`_DISK_TRASHES`). These are the only places
+    `delete_to_trash.trash_folder` moves to: iCloud Drive is on the home folder's disk, so it gets `~/.Trash`.
+
+    Measured on macOS 27 under seatbelt with a scratch home folder: a deny on `subpath ~/.Trash` refuses `.TRASH` and
+    `.trash` too (the Mac's disk ignores case, and so does the match), a `/.vol/<dev>/<ino>` path, a symlink to it, a
+    hard link out of it, and renaming it or an item in it; with no Trash there yet, making one in another case is
+    refused as well. `.Trashes` is matched case by case in the pattern itself, so it doesn't rest on that."""
+    spelt = (Path.home() if home is None else home) / ".Trash"
+    return [*(subpath(p) for p in dict.fromkeys([spelt, real(spelt)])), regex(_DISK_TRASHES)]
+
+
+def close_trash(rules: Profile) -> None:
+    """Deny every Trash (`trash_filters`) to files, to running a program from it (#1168 review: an executable there
+    ran, and a library injected into it read what it held), and to connecting to a socket left there. Each preset
+    calls this last, after all its own allows, so no grant reopens a Trash; the base does too (`default_deny_profile`).
+    """
+    filters = trash_filters()
+    rules.deny(TRASH_OPERATIONS, *filters)
+    rules.deny("process-exec", *filters)
+    rules.deny("network-outbound", *filters)
+
+
+def private_roots() -> dict[str, Path]:
+    """#1190: the roots in the per-user temp folder that every profile closes (`close_private`), by the name of the
+    argument that reopens a profile's own area in each: the runs' root (`run_temp.root`), verify's root (#1188) and the
+    server's own temp root (`run_temp.server_root`)."""
+    from server.services import run_temp
+    return {"own_run": real(run_temp.root()), "own_verify": real(run_temp.verify_root()),
+            "own_server": real(run_temp.server_root())}
+
+
+def _own_areas(root: Path, owns: Iterable[Path | None]) -> list[Path]:
+    """Each of `owns` that is strictly inside `root`, resolved. #1190 (fail closed): one that is the root, holds it, or
+    is outside it reopens nothing; the root stays closed whole."""
+    out = []
+    for own in owns:
+        if own is None:
+            continue
+        path = real(own)
+        if root in path.parents and path not in out:
+            out.append(path)
+    return out
+
+
+def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Path | None = None,
+                  own_server: Iterable[Path] = ()) -> None:
+    """#1190, #1188's `close_verify` for every root Arslan keeps in the per-user temp folder (`private_roots`): each is
+    closed to reading, listing, writing, running a program from it and connecting to a socket in it, but for the
+    profile's own area there, which is left as the rest of the profile has it:
+
+    - `own_run`: a command's run folder (`run_temp.folder`), its TMPDIR, so the run's later commands and the processes
+      it leaves still read and write it; another run's folder, and the root's listing, stay closed;
+    - `own_verify`: a verify run's own area (`project_verify`);
+    - `own_server`: a sandboxed helper's own scratch in the server's temp area (run_python, the artifact check, the git
+      guard's view, ssh's folder and key).
+
+    Each is named as a subpath whether or not it is there yet, so a process started before it is made is closed out of
+    it too. A root's own metadata stays readable (a step on the way to an own area), its listing doesn't. An own area
+    must be strictly inside its root, or it reopens nothing (`_own_areas`): a profile that can't name its own area gets
+    none, never the root. A process may set flags and ACLs in its own area as anywhere it writes (#1190: refusing them
+    broke `shutil.copy2` and `copytree`, which always call chflags); its cleanup clears them first, outside the sandbox
+    (`project_verify._remove_tree`), so they can't make it fail. The base and each preset call this after all their allows, just before `close_trash` (the Trash stays the last
+    rule), so no grant reopens a root; `test_private_temp_1190` walks every function that writes a profile."""
+    owns = {"own_run": [own_run], "own_verify": [own_verify], "own_server": list(own_server)}
+    for name, root in private_roots().items():
+        areas = _own_areas(root, owns[name])
+        inside = f"(require-all {subpath(root)} (require-not {literal(root)})"
+        inside += "".join(f" (require-not {subpath(area)})" for area in areas) + ")"
+        rules.deny(TRASH_OPERATIONS, inside)
+        rules.deny("file-read-data file-write* file-map-executable", literal(root))
+        rules.deny("process-exec", inside)
+        rules.deny("network-outbound", inside)
+
+
+def trash_paths(home: Path | None = None, *, volumes: Path = Path("/Volumes")) -> list[Path]:
+    """#1168 review: the Trash folders on disk now, for server code that copies, lists or reports what it reads
+    outside any profile (`project_verify`, `move_report`): the home folder's `.Trash` as spelt and resolved, the boot
+    disk's `.Trashes`, and each disk mounted in `volumes`. `is_trash` also judges by name, for a disk mounted elsewhere."""
+    spelt = (Path.home() if home is None else home) / ".Trash"
+    disks = [Path("/.Trashes"), *sorted(volumes.glob("*/.Trashes"))]
+    return list(dict.fromkeys([spelt, real(spelt), *disks, *map(real, disks)]))
+
+
+def is_trash(path: Path) -> bool:
+    """`path` (resolved by the caller) is a Trash or inside one: a `.Trashes` component, whatever its case, or the
+    home folder's `.Trash` or a folder in it, by identity (so another spelling of the path counts too)."""
+    if any(part.casefold() == ".trashes" for part in path.parts):
+        return True
+    try:
+        home_trash = os.stat(real(Path.home() / ".Trash"))
+    except OSError:
+        return False
+    for folder in (path, *path.parents):
+        try:
+            if os.path.samestat(os.stat(folder), home_trash):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 class NetworkMode(str, Enum):
     NONE = "none"
     PROXY = "proxy"
@@ -153,9 +265,14 @@ def default_deny_profile(
     denied_ports: Iterable[int] = (),
     ipc_prefix: str | None = None,
     terminals: bool = True,
-    loopback: bool = True,
+    verify_own: Path | None = None,
+    own_run: Path | None = None,
+    own_server: Iterable[Path] = (),
 ) -> str:
     """SBX-2's candidate preset; no product entry point uses it yet.
+
+    #1188, #1190: the roots in the per-user temp folder are closed (`close_private`), but for the profile's own areas
+    there: `verify_own`, a verify run's; `own_run`, a command's run folder; `own_server`, a helper's scratch.
 
     ``readable=None`` permits broad reads; an explicit list narrows reads for
     computation callers. Closed and protected paths override every grant.
@@ -233,10 +350,10 @@ def default_deny_profile(
         if network in modes:
             rules.allow("mach-lookup", f"(global-name {sbpl_string(name)})")
     if network != NetworkMode.NONE:
-        # v0.1.66 (#1104 review): `loopback` False, a command Arslan can't read: the proxy's port alone, no dev server
-        # and no local proxy round NET-a (a TUN-mode one doesn't announce itself, so `denied_ports` can't list it)
-        if loopback or network != NetworkMode.PROXY:
-            rules.allow("network-outbound", '(remote tcp "localhost:*")')
+        # v0.1.66 (the user's decision on #1104, 2026-12-04): every command, one Arslan can't read included, reaches
+        # loopback minus `denied_ports`, so a script can test a local service. A local proxy this Mac doesn't announce
+        # is reachable too (#1111, in SECURITY.md).
+        rules.allow("network-outbound", '(remote tcp "localhost:*")')
         if network == NetworkMode.PROXY:
             # Load-bearing with localhost:*: removing this can drop TCP denies.
             # https://github.com/mirzatghayrat/arslan/pull/570#issuecomment-6538778801
@@ -269,4 +386,7 @@ def default_deny_profile(
         if filters:
             rules.deny("file-read* file-write* file-map-executable", *filters)
             rules.deny("network-outbound", *filters)
+    # #1188, #1190: the per-user temp folder's roots, whatever is writable or readable above
+    close_private(rules, own_run=own_run, own_verify=verify_own, own_server=own_server)
+    close_trash(rules)                  # #1162: every Trash, whatever is writable or readable above
     return rules.text()

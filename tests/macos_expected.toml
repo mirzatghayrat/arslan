@@ -164,6 +164,13 @@ markers = 16
 cases = 19
 xfail = 0
 
+# 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy
+# refuses it (1 case); the CONTROL with `net_policy.owns` forced lets the same token through (1 case).
+["server/sbx/test_procargs_token_1214.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # 0.1.64 S4b-0, the user's allowed folders as extra writable roots: an allowed root pinned and a swap after the build
 # refused (1 case); a link given as one refused, and a walk root still pinned in its place (1 case); `cp` into one
 # works and the folder beside it stays denied (1 case); inside one, a git hook, the `.git` folder and a hooksPath
@@ -379,6 +386,20 @@ markers = 6
 cases = 30
 xfail = 0
 
+# v0.1.66 (#1156): no profile Arslan builds reaches a browser's control socket in its launch folder (connect, also
+# through a link, link, rename or unlink it, rename a folder above it, plant a link), one case per kind of profile, on
+# seatbelt.
+["server/test_browser_socket_1156.py"]
+markers = 1
+cases = 5
+xfail = 0
+
+# v0.1.66 (the #1149 follow-up): the start time a browser tunnel checks is the kernel's, as `ps -o lstart` reads it.
+["server/test_browser_tunnel_followup_0166.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
 ["server/test_cap10_verify.py"]
 markers = 2
@@ -434,6 +455,17 @@ xfail = 0
 ["server/test_e16_tool_cache_0166.py"]
 markers = 7
 cases = 7
+xfail = 0
+
+# 0.1.66 #1214, the server's own secrets off its environment block: read as x's and kept, with its CONTROL (2 cases);
+# a secret unset or set again before the scrub still read as x's (1 case, #1217 audit); a child that isn't server code
+# and one that is, with its CONTROL (3 cases); close_fds=False handing them back, why the spawn guard exists (1 case);
+# the block from the start not read (it raises, it finds nothing): the rest still runs and a warning names them (2);
+# a secret's name that isn't UTF-8 (1);
+# the dev server one process, with --reload and with two workers (3 cases).
+["server/test_env_scrub_1214.py"]
+markers = 10
+cases = 13
 xfail = 0
 
 ["server/test_extract_api.py"]
@@ -519,6 +551,13 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 (#1161): Arslan's moves to the Trash rename once and never move back; the folder swaps, the races and the
+# disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
+["server/test_movers_once_1161.py"]
+markers = 10
+cases = 15
+xfail = 0
+
 ["server/test_ocr_fallback.py"]
 markers = 3
 cases = 3
@@ -536,10 +575,25 @@ markers = 2
 cases = 2
 xfail = 0
 
+# v0.1.66 (#1190): real seatbelt rows for the closed temp roots: another run's temp, the server's temp area,
+# the outside floor, run_python, ssh, the git guard's view, and a socket in an area under the real temp folder.
+["server/test_private_temp_1190.py"]
+markers = 18
+cases = 19
+xfail = 0
+
 # 2026-09-19: actual loopback restricted trial at the macOS packaged path.
 ["server/test_profile_activation.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# v0.1.66 (#1193): a project's folder is reopened only as the folder the user chose. Under seatbelt with a scratch home:
+# a swap for a link in four layouts with their controls, a link above, the user's own link, /tmp, a recreated folder,
+# an upgrade, un-archiving, a changed record, Messages, and the records' store closed to commands.
+["server/test_project_folder_pin_1193.py"]
+markers = 25
+cases = 47
 xfail = 0
 
 # 2026-10-20 (0.1.63 S2a-1): real sandbox-exec runs — an Apple Event from the sandbox reaches no app
@@ -548,6 +602,14 @@ xfail = 0
 ["server/test_publish_credentials_0166.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# v0.1.66 (#1195): a reader returns what it judged. The macOS job runs /files/html through textutil (the swap before
+# the open, twice, and after it; five mislabelled documents), a root spelled through /tmp, and a race against a swapper
+# under the commands profile.
+["server/test_read_by_fd_1195.py"]
+markers = 8
+cases = 18
 xfail = 0
 
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
@@ -569,6 +631,12 @@ xfail = 0
 ["server/test_s2a1_sandbox.py"]
 markers = 5
 cases = 6
+xfail = 0
+
+# v0.1.66 (#1186 review): undo of a commit in a work folder that became write-only (O_SEARCH).
+["server/test_s3a_checkpoint_restore.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # 0.1.63 S3a: a checkpoint is a real clonefile(2) copy on APFS, and its folder carries the
@@ -643,11 +711,66 @@ markers = 2
 cases = 2
 xfail = 0
 
+# v0.1.66 (#1162, the user's option (a)): no profile Arslan writes reaches the Trash (~/.Trash, a disk's .Trashes),
+# measured on seatbelt with a scratch home folder, beside files next to it that still read.
+["server/test_trash_closed_1162.py"]
+markers = 2
+cases = 10
+xfail = 0
+
+# v0.1.66 (#1104, the user's decision 2026-12-04): an unread command reaches a local service on 127.0.0.1 and
+# ::1 but not Arslan's own ports or a proxy set on this Mac, measured on seatbelt, beside a read command.
+["server/test_unread_loopback_0166.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+# v0.1.66 (#1149 review): a command in the sandbox can't use a browser tunnel opened after it started (the tunnel serves
+# its own browser's processes only), measured on seatbelt.
+["server/test_unread_loopback_review_0166.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # 0.1.62 F4b (R1): a parent folder swapped for a link at the open is refused by the kernel
 # (O_NOFOLLOW_ANY exists on macOS 11+ only; elsewhere the second resolve is the guard).
 ["server/test_unread_online_0166.py"]
 markers = 3
 cases = 4
+xfail = 0
+
+# v0.1.66 (#1185's follow-up): a project holding a closed folder runs from its literal and reads nothing of it.
+["server/test_verify_closed_followup_1185.py"]
+markers = 3
+cases = 4
+xfail = 0
+
+["server/test_verify_copy_fds_1172.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+["server/test_verify_copy_r1_1177.py"]
+markers = 12
+cases = 21
+xfail = 0
+
+# v0.1.66 (#1182): the literal grant, measured on real seatbelt with a sandboxed attacker; mounts and hdiutil.
+["server/test_verify_literal_grant_1182.py"]
+markers = 11
+cases = 25
+xfail = 0
+
+# v0.1.66 (#1188): verify's copy, temp and cache are closed to every other profile, during the run and after it.
+["server/test_verify_private_1188.py"]
+markers = 30
+cases = 36
+xfail = 0
+
+# v0.1.66 (#1182): verify's run gets only the copy, its dependency folders links; real seatbelt, macOS only.
+["server/test_verify_run_copy_only_1182.py"]
+markers = 6
+cases = 17
 xfail = 0
 
 ["server/test_write_no_links.py"]
