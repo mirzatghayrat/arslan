@@ -179,6 +179,30 @@ def test_control_without_the_scrub_a_server_code_child_gets_the_real_key(tmp_pat
     assert said["server_code"][:2] == [0, KEY], said["server_code"]
 
 
+#: A scrubbed process's children started with no environment: the default, and with close_fds=False.
+_SPAWNS = r"""
+import json, subprocess, sys
+from server import env_scrub
+env_scrub.scrub()
+show = [sys.executable, "-I", "-c", "import json, os; print(json.dumps(sorted(os.environ)))"]
+print(json.dumps([json.loads(subprocess.run(show, capture_output=True, text=True, close_fds=c).stdout)
+                  for c in (True, False)]))
+"""
+
+
+@pytest.mark.macos
+@_MAC_ONLY
+def test_why_the_spawn_guard_exists_close_fds_false_hands_the_secrets_back(tmp_path):
+    """CPython on macOS starts a child with `posix_spawn` when close_fds=False, passing `os.environ`, which the scrub
+    leaves whole, instead of the C block (Mac max review on #1217). tests/server/test_spawn_env_guard_1214.py keeps
+    product code from doing that; this row pins why, and fails if CPython stops doing it."""
+    done = subprocess.run([sys.executable, "-c", _SPAWNS], cwd=ROOT, env=_environment(tmp_path), capture_output=True,
+                          text=True)
+    default, posix_spawn = json.loads(done.stdout)
+    assert not set(SECRETS) & set(default)
+    assert set(SECRETS) <= set(posix_spawn)
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
