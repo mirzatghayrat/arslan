@@ -250,8 +250,8 @@ elif step != "-":
     def broken(*a, **k):
         raise RuntimeError("injected")
     owner, _, name = step.rpartition(".")
-    import ctypes
-    where = {"ctypes": ctypes, "os": os}.get(owner, env_scrub)
+    import ctypes, ctypes.util
+    where = {"ctypes": ctypes, "ctypes.util": ctypes.util, "os": os}.get(owner, env_scrub)
     kept = getattr(where, name)
     setattr(where, name, broken)
 taken = env_scrub.scrub()
@@ -314,6 +314,15 @@ def test_a_secret_set_again_before_the_scrub_is_overwritten_or_named_on_any_plat
     else:
         assert len(warning) == 1 and "ARSLAN_SECRET_KEY" in warning[0], done.stderr[-800:]
     assert KEY not in done.stderr and "r" * 40 not in done.stderr
+
+
+def test_the_scrub_looks_nothing_up_to_reach_libc(tmp_path):
+    """No `ctypes.util.find_library`: on Linux it starts `ldconfig`, and its fallback writes a temp file, before the
+    server's temp area exists (#1190). With it made to raise, everything is still taken off."""
+    done = subprocess.run([sys.executable, "-c", _NEUTRAL, "ctypes.util.find_library"], cwd=ROOT,
+                          env=_environment(tmp_path), capture_output=True, text=True)
+    taken, child = json.loads(done.stdout)
+    assert sorted(taken) == sorted(SECRETS) and not set(SECRETS) & set(child), done.stderr[-800:]
 
 
 def test_the_warning_names_a_name_that_isnt_utf8_without_raising(caplog):

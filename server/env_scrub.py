@@ -31,7 +31,6 @@ Linux, by reading `/proc/self/environ` back: a variable unset or set again befor
 from __future__ import annotations
 
 import ctypes
-import ctypes.util
 import logging
 import os
 import re
@@ -206,7 +205,9 @@ def scrub() -> list[str]:
 
 def _scrub(done: list[str]) -> None:
     try:
-        libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+        # The process's own symbols (dlopen(NULL)), libc's among them: no lookup. On Linux `find_library` runs
+        # `ldconfig`, and its gcc fallback a temp file, both before the server's temp area exists (#1190).
+        libc = ctypes.CDLL(None, use_errno=True)
     except Exception:  # noqa: BLE001
         _unsure(secret_names(os.environ))
         return
