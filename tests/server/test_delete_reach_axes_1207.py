@@ -179,3 +179,54 @@ def test_t10_the_target_bound_is_fast_and_keeps_what_came_before(tree, monkeypat
     found = dt.reach("rm /tmp/zz-abs a b c ~/x", ws)
     assert found.outside == (str(Path("/tmp/zz-abs").resolve()),) and found.unsure
     assert time.monotonic() - start < 1.0
+
+
+GLOB_PARTS = ["*", "l*", "s*", "src", "a", "x0", "*.log"]
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash is the reference")
+def test_e_a_walk_through_a_link_to_outside_is_never_a_refusal_bash_wouldn_t_make(tmp_path, monkeypatch):
+    """Round 4 (the audit's corrected property): a delete is refused when bash would hand the deleter something
+    outside, as far as that can be known without reading outside. Globs of one to three parts (with and without a
+    trailing `/`) over a work folder holding a link to an outside folder, against `/bin/bash` with a logging `rm` and
+    `rmdir`: 0 refusals where bash deletes nothing outside; where bash does, refused or unsure (main's card), and a
+    match ending in `/` that is the link is refused, as the literal `link/` is. Nothing outside is listed."""
+    root = Path(os.path.realpath(tmp_path))
+    home, ws, out = root / "h", root / "h" / "proj", root / "outside" / "inner"
+    for d in (ws / "pkg", ws / "src" / "a" / "b", ws / "sub", out / "deep"):
+        d.mkdir(parents=True)
+    for f in (ws / "pkg" / "a.log", ws / "src" / "a.o", ws / "src" / "a" / "b" / "x0", out / "a.log", out / "x0"):
+        f.write_text("x")
+    (ws / "link").symlink_to(out)
+    (ws / "sub" / "l2").symlink_to(out)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    fake = root / "bin"
+    fake.mkdir()
+    for prog in ("rm", "rmdir"):
+        (fake / prog).write_text('#!/bin/sh\n{ printf "ZDEL\\t%s" "$(/bin/pwd -P)"; for a in "$@"; do printf "\\t%s" '
+                                 '"$a"; done; printf "\\n"; } >> "$ZLOG"\n')
+        (fake / prog).chmod(0o755)
+    listed = []
+    real_listdir = os.listdir
+
+    def counting(path="."):
+        listed.append(os.path.realpath(path))
+        return real_listdir(path)
+    monkeypatch.setattr(dt.os, "listdir", counting)
+    false, silent = [], []
+    patterns = ["/".join(p) for n in (1, 2, 3) for p in itertools.product(GLOB_PARTS, repeat=n)
+                if any(c in "".join(p) for c in "*?")]
+    for pattern, slash, prog in itertools.product(patterns, ("", "/"), ("rm -rf", "rmdir")):
+        command = f"{prog} {pattern}{slash}"
+        outside = _bash_deletes_outside(command, home, ws, fake)
+        found = dt.reach(command, ws)
+        if outside is False and (found.outside or found.protected):
+            false.append(command)
+        if outside and not (found.outside or found.unsure):
+            silent.append(command)
+    assert false == [] and silent == []
+    for command in ("rm -rf */", "rm -rf l*/", "rm -rf ?ink/", "rm -rf sub/*/", "rmdir */", "find */ -delete"):
+        assert dt.reach(command, ws).outside, command             # a match ending in `/` that is the link: outside
+    real = os.path.realpath(ws)
+    assert [p for p in listed if not (p == real or p.startswith(real + "/"))] == []

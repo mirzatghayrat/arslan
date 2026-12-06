@@ -860,7 +860,8 @@ def _find_starts(starts: list[_Word], cwd: Path | None, ctx: _Ctx) -> list[_Word
                 out.append(w)
                 continue
             walked = _walk(raw, cwd, ctx)
-            out += [None] if walked is None else walked
+            out += [None] if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False)
+                                                  for w in walked]
     return out
 
 
@@ -890,8 +891,9 @@ def _expanded(word: _Word, cwd: Path | None, ctx: _Ctx, depth: int = 0) -> list[
         return out if len(out) <= _MAX_EXPANDED else None
     raw = os.path.expanduser(text) if word.tilde and (text == "~" or text.startswith("~/")) else text
     parts = raw.rstrip("/").split("/")
-    if not _GLOBBED.search("/".join(parts[:-1])) or "$" in raw or "`" in raw:
-        return [word]
+    if not (_GLOBBED.search("/".join(parts[:-1])) or raw.endswith("/") and _GLOBBED.search(parts[-1])) \
+            or "$" in raw or "`" in raw:
+        return [word]                               # a glob in the last name: judged by the folder it reaches into
     walked = _walk(raw, cwd, ctx)
     return None if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False) for w in walked]
 
@@ -902,8 +904,11 @@ _GLOBBED = re.compile(r"[*?\[]")
 def _walk(raw: str, cwd: Path | None, ctx: _Ctx) -> list[_Word] | None:
     """A glob's matches on disk, walked as bash walks it (a pattern starting with `.` also matches `.` and `..`, as
     the Mac's bash 3.2 does), bounded over the whole line (`_MAX_LISTED` entries, and the time budget). A folder is
-    listed only inside the work folder (or the run's temp and cache): a glob whose folder resolves outside is judged
-    outside from the pattern alone (that folder, as a target), never listed. None when it can't be read."""
+    listed only inside the work folder (or the run's temp and cache): a glob whose fixed folder resolves outside is
+    judged outside from the pattern alone (that folder, as a target), never listed. #1207 (audit, round 4): a folder the
+    walk reached through a match (a link inside leading outside) is never listed either, and only a listing there could
+    tell what bash hands over, so the word is unsure (None), never refused. A pattern ending in `/` matches folders only
+    (links to folders included), as bash's does. None when it can't be read."""
     import fnmatch
     if not os.path.isabs(raw) and cwd is None or ctx.root is None:
         return None
@@ -919,6 +924,8 @@ def _walk(raw: str, cwd: Path | None, ctx: _Ctx) -> list[_Word] | None:
             real = Path(os.path.realpath(folder))
             if not (_within(real, ctx.root) or _under(real, {ctx.root_id})
                     or any(_within(real, a) for a in ctx.scratch) or _under(real, ctx.scratch_ids)):
+                if k > first:
+                    return None                                 # reached through a match: unsure, never listed
                 return [_Word(str(real) + "/", False)]          # never listed: the folder itself is the target
             try:
                 names = os.listdir(folder)
@@ -932,7 +939,7 @@ def _walk(raw: str, cwd: Path | None, ctx: _Ctx) -> list[_Word] | None:
                 names += [".", ".."]
             step += [f"{folder.rstrip('/')}/{name}" for name in names
                      if (part.startswith(".") or not name.startswith(".")) and fnmatch.fnmatchcase(name, part)]
-        found = step if k == len(parts) - 1 else [f for f in step if os.path.isdir(f)]
+        found = step if k == len(parts) - 1 and not raw.endswith("/") else [f for f in step if os.path.isdir(f)]
     return [_Word(f, False) for f in sorted(found) if os.path.lexists(f)]
 
 
