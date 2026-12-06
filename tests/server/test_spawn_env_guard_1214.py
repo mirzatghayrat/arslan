@@ -48,8 +48,9 @@ def findings(source: str, rel: str) -> list[str]:
     """What in `source` (the file at `rel`) can start a child with the secrets back, as the module says."""
     tree = ast.parse(source)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    aliases = {"os"} | {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names
-                        if a.name == "os"}
+    modules = ("os", "posix", "nt")                  # os, and what it is built on (`posix.environ` is the same dict)
+    aliases = set(modules) | {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.Import)
+                              for a in n.names if a.name in modules}
 
     def function_of(node) -> str:
         while node in parents:
@@ -87,7 +88,27 @@ def findings(source: str, rel: str) -> list[str]:
         if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "getattr" and any(
                 isinstance(a, ast.Constant) and a.value in ("environ", "environb") for a in node.args):
             found.append(f"{where} getattr environ")
-        if isinstance(node, ast.ImportFrom) and node.module == "os" and any(
+        # The module reached other than by its name: its namespace, or the module looked up.
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and \
+                node.slice.value in ("environ", "environb"):
+            found.append(f"{where} ['{node.slice.value}']")
+        if isinstance(node, ast.Attribute) and node.attr == "__dict__" and isinstance(node.value, ast.Name) and \
+                node.value.id in aliases:
+            found.append(f"{where} {node.value.id}.__dict__")
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "vars" and any(
+                isinstance(a, ast.Name) and a.id in aliases for a in node.args):
+            found.append(f"{where} vars({node.args[0].id})")
+        if isinstance(node, ast.Constant) and node.value in modules and isinstance(parents.get(node), ast.Subscript) \
+                and ast.unparse(parents[node].value) == "sys.modules":
+            found.append(f"{where} sys.modules['{node.value}']")
+        if isinstance(node, ast.Call) and ast.unparse(node.func) in ("importlib.import_module", "import_module",
+                                                                      "__import__") and any(
+                isinstance(a, ast.Constant) and a.value in modules for a in node.args):
+            found.append(f"{where} {ast.unparse(node.func)}({node.args[0].value!r})")
+        if isinstance(node, ast.Attribute) and node.attr in ("environ", "environb") and \
+                isinstance(node.value, (ast.Subscript, ast.Call)):
+            found.append(f"{where} ….{node.attr}")
+        if isinstance(node, ast.ImportFrom) and node.module in modules and any(
                 a.name in ("environ", "environb") or a.name.startswith(_SPAWN) for a in node.names):
             found.append(f"{where} from os import {', '.join(a.name for a in node.names)}")
     return sorted(set(found))
@@ -132,6 +153,14 @@ def test_the_allowed_places_still_exist():
     "env = copy.copy(os.environ)",
     "names = [*os.environ]",
     "keys = list(os.environ)",
+    # Reached other than by the name os (the Mac max review on 4233244c4).
+    "env = vars(os)['environ']",
+    "env = os.__dict__['environ']",
+    "env = sys.modules['os'].environ",
+    "env = sys.modules['posix'].environ",
+    "env = importlib.import_module('os').environ",
+    "env = __import__('os').environ",
+    "from posix import environ",
 ], ids=lambda line: line[:40])
 def test_each_way_back_is_caught(line):
     """The mutation check: each form, alone in a function anywhere in product code, is a finding."""
@@ -140,6 +169,9 @@ def test_each_way_back_is_caught(line):
 
 def test_os_under_another_name_is_caught():
     assert findings("import os as o, subprocess\ndef f():\n    subprocess.run(['x'], env=o.environ)\n", "server/x.py")
+    assert findings("import posix, subprocess\ndef f():\n    subprocess.run(['x'], env=posix.environ)\n",
+                    "server/x.py")
+    assert findings("import posix as p\ndef f():\n    return dict(p.environ)\n", "server/x.py")
 
 
 @pytest.mark.parametrize("line", [
