@@ -130,7 +130,7 @@ this into `docs/releases/v0.1.66.md`.
   worktree's `commondir` or `.git` file, or adding an objects source (`alternates`) that the run's temp folder holds and
   then deletes. Arslan now checks those pointers after every command like the settings: one that leads through the
   run's temp folder or commands cache, or to another repository, is put back, and a repository the command moved
-  there is moved back to its name (#1206).
+  there and left a pointer to is moved back to its name (#1206).
 
 ### Changes
 
