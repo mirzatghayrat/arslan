@@ -58,7 +58,7 @@ def _fixed_home_and_caches(T, monkeypatch):
     from server.services import run_temp
     monkeypatch.setattr(Path, "home", lambda: Path(os.path.realpath(T)) / "home")
     monkeypatch.setattr(run_temp, "cache_root", lambda: Path(os.path.realpath(T)) / "caches")         # #1190 (PR 2)
-    monkeypatch.setattr(run_temp, "cache_area", lambda workspace: Path(os.path.realpath(T)) / "caches" / "area")
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: Path(os.path.realpath(T)) / "caches" / "area")
     monkeypatch.setattr(run_temp, "verify_root", lambda: Path(os.path.realpath(T)) / "verify")     # #1188
     monkeypatch.setattr(run_temp, "root", lambda: Path(os.path.realpath(T)) / "runs")              # #1190
     monkeypatch.setattr(run_temp, "server_root", lambda: Path(os.path.realpath(T)) / "server")

@@ -103,7 +103,7 @@ async def test_a_delete_in_the_runs_own_temp_folder_by_its_path(gate, monkeypatc
     """The run's temp folder and the commands cache, written as paths, count as the temp itself."""
     from server.services import execution_context, run_temp
     monkeypatch.setattr(run_temp, "folder", lambda key: tmp_path / "run-temp")
-    monkeypatch.setattr(run_temp, "cache_area", lambda workspace: tmp_path / "commands-cache")
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: tmp_path / "commands-cache")
     monkeypatch.setattr(run_temp, "is_lasting_area", lambda path: True)      # a lasting area (#1190 PR 2)
 
     async def folder():                 # #1190 (PR 2): the cache is the work folder's own area, so it needs one
@@ -389,7 +389,7 @@ async def test_a_temp_delete_is_go_only_for_one_name_with_no_trailing_slash(gate
 async def test_the_cache_path_written_out_follows_the_same_rule(gate, monkeypatch, tmp_path):
     from server.services import run_temp
     cache = "/zz/arslan-cache/commands"
-    monkeypatch.setattr(run_temp, "cache_area", lambda workspace: cache)
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: cache)
     monkeypatch.setattr(run_temp, "is_lasting_area", lambda path: True)      # a lasting area (#1190 PR 2)
 
     async def folder():                 # #1190 (PR 2): the cache is the work folder's own area, so it needs one
@@ -405,7 +405,7 @@ async def test_with_no_work_folder_a_delete_in_a_cache_keeps_its_card(gate, monk
     """#1190 (PR 2): the cache that goes without a card is the work folder's own area; with no work folder known there
     is none, so a delete there keeps its card (closed)."""
     from server.services import run_temp
-    monkeypatch.setattr(run_temp, "cache_area", lambda workspace: "/zz/arslan-cache/commands")
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: "/zz/arslan-cache/commands")
 
     async def folder():
         return None
@@ -438,7 +438,7 @@ CACHE = "/zz/arslan-cache/commands"
 def cache(monkeypatch, tmp_path):
     """The commands cache at a fixed path, and a real work folder (the reader follows `cd` out of it)."""
     from server.services import run_temp
-    monkeypatch.setattr(run_temp, "cache_area", lambda workspace: CACHE)
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: CACHE)
     monkeypatch.setattr(run_temp, "is_lasting_area", lambda path: True)      # a lasting area (#1190 PR 2)
     work = tmp_path / "work"
     work.mkdir()
