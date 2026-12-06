@@ -91,6 +91,24 @@ this into `docs/releases/v0.1.66.md`.
   when it can't, once they haven't changed for six hours (an older Arslan may still be using a newer one), so it can
   take more than one start; it leaves alone anything it can't be sure is one of them (#1188).
 
+- Arslan's check of git hooks after a command could move your own files into its quarantine folder: a hooks folder
+  swapped for a link at the right moment by a process a command left running, a `core.hooksPath` the command pointed at
+  `~/.ssh`, or an included file such as `~/.pypirc` the command made git read. And it could leave a planted hook live:
+  one in a hooks folder that two repositories reach, one in a repository git didn't answer for, or one on another disk.
+  Now it acts through the folder it holds open, never on anything in a folder the sandbox closes; on another disk it
+  renames them where they are, or, when even that can't be done (a full disk), takes away their executable bits (a
+  link, or a second name of another file, loses that name instead), so git never runs them; and whatever it can't make safe it names, and git there waits for a new check (#1161, #1174).
+  Every git setting it puts back is written through the repository's folder held open from before the command, or,
+  past 32 repositories, through the folder opened again when it is put back, with no link anywhere on the way and only
+  if it is still the folder it read; so a folder swapped for a link to `~/.ssh`, or for another of your
+  repositories, after Arslan read it gets nothing written there. One of your repositories a command renamed, moved
+  or traded names with another keeps its own settings, wherever it is now, and later commands run (on APFS and HFS+;
+  on other disks each name is judged by name, as before). A repository a command made and put under the name of one
+  of yours has its settings that name a program taken out (a flag or ACL on it is cleared first), and its hooks
+  checked. It tells a file an include names that the command wrote from one that
+  was there without a clock, and judges one an `includeIf` names whose condition is false now (`onbranch:release`) when
+  the command writes it, not after a later command switches the branch (#1187).
+
 ### Changes
 
 - A command that leaves a process running (a dev server, `cmd &`) now says so on its step: which process, by its
@@ -106,6 +124,12 @@ this into `docs/releases/v0.1.66.md`.
   now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
   file back out of the Trash by command, even after you click to allow it. Undo is unaffected. To look in, restore
   from or empty the Trash, use the Finder (#1162).
+- After a command that adds a git hook Arslan can't safely move (in a folder git reaches only through a hooks path the
+  command set, through a link, or in a folder closed to commands), or whose setting Arslan couldn't put back through
+  its held folder, the next command in that repository is checked again first, and refused until that check is
+  complete. Before, some of these
+  ran on. No restart is needed; if it stays refused, look at the hooks or settings Arslan names and remove what you
+  didn't add (#1161).
 - Arslan no longer moves a delete outside the working folder to the Trash. A delete whose target it can see is outside
   the working folder, or is Arslan's own data, isn't run, in the sandbox or out: the step names each path, and you
   delete it yourself in the Finder or Terminal. A delete whose targets are all inside the working folder runs as any
@@ -172,6 +196,17 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
+- If a command makes a new git repository whose `hooks` folder is a link to one of your folders (`scripts/` or
+  `.vscode/`, say), Arslan's check counts that folder's files as new hooks and moves them into its quarantine folder,
+  `quarantine/git-hooks` in Arslan's data folder, and the step names that folder. Nothing runs and nothing is deleted:
+  move each back from there and drop the number in front of its name (`0-build.sh`); its mode and dates come back with
+  it. Only a folder inside the working folder is affected. beta.1 did the same; telling your files apart is planned
+  (#1187).
+- If a command makes a `.git` that points outside the working folder, and the git folder it points to sets
+  `core.hooksPath` to a hooks folder of one of your repositories (`app/.githooks`), Arslan renames that `.git` aside
+  but then skips that hooks folder for every repository, so a hook the same command planted there stays and runs the
+  next time you use git in that repository. beta.1 and 0.1.65 did the same; the fix is planned (#1187). Until then, if
+  a step says Arslan renamed a `.git` aside, look at the hooks folders of your repositories in that work folder.
 - A command the model runs, in the sandbox, offline or online, can read the keys other programs running as you were
   given in their environment or arguments: a key you gave an MCP server in its settings, or one you exported in a
   terminal (every program started from that terminal has it). It can put what it reads in its output, which the model

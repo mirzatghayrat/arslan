@@ -763,6 +763,7 @@ KNOWN_NO_DIR = {
     ("services/backup.py", "arslan-backup-"), ("services/ssh_keys.py", "arslan-keygen-"),
     ("services/ssh_keys.py", "arslan-ssh-"), ("services/input_formats.py", "arslan-media-"),
     ("services/git_config_guard.py", "arslan-git-view-"), ("services/git_config_guard.py", "arslan-git-config-"),
+    ("services/git_config_guard.py", "arslan-git-staged-"),   # #1187: a staged include's copy, parsed (as -config-)
     ("services/managed_browser.py", "arslan-browser-setup-"), ("services/command_sandbox.py", "arslan-sandbox-probe-"),
     ("services/code_sandbox.py", "arslan-sbx-"), ("services/artifact_validation.py", "arslan-validate-"),
 }
