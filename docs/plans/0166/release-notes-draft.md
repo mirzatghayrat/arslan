@@ -328,8 +328,11 @@ this into `docs/releases/v0.1.66.md`.
   `/private/var/folders`), a command can rename that folder away and read what Arslan keeps there under the new name,
   its page previews included, then put a copy back; as in 0.1.65, where the same went through `/tmp`. Meanwhile,
   don't use a folder that holds it as a working folder (#1239).
-- If a command puts a link at the name of one of your repositories, pointing at a folder of its own that can be
-  entered but not listed, Arslan doesn't put that repository's git settings back, as in 0.1.65; past 32 repositories
-  the step also says, wrongly, that a process the command left running is still changing it. With a folder in the
-  working folder that Arslan can't enter, a hook a command planted in one of your repositories isn't checked, as in
-  0.1.65; the step says the repository may not have been checked (#1241).
+- If a command puts a link at the name of one of your repositories, pointing at a folder of its own that Arslan
+  can't list, the link is set aside and your repository moved back to its name (#1206), so that folder's git settings
+  never apply there; but until you make that folder readable or remove it, commands in the working folder are refused,
+  and past 32 repositories the step also says, wrongly, that a process the command left running is still changing
+  your repository. With a folder in the working folder that Arslan can't enter, a hook a command planted in one of
+  your repositories isn't checked, as before: Arslan refuses its next commands there until a full check succeeds, but
+  your own git outside Arslan runs the hook. If a step says a repository may not have been checked, look at its
+  hooks folder before you use git there (#1241).
