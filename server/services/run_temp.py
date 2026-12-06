@@ -124,7 +124,10 @@ def _fstypename(fd: int) -> str | None:
     if sys.platform != "darwin":
         return None
     libc = ctypes.CDLL(None, use_errno=True)
-    buf = ctypes.create_string_buffer(4096)       # struct statfs (64-bit inodes): f_fstypename[16] at offset 72
+    # struct statfs with 64-bit inodes, as arm64 has it: f_fstypename[16] at offset 72. The release is arm64 only; on
+    # Intel (`fstatfs` would be the 32-bit-inode struct) the name read here wouldn't match `_LASTING`, so every folder
+    # would get a cache of its run's own: slower, never less closed.
+    buf = ctypes.create_string_buffer(4096)
     if libc.fstatfs(fd, buf) != 0:
         return None
     return buf.raw[72:88].split(b"\0", 1)[0].decode("ascii", "replace")
@@ -161,15 +164,26 @@ def cache_area(workspace: Path, temp: Path | None = None) -> Path:
     raises (the profile and the gate name it): `<cache root, not resolved itself>/<16 hex>`. `use_cache_area` makes it
     ready for a command.
 
-    A work folder with no lasting identity (a USB stick, an SD card, a network share, `_identity`) gets a fresh cache in
-    its run's own temp folder, `<temp>/cache`, removed with it when the run ends: nothing outlives the run, so nothing
-    can be inherited. With no `temp`, a name no profile reopens (`NO_LASTING_CACHE`)."""
+    A work folder with no lasting identity (a USB stick, an SD card, a network share, `_identity`) gets a fresh cache of
+    its run's own (`run_cache`), in the cache root beside the lasting areas, not in the run's temp folder (where a file
+    a command left at its name would stop the run's later commands), removed when the run ends: nothing outlives the
+    run, so nothing can be inherited. With no `temp`, a name no profile reopens (`NO_LASTING_CACHE`)."""
     from server.services.sandbox_profile import real
     named = cache_root()
     key = _identity(workspace)
     if key is None:
-        return Path(temp) / "cache" if temp is not None else real(named.parent) / named.name / NO_LASTING_CACHE
+        return run_cache(temp) if temp is not None else real(named.parent) / named.name / NO_LASTING_CACHE
     return real(named.parent) / named.name / hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def run_cache(temp: Path) -> Path:
+    """#1190 (PR 2): the cache of the run whose temp folder is `temp`, for a work folder with no lasting cache:
+    `<cache root>/<16 hex of the run folder>-run`, closed like every area and reopened for that run's commands by its
+    own name (`sandbox_profile._own_cache_area`). No stamp: the run's end removes it (`finish`), and a start removes one
+    a crash left (`sweep_caches`: not an area)."""
+    from server.services.sandbox_profile import real
+    named = cache_root()
+    return real(named.parent) / named.name / (hashlib.sha256(str(real(temp)).encode()).hexdigest()[:16] + "-run")
 
 
 def is_lasting_area(path: Path) -> bool:
@@ -183,12 +197,12 @@ def use_cache_area(workspace: Path, temp: Path | None = None) -> Path:
     area, in the root (`<area>.used`, which no command can reach), for the 30-day sweep. A run's own cache needs neither.
     The area itself is made by `command_sandbox.cache_environment`, which refuses one that isn't a folder of ours."""
     area = cache_area(workspace, temp)
-    if not is_lasting_area(area):
-        if area.name == NO_LASTING_CACHE:
-            raise OSError(f"no cache for a work folder with no lasting identity outside a run: {workspace}")
-        return area
+    if area.name == NO_LASTING_CACHE:
+        raise OSError(f"no cache for a work folder with no lasting identity outside a run: {workspace}")
     base, name = area.parent, area.name
     _private_root(base)
+    if not is_lasting_area(area):
+        return area                     # a run's own: no stamp
     stamp = base / f"{name}.used"
     try:
         fd = os.open(stamp, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -234,8 +248,8 @@ def sweep_caches(*, now: float | None = None) -> tuple[list[str], list[str]]:
     except FileNotFoundError:
         return removed, left
     except OSError as exc:      # a link or a file at its name: named once, here; each sandboxed command is refused
-        logger.warning("commands cache: %s isn't a folder of ours (%s); sandboxed commands are refused until it is "
-                       "removed", named, exc)
+        logger.warning("commands cache: %s isn't a folder of ours (%s); every sandboxed command (its cache, lasting or "
+                       "its run's own, is in there) is refused until it is removed", named, exc)
         return removed, left
     try:
         with os.scandir(root_fd) as entries:
@@ -386,6 +400,25 @@ def finish(key: int | None) -> None:
     path = _folders.pop(key, None) if key is not None else None
     if path is not None and not any(_alive(group) for group in _groups(path)):
         _remove(path)
+        _remove_run_cache(path)
+
+
+def _remove_run_cache(temp: Path) -> None:
+    """#1190 (PR 2): the run's own cache (`run_cache`), when it has one, goes with its temp folder; removed relative to
+    the cache root's descriptor, never following a link. What is left the next start removes."""
+    from server.services.project_verify import _remove_tree
+    area = run_cache(temp)
+    try:
+        root_fd = os.open(area.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return
+    try:
+        if os.path.lexists(area) and _remove_tree(Path(area.name), parent=root_fd):
+            logger.warning("commands cache: the run's own cache %s couldn't be removed whole; the next start tries", area)
+    except OSError:
+        logger.warning("commands cache: the run's own cache %s couldn't be removed; the next start tries", area)
+    finally:
+        os.close(root_fd)
 
 
 @contextmanager

@@ -112,10 +112,17 @@ async def test_a_sandboxed_run_points_its_tools_at_the_commands_cache(home, monk
     monkeypatch.setattr(command_sandbox, "wrapper", lambda cwd, **kw: ["/usr/bin/env"])
     result = await terminal_exec.run("env", cwd=tmp_path, sandbox=True, offline=True)
     lines = dict(line.split("=", 1) for line in result["stdout"].splitlines() if "=" in line)
-    own = run_temp.cache_area(tmp_path)
+    own = Path(lines[command_sandbox.CACHE_ENV[0]]).parent
+    if run_temp.is_lasting_area(run_temp.cache_area(tmp_path)):     # #1190 (PR 2): APFS or HFS+, the folder's own area
+        assert own == run_temp.cache_area(tmp_path)
+    else:                                                          # elsewhere (Linux here): the run's own cache
+        assert own.parent == run_temp.cache_root().resolve() and own.name.endswith("-run")
     for name in command_sandbox.CACHE_ENV:
         assert Path(lines[name]).parent == own, name
-    assert stat.S_IMODE(own.stat().st_mode) == 0o700
+    if run_temp.is_lasting_area(own):                              # a run's own cache is gone with the run
+        assert stat.S_IMODE(own.stat().st_mode) == 0o700
+    else:
+        assert not own.exists()
 
 
 def test_each_mcp_server_starts_with_its_own_cache(home, tmp_path):

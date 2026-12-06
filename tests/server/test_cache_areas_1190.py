@@ -122,14 +122,16 @@ def test_a_folder_on_a_volume_that_isn_t_apfs_gets_no_lasting_cache(box, monkeyp
     monkeypatch.setattr(run_temp, "_fstypename", lambda fd: "msdos")
     temp = run_temp.folder(9650)
     area = run_temp.cache_area(box["a"], temp)
-    assert area == temp / "cache" and not run_temp.is_lasting_area(area)
+    assert area == run_temp.run_cache(temp) and area.name.endswith("-run") and not run_temp.is_lasting_area(area)
     assert run_temp.use_cache_area(box["a"], temp) == area
     assert run_temp.cache_area(box["a"]).name == run_temp.NO_LASTING_CACHE                 # no run: nothing reopened
     with pytest.raises(OSError):
         run_temp.use_cache_area(box["a"])
     monkeypatch.setattr(run_temp, "_fstypename", lambda fd: None)                          # can't be told: the same
-    assert run_temp.cache_area(box["a"], temp) == temp / "cache"
+    assert run_temp.cache_area(box["a"], temp) == run_temp.run_cache(temp)
+    command_sandbox.cache_environment(area)
     run_temp.finish(9650)
+    assert not area.exists()                                                               # gone with the run
 
 
 @pytest.mark.macos
@@ -140,7 +142,7 @@ async def test_a_removed_folder_s_cache_never_reaches_a_new_one_on_a_volume_that
     monkeypatch.setattr(run_temp, "_fstypename", lambda fd: "msdos")
     wrote = await _command(box["a"], 9651, 'C="$(dirname "$XDG_CACHE_HOME")"; echo A-LEFT > "$C/left" && echo "$C"')
     left = Path(wrote["stdout"].split()[-1])
-    assert left.name == "cache" and left.parent.name.startswith("run-9651-"), wrote          # in the run's own temp
+    assert left.name.endswith("-run") and left.parent == run_temp.cache_root().resolve(), wrote  # the run's own
     assert not left.exists()                                                                  # gone with the run
     import shutil
     shutil.rmtree(box["a"])
@@ -249,6 +251,49 @@ def test_a_link_at_the_own_area_is_refused_and_its_target_never_granted(box, tmp
     target.mkdir()                                                                   # and pointing at a folder
     roots = {r.path for r in command_sandbox.writable_roots(box["a"])}
     assert str(target.resolve()) not in roots
+
+
+@pytest.mark.macos
+@MAC
+async def test_what_a_command_leaves_at_any_name_in_its_temp_never_stops_the_run_s_later_commands(box, monkeypatch):
+    """The audit: the run's own cache isn't in $TMPDIR, so a file or link a command leaves there at the name `cache`
+    (or any name) can't stop the run's later commands, on a volume with no lasting cache or with one."""
+    for kind in ("msdos", "apfs"):
+        if kind == "msdos":
+            monkeypatch.setattr(run_temp, "_fstypename", lambda fd: "msdos")
+        else:
+            monkeypatch.undo()
+        with execution_context.bind_run(9660):
+            first = await terminal_exec.run('echo x > "$TMPDIR/cache"; ln -s /etc "$TMPDIR/cache2"; echo LEFT',
+                                            cwd=box["a"], sandbox=True, offline=True, timeout_s=30)
+            later = await terminal_exec.run('echo LATER > "$(dirname "$XDG_CACHE_HOME")/f" && echo OK',
+                                            cwd=box["a"], sandbox=True, offline=True, timeout_s=30)
+        run_temp.finish(9660)
+        assert "LEFT" in first["stdout"] and "OK" in later["stdout"], (kind, later)
+
+
+def test_the_area_is_never_resolved_even_if_a_link_lands_between_two_looks(box, tmp_path, monkeypatch):
+    """The audit: a link planted at the area's name at any moment is granted as that name, never where it leads (the
+    area isn't resolved at all); stood in by a link there and `islink` answering no."""
+    area = run_temp.use_cache_area(box["a"])
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    area.symlink_to(target)
+    monkeypatch.setattr(os.path, "islink", lambda path: False)
+    roots = {r.path for r in command_sandbox.writable_roots(box["a"])}
+    assert str(area) in roots and str(target.resolve()) not in roots
+
+
+def test_only_an_area_s_own_name_directly_in_the_root_is_reopened():
+    """`_own_cache_area`: a 16-hex name (a lasting area) or one ending `-run` (a run's own), directly in the root."""
+    from server.services import sandbox_profile
+    root = sandbox_profile.private_roots()["own_cache"]
+    for good in ("0123456789abcdef", "0123456789abcdef-run"):
+        assert sandbox_profile._own_cache_area(root, root / good) == [root / good]
+    for bad in ("commands", "0123456789abcde", "0123456789ABCDEF", "0123456789abcdef0", "x-run", "..", ""):
+        assert sandbox_profile._own_cache_area(root, root / bad) == [], bad
+    assert sandbox_profile._own_cache_area(root, root / "0123456789abcdef" / "0123456789abcdef") == []
+    assert sandbox_profile._own_cache_area(root, root) == [] and sandbox_profile._own_cache_area(root, None) == []
 
 
 # ── the old shared cache ─────────────────────────────────────────────────────

@@ -185,7 +185,7 @@ def _own_areas(root: Path, owns: Iterable[Path | None]) -> list[Path]:
     return out
 
 
-_CACHE_AREA = re.compile(r"[0-9a-f]{16}")
+_CACHE_AREA = re.compile(r"[0-9a-f]{16}(-run)?")       # a lasting area, or a run's own (`run_temp.run_cache`)
 
 
 def _own_cache_area(root: Path, own: Path | None) -> list[Path]:

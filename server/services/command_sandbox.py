@@ -99,10 +99,11 @@ def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None
     (`shared_caches`); the one cache a command writes is Arslan's own for its work folder (`run_temp.cache_area`, or `cache`),
     which its tools are pointed at (`CACHE_ENV`). S4b-0: `allowed` (`commands_profile`) are tagged ALLOWED."""
     from server.services import run_temp
-    named = run_temp.cache_area(workspace, temp) if cache is None else cache
-    # #1190 (PR 2) review: a link at the cache's name (a dangling one too) is granted as its own name, which seatbelt
-    # matches to nothing, never where it leads; the command itself is refused before this (`wrapper`, `root_pin.Swapped`)
-    own = Path(named) if os.path.islink(named) else _real(named)
+    # #1190 (PR 2) review: the work folder's area is never resolved (its root's parent is, by `cache_area`): a link
+    # at its name, dangling or planted at any moment, is granted as that name, which seatbelt matches to nothing, never
+    # where it leads; the command itself is refused before this (`wrapper`, `root_pin.Swapped`). A cache given by the
+    # caller (verify's, a hook's) is resolved as before: it is in that caller's own area.
+    own = run_temp.cache_area(workspace, temp) if cache is None else _real(cache)
     scope = [_real(workspace), *([_real(temp)] if temp is not None else [])]
     return [*(Root(str(p), IN_SCOPE) for p in scope), Root(str(own), SHARED_CACHE),
             *(Root(str(_real(p)), ALLOWED) for p in allowed), *_DEVICES]
