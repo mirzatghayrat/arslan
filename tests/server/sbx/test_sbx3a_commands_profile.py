@@ -147,9 +147,9 @@ def _shared_caches_read_only() -> str:
 
 def trash_closed() -> str:
     """#1162: every preset's last three rules, the Trash closed to files, programs and sockets (`close_trash`); #1188:
-    just before them, verify's root closed (`close_verify`)."""
+    just before them, verify's root closed; #1190: and the runs' and the server's temp roots (`close_private`)."""
     rules = sandbox_profile.Profile("deny")
-    sandbox_profile.close_verify(rules)
+    sandbox_profile.close_private(rules)
     sandbox_profile.close_trash(rules)
     return "".join(rules.text().splitlines(True)[2:])
 

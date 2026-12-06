@@ -357,6 +357,12 @@ async def lifespan(app: FastAPI):
     app.state.shutdown_complete = False
     from pathlib import Path
 
+    # #1190: first, before anything opens SQLite or starts a child (MCP, the scheduler, ...): the server's temp moves
+    # into an area of its own, which every profile closes. A failure stops the start (the server's temp would stay
+    # where every sandboxed command reads it). Already done in the packaged entry; idempotent.
+    from server.services import server_temp
+    server_temp.install()
+
     from server import auth, token_bootstrap
     from server.config import settings
     from server.db.session import AsyncSessionLocal

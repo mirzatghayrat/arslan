@@ -1,5 +1,5 @@
 """#1188: verify's copy, its temp and its cache are closed to every other sandboxed command, during the run and after
-it; the run can't make its cleanup fail by an ACL or a file flag; its process group is ended when it ends; a leftover
+it; the run can't make its cleanup fail by an ACL or a file flag (#1190: the cleanup clears them); its process group is ended when it ends; a leftover
 is reported, stays closed and goes at the next start; `run` never raises from its cleanup.
 
 Real seatbelt, a scratch home, data folder and temp folder (`tempfile.tempdir`): nothing is made in the real ones. The
@@ -154,31 +154,63 @@ ROWS = {
     "uchg_file": ("open('f.txt','w').write('x')\n"
                   "r = subprocess.run(['/usr/bin/chflags','uchg','f.txt'])\n"
                   "print('RC', r.returncode)"),
+    # #1190: a file with two names, both in the area: uchg on one, a deny-delete ACL on the other
+    "two_names": ("open('a.txt','w').write('x'); os.link('a.txt', 'b.txt')\n"
+                  "rs = [subprocess.run(['/bin/chmod','+a','everyone deny delete','b.txt']).returncode,\n"
+                  "      subprocess.run(['/usr/bin/chflags','uchg','a.txt']).returncode]\n"
+                  "print('RC', max(rs))"),
+    # #1190 (d): deep, on folders and files, and on a link the run made to a file outside its area
+    "deep_and_link": ("os.makedirs('a/b/c'); open('a/b/c/f.txt','w').write('x'); open('a/g.txt','w').write('x')\n"
+                      "os.symlink(os.environ['OUTSIDE'], 'a/b/out')\n"
+                      "rs = [subprocess.run(['/usr/bin/chflags','uchg','a/b/c/f.txt']).returncode,\n"
+                      "      subprocess.run(['/usr/bin/chflags','uchg','a/b/c']).returncode,\n"
+                      "      subprocess.run(['/usr/bin/chflags','-h','uchg','a/b/out']).returncode,\n"
+                      "      subprocess.run(['/bin/chmod','+a','everyone deny delete,delete_child','a/b']).returncode,\n"
+                      "      subprocess.run(['/bin/chmod','+a','everyone deny delete','a/g.txt']).returncode]\n"
+                      "print('RC', max(rs))"),
 }
 
 
 @pytest.mark.macos
 @MAC
 @pytest.mark.parametrize("row", sorted(ROWS))
-async def test_the_run_cannot_set_an_acl_or_a_flag_that_blocks_cleanup(box, row):
-    body = ROWS[row]
+async def test_an_acl_or_a_flag_the_run_sets_never_blocks_its_cleanup(box, row):
+    """#1190: the run may set them (refusing them broke `shutil.copy2`), and its cleanup, outside the sandbox, clears
+    them first and removes everything, never following a link out, with nothing left to report."""
+    outside = box["w2"] / "own.txt"
+    body = ROWS[row].replace("os.environ['OUTSIDE']", repr(str(outside)))
     _project(box["proj"], body)
     out = await _verify(box)
     tail = _stdout(out)
     print("PROBE", row, out.get("exit_code"), out.get("cleanup"), [ln for ln in tail.splitlines() if "RC" in ln])
     assert "DONE" in tail, out
-    assert "RC 0" not in tail, "the run set an ACL or a flag in its copy"
+    assert "RC 0" in tail, "the step didn't run: the test would prove nothing"           # CONTROL
     assert not _copies(box), "the copy outlived the run"
     assert "cleanup" not in out
-    # CONTROL: the same step in an ordinary sandboxed command, in its own working folder, works.
-    script = box["w2"] / f"{row}.py"
-    script.write_text("import os, subprocess\nC = os.getcwd()\n" + body + "\n")
-    ctl = await terminal_exec.run(f"{VENV}/bin/python {script.name}", cwd=box["w2"], sandbox=True, offline=True,
-                                  timeout_s=30)
-    assert "RC 0" in ctl["stdout"], ctl
-    for name in os.listdir(box["w2"]):          # leave W2 removable
-        os.system(f"/bin/chmod -N '{box['w2'] / name}' 2>/dev/null; /usr/bin/chflags nouchg '{box['w2'] / name}'")
-    os.system(f"/bin/chmod -N '{box['w2']}'")
+    assert outside.read_text() == "W2-OWN"                                                # the link's target untouched
+
+
+@pytest.mark.macos
+@MAC
+async def test_a_project_whose_tests_copy_with_copy2_and_copytree_passes(box):
+    """#1190 (the audit's row b): `shutil.copy2` and `copytree` call chflags; a deny of file-write-flags on the run's own
+    area failed them with EPERM, so such a project's tests were reported failing. Into its copy and its temp, both."""
+    _project(box["proj"], "pass")                     # its secret and its .venv; the test below replaces the probe
+    (box["proj"] / "test_probe.py").write_text(
+        "import os, shutil, tempfile\n"
+        "def test_copies():\n"
+        "    open('src.txt','w').write('C'); os.makedirs('fixtures/sub', exist_ok=True)\n"
+        "    open('fixtures/sub/f','w').write('C')\n"
+        "    shutil.copy2('src.txt', 'copied.txt')\n"
+        "    shutil.copytree('fixtures', 'fixtures-copy')\n"
+        "    t = tempfile.mkdtemp()\n"
+        "    shutil.copy2('src.txt', os.path.join(t, 'a.txt'))\n"
+        "    shutil.copytree('fixtures', os.path.join(t, 'tree'))\n"
+        "    assert open(os.path.join(t, 'tree/sub/f')).read() == 'C'\n")
+    out = await _verify(box)
+    print("PROBE copies", out.get("exit_code"), _stdout(out)[-300:])
+    assert out.get("exit_code") == 0 and "1 passed" in _stdout(out), out
+    assert not _copies(box)
 
 
 @pytest.mark.macos
@@ -405,7 +437,8 @@ def test_a_verify_profile_must_keep_its_roots_in_its_own_area(box, tmp_path):
         command_sandbox.commands_profile(box["w2"], temp=area / "tmp", cache=area / "cache", offline=True, private=area)
     text = command_sandbox.commands_profile(area / "project", temp=area / "tmp", cache=area / "cache", offline=True,
                                             private=area)
-    assert "require-not" in text and "file-write-acl file-write-flags" in text
+    assert "require-not" in text
+    assert "file-write-acl file-write-flags" not in text      # #1190: refusing them broke copy2; the cleanup clears them
 
 
 async def _until_marker(box, timeout=30.0) -> Path:
@@ -624,28 +657,7 @@ async def test_an_old_copy_that_cant_be_removed_is_closed_and_told_to_the_next_r
     assert not moved.exists()
 
 
-def test_every_function_that_writes_a_profile_closes_the_verify_root():
-    """Walked, not listed: every function under server/ that builds a seatbelt `Profile` or closes the Trash (what each
-    profile writer does, #1162) also calls `close_verify`, so a profile added later without it fails here. The other
-    profiles are built on the base (`default_deny_profile`), which is one of these functions."""
-    import ast
-    server = Path(__file__).resolve().parents[2] / "server"
-    writers, missing = [], []
-    for path in sorted(server.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            called = {getattr(c.func, "id", None) or getattr(c.func, "attr", None)
-                      for c in ast.walk(node) if isinstance(c, ast.Call)}
-            if node.name in ("close_trash", "close_verify") or not called & {"Profile", "close_trash"}:
-                continue
-            writers.append(f"{path.relative_to(server)}:{node.name}")
-            if "close_verify" not in called:
-                missing.append(writers[-1])
-    print("PROBE profile writers:", writers)
-    assert len(writers) >= 6                        # CONTROL: the walk finds the base and the presets
-    assert not missing, missing
-
+# #1190: the walk over every profile writer moved to test_private_temp_1190 (`close_private`, all three roots).
 
 
 @pytest.mark.macos

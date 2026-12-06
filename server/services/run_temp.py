@@ -21,7 +21,6 @@ import hashlib
 import itertools
 import logging
 import os
-import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -33,13 +32,68 @@ _folders: dict[int, Path] = {}
 _one_off = itertools.count(-1, -1)          # keys for commands outside any run
 
 
+#: #1190: the per-user temp folder, as it was before the server moved its own temp (`server_temp.install`), which
+#: records it here first. None until then (tests, scripts): `user_temp` reads `tempfile` live, as before #1190.
+_anchor: Path | None = None
+#: #1190: the server's own temp root, one per data folder, beside the runs' root (`server_root`).
+SERVER_PREFIX = "arslan-s-"
+
+
+def user_temp() -> Path:
+    """#1190: the per-user temp folder every root of Arslan's sits in. Once the server has moved its own temp into
+    its closed area, `tempfile.gettempdir()` names that area, so the roots are anchored on what it was before
+    (`anchor`). A process that inherited a TMPDIR inside a server area (a child of the server) is anchored above it,
+    on the per-user temp folder that holds the area's root, never in the area itself."""
+    from server.services.sandbox_profile import real
+    if _anchor is not None:
+        return _anchor
+    temp = real(tempfile.gettempdir())
+    from server.services.server_temp import is_root_name
+    for folder in (temp, *temp.parents):
+        if is_root_name(folder.name):           # a server temp root's exact name, nothing merely starting like it
+            return folder.parent
+    return temp
+
+
+def anchor() -> Path:
+    """Record the per-user temp folder, once, before `tempfile` moves (`server_temp.install`)."""
+    global _anchor
+    if _anchor is None:
+        _anchor = user_temp()
+    return _anchor
+
+
+def _tag() -> str:
+    """One per Arslan data folder, so two instances never sweep each other's folders. `config.data_dir` once
+    configuration is loaded; before that (the packaged entry and the maintenance process install the server temp
+    before it loads, `server_temp`), the pure resolver it calls itself (`profile_paths`): the same folder."""
+    import sys
+    from server.services.sandbox_profile import real
+    if "server.config" in sys.modules:
+        from server import config
+        folder = config.data_dir()
+    else:
+        from server.profile_paths import resolve_data_dir
+        folder = resolve_data_dir()
+    return hashlib.sha256(str(real(folder)).encode()).hexdigest()[:12]
+
+
 def root() -> Path:
     """Where the runs' folders live: under the per-user temp folder, one root per Arslan data folder,
-    so two Arslan instances never sweep each other's runs."""
-    from server import config
-    from server.services.sandbox_profile import real
-    tag = hashlib.sha256(str(real(config.data_dir())).encode()).hexdigest()[:12]
-    return real(tempfile.gettempdir()) / f"arslan-runs-{tag}"
+    so two Arslan instances never sweep each other's runs. #1190: every profile closes it but for the command's own
+    run folder (`sandbox_profile.close_private`)."""
+    return user_temp() / f"arslan-runs-{_tag()}"
+
+
+def _beside(prefix: str) -> Path:
+    base = root()
+    return base.parent / base.name.replace("arslan-runs-", prefix)
+
+
+def server_root() -> Path:
+    """#1190: the server's own temp root, beside the runs' root: each running server's area in it
+    (`server_temp`), where `tempfile` and TMPDIR point. Every profile closes it but for a helper's own scratch."""
+    return _beside(SERVER_PREFIX)
 
 
 def cache(preset: str) -> Path:
@@ -49,16 +103,14 @@ def cache(preset: str) -> Path:
     folder, so no two servers share one (SBX-5a review)."""
     if preset != "commands":
         raise ValueError(f"no shared cache for {preset!r}")
-    base = root()
-    return base.parent / base.name.replace("arslan-runs-", "arslan-cache-") / preset
+    return _beside("arslan-cache-") / preset
 
 
 def verify_root() -> Path:
     """#1188: where verify keeps each run's own area (its copy of the project, its temp and its cache), next to the runs'
-    root and named like it. Every profile Arslan writes closes it (`sandbox_profile.close_verify`); a verify run's own
+    root and named like it. Every profile Arslan writes closes it (`sandbox_profile.close_private`); a verify run's own
     profile reopens only its own area. Named, not made (`project_verify` makes it, 0700 and ours)."""
-    base = root()
-    return base.parent / base.name.replace("arslan-runs-", "arslan-verify-")
+    return _beside("arslan-verify-")
 
 
 def folder(key: int) -> Path:
@@ -146,7 +198,14 @@ def _alive(group: int) -> bool:
 
 
 def _remove(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)          # never follows a link the command left inside
+    """#1190: by descriptors, each entry's flags and ACL cleared first, never following a link the command left
+    inside (`project_verify._remove_tree`), so a command can't make its run's cleanup fail by `chflags uchg` or an ACL
+    (the profile no longer refuses those: a deny of them broke `shutil.copy2`). What is left keeps its record, so the
+    next start's sweep tries again; it is logged."""
+    from server.services.project_verify import _remove_tree
+    if _remove_tree(path):
+        logger.warning("run temp: %s couldn't be removed whole; the next start tries again", path)
+        return
     _record(path).unlink(missing_ok=True)
 
 
@@ -192,4 +251,6 @@ def sweep() -> int:
 
 
 def _reset_for_tests() -> None:
+    global _anchor
     _folders.clear()
+    _anchor = None
