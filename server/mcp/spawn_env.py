@@ -39,9 +39,31 @@ _AMBIENT_KEYS = frozenset({
 
 
 def child_environment(additions: dict, explicit: dict) -> dict:
-    """Only runtime basics and explicitly configured server credentials cross."""
+    """Only runtime basics and explicitly configured server credentials cross. #1190: the server's own temp area
+    (`server_temp`) isn't one of them: a child that isn't one of the server's helpers (an MCP server, a terminal's
+    command before its run's TMPDIR is set) gets the per-user temp folder, as before #1190, never the area, which
+    every profile closes and the start's sweep removes. A capability server, a command and a hook set their own
+    TMPDIR over this."""
     ambient = {key: value for key, value in os.environ.items() if key.upper() in _AMBIENT_KEYS}
+    for key in [k for k in ambient if k.upper() in _TEMP_KEYS and _in_server_area(ambient[k])]:
+        ambient[key] = _outside_temp()
     return {**ambient, **additions, **explicit}
+
+
+_TEMP_KEYS = frozenset({"TMPDIR", "TMP", "TEMP"})
+
+
+def _in_server_area(value: str) -> bool:
+    from server.services import run_temp
+    from server.services.sandbox_profile import real
+    root = real(run_temp.server_root())
+    path = real(value)
+    return path == root or root in path.parents
+
+
+def _outside_temp() -> str:
+    from server.services import run_temp
+    return str(run_temp.user_temp())
 
 
 #: SMART-1 review: the only variables the PATH-resolving shell gets. The server's own environment holds the Arslan
@@ -55,6 +77,8 @@ RESOLVING_FLAG = "ARSLAN_RESOLVING_ENVIRONMENT"
 
 def _resolving_environment() -> dict:
     env = {key: os.environ[key] for key in _RESOLVING_KEYS if os.environ.get(key)}
+    if "TMPDIR" in env and _in_server_area(env["TMPDIR"]):        # #1190: a user's rc files aren't a helper
+        env["TMPDIR"] = _outside_temp()
     env.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", TERM="dumb", **{RESOLVING_FLAG: "1"})
     return env
 

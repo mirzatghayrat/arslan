@@ -454,7 +454,8 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         try:
             prefix = await command_sandbox.in_thread(
                 command_sandbox.outside_wrapper, offline=offline, copies=copies,
-                run_later_in=cwd if hold_run_later else None, closed=closed, no_launchctl=hold_launchctl) or []
+                run_later_in=cwd if hold_run_later else None, closed=closed, no_launchctl=hold_launchctl,
+                temp=tmp) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "outside", command_sandbox.links_note(cwd))
         except root_pin.Swapped as exc:

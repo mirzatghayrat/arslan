@@ -198,7 +198,7 @@ def scrub() -> list[str]:
     except Exception:  # noqa: BLE001 — a step that raised: say what may be left
         try:
             _unsure([n for n in secret_names(os.environ) if n not in _done])
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 — never raises, not even while saying what may be left
             pass
     return _done
 
@@ -208,7 +208,7 @@ def _scrub(done: list[str]) -> None:
         # The process's own symbols (dlopen(NULL)), libc's among them: no lookup. On Linux `find_library` runs
         # `ldconfig`, and its gcc fallback a temp file, both before the server's temp area exists (#1190).
         libc = ctypes.CDLL(None, use_errno=True)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — no libc: say so, take nothing off
         _unsure(secret_names(os.environ))
         return
     started: list[tuple[int, bytes]] = []
@@ -244,14 +244,14 @@ def _scrub(done: list[str]) -> None:
         needed = [n for n in removed if n in NEEDED]   # never the names of the user's own secrets
         if needed:
             libc.setenv(MARKER.encode(), ",".join(needed).encode(), 1)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — pass 1 failed: what it didn't remove is named below
         pass
     done.extend(removed)
     unsure.update(n for n in names if n not in removed and n in os.environ)
     if sys.platform.startswith("linux"):              # read back: what another process reads there (/proc)
         try:
             unsure.update(os.fsdecode(k) for k in _leftover(Path("/proc/self/environ").read_bytes(), wanted))
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 — the read-back failed: every name is named
             unsure.update(names)
     if sys.platform == "darwin":                     # 2. the block from the start, what another process reads
         try:
@@ -264,7 +264,7 @@ def _scrub(done: list[str]) -> None:
             unsure.update(n for n in names if os.fsencode(n) in there and (os.fsencode(n) not in hit or
                                                                              os.fsencode(n) in left))
             done.extend(n for n in names if n not in done and os.fsencode(n) in hit and os.fsencode(n) not in left)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 — pass 2 failed: every name is named
             unsure.update(names)
     if unsure:
         _unsure(sorted(unsure))
