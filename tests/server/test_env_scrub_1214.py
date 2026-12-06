@@ -225,16 +225,82 @@ sys.stdin.read()
 def test_on_every_platform_the_scrub_takes_every_secret_off_what_a_child_inherits(tmp_path):
     """Not macOS-only (the audit on 70b4e8b1d: on Linux the scrub had removed nothing): the pass over the current
     environment runs wherever the scrub does."""
-    script = "import json, subprocess, sys\nfrom server import env_scrub\ntaken = env_scrub.scrub()\n" \
-             "show = [sys.executable, '-I', '-c', 'import json, os; print(json.dumps(sorted(os.environ)))']\n" \
-             "print(json.dumps([taken, json.loads(subprocess.run(show, capture_output=True, text=True).stdout)]))\n"
-    done = subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=_environment(tmp_path), capture_output=True,
+    done = subprocess.run([sys.executable, "-c", _NEUTRAL], cwd=ROOT, env=_environment(tmp_path), capture_output=True,
                           text=True)
     taken, child = json.loads(done.stdout)
     assert sorted(taken) == sorted(SECRETS), done.stderr[-800:]
     assert not set(SECRETS) & set(child)
-    assert "PLAIN" in child and "MY_SERVICE_TOKEN_FILE" in child
+    assert child["PLAIN"] == "kept" and "MY_SERVICE_TOKEN_FILE" in child
+    assert child[env_scrub.MARKER] == "ARSLAN_API_TOKEN,ARSLAN_SECRET_KEY"     # on every platform
     assert "Couldn't take" not in done.stderr
+
+
+#: Scrub (after `sys.argv[1]`, a step made to raise, or "-"), then a child with no environment of its own: what each
+#: says. The child's environment as escaped text, since a name may not be UTF-8.
+_NEUTRAL = r"""
+import json, logging, os, subprocess, sys
+logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(message)s")
+from server import env_scrub
+step = sys.argv[1] if len(sys.argv) > 1 else "-"
+if step == "pop":
+    os.environ.pop("ARSLAN_API_TOKEN")
+elif step != "-":
+    def broken(*a, **k):
+        raise RuntimeError("injected")
+    owner, _, name = step.rpartition(".")
+    import ctypes
+    where = {"ctypes": ctypes, "os": os}.get(owner, env_scrub)
+    kept = getattr(where, name)
+    setattr(where, name, broken)
+taken = env_scrub.scrub()
+if step not in ("-", "pop"):
+    setattr(where, name, kept)                 # for what this script does next
+show = [sys.executable, "-I", "-c", "import json, os; print(json.dumps({os.fsencode(k).decode('ascii', "
+        "'backslashreplace'): os.fsencode(v).decode('ascii', 'backslashreplace') for k, v in os.environ.items()}))"]
+child = json.loads(subprocess.run(show, capture_output=True, text=True).stdout)
+print(json.dumps([[os.fsencode(n).decode("ascii", "backslashreplace") for n in taken], child]), flush=True)
+"""
+
+
+@pytest.mark.parametrize("odd", [b"AA\xff_TOKEN", b"\xff_TOKEN"], ids=["sorts-first", "sorts-last"])
+def test_a_name_that_isnt_utf8_doesnt_stop_the_scrub_on_any_platform(tmp_path, odd):
+    """The audit on 485abe073, measured on Linux: such a name made the scrub raise, and the server didn't start."""
+    env = {**_environment(tmp_path), os.fsdecode(odd): "z" * 30}
+    done = subprocess.run([sys.executable, "-c", _NEUTRAL], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-800:]
+    taken, child = json.loads(done.stdout)
+    escaped = odd.decode("ascii", "backslashreplace")
+    assert set(SECRETS) <= set(taken)
+    assert escaped in taken or escaped in done.stderr                      # taken off, or named in the warning
+    assert not set(SECRETS) & set(child) and escaped not in child and "z" * 30 not in json.dumps(child)
+
+
+@pytest.mark.parametrize("step", ["ctypes.CDLL", "_exec_strings", "secret_names", "_current", "_overwrite",
+                                  "_leftover", "_place", "_unsure", "os.fsencode"])
+def test_the_scrub_never_raises_whatever_step_does(tmp_path, step):
+    """Each step made to raise in turn: the scrub returns, so the server still starts (it runs first in the frozen
+    entry and the lifespan), and what it could take off is still off."""
+    done = subprocess.run([sys.executable, "-c", _NEUTRAL, step], cwd=ROOT, env=_environment(tmp_path),
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-800:]
+    taken, child = json.loads(done.stdout)
+    if step in ("_exec_strings", "_leftover", "_place", "_unsure"):          # after or beside the environ pass
+        assert sorted(taken) == sorted(SECRETS) and not set(SECRETS) & set(child)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc/self/environ is Linux's")
+def test_on_linux_a_secret_unset_before_the_scrub_is_named_in_the_warning(tmp_path):
+    """Off macOS the block from the start isn't overwritten past the environ pass: what's left there is said."""
+    done = subprocess.run([sys.executable, "-c", _NEUTRAL, "pop"], cwd=ROOT, env=_environment(tmp_path),
+                          capture_output=True, text=True)
+    warning = [line for line in done.stderr.splitlines() if "Couldn't take" in line]
+    assert len(warning) == 1 and "ARSLAN_API_TOKEN" in warning[0] and TOKEN not in done.stderr, done.stderr[-800:]
+
+
+def test_the_warning_names_a_name_that_isnt_utf8_without_raising(caplog):
+    env_scrub._unsure([os.fsdecode(b"MY_\xff_TOKEN")])
+    (record,) = [r for r in caplog.records if "Couldn't take" in r.getMessage()]
+    assert "MY_\\xff_TOKEN" in record.getMessage()
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="/proc/<pid>/environ is Linux's")
@@ -391,10 +457,15 @@ def test_gh_gets_its_own_token_and_none_of_the_servers(scrubbed, monkeypatch):
     assert not set(env) & set(SECRETS)
 
 
-def test_with_nothing_taken_off_the_environment_is_passed_on_whole(monkeypatch):
+def test_a_secret_the_scrub_couldnt_take_off_still_isnt_handed_on(monkeypatch):
+    """`inherited` drops by the name rule, not by what the scrub managed (the audit on 485abe073: with the environ pass
+    failed, git and gh got every secret)."""
     monkeypatch.setenv("MY_SERVICE_API_KEY", USERS)
+    monkeypatch.setenv("PLAIN", "kept")
     monkeypatch.setattr(env_scrub, "_done", [])
-    assert env_scrub.inherited(drop=("PLAIN",))["MY_SERVICE_API_KEY"] == USERS
+    env = env_scrub.inherited()
+    assert "MY_SERVICE_API_KEY" not in env and env["PLAIN"] == "kept"
+    assert env_scrub.inherited(keep=("MY_SERVICE_API_KEY",))["MY_SERVICE_API_KEY"] == USERS
 
 
 @pytest.mark.parametrize(("name", "secret"), [

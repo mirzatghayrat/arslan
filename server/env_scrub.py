@@ -25,7 +25,8 @@ key's bootstrap, crypto) gets the value read at start. A child that runs server 
 the API token doesn't get them that way either: `MARKER` names what was taken off, and `config` refuses to start such a
 child (`refuse_if_scrubbed`) rather than let it run with no key or another one. C code in this process that reads one
 of these names with `getenv` no longer finds it (`os.environ` still does); none in product code does. Never raises:
-the two passes run apart, and a name it couldn't overwrite where other processes read it is logged once, by name.
+the two passes run apart, and a name it couldn't overwrite where other processes read it is logged once, by name (on
+Linux, by reading `/proc/self/environ` back: a variable unset or set again before the scrub is found there).
 """
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ import logging
 import os
 import re
 import sys
+from pathlib import Path
 
 #: A name that reads as a secret, by name only: one ending in a key, a token, a secret, a password, a credential, a
 #: personal access token (`_PAT`), an auth value (`_AUTH`, npm's `_authToken`) or a cookie, after `_` or alone; one ending
@@ -165,18 +167,31 @@ def _overwrite(entries, wanted: set[bytes]) -> set[bytes]:
 
 def scrub() -> list[str]:
     """Take this process's secret-looking variables off its environment, as the module says; the names taken off.
-    Once per process; never raises. Two passes, each on its own: the current `environ` (what a child inherits, and
-    on every platform the strings still in the block from the start), then on macOS the block from the start itself.
-    A name either pass couldn't vouch for is logged once (`_unsure`), never its value."""
+    Once per process; never raises, whatever any step does (it runs first in the frozen entry and the lifespan, and a
+    raise there would stop the server). Two passes, each on its own: the current `environ` (what a child inherits,
+    and on every platform the strings still in the block from the start), then on macOS the block from the start
+    itself; on Linux that block is read back after. A name it couldn't vouch for is logged once (`_unsure`), never its
+    value."""
     global _done
     if _done is not None:
         return _done
     _done = []
     try:
+        _scrub(_done)
+    except Exception:  # noqa: BLE001 — a step that raised: say what may be left
+        try:
+            _unsure([n for n in secret_names(os.environ) if n not in _done])
+        except Exception:  # noqa: BLE001
+            pass
+    return _done
+
+
+def _scrub(done: list[str]) -> None:
+    try:
         libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
     except Exception:  # noqa: BLE001
         _unsure(secret_names(os.environ))
-        return _done
+        return
     started: list[tuple[int, bytes]] = []
     try:
         started = _exec_strings(libc)
@@ -185,7 +200,7 @@ def scrub() -> list[str]:
     # Names as the OS has them: one that isn't UTF-8 is a str with surrogates here (os.fsencode gives its bytes back).
     names = secret_names([*os.environ, *(os.fsdecode(e.partition(b"=")[0]) for _, e in started)])
     if not names:
-        return _done
+        return
     wanted = {os.fsencode(n) for n in names}
     unsure: set[str] = set()
     try:                                             # 1. the current environ, whatever the block from the start does
@@ -194,13 +209,18 @@ def scrub() -> list[str]:
         libc.setenv.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
         for name in names:
             if libc.unsetenv(os.fsencode(name)) == 0:
-                _done.append(name)
-        needed = [n for n in _done if n in NEEDED]      # never the names of the user's own secrets
+                done.append(name)
+        needed = [n for n in done if n in NEEDED]      # never the names of the user's own secrets
         if needed:
             libc.setenv(MARKER.encode(), ",".join(needed).encode(), 1)
     except Exception:  # noqa: BLE001
         pass
-    unsure.update(n for n in names if n not in _done and n in os.environ)
+    unsure.update(n for n in names if n not in done and n in os.environ)
+    if sys.platform.startswith("linux"):              # read back: what another process reads there (/proc)
+        try:
+            unsure.update(os.fsdecode(k) for k in _leftover(Path("/proc/self/environ").read_bytes(), wanted))
+        except Exception:  # noqa: BLE001
+            unsure.update(names)
     if sys.platform == "darwin":                     # 2. the block from the start, what another process reads
         try:
             if not started:
@@ -212,7 +232,16 @@ def scrub() -> list[str]:
             unsure.update(names)
     if unsure:
         _unsure(sorted(unsure))
-    return _done
+
+
+def _leftover(block: bytes, wanted: set[bytes]) -> set[bytes]:
+    """The wanted names whose value in `block` (`NAME=VALUE` strings, NUL-separated) isn't all `x`."""
+    left = set()
+    for entry in block.split(b"\0"):
+        key, sep, value = entry.partition(b"=")
+        if sep and key in wanted and value.strip(b"x"):
+            left.add(key)
+    return left
 
 
 def _unsure(names: list[str]) -> None:
@@ -225,8 +254,9 @@ def _unsure(names: list[str]) -> None:
 
 def inherited(drop=(), keep=()) -> dict[str, str]:
     """This process's environment for a child given one built from it (`os.environ`, which `scrub` leaves whole): less
-    `drop`, and less what `scrub` took off, but for `keep`, a secret the child is started for (gh's own token)."""
-    off = set(_done or ()) - set(keep)
+    `drop`, and less every name that reads as a secret (`_SECRET`, whether or not `scrub` could take it off), but for
+    `keep`, a secret the child is started for (gh's own token)."""
+    off = (set(secret_names(os.environ)) | set(_done or ())) - set(keep)
     return {k: v for k, v in os.environ.items() if k not in off and k not in drop}
 
 
