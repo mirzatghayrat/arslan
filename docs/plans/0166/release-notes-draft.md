@@ -13,6 +13,12 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Security fixes
 
+- A command in the sandbox could read the secrets Arslan's server process was given in its environment, such as its
+  secret key and access token when a source install or the shell that started it sets them, off the running server;
+  and git and gh, which Arslan runs for the changes view, were given them too. The server process now overwrites them
+  in place as the first thing it does, before it starts any other program, so another process reads `x…` there, and
+  no program it starts gets them. The app's own window process, and the server for a moment as it starts, still hold
+  them; see Known issues (#1214).
 - Outside the sandbox (a conversation allowed to run commands outside it, Full access, or the sandbox off), a delete
   through a link made earlier in the same line landed where the link pointed, with no card: `ln -s ~/Documents d &&
   rm -rf d/*` read as a delete inside the working folder. Such a line now asks, as a delete outside the working folder
@@ -149,6 +155,16 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
+- A command the model runs, in the sandbox, offline or online, can read the keys other programs running as you were
+  given in their environment or arguments: a key you gave an MCP server in its settings, or one you exported in a
+  terminal (every program started from that terminal has it). It can put what it reads in its output, which the model
+  sees, write it to a file in the work folder, or send it to a site it is allowed to reach. This is a macOS limit the
+  sandbox can't close: a process can read the arguments and environment of another process of the same user, and no
+  sandbox rule refuses it (measured on macOS 27.2). This version closes it for Arslan's own server process (see
+  Security fixes), with two gaps: the Arslan app's own window process keeps whatever it was started with (what a
+  login session sets for every app, or the shell you opened it from), and while the server starts, for about two
+  seconds in a source install and less in the app, a process already running can still read its keys. Meanwhile, give MCP servers keys scoped to what they need, prefer servers that read their key from a file or
+  the Keychain, and replace a key after running commands from content you don't trust (#1214).
 - A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process

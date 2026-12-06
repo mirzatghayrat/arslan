@@ -157,6 +157,13 @@ markers = 1
 cases = 1
 xfail = 0
 
+# 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy
+# refuses it (1 case); the CONTROL with `net_policy.owns` forced lets the same token through (1 case).
+["server/sbx/test_procargs_token_1214.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # 0.1.64 S4b-0, the user's allowed folders as extra writable roots: an allowed root pinned and a swap after the build
 # refused (1 case); a link given as one refused, and a walk root still pinned in its place (1 case); `cp` into one
 # works and the folder beside it stays denied (1 case); inside one, a git hook, the `.git` folder and a hooksPath
@@ -441,6 +448,17 @@ xfail = 0
 ["server/test_e16_tool_cache_0166.py"]
 markers = 7
 cases = 7
+xfail = 0
+
+# 0.1.66 #1214, the server's own secrets off its environment block: read as x's and kept, with its CONTROL (2 cases);
+# a secret unset or set again before the scrub still read as x's (1 case, #1217 audit); a child that isn't server code
+# and one that is, with its CONTROL (3 cases); close_fds=False handing them back, why the spawn guard exists (1 case);
+# the block from the start not read (it raises, it finds nothing): the rest still runs and a warning names them (2);
+# a secret's name that isn't UTF-8 (1);
+# the dev server one process, with --reload and with two workers (3 cases).
+["server/test_env_scrub_1214.py"]
+markers = 10
+cases = 13
 xfail = 0
 
 ["server/test_extract_api.py"]
