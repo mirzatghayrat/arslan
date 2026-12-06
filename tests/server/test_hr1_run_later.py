@@ -768,8 +768,8 @@ def test_a_work_folder_inside_one_is_walked_as_before(home):
 
 
 def _temp_root(line: str) -> bool:
-    """A rule of `close_private` (#1188, #1190): the runs', verify's or the server's temp root, not the walk's."""
-    return any(f"/{prefix}" in line for prefix in ("arslan-runs-", "arslan-verify-", "arslan-s-"))
+    """A rule of `close_private` (#1188, #1190): the runs', verify's, the server's temp or the commands caches' root, not the walk's."""
+    return any(f"/{prefix}" in line for prefix in ("arslan-runs-", "arslan-verify-", "arslan-s-", "arslan-cache-"))
 
 @pytest.mark.parametrize("which", ["commands", "floor", "mcp"])
 def test_the_profiles_hold_the_held_folders_in_them_by_name_and_not_by_literal(home, which):

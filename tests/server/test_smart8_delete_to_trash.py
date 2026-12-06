@@ -640,7 +640,11 @@ def test_what_the_reader_cant_follow_adds_nothing_and_what_came_before_keeps_its
     assert found.unsure or "$'" in command, found                  # `$'…'` is read, with its escapes
 
 
-def test_past_the_bound_on_targets_nothing_more_is_added(tree):
+def test_past_the_bound_on_targets_nothing_more_is_added(tree, monkeypatch):
+    """Past `_MAX_TARGETS` the rest of the line adds nothing and it is unsure; what was read before the bound stays.
+    The time budget is lifted here so the count, not the machine's speed, ends the line: reading 4,106 targets takes
+    about the whole 0.5 s budget, and on a slower runner the budget ended it first (flaky in #1229's CI)."""
+    monkeypatch.setattr(dt, "_BUDGET_S", 60.0)
     many = " ".join(f"f{i}" for i in range(dt._MAX_TARGETS + 10))
     assert dt.reach(f"rm {many}", tree) == dt.Reach((), (), True)
     assert dt.reach(f"rm /tmp/zz-abs {many} /tmp/zz-two", tree).outside == (str(Path("/tmp/zz-abs").resolve()),)
