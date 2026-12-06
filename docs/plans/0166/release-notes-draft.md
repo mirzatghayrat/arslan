@@ -259,7 +259,6 @@ this into `docs/releases/v0.1.66.md`.
   part of its reply. When the task then stops at its limit, that note can be the whole reply. The fix comes in beta.2
   (#1128).
 - Each working folder now has a download cache of its own, closed to commands in other folders. In a rare race, a
-  process left running in a working folder can make that folder's next command write where it chooses: it has to
-  remove the folder's cache and put a link in its place in the moment the command starts. It reaches only what that
-  process can already write; this is not worse than before this version, when every command shared one cache
-  (#1236).
+  process left running by a command in a working folder can make that folder's next command able to write to a folder
+  of its choosing: it has to remove the folder's cache and put a link in its place in the moment the command starts.
+  Before this version every command shared one cache, which was easier to misuse (#1236).
