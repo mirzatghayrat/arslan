@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import dataclasses
 import errno
 import os
 import sys
@@ -332,6 +333,11 @@ _LOST = {"case", "function", "select", "coproc", "[[", "let", "alias", "((", "es
 #: The shell's own variables a line may change, which change what `~` or `cd` reaches after it.
 _STATE = {"HOME", "CDPATH", "PWD", "OLDPWD"}
 _UNSURE = re.compile(r"[$`*?\[{]")
+_UNSURE_LITERAL = re.compile(r"[$`{]")      # a word whose glob characters are literal (`_Word.literal`)
+
+
+def _cant_tell(text: str, word: "_Word") -> bool:
+    return bool((_UNSURE_LITERAL if word.literal else _UNSURE).search(text))
 _ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=")
 SHOWN = 10
 #: Targets read in one command at most, and substitutions in substitutions: past either, what follows adds nothing.
@@ -351,6 +357,11 @@ class _Word:
     text: str                      # after quote removal
     tilde: bool                    # starts with a `~` the shell expands (not quoted, not escaped)
     brace: bool = False            # holds a brace expansion the shell would make (`{a,b}`, `{1..3}`)
+    #: #1207 (round 4): its `*`, `?` and `[` are literal, as bash takes them: each came from quoted or escaped text, or
+    #: the word is a name a glob matched (never a pattern again).
+    literal: bool = False
+    #: Quoted and live glob characters in one word (`"a*"*`): not followed, so unsure (main's card).
+    mixed: bool = False
 
 
 @dataclass(frozen=True)
@@ -430,6 +441,7 @@ def _lex(command: str) -> tuple[list, bool]:
     i, n = 0, len(command)
     buf: list[str] = []
     started = tilde = brace = quoted = False
+    qglob = aglob = False          # a glob character from quoted text / a live one, in the word being read
     skip = False                   # the next word is a redirect's file
     heredocs: list[tuple[bool, str, bool]] = []      # (strip tabs, delimiter, the body expands)
     want_delim: bool | None = None
@@ -440,7 +452,7 @@ def _lex(command: str) -> tuple[list, bool]:
         return out, True
 
     def end_word() -> None:
-        nonlocal buf, started, tilde, skip, want_delim, brace, quoted
+        nonlocal buf, started, tilde, skip, want_delim, brace, quoted, qglob, aglob
         if started:
             text = "".join(buf)
             if want_delim is not None:
@@ -449,8 +461,13 @@ def _lex(command: str) -> tuple[list, bool]:
             elif skip:
                 skip = False
             else:
-                out.append(_Word(text, tilde, brace))
-        buf, started, tilde, brace, quoted = [], False, False, False, False
+                out.append(_Word(text, tilde, brace, qglob and not aglob, qglob and (aglob or brace)))
+        buf, started, tilde, brace, quoted, qglob, aglob = [], False, False, False, False, False, False
+
+    def quoted_text(text: str) -> None:
+        nonlocal qglob
+        buf.append(text)
+        qglob = qglob or any(g in text for g in "*?[")
 
     def words_since() -> int:
         return sum(1 for t in out[cmd_start:] if isinstance(t, _Word))
@@ -467,14 +484,14 @@ def _lex(command: str) -> tuple[list, bool]:
                 if i + 1 < n and command[i + 1] == "\n":
                     i += 2                                     # a continued line
                     continue
-                buf.append(command[i + 1] if i + 1 < n else "")
+                quoted_text(command[i + 1] if i + 1 < n else "")
                 started = quoted = True
                 i += 2
             elif c == "'":
                 q = command.find("'", i + 1)
                 if q < 0:
                     return lost()
-                buf.append(command[i + 1:q])
+                quoted_text(command[i + 1:q])
                 started = quoted = True
                 i = q + 1
             elif c == "$" and i + 1 < n and command[i + 1] == "'":
@@ -488,7 +505,7 @@ def _lex(command: str) -> tuple[list, bool]:
                     j += 1
                 if j >= n:
                     return lost()
-                buf.append("".join(part))
+                quoted_text("".join(part))
                 started = quoted = True
                 i = j + 1
             elif c == '"' or c == "$" and i + 1 < n and command[i + 1] == '"':
@@ -514,7 +531,7 @@ def _lex(command: str) -> tuple[list, bool]:
                         k = e
                     else:
                         k += 1
-                buf.append(re.sub(r'\\([$`"\\])', r"\1", inner.replace("\\\n", "")))
+                quoted_text(re.sub(r'\\([$`"\\])', r"\1", inner.replace("\\\n", "")))
                 started = quoted = True
                 i = end
             elif c == "#" and not started:
@@ -579,6 +596,7 @@ def _lex(command: str) -> tuple[list, bool]:
                 op = next((o for o in _OPS if command.startswith(o, i)), None)
                 if op is None:
                     buf.append(c)
+                    aglob = aglob or c in "*?["
                     started = True
                     i += 1
                     continue
@@ -653,6 +671,7 @@ class _Ctx:
     listed: int = 0                                 # folder entries a glob walk has looked at, over the whole line
     chained: bool = False                           # a `cd` after `&&` moved the folder for the rest of its chain only
     only_cds: bool = True                           # every element of the current `&&` chain so far is a `cd`
+    private_ids: set | None = None                  # the folders macOS asks before listing (`_private_ids`), lazily
 
 
 class _Budget(Exception):
@@ -663,6 +682,42 @@ class _Budget(Exception):
 #: folder outside the work folder). Past either, the line is unsure (main's card).
 _BUDGET_S = 0.5
 _MAX_LISTED = 4096
+
+
+#: #1207 (round 4): folders macOS protects with a privacy prompt on listing, below home. The walk never lists one, or
+#: anything inside one: judged by identity (a link to one, another spelling, a case variant), so a walk that needs one
+#: is unsure (main's card).
+_PRIVATE = ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library/Mobile Documents",
+            "Library/Mail", "Library/Messages", "Library/Safari", "Library/Containers", "Library/Group Containers",
+            "Library/Application Support/AddressBook", "Library/Calendars")
+
+
+def _private_ids(ctx: "_Ctx") -> set:
+    """The identities of `_PRIVATE`, except one that holds the working folder (the run already works there)."""
+    if ctx.private_ids is None:
+        home = Path(os.path.expanduser("~"))
+        holding = {_id(p) for p in (ctx.root, *ctx.root.parents)} if ctx.root is not None else set()
+        ctx.private_ids = {i for i in (_id(home / name) for name in _PRIVATE) if i and i not in holding}
+    return ctx.private_ids
+
+
+def _in_private(real: Path, ctx: "_Ctx") -> bool:
+    ids = _private_ids(ctx)
+    return any(_id(p) in ids for p in (real, *real.parents))
+
+
+def _names(folder: str, ctx: "_Ctx") -> list[str]:
+    """`folder`'s names, streamed: past `_MAX_LISTED` entries over the line it stops at once (`_Budget`), whatever the
+    folder's size."""
+    names = []
+    with os.scandir(folder) as found:
+        for entry in found:
+            ctx.listed += 1
+            if ctx.listed > _MAX_LISTED:
+                raise _Budget
+            names.append(entry.name)
+    _tick(ctx)
+    return names
 
 
 def _tick(ctx: "_Ctx") -> None:
@@ -832,8 +887,8 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, cond: 
                     if not _judge(word, phys, ctx, inner=False):    # a start that is a link: find removes the link
                         return here, True
                     continue
-                got, kind = _resolved(_Word(word.text.rstrip("/") + "/" if word.text != "/" else "/", word.tilde,
-                                            word.brace), phys)
+                got, kind = _resolved(dataclasses.replace(word, text=word.text.rstrip("/") + "/"
+                                                          if word.text != "/" else "/"), phys)
                 if got is not None and only and got == ctx.root and word.text not in (".", "./"):
                     ctx.outside.append(f"{got} (the working folder itself)")   # `find <it> -delete` removes it too
                 elif not _judge(word, phys, ctx, inner=True, resolved=(got, kind)):
@@ -856,11 +911,11 @@ def _find_starts(starts: list[_Word], cwd: Path | None, ctx: _Ctx) -> list[_Word
             continue
         for w in words:
             raw = os.path.expanduser(w.text) if w.tilde and (w.text == "~" or w.text.startswith("~/")) else w.text
-            if not _GLOBBED.search(raw) or "$" in raw or "`" in raw:
+            if w.literal or not _GLOBBED.search(raw) or "$" in raw or "`" in raw:
                 out.append(w)
                 continue
             walked = _walk(raw, cwd, ctx)
-            out += [None] if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False)
+            out += [None] if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False, literal=True)
                                                   for w in walked]
     return out
 
@@ -876,6 +931,8 @@ def _expanded(word: _Word, cwd: Path | None, ctx: _Ctx, depth: int = 0) -> list[
     it is (a glob in the last name is judged by the folder it reaches into). None when it can't be read (nested or
     ranged braces, a variable, too many matches)."""
     text = word.text
+    if word.mixed:
+        return None
     if word.brace:
         m = _BRACE.match(text)
         if m is None or depth > 3 or ".." in m.group(2) and "," not in m.group(2):
@@ -891,11 +948,12 @@ def _expanded(word: _Word, cwd: Path | None, ctx: _Ctx, depth: int = 0) -> list[
         return out if len(out) <= _MAX_EXPANDED else None
     raw = os.path.expanduser(text) if word.tilde and (text == "~" or text.startswith("~/")) else text
     parts = raw.rstrip("/").split("/")
-    if not (_GLOBBED.search("/".join(parts[:-1])) or raw.endswith("/") and _GLOBBED.search(parts[-1])) \
+    if word.literal or not (_GLOBBED.search("/".join(parts[:-1])) or raw.endswith("/") and _GLOBBED.search(parts[-1])) \
             or "$" in raw or "`" in raw:
         return [word]                               # a glob in the last name: judged by the folder it reaches into
     walked = _walk(raw, cwd, ctx)
-    return None if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False) for w in walked]
+    return None if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False, literal=True)
+                                        for w in walked]
 
 
 _GLOBBED = re.compile(r"[*?\[]")
@@ -926,26 +984,25 @@ def _walk(raw: str, cwd: Path | None, ctx: _Ctx) -> list[_Word] | None:
                     or any(_within(real, a) for a in ctx.scratch) or _under(real, ctx.scratch_ids)):
                 if k > first:
                     return None                                 # reached through a match: unsure, never listed
-                return [_Word(str(real) + "/", False)]          # never listed: the folder itself is the target
+                return [_Word(str(real) + "/", False, literal=True)]  # never listed: the folder itself is the target
+            if _in_private(real, ctx):
+                return None                                     # macOS would ask first: never listed, unsure
             try:
-                names = os.listdir(folder)
+                names = _names(folder, ctx)
             except OSError:
                 continue
-            ctx.listed += len(names)
-            if ctx.listed > _MAX_LISTED:
-                raise _Budget
-            _tick(ctx)
             if part.startswith("."):
                 names += [".", ".."]
             step += [f"{folder.rstrip('/')}/{name}" for name in names
                      if (part.startswith(".") or not name.startswith(".")) and fnmatch.fnmatchcase(name, part)]
         found = step if k == len(parts) - 1 and not raw.endswith("/") else [f for f in step if os.path.isdir(f)]
-    return [_Word(f, False) for f in sorted(found) if os.path.lexists(f)]
+    return [_Word(f, False, literal=True) for f in sorted(found) if os.path.lexists(f)]
 
 
 def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=None) -> bool:
-    """Add `word`'s verdict to `ctx`; False past the bound on targets read."""
+    """Add `word`'s verdict to `ctx`; False past the bound on targets read. Raises `_Budget` past the time budget."""
     ctx.targets += 1
+    _tick(ctx)
     if ctx.targets > _MAX_TARGETS:
         ctx.unsure = True
         return False
@@ -1057,7 +1114,8 @@ def _changed_to(args: list[_Word], here: Path | None, changed=frozenset()) -> Pa
     text = target.text
     if target.tilde and (text == "~" or text.startswith("~/")):
         text = os.path.expanduser(text)
-    elif text.startswith("~") and target.tilde or _UNSURE.search(text) or here is None and not os.path.isabs(text):
+    elif text.startswith("~") and target.tilde or target.mixed or _cant_tell(text, target) or \
+            here is None and not os.path.isabs(text):
         return None
     base = here if here is not None else Path("/")
     if physical:
@@ -1154,7 +1212,7 @@ def _resolved(word: _Word, cwd: Path | None) -> tuple[Path | None, str]:
     `./x`); "via" when a folder on the way, below the working folder, is a link. A glob only in the last name reaches
     into its folder; one in a folder on the way (`lin*/x`, `*/name`) or a brace expansion can't be told."""
     raw = word.text
-    if word.brace:
+    if word.brace or word.mixed:
         return None, ""
     if raw.startswith("~"):
         if not word.tilde:
@@ -1164,9 +1222,9 @@ def _resolved(word: _Word, cwd: Path | None) -> tuple[Path | None, str]:
         raw = os.path.expanduser(raw)
     if not raw or cwd is None and not os.path.isabs(raw):
         return None, ""                                                  # no folder to start from
-    if _UNSURE.search(raw):
+    if _cant_tell(raw, word):
         parts = raw.rstrip("/").split("/")
-        cut = next(i for i, part in enumerate(parts) if _UNSURE.search(part))
+        cut = next(i for i, part in enumerate(parts) if _cant_tell(part, word))
         if "$" in parts[cut] or "`" in parts[cut] or cut != len(parts) - 1:
             return None, ""                                              # a variable; a glob in a folder on the way
         base = "/".join(parts[:cut]) or ("/" if raw.startswith("/") else ".")

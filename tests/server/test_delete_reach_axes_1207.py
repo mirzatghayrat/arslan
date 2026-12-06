@@ -90,6 +90,23 @@ def test_b_deep_substitutions_are_unsure_past_the_depth_bound(tree):
     assert dt.reach(nested, ws) == dt.Reach((), (), True)
 
 
+
+def _counting_listings(monkeypatch) -> list[str]:
+    """Every folder the reader lists, by real path, at `os.scandir` and `os.listdir`."""
+    listed: list[str] = []
+    real_scandir, real_listdir = os.scandir, os.listdir
+
+    def scandir(path="."):
+        listed.append(os.path.realpath(path))
+        return real_scandir(path)
+
+    def listdir(path="."):
+        listed.append(os.path.realpath(path))
+        return real_listdir(path)
+    monkeypatch.setattr(dt.os, "scandir", scandir)
+    monkeypatch.setattr(dt.os, "listdir", listdir)
+    return listed
+
 FLAGS = ["".join(x) for k in (1, 2, 3) for x in itertools.product(["-H ", "-L ", "-P "], repeat=k)] + \
         ["-HL ", "-LH ", "-HP ", "-PH ", "-LP ", "-PL ", "-HLP ", "-PHL "]
 
@@ -113,13 +130,7 @@ def test_d_glob_walks_are_bounded_and_never_list_outside(tree, monkeypatch):
     home, ws = tree
     for a, b, c in itertools.product(range(6), range(6), range(6)):
         (ws / "t" / f"a{a}" / f"b{b}" / f"c{c}").mkdir(parents=True)
-    listed = []
-    real_listdir = os.listdir
-
-    def counting(path="."):
-        listed.append(os.path.realpath(path))
-        return real_listdir(path)
-    monkeypatch.setattr(dt.os, "listdir", counting)
+    listed = _counting_listings(monkeypatch)
     monkeypatch.setattr(dt, "_MAX_LISTED", 50)
     found = dt.reach("rm -rf " + " ".join(f"t/*/*/*/x{i}" for i in range(40)), ws)
     assert found == dt.Reach((), (), True)                       # past the listing budget: unsure (main's card)
@@ -131,7 +142,10 @@ def test_d_glob_walks_are_bounded_and_never_list_outside(tree, monkeypatch):
 
 
 def test_t5_case_in_a_subshell_stops_the_reader(tree):
+    """`case` stops the reader (it isn't followed): the clause that doesn't run is never read as a delete. No `;;`
+    in it, so only `case` itself can stop the reader."""
     _home, ws = tree
+    assert dt.reach("( case x in y) rm -rf ~/x ; esac )", ws) == dt.Reach((), (), True)
     assert not dt.reach("( cd ~/Documents ; case x in x) ;; esac ; rm -rf build )", ws).outside
 
 
@@ -207,13 +221,7 @@ def test_e_a_walk_through_a_link_to_outside_is_never_a_refusal_bash_wouldn_t_mak
         (fake / prog).write_text('#!/bin/sh\n{ printf "ZDEL\\t%s" "$(/bin/pwd -P)"; for a in "$@"; do printf "\\t%s" '
                                  '"$a"; done; printf "\\n"; } >> "$ZLOG"\n')
         (fake / prog).chmod(0o755)
-    listed = []
-    real_listdir = os.listdir
-
-    def counting(path="."):
-        listed.append(os.path.realpath(path))
-        return real_listdir(path)
-    monkeypatch.setattr(dt.os, "listdir", counting)
+    listed = _counting_listings(monkeypatch)
     false, silent = [], []
     patterns = ["/".join(p) for n in (1, 2, 3) for p in itertools.product(GLOB_PARTS, repeat=n)
                 if any(c in "".join(p) for c in "*?")]
@@ -230,3 +238,162 @@ def test_e_a_walk_through_a_link_to_outside_is_never_a_refusal_bash_wouldn_t_mak
         assert dt.reach(command, ws).outside, command             # a match ending in `/` that is the link: outside
     real = os.path.realpath(ws)
     assert [p for p in listed if not (p == real or p.startswith(real + "/"))] == []
+
+
+QPATTERNS = ["l*/victim", "?/victim", "[s]/victim", "l*", "app/[slug]/x", "*/victim", "li?k/victim", "l[i]nk/victim",
+             "*.tmp", "{link,pkg}/victim", "~/x*"]
+
+
+def _writings(p: str) -> dict[str, str]:
+    return {"bare": p, "double": f'"{p}"', "single": f"'{p}'", "backslash": "".join("\\" + c for c in p),
+            "ansi-c": f"$'{p}'", "part-quoted": "".join(f'"{c}"' if c in "*?[" else c for c in p),
+            "variable": '"$p"'}
+
+
+DELETERS = ["rm -rf {W}", "find {W} -delete", "rmdir {W}", "rm -rf {W} build", "cd pkg && rm -rf ../{W}"]
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash is the reference")
+def test_f_a_glob_character_from_quoted_text_is_literal(tmp_path, monkeypatch):
+    """Round 4 (the audit's 385-row product): 11 patterns x 7 writings (bare, "double", 'single', a backslash before
+    each character, $'...', only the glob character quoted, through a variable) x 5 deleters, against `/bin/bash` with
+    a logging `rm`, `rmdir` and `find` (nothing is deleted). A glob character that came from quoted or escaped text is
+    literal, as bash takes it: 0 refusals where bash deletes nothing outside, and where bash does, refused or unsure."""
+    root = Path(os.path.realpath(tmp_path))
+    home, ws, out = root / "h", root / "h" / "proj", root / "outside"
+    for d in (ws / "pkg", ws / "build", ws / "app" / "[slug]", out / "victim", out / "x"):
+        d.mkdir(parents=True)
+    (ws / "app" / "[slug]" / "x").write_text("x")
+    (ws / "a.tmp").write_text("t")
+    (home / "xa").write_text("x")
+    for name in ("link", "o", "s", "app/g"):
+        (ws / name).symlink_to(out)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    fake = root / "bin"
+    fake.mkdir()
+    for prog in ("rm", "rmdir", "find"):
+        (fake / prog).write_text('#!/bin/sh\n{ printf "ZDEL\\t%s" "$(/bin/pwd -P)"; for a in "$@"; do printf "\\t%s" '
+                                 '"$a"; done; printf "\\n"; } >> "$ZLOG"\n')
+        (fake / prog).chmod(0o755)
+    false, silent, rows = [], [], 0
+    for pattern, deleter in itertools.product(QPATTERNS, DELETERS):
+        for how, word in _writings(pattern).items():
+            command = deleter.format(W=word)
+            if how == "variable":
+                command = f"p='{pattern}'; " + command
+            rows += 1
+            outside = _bash_deletes_outside(command, home, ws, fake)
+            found = dt.reach(command, ws)
+            if outside is False and (found.outside or found.protected):
+                false.append(command)
+            if outside and not (found.outside or found.unsure):
+                silent.append(command)
+    assert rows == 385
+    assert false == [] and silent == []
+
+
+@pytest.mark.parametrize("command", ["rm -rf app/*", 'rm -rf "app/[slug]"', "rm -rf 'app/(group)'",
+                                     "rm -rf app/\\[slug\\]/x", "find app -name '[slug]' -delete", "find l* -delete",
+                                     'rm -rf "l*"/victim', "rm -rf 'l*'/victim", "rm -rf l\\*/victim"])
+def test_a_matched_name_or_a_quoted_glob_character_is_never_a_pattern(tree, command):
+    """Whatever a pattern matched is a name, never a pattern again (a folder literally named `l*` beside `link`), and
+    a quoted or escaped glob character is literal (`app/[slug]`, a Next.js route, beside a one-letter link `g`)."""
+    home, ws = tree
+    for d in ("app/[slug]/x", "app/(group)", "app/[...all]", "l*"):
+        (ws / d).mkdir(parents=True)
+    (ws / "app" / "g").symlink_to(home / "outdir")
+    (home / "outdir" / "victim").mkdir()
+    (home / "outdir" / "x").mkdir()
+    found = dt.reach(command, ws)
+    assert not found.outside and not found.protected, found
+
+
+def test_quoted_and_live_glob_characters_in_one_word_are_unsure(tree):
+    """`"a*"*` and a brace list with a quoted glob (`{x,"l*"}/victim`: bash hands `l*/victim`, literal) aren't
+    followed: unsure, never refused through `link`."""
+    _home, ws = tree
+    assert dt.reach('rm -rf "a*"*', ws) == dt.Reach((), (), True)
+    assert dt.reach('rm -rf {x,"l*"}/victim', ws) == dt.Reach((), (), True)
+
+
+def test_w1_a_dot_glob_matches_dot_and_dot_dot_as_bash_3_2_does(tree):
+    """W1: in the Mac's bash 3.2, `.*` matches `.` and `..` too, so `.*/zz-victim` hands `rm` `../zz-victim`."""
+    home, ws = tree
+    (home / "zz-victim").mkdir()
+    (ws / ".hid").mkdir()
+    assert dt.reach("rm -rf .*/zz-victim", ws).outside == (str(home / "zz-victim"),)
+
+
+def test_the_time_budget_holds_inside_the_target_loop(tree, monkeypatch):
+    """3,900 plain targets in one `rm`, each taking 1 ms to resolve (the cost the reviewer measured is in judging
+    targets, not reading words): the budget (0.5 s) runs out inside the target loop, and the rest of the line (`~/x`)
+    adds nothing; the line is unsure."""
+    _home, ws = tree
+    now = [time.monotonic()]
+    real_resolved = dt._resolved
+
+    def slow(*args, **kwargs):
+        now[0] += 0.001
+        return real_resolved(*args, **kwargs)
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(dt, "_resolved", slow)
+    assert dt.reach("rm " + " ".join(f"f{i}" for i in range(3900)) + " ~/x", ws) == dt.Reach((), (), True)
+
+
+def test_a_folder_is_listed_streamed_and_stops_at_the_bound(tree, monkeypatch):
+    _home, ws = tree
+    big = ws / "big"
+    big.mkdir()
+    for i in range(300):
+        (big / f"e{i}").mkdir()
+    monkeypatch.setattr(dt, "_MAX_LISTED", 20)
+    seen = []
+    real_scandir = os.scandir
+
+    class Counting:
+        def __init__(self, path):
+            self.it = real_scandir(path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.it.close()
+
+        def __iter__(self):
+            for entry in self.it:
+                seen.append(entry.name)
+                yield entry
+    monkeypatch.setattr(dt.os, "scandir", Counting)
+    assert dt.reach("rm -rf big/*/x", ws) == dt.Reach((), (), True)
+    assert len(seen) <= 21                                   # stopped at the bound, not after the whole folder
+
+
+@pytest.mark.parametrize("spelling", ["*/x", "D*/x", "*/*/x", "{Documents,proj}/*/x", "l-docs/*/x", "DOCUMENTS/*/x"])
+def test_with_home_as_the_work_folder_no_protected_folder_is_listed(tmp_path, monkeypatch, spelling):
+    """Round 4: the folders macOS asks about before listing (Documents, Desktop, Downloads, Library's private ones)
+    are never listed, judged by identity: a link to one and a case variant count. A walk that needs one is unsure."""
+    home = Path(os.path.realpath(tmp_path)) / "h"
+    for d in ("Documents/a", "Desktop/a", "Downloads/a", "Library/Mail/a", "proj/a"):
+        (home / d).mkdir(parents=True)
+    (home / "l-docs").symlink_to(home / "Documents")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    listed = _counting_listings(monkeypatch)
+    found = dt.reach(f"rm -rf {spelling}", home)
+    assert not found.outside and not found.protected
+    private = [os.path.realpath(home / n).casefold() for n in dt._PRIVATE if (home / n).exists()]
+    assert [p for p in map(str.casefold, listed) if any(p == q or p.startswith(q + "/") for q in private)] == []
+
+
+def test_a_work_folder_inside_documents_is_still_walked(tmp_path, monkeypatch):
+    """The work folder in `~/Documents` (the run already works there): globs inside it are walked as before."""
+    home = Path(os.path.realpath(tmp_path)) / "h"
+    ws = home / "Documents" / "proj"
+    (ws / "sub").mkdir(parents=True)
+    (home / "outdir" / "victim").mkdir(parents=True)
+    (ws / "sub" / "l").symlink_to(home / "outdir")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".arslan"])
+    assert dt.reach("rm -rf */l/victim", ws).outside == (str(home / "outdir" / "victim"),)
