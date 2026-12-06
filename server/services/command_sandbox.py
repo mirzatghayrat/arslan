@@ -125,11 +125,21 @@ def _private_folder(path: Path) -> None:
         path.mkdir(mode=0o700)
     except FileExistsError:
         pass
-    info = os.lstat(path)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-        raise OSError(f"refusing a cache folder that isn't a folder of ours: {path}")
-    if stat.S_IMODE(info.st_mode) & 0o077:
-        os.chmod(path, 0o700)
+    # #1227: checked and chmodded through one descriptor, never by path again: a sandboxed command can write where
+    # this folder is, and what it left running can swap a link in after a check by path.
+    refused = OSError(f"refusing a cache folder that isn't a folder of ours: {path}")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise refused from None                         # a link (ELOOP), or not a folder (ENOTDIR)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise refused
+        if stat.S_IMODE(info.st_mode) & 0o077:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
 
 
 def cache_environment(folder: Path) -> dict[str, str]:
