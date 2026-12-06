@@ -119,11 +119,12 @@ this into `docs/releases/v0.1.66.md`.
   install there downloads. The first start after the update removes the old shared cache (#1190).
 - After a Python run (`run_python`), Arslan's cleanup could change the permissions of a file of yours outside the
   run's folder: through a second name for that file (a hard link) the code left in the run's folder, with no race
-  needed, or through a link put there at the right moment. The cleanup now changes nothing by name (#1225).
+  needed, or through a link put there at the right moment. The cleanup now changes nothing by path (#1225).
 - While a sandboxed command ran in a work folder, it could replace a folder there with a link to a place Arslan keeps
   closed, and what Arslan read from it at that moment could come from the closed place: the file window, the task
-  check (whose result is sent to the model), the model's own listing (`list_dir`) and the attach-file tool. Each now
-  reads only the folder it opened and judged (#1195).
+  check (whose result is sent to the model) and the model's own listing (`list_dir`). Each now reads only the folder
+  it opened and judged; the attach-file tool already refused a link on the way and now also judges the opened file
+  again (#1195).
 
 ### Changes
 
@@ -250,7 +251,7 @@ this into `docs/releases/v0.1.66.md`.
   macOS's own programs such as sh, bash, perl or sleep, or no longer carries the command's marker). Until it's fixed,
   if a work folder holds a bare repository, look at its `hooks` folder and its `config` before you use git there after
   Arslan has run commands in that folder (#1194).
-- #1214, #1195 and #1194 also affect 0.1.65; they have not been measured on 0.1.64.
+- #1195 and #1194 also affect 0.1.65, and #1214 is expected to; none has been measured on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan
   remembers that until it restarts; otherwise the next turn sends pictures again (#1135).
@@ -310,9 +311,9 @@ this into `docs/releases/v0.1.66.md`.
   Before this version every command shared one cache, which was easier to misuse. This version tells you on the step
   when a command leaves a process running (#1208) (#1236).
 - After a Python run (`run_python`), the list of the files it made and their export as the run's downloads still read
-  the run's folder by path. A process its code left running can replace a folder there with a link at that moment,
-  and a file's size, or its contents, from outside the run's folder can then reach the model or the run's downloads,
-  as in 0.1.65 (#1231).
+  the run's folder by path. A process its code left running can replace a folder there with a link at that moment:
+  the size of a file outside the run's folder can then reach the model through the file list, and its contents the
+  run's downloads through the export, as before (#1231).
 - A delete command whose target Arslan can't follow still gets the card that says the delete is permanent, as in
   0.1.65, and under Full access runs where it leads, outside the working folder too: a target with a variable in it
   (`rm -rf $HOME/x`), a delete run through `sh -c` or `bash -c`, and a few other forms of the shell. A delete Arslan
