@@ -1,4 +1,4 @@
-"""#1161: Arslan's movers (SMART-8's Trash move, checkpoint undo's, the git-hook quarantine) rename exactly one thing:
+"""#1161: Arslan's movers (checkpoint undo's, and the git-hook quarantine; SMART-8's Trash move is gone in v0.1.66) rename exactly one thing:
 the entry they checked, from the folder they hold, into the folder they hold, once. A mismatch afterwards is reported
 (`delete_to_trash.Unconfirmed`), never moved back. Scratch home folders and data folders only; the real Trash is never
 touched."""
@@ -13,6 +13,17 @@ import pytest
 
 from server.services import command_sandbox, delete_to_trash, workspace_paths
 
+
+
+def _undo_move(path: Path, root: Path | None = None) -> dict:
+    """The mover that stays (undo's, `checkpoints._trash_inside`; v0.1.66 removed SMART-8's): one item into its
+    volume's Trash, through its folder held. Where it went, or why not."""
+    from server.services import checkpoints, delete_to_trash
+    try:
+        root = root or path.parent
+        return {"ok": True, "to": str(checkpoints._trash_inside(root, str(path.relative_to(root))))}
+    except OSError as exc:
+        return {"ok": False, "error": str(exc), "unconfirmed": isinstance(exc, delete_to_trash.Unconfirmed)}
 
 def test_an_undo_never_moves_a_folder_that_holds_arslans_data(tmp_path, monkeypatch):
     """#1156 (the audit's F, the "holds" case): checkpoints' undo moves to the Trash what a run made; a folder above
@@ -71,7 +82,7 @@ def swappable(tmp_path, monkeypatch, scratch_home):
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="renamex_np is macOS-only")
-@pytest.mark.parametrize("mover", ["checkpoint undo", "SMART-8", "SMART-8, after its folder is opened"])
+@pytest.mark.parametrize("mover", ["checkpoint undo"])           # v0.1.66: SMART-8's move is removed
 def test_a_folder_swapped_between_the_check_and_the_move_never_moves_arslans_data(swappable, monkeypatch, mover):
     """#1158 audit (deterministic): the swap is made at a fixed seam between the check and the move, not raced. The
     old movers moved Arslan's data every time; now what moves is decided through the folder held from the check."""
@@ -96,7 +107,7 @@ def test_a_folder_swapped_between_the_check_and_the_move_never_moves_arslans_dat
         if mover == "checkpoint undo":
             checkpoints._trash_inside(work, f"p/{data.name}")
         else:
-            delete_to_trash.move(f"rm -rf {work}/p/{data.name}", Path("/"))
+            _undo_move(work / "p" / data.name)
     except OSError:
         pass
     assert data.is_dir() and (data / "agent_browser" / "Cookies").read_text() == "session"
@@ -107,22 +118,13 @@ def test_a_folder_swapped_between_the_check_and_the_move_never_moves_arslans_dat
 def test_a_folder_swapped_for_a_link_elsewhere_is_refused_not_followed(tmp_path, monkeypatch, scratch_home):
     """#1158 audit: a link at any component is refused, not followed, wherever it leads: swapped for a link to an
     unrelated folder holding an item of the same name, nothing there moves (and nothing here)."""
-    from server.services import delete_to_trash
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     S = Path(os.path.realpath(tmp_path))
     (S / "work" / "p" / "x").mkdir(parents=True)
     (S / "unrelated" / "x").mkdir(parents=True)
     os.symlink(S / "unrelated", S / "work" / "q")
-    real, done = delete_to_trash.touches_protected, []
-
-    def checked(path):
-        verdict = real(path)
-        if not done:
-            done.append(True)
-            _swap(S / "work" / "p", S / "work" / "q")
-        return verdict
-    monkeypatch.setattr(delete_to_trash, "touches_protected", checked)
-    out = delete_to_trash.move(f"rm -rf {S}/work/p/x", Path("/"))
+    _swap(S / "work" / "p", S / "work" / "q")           # `p` is now the link, as a swap after the check leaves it
+    out = _undo_move(S / "work" / "p" / "x", root=S / "work")
     assert not out["ok"] and (S / "unrelated" / "x").is_dir() and (S / "work" / "q" / "x").is_dir()
 
 
@@ -187,13 +189,13 @@ print(n, flush=True)
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt and renamex_np are macOS-only")
-@pytest.mark.parametrize("mover", ["checkpoint undo", "SMART-8"])
+@pytest.mark.parametrize("mover", ["checkpoint undo"])           # v0.1.66: SMART-8's move is removed
 def test_a_swapped_folder_never_makes_a_trash_move_take_arslans_data(tmp_path, monkeypatch, mover):
     """#1158 review P2: a process under the real commands profile swaps the run's folder `p` with a link to the folder
     that holds Arslan's data, while Arslan moves `p/<data's name>` (the run's own folder) to the Trash, again and again.
     Both movers checked the path, then moved by path: the data went to the Trash on the 3rd to 14th try. Now each move
     is decided and made through the folder it opened: the run's own folder moves, Arslan's data never does."""
-    from server.services import checkpoints, delete_to_trash
+    from server.services import checkpoints
     if not command_sandbox.available():
         pytest.skip("seatbelt can't start here")
     S = Path(os.path.realpath(tmp_path))
@@ -226,7 +228,7 @@ def test_a_swapped_folder_never_makes_a_trash_move_take_arslans_data(tmp_path, m
                     checkpoints._trash_inside(work, f"p/{data.name}")
                     moved += 1
                 else:
-                    moved += bool(delete_to_trash.move(f"rm -rf {work}/p/{data.name}", Path("/"))["ok"])
+                    moved += bool(_undo_move(work / "p" / data.name)["ok"])
             except OSError:
                 pass
             try:
@@ -281,14 +283,12 @@ def test_a_swap_in_the_trash_after_the_move_never_reaches_the_folder_it_came_fro
     (work / "keep.txt").write_text("kept")
     seen, after = renames
     after.append(_swap_in_a_foreign_item)
-    out = delete_to_trash.move("rm x.txt", work)
+    out = _undo_move(work / "x.txt")
     assert _listing(work) == ["keep.txt"]                      # nothing came back, the foreign file least of all
     trash = Path(os.path.realpath(scratch_home)) / ".Trash"
-    assert (trash / "x.txt").read_text() == "FOREIGN" and (trash / "x.txt-aside").read_text() == "checked"
-    assert not out["ok"] and out["trashed"] == []
-    assert delete_to_trash.summary(out) == "moved 0 item(s) to the Trash; 1 moved but not confirmed"   # #1161 review
-    assert f"moved to the Trash as {trash / 'x.txt'}" in out["note"] and "nothing was put back" in out["note"]
-    assert "nothing was deleted" not in out["note"] and "Not moved" not in out["note"]
+    landed = trash / "Arslan undo x.txt"                      # undo's mover names what it moves
+    assert landed.read_text() == "FOREIGN" and (trash / "Arslan undo x.txt-aside").read_text() == "checked"
+    assert not out["ok"] and out["unconfirmed"]                # #1161: said as unconfirmed, never moved back
     assert [(src, dst) for src, _, dst, _ in seen] == [(str(work), str(trash))]     # one rename, out of the source
 
 
@@ -383,7 +383,7 @@ def test_a_leftover_planting_in_the_trash_never_gets_a_file_into_launchagents(tm
         time.sleep(0.3)
         while time.time() < until:
             (agents / "a.plist").write_text("ARSLAN'S")
-            delete_to_trash.move(f"rm {agents / 'a.plist'}", home)
+            _undo_move(agents / "a.plist")
             moves += 1
             assert all((agents / name).read_text() != "PLANTED" for name in os.listdir(agents)), moves
     finally:
@@ -427,21 +427,21 @@ def images(tmp_path):
 
 @pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil is macOS-only")
-def test_smart8_on_exfat_refuses_and_on_apfs_makes_its_trash_through_the_disk(images, scratch_home, tmp_path,
-                                                                               monkeypatch):
-    """P3-2 and P3-6: on exFAT a rename can't refuse to replace an item, so SMART-8 refuses ("not moved"), never
-    risking an earlier Trash item; on an APFS disk whose `.Trashes` has no folder for this user yet, it is made
-    (0700) through the held `.Trashes`, and the item goes there."""
+def test_on_exfat_the_mover_refuses_and_on_apfs_makes_its_trash_through_the_disk(images, scratch_home, tmp_path,
+                                                                                 monkeypatch):
+    """P3-2 and P3-6, for the mover that stays (undo's): on exFAT a rename can't refuse to replace an item, so it
+    refuses, never risking an earlier Trash item; on an APFS disk whose `.Trashes` has no folder for this user yet, it
+    is made (0700) through the held `.Trashes`, and the item goes there."""
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     uid = str(os.getuid())
     exfat, apfs = images("ExFAT", "EXF"), images("APFS", "APF")
     for disk in (exfat, apfs):
         (disk / ".Trashes").mkdir()
         (disk / "x.txt").write_text("x")
-    out = delete_to_trash.move(f"rm {exfat / 'x.txt'}", exfat)
-    assert not out["ok"] and (exfat / "x.txt").exists() and "nothing was moved" in out["note"]
-    out = delete_to_trash.move(f"rm {apfs / 'x.txt'}", apfs)
-    assert out["ok"] and (apfs / ".Trashes" / uid / "x.txt").read_text() == "x"
+    out = _undo_move(exfat / "x.txt")
+    assert not out["ok"] and (exfat / "x.txt").exists()
+    out = _undo_move(apfs / "x.txt")
+    assert out["ok"] and (apfs / ".Trashes" / uid / "Arslan undo x.txt").read_text() == "x"
     assert os.stat(apfs / ".Trashes" / uid).st_mode & 0o777 == 0o700
 
 
@@ -463,11 +463,11 @@ def test_a_finder_made_trashes_with_no_read_still_takes_the_first_delete(images,
     try:
         for name in ("x.txt", "y.txt"):
             (disk / name).write_text(name)
-            out = delete_to_trash.move(f"rm {disk / name}", disk)
+            out = _undo_move(disk / name)
             assert out["ok"], out
     finally:
         os.chmod(disk / ".Trashes", 0o755)
-    assert sorted(os.listdir(disk / ".Trashes" / uid)) == ["x.txt", "y.txt"]
+    assert sorted(os.listdir(disk / ".Trashes" / uid)) == ["Arslan undo x.txt", "Arslan undo y.txt"]
     assert os.stat(disk / ".Trashes" / uid).st_mode & 0o777 == 0o700
 
 
@@ -526,13 +526,13 @@ def test_a_write_only_folder_still_gives_up_its_item(tmp_path, monkeypatch, scra
     (box / "made.txt").write_text("made")
     box.chmod(0o300)
     try:
-        out = delete_to_trash.move(f"rm {box / 'x.txt'}", S)
+        out = _undo_move(box / "x.txt")
         moved = checkpoints._trash_inside(S, "box/made.txt")
     finally:
         box.chmod(0o755)
     trash = Path(os.path.realpath(scratch_home)) / ".Trash"
     assert out["ok"], out
-    assert (trash / "x.txt").read_text() == "x" and moved.read_text() == "made"
+    assert (trash / "Arslan undo x.txt").read_text() == "x" and moved.read_text() == "made"
     assert sorted(os.listdir(box)) == []
 
 
@@ -559,10 +559,10 @@ def test_a_write_only_folder_under_a_link_is_refused_by_both_movers(tmp_path, mo
     box.chmod(0o300)
     try:
         with pytest.raises(OSError):
-            delete_to_trash._move(S / "via" / "box" / "x.txt")
+            delete_to_trash.into_trash(delete_to_trash._open_held(S / "via" / "box"), "x.txt")
         with pytest.raises(OSError):
             checkpoints._trash_inside(S, "via/box/made.txt")
-        controlled = delete_to_trash._move(box / "ctl.txt")
+        controlled = Path(_undo_move(box / "ctl.txt")["to"])
         undone = checkpoints._trash_inside(S / "real", "box/ctl-undo.txt")      # CONTROL for undo, under the seam too
     finally:
         box.chmod(0o755)

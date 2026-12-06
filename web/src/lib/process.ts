@@ -111,6 +111,26 @@ function programOf(command: string): string {
  * model said it would do.
  */
 function commandWords(entry: Pick<ProcessEntry, "argsSummary" | "status" | "refused" | "detail" | "summary">, t: T): string {
+  return commandTitle(entry, t) + leftSuffix(entry.detail, t);
+}
+
+/** #1194: a command that left a process running says so in its title, plainly: "· left 1 process running (node …)". */
+export function leftRunning(detail: StepDetail | undefined): { pid: number; command: string }[] {
+  const left = (detail as Record<string, unknown> | undefined)?.left_running;
+  return Array.isArray(left) ? left.filter((p): p is { pid: number; command: string } =>
+    !!p && typeof p === "object" && typeof (p as { pid?: unknown }).pid === "number"
+    && typeof (p as { command?: unknown }).command === "string") : [];
+}
+
+function leftSuffix(detail: StepDetail | undefined, t: T): string {
+  const left = leftRunning(detail);
+  if (!left.length) return "";
+  const more = Number((detail as Record<string, unknown>).left_running_more) || 0;
+  const first = left[0].command.length > 40 ? `${left[0].command.slice(0, 37)}…` : left[0].command;
+  return ` · ${t("process.leftRunning", { count: left.length + more, first, pid: left[0].pid })}`;
+}
+
+function commandTitle(entry: Pick<ProcessEntry, "argsSummary" | "status" | "refused" | "detail" | "summary">, t: T): string {
   const d = (entry.detail ?? {}) as Record<string, unknown>;
   const failed = entry.status === "error" || !!entry.refused;
   // The reason only once the recorded step exists (`detail`, the server's cleaned `why`): then the exact command is

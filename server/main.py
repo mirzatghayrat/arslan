@@ -350,8 +350,18 @@ async def _boot_mcp() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Create tables and run boot migrations/backfills on startup."""
+    # #1214: first, before anything here starts another process: the secrets this server was given in its environment
+    # come off the block other processes can read (`env_scrub`); this process keeps reading them from os.environ.
+    from server import env_scrub
+    env_scrub.scrub()
     app.state.shutdown_complete = False
     from pathlib import Path
+
+    # #1190: first, before anything opens SQLite or starts a child (MCP, the scheduler, ...): the server's temp moves
+    # into an area of its own, which every profile closes. A failure stops the start (the server's temp would stay
+    # where every sandboxed command reads it). Already done in the packaged entry; idempotent.
+    from server.services import server_temp
+    server_temp.install()
 
     from server import auth, token_bootstrap
     from server.config import settings

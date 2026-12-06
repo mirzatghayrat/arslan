@@ -301,15 +301,15 @@ async def test_under_the_outside_grant_a_build_and_a_delete_asks_every_time(gate
     assert {frame.get("delete_mode") for frame in shown} == {"permanent"}
 
 
-async def test_an_allowed_delete_the_outside_reading_asks_for_goes_to_the_trash(gate):
+async def test_an_allowed_delete_the_outside_reading_asks_for_says_it_is_permanent(gate):
     """#1109 round 3: the gate reads `deletes_outside` where the command runs, as its card's rules are. A delete
-    through a link inside the working folder asks only outside the sandbox; under the grant its card moves it to the
-    Trash, not deletes it permanently (it was read in the sandbox's reading before, and so had no delete mode)."""
+    through a link inside the working folder (back inside) asks only outside the sandbox; its card says the delete is
+    permanent (v0.1.66: nothing goes to the Trash; it was read in the sandbox's reading before, with no delete mode)."""
     check, shown = gate
     result = await check("rm -rf inner/x", granted=True)
     assert isinstance(result, dict) and result["ok"] is False, result
     await check("rm -rf inner/x", outside_sandbox=True, why="stand-in")      # the card that leaves the sandbox too
-    assert len(shown) == 2 and all(frame.get("delete_mode") == "trash" for frame in shown), shown
+    assert len(shown) == 2 and all(frame.get("delete_mode") == "permanent" for frame in shown), shown
     assert DELETE in shown[0]["rules"]
 
 

@@ -766,6 +766,11 @@ def test_a_work_folder_inside_one_is_walked_as_before(home):
         assert walk.complete and walk.skipped == () and start / ".git" / "hooks" in walk.folders
 
 
+
+def _temp_root(line: str) -> bool:
+    """A rule of `close_private` (#1188, #1190): the runs', verify's or the server's temp root, not the walk's."""
+    return any(f"/{prefix}" in line for prefix in ("arslan-runs-", "arslan-verify-", "arslan-s-"))
+
 @pytest.mark.parametrize("which", ["commands", "floor", "mcp"])
 def test_the_profiles_hold_the_held_folders_in_them_by_name_and_not_by_literal(home, which):
     """Inside a skipped folder every held folder is held by name, `(require-all (subpath <folder>) <names>)`, the path
@@ -776,7 +781,7 @@ def test_the_profiles_hold_the_held_folders_in_them_by_name_and_not_by_literal(h
     make, skipped = _builders(home, closed)[which]
     text = make()
     by_name = [line for line in text.splitlines()
-               if "(require-all (subpath" in line and "arslan-verify-" not in line]    # #1188: verify's root
+               if "(require-all (subpath" in line and not _temp_root(line)]    # #1188, #1190: the temp roots
     assert len(by_name) == 1, which
     for folder in skipped:
         for regex in HELD_PATH_REGEXES:
@@ -803,7 +808,7 @@ def test_with_nothing_to_skip_the_profiles_have_no_by_name_hold(home):
     hold = command_sandbox.run_later_folders([ws])
     assert hold.by_name == () and hold.at_targets                   # sub/.cursor's target only (review 10)
     lines = [line for line in command_sandbox.commands_profile(ws).splitlines()
-             if "(require-all (subpath" in line and "arslan-verify-" not in line]      # #1188: verify's root
+             if "(require-all (subpath" in line and not _temp_root(line)]      # #1188, #1190: the temp roots
     assert lines == [f"(deny file-write* {' '.join(hold.at_targets)})"]
     assert command_sandbox.too_large_to_map(ws) is False
 

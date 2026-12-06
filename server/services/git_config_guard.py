@@ -654,7 +654,8 @@ def _each(entries: list[Path], args: tuple[str, ...]) -> dict[Path, bytes | None
             running, deadline = [], time.monotonic() + VIEW_TIMEOUT_S
             try:
                 # v0.1.66: no other terminal (an include naming /dev/ttysN can't read one), in a session of its own.
-                argv = [_SANDBOX_EXEC, "-p", default_deny_profile(writable=[scratch], terminals=False), _git_binary()]
+                argv = [_SANDBOX_EXEC, "-p", default_deny_profile(writable=[scratch], terminals=False,
+                                                                         own_server=[scratch]), _git_binary()]
                 for entry in entries[start:start + _AT_ONCE]:
                     running.append((entry, subprocess.Popen(
                         [*argv, f"--git-dir={entry}", *args], cwd=_top(entry), env=_env(scratch),

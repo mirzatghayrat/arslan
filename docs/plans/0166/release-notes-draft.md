@@ -13,6 +13,12 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Security fixes
 
+- A command in the sandbox could read the secrets Arslan's server process was given in its environment, such as its
+  secret key and access token when a source install or the shell that started it sets them, off the running server;
+  and git and gh, which Arslan runs for the changes view, were given them too. The server process now overwrites them
+  in place as the first thing it does, before it starts any other program, so another process reads `x…` there, and
+  no program it starts gets them. The app's own window process, and the server for a moment as it starts, still hold
+  them; see Known issues (#1214).
 - Outside the sandbox (a conversation allowed to run commands outside it, Full access, or the sandbox off), a delete
   through a link made earlier in the same line landed where the link pointed, with no card: `ln -s ~/Documents d &&
   rm -rf d/*` read as a delete inside the working folder. Such a line now asks, as a delete outside the working folder
@@ -95,30 +101,49 @@ this into `docs/releases/v0.1.66.md`.
   Every git setting it puts back is written through the repository's folder held open from before the command, or,
   past 32 repositories, through the folder opened again when it is put back, with no link anywhere on the way and only
   if it is still the folder it read; so a folder swapped for a link to `~/.ssh`, or for another of your
-  repositories, after Arslan read it gets nothing written there, and a repository whose name no longer leads to the
-  folder written waits, and the hooks its setting points at go by name. A repository a command made and put under the
-  name of one of yours has its settings that name a program taken out, and its hooks checked. It tells a file an include names that the command wrote from one that
+  repositories, after Arslan read it gets nothing written there. One of your repositories a command renamed, moved
+  or traded names with another keeps its own settings, wherever it is now, and later commands run (on APFS and HFS+;
+  on other disks each name is judged by name, as before). A repository a command made and put under the name of one
+  of yours has its settings that name a program taken out (a flag or ACL on it is cleared first), and its hooks
+  checked. It tells a file an include names that the command wrote from one that
   was there without a clock, and judges one an `includeIf` names whose condition is false now (`onbranch:release`) when
   the command writes it, not after a later command switches the branch (#1187).
 
 ### Changes
 
+- A command that leaves a process running (a dev server, `cmd &`) now says so on its step: which process, by its
+  command and pid, and what you can do. Leave it if you wanted it to keep running, or end it in Activity Monitor by
+  its PID; Arslan doesn't end the processes it tells you about. Only what that command started is listed, never what
+  an earlier one's server starts later, unless a process copies a later command's marker on purpose. A command you
+  stop isn't checked. A process that left the command's group isn't found when its environment can't be read (macOS
+  hides it for its own programs, such as sh, bash, perl or sleep) or no longer carries the command's marker (cleared,
+  or removed on purpose). If Arslan can't check, the step says that instead (#1194).
 - `verify`'s test run reads the project folders you set in Settings where their path leads when it starts, as
   before; reading them by the folder checked for each is tracked in #1193 (#1182).
 - A command that reads or changes the Trash itself (`ls ~/.Trash`, a script that moves files into it or empties it)
   now fails with "Operation not permitted", in the sandbox and under Arslan's floor outside it, and so does taking a
-  file back out of the Trash by command, even after you click to allow it. A delete you allow still goes to the Trash,
-  `trash x` included: Arslan moves it there itself. Undo is unaffected. To look in, restore from or empty the Trash,
-  use the Finder (#1162).
+  file back out of the Trash by command, even after you click to allow it. Undo is unaffected. To look in, restore
+  from or empty the Trash, use the Finder (#1162).
 - After a command that adds a git hook Arslan can't safely move (in a folder git reaches only through a hooks path the
   command set, through a link, or in a folder closed to commands), or whose setting Arslan couldn't put back through
   its held folder, the next command in that repository is checked again first, and refused until that check is
   complete. Before, some of these
   ran on. No restart is needed; if it stays refused, look at the hooks or settings Arslan names and remove what you
   didn't add (#1161).
-- On a disk with no Trash Arslan can use (a network share, or an exFAT or FAT disk, whose renames can't refuse to
-  replace an item), an allowed delete outside the working folder is now refused with "not moved". Undo saves a turn
-  only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
+- Arslan no longer moves a delete outside the working folder to the Trash. A delete whose target it can see is outside
+  the working folder, or is Arslan's own data, isn't run, in the sandbox or out: the step names each path, and you
+  delete it yourself in the Finder or Terminal. A delete whose targets are all inside the working folder runs as any
+  command there does; written with an absolute path (`rm -r /…/project/build`) it used to go to the Trash, and now it
+  is deleted like the same command written relatively: undo takes it back where the checkpoint saved it (not
+  `node_modules`, a virtual environment, build output, secret files, files over 50 MB on a disk that can't clone, or
+  a folder past 20,000 files or 5 GB). Arslan reads the command as the shell splits it and each path as the Mac
+  reaches it (`link/../x` is beside where the link points), so a cleanup inside the folder (`find . -name '*.pyc'
+  -delete`, `rm -f x 2> /dev/null`, a script written with a heredoc) runs as before. In the sandbox, such a delete
+  outside is refused too, where it used to show the sandbox's card. A delete whose targets can't be told from its words
+  (a variable, a substitution, `xargs`, `cd -`) keeps its card, which says it's permanent, and under Full access it
+  deletes as before. This is a rule about what Arslan runs, not a wall: a move into the Trash, a script's own delete or
+  `git clean` aren't read as deletes (#1173, #1198).
+- Undo saves a turn only on the disk Arslan's own data is on; when that disk is such a disk, undoing a turn can't take back a file
   there, and the undo sheet says "this disk has no Trash Arslan can use, so it can't be undone". Before, undo copied
   such a file to your home folder's Trash and deleted it. Nothing is ever copied between disks now (#1161).
 - On the iPhone, Arslan's own reason for a step now shows as its own line, "Arslan says", under what Arslan read from
@@ -182,10 +207,16 @@ this into `docs/releases/v0.1.66.md`.
   but then skips that hooks folder for every repository, so a hook the same command planted there stays and runs the
   next time you use git in that repository. beta.1 and 0.1.65 did the same; the fix is planned (#1187). Until then, if
   a step says Arslan renamed a `.git` aside, look at the hooks folders of your repositories in that work folder.
-- If your project is in Documents and Desktop or Downloads resolves to a folder inside it, `verify` reports the
-  project's test as failing ("Operation not permitted" at a `node_modules` link, exit 2). That result is about where
-  the folders are, not about your project's code; nothing is read that shouldn't be. A fix follows before the release
-  (#1182).
+- A command the model runs, in the sandbox, offline or online, can read the keys other programs running as you were
+  given in their environment or arguments: a key you gave an MCP server in its settings, or one you exported in a
+  terminal (every program started from that terminal has it). It can put what it reads in its output, which the model
+  sees, write it to a file in the work folder, or send it to a site it is allowed to reach. This is a macOS limit the
+  sandbox can't close: a process can read the arguments and environment of another process of the same user, and no
+  sandbox rule refuses it (measured on macOS 27.2). This version closes it for Arslan's own server process (see
+  Security fixes), with two gaps: the Arslan app's own window process keeps whatever it was started with (what a
+  login session sets for every app, or the shell you opened it from), and while the server starts, for about two
+  seconds in a source install and less in the app, a process already running can still read its keys. Meanwhile, give MCP servers keys scoped to what they need, prefer servers that read their key from a file or
+  the Keychain, and replace a key after running commands from content you don't trust (#1214).
 - A command that is running, or a process one left running, can swap a folder at the right moment and make Arslan move
   a file of yours from outside the working folder into its own quarantine folder, where it puts a git hook a command
   added. The file isn't read or sent anywhere; it is moved. Meanwhile, wait for a running command, or end a process
@@ -203,9 +234,12 @@ this into `docs/releases/v0.1.66.md`.
   own folder listing (`list_dir`) can likewise return the names in the closed place (measured on 0.1.66-beta.1 and
   main). Until it's fixed, be careful with commands that come from content you don't trust (#1195).
 - A process that a command leaves running can write a git hook into a bare git repository in the work folder after
-  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said, and the
-  hook runs later when you use git there yourself. Until it's fixed, if a work folder holds a bare repository, look at
-  its `hooks` folder and its `config` before you use git there after Arslan has run commands in that folder (#1194).
+  Arslan has checked the command, and can change that repository's `core.sshCommand` setting. Nothing is said about
+  the hook, and it runs later when you use git there yourself. Arslan now tells you on the command's step when a
+  command leaves a process running (not one that left the command's group when its environment can't be read, as for
+  macOS's own programs such as sh, bash, perl or sleep, or no longer carries the command's marker). Until it's fixed,
+  if a work folder holds a bare repository, look at its `hooks` folder and its `config` before you use git there after
+  Arslan has run commands in that folder (#1194).
 - The three issues above also affect 0.1.65; they have not been measured on 0.1.64.
 - Once a model refuses a picture in a turn, the rest of that turn's pictures, Hands screenshots included, go to it
   as the text this Mac reads off them. When the refusal says plainly that the model can't take pictures, Arslan

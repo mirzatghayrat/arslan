@@ -4,6 +4,8 @@ the command's own card, then the network after outside content. Since S2a-3 step
 refusal the model reads, or with what it settled for the execute stage."""
 from __future__ import annotations
 
+import asyncio
+
 import contextlib
 import contextvars
 import re
@@ -708,7 +710,7 @@ class _Draft:
     argv: list = field(default_factory=list)
     own: bool = False                  # SUB5c: a sub-session's command, which writes only in its own folder
     sandbox_on: bool = False
-    deletes_outside: bool = False      # SMART-8: an allowed delete outside the working folder; the sandbox holds it
+    deletes_outside: bool = False      # terminal_policy's `delete-outside` read where it runs (the card's delete wording)
     confined: bool = False
     wants_out: bool = False            # the call asks to leave the sandbox (`outside_sandbox: true`)
     outside_grant: object = None       # S4a: this conversation's stored grant to leave the sandbox, as first read
@@ -746,9 +748,9 @@ class _Draft:
 
 
 def _delete_kw(d: _Draft, outside: bool) -> dict:
-    """SMART-8: how allow deletes, for the card of a delete outside the working folder."""
-    from server.services import delete_to_trash
-    return {"delete": delete_to_trash.card_mode(d.command, outside=outside or not d.confined)} if d.deletes_outside else {}
+    """v0.1.66: the card's delete wording for a delete `reach` didn't refuse (its targets inside, or not told):
+    "permanent" outside the sandbox, "sandboxed" in it. Nothing goes to the Trash any more."""
+    return {"delete": "permanent" if outside or not d.confined else "sandboxed"} if d.deletes_outside else {}
 
 
 def _never_runs(d: _Draft) -> dict | None:
@@ -849,10 +851,32 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     d.outside = d.outside_grant is not None or not d.confined
     if d.outside:
         d.verdict = terminal_policy.assess(command, cwd=d.cwd, outside=True)
-    # #1109 round 3: read where it runs (outside: S1-R1's let-out, or the outside card asked for), as the card's rules
-    # are, so an allowed delete outside the sandbox the card asked `delete-outside` for goes to the Trash where it can.
+    # #1109 round 3: read where it runs (outside: S1-R1's let-out, or the outside card asked for), as the card's rules are.
     d.deletes_outside = "delete-outside" in terminal_policy.ask_rules(command, cwd=d.cwd,
                                                                       outside=d.outside or d.wants_out)
+    from server.services import delete_to_trash
+    if d.deletes_outside or delete_to_trash.DELETES.search(command):
+        # v0.1.66 (the user's rule 2, SMART-8 removed): a delete whose target resolves outside the working folder, or
+        # is Arslan's own data or keys (a relative `rm -rf .arslan` included), isn't run, in the sandbox or out, and
+        # the step names the path for the user. One whose targets are inside, or can't be told, keeps its card
+        # ("permanent", or the sandbox's) and runs. With no working folder known, only Arslan's own data is refused
+        # here: the executor refuses that run anyway, and "outside the working folder" would name none.
+        if "\x00" in command:                # #1207 round 2: no shell can be given it (it crashed the reading)
+            return {"ok": False, "executed": False, "error": "Not run: the command has a NUL byte, which no shell "
+                    "can run. Nothing was deleted.", "note": "Write the command again without it."}
+        from pathlib import Path
+        from server.services import execution_context, run_temp
+        run_id = execution_context.current_run_id()
+        # What counts as inside besides the working folder: the run's own temp folder and the commands cache. Not yet
+        # the user's allowed folders (S4b-0's `allowed`, which the sandbox profile accepts but no caller passes): once
+        # they are wired, a delete in one would be refused here as outside unless they join this list. Whether they
+        # should is the user's decision (#1207 round 2).
+        scratch = (run_temp.cache("commands"), run_temp.folder(run_id) if run_id is not None else None)
+        # #1207 round 3: off the event loop (each target is a few stats; a long line holds up to a few thousand)
+        found = await asyncio.to_thread(delete_to_trash.reach, command, Path(d.cwd) if d.cwd is not None else None,
+                                        scratch)
+        if found.protected or found.outside and d.cwd is not None:
+            return delete_to_trash.refusal(found)
     d.out_kw = {"outside": True} if d.verdict.rule == terminal_policy.OUTSIDE_REACH[0] else {}
     # HR-3 part 1, the click-lift rule: in the sandbox the kernel holds the files that run later (HR-1). Wherever this
     # command would run outside it (a grant, the setting off, seatbelt unable to start), a write into one, by a direct

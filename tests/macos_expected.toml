@@ -157,6 +157,13 @@ markers = 1
 cases = 1
 xfail = 0
 
+# 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy
+# refuses it (1 case); the CONTROL with `net_policy.owns` forced lets the same token through (1 case).
+["server/sbx/test_procargs_token_1214.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # 0.1.64 S4b-0, the user's allowed folders as extra writable roots: an allowed root pinned and a swap after the build
 # refused (1 case); a link given as one refused, and a walk root still pinned in its place (1 case); `cp` into one
 # works and the folder beside it stays denied (1 case); inside one, a git hook, the `.git` folder and a hooksPath
@@ -443,6 +450,17 @@ markers = 7
 cases = 7
 xfail = 0
 
+# 0.1.66 #1214, the server's own secrets off its environment block: read as x's and kept, with its CONTROL (2 cases);
+# a secret unset or set again before the scrub still read as x's (1 case, #1217 audit); a child that isn't server code
+# and one that is, with its CONTROL (3 cases); close_fds=False handing them back, why the spawn guard exists (1 case);
+# the block from the start not read (it raises, it finds nothing): the rest still runs and a warning names them (2);
+# a secret's name that isn't UTF-8 (1); pass 2 checked by reading back, pass 2 without the environ pass (2);
+# the dev server one process, with --reload and with two workers (3 cases).
+["server/test_env_scrub_1214.py"]
+markers = 12
+cases = 15
+xfail = 0
+
 ["server/test_extract_api.py"]
 markers = 1
 cases = 1
@@ -516,6 +534,12 @@ markers = 8
 cases = 29
 xfail = 0
 
+# v0.1.66 (#1194): a command that leaves a process running is told on its step; real sandboxed commands, libproc.
+["server/test_left_running_1194.py"]
+markers = 22
+cases = 24
+xfail = 0
+
 # 2026-09-25: native manual-backup maintenance subprocess at the macOS
 # profile path (0.1.40). It already skipped off darwin; CI run 35973558629
 # showed test_every_darwin_only_file_is_marked flagging it unmarked, so
@@ -530,7 +554,7 @@ xfail = 0
 # disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
 ["server/test_movers_once_1161.py"]
 markers = 10
-cases = 15
+cases = 12
 xfail = 0
 
 # v0.1.66 (#1187): every cell of the name trades (who x held x form x entry x edit, plus the folder modes) keeps
@@ -555,6 +579,13 @@ xfail = 0
 ["server/test_phone_history_details.py"]
 markers = 2
 cases = 2
+xfail = 0
+
+# v0.1.66 (#1190): real seatbelt rows for the closed temp roots: another run's temp, the server's temp area,
+# the outside floor, run_python, ssh, the git guard's view, and a socket in an area under the real temp folder.
+["server/test_private_temp_1190.py"]
+markers = 18
+cases = 19
 xfail = 0
 
 # 2026-09-19: actual loopback restricted trial at the macOS packaged path.
@@ -668,6 +699,12 @@ markers = 9
 cases = 10
 xfail = 0
 
+# v0.1.66 (#1207): what a delete reaches, judged by identity on a disk that ignores case (the Mac's).
+["server/test_smart8_delete_to_trash.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # 2026-08-21, P3b: the ssh transport's two kernel facts. Same platform
 # boundary as the (0.1.48-deleted) command sandbox tests — they drive /usr/bin/sandbox-exec
 # directly, which exists on macOS and nowhere else. One asserts the profile
@@ -755,8 +792,8 @@ xfail = 0
 
 # v0.1.66 (#1188): verify's copy, temp and cache are closed to every other profile, during the run and after it.
 ["server/test_verify_private_1188.py"]
-markers = 29
-cases = 33
+markers = 30
+cases = 36
 xfail = 0
 
 # v0.1.66 (#1182): verify's run gets only the copy, its dependency folders links; real seatbelt, macOS only.

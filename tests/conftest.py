@@ -21,6 +21,10 @@ from tests import real_data_dir_guard
 
 _SUITE_HOME = real_data_dir_guard.pin_suite_home()
 real_data_dir_guard.forbid_real_secret_folder()   # no open under the real ~/.arslan (incident 2026-10-24)
+# #1214: the server's lifespan takes secret-looking variables off the C environment block; in the test process that
+# would take them from every child a test starts. Marked done here; the scrub's own tests run it in a child.
+from server import env_scrub as _env_scrub  # noqa: E402
+_env_scrub._done = []
 
 import functools  # noqa: E402 — after the HOME pin, on purpose
 import re  # noqa: E402
@@ -476,6 +480,25 @@ def _runs_roots_in_pytest_temp(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(run_temp, "root", root)
         yield base
+
+
+@pytest.fixture(autouse=True)
+def _server_temp_put_back():
+    """#1190: a test that runs the app's lifespan moves this process's temp into a server area (`server_temp.install`:
+    `tempfile.tempdir`, TMPDIR). Put back after it, so a later test in the same process sees the temp folder it
+    started with, and `run_temp` reads it live again."""
+    before = tempfile.tempdir, os.environ.get("TMPDIR")
+    yield
+    from server.services import run_temp, server_temp
+    if server_temp.area() is None:
+        return
+    server_temp._reset_for_tests()
+    run_temp._anchor = None
+    tempfile.tempdir = before[0]
+    if before[1] is None:
+        os.environ.pop("TMPDIR", None)
+    else:
+        os.environ["TMPDIR"] = before[1]
 
 
 @pytest.fixture(scope="session", autouse=True)

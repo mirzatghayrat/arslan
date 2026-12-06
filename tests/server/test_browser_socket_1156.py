@@ -413,7 +413,7 @@ def test_no_profile_reaches_the_socket_or_moves_a_folder_above_it(tmp_path, monk
         assert seen["control-connect"] == "OK", seen         # and the floor connects to sockets elsewhere
 
 
-# ── SMART-8: Arslan's own Trash move refuses it (its race is the movers PR's) ──────────────────────────────────────
+# ── a delete of it is refused before any card (v0.1.66: SMART-8's Trash move is gone) ────────────────────────────
 
 @pytest.mark.parametrize("target", ["the socket's folder", "the launch folder", "the folder of launch folders"])
 def test_the_trash_move_refuses_a_browsers_launch_folder(launch, target):
@@ -422,7 +422,8 @@ def test_the_trash_move_refuses_a_browsers_launch_folder(launch, target):
             "the folder of launch folders": launch.parent}[target]
     path.mkdir(exist_ok=True)
     assert delete_to_trash.touches_protected(path)
-    assert "Arslan's own data" in delete_to_trash._refusal(delete_to_trash.plan(f"rm -rf '{path}'"), path)
+    found = delete_to_trash.reach(f"rm -rf '{path}'", path.parent.parent)
+    assert found.protected and "Arslan's own data" in delete_to_trash.refusal(found)["error"]
 
 
 # ── the copies a profile opens: saved outputs only ────────────────────────────────────────────────────────────────
