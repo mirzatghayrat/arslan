@@ -18,6 +18,7 @@ import base64
 import binascii
 import hashlib
 import logging
+import os
 import re
 import time
 from datetime import datetime
@@ -503,22 +504,41 @@ def inbox_name(name: str) -> str:
 
 def save_inbox_file(workspace: Path, name: str, data: bytes) -> Path:
     """<workspace>/Inbox/iPhone/<local date>/<name>; a name already there becomes "name (2).ext".
-    Created exclusively, so two files of the same name never overwrite each other."""
-    folder = workspace / "Inbox" / "iPhone" / datetime.now().astimezone().strftime("%Y-%m-%d")
-    folder.mkdir(parents=True, exist_ok=True)
-    folder = folder.resolve()
-    if not folder.is_relative_to(workspace.resolve()):        # a symlink pointing out of the workspace
-        raise OSError("inbox_outside_workspace")
-    plain = Path(name)
-    for n in range(1, 1000):
-        target = folder / (name if n == 1 else f"{plain.stem} ({n}){plain.suffix}")
+    Created exclusively, so two files of the same name never overwrite each other.
+
+    #1226: through descriptors held on the work folder, never by path (`workspace_paths.open_inside`: mkdirat, then
+    openat O_NOFOLLOW from the pinned folder; the file openat O_CREAT|O_EXCL|O_NOFOLLOW in the last one). A sandboxed
+    command can write the work folder, and what it left running can swap a folder on the way for a link after a check
+    by path; a link on the way is refused (OSError), never followed."""
+    from server.services import root_pin
+    from server.services.workspace_paths import PathEscape, open_inside, pin_root
+    parts = ("Inbox", "iPhone", datetime.now().astimezone().strftime("%Y-%m-%d"))
+    try:
+        pinned = pin_root(workspace)
+    except PathEscape:
+        raise OSError("inbox_workspace_changed") from None
+    try:
         try:
-            with open(target, "xb") as handle:
-                handle.write(data)
-            return target
-        except FileExistsError:
-            continue
-    raise OSError("inbox_name_taken")
+            folder_fd = open_inside(pinned, parts, make=True)
+        except PathEscape:
+            raise OSError("inbox_outside_workspace") from None
+        try:
+            plain = Path(name)
+            for n in range(1, 1000):
+                file_name = name if n == 1 else f"{plain.stem} ({n}){plain.suffix}"
+                try:
+                    fd = os.open(file_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                 0o666, dir_fd=folder_fd)
+                except FileExistsError:
+                    continue
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                return pinned.path.joinpath(*parts, file_name)
+            raise OSError("inbox_name_taken")
+        finally:
+            os.close(folder_fd)
+    finally:
+        root_pin.release([pinned])
 
 
 class InboxFile(BaseModel):
