@@ -537,7 +537,7 @@ xfail = 0
 # the four properties, through real git.
 ["server/test_name_trades_generated_1187.py"]
 markers = 1
-cases = 456
+cases = 714
 xfail = 0
 
 ["server/test_ocr_fallback.py"]
@@ -581,8 +581,8 @@ xfail = 0
 
 # v0.1.66 (#1187): no git setting written through a link; the fallback; held folders released and never inherited.
 ["server/test_put_back_held_1187.py"]
-markers = 27
-cases = 39
+markers = 29
+cases = 47
 xfail = 0
 
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check

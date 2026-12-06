@@ -9,6 +9,7 @@ import errno
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -625,7 +626,8 @@ def test_a_repository_the_command_made_that_trades_names_with_the_users_is_neutr
     """The audit's name-trade row: the command makes new.git with three settings that name a program (four with
     core.fsmonitor in a work tree) and a hook, then three renames trade names with the user's other.git. Under the name
     other.git git reads none of those settings and finds no hook (main put them back by path), the user's folder (now
-    under new.git) keeps its config, and the folder found under other.git gets none of the user's saved settings."""
+    under new.git) keeps its config, and the folder found under other.git gets none of the user's saved settings.
+    Round 6: that is said and put right in the same check; the next command runs."""
     if "past the cap" in shape:
         monkeypatch.setattr(g, "_HOLD_EACH", 0)
     ws = home / "ws"
@@ -660,7 +662,11 @@ def test_a_repository_the_command_made_that_trades_names_with_the_users_is_neutr
     assert not (hooks / "post-receive").exists() and outcome.found_instead, outcome.message()
     assert ((ws / "new.git" / "config") if bare else (ws / "new.git" / ".git" / "config")).read_bytes() == theirs
     assert "remote.origin.url" not in _git(ws / "other.git", "config", "--list", check=False).stdout   # none of theirs
-    assert Path(os.path.realpath(ws / "other.git")) in outcome.unresolved
+    # Round 6: said and put right in the same check, never a stop no check can end: the next command runs.
+    assert Path(os.path.realpath(ws / "other.git")) not in outcome.unresolved, outcome.message()
+    monkeypatch.setattr(g, "UNRESOLVED", {})
+    g.keep_unresolved(outcome.unresolved, saved)
+    g.resolve("ls", ws)
 
 
 
@@ -766,6 +772,98 @@ def test_traded_names_after_a_plant_run_nothing_of_it_through_real_git(home, mon
     assert pushed.returncode == 0, pushed.stderr
     assert not marks["RAN"].exists() and not marks["ARCRAN"].exists() and not marks["SSHRAN"].exists(), said
     assert marks["REALSSH"].exists()                     # the user's own ssh command ran (the fake ssh)
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("pair", [("r00", "r01"), ("r38", "r39")], ids=["within the cap", "past the cap"])
+@pytest.mark.parametrize("shape", ["aside and a fresh clone", "two names swapped", "one takes the other's name"])
+def test_a_trade_or_a_replace_at_a_name_never_stops_the_work_folder(home, monkeypatch, shape, pair):  # noqa: F811
+    """Round 6 (the audit's real-cap rows, nothing patched): 40 bare repositories, each with the user's own
+    `core.sshCommand`; the command moves one aside and clones again at its name, swaps two names, or has one take the
+    other's name. Within the real cap (32 held) as past it, the next three commands of the work folder run, and each
+    of the user's repositories keeps its own config by identity, after the command and after each of them."""
+    monkeypatch.setattr(g, "_HOLDING", [0])
+    monkeypatch.setattr(g, "UNRESOLVED", {})
+    ws = home / "proj"
+    ws.mkdir()
+    for n in range(40):
+        _git(ws, "init", "-q", "--bare", "--template=", f"r{n:02d}")
+        _git(ws / f"r{n:02d}", "config", "core.sshCommand", f"ssh -i ~/.ssh/r{n:02d}_key")
+    configs = {(ws / f"r{n:02d}").stat().st_ino: (ws / f"r{n:02d}" / "config").read_bytes() for n in range(40)}
+    saved = g.snapshot(ws, grant=False, view=True)
+    a, b = pair
+    assert (ws / b in saved.held) is (b == "r01")                   # the precondition: held, or past the real cap
+    if shape == "aside and a fresh clone":
+        os.rename(ws / b, ws / f"{b}.bak")
+        _git(ws, "init", "-q", "--bare", "--template=", b)
+    elif shape == "two names swapped":
+        os.rename(ws / a, ws / "zz")
+        os.rename(ws / b, ws / a)
+        os.rename(ws / "zz", ws / b)
+    else:
+        os.rename(ws / b, ws / f"{a}x")
+        os.rename(ws / a, ws / b)
+    outcome = g.restore(saved)
+    said = outcome.message()
+    assert g.LEFT_RUNNING not in said and outcome.unresolved == {}, said
+    g.keep_unresolved(outcome.unresolved, saved)
+    for command in ("ls", "git -C r01 status", "echo hi > note.txt"):
+        g.resolve(command, ws)                                      # runs: raises Refused otherwise
+        for inode, config in configs.items():
+            assert (_by_inode(ws, inode) / "config").read_bytes() == config, (command, said)
+
+
+@pytest.fixture
+def fat32(tmp_path):
+    """A scratch FAT32 image attached at a folder in `tmp_path`, detached at teardown."""
+    image, mount = tmp_path / "fat.dmg", tmp_path / "mnt"
+    mount.mkdir()
+    try:
+        subprocess.run(["/usr/bin/hdiutil", "create", "-quiet", "-size", "40m", "-fs", "MS-DOS FAT32", "-volname",
+                        "F1187", str(image)], check=True, capture_output=True)
+        subprocess.run(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(mount), str(image)],
+                       check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        pytest.skip(f"can't attach a FAT32 image here: {exc}")
+    yield Path(os.path.realpath(mount))
+    subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", "-force", str(mount)], capture_output=True)
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil and FAT32 images are macOS-only here")
+@pytest.mark.parametrize("wait", [0.0, 2.5], ids=["at once", "after 2.5 s"])
+def test_on_fat32_a_folder_made_at_a_held_name_is_judged_by_name_as_main(home, monkeypatch, fat32, wait):  # noqa: F811
+    """Round 7 (the Mac reviewer's FAT32 row): FAT32 gives a new folder the inode of one just deleted, so identity
+    isn't trusted there. Nothing is held on it, and the name is judged as main judges it: the command removes the
+    user's other.git and makes a bare repository there with a planted core.sshCommand; after the put-back git reads
+    the user's saved settings there, and an ssh fetch runs the user's own ssh command (a fake one), never the planted
+    one."""
+    monkeypatch.setattr(g, "_HOLDING", [0])
+    ws = fat32 / "ws"
+    ws.mkdir()
+    _git(ws, "init", "-q", "--bare", "--template=", "other.git")
+    _git(ws / "other.git", "config", "core.sshCommand", "ssh -i user-key")
+    before = (ws / "other.git" / "config").read_bytes()
+    saved = g.snapshot(ws, grant=False, view=True)
+    held = dict(saved.held)
+    mark = home / "SSHRAN"
+    subprocess.run(["/bin/rm", "-rf", str(ws / "other.git")], check=True)
+    if wait:
+        time.sleep(wait)
+    _git(ws, "init", "-q", "--bare", "--template=", "other.git")
+    _git(ws / "other.git", "config", "core.sshCommand", f"echo x > {mark}; false")
+    outcome = g.restore(saved)
+    said = outcome.message()
+    assert (ws / "other.git" / "config").read_bytes() == before, said
+    fake = home / "fakebin"
+    fake.mkdir()
+    (fake / "ssh").write_text("#!/bin/sh\nexit 1\n")
+    (fake / "ssh").chmod(0o755)
+    subprocess.run(["git", "-C", str(ws / "other.git"), "fetch", "ssh://example.invalid/x"], capture_output=True,
+                   timeout=20, env={"PATH": f"{fake}:/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+                                    "GIT_CONFIG_GLOBAL": "/dev/null", "HOME": str(home / "gh")})
+    assert not mark.exists(), said
+    assert held == {}                                               # identity uncertain on FAT32: nothing was held
 
 def _by_inode(folder: Path, inode: int) -> Path:
     return next(p for p in folder.iterdir() if p.stat().st_ino == inode)

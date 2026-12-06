@@ -33,6 +33,7 @@ binary at `_GITS` (nothing can run a hook through git) it is a note only.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import hashlib
 import os
@@ -271,17 +272,28 @@ def _hold(folders: list[Path], folder: Path) -> dict[Path, int]:
                 break
             _HOLDING[0] += 1
         try:
-            held[where] = _open_dir(_real_spelling(where, folder))
+            fd = _open_dir(_real_spelling(where, folder))
         except OSError:
+            fd = None
+        if fd is not None and not _trusted(fd):     # round 7: identity uncertain there: judged by name, as main
+            os.close(fd)
+            fd = None
+        if fd is None:
             with _HOLD_LOCK:
                 _HOLDING[0] -= 1
+            continue
+        held[where] = fd
     return held
 
 
 def release(saved: Snapshot) -> None:
-    """Closes what `saved` holds: on every exit (`restore`'s end, and a command that never started)."""
+    """Closes what `saved` holds: on every exit (`restore`'s end, and a command that never started). #1187 (round 6):
+    each held folder's identity stays recorded by its name, so a later check against this snapshot (`resolve`) judges
+    the folder under that name by identity, as it does past the cap, never whatever is there now."""
     with _HOLD_LOCK:
-        for fd in saved.held.values():
+        for where, fd in saved.held.items():
+            with contextlib.suppress(OSError):
+                saved.unheld_ids.setdefault(where, _fid(os.fstat(fd)))
             os.close(fd)
         _HOLDING[0] -= len(saved.held)
         saved.held.clear()
@@ -292,6 +304,8 @@ def _folder_of(saved: Snapshot, path: Path) -> tuple[int, bool]:
     if (fd := saved.held.get(path.parent)) is not None:
         return fd, False
     fd = _open_dir(_real_spelling(path.parent, saved.folder))
+    if path.parent not in saved.unheld_ids and not _trusted(fd):
+        return fd, True                         # round 7: identity uncertain there: by name, as main
     # #1187 round 2: another folder under that name (past the cap, a swap) gets nothing. Round 3: the first open
     # records it, so a repository the command made is held to the folder read before its put-back too.
     want = saved.unheld_ids.setdefault(path.parent, _fid(os.fstat(fd)))
@@ -454,14 +468,14 @@ def snapshot(folder: Path, closed=(), *, grant: bool = True, view: bool = False)
             if found is None or (grant and path in _BASELINES and _BASELINES[path] is None):
                 continue                                  # gone, or a new repository's whose put-back failed
             files[path], modes[path] = (grant and _BASELINES.get(path)) or (found[1], stat.S_IMODE(found[0].st_mode))
-            if path.parent not in saved.held and (i := _folder_id(_real_spelling(path.parent, folder))) is not None:
+            if path.parent not in saved.held and (i := _repo_id(_real_spelling(path.parent, folder))) is not None:
                 saved.unheld_ids.setdefault(path.parent, i)
         saved.include_files.update(_include_targets(files) | saved.include_files)
         saved.snap_ids.update({where: _fid(os.fstat(fd)) for where, fd in saved.held.items()})
         saved.snap_ids.update(saved.unheld_ids)
         saved.repo_ids.update(saved.snap_ids.values())
         saved.hooks_by_id.update({i: entries for where, entries in saved.hooks.items()
-                                  if (i := _folder_id(where)) is not None})
+                                  if (i := _repo_id(where)) is not None})
     except BaseException:
         release(saved)
         raise
@@ -499,10 +513,45 @@ def _include_targets(files: dict[Path, bytes]) -> dict[Path, tuple[int, int, str
 
 
 def _fid(st: os.stat_result) -> tuple:
-    """A folder's identity: device, inode and creation time. #1187 (the reviewer's P1 row): FAT32 and exFAT can give a
-    new folder the inode of one just deleted; its creation time tells them apart, unless both were made within one tick
-    of the volume's clock (SECURITY.md names that limit)."""
-    return st.st_dev, st.st_ino, getattr(st, "st_birthtime", 0.0)
+    """A folder's identity: device and inode. #1187 round 7: trusted only where an inode isn't given again to a new
+    folder (`_trusted`: APFS, HFS+); creation time isn't part of it (setting a folder's times back moves it)."""
+    return st.st_dev, st.st_ino
+
+
+class _StatFs(ctypes.Structure):
+    _fields_ = [("f_bsize", ctypes.c_uint32), ("f_iosize", ctypes.c_int32), ("f_blocks", ctypes.c_uint64),
+                ("f_bfree", ctypes.c_uint64), ("f_bavail", ctypes.c_uint64), ("f_files", ctypes.c_uint64),
+                ("f_ffree", ctypes.c_uint64), ("f_fsid", ctypes.c_int32 * 2), ("f_owner", ctypes.c_uint32),
+                ("f_type", ctypes.c_uint32), ("f_flags", ctypes.c_uint32), ("f_fssubtype", ctypes.c_uint32),
+                ("f_fstypename", ctypes.c_char * 16), ("f_mntonname", ctypes.c_char * 1024),
+                ("f_mntfromname", ctypes.c_char * 1024), ("f_flags_ext", ctypes.c_uint32),
+                ("f_reserved", ctypes.c_uint32 * 7)]
+
+
+#: #1187 round 7: the volumes whose inode numbers are never given again to a new folder while the old one's may still
+#: be held; on any other (FAT32 reuses one at once, exFAT, network shares, unknown) a folder's identity isn't certain,
+#: so its names are judged as main judges them: by name, with nothing held or recorded.
+_STABLE_IDS = frozenset({b"apfs", b"hfs"})
+
+
+def _trusted(where: int | Path) -> bool:
+    """Whether identity can be trusted for the open folder (a descriptor) or path `where`: its volume is APFS or HFS+.
+    When the volume can't be read: no (main's way, by name). Off macOS (tests only; Arslan runs on macOS): yes."""
+    if sys.platform != "darwin":
+        return True
+    found = _StatFs()
+    libc = ctypes.CDLL(None, use_errno=True)
+    if isinstance(where, int):
+        ok = libc.fstatfs(where, ctypes.byref(found)) == 0
+    else:
+        ok = libc.statfs(os.fsencode(where), ctypes.byref(found)) == 0
+    return ok and found.f_fstypename in _STABLE_IDS
+
+
+def _repo_id(path: Path) -> tuple | None:
+    """`_folder_id` where identity can be trusted (`_trusted`), else None: the name is then judged as main judges it."""
+    i = _folder_id(path)
+    return i if i is not None and _trusted(path) else None
 
 
 def _folder_id(path: Path) -> tuple | None:
@@ -979,6 +1028,9 @@ class Outcome:
     #: #1187 (the name-trade row): configs under a recorded name that is now another folder, whose program-naming
     #: settings were taken out (`_found_instead`).
     found_instead: list[str] = field(default_factory=list)
+    #: #1187 round 6: recorded names now holding another of the repositories checked before the command (a trade, a
+    #: rename onto it): each kept its own settings, found by identity wherever it is.
+    traded: list[str] = field(default_factory=list)
     #: #1187 (P3): config names that held a folder: that folder renamed aside where it is, and the config written.
     configs_aside: list[str] = field(default_factory=list)
     #: #1161: what is in the quarantine folder under a name where the item checked was expected but isn't.
@@ -1053,6 +1105,8 @@ class Outcome:
                                 "executable bits where they are, and git doesn't run them"),
                 (self.configs_aside, "A git config's name held a folder, so Arslan renamed that folder aside where it is "
                                      "(nothing in it was changed) and wrote the config"),
+                (self.traded, "Under these names is now another of the repositories Arslan checked before this command "
+                              "(they were renamed or traded names); each kept its own settings, wherever it is now"),
                 (self.found_instead, "Under these names is now another folder than the repository Arslan checked "
                                      "before this command, so Arslan wrote none of that repository's settings into it "
                                      "and took out its settings that name a program, as for a new repository"),
@@ -1311,9 +1365,24 @@ def _restore(saved: Snapshot, outcome: Outcome | None) -> Outcome:
     return outcome
 
 
+def _recorded_as(saved: Snapshot, path: Path) -> Path | None:
+    """#1187 round 6: the recorded config `path` is by identity, when its folder, under a name not recorded, is one of
+    the repositories checked before the command (renamed, moved deeper, moved away and back): its own settings are
+    judged against its own snapshot, never as a new repository's."""
+    try:
+        now = _folder_id(_real_spelling(path.parent, saved.folder))
+    except OSError:
+        return None
+    if now is None or now not in saved.repo_ids:
+        return None
+    return next((p for p in saved.files if p.name == path.name and saved.snap_ids.get(p.parent) == now), None)
+
+
 def _restore_one(saved: Snapshot, outcome: Outcome, path: Path, scratch: Path, unchecked: bool) -> None:
     """One config of the restore (see `_restore`)."""
     before, mode = saved.files.get(path), saved.modes.get(path)
+    if path not in saved.files and (moved := _recorded_as(saved, path)) is not None:
+        before, mode = saved.files[moved], saved.modes.get(moved)   # round 6: one of the user's, renamed or moved
     if path in saved.files:             # round 3 fix push: a recorded name now leads to another folder
         _found_instead(saved, outcome, path, scratch)
     if not saved.grant and before is None and _linked(path):
@@ -1468,12 +1537,11 @@ def _found_instead(saved: Snapshot, outcome: Outcome, path: Path, scratch: Path)
         if found == want:
             return
         owner = _owner(saved, path)
-        if found in saved.repo_ids:
-            outcome.unresolved.setdefault(owner, "another of the repositories checked before the command is now under "
-                                                 "its name")
-            return                              # the user's own: its settings are its own
-        outcome.unresolved.setdefault(owner, "another folder is under its name since the command")
-        saved.stuck.add(owner)
+        if found in saved.repo_ids:              # the user's own, under another of their names: its settings are its own
+            if (said := _relative(path.parent, saved.folder)) not in outcome.traded:
+                outcome.traded.append(said)
+            return
+        saved.stuck.add(owner)                  # #1187 round 6: said and handled here, not a lasting stop (`resolve`)
         after, mode, what = None, 0o644, "it couldn't be read"
         try:
             entry = os.lstat(path.name, dir_fd=fd)
@@ -1518,13 +1586,27 @@ def _found_instead(saved: Snapshot, outcome: Outcome, path: Path, scratch: Path)
         aside = lambda name: saved.configs_aside.append(str(path.parent / name))  # noqa: E731
         try:                                    # renamed over the name: a link or a second name is replaced
             _replace(path, data or b"", mode, fd, aside)
-        except PermissionError:                 # #1187 (P2 cell): the command's folder, made unwritable (0o111)
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.EACCES):
+                raise
+            # #1187 round 7: as `_write` does, the folder's and the config's flags (`uchg`) and ACL are cleared
+            # through their descriptors; then (P2 cell, a folder made unwritable) the owner's write bit. Still refused:
+            # it raises, and the entry is named and its repository stuck (`_restore`), never left as written.
+            _unlock(fd)
+            with contextlib.suppress(OSError):
+                entry_fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+                try:
+                    _unlock(entry_fd)
+                finally:
+                    os.close(entry_fd)
             was = stat.S_IMODE(os.fstat(fd).st_mode)
             os.fchmod(fd, was | stat.S_IRWXU)
             try:
                 _replace(path, data or b"", mode, fd, aside)
             finally:
                 os.fchmod(fd, was)
+        if _still(saved, path.parent, fd):      # round 7: written through the folder still at the name: settled
+            saved.settled.add(_real_spelling(path.parent, saved.folder))
         outcome.found_instead.append(f"{_relative(path, saved.folder)} ({kept or what})")
     finally:
         os.close(fd)
