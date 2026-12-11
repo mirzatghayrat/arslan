@@ -136,7 +136,7 @@ async def test_ask_every_step_still_asks_for_a_go_rule(gate):
 async def test_a_go_rule_shows_no_card_only_where_the_run_is_confined(gate, command, where):
     """Until S1-R6, a command that runs outside keeps its card for a go rule, however it got out: a click on its
     outside card (which names the rule), a stored grant (no click: the command's own card), the sandbox switched off or
-    unable to start. Full access's no-click yes on that card is `test_full_access_never_answers_a_go_rule_outside`."""
+    unable to start. Full access answers that card with no click (#1266 row 4): `test_full_access_answers_a_go_rule_outside`."""
     args = {}
     if where == "let out with a click":
         args = {"outside_sandbox": True, "why": "stand-in reason"}

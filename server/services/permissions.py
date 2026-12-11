@@ -835,8 +835,10 @@ _FULL_ACCESS_KINDS = frozenset({"schedule", "mcp_tool", "destructive", "app", "c
 #:     sandbox (U11); the mode's yes would leave them in the sandbox, where the kernel blocks them;
 #:   - `protected-write`: a file tool writing a credential or settings file asks in every mode (#1131), and a command
 #:     writing the same file gets the same answer.
-_FULL_ACCESS_ASKS = frozenset({"open-app", "outside-reach", "login-items", "apple-events", "shortcuts",
-                               "protected-write"})
+_FULL_ACCESS_ASKS = frozenset({"open-app", "login-items", "apple-events", "shortcuts", "protected-write"})
+#: #1266 row 4, review 2: the programs that hand what they're given to a runner outside every Arslan profile
+#: (LaunchServices for `open`, atrun for `at` and `batch`), read on every command of the line (`_hands_off`).
+_HANDS_OFF = frozenset({"open", "at", "batch"})
 
 
 def _launchctl(detail: str) -> bool:
@@ -845,6 +847,19 @@ def _launchctl(detail: str) -> bool:
     `CommandPlan.holds_launchctl`), or a command the reader reads as running it."""
     from server.services import terminal_policy
     return bool(re.search(r"launchctl", detail, re.I)) or terminal_policy.runs_launchctl(detail)
+
+
+def _hands_off(detail: str) -> bool:
+    """#1266 row 4, review 2 (redesign): a command of the line that hands code to a runner outside every profile
+    (`_HANDS_OFF`), in a form that isn't one of its read-only ones (`terminal_policy._reaches_outside`: `at -l`).
+    Read on the words of every command, never from the card's rules: `ask_rules` names `outside-reach` only when no
+    other rule matched, so `pbpaste; open ./x` showed `screen-clipboard` alone and the mode's yes ran `open` outside."""
+    from server.services import terminal_policy as tp
+    try:
+        words = tp._command_words(detail)
+        return tp._reaches_outside(tuple(w for w in words if w and w[0].rsplit("/", 1)[-1].lower() in _HANDS_OFF))
+    except Exception:  # noqa: BLE001 — fails closed: a reading that breaks asks
+        return True
 
 
 def _unreadable(detail: str) -> bool:
@@ -865,7 +880,10 @@ def _full_access_runs(req: Request) -> bool:
     the mode whatever this-time-only rules the command matched (sending, publishing, git push, deleting outside the
     work folder, force-quitting, the keychain...), except:
       - `launchctl` (`_launchctl`): the user's own click starts it, as since 2026-12-01;
-      - a rule in `_FULL_ACCESS_ASKS`, each for the risk named there;
+      - a rule in `_FULL_ACCESS_ASKS`, each for the risk named there; these are matched on their own, never hidden
+        by another rule of the line;
+      - outside the sandbox, `open`, `at` or `batch` anywhere in the line (`_hands_off`, read on every command's words,
+        whatever else the line matched): LaunchServices and atrun run what they're handed outside every profile;
       - outside the sandbox, a write into a file that runs later (`hard_rules._writes_run_later`) or a line it can't
         read (`_unreadable`): there only the click on its own card lets it through (HR-3's lift, `command_gate`), so
         the card is asked, never a refusal after the mode's yes. The named risk: code that runs later, outside any
@@ -897,7 +915,7 @@ def _full_access_runs(req: Request) -> bool:
         rules = set(terminal_policy.ask_rules(detail, outside=outside)) | {str(r) for r in carried}
     except Exception:  # noqa: BLE001 — fails closed: rules that can't be read ask
         return False
-    if _launchctl(detail) or rules & _FULL_ACCESS_ASKS:
+    if _launchctl(detail) or rules & _FULL_ACCESS_ASKS or (outside and _hands_off(detail)):
         return False
     return not (outside and (_unreadable(detail) or hard_rules._writes_run_later(replace(req, kind="command"))))
 
