@@ -48,8 +48,8 @@ def test_loopback_is_open_minus_arslans_ports_and_the_macs_proxies(home, unread)
     for port in (7890, 7891, 8741, 52000):
         assert f'(deny network-outbound (remote tcp "localhost:{port}"))' in text, port
     assert '(deny network-outbound (remote tcp "localhost:41000"))' not in text
-    assert '"*:*"' not in text                                            # no other host: the proxy judges those
-    assert "(deny network-bind network-inbound)" in text                  # D1: still no listening
+    assert 'remote tcp "*:*"' not in text                                 # no other host: the proxy judges those
+    assert '(allow network-bind network-inbound (local ip "*:*"))' in text   # #1266 replaces D1: it may listen
 
 
 def test_an_unread_run_gets_the_network_rules_a_read_one_does(home):

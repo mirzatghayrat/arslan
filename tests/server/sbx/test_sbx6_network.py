@@ -285,7 +285,8 @@ def test_complete_network_allow_list(tmp_path, base):
     expected = [] if mode == NetworkMode.NONE else [
         '(allow network-outbound (remote tcp "localhost:*"))',
         f'(allow network-outbound (remote tcp "localhost:{port}"))' if mode == NetworkMode.PROXY else
-        '(allow network-outbound (remote tcp "*:22"))']
+        '(allow network-outbound (remote tcp "*:22"))',
+        '(allow network-bind network-inbound (local ip "*:*"))']             # #1266: listening, no destination
     assert grants == expected, "complete network allow list changed"
 
 
@@ -304,4 +305,5 @@ def test_commands_retires_any_declared(tmp_path, selection):
     grants = [line.strip() for line in text.splitlines() if re.match(
         r"\s*\(allow\b.*\b(?:network|default)\b", re.sub(r'"(?:\\.|[^"\\])*"', '""', line))]
     assert grants == ['(allow network-outbound (remote tcp "localhost:*"))',
-                      f'(allow network-outbound (remote tcp "localhost:{port}"))']
+                      f'(allow network-outbound (remote tcp "localhost:{port}"))',
+                      '(allow network-bind network-inbound (local ip "*:*"))']

@@ -146,6 +146,17 @@ def _truthy(value) -> bool:
     return str(value).strip().lower() in ("true", "1", "on", "yes")
 
 
+def note_endpoints(data: dict) -> None:
+    """#1266 review: a search instance or a (legacy) model on this Mac has its port closed to sandboxed binds as soon
+    as it is saved (`arslan.llm.locality`)."""
+    from arslan.llm.locality import note_local_endpoint
+    from arslan.llm.presets import expand_preset
+    if data.get("search_base_url"):
+        note_local_endpoint(str(data["search_base_url"]))
+    if data.get("llm_provider") or data.get("llm_base_url"):
+        note_local_endpoint(expand_preset(str(data.get("llm_provider") or ""), "", str(data.get("llm_base_url") or ""))[2])
+
+
 async def update_settings(session: AsyncSession, data: dict[str, str]) -> None:
     """Persist provided settings. Secret keys are encrypted before storage."""
     for key in _PLAIN_KEYS:
@@ -162,6 +173,7 @@ async def update_settings(session: AsyncSession, data: dict[str, str]) -> None:
             await _set_raw(session, secret_key, crypto.encrypt(str(val)))
 
     await session.commit()
+    note_endpoints(data)
     if "language" in data and data["language"] is not None:
         from server.services import native_locale
 

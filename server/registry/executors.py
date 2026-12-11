@@ -156,6 +156,8 @@ async def _read_search_config() -> SearchConfig:
     async with AsyncSessionLocal() as db:
         key = await settings_service.get_decrypted(db, "search_api_key")
         cfg = await settings_service.get_settings(db)
+    from arslan.llm.locality import note_local_endpoint
+    note_local_endpoint(cfg.get("search_base_url", ""))     # #1266 review: a SearXNG on this Mac keeps its port
     return SearchConfig(
         name=cfg.get("search_provider", ""),
         key=key,
