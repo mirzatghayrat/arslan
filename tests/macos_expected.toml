@@ -131,8 +131,8 @@ xfail = 0
 # grant (1 case); on an aliased profile a config under node_modules stays held under the grant (1 case); a hook
 # hard-linked to its sample isn't written through it, with and without the grant (2 cases).
 ["server/sbx/test_hr1b_git_config_kernel.py"]
-markers = 10
-cases = 16
+markers = 11
+cases = 17
 xfail = 0
 
 # 0.1.64 HR-3, a git config writer the text reader keeps as a read, under the outside floor: under this conversation's
@@ -475,10 +475,11 @@ xfail = 0
 # command writes in a bare repository stays where it is and is named on the turn's card; under the git_config card a
 # core.hooksPath stays set and is named, and what a granted command leaves running is ended; no git is started around a
 # command; `git worktree add` works in the sandbox and its `.git` file is named; a `commondir` with a NUL and a linked
-# worktree's `commondir` (not held by name) are named with the hooks they lead to.
+# worktree's `commondir` (not held by name) are named with the hooks they lead to; a 1,500-link chain behind a
+# `commondir` and a rename after "I'll delete it" don't switch the check off.
 ["server/test_git_turn_check_kernel_1266.py"]
-markers = 6
-cases = 6
+markers = 7
+cases = 7
 xfail = 0
 
 # 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec

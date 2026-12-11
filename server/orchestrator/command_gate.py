@@ -381,8 +381,8 @@ def _git_config_request(why: str = ""):
                 "repositories in the working folder, and git can make new repositories there (clone, init). That "
                 "includes settings that name a program git runs later (core.hooksPath, core.fsmonitor, hooks set in the "
                 "settings, filters, aliases): Arslan doesn't put any back. At the end of each turn it tries to name "
-                "the hooks set there, as a notice, not a guarantee. The files in a hooks folder stay closed to "
-                "commands."),
+                "the hooks set there, as a notice, not a guarantee. Commands still can't write .git/hooks, but a hooks "
+                "folder a setting points somewhere else isn't held."),
         model_title="Let git update this repository's settings (git_config) in this conversation?", why=why)
 
 

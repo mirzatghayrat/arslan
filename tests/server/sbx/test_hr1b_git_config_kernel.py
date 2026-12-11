@@ -294,3 +294,25 @@ def test_without_the_grant_a_plain_write_to_the_sample_beside_the_config_is_as_i
     assert _git(sbx.work, "init", "-q").returncode == 0
     names = [f".git/hooks/{STAND_IN}.sample", ".git/config"]
     assert _write(sbx, sbx.work, names) == {names[0]: "written", names[1]: "refused"}
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("sbx", ["commands"], indirect=True)
+async def test_a_config_with_a_second_name_runs_held_with_a_note(sbx, monkeypatch):
+    """Blocker 3 (b), on the product path (restored in #1267 review 3, `git_turn_check.lift_allowed`): a config with
+    another name (made outside, before the command) drops the lift for the run, as without the grant, and the step
+    says why. The lift is by path: a write through it would land in the other name, outside the work folder too."""
+    for name in ("HOME", "TMPDIR", "ARSLAN_DATA_DIR", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"):
+        monkeypatch.setenv(name, sbx.env[name])
+    assert _git(sbx.work, "init", "-q", "repo").returncode == 0
+    os.link(sbx.work / "repo" / ".git" / "config", sbx.work / f"{STAND_IN}-other")
+    result = await terminal_exec.run(f"git -C repo config user.name {STAND_IN}", cwd=sbx.work, sandbox=True,
+                                     offline=True, git_config=True)
+    assert not result["ok"] and _out(sbx.work / "repo", "config", "user.name") is None
+    assert "a hard link" in result["git_config_note"]
+    os.unlink(sbx.work / f"{STAND_IN}-other")              # one name again: the grant applies
+    result = await terminal_exec.run(f"git -C repo config user.name {STAND_IN}", cwd=sbx.work, sandbox=True,
+                                     offline=True, git_config=True)
+    assert result["ok"] and _out(sbx.work / "repo", "config", "user.name") == STAND_IN
+    assert "git_config_note" not in result

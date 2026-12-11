@@ -264,7 +264,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
     when it ends, however it ends (`ended_left_running` when something was left)."""
     from server.services import execution_context, git_turn_check, run_temp
     try:
-        await asyncio.to_thread(git_turn_check.note, cwd)       # #1266 row 12: the turn's end checks this folder
+        await asyncio.to_thread(git_turn_check.note, cwd, closed)       # #1266 row 12: the turn's end checks this folder
     except Exception:  # noqa: BLE001 — a notice only: the command runs either way
         import logging
         logging.getLogger(__name__).warning("noting the work folder for the git check failed", exc_info=True)
@@ -278,7 +278,12 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
                   hold_run_later=hold_run_later, walk_root=walk_root, open_once=open_once if sandbox else None,
                   pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox, private=private,
                   closed_again=closed_again)
-        result = await _run(**kw, git_config_ok=bool(git_config and sandbox))
+        lift, held_note = True, ""
+        if git_config and sandbox:     # HR-1b: a config with a second name keeps the run held, as on main
+            lift, held_note = await asyncio.to_thread(git_turn_check.lift_allowed, cwd, closed)
+        result = await _run(**kw, git_config_ok=bool(git_config and sandbox and lift))
+        if held_note:
+            result["git_config_note"] = held_note
     return result
 
 

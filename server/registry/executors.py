@@ -1044,6 +1044,8 @@ class RunCommandExecutor:
         head = command if len(command) <= 80 else command[:77] + "…"
         result["summary"] = (f"`{head}` → exit {result['exit_code']}" if not result.get("error", "").startswith("stopped")
                              else f"`{head}` → {result['error']}")
+        if result.get("git_config_note"):
+            result["summary"] += f" · {result['git_config_note']}"    # HR-1b: the user sees it on the step
         if folder_notes:     # #1193: a project folder left out says why, and how the user chooses it again
             result["folder_notes"] = folder_notes
             result["summary"] += f" · {len(folder_notes)} project folder(s) not opened"

@@ -1520,7 +1520,7 @@
   },
   "gitHooksCard": {
     "title": "New git hooks or repositories in {{folder}}",
-    "body": "These are new or changed since Arslan last looked at this folder, or still here from an earlier card. Git runs a hook with your rights the next time you or a command uses git in that repository. Arslan didn't move or change anything. Until you've looked, don't run git in that repository yourself. This check is a best-effort notice: what keeps a repository's hooks and settings safe is that commands in the sandbox can't write them.",
+    "body": "These are new or changed since Arslan last looked at this folder, or still here from an earlier card. Git runs a hook the next time you or a command uses git in that repository: with your rights when that is outside the sandbox. Arslan didn't move or change anything. Until you've looked, don't run git in that repository yourself. This check is a best-effort notice. The sandbox stops commands writing a repository's .git/hooks and .git/config; it doesn't stop them making a repository, or writing a bare repository's hooks, a commondir, or a folder a setting points to. That is what this card names, as far as it can see.",
     "partial": "Arslan couldn't look through every folder ({{why}}), so there may be more.",
     "kind_repository": "New repository",
     "kind_hook": "Hook",
@@ -1529,7 +1529,7 @@
     "kind_hooks_path": "Sets core.hooksPath",
     "kind_config_hook": "Defines a hook in the settings",
     "cut": "Only the start of the file is shown.",
-    "more": "{{count}} more aren't listed here. Once you've answered this card, they're listed at the end of the next turn that runs a command in this folder.",
+    "more": "{{count}} more aren't listed here. They're listed on a later card, once the ones here are kept or gone.",
     "keep": "Keep it",
     "keepHint": "Nothing changes. Arslan won't ask about these again unless they change.",
     "delete": "I'll delete it",

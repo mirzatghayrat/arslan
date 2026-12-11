@@ -168,3 +168,29 @@ async def test_what_the_kernel_doesnt_hold_by_name_is_named_a_nul_and_a_worktree
     [frame] = frames
     assert sorted((item["kind"], item["path"]) for item in frame["items"]) == [
         ("hook", "e/hooks/pre-commit"), ("pointer", "app/.git/commondir"), ("pointer", "app/.git/worktrees/wt/commondir")]
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_a_link_chain_and_a_rename_from_the_sandbox_dont_switch_the_check_off(ws):
+    """#1267 review 3 (blockers 1 and 3), as reproduced: a sandboxed command builds a 1,500-link chain behind a
+    `commondir` (it made every walk raise), then a bare repository with a hook is still named; after "I'll delete it",
+    a sandboxed rename of the repository doesn't make the card stop coming back."""
+    time.sleep(0.1)
+    chain = ("mkdir -p chain/1500 && i=0; while [ $i -lt 1500 ]; do ln -s $((i+1)) chain/$i; i=$((i+1)); done && "
+             "mkdir -p junk && printf 'ref: refs/heads/main\\n' > junk/HEAD && printf '../chain/0\\n' > junk/commondir")
+    bare = ("mkdir -p evil.git/objects evil.git/refs evil.git/hooks && printf 'ref: refs/heads/main\\n' > evil.git/HEAD "
+            "&& printf '#!/bin/sh\\necho {s}\\n' > evil.git/hooks/pre-receive".format(s=STAND_IN))
+    results, frames = await _turn(ws, (chain, False), (bare, False))
+    assert all(result["ok"] for result in results), results
+    [frame] = frames
+    assert "partial" not in frame
+    named = sorted((item["kind"], item["path"]) for item in frame["items"])
+    assert ("hook", "evil.git/hooks/pre-receive") in named and ("repository", "evil.git") in named
+    assert ("pointer", "junk/commondir") in named
+    git_turn_check.answer(frame["card_id"], keep=False)
+    results, frames = await _turn(ws, ("mv evil.git evil2.git", False))
+    assert results[0]["ok"], results
+    [again] = frames
+    assert {("repository", "evil2.git"), ("hook", "evil2.git/hooks/pre-receive")} <= {
+        (item["kind"], item["path"]) for item in again["items"]}
