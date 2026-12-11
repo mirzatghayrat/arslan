@@ -59,7 +59,9 @@ async def test_no_model_configured_says_so(client):
     # S5a: "Ask only when risky" with the sandbox off runs as "Ask every step" (its fallback).
     ("false", "ask_risky", "true", {"command_sandbox": "off", "approvals": "every command asks", "local_network_scan": "on"}),
     (None, "full_access", None, {"command_sandbox": "on", "local_network_scan": "off",
-                                 "approvals": "full access: only money, sending, the network and the hard rules ask"}),
+                                 "approvals": "full access: commands run whatever their rules; money, launchctl, files "
+                                              "that run later, Hands' sending, sites, the network after outside "
+                                              "content and the hard rules ask"}),
 ])
 async def test_the_safety_settings_are_the_stored_ones(client, monkeypatch, tmp_path, sandbox, policy, lan, expected):
     from server.services import command_sandbox, settings_service

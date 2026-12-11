@@ -97,8 +97,10 @@ def _requests(work: Path) -> dict[str, Request]:
     }
 
 
-# What full access answers without a card; everything else in the table still asks there.
-_FULL_ACCESS_ANSWERS = {"workspace_write", "app", "mcp_tool", "schedule", "destructive", "command", "outside"}
+# What full access answers without a card; everything else in the table still asks there. #1266 row 4: a command's
+# layer ② card and an outside card with a layer ② rule too; a write that runs later still asks.
+_FULL_ACCESS_ANSWERS = {"workspace_write", "app", "mcp_tool", "schedule", "destructive", "command", "outside",
+                        "command_rule", "outside_rule"}
 _ANSWERED = {"plan": set(), "ask": set(), "ask_risky": {"workspace_write"}, "full_access": _FULL_ACCESS_ANSWERS}
 
 
@@ -138,11 +140,10 @@ async def test_full_access_answers_exactly_the_users_list_over_every_kind(kind, 
 
 
 @pytest.mark.parametrize("req", [
-    _outside("ls", once_only=True),                                                  # review 6: the flag is kept
     Request(kind="outside", target="*", title="t", detail="ls"),                     # no frame: no rules to trust
-    Request(kind="outside", target="*", title="t", detail="ls",
-            frame={"type": "propose_run_command", "rules": ["delete-outside"]}),     # the frame's rules are read
-], ids=["once_only", "no_frame", "frame_rule"])
+    Request(kind="outside", target="*", title="t", detail="launchctl load x.plist",
+            frame={"type": "propose_run_command", "rules": ["login-items"]}),        # #1266 row 4: launchctl asks
+], ids=["no_frame", "launchctl"])
 async def test_full_access_leaves_an_outside_card_it_cant_trust_to_the_user(req):
     await _set(CONV, "full_access")
     asker = Asker()

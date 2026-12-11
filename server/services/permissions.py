@@ -26,6 +26,7 @@ import contextlib
 import functools
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
@@ -818,28 +819,66 @@ async def _fallback(check_save: bool) -> str:
 
 
 #: What full access answers with no card: exactly the user's list (2026-11-14, #893 review 5): a schedule, an MCP tool
-#: (a destructive one too), an app, a command with no layer ② rule (leaving the sandbox too: `outside`), and "Ask only
-#: when risky"'s edit in the work folder. Written out; `hard_rules.never_auto` still holds each one.
+#: (a destructive one too), an app, a command (leaving the sandbox too: `outside`; since #1266 row 4 whatever its
+#: layer ② rules, but `launchctl` and files that run later: `_full_access_runs`), and "Ask only when risky"'s edit in
+#: the work folder. Written out; `hard_rules.never_auto` still holds each one but a command's rules.
 _FULL_ACCESS_KINDS = frozenset({"schedule", "mcp_tool", "destructive", "app", "command", "outside", "workspace_write"})
+
+
+def _launchctl(detail: str) -> bool:
+    """#1266 row 4: a command Full access still asks for, as `launchctl`: one the reader reads with a verb that acts
+    (`terminal_policy.launchctl_acts`), or text naming launchctl that the reader can't follow. The outside floor never
+    starts launchctl without a click on its own card either (`CommandPlan.holds_launchctl`)."""
+    from server.services import terminal_policy
+    if terminal_policy.launchctl_acts(detail):
+        return True
+    return bool(re.search(r"launchctl", detail, re.I)) and terminal_policy.reading(detail).refused
+
+
+def _full_access_runs(req: Request) -> bool:
+    """#1266 row 4 (the user's decision of 2026-12-12; Claude Code's bypassPermissions skips every check but the user's
+    deny rules): under Full access a command's card, and the card that lets one out of the sandbox, are answered by
+    the mode whatever this-time-only rules the command matched (sending, publishing, git push, deleting outside the
+    work folder, force-quitting, the keychain, other apps, unreadable text...), except:
+      - `launchctl` (`_launchctl`): the user's own click starts it, as since 2026-12-01;
+      - outside the sandbox, a write into a file that runs later (`hard_rules._writes_run_later`, text it can't read
+        included): there only the click on its own card lets it through (HR-3's lift, `command_gate`), so the card is
+        asked, never a refusal after the mode's yes. The named risk: code that runs later, outside any sandbox, unseen
+        (git hooks, a LaunchAgent, `.envrc`). In the sandbox the kernel holds those files, so it isn't asked there;
+      - a request that isn't well formed (no text; an outside card with no rule list): it fails closed.
+    What never reaches a card (layer ①, Arslan's own data, critical paths) stays refused before this. Money, sending
+    through Hands, sites, shortcuts, the network after outside content and the other once-only kinds are other kinds,
+    not a command's rules, and keep asking (`_FULL_ACCESS_KINDS`)."""
+    from server.services import hard_rules
+    detail = getattr(req, "detail", None)
+    if not isinstance(detail, str) or not detail.strip():
+        return False
+    if req.kind == "outside":
+        # #893 review 1: the server-built card carries its rules (`command_confirm`); no list is no card of Arslan's
+        rules = req.frame.get("rules", []) if isinstance(req.frame, dict) else None
+        if not isinstance(rules, list):
+            return False
+        outside = True
+    elif not isinstance(req.target, str):
+        return False
+    else:
+        # a command card runs outside when the gate says so: it marks the frame (`unsandboxed`) and, for a write that
+        # runs later, makes the card one click per command (`never_joined`, `approvals._command_request`)
+        outside = req.never_joined or (isinstance(req.frame, dict) and bool(req.frame.get("unsandboxed")))
+    return not _launchctl(detail) and not (outside and hard_rules._writes_run_later(replace(req, kind="command")))
 
 
 def _widened(req: Request, mode: str) -> bool:
     """What the mode answers with no card. Never money or anything else `hard_rules.never_auto` keeps for the user's
-    own click, whatever the mode. "ask_risky": an edit in the work folder. "full_access": `_FULL_ACCESS_KINDS`, and
-    leaving the sandbox (no outside card, the user's decision of 2026-11-14) for a command that, read outside the
-    sandbox, has no layer ② rule and writes nothing that runs later."""
+    own click, whatever the mode, except a command's this-time-only rules under Full access (#1266 row 4,
+    `_full_access_runs`). "ask_risky": an edit in the work folder. "full_access": `_FULL_ACCESS_KINDS`; a command and
+    leaving the sandbox by `_full_access_runs`."""
     from server.services import hard_rules
     if mode == "full_access":
         if req.kind not in _FULL_ACCESS_KINDS:
             return False
-        if req.kind == "outside":
-            # #893 review 1: the rules on the server-built card, read from the run's working folder
-            # (`command_confirm`), named to `never_auto`, which also reads the text alone. No frame: not answered.
-            rules = req.frame.get("rules", []) if isinstance(req.frame, dict) else None
-            if not isinstance(rules, list):
-                return False
-            target = "rules:" + "|".join(map(str, rules)) if rules else ""
-            return not hard_rules.never_auto(replace(req, kind="command", target=target))
+        if req.kind in ("command", "outside"):
+            return _full_access_runs(req)
         return not hard_rules.never_auto(req)
     if mode == "ask_risky":       # the write card's target is the work folder; anything else isn't one
         return (req.kind == "workspace_write" and req.target.startswith("/")

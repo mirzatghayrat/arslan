@@ -27,7 +27,8 @@ SOURCE = {
 APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands too: read-only and offline)",
              "ask": "every command asks",
              "ask_risky": "harmless commands run, the rest ask",
-             "full_access": "full access: only money, sending, the network and the hard rules ask"}
+             "full_access": "full access: commands run whatever their rules; money, launchctl, files that run later, "
+                            "Hands' sending, sites, the network after outside content and the hard rules ask"}
 
 
 def _at(moment) -> str:
