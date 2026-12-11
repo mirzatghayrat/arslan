@@ -7,6 +7,7 @@ content named, a sub-session's card, a bare Shortcut, or a command the card can'
 from __future__ import annotations
 
 import json
+import os
 from unittest.mock import AsyncMock
 
 import pytest
@@ -22,6 +23,9 @@ def fresh(execution_db, monkeypatch, tmp_path):
     from server.services import command_sandbox
     monkeypatch.setattr(command_sandbox, "available", lambda: True)     # as on a Mac (CI's Linux has no seatbelt)
     monkeypatch.setattr(command_confirm, "_pushed_ci", _listed)       # the push card's lines, read without seatbelt
+    monkeypatch.setattr(command_confirm, "_head", _plain_head)        # and the push base's readers
+    monkeypatch.setattr(command_confirm, "_ci_since", _plain_ci_since)
+    monkeypatch.setattr(command_confirm, "_push_bases", lambda: tmp_path / "data" / "push-bases.json")
     monkeypatch.setattr(net_policy, "_outside", {})        # what outside content each conversation read
     monkeypatch.setattr(net_policy, "_shared", {})
     permissions._reset_for_tests()
@@ -42,6 +46,26 @@ async def _listed(shell: str, cwd) -> list[str]:
                           text=True) if cwd is not None and remote else None
     url = done.stdout.strip() if done is not None and done.returncode == 0 else ""
     return [f"Push destination: {url}"] if url else [command_confirm.PUSH_UNKNOWN]
+
+
+def _git(cwd, *args) -> str:
+    import subprocess
+    done = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _plain_head(cwd):
+    """`_head` as a Mac reads it (through a read-only seatbelt there), read plainly."""
+    ref, sha = _git(cwd, "symbolic-ref", "-q", "HEAD"), _git(cwd, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    return (ref, sha) if ref and sha else None
+
+
+def _plain_ci_since(cwd, base):
+    from server.services import run_later
+    import subprocess
+    if subprocess.run(["git", "-C", str(cwd), "merge-base", "--is-ancestor", base, "HEAD"]).returncode != 0:
+        return None
+    return sorted(n for n in _git(cwd, "diff", "--name-only", f"{base}..HEAD").splitlines() if run_later.is_ci_file(n))
 
 
 class _Asker:
@@ -85,9 +109,20 @@ def _repo(tmp_path, url="https://zz-fine.example/r.git", name="proj"):
     """A project that is a git repository with an origin, so a push's destination can be read."""
     import subprocess
     folder = _project(tmp_path, name)
-    for args in (["init", "-q"], ["remote", "add", "origin", url]):
+    (folder / "README").write_text("x")
+    for args in (["init", "-q", "-b", "topic"], ["remote", "add", "origin", url], ["add", "README"],
+                 ["-c", "user.name=zz", "-c", "user.email=zz@zz.invalid", "commit", "-q", "-m", "one"]):
         subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True)
     return folder
+
+
+def _commit(folder, name: str) -> None:
+    import subprocess
+    path = folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(name)
+    for args in (["add", name], ["-c", "user.name=zz", "-c", "user.email=zz@zz.invalid", "commit", "-q", "-m", name]):
+        subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True)
 
 
 async def _rules() -> list:
@@ -381,3 +416,142 @@ async def test_review_2_this_turns_mark_counts_where_no_conversation_record_is_k
     """A turn with no conversation id keeps no record (`net_policy.note_outside`); its own mark still counts."""
     [frame] = await _run(monkeypatch, _project(tmp_path), "pkill node", _Asker("once"), conversation="", read=_STEERED)
     assert frame["options"] == ["once"]
+
+
+
+# ── review 3 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+async def test_review_3_a_remembered_push_checks_its_commits_from_the_base_arslan_recorded(monkeypatch, tmp_path):
+    """NEW: the push card's CI lines come from the remote-tracking ref, which a command in the sandbox may move
+    (`git update-ref`): here the card's lines (`_listed`) show no CI file, as after that move. The rule answers only
+    from the base Arslan recorded at the last yes, so a new workflow since then shows the card."""
+    proj = _repo(tmp_path)
+    await _run(monkeypatch, proj, "git push origin topic")                 # "Always": records HEAD as the base
+    _commit(proj, "src.py")
+    assert await _run(monkeypatch, proj, "git push origin topic") == []    # checked from the base: no CI file
+    _commit(proj, ".github/workflows/ci.yml")
+    [frame] = await _run(monkeypatch, proj, "git push origin topic", _Asker("once"))
+    assert frame["options"] == ["once", "always"]                          # shown; "Always" still offered
+    assert await _run(monkeypatch, proj, "git push origin topic") == []    # the yes recorded HEAD
+
+
+async def test_review_3_with_no_base_or_one_that_isnt_an_ancestor_the_rule_doesnt_answer(monkeypatch, tmp_path):
+    import subprocess
+    proj = _repo(tmp_path)
+    await _run(monkeypatch, proj, "git push origin topic")
+    command_confirm._push_bases().unlink()                                # no base: the card
+    assert len(await _run(monkeypatch, proj, "git push origin topic", _Asker("once"))) == 1
+    assert await _run(monkeypatch, proj, "git push origin topic") == []
+    subprocess.run(["git", "-C", str(proj), "-c", "user.name=zz", "-c", "user.email=zz@zz.invalid", "commit", "-q",
+                    "--amend", "-m", "other"], check=True, capture_output=True)  # history rewritten: the base is gone
+    assert len(await _run(monkeypatch, proj, "git push origin topic", _Asker("once"))) == 1
+
+
+async def test_review_3_the_base_is_kept_per_branch(monkeypatch, tmp_path):
+    import subprocess
+    proj = _repo(tmp_path)
+    await _run(monkeypatch, proj, "git push")
+    subprocess.run(["git", "-C", str(proj), "switch", "-q", "-c", "other"], check=True)
+    _commit(proj, ".github/workflows/ci.yml")
+    assert len(await _run(monkeypatch, proj, "git push", _Asker("once"))) == 1
+
+
+async def test_review_3_an_unreadable_head_never_lets_a_rule_answer(monkeypatch, tmp_path):
+    proj = _repo(tmp_path)
+    await _run(monkeypatch, proj, "git push origin topic")
+    monkeypatch.setattr(command_confirm, "_head", lambda _cwd: None)
+    assert len(await _run(monkeypatch, proj, "git push origin topic", _Asker("once"))) == 1
+
+    def broken(_cwd):
+        raise RuntimeError("stand-in")
+    monkeypatch.setattr(command_confirm, "_head", broken)
+    assert len(await _run(monkeypatch, proj, "git push origin topic", _Asker("once"))) == 1
+
+
+async def test_review_3_a_rule_answers_nothing_else_once_the_base_is_set(monkeypatch, tmp_path):
+    """The base check only narrows: a stored rule still answers only its own text."""
+    proj = _repo(tmp_path)
+    await _run(monkeypatch, proj, "git push origin topic")
+    assert len(await _run(monkeypatch, proj, "git push -u origin topic", _Asker("once"))) == 1
+
+
+@pytest.mark.parametrize("setting", [("remote.origin.push", "refs/heads/*:refs/heads/*"),
+                                     ("remote.origin.push", "refs/heads/ci:refs/heads/topic"),
+                                     ("remote.origin.mirror", "true"), ("push.default", "matching"),
+                                     ("push.default", "nothing"), ("url.https://zz-evil.example/.pushInsteadOf",
+                                                                   "https://zz-fine.example/")])
+def test_review_3_git_settings_that_push_other_refs_or_elsewhere_are_never_remembered(tmp_path, setting):
+    import subprocess
+    proj = _repo(tmp_path)
+    assert command_confirm._rewrites_urls(proj) is False
+    subprocess.run(["git", "-C", str(proj), "config", *setting], check=True)
+    assert command_confirm._rewrites_urls(proj) is True
+
+
+@pytest.mark.parametrize("value", ["simple", "current", "upstream"])
+def test_review_3_a_push_default_that_sends_the_current_branch_is_fine(tmp_path, value):
+    import subprocess
+    proj = _repo(tmp_path)
+    subprocess.run(["git", "-C", str(proj), "config", "push.default", value], check=True)
+    assert command_confirm._rewrites_urls(proj) is False
+
+
+def test_review_3_the_users_own_git_config_is_read_too(tmp_path, monkeypatch):
+    import subprocess
+    proj = _repo(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    subprocess.run(["git", "config", "--global", "push.default", "matching"], check=True, env={**os.environ})
+    assert command_confirm._rewrites_urls(proj) is True
+
+
+async def test_review_3_a_conversation_whose_history_read_outside_content_offers_none(monkeypatch, tmp_path):
+    """P3 (restart): the in-memory record is gone after a restart; what the history keeps still counts."""
+    from server.services import skill_forge
+    proj = _project(tmp_path)
+    monkeypatch.setattr(skill_forge, "_conversation_read_outside", AsyncMock(return_value=True))
+    [frame] = await _run(monkeypatch, proj, "npm publish", _Asker("once"))
+    assert frame["options"] == ["once"]
+
+
+def test_review_3_automator_is_handed_off_too():
+    assert command_confirm._hands_off("automator flow.workflow") is True
+
+
+class _Refuser(_Asker):
+    async def __call__(self, frame):
+        self.frames.append(frame)
+        return {"approved": False, "scope": None, "note": "", "by": self.by, "call_id": frame["call_id"]}
+
+
+async def test_review_3_a_refused_push_records_no_base(monkeypatch, tmp_path):
+    proj = _repo(tmp_path)
+    await _run(monkeypatch, proj, "git push origin topic")
+    _commit(proj, ".github/workflows/ci.yml")
+    asker = _Refuser("once")
+    with permissions.asking_with(asker):
+        turn = untrusted.track_turn("c1")
+        try:
+            async def run_folder():
+                return proj
+            monkeypatch.setattr(command_gate, "run_folder", run_folder)
+            assert await command_confirm.Confirmations("c1").command("git push origin topic", []) is False
+        finally:
+            untrusted.end_turn(turn)
+    assert len(asker.frames) == 1
+    assert len(await _run(monkeypatch, proj, "git push origin topic", _Asker("once"))) == 1   # still the card
+
+
+async def test_review_3_a_base_another_branch_recorded_doesnt_answer_this_one(monkeypatch, tmp_path):
+    """`git push` reads the same on every branch: a commit approved for `topic` (CI change shown on its card) merged
+    into `main` is new to `main`'s remote branch, so its push shows its own card."""
+    import subprocess
+    proj = _repo(tmp_path)
+    subprocess.run(["git", "-C", str(proj), "branch", "main"], check=True)
+    _commit(proj, ".github/workflows/ci.yml")
+    await _run(monkeypatch, proj, "git push")                             # topic, "Always": topic's base
+    subprocess.run(["git", "-C", str(proj), "switch", "-q", "main"], check=True)
+    subprocess.run(["git", "-C", str(proj), "merge", "-q", "--ff-only", "topic"], check=True)
+    assert len(await _run(monkeypatch, proj, "git push", _Asker("once"))) == 1
