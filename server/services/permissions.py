@@ -825,38 +825,65 @@ async def _fallback(check_save: bool) -> str:
 _FULL_ACCESS_KINDS = frozenset({"schedule", "mcp_tool", "destructive", "app", "command", "outside", "workspace_write"})
 
 
+#: #1266 row 4 review: layer ② rules Full access still asks for, each for a named risk the mode's yes can't hold:
+#:   - `open-app`, `outside-reach`: LaunchServices, atrun or launchd run what the command hands them outside every
+#:     Arslan profile (SECURITY.md: `open` of a `.command` file starts Terminal, launchctl included), so neither the
+#:     launchctl hold nor the run-later hold reaches it;
+#:   - `login-items`: crontab and login items write what runs later, outside any profile (crontab's own card stays in
+#:     the sandbox too: the S1 table, the kernel's hold isn't measured);
+#:   - `apple-events`, `shortcuts` (`terminal_policy.BARE_RULES`): only their own click runs them bare, outside the
+#:     sandbox (U11); the mode's yes would leave them in the sandbox, where the kernel blocks them;
+#:   - `protected-write`: a file tool writing a credential or settings file asks in every mode (#1131), and a command
+#:     writing the same file gets the same answer.
+_FULL_ACCESS_ASKS = frozenset({"open-app", "outside-reach", "login-items", "apple-events", "shortcuts",
+                               "protected-write"})
+
+
 def _launchctl(detail: str) -> bool:
-    """#1266 row 4: a command Full access still asks for, as `launchctl`: one the reader reads with a verb that acts
-    (`terminal_policy.launchctl_acts`), or text naming launchctl that the reader can't follow. The outside floor never
-    starts launchctl without a click on its own card either (`CommandPlan.holds_launchctl`)."""
+    """#1266 row 4: a command Full access still asks for, as `launchctl`: any text naming it, whatever its verb (the
+    sandbox profile and the outside floor refuse every launchctl start without a click on its own card:
+    `CommandPlan.holds_launchctl`), or a command the reader reads as running it."""
     from server.services import terminal_policy
-    if terminal_policy.launchctl_acts(detail):
+    return bool(re.search(r"launchctl", detail, re.I)) or terminal_policy.runs_launchctl(detail)
+
+
+def _unreadable(detail: str) -> bool:
+    """The policy's own "can't read it" verdict, read directly (`ask_rules` drops `unreadable` once a named rule
+    matches): text the parser refuses, code hidden in an argument, a command hidden in an option (`vim -c`), or a
+    line the reader doesn't understand. What such a line writes or starts can't be told."""
+    from server.services import terminal_policy as tp
+    try:
+        return bool(tp._unparseable(detail) or tp._hidden_code(tp._detection_texts(detail))
+                    or tp._option_command(tp._command_words(detail)) or tp._not_understood(detail))
+    except Exception:  # noqa: BLE001 — fails closed: a reading that breaks is a line it can't read
         return True
-    return bool(re.search(r"launchctl", detail, re.I)) and terminal_policy.reading(detail).refused
 
 
 def _full_access_runs(req: Request) -> bool:
     """#1266 row 4 (the user's decision of 2026-12-12; Claude Code's bypassPermissions skips every check but the user's
     deny rules): under Full access a command's card, and the card that lets one out of the sandbox, are answered by
     the mode whatever this-time-only rules the command matched (sending, publishing, git push, deleting outside the
-    work folder, force-quitting, the keychain, other apps, unreadable text...), except:
+    work folder, force-quitting, the keychain...), except:
       - `launchctl` (`_launchctl`): the user's own click starts it, as since 2026-12-01;
-      - outside the sandbox, a write into a file that runs later (`hard_rules._writes_run_later`, text it can't read
-        included): there only the click on its own card lets it through (HR-3's lift, `command_gate`), so the card is
-        asked, never a refusal after the mode's yes. The named risk: code that runs later, outside any sandbox, unseen
-        (git hooks, a LaunchAgent, `.envrc`). In the sandbox the kernel holds those files, so it isn't asked there;
+      - a rule in `_FULL_ACCESS_ASKS`, each for the risk named there;
+      - outside the sandbox, a write into a file that runs later (`hard_rules._writes_run_later`) or a line it can't
+        read (`_unreadable`): there only the click on its own card lets it through (HR-3's lift, `command_gate`), so
+        the card is asked, never a refusal after the mode's yes. The named risk: code that runs later, outside any
+        sandbox, unseen (git hooks, a LaunchAgent, `.envrc`), or launchctl in a form the reader can't see. In the
+        sandbox the kernel holds those files and launchctl, so they aren't asked there;
       - a request that isn't well formed (no text; an outside card with no rule list): it fails closed.
     What never reaches a card (layer ①, Arslan's own data, critical paths) stays refused before this. Money, sending
     through Hands, sites, shortcuts, the network after outside content and the other once-only kinds are other kinds,
     not a command's rules, and keep asking (`_FULL_ACCESS_KINDS`)."""
-    from server.services import hard_rules
+    from server.services import hard_rules, terminal_policy
     detail = getattr(req, "detail", None)
     if not isinstance(detail, str) or not detail.strip():
         return False
+    frame = req.frame if isinstance(req.frame, dict) else {}
     if req.kind == "outside":
         # #893 review 1: the server-built card carries its rules (`command_confirm`); no list is no card of Arslan's
-        rules = req.frame.get("rules", []) if isinstance(req.frame, dict) else None
-        if not isinstance(rules, list):
+        carried = frame.get("rules", []) if isinstance(req.frame, dict) else None
+        if not isinstance(carried, list):
             return False
         outside = True
     elif not isinstance(req.target, str):
@@ -864,8 +891,15 @@ def _full_access_runs(req: Request) -> bool:
     else:
         # a command card runs outside when the gate says so: it marks the frame (`unsandboxed`) and, for a write that
         # runs later, makes the card one click per command (`never_joined`, `approvals._command_request`)
-        outside = req.never_joined or (isinstance(req.frame, dict) and bool(req.frame.get("unsandboxed")))
-    return not _launchctl(detail) and not (outside and hard_rules._writes_run_later(replace(req, kind="command")))
+        carried = frame.get("rules", []) if isinstance(frame.get("rules", []), list) else []
+        outside = req.never_joined or bool(frame.get("unsandboxed"))
+    try:
+        rules = set(terminal_policy.ask_rules(detail, outside=outside)) | {str(r) for r in carried}
+    except Exception:  # noqa: BLE001 — fails closed: rules that can't be read ask
+        return False
+    if _launchctl(detail) or rules & _FULL_ACCESS_ASKS:
+        return False
+    return not (outside and (_unreadable(detail) or hard_rules._writes_run_later(replace(req, kind="command"))))
 
 
 def _widened(req: Request, mode: str) -> bool:

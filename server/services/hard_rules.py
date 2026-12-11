@@ -172,7 +172,9 @@ NEVER_AUTO: tuple[HardRule, ...] = (
              _T + "test_hr2b_git_cards.py::test_after_a_git_refusal_the_next_commit_asks_once_and_status_does_not"),
     HardRule("full-access-still-asks", "user-only", "permissions", "server.services.hard_rules:never_auto",
              _T + "test_hard_rules.py::test_what_full_access_still_asks_is_never_auto", kinds=FULL_ACCESS_ASKS),
-    # #1266 row 4: Full access answers a command's layer ② card, but never launchctl or a write that runs later.
+    # #1266 row 4: Full access answers a command's layer ② card (so `once-only-rules` above holds in every mode but
+    # that one), never launchctl, `permissions._FULL_ACCESS_ASKS`, or, outside the sandbox, a write that runs later or
+    # a line it can't read.
     HardRule("full-access-launchctl", "user-only", "permissions", f"{_PERMS}:_full_access_runs",
              _T + "test_1266_full_access.py::test_full_access_still_asks_for_launchctl"),
     HardRule("unknown-kind", "fails-closed", "permissions", f"{_PERMS}:_check",

@@ -157,11 +157,12 @@ async def test_a_go_rule_shows_no_card_only_where_the_run_is_confined(gate, comm
         assert [c.get("sandbox") for c in cards] == ["outside"]
 
 
-def test_full_access_never_answers_a_go_rule_outside():
+def test_full_access_answers_a_go_rule_outside():
+    """#1266 row 4 (the user's decision of 2026-12-12): Full access answers a command's layer ② rules, outside too."""
     for rules in (["force-kill"], ["delete-outside"]):
         request = permissions.Request(kind="outside", target="*", title="t", detail="kill -9 4242",
                                       frame={"rules": rules})
-        assert not permissions._widened(request, "full_access"), rules
+        assert permissions._widened(request, "full_access"), rules
 
 
 async def test_a_go_rule_with_another_rule_keeps_the_card(gate):
@@ -244,10 +245,13 @@ async def test_a_routed_card_offers_this_time_only(execution_db, gate, routed):
     assert asker.frames[0]["options"] == (["once"] if routed else ["once", "conversation"])
 
 
-def test_full_access_still_asks_on_a_routed_card():
-    request = permissions.Request(kind="outside", target="*", title="t", detail=ROUTERS["keychain-write"],
-                                  frame={"rules": ["keychain-write"]})
-    assert not permissions._widened(request, "full_access")
+@pytest.mark.parametrize("rule,answered", [("keychain-write", True), ("system-settings", True),
+                                          ("screen-clipboard", True), ("open-app", False), ("login-items", False),
+                                          ("outside-reach", False)])
+def test_full_access_on_a_routed_card(rule, answered):
+    """#1266 row 4: Full access answers a routed card, but for what its yes can't hold (`_FULL_ACCESS_ASKS`, launchctl)."""
+    request = permissions.Request(kind="outside", target="*", title="t", detail=ROUTERS[rule], frame={"rules": [rule]})
+    assert permissions._widened(request, "full_access") is answered
 
 
 # ── run 766's note ──────────────────────────────────────────────────────────────────────────────────────────────
