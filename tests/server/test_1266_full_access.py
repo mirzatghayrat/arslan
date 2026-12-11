@@ -259,3 +259,82 @@ async def test_review_3_the_command_card_is_marked_where_the_working_folder_hold
     with permissions.asking_with(Asker()):
         ran = await command_confirm.Confirmations(CONV).command("sh ./setup.sh", [])
     assert seen == [holds_home] and ran is not holds_home
+
+
+# ── audit P1: a delete that may remove the root, home or the working folder keeps its card ──────────────────────────
+
+_CRITICAL_DELETES = ['rm -rf "$DIR"/*', 'rm -rf "$1"/*', 'rm -rf "$(pwd)"', "rm -rf ..", "find ~ -delete",
+                     "rm -rf ~", "rm -rf ~/", "rm -rf /*", "rm -rf /Users", "rm -rf .", "rm -rf ../*", "rm -rf ~/*",
+                     "cd / && rm -rf *", "cd ~ && rm -rf *", "rm -rf `pwd`", "ls | xargs rm -rf",
+                     "find / -name zz -delete", 'find "$X" -delete', 'D=$(pwd); rm -rf "$D"',
+                     "(cd a/b); rm -rf ../../..", "rm -rf $HOME", "rm -rf ~zz-user", "find ~zz-user -delete",
+                     "find . -name zz -exec rm {} +", "rm -rf /Volumes/Zz", "rm -rf ../..",
+                     "(cd sub/deep); rm -rf ..",       # the subshell's cd doesn't last: `..` is above the work folder
+                     "rm -rf --"]                      # no target it can read
+
+
+def _policy(detail: str, kind: str) -> Request:
+    """The request as the audit built it: rules from `ask_rules(…, outside=True)`."""
+    from server.services import terminal_policy
+    rules = terminal_policy.ask_rules(detail, outside=True)
+    return _command(detail, rules) if kind == "command" else _outside(detail)
+
+
+@pytest.mark.parametrize("kind", ["command", "outside"])
+@pytest.mark.parametrize("detail", _CRITICAL_DELETES)
+def test_audit_p1_full_access_never_answers_a_critical_delete(tmp_path, monkeypatch, detail, kind):
+    from server.services import approvals
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    work = tmp_path / "home" / "code" / "proj"
+    work.mkdir(parents=True)
+    token = approvals.CARD_FOLDER.set(work)
+    try:
+        assert permissions._widened(_policy(detail, kind), "full_access") is False, detail
+    finally:
+        approvals.CARD_FOLDER.reset(token)
+
+
+def test_audit_p1_a_parent_of_the_working_folder_is_critical(tmp_path, monkeypatch):
+    from server.services import approvals
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    work = tmp_path / "home" / "code" / "proj"
+    work.mkdir(parents=True)
+    token = approvals.CARD_FOLDER.set(work)
+    try:
+        assert permissions._widened(_policy(f"rm -rf {tmp_path}/home/code", "command"), "full_access") is False
+        assert permissions._widened(_policy(f"rm -rf {work}", "command"), "full_access") is False
+    finally:
+        approvals.CARD_FOLDER.reset(token)
+
+
+@pytest.mark.parametrize("detail", ["rm -rf ~/Documents", "rm -rf build", "rm -rf ./*", "rm -rf *",
+                                    'find . -name "*.pyc" -delete', "git rm zz.txt", "rm -rf ../sibling",
+                                    "cd sub && rm -rf *", "rm -rf /tmp/zz-x"])
+@pytest.mark.parametrize("kind", ["command", "outside"])
+def test_audit_p1_a_named_folder_elsewhere_still_runs(tmp_path, monkeypatch, detail, kind):
+    """As Claude Code's bypassPermissions: `rm -rf ~/Documents` isn't a critical path (SECURITY.md names it)."""
+    from server.services import approvals
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    work = tmp_path / "home" / "code" / "proj"
+    work.mkdir(parents=True)
+    token = approvals.CARD_FOLDER.set(work)
+    try:
+        assert permissions._widened(_policy(detail, kind), "full_access") is True, detail
+    finally:
+        approvals.CARD_FOLDER.reset(token)
+
+
+@pytest.mark.parametrize("detail", ['rm -rf "$DIR"/*', "rm -rf ..", "find ~ -delete"])
+async def test_audit_p1_the_card_shows_under_full_access(detail):
+    decision, frames = await _decide(_command(detail, ["delete-outside"]))
+    assert decision.by != "mode" and frames, detail
+
+
+def test_audit_p3_a_forbidden_line_is_never_the_modes_to_answer(monkeypatch):
+    from server.services import terminal_policy
+
+    class _Forbid:
+        level = "forbid"
+    monkeypatch.setattr(terminal_policy, "assess", lambda *_a, **_k: _Forbid())
+    assert permissions._widened(_command("ls", []), "full_access") is False
+    assert permissions._widened(_outside("ls"), "full_access") is False

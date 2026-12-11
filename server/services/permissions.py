@@ -867,6 +867,137 @@ def _hands_off(detail: str) -> bool:
         return True
 
 
+#: #1266 row 4, audit P1: the programs that delete what they're given, and `find`'s deleting actions.
+_DELETERS = frozenset({"rm", "rmdir", "unlink", "trash", "srm"})
+_DELETE_WORD = re.compile(r"""(?:^|[\s;&|(`'"/])(?:rm|rmdir|unlink|trash|srm)(?=[\s;&|)`'"]|$)""")
+_FIND_DELETES = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir)(?=\s|$)")
+
+
+def _critical_delete(detail: str, cwd) -> bool:
+    """#1266 row 4, audit P1 (the coordinator's decision of 2026-12-12, as Claude Code's bypassPermissions keeps a
+    prompt for `rm`/`rmdir` of a critical path and for "dangerous rm operation not ruled out"): whether a delete in
+    the line may remove the root, a folder directly in it, a volume, home, or the working folder or a folder above it.
+    True for a target that is one of those (`/`, `/Users`, `~`, `..`, `.`, `/Users/me/code` above `~/code/proj`,
+    through `cd` too: `cd / && rm -rf *`); a glob whose folder is one of them, the working folder's own contents
+    aside (`rm -rf ~/*`, `rm -rf ../*`); any target holding a variable or a substitution, whose value Arslan can't
+    tell (`"$DIR"/*` with DIR unset is `/*`, `"$(pwd)"`, `"$1"`); a `find` that deletes (`-delete`, `-exec`), started
+    at one of them other than the working folder (`find ~ -delete`, `find /`) or at a variable; a delete with no
+    target it can read (`xargs rm`), and a line naming more deletes than the reader can count (`` rm -rf `pwd` ``).
+    A named folder elsewhere (`rm -rf ~/Documents`) isn't one: Full access runs it, as Claude Code's does."""
+    import os
+    import posixpath
+    from server.services import terminal_policy as tp
+    home = posixpath.normpath(os.path.expanduser("~"))
+    work = posixpath.normpath(os.path.realpath(str(cwd))) if cwd is not None else None
+    try:
+        words = tp._command_words(detail)
+    except Exception:  # noqa: BLE001 — fails closed
+        return True
+    deletes = [w for w in words if w and w[0].rsplit("/", 1)[-1] in _DELETERS]
+    finds = [w for w in words if w and w[0].rsplit("/", 1)[-1] == "find"
+             and any(_FIND_DELETES.search(x) for x in w[1:])]
+    wrapped = sum(1 for w in words if w and len(w) > 1 and any(x.rsplit("/", 1)[-1] in _DELETERS for x in w[1:])
+                  and w[0].rsplit("/", 1)[-1] not in _DELETERS)
+    if len(_DELETE_WORD.findall(detail)) > len(deletes) + wrapped or (
+            _FIND_DELETES.search(detail) and re.search(r"(?:^|[\s;&|(`'\"/])find(?=\s)", detail) and not finds):
+        return True                                       # a delete the reader doesn't count: what it reaches is unknown
+    if any(w[0].rsplit("/", 1)[-1] in ("xargs", "parallel") and any(x.rsplit("/", 1)[-1] in _DELETERS for x in w[1:])
+           for w in words if w):
+        return True                                       # targets read from input: what it reaches is unknown
+
+    def critical(path: str) -> bool:
+        path = posixpath.normpath(path)
+        parts = path.split("/")
+        if len(parts) <= 2 or path == home or home.startswith(path + "/"):
+            return True                                   # `/`, `/Users`, home and above it
+        if parts[1] == "Volumes" and len(parts) <= 3 or path.startswith("/System/Volumes/") and len(parts) <= 6:
+            return True                                   # a volume's root; the Data volume's firmlinked tops
+        if work is not None and (path == work or work.startswith(path + "/")):
+            return True
+        real = posixpath.normpath(os.path.realpath(path))
+        return real != path and critical(real)
+
+    def place(text: str, here) -> str | None:
+        """The absolute path `text` names from `here`; None when it can't be told."""
+        if text.startswith("~"):
+            if text != "~" and not text.startswith("~/"):
+                return None                               # ~user
+            text = home + text[1:]
+        if not text.startswith("/"):
+            if here is None:
+                return None
+            text = posixpath.join(here, text)
+        return text
+
+    def reaches(text: str, folders, *, contents_ok: bool) -> bool:
+        if not text or "$" in text or "`" in text:
+            return True
+        for here in folders:
+            where = place(text, here)
+            if where is None:
+                if text.startswith("~"):
+                    return True                           # `~user`: another account's home
+                if posixpath.normpath(text).split("/")[0] in (".", ".."):
+                    return True                           # `..` from a folder that can't be told
+                if any(c in text for c in "*?["):
+                    return True
+                continue
+            names = where.split("/")
+            globbed = [k for k, n in enumerate(names) if any(c in n for c in "*?[")]
+            if globbed:
+                if globbed[0] != len(names) - 1 and not (globbed[0] == len(names) - 2 and names[-1] == ""):
+                    return True                           # a glob in a folder on the way
+                folder = posixpath.normpath("/".join(names[:globbed[0]]) or "/")
+                if critical(folder) and not (contents_ok and work is not None and folder == work):
+                    return True
+                continue
+            if critical(where):
+                return True
+        return False
+
+    folders: list = [work]
+    for w in words:
+        name = w[0].rsplit("/", 1)[-1] if w else ""
+        if name in ("cd", "pushd"):
+            args = [x for x in w[1:] if not x.startswith("-")]
+            if not args:
+                folders.append(home)
+            elif "$" in args[0] or "`" in args[0] or args[0] == "-":
+                folders.append(None)
+            else:
+                folders.extend({posixpath.normpath(p) if p is not None else None
+                                for p in (place(args[0], f) for f in list(folders))})
+            continue
+        if w in deletes:
+            operands, ended = [], False
+            for x in w[1:]:
+                if not ended and x == "--":
+                    ended = True
+                elif ended or not x.startswith("-") or x == "-":
+                    operands.append(x)
+            if not operands or any(reaches(x, folders, contents_ok=True) for x in operands):
+                return True
+        elif w in finds:
+            starts = []
+            for x in w[1:]:
+                if x.startswith("-") or x in ("(", "!", ")"):
+                    break
+                starts.append(x)
+            for x in starts or ["."]:
+                if "$" in x or "`" in x:
+                    return True
+                for here in folders:
+                    where = place(x, here)
+                    if where is None:
+                        if x.startswith("~") or posixpath.normpath(x).split("/")[0] in (".", ".."):
+                            return True
+                        continue
+                    where = posixpath.normpath(where)
+                    if critical(where) and where != work:
+                        return True
+    return False
+
+
 def _unreadable(detail: str) -> bool:
     """The policy's own "can't read it" verdict, read directly (`ask_rules` drops `unreadable` once a named rule
     matches): text the parser refuses, code hidden in an argument, a command hidden in an option (`vim -c`), or a
@@ -925,6 +1056,17 @@ def _full_access_runs(req: Request) -> bool:
     except Exception:  # noqa: BLE001 — fails closed: rules that can't be read ask
         return False
     if _launchctl(detail) or rules & _FULL_ACCESS_ASKS or (outside and _hands_off(detail)):
+        return False
+    try:
+        # audit P3: as on main, a forbidden line (or one the policy can't place) is never the mode's to answer
+        if terminal_policy.assess(detail, outside=True).level not in ("run", "ask"):
+            return False
+        # audit P1: a delete that may remove the root, a top folder, home or the working folder keeps its card, in
+        # the sandbox too, as Claude Code's bypassPermissions keeps a prompt for it (`_critical_delete`)
+        from server.services import approvals
+        if _critical_delete(detail, approvals.CARD_FOLDER.get()):
+            return False
+    except Exception:  # noqa: BLE001 — fails closed: a reading that breaks asks
         return False
     return not (outside and (_unreadable(detail) or hard_rules._writes_run_later(replace(req, kind="command"))))
 
