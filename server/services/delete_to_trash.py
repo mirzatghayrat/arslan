@@ -368,9 +368,9 @@ class _Word:
     #: #1266 review 2-5: part of it is written with `$'…'`, whose escapes (octal, `\xHH`, `\x{HH}`, `\cX`, a NUL that
     #: cuts the word) can spell any path; Arslan doesn't decode them, and refuses the delete (`_judge`).
     escaped: bool = False
-    #: #1266 review 3 (B2): a glob that reaches outside the working folder is judged by that folder (`_walk`, never
-    #: listed); this is the pattern of the name it matched there (`*` in `~/*/x`), so a `find` started there is refused
-    #: only when that name could be one that holds Arslan's data (`_matches_protected`).
+    #: #1266 review 3-4: a glob that reaches outside the working folder is never listed there (`_walk`): the word is
+    #: that folder, and this is the pattern it held there (`*` in `~/*/x`). Outside, such a word is refused (`_judge`):
+    #: what bash hands over past the folder can't be read.
     walked: str = ""
 
 
@@ -1054,8 +1054,7 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
             not inner and (got == root or root_id is not None and _id(got) == root_id):
         shown = (f"{got}/{word.text.rsplit('/', 1)[-1]}" if kind == "glob"
                  else str(got) + {"link": " (a link)", "via": " (through a link)"}.get(kind, ""))
-        if inner and kind != "glob" and (_matches_protected(word.walked, got, ctx) if word.walked
-                                         else touches_protected(got)):
+        if inner and kind != "glob" and not word.walked and touches_protected(got):
             # #1266 review 3 (B2): outside the working folder a `find` walks all of `got`, and what its expression
             # picks there can't be told from the text, so a start that holds Arslan's data at any depth is refused
             # (`find ~/Library -name Cache -delete`), as a delete of it. A glob: `_matches_protected`.
@@ -1064,11 +1063,22 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
         ctx.outside.append(shown)
         if _critical(got, ctx):
             ctx.critical.append(shown)
+        elif word.walked or _UNFOLLOWED.search(word.text):
+            # #1266 review 4 (redesign, an allow shape): outside the working folder a pattern gets a card only in the
+            # one shape read whole: a glob in the last name alone, `*` and `?` only (`_matches_protected` then
+            # compares it as bash does, dot names aside, the safe way). Anything else is refused, as main refused
+            # every delete outside: a glob with names after it (`*/../..`, a link it matches) or a `find` started at
+            # one (`_Word.walked`, which a glob ending in `/` is too: a link it matches would be followed), and `[`, `]`, `{`, `}`
+            # anywhere (`[^…]`, `[[:upper:]]`, a brace list the lexer didn't mark).
+            ctx.critical.append(shown + UNFOLLOWED)
     return True
 
 
 #: How `reach` marks a target written with `$'…'` in `critical` (`_Word.escaped`), for `refusal`'s words.
 ESCAPED = " (written with $'…' escapes)"
+#: #1266 review 4: how it marks an outside pattern it doesn't follow (`_judge`), and what that is.
+UNFOLLOWED = " (a pattern Arslan doesn't follow outside the working folder)"
+_UNFOLLOWED = re.compile(r"[\[\]{}]")
 
 _ROOT_FOLDERS = (Path("/System/Volumes"), Path("/System/Volumes/Data"), Path("/private/var"), Path("/private/etc"),
                  Path("/private/tmp"))
@@ -1096,12 +1106,12 @@ def _critical(got: Path, ctx: _Ctx) -> bool:
         (data := _id(Path("/System/Volumes/Data"))) is not None and _id(got.parent) == data)
 
 
-def _matches_protected(word: _Word | str, got: Path, ctx: _Ctx) -> bool:
+def _matches_protected(word: _Word, got: Path, ctx: _Ctx) -> bool:
     """A glob's last name could match Arslan's own data, or a folder that holds it at any depth, in the folder it
     reaches into (`.arsl*`, `.[a-z]*`, `Application Support/*`, and `~/Library/*`, #1266 review 3 B2), compared
-    without case, as the Mac's disk finds them. `word` may be the pattern itself (`_Word.walked`)."""
+    without case, as the Mac's disk finds them."""
     import fnmatch
-    pattern = (word if isinstance(word, str) else word.text.rstrip("/").rsplit("/", 1)[-1]).casefold()
+    pattern = word.text.rstrip("/").rsplit("/", 1)[-1].casefold()
     got_id = _id(got)
     for p in ctx.protected:
         for entry in (p, *p.parents):
@@ -1366,6 +1376,12 @@ def refusal(found: Reach) -> dict:
                 "error": "Not run: a path this deletes is written with $'…' escapes, which can spell any path and which "
                          f"Arslan doesn't decode: {shown(escaped)}. Nothing was deleted.",
                 "note": "Write the path plainly, in plain or double quotes, and run it again."}
+    unfollowed = [p for p in found.critical if p.endswith(UNFOLLOWED)]
+    if unfollowed and len(unfollowed) == len(found.critical):
+        return {"ok": False, "executed": False,
+                "error": "Not run: outside the working folder Arslan reads a pattern only as a glob in the last name "
+                         f"(`*`, `?`), and this one goes further: {shown(unfollowed)}. Nothing was deleted.",
+                "note": "Name each path plainly, or list them first and delete the ones you mean."}
     # #1266 row 2: only a critical path is refused now; any other delete outside the working folder asks its card
     return {"ok": False, "executed": False,
             "error": "Not run: this deletes the root folder, a folder directly in it, a volume, the home folder, or "

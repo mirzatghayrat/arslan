@@ -441,23 +441,59 @@ def test_review_3_b2_a_glob_or_find_over_a_folder_that_holds_arslans_data_is_ref
     Arslan's data at any depth is refused, as main refused every delete outside."""
     work, _ = tree
     found = dt.reach(command, work)
-    assert found.protected and not found.critical, (command, found)
+    assert found.protected or found.critical, (command, found)     # a `find` at an outside glob: review 4
     assert dt.refusal(found)["ok"] is False
 
 
-@pytest.mark.parametrize("command", ["find {out} -name '*.log' -delete", "rm -rf ~/Library/C*",
-                                     "find ~/Library/C* -delete"])
+@pytest.mark.parametrize("command", ["find {out} -name '*.log' -delete", "rm -rf ~/Library/C*", "rm -rf ~/Library/Caches",
+                                     "rm -rf ~/Library/Caches/*.tmp"])
 def test_review_3_b2_what_cant_reach_arslans_data_still_asks_its_card(tree, arslan_data, command):
     work, out = tree
     found = dt.reach(command.format(out=out), work)
     assert found.outside and not found.protected and not found.critical, (command, found)
 
 
-def test_review_3_b2_a_glob_find_start_in_home_is_judged_by_its_pattern(tree, arslan_data):
-    """`find ~/x*` can't reach `~/Library`: not refused for Arslan's data (home is a critical path on its own)."""
-    work, _ = tree
-    assert not dt.reach("find ~/x* -delete", work).protected
-    assert dt.reach("find ~/L* -delete", work).protected
+@pytest.mark.parametrize("command", [
+    "rm -rf ~/Library/Caches/*/../../Application\\ Support/Arslan",    # names after an outside glob: `..`
+    "rm -rf ~/Library/Caches/*/../../../proj",
+    "rm -rf {out}/sub/x*/../../../home",
+    "find ~/Library/Caches/*/../.. -name '*' -delete",
+    "find ~/Library/C*/../Application\\ Support -name x -delete",
+    "rm -rf {out}/sub/x*/",                                           # a glob ending in `/`: a link it matches
+    "rm -rf {out}/.*/../home",                                        # bash 3.2's `.*` matches `.` and `..`
+    "find {out}/s* -delete", "find ~/x* -delete", "find ~/L* -delete", # a `find` started at an outside glob
+    "rm -rf ~/Library/Application\\ Support/{{Arslan,zz}}",         # a brace list the lexer didn't mark
+    'rm -rf ~/Library/{{Caches,"Application Support"}}',
+    'rm -rf ~/Library/"Application Support"/{{Arslan,zz}}',
+    "rm -rf ~/Library/Application\\ Support/[^B]rslan",              # `[^…]` and classes, which fnmatch reads apart
+    "rm -rf ~/Library/[[:alpha:]]pplication\\ Support",
+    "rm -rf {out}/sub/[x]a",
+])
+def test_review_4_outside_a_pattern_gets_a_card_only_as_a_plain_glob_in_the_last_name(tree, arslan_data, command):
+    """Review 4 (redesign, an allow shape): outside the working folder only `*` and `?` in the last name are read;
+    anything else is refused, as main refused every delete outside."""
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    (out / "sub" / "xl").symlink_to(Path(os.environ["HOME"]))
+    found = dt.reach(command.format(out=out), work)
+    assert found.critical or found.protected, (command, found)
+    assert dt.refusal(found)["ok"] is False
+
+
+@pytest.mark.parametrize("command", ["rm -rf {out}/sub/x*", "rm -rf {out}/sub/?a", "rm -rf {out}/sub/xa",
+                                     "rm -rf {out}/sub/*.log", "find {out}/sub -name '[x]*' -delete"])
+def test_review_4_a_plain_glob_in_the_last_name_still_asks_its_card(tree, arslan_data, command):
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    found = dt.reach(command.format(out=out), work)
+    assert found.outside and not found.critical and not found.protected, (command, found)
+
+
+def test_review_4_the_refusal_says_what_shape_is_read(tree, arslan_data):
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    said = dt.refusal(dt.reach(f"rm -rf {out}/sub/x*/../q", work))
+    assert "glob in the last name" in said["error"] and "plainly" in said["note"]
 
 
 @pytest.mark.parametrize("command", ["find {up} -delete", "find {work}/ -depth -delete", "find {work} -print -delete",
