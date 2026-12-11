@@ -246,7 +246,8 @@ async def test_fallback_when_the_work_folder_is_home(monkeypatch, tmp_path):
     assert await _write_card_shown(tmp_path)
 
 
-async def test_fallback_when_the_checkpoint_cant_be_saved(monkeypatch, tmp_path):
+async def test_no_fallback_when_the_checkpoint_cant_be_saved(monkeypatch, tmp_path):
+    """#1266 row 3: undo that can't save the folder is a notice (`undo_off`), not a fallback to "Ask every step"."""
     await _set(CONV, "ask_risky")
     monkeypatch.setattr(checkpoints, "root_dir", lambda: tmp_path / "checkpoints")
     checkpoints._reset_for_tests()
@@ -255,11 +256,11 @@ async def test_fallback_when_the_checkpoint_cant_be_saved(monkeypatch, tmp_path)
     with execution_context.bind_run(4242):
         assert not await _write_card_shown(tmp_path)        # under the cap: saved, so the edit doesn't ask
         checkpoints._reset_for_tests()
-        monkeypatch.setattr(checkpoints, "MAX_FILES", 2)     # over the cap: no undo, so it asks
+        monkeypatch.setattr(checkpoints, "MAX_FILES", 2)     # over the cap: no undo, and still no card
         with execution_context.bind_run(4243):
             mode = await permissions.mode_for(CONV, check_save=True)
-            assert (mode.mode, mode.fallback) == ("ask", "no_checkpoint")
-            assert await _write_card_shown(tmp_path)
+            assert (mode.mode, mode.fallback, mode.undo_off) == ("ask_risky", "", True)
+            assert not await _write_card_shown(tmp_path)
 
 
 def _raises(*a, **kw):
@@ -274,8 +275,7 @@ async def _raising(*a, **kw):
     ("settings_service", "terminal_sandbox_enabled", _raising, "sandbox_off"),
     ("command_sandbox", "available", _raises, "sandbox_off"),
     ("command_gate", "_work_folder_holds_home", _raising, "home_folder"),
-    ("checkpoints", "save_blocked", _raising, "no_checkpoint"),
-])
+])     # #1266 row 3: a save check that fails is the undo notice, not a fallback (test_1266_undo_and_writes)
 async def test_a_fallback_read_that_fails_is_that_fallback(monkeypatch, tmp_path, target, name, fake, reason):
     """#893 review 2: a check that raises (or whose error a helper swallows, as `command_gate._sandbox_enabled` reads
     an unreadable setting as on) is the fallback it checks, with its reason, never "Ask only when risky"."""
@@ -304,8 +304,8 @@ async def test_the_window_phone_and_status_see_no_checkpoint_from_the_last_save_
             out = await _permission_mode_out(db, conversation_id)
             phone = (await phone_details.details(db, conversation_id))["mode"]
         status = (await self_status.snapshot(conversation_id))["safety"]["approvals"]
-        return out["mode"], out["fallback"], phone, status
-    risky = ("ask_risky", "", "standard", self_status.APPROVALS["ask_risky"])
+        return out["mode"], out["fallback"], phone, status, out["undo_off"]
+    risky = ("ask_risky", "", "standard", self_status.APPROVALS["ask_risky"], False)
     await _set(CONV, "ask_risky")
     await _set("other", "ask_risky")
     monkeypatch.setattr(checkpoints, "root_dir", lambda: tmp_path / "checkpoints")
@@ -313,15 +313,15 @@ async def test_the_window_phone_and_status_see_no_checkpoint_from_the_last_save_
     for name in ("a", "b", "c"):
         (tmp_path / "work" / name).write_text(name)
     assert await shown() == risky
-    monkeypatch.setattr(checkpoints, "MAX_FILES", 2)            # over the cap: no undo
+    monkeypatch.setattr(checkpoints, "MAX_FILES", 2)            # over the cap: no undo (#1266 row 3: a notice)
     with execution_context.bind_run(5001):
-        assert await _write_card_shown(tmp_path)
-    assert await shown() == ("ask", "no_checkpoint", "careful", self_status.APPROVALS["ask"])
+        assert not await _write_card_shown(tmp_path)
+    assert await shown() == (*risky[:4], True)
     assert await shown("other") == risky                        # per conversation
     with permissions.asking_with(Asker()):                      # a command's decide doesn't check the save
         await permissions.decide(_requests(tmp_path / "work")["command"], Context(CONV, task_id="t"))
-    assert (await shown())[:2] == ("ask", "no_checkpoint")
-    assert (await permissions.mode_for(CONV, check_save=True)).fallback == "no_checkpoint"   # no run: not a check
+    assert (await shown())[4] is True
+    assert (await permissions.mode_for(CONV, check_save=True)).undo_off is True   # no run: not a check
     checkpoints._reset_for_tests()
     monkeypatch.setattr(checkpoints, "MAX_FILES", 1000)         # under the cap again: saved
     with execution_context.bind_run(5002):

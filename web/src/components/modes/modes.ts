@@ -14,7 +14,6 @@ export const modeInfo = (mode: PermissionMode) => MODES.find((m) => m.mode === m
 export const REASON: Record<Exclude<FallbackReason, "">, string> = {
   sandbox_off: "modes.reasonSandboxOff",
   home_folder: "modes.reasonHomeFolder",
-  no_checkpoint: "modes.reasonNoCheckpoint",
 };
 
 /** SIDE-1: a side chat's id, as the server reads it whatever its row says (`phone_ids.kind_of`, `SIDE_PREFIX`). */
