@@ -88,7 +88,6 @@ KEEPS_ITS_CARD = {
     "a default it falls back to": 'rm -rf "${TMPDIR:-/tmp}/x"',
     "out of temp by ..": 'rm -rf "$TMPDIR/../x"',
     "a second target elsewhere": 'rm -rf "$TMPDIR/x" ~/zz-allowed/y',
-    "another delete beside it": 'rm -rf "$TMPDIR/x"; find ~/zz-allowed -name zz -delete',     # ~ itself: critical
 }
 
 
@@ -97,6 +96,14 @@ async def test_a_delete_outside_the_runs_temp_keeps_its_card(gate, name):
     cards = []
     await _check(KEEPS_ITS_CARD[name], cards)
     assert len(cards) == 1 and cards[0].get("sandbox") != "outside"
+
+
+async def test_a_delete_outside_beside_another_command_is_refused(gate):
+    """#1266 review 5: outside the working folder only a delete alone on its line asks; one beside another command (a
+    `find` here) is refused, as on main."""
+    cards = []
+    out = await _check('rm -rf "$TMPDIR/x"; find ~/zz-allowed -name zz -delete', cards)
+    assert cards == [] and isinstance(out, dict) and out["ok"] is False
 
 
 async def test_a_delete_in_the_runs_own_temp_folder_by_its_path(gate, monkeypatch, tmp_path):

@@ -219,8 +219,8 @@ def test_a_find_over_a_critical_folder_is_refused_whatever_it_picks(tree, home, 
                     f"find {home} -exec rm -rf {{}} +"):
         assert dt.reach(command, work).critical, command
     for command in (f"find {outside} -name x -delete", f"find {outside} -mindepth 1 -delete"):
-        found = dt.reach(command, work)
-        assert found.outside and not found.critical, command
+        found = dt.reach(command, work)                 # review 5: a `find` outside is refused too (`ALONE`)
+        assert found.outside and found.critical and all(c.endswith(dt.ALONE) for c in found.critical), command
 
 
 async def test_a_find_under_home_is_refused_and_one_elsewhere_asks(monkeypatch, tree, home, tmp_path):
@@ -228,9 +228,11 @@ async def test_a_find_under_home_is_refused_and_one_elsewhere_asks(monkeypatch, 
     monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [tmp_path / "zz-arslan-data"])
     refused, asked = await _check(monkeypatch, work, f"find {home} -name zz -delete")
     assert isinstance(refused, dict) and refused["ok"] is False and asked == []
-    plan, asked = await _check(monkeypatch, work, f"find {outside} -name zz -delete")
+    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/zz")
     assert isinstance(plan, command_gate.CommandPlan), plan
     assert len(asked) == 1 and asked[0]["outside_delete"] is True
+    refused, asked = await _check(monkeypatch, work, f"find {outside} -name zz -delete")    # review 5: not alone
+    assert isinstance(refused, dict) and "on its own line" in refused["error"] and asked == []
 
 
 @pytest.mark.parametrize("path", ["/System/Volumes/Data", "/System/Volumes/Data/", "/System/Volumes/Data/*",
@@ -356,10 +358,14 @@ async def test_the_card_names_delete_outside_once_only_whatever_the_text_reads(t
 async def test_row_2_outside_the_sandbox_a_delete_only_reach_places_outside_still_asks(monkeypatch, tree, sandbox_on,
                                                                                       available):
     work, outside = tree
-    plan, asked = await _check(monkeypatch, work, f"echo $(rm -rf {outside}/victim)", sandbox_on=sandbox_on,
+    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", sandbox_on=sandbox_on,
                                available=available)
     assert isinstance(plan, command_gate.CommandPlan), plan
     assert [kw.get("outside_delete") for kw in asked] == [True]
+    # review 5: inside a substitution it is not alone on its line (`echo` beside it): refused, as on main
+    refused, asked = await _check(monkeypatch, work, f"echo $(rm -rf {outside}/victim)", sandbox_on=sandbox_on,
+                                  available=available)
+    assert isinstance(refused, dict) and refused["ok"] is False and asked == []
 
 
 @pytest.mark.parametrize("line", ["HOME={outside}; rm -rf ~/proj/sub", "HOME={outside} && rm -rf ~/proj/sub",
@@ -445,7 +451,7 @@ def test_review_3_b2_a_glob_or_find_over_a_folder_that_holds_arslans_data_is_ref
     assert dt.refusal(found)["ok"] is False
 
 
-@pytest.mark.parametrize("command", ["find {out} -name '*.log' -delete", "rm -rf ~/Library/C*", "rm -rf ~/Library/Caches",
+@pytest.mark.parametrize("command", ["rm -rf ~/Library/C*", "rm -rf ~/Library/Caches",
                                      "rm -rf ~/Library/Caches/*.tmp"])
 def test_review_3_b2_what_cant_reach_arslans_data_still_asks_its_card(tree, arslan_data, command):
     work, out = tree
@@ -481,7 +487,7 @@ def test_review_4_outside_a_pattern_gets_a_card_only_as_a_plain_glob_in_the_last
 
 
 @pytest.mark.parametrize("command", ["rm -rf {out}/sub/x*", "rm -rf {out}/sub/?a", "rm -rf {out}/sub/xa",
-                                     "rm -rf {out}/sub/*.log", "find {out}/sub -name '[x]*' -delete"])
+                                     "rm -rf {out}/sub/*.log"])
 def test_review_4_a_plain_glob_in_the_last_name_still_asks_its_card(tree, arslan_data, command):
     work, out = tree
     (out / "sub" / "xa").mkdir(parents=True)
@@ -532,3 +538,66 @@ def test_review_3_the_pid_alone_changes_nothing(tree):
     work, _ = tree
     found = dt.reach("echo $$; rm -rf sub/old", work)
     assert not (found.outside or found.critical or found.unsure or found.protected)
+
+
+@pytest.mark.parametrize("command", [
+    "find . -maxdepth 0 -exec rm -rf {out}/sub/x*/ \\;",          # B1: an -exec operand with a glob and `/`
+    "find . -maxdepth 0 -exec rm -rf {out}/sub/.*/ \\;",
+    "find . -maxdepth 0 -ok rmdir {out}/sub/x*/ \\;",
+    "find {out}/sub -maxdepth 0 -exec rm -rf {{}}/../ \\;",       # B2: `{{}}` with a suffix
+    "find {out}/sub -maxdepth 1 -name 'x*' -exec rm -rf {{}}/ \\;",
+    "find {out}/sub -follow -exec rm -rf {{}} +",                  # B3: -follow walks through links
+    "find {out}/sub -name '*.log' -delete",                        # any find outside
+    "ln -s ~ {out}/h && rm -rf {out}/h/",                         # B4: another command first
+    "mkdir -p {out}/q; rm -rf {out}/q",
+    "true && rm -rf {out}/sub/xa",
+    "rm -rf {out}/sub/xa | cat",
+    "echo $(rm -rf {out}/sub/xa)",
+    "rm -rf {out}/sub/xa; `",                                     # a line the reader didn't follow
+    "rm -rf {out}/sub/xa; case x in x) ln -s ~ q ;; esac",
+])
+
+def test_review_5_outside_the_card_is_only_for_one_plain_delete_on_its_own_line(tree, arslan_data, command):
+    """Review 5 (redesign, narrower): a `find` outside the working folder is judged by its start, never by what its
+    expression, `-follow` or an `-exec` operand reaches; another command on the line may change what a path is before
+    the delete runs. Refused, as main refused every delete outside."""
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    (out / "sub" / "xl").symlink_to(Path(os.environ["HOME"]))
+    found = dt.reach(command.format(out=out), work)
+    assert found.critical or found.protected, (command, found)
+    said = dt.refusal(found)
+    assert said["ok"] is False
+
+
+@pytest.mark.parametrize("command", ['rm -rf "$TMPDIR/x" {out}/sub/xa', 'rm -rf "$HOME_ISH" {out}/sub/xa'])
+def test_review_5_a_target_the_reader_cant_follow_leaves_the_others_their_card(tree, arslan_data, command):
+    """A variable target keeps main's card for itself (unsure); the line is still one plain delete, read whole."""
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    found = dt.reach(command.format(out=out), work)
+    assert found.unsure and found.outside and not found.critical, (command, found)
+
+
+@pytest.mark.parametrize("command", ["rm -rf {out}/sub/xa", "rm {out}/sub/*.log", "cd {out} && rm -rf sub/xa",
+                                     "rmdir {out}/sub/xa", "rm -rf {out}/sub/xa {out}/sub/xb"])
+def test_review_5_one_plain_delete_alone_still_asks_its_card(tree, arslan_data, command):
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    found = dt.reach(command.format(out=out), work)
+    assert found.outside and not found.critical and not found.protected, (command, found)
+
+
+@pytest.mark.parametrize("last", [".*", ".?", ".*/", ".[.]"])
+def test_review_5_a_last_name_glob_that_matches_dot_or_dotdot_is_refused(tree, arslan_data, last):
+    """P3-3: bash hands `x/..` over for `.?` and `.*`; `trash` may take it."""
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    found = dt.reach(f"trash {out}/sub/{last}", work)
+    assert found.critical, (last, found)
+
+
+def test_review_5_the_refusal_says_to_run_the_delete_alone(tree, arslan_data):
+    work, out = tree
+    said = dt.refusal(dt.reach(f"find {out} -name x -delete", work))
+    assert "on its own line" in said["error"] and "on its own" in said["note"]

@@ -542,13 +542,13 @@ async def test_with_no_working_folder_only_arslan_s_own_data_is_refused_at_the_g
 #: reaches outside asks its once-only card (#1266 row 2) and runs on the user's click.
 _GATE_ROWS = [("cd link && cd .. && rm -rf build", "runs"), ("pushd -n /tmp && rm -rf build", "runs"),
               ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "runs"), ("cd /tmp | true; rm -rf build", "runs"),
-              ("echo $(rm -rf /tmp/zz-sub)", "asks"),
+              ("echo $(rm -rf /tmp/zz-sub)", "refused"),
               ("find . -name '*.pyc' -delete", "runs"), ("rm -f x 2> /dev/null", "runs"),
               ("rm -f x > /dev/null 2>&1", "runs"), ("rm -rf build\nls /usr/lib", "runs"),
               ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "runs"),
               ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "runs"), ("rm -rf build \\\ndist", "runs"),
               ("rm -rf link/../victim", "asks"), ("cd sub\nrm -rf /tmp/zz-x", "asks"),
-              ("rm -rf \\\n/tmp/zz-old", "asks"), ("find /tmp/zz-find -delete", "asks"),
+              ("rm -rf \\\n/tmp/zz-old", "asks"), ("find /tmp/zz-find -delete", "refused"),
               ("rm -rf ../", "refused"), ("cd link && rm -rf ../..", "refused")]      # #1266 row 2: critical paths
 
 
@@ -602,21 +602,22 @@ _ROUND3 = [
     ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "inside"), ("cd /tmp | true; rm -rf build", "inside"),
     ("cd /tmp & rm -rf build", "inside"), ("cd /tmp/zz-missing || true; rm -rf build", "unsure"),
     # substitutions are read, as subshells where they stand
-    ("echo $(rm -rf ~/x)", "outside"), ('echo "$(rm -rf ~/x)"', "outside"), ("echo `rm -rf ~/x`", "outside"),
-    ("cat <(rm -rf ~/x)", "outside"), ("echo hi > >(rm -rf ~/x)", "outside"),
+    # #1266 review 5: outside, a delete beside another command or in a `find` is refused (critical, `ALONE`)
+    ("echo $(rm -rf ~/x)", "critical"), ('echo "$(rm -rf ~/x)"', "critical"), ("echo `rm -rf ~/x`", "critical"),
+    ("cat <(rm -rf ~/x)", "critical"), ("echo hi > >(rm -rf ~/x)", "critical"),
     ("x=$(cd ~/Documents && rm -rf old)", "outside"), ("x=$(cd ~/Documents); rm -rf build", "inside"),
-    ("cat <<E\n$(rm -rf ~/x)\nE", "outside"), ("cat <<'E'\n$(rm -rf ~/x)\nE", "inside"),
-    ("cat <<-E\n\tE\nrm -rf /tmp/zz-abs", "outside"),                    # R6: a tab before the delimiter ends it
-    ("echo $'it\\'s' ; rm -rf ~/x", "outside"),
+    ("cat <<E\n$(rm -rf ~/x)\nE", "critical"), ("cat <<'E'\n$(rm -rf ~/x)\nE", "inside"),
+    ("cat <<-E\n\tE\nrm -rf /tmp/zz-abs", "critical"),                    # R6: a tab before the delimiter ends it
+    ("echo $'it\\'s' ; rm -rf ~/x", "critical"),
     # braces and a glob in a folder on the way, as bash expands them
     ("rm -rf {build,/tmp/zz-abs}", "outside"), ("rm -rf {~/a,build}", "outside"), ("rm -rf {.,..}/x", "outside"),
     ("rm -rf {a,b}", "inside"), ("rm -rf {1..3}", "unsure"), ("rm -rf */victim", "outside"),
     # find's own forms
-    ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "outside"), ("find {ws} -delete", "critical"),     # #1266 review 2-4
+    ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "critical"), ("find {ws} -delete", "critical"),     # #1266 review 2-4
     ("find . -delete", "inside"), ("find {ws} -name x -delete", "inside"), ("find . -execdir rm {} +", "unsure"),
     # the audit's two: a glob start is its matches, each an entry; a start that is a link is the link (no -H/-L)
-    ("find *.tmp -delete", "inside"), ("find link -delete", "inside"), ("find -H link -delete", "outside"),
-    ("find link/ -delete", "outside"), ("find *.tmp -name x -delete", "inside"), ("find lin? -delete", "inside"),
+    ("find *.tmp -delete", "inside"), ("find link -delete", "inside"), ("find -H link -delete", "critical"),
+    ("find link/ -delete", "critical"), ("find *.tmp -name x -delete", "inside"), ("find lin? -delete", "inside"),
     # launchers read through, and those that aren't
     ("command -p rm -rf ~/x", "outside"), ("exec -a x rm -rf ~/x", "outside"), ("nice -n5 rm -rf ~/x", "outside"),
     ("caffeinate rm -rf ~/x", "outside"), ("caffeinate -t 5 rm -rf ~/x", "outside"), ("arch -arm64 rm -rf ~/x", "outside"),
