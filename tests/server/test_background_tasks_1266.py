@@ -470,7 +470,10 @@ async def test_a_held_leftover_is_stopped_when_its_timer_is_cancelled_at_quit(tm
     out = await terminal_exec.run("sleep 60 & echo $$", cwd=tmp_path, timeout_s=120)
     group = int(out["stdout"].split()[0])
     assert out.get("output_held") is True and not _group_gone(group)
-    for ender in list(terminal_exec._held):     # as the loop's teardown cancels it, after `end_held` ran
+    for read in list(terminal_exec._draining):  # as the loop's teardown may, its reads first (round 3)
+        read.cancel()
+    await asyncio.sleep(0)
+    for ender in list(terminal_exec._held):     # then its timer, after `end_held` ran
         ender.cancel()
     for _ in range(40):
         if _group_gone(group):

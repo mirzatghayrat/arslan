@@ -245,7 +245,8 @@ async def _end_held_at(proc, pending, delay: float) -> None:
         _, pending = await asyncio.wait(pending, timeout=max(0.0, delay))
     except asyncio.CancelledError:
         # L6 review: cancelled when Arslan quits after `end_held` ran (a call that returned during the shutdown)
-        if any(not part.done() for part in pending) and _group_alive(proc.pid):
+        # (the loop's teardown may cancel its reads first, so whether they are done says nothing here)
+        if _group_alive(proc.pid):
             _kill_group(proc)
         raise
     if pending and _group_alive(proc.pid):
