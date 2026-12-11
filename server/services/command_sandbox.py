@@ -135,20 +135,46 @@ def _private_fd(name, *, dir_fd: int | None = None, shown: Path) -> int:
     except FileExistsError:
         pass
     refused = OSError(f"refusing a cache folder that isn't a folder of ours: {shown}")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
-        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+        fd = os.open(name, flags, dir_fd=dir_fd)
+    except PermissionError:
+        fd = _reopen_unreadable(name, flags, dir_fd=dir_fd, shown=shown, refused=refused)
     except OSError:
         raise refused from None                         # a link (ELOOP), or not a folder (ENOTDIR)
     try:
         info = os.fstat(fd)
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
             raise refused
-        if stat.S_IMODE(info.st_mode) & 0o077:
+        if stat.S_IMODE(info.st_mode) != 0o700:      # #1264 review: 0500/0600 too, or the tools' cache writes fail
             os.fchmod(fd, 0o700)
     except BaseException:
         os.close(fd)
         raise
     return fd
+
+
+def _reopen_unreadable(name, flags: int, *, dir_fd: int | None, shown: Path, refused: OSError) -> int:
+    """#1264: a folder of ours that a sandboxed command chmodded to no read (000, 300) can't be opened to be checked,
+    and was refused as "not ours", so every later command in that work folder stopped. A folder that is ours (looked
+    at without following a link) is put back to 0700 without following a link, then opened as before, and
+    `_private_fd`'s fstat still decides. A symlink swapped in between gets only its own mode changed, and the open
+    refuses it (O_NOFOLLOW); a hard link to a file gets that file chmodded 0700 before the refusal, which is no more
+    than the command could do itself (it can chmod a hard link in its own area, and seatbelt refuses it making one
+    to a file outside). A folder of someone else's can't be chmodded. Where the platform can't chmod without
+    following a link, the folder stays refused, naming the real cause. Not put right (#1264 stays open for these): an
+    ACL that denies listing, or the uchg flag."""
+    try:
+        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except OSError:
+        raise refused from None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise refused
+    try:
+        os.chmod(name, 0o700, dir_fd=dir_fd, follow_symlinks=False)
+        return os.open(name, flags, dir_fd=dir_fd)
+    except (OSError, NotImplementedError, ValueError):     # ValueError: fchmodat without following returned ENOTSUP
+        raise OSError(f"refusing a cache folder of ours that can't be read or put right: {shown}") from None
 
 
 def _private_folder(path: Path) -> None:
