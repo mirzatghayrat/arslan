@@ -103,6 +103,7 @@ async def test_under_the_git_config_card_what_a_command_leaves_running_is_ended(
     [result] = await _run(ws, (f"(sleep 0.5; git -C app config core.hooksPath {STAND_IN}) >/dev/null 2>&1 &", True))
     assert result["ok"], result
     assert "stopped what this command left running" in result["note"]
+    assert "stopped what this command left running" in result["git_config_note"]      # shown on the step
     time.sleep(1.5)                          # past the 0.5 s at which the ended child would have written
     assert "hookspath" not in (ws / "app" / ".git" / "config").read_text().lower()
 
@@ -160,3 +161,65 @@ async def test_a_config_the_lift_reaches_with_a_second_name_keeps_a_granted_run_
     os.unlink(outside)
     [lifted] = await _run(ws, (f"printf '[core]\\n\\tfsmonitor = {STAND_IN}\\n' >> {relative}", True))
     assert lifted["ok"] and STAND_IN in config.read_text() and "git_config_note" not in lifted, lifted
+
+
+def _submodule(ws: Path, path: str) -> Path:
+    """A submodule added at `path` in app, from a local repository (no network): its git folder's path."""
+    env = {**_GIT_ENV, "HOME": str(ws)}
+    lib = ws.parent / f"{STAND_IN}-lib"
+    for args in (["init", "-q", str(lib)], ["-C", str(lib), "commit", "-q", "--allow-empty", "-m", "c0"],
+                 ["-C", "app", "commit", "-q", "--allow-empty", "-m", "c0"],
+                 ["-C", "app", "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), path]):
+        ran = subprocess.run(["git", *args], cwd=ws, env=env, capture_output=True, text=True, timeout=60)
+        assert ran.returncode == 0, ran.stderr
+    gitdir = ws / "app" / ".git" / "modules" / path
+    assert (gitdir / "HEAD").is_file()
+    time.sleep(0.1)
+    return gitdir
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_a_submodule_under_a_folder_has_its_hooks_and_config_held(ws):
+    """#1267 review 5: `git submodule add <url> libs/foo` keeps the submodule's git folder at `.git/modules/libs/foo`.
+    Its hooks and config are held as a one-name submodule's are (main matched one name, and put back the rest); a
+    sample hook and a branch named `feature/hooks` or `config` (in refs and logs) are not; under the card its config
+    is lifted and its hooks stay held."""
+    gitdir = _submodule(ws, "libs/foo")
+    rel = gitdir.relative_to(ws)
+    hook, config, sample, branch, card_config, card_hook = await _run(
+        ws,
+        (f"printf '#!/bin/sh\\n' > {rel}/hooks/post-checkout", False),
+        (f"printf '[core]\\n\\tfsmonitor = {STAND_IN}\\n' >> {rel}/config", False),
+        (f"printf '#!/bin/sh\\n' > {rel}/hooks/post-checkout.sample", False),
+        ("git -C app/libs/foo branch feature/hooks && git -C app/libs/foo branch config", False),
+        (f"git -C app/libs/foo config user.name {STAND_IN}-u", True),
+        (f"printf '#!/bin/sh\\n' > {rel}/hooks/post-checkout", True))
+    assert not hook["ok"] and not (gitdir / "hooks" / "post-checkout").exists(), hook
+    assert not config["ok"] and "fsmonitor" not in (gitdir / "config").read_text(), config
+    assert sample["ok"], sample
+    assert branch["ok"] and (gitdir / "refs" / "heads" / "feature" / "hooks").is_file(), branch
+    assert card_config["ok"] and f"name = {STAND_IN}-u" in (gitdir / "config").read_text(), card_config
+    assert not card_hook["ok"] and not (gitdir / "hooks" / "post-checkout").exists(), card_hook
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_under_the_card_a_private_folder_in_the_work_folder_keeps_its_configs_held(ws, monkeypatch):
+    """#1267 review 5: `git_config_lift` doesn't look in a private folder (here ~/Music, a link into the work folder),
+    so the profile keeps the config names held there under the card, also when HR-1's walk stopped before it (here
+    after 1 entry) and so never held its names itself."""
+    from server.services import run_later
+    home = ws.parent / "home"
+    music = ws / "media" / "Music"
+    (music / "r" / ".git").mkdir(parents=True)
+    config = music / "r" / ".git" / "config"
+    config.write_text("[core]\n\tbare = false\n")
+    home.mkdir()
+    (home / "Music").symlink_to(music)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(run_later, "WALK_ENTRIES", 1)
+    held, lifted = await _run(ws, (f"printf '[core]\\n\\tfsmonitor = {STAND_IN}\\n' >> media/Music/r/.git/config", True),
+                              (f"git -C app config user.name {STAND_IN}", True))
+    assert not held["ok"] and STAND_IN not in config.read_text(), held
+    assert lifted["ok"], lifted                                    # elsewhere in the work folder the card applies

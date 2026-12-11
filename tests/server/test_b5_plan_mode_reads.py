@@ -533,6 +533,8 @@ def test_in_plan_mode_git_is_not_offered_the_git_config_grant(monkeypatch):
     stderr = "error: could not lock config file .git/config: Operation not permitted"
     try:
         assert command_sandbox.GIT_CONFIG_HINT in _explained(stderr)["note"]
+        assert "put back after" not in _explained(stderr)["note"]      # #1267 review 5: nothing is put back now
+        assert "nothing is put back" in command_sandbox.GIT_CONFIG_HINT
         assert command_sandbox.GIT_CONFIG_HINT not in _explained(stderr, read_only=True)["note"]
     finally:
         command_sandbox.GIT_REFUSED_IN.discard("")          # the act-mode call's mark (no conversation)

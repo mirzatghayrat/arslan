@@ -809,8 +809,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     # HR-1b: under the git_config grant the repository config names are left out; at a link's target they stay held.
     # SBX-10: the walk root's hooksPath is held too, and the lift stays inside `workspace`, where the guard looks.
     # S4b-0: so do the allowed roots: their hooksPath held and the exemption judged with them, no lift there.
+    # #1267 review 5: and none in a private or closed folder in the work folder, which the lift's check skips.
     for filters in run_later.kernel_filters([workspace], aliased=hold.aliased, git_config_ok=git_config_ok,
-                                            walk_roots=[*walk, *allowed]):
+                                            walk_roots=[*walk, *allowed], closed=closed):
         after.deny("file-write*", *filters)
     after.deny("file-write*", *run_later.home_filters(Path.home()))      # LaunchAgents and login items, always
     if git_config_ok:
@@ -1353,8 +1354,8 @@ def git_config_only(held: list[str], cwd: Path) -> bool:
 #: HR-1b: what a refusal on the repository's config only adds, in the sandbox without the grant.
 GIT_CONFIG_HINT = (" If git needed to update this repository's settings (.git/config: an upstream, a remote, "
                    "user.name), call run_command again with git_config: true and a short why: the user is asked once "
-                   "for this conversation, and settings that name programs (hooks, editors, filters, aliases) are put "
-                   "back after each command.")
+                   "for this conversation. Under it a command can set any setting there, including ones that name "
+                   "programs git runs later (hooks, editors, filters, aliases), and nothing is put back.")
 
 
 def git_note(*, git_config: bool = False) -> str:

@@ -31,7 +31,7 @@ STAND_IN = "zz-stand-in-word"
 #: The names' regexes, one deny line per family in run_later.FAMILIES' order. Every profile writes each regex
 #: wrapped as `(require-all <regex> DEPENDENCY_TEXT)` (RUN_LATER_TEXT below).
 RUN_LATER_REGEXES = """\
-(deny file-write* (regex #"^.*/[.][Gg][Ii][Tt]/[Hh][Oo][Oo][Kk][Ss](/.*)?$") (regex #"^.*/[.][Gg][Ii][Tt]/[Cc][Oo][Nn][Ff][Ii][Gg]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Cc][Oo][Nn][Ff][Ii][Gg][.][Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]/[^/]*/[Cc][Oo][Nn][Ff][Ii][Gg][.][Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]*/[Hh][Oo][Oo][Kk][Ss](/.*)?$") (regex #"^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]*/[Cc][Oo][Nn][Ff][Ii][Gg]$") (regex #"^.*/[.][Gg][Ii][Tt][Mm][Oo][Dd][Uu][Ll][Ee][Ss]$"))
+(deny file-write* (regex #"^.*/[.][Gg][Ii][Tt]/[Hh][Oo][Oo][Kk][Ss](/.*)?$") (regex #"^.*/[.][Gg][Ii][Tt]/[Cc][Oo][Nn][Ff][Ii][Gg]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Cc][Oo][Nn][Ff][Ii][Gg][.][Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]/[^/]*/[Cc][Oo][Nn][Ff][Ii][Gg][.][Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]+(/[^/]+)*/[Hh][Oo][Oo][Kk][Ss](/.*)?$") (regex #"^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]+(/[^/]+)*/[Cc][Oo][Nn][Ff][Ii][Gg]$") (regex #"^.*/[.][Gg][Ii][Tt][Mm][Oo][Dd][Uu][Ll][Ee][Ss]$"))
 (deny file-write* (regex #"^.*/[.][Ee][Nn][Vv][Rr][Cc]$"))
 (deny file-write* (regex #"^.*/[.][Vv][Ss][Cc][Oo][Dd][Ee]/[Tt][Aa][Ss][Kk][Ss][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Vv][Ss][Cc][Oo][Dd][Ee]/[Ll][Aa][Uu][Nn][Cc][Hh][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Vv][Ss][Cc][Oo][Dd][Ee]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Vv][Ss][Cc][Oo][Dd][Ee]/[Mm][Cc][Pp][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[^/]*[.][Cc][Oo][Dd][Ee]-[Ww][Oo][Rr][Kk][Ss][Pp][Aa][Cc][Ee]$"))
 (deny file-write* (regex #"^.*/[.][Cc][Ll][Aa][Uu][Dd][Ee]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][^/]*[.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Cc][Ll][Aa][Uu][Dd][Ee]/[Ll][Aa][Uu][Nn][Cc][Hh][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Mm][Cc][Pp][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Cc][Oo][Dd][Ee][Xx]/[Cc][Oo][Nn][Ff][Ii][Gg][.][Tt][Oo][Mm][Ll]$") (regex #"^.*/[.][Gg][Ee][Mm][Ii][Nn][Ii]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Cc][Uu][Rr][Ss][Oo][Rr]/[^/]*[.][Jj][Ss][Oo][Nn]$"))
@@ -87,15 +87,20 @@ DEPENDENCY_TEXT = '(require-not (regex #"^.*/([Nn][Oo][Dd][Ee]_[Mm][Oo][Dd][Uu][
 SAMPLE_REGEXES = {
     "^.*/[.][Gg][Ii][Tt]/[Hh][Oo][Oo][Kk][Ss](/.*)?$":
         "^.*/[.][Gg][Ii][Tt]/[Hh][Oo][Oo][Kk][Ss]/[^/]*[.][Ss][Aa][Mm][Pp][Ll][Ee]$",
-    "^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]*/[Hh][Oo][Oo][Kk][Ss](/.*)?$":
-        "^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]*/[Hh][Oo][Oo][Kk][Ss]/[^/]*[.][Ss][Aa][Mm][Pp][Ll][Ee]$",
+    "^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]+(/[^/]+)*/[Hh][Oo][Oo][Kk][Ss](/.*)?$":
+        "^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]+(/[^/]+)*/[Hh][Oo][Oo][Kk][Ss]/[^/]*[.][Ss][Aa][Mm][Pp][Ll][Ee]$",
 }
+#: #1267 review 5: a submodule's names, of any depth, leave out its refs, logs and objects below the first name.
+DEEP_DATA_REGEX = ("^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]+/(.*/)?"
+                   "([Rr][Ee][Ff][Ss]|[Ll][Oo][Gg][Ss]|[Oo][Bb][Jj][Ee][Cc][Tt][Ss])/.*$")
 
 
-def _wrapped(match: re.Match, *, dependency: bool) -> str:
+def _wrapped(match: re.Match, *, dependency: bool, sample: bool = True) -> str:
     parts = [match.group(0)]
-    if match.group(1) in SAMPLE_REGEXES:
+    if sample and match.group(1) in SAMPLE_REGEXES:
         parts.append(f'(require-not (regex #"{SAMPLE_REGEXES[match.group(1)]}"))')
+    if "[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]+(" in match.group(1):
+        parts.append(f'(require-not (regex #"{DEEP_DATA_REGEX}"))')
     if dependency:
         parts.append(DEPENDENCY_TEXT)
     return parts[0] if len(parts) == 1 else f"(require-all {' '.join(parts)})"
@@ -106,6 +111,10 @@ KERNEL_TEXT = re.sub(r'\(regex #"([^"]*)"\)', lambda m: _wrapped(m, dependency=T
 #: The same for a root inside a dependency folder: no dependency exemption, the sample one kept. With an alias
 #: (`aliased`, HR-1b too) neither: RUN_LATER_REGEXES as written.
 RUN_LATER_BARE = re.sub(r'\(regex #"([^"]*)"\)', lambda m: _wrapped(m, dependency=False), RUN_LATER_REGEXES)
+#: With an alias neither exemption, but a submodule's refs, logs and objects stay out (#1267 review 5: no link makes
+#: a branch named `hooks` a hook).
+RUN_LATER_ALIASED = re.sub(r'\(regex #"([^"]*)"\)', lambda m: _wrapped(m, dependency=False, sample=False),
+                           RUN_LATER_REGEXES)
 #: The held folders' names, at any depth, as one alternation (the by-name hold's).
 HELD_NAMES_REGEX = ('^.*/([.][Gg][Ii][Tt]|[.][Gg][Ii][Tt]/[Hh][Oo][Oo][Kk][Ss]|'
                     '[.][Gg][Ii][Tt]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]|[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]|'
@@ -130,6 +139,7 @@ def home_text() -> str:
 def _by_regex(path: str) -> bool:
     # The SBPL text is POSIX extended syntax that Python's re reads the same way (classes, groups, ?, *, anchors).
     return (any(re.fullmatch(r, path) and not (r in SAMPLE_REGEXES and re.fullmatch(SAMPLE_REGEXES[r], path))
+                and not ("[^/]+(" in r and re.fullmatch(DEEP_DATA_REGEX, path))
                 for r in _regexes())
             and not re.fullmatch(run_later.dependency_regex(), path))
 
@@ -139,6 +149,7 @@ def _by_regex(path: str) -> bool:
 def test_the_kernel_text_is_these_rules(tmp_path):
     lines = "".join("(deny file-write* " + " ".join(f) + ")\n" for f in run_later.kernel_filters([tmp_path]))
     assert lines == KERNEL_TEXT and KERNEL_TEXT.count("(require-all ") == RUN_LATER_REGEXES.count("(regex ")
+    assert KERNEL_TEXT.count(DEEP_DATA_REGEX) == 2          # #1267 review 5: a submodule's hooks and config
     assert "(deny file-write-create " + " ".join(run_later.symlink_filters()) + ")\n" == SYMLINK_TEXT
     assert all(len(r) <= run_later.MAX_REGEX for r in run_later.held_path_regexes())   # sandbox-exec reads them
     assert [name for name, _ in run_later.FAMILIES] == ["git", "envrc", "editor", "agent", "package", "hooks"]
@@ -401,7 +412,7 @@ def test_an_alias_turns_the_exemption_off_holds_its_target_and_says_so(home, cap
                  "floor": command_sandbox.minimal_profile(run_later_in=ws)}
     for name, text in texts.items():
         lines = text.splitlines()
-        assert lines[lines.index(SYMLINK_TEXT.rstrip("\n")) + 1:][:6] == RUN_LATER_REGEXES.splitlines(), name
+        assert lines[lines.index(SYMLINK_TEXT.rstrip("\n")) + 1:][:6] == RUN_LATER_ALIASED.splitlines(), name
         assert DEPENDENCY_TEXT not in text, name
         held = _held_line(text)
         for target in (f"node_modules/{STAND_IN}/.vscode", f"node_modules/{STAND_IN}", f"{STAND_IN}-sib/hook"):

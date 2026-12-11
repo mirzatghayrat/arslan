@@ -525,6 +525,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
     if left_running and not timed_out:
         result["note"] = f"{result.get('note') or ''} {GIT_CONFIG_LEFT_NOTE}".strip()
+        result["git_config_note"] = GIT_CONFIG_LEFT_NOTE          # on the step too, as on main
     await _tell_left(result, proc.pid, env.get("ARSLAN_COMMAND_ID"), began)
     return result
 
