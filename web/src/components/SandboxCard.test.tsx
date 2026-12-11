@@ -180,4 +180,31 @@ describe("#1266 row 12: a turn's git hooks card", () => {
     git({ card_id: "other", folder: "/elsewhere" });
     expect(cards().map((c) => [c.cardId, c.state])).toEqual([["g1", "dismissed"], ["g2", "open"], ["other", "open"]]);
   });
+
+  it("#1267 review: a cut preview says so, the rest are counted, and only strings reach the card", () => {
+    git({ more: 10, items: [
+      { kind: "hook", path: "a/.git/hooks/pre-push", lines: ["echo 1", 7, { x: 1 }, "echo 2"], cut: true },
+      { kind: "config_hook", path: "a/.git/config", target: "zz: curl stand-in | sh", extra: "<b>x</b>" },
+    ] });
+    render(<Chat />);
+    expect(screen.getAllByTestId("git-hooks-entry").map((li) => li.textContent)).toEqual([
+      "Hook: a/.git/hooks/pre-pushecho 1\necho 2Only the start of the file is shown.",
+      "Defines a hook in the settings: a/.git/config → zz: curl stand-in | sh"]);
+    expect(screen.getByTestId("git-hooks-more")).toHaveTextContent("10 more aren't listed here.");
+    expect(cards()[0].entries).toEqual([
+      { kind: "hook", path: "a/.git/hooks/pre-push", lines: ["echo 1", "echo 2"], cut: true },
+      { kind: "config_hook", path: "a/.git/config", target: "zz: curl stand-in | sh" }]);
+  });
+
+  it("#1267 review: a walk that stopped short with nothing to name gets a card of its own, answered with OK", async () => {
+    git({ card_id: "p1", items: [], partial: "more than 30000 folders" });
+    render(<Chat />);
+    expect(screen.getByTestId("sandbox-card-title")).toHaveTextContent("Arslan couldn't look through every folder in /w");
+    expect(screen.getByText(/more than 30000 folders/)).toBeInTheDocument();
+    expect(screen.queryByTestId("git-hooks-keep")).toBeNull();
+    request.mockResolvedValueOnce({ ok: true });
+    await act(async () => { fireEvent.click(screen.getByTestId("git-hooks-ok")); });
+    expect(request).toHaveBeenCalledWith("/sandbox/git-cards/p1", { method: "POST", body: JSON.stringify({ keep: true }) });
+    expect(screen.getByTestId("git-hooks-answered")).toHaveTextContent("Arslan won't say this again");
+  });
 });

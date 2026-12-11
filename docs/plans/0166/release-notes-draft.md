@@ -216,25 +216,16 @@ this into `docs/releases/v0.1.66.md`.
   the Mac's answer and leaves the name to the proxy. With only a Web Proxy (HTTP), a SOCKS proxy or an automatic (PAC)
   setup, commands still go direct and are judged as before. The trade-off: a name that really points into your local network, such as an intranet, VPN or
   tailnet name, is the system proxy's to stop on that path, not Arslan's (SECURITY.md) (#1148).
+- Arslan no longer checks git around every command. It used to record each repository's settings and hooks before a
+  command in the sandbox, put changed settings back, move new hooks into a quarantine folder and rename a new `.git`
+  aside; that took seconds per command in a work folder with many repositories (8.1 s with 290 repositories) and much
+  longer after a command removed many. The sandbox still refuses writes to a repository's hooks and settings, as Claude
+  Code's does. Instead, at the end of a turn Arslan names the git hooks and repositories that are new in the work folder
+  on a card ("Keep it" or "I'll delete it"); nothing is moved. Under the "Let git update this repository's settings"
+  card, the settings a command sets now stay as it set them, and the card says so (#1266, #1196, #1241, #1244).
 
 ### Known issues
 
-- After a command removes a folder holding many git repositories, or moves it out of the work folder, Arslan's check
-  of their git settings gets slower with every repository that is gone: in a test on Linux, about 50 s for 100
-  repositories in a work folder of 22,000 folders, and longer with more repositories or a slower disk. Nothing is
-  refused or lost while it runs; a fix is planned (#1241).
-- If a command makes a new git repository whose `hooks` folder is a link to one of your folders (`scripts/` or
-  `.vscode/`, say), Arslan's check counts that folder's files as new hooks and moves them into its quarantine folder,
-  `quarantine/git-hooks` in Arslan's data folder, and the step names that folder. Nothing runs and nothing is deleted:
-  move each back from there and drop the number in front of its name (`0-build.sh`); its mode and dates come back with
-  it. Only a folder inside the working folder is affected. beta.1 and 0.1.65 did the same; the fix comes in a later
-  version, when Arslan stops moving hooks and asks you about a new one instead (#1244).
-- If a command makes a `.git` that points outside the working folder, and the git folder it points to sets
-  `core.hooksPath` to a hooks folder of one of your repositories (`app/.githooks`), Arslan renames that `.git` aside
-  but then skips that hooks folder for every repository, so a hook the same command planted there stays and runs the
-  next time you use git in that repository. beta.1 and 0.1.65 did the same; the fix comes in a later version (#1244).
-  Until then, if a step says Arslan renamed a `.git` aside, look at the hooks folders of your repositories in that
-  work folder.
 - A command the model runs, in the sandbox, offline or online, can read the start-up environment and command-line
   arguments of most other programs running as you, and so any key passed that way: a key you gave an MCP server in
   its settings, or one you exported in a terminal (every program started from that terminal has it). It can put what

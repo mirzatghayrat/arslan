@@ -379,8 +379,9 @@ def _git_config_request(why: str = ""):
         kind="git_config", target="*", title="Let git update this repository's settings?",
         detail=("For the rest of this conversation, commands in the sandbox may change the git settings of the "
                 "repositories in the working folder, and git can make new repositories there (clone, init). That "
-                "includes settings that name a program git runs later (core.hooksPath, core.fsmonitor, filters, "
-                "aliases): Arslan doesn't put any back. Hooks themselves stay closed to commands."),
+                "includes settings that name a program git runs later (core.hooksPath, core.fsmonitor, hooks set in the "
+                "settings, filters, aliases): Arslan doesn't put any back, and at the end of each turn it names the "
+                "hooks it finds set. The files in a hooks folder stay closed to commands."),
         model_title="Let git update this repository's settings (git_config) in this conversation?", why=why)
 
 

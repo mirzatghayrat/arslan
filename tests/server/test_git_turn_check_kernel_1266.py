@@ -28,6 +28,7 @@ def fresh(monkeypatch):
     monkeypatch.setattr(git_turn_check, "_KNOWN", {})
     monkeypatch.setattr(git_turn_check, "_WAITING", {})
     monkeypatch.setattr(git_turn_check, "_CARDS", {})
+    monkeypatch.setattr(git_turn_check, "_KEPT", {})
 
 
 @pytest.fixture
@@ -112,3 +113,34 @@ async def test_a_command_in_a_folder_of_many_repositories_takes_no_git_snapshot(
     results, frames = await _turn(ws, ("echo ok", False))
     assert results[0]["ok"] and frames == []
     assert not [args for args in spawned if any("git" == os.path.basename(str(a)) for a in args[:4])]
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_under_the_git_config_card_what_a_command_leaves_running_is_ended(ws):
+    """#1267 review finding 1: the lift lasts only while the granted command runs: a child it leaves in its process
+    group is ended when it returns, so it never writes a setting after the turn's check."""
+    results, frames = await _turn(ws, (f"(sleep 0.5; git -C app config core.hooksPath {STAND_IN}) >/dev/null 2>&1 &",
+                                       True))
+    assert results[0]["ok"], results[0]
+    assert "stopped what this command left running" in results[0]["note"]
+    time.sleep(1.5)                          # past the 0.5 s at which the ended child would have written
+    assert "hookspath" not in (ws / "app" / ".git" / "config").read_text().lower()
+    assert frames == []
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_worktree_add_in_the_sandbox_still_works_and_its_pointer_is_named(ws):
+    """Moved from the deleted test_git_pointers_sandbox_1206.py (W2): `git worktree add` works in the sandbox; the
+    new worktree's `.git` file is a pointer the turn's card names, and nothing is set aside."""
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(ws), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+           "GIT_AUTHOR_NAME": "u", "GIT_AUTHOR_EMAIL": "u@x", "GIT_COMMITTER_NAME": "u", "GIT_COMMITTER_EMAIL": "u@x"}
+    assert subprocess.run(["git", "-C", "app", "commit", "-q", "--allow-empty", "-m", "c0"], cwd=ws, env=env,
+                          capture_output=True, timeout=60).returncode == 0
+    results, frames = await _turn(ws, ("git -C app worktree add -q ../wt-in && git -C wt-in status --short", False))
+    assert results[0]["ok"], results[0]
+    assert subprocess.run(["git", "-C", "wt-in", "commit", "-q", "--allow-empty", "-m", "u"], cwd=ws, env=env,
+                          capture_output=True, timeout=60).returncode == 0
+    [frame] = frames
+    assert [(item["kind"], item["path"]) for item in frame["items"]] == [("pointer", "wt-in/.git")]

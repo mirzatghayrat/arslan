@@ -4,35 +4,45 @@ sandboxed command on a work folder with 290 repositories (#1196), and about 50 s
 
 What holds git, as Claude Code's sandbox does: the commands profile denies writes to `.git/config` and the hooks
 folders at any depth in the kernel (`run_later`, family "git"), and only the `git_config` card lifts the config deny,
-for one conversation. Nothing is snapshotted, put back, moved, quarantined or renamed around a command any more.
+for one conversation, and only while a command runs (terminal_exec ends what a granted command leaves running). Nothing
+is snapshotted, put back, moved, quarantined or renamed around a command any more.
 
 What this adds, beyond the mainstream: at the end of a turn in which a command ran (`begin`, `note`, `finish`), one
-walk of each work folder it ran in finds
-  - a repository that is new there: a git folder (a `.git` folder, a bare repository, a submodule's under `modules/`)
-    whose identity the folder's inventory doesn't hold, when its ctime, or a folder's above it in the work folder, is
-    from this turn (a rename sets the renamed folder's, and nothing can set it back; birthtime can be backdated with
-    utime, so it is used only where there is no inventory);
-  - a hook (a file named as git runs one, `HOOK_NAMES`) in a git folder's hooks folder, or where `core.hooksPath`
-    points, whose ctime is from this turn; every hook of a new repository;
-  - a hooks folder that is a link, a `.git` file or link, or a `commondir`, made or changed this turn (a pointer git
+walk of each work folder it ran in finds what is new since Arslan last looked at that folder (its last check, or its
+inventory; whichever is older, the turn's start):
+  - a repository that is new there: a git folder (a `.git` folder, a bare repository, a folder with HEAD and a
+    `commondir`, a submodule's under `modules/`, the work folder itself) whose identity the folder's inventory, as this
+    turn first saw it, doesn't hold, when its ctime, or a folder's above it in the work folder, is that recent (a rename
+    sets the renamed folder's, and nothing can set it back; birthtime can be backdated with utime, so it is used only
+    where there is no inventory);
+  - a hook (a file named as git runs one, `HOOK_NAMES`) in a git folder's hooks folder, where `core.hooksPath` points or
+    in the folder a `commondir` names, whose ctime is that recent; every hook of a new repository;
+  - a hooks folder that is a link, a `.git` file or link, or a `commondir`, made or changed since (a pointer git
     follows to another git folder, whose hooks and config it then uses);
-  - a `core.hooksPath` in a config changed this turn (the `git_config` card lifts the config deny).
-If anything is found, the user gets one card (`protocol.sandbox_card`, kind "git_hooks") naming each path and a hook's
-first lines as inert text, with two answers, each saying what follows: "Keep it" (nothing changes; not asked again
-unless it changes) or "I'll delete it" (Arslan deletes nothing; the card comes back at each turn's end while it is
-there). Nothing is refused while it waits: a sandboxed git that runs the hook runs it in the sandbox, and git outside
-the sandbox needs a card of its own; the card says not to run git there yourself until it's answered.
+  - a `core.hooksPath` or a `hook.<name>.command` in a config changed since (the `git_config` card lifts the config
+    deny; a bare repository's config isn't held).
+If anything is found, or the walk stopped short (once, until a walk completes again), the user gets one card
+(`protocol.sandbox_card`, kind "git_hooks") naming each path and the start of a hook as inert text (and saying when it
+is only the start), with two answers, each saying what follows: "Keep it" (nothing changes; not asked again unless it
+changes) or "I'll delete it" (Arslan deletes nothing; the card comes back at each turn's end while it is there). Past
+`_ITEMS_MAX` the card says how many more wait. Nothing is refused while it waits: a sandboxed git that runs the hook runs
+it in the sandbox, and git outside the sandbox needs a card of its own; the card says not to run git there yourself
+until it's answered.
 
 The inventory (a work folder's git folders, by identity) is taken by the first command a process runs in that folder
-(`note`, one walk) and renewed at each turn's end. Residuals, named: what the walk doesn't open (node_modules, links,
-past MAX_FOLDERS folders, a folder it can't read; the card says when it stopped short); a repository or hook the user
-makes during the turn reads as new (one "Keep it"); git outside Arslan and its other runners.
+(`note`, one walk) and renewed at each check; a turn judges against the inventory as it first saw it, so another turn
+ending in the same folder meanwhile hides nothing. Residuals, named: what the walk doesn't open (node_modules, links,
+past MAX_FOLDERS folders, a folder it can't read; the card says when it stopped short); what changes in a folder no
+later turn runs a command in (a process that left the command's group, the file tools in a turn with no command), until
+one does; a repository or hook the user makes reads as new (one "Keep it"); settings reached through an included file;
+git outside Arslan and its other runners.
 """
 from __future__ import annotations
 
 import contextvars
 import logging
 import os
+import re
 import secrets
 import stat
 import threading
@@ -52,26 +62,36 @@ HOOK_NAMES = frozenset({
     "post-receive", "post-rewrite", "post-update", "pre-applypatch", "pre-auto-gc", "pre-commit", "pre-merge-commit",
     "pre-push", "pre-rebase", "pre-receive", "prepare-commit-msg", "proc-receive", "push-to-checkout",
     "reference-transaction", "sendemail-validate", "update"})
-_GIT_FOLDER = frozenset({"head", "objects", "refs"})
-#: What a card shows of a hook: at most this many lines, each cut to this many characters, from this many bytes.
+#: What makes a folder a git folder to git: HEAD with objects and refs, or HEAD with a `commondir` naming them.
+_GIT_FOLDER, _LINKED_GIT_FOLDER = frozenset({"head", "objects", "refs"}), frozenset({"head", "commondir"})
+#: What a card shows of a hook: at most this many non-blank lines, each cut to this many characters, from this many
+#: bytes; a run of this many blanks or more is written as its count (text past it is never pushed out of sight).
 _LINES, _LINE_MAX, _READ_MAX = 5, 160, 4096
-#: At most this many items on one card, and this many work folders remembered (inventory and waiting items).
-_ITEMS_MAX, _FOLDERS_MAX = 50, 32
+_BLANKS = re.compile(r"[ \t]{8,}")
+#: At most this many items on one card (the rest are counted and wait), and this many work folders remembered.
+_ITEMS_MAX, _FOLDERS_MAX = 50, 256
 _CONFIG_MAX = 1 << 20
+_TARGET_MAX = 400
 #: A file's change time comes from the kernel's coarse clock, which can lag time.time() by a few milliseconds (Linux):
-#: "this turn" starts this much before the turn did, so a write right after the start isn't missed.
+#: "since" starts this much before, so a write right after it isn't missed.
 _SLACK_S = 0.05
 
 
 @dataclass(frozen=True)
 class Item:
-    """One thing a card names. `kind`: repository, hook, hooks_link, pointer or hooks_path. `path` is the real path;
-    `identity` is (dev, ino, ctime_ns) when found, so a waiting item comes back only while it is the same file."""
+    """One thing a card names. `kind`: repository, hook, hooks_link, pointer, hooks_path or config_hook. `path` is the
+    real path; `identity` is (dev, ino, ctime_ns) when found, so a waiting item comes back only while it is the same
+    file, and "Keep it" applies only to the file the card showed. `cut`: the lines are only the start of the file."""
     kind: str
     path: str
     identity: tuple[int, int, int]
     target: str = ""
     lines: tuple[str, ...] = ()
+    cut: bool = False
+
+    @property
+    def key(self) -> str:
+        return f"{self.kind}\0{self.path}\0{self.target}"
 
     def shown(self, folder: Path) -> dict:
         out = {"kind": self.kind, "path": _relative(Path(self.path), folder)}
@@ -79,6 +99,8 @@ class Item:
             out["target"] = _inert(self.target)
         if self.lines:
             out["lines"] = list(self.lines)
+        if self.cut:
+            out["cut"] = True
         return out
 
 
@@ -101,22 +123,34 @@ def _inert(text: str) -> str:
                    else f"\\u{{{ord(ch):04X}}}" for ch in text)
 
 
-def _first_lines(path: Path) -> tuple[str, ...]:
-    """A hook's first lines, read without following a link at its own name and without blocking."""
+def _first_lines(path: Path) -> tuple[tuple[str, ...], bool]:
+    """A hook's first non-blank lines, read without following a link at its own name and without blocking, and
+    whether anything else is in the file (more lines, a longer line, past the bytes read)."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError:
-        return ()
+        return (), False
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return ()
-        data = os.read(fd, _READ_MAX)
+            return (), False
+        data = os.read(fd, _READ_MAX + 1)
     except OSError:
-        return ()
+        return (), False
     finally:
         os.close(fd)
-    lines = data.decode("utf-8", errors="replace").split("\n")[:_LINES]
-    return tuple(_inert(line[:_LINE_MAX]) for line in lines if line.strip())
+    cut = len(data) > _READ_MAX
+    lines: list[str] = []
+    for raw in data[:_READ_MAX].decode("utf-8", errors="replace").split("\n"):
+        if not raw.strip():
+            continue
+        if len(lines) == _LINES:
+            cut = True
+            break
+        line = _BLANKS.sub(lambda m: f" [{len(m.group())} blanks] ", raw)
+        if len(line) > _LINE_MAX:
+            line, cut = line[:_LINE_MAX], True
+        lines.append(_inert(line))
+    return tuple(lines), cut
 
 
 def _read_small(path: Path) -> str | None:
@@ -134,8 +168,31 @@ def _read_small(path: Path) -> str | None:
         os.close(fd)
 
 
+_SECTION = re.compile(r'\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\](.*)$')
+
+
+def _config_hooks(text: str) -> list[tuple[str, str]]:
+    """The hooks a config defines (`hook.<name>.command`, git 2.46+: run for the events `hook.<name>.event` names), as
+    (name, command). Sections ignore case, `[hook "x"]` and `[hook.x]` both; includes are not followed."""
+    out, section, sub = [], "", ""
+    for line in text.splitlines():
+        head = _SECTION.match(line)
+        if head:
+            name = head.group(1).lower()
+            section, sub = ((name.partition(".")[0], name.partition(".")[2]) if head.group(2) is None
+                            else (name, head.group(2)))
+            line = head.group(3)
+        line = line.strip()
+        if not line or line[0] in "#;" or section != "hook":
+            continue
+        key, eq, value = line.partition("=")
+        if key.strip().lower() == "command":
+            out.append((sub, value.strip() if eq else ""))
+    return out
+
+
 def _hooks_in(folder: Path, since_ns: int, every: bool, scan: Scan, seen: set[str]) -> None:
-    """The hooks in one hooks folder (a link to it followed): each one changed this turn, or `every` one."""
+    """The hooks in one hooks folder (a link to it followed): each one changed since, or `every` one."""
     try:
         entries = list(os.scandir(folder))
     except OSError:
@@ -147,18 +204,55 @@ def _hooks_in(folder: Path, since_ns: int, every: bool, scan: Scan, seen: set[st
             st = entry.stat(follow_symlinks=False)
         except OSError:
             continue
-        real = os.path.realpath(entry.path) if not stat.S_ISLNK(st.st_mode) else entry.path
+        if stat.S_ISDIR(st.st_mode):
+            continue
         if (every or st.st_ctime_ns >= since_ns) and entry.path not in seen:
             seen.add(entry.path)
             target = os.readlink(entry.path) if stat.S_ISLNK(st.st_mode) else ""
-            scan.items.append(Item("hook", entry.path, _identity(st), target=target,
-                                   lines=_first_lines(Path(real)) if not target else ()))
+            lines, cut = _first_lines(Path(entry.path)) if not target else ((), False)
+            scan.items.append(Item("hook", entry.path, _identity(st), target=target, lines=lines, cut=cut))
+
+
+def _hooks_and_config(git: Path, top: Path, since_ns: int, every: bool, scan: Scan, seen: set[str]) -> None:
+    """What git runs from one git folder: its hooks folder (a link to it named), its hooks, the hooks its config
+    defines and where its `core.hooksPath` points (named when the config changed since, or `every`)."""
+    from server.services import run_later
+    hooks = git / "hooks"
+    try:
+        hst = os.lstat(hooks)
+    except OSError:
+        hst = None
+    if hst is not None and stat.S_ISLNK(hst.st_mode) and (every or hst.st_ctime_ns >= since_ns):
+        scan.items.append(Item("hooks_link", str(hooks), _identity(hst), target=os.readlink(hooks)))
+    if hst is not None:
+        _hooks_in(hooks, since_ns, every, scan, seen)
+    for name in ("config", "config.worktree"):
+        try:
+            cst = os.lstat(git / name)
+        except OSError:
+            continue
+        text = _read_small(git / name)
+        if not text:
+            continue
+        changed = every or cst.st_ctime_ns >= since_ns
+        if changed:
+            for hook, command in _config_hooks(text):
+                scan.items.append(Item("config_hook", str(git / name), _identity(cst),
+                                       target=f"{hook}: {command}"[:_TARGET_MAX]))
+        value = run_later._core_hooks_path(text)
+        if not value:
+            continue
+        target = Path(os.path.expanduser(value))
+        target = target if target.is_absolute() else top / target
+        if changed:
+            scan.items.append(Item("hooks_path", str(git / name), _identity(cst), target=str(target)))
+        _hooks_in(target, since_ns, every, scan, seen)
 
 
 def _git_folder(git: Path, top: Path, st: os.stat_result, since_ns: int, known: set | None, scan: Scan,
                 seen: set[str], moved: bool = False) -> None:
-    """One git folder: whether it is new, its hooks, its hooks folder link, its `commondir`, its `core.hooksPath`.
-    `moved`: a folder above it, below the work folder, changed this turn (a rename sets only the renamed folder's
+    """One git folder: whether it is new, what git runs from it, its `commondir` and what git runs from the folder it
+    names. `moved`: a folder above it, below the work folder, changed since (a rename sets only the renamed folder's
     change time, not its contents')."""
     scan.repositories.add((st.st_dev, st.st_ino))
     born = getattr(st, "st_birthtime", None)           # macOS; elsewhere none: the change time alone
@@ -167,37 +261,18 @@ def _git_folder(git: Path, top: Path, st: os.stat_result, since_ns: int, known: 
                        or known is None and (born is None or born * 1e9 >= since_ns))
     if new:
         scan.items.append(Item("repository", str(git), _identity(st)))
-    hooks = git / "hooks"
-    try:
-        hst = os.lstat(hooks)
-    except OSError:
-        hst = None
-    if hst is not None and stat.S_ISLNK(hst.st_mode) and (new or hst.st_ctime_ns >= since_ns):
-        scan.items.append(Item("hooks_link", str(hooks), _identity(hst), target=os.readlink(hooks)))
-    if hst is not None:
-        _hooks_in(hooks, since_ns, new, scan, seen)
+    _hooks_and_config(git, top, since_ns, new, scan, seen)
     try:
         cst = os.lstat(git / "commondir")
     except OSError:
-        cst = None
-    if cst is not None and (new or cst.st_ctime_ns >= since_ns):
-        scan.items.append(Item("pointer", str(git / "commondir"), _identity(cst),
-                               target=(_read_small(git / "commondir") or "").strip()[:400]))
-    from server.services import run_later
-    for name in ("config", "config.worktree"):
-        try:
-            cst = os.lstat(git / name)
-        except OSError:
-            continue
-        text = _read_small(git / name)
-        value = run_later._core_hooks_path(text) if text else None
-        if not value:
-            continue
-        target = Path(os.path.expanduser(value))
-        target = target if target.is_absolute() else top / target
-        if new or cst.st_ctime_ns >= since_ns:
-            scan.items.append(Item("hooks_path", str(git / name), _identity(cst), target=str(target)))
-        _hooks_in(target, since_ns, new, scan, seen)
+        return
+    pointed = new or cst.st_ctime_ns >= since_ns
+    named = (_read_small(git / "commondir") or "").strip()
+    if pointed:
+        scan.items.append(Item("pointer", str(git / "commondir"), _identity(cst), target=named[:_TARGET_MAX]))
+    if named:
+        common = Path(os.path.realpath(named if os.path.isabs(named) else git / named))
+        _hooks_and_config(common, top, since_ns, pointed, scan, seen)
 
 
 def scan(folder: Path, since: float, known: set | None = None) -> Scan:
@@ -205,9 +280,9 @@ def scan(folder: Path, since: float, known: set | None = None) -> Scan:
     against `known` (the folder's inventory; None: by birthtime alone). Never raises for what it can't read: that
     is `partial`, which the card says."""
     since_ns = int(since * 1e9)
-    out, seen = Scan(), set()
-    # (folder, below a git folder's `modules`, a folder on the way below the work folder changed this turn)
-    stack, opened = [(Path(folder), False, False)], 0
+    out, seen, root = Scan(), set(), Path(folder)
+    # (folder, below a git folder's `modules`, a folder on the way below the work folder changed since)
+    stack, opened = [(root, False, False)], 0
     while stack:
         current, modules, moved = stack.pop()
         opened += 1
@@ -222,14 +297,15 @@ def scan(folder: Path, since: float, known: set | None = None) -> Scan:
             out.partial = out.partial or f"a folder it couldn't read ({exc.strerror or exc})"
             continue
         names = {entry.name.casefold() for entry in entries}
-        if _GIT_FOLDER <= names and current != Path(folder):
+        if _GIT_FOLDER <= names or _LINKED_GIT_FOLDER <= names:
             try:
                 st = os.lstat(current)
             except OSError:
                 continue
             _git_folder(current, current, st, since_ns, known, out, seen, moved)
             stack.append((current / "modules", True, moved))
-            continue
+            if current != root:
+                continue                # the work folder itself made a repository: what is in it is walked too
         for entry in entries:
             name = entry.name.casefold()
             try:
@@ -242,7 +318,7 @@ def scan(folder: Path, since: float, known: set | None = None) -> Scan:
                     stack.append((Path(entry.path) / "modules", True, moved))
                 elif st.st_ctime_ns >= since_ns and not (stat.S_ISREG(st.st_mode) and st.st_size == 0):
                     target = (os.readlink(entry.path) if stat.S_ISLNK(st.st_mode)
-                              else (_read_small(Path(entry.path)) or "").strip()[:400])
+                              else (_read_small(Path(entry.path)) or "").strip()[:_TARGET_MAX])
                     out.items.append(Item("pointer", entry.path, _identity(st), target=target))
                 continue
             if not stat.S_ISDIR(st.st_mode) or (name == "node_modules" and not modules):
@@ -261,21 +337,36 @@ def _relative(path: Path, folder: Path) -> str:
 # ── the turn ─────────────────────────────────────────────────────────────────
 
 @dataclass
+class _Seen:
+    """A work folder as Arslan last looked at it: its git folders by identity (None: unknown), when that walk started,
+    and whether a walk that stopped short was told on a card (told once, until a walk completes again)."""
+    known: set[tuple[int, int]] | None
+    looked: float
+    partial_told: bool = False
+
+
+@dataclass
 class _Turn:
     started: float
     done: bool = False
-    folders: dict[Path, None] = field(default_factory=dict)      # in the order the turn's commands ran there
+    #: Each folder a command ran in, in that order, as the turn first saw it (its own copy: another turn's check
+    #: renewing the folder's inventory meanwhile changes nothing here).
+    folders: dict[Path, _Seen] = field(default_factory=dict)
 
 
 _TURN: contextvars.ContextVar[_Turn | None] = contextvars.ContextVar("git_turn_check", default=None)
 _LOCK = threading.Lock()
-#: A work folder's git folders by identity, from its first command in this process or its last turn's end. A walk
-#: that stopped short keeps what it saw: one not seen and changed this turn reads as new (one "Keep it" too many).
-_KNOWN: dict[Path, set[tuple[int, int]] | None] = {}
-#: The items a card named and nobody answered "Keep it" to, by work folder: they come back while they are there.
+#: Each work folder as Arslan last looked at it: from its first command in this process, then from each check. A walk
+#: that stopped short adds what it saw and drops nothing.
+_KNOWN: dict[Path, _Seen] = {}
+#: The items a card named and nobody answered "Keep it" to, by work folder and item key: they come back while they
+#: are the same file.
 _WAITING: dict[Path, dict[str, Item]] = {}
-#: Open cards: card id -> (work folder, conversation, the paths it named).
-_CARDS: dict[str, tuple[Path, str, frozenset[str]]] = {}
+#: What "Keep it" answered, by work folder and item key: the file's identity then. Found again as the same file (a
+#: walk's slack overlaps the last check), it isn't asked about again; changed, it is.
+_KEPT: dict[Path, dict[str, tuple[int, int, int]]] = {}
+#: Open cards: card id -> (work folder, conversation, the items it showed by key).
+_CARDS: dict[str, tuple[Path, str, dict[str, Item]]] = {}
 
 
 def begin() -> contextvars.Token | None:
@@ -293,80 +384,116 @@ def _remember(table: dict, folder: Path, value) -> None:
         del table[next(iter(table))]
 
 
+def _copy(seen: _Seen) -> _Seen:
+    return _Seen(set(seen.known) if seen.known is not None else None, seen.looked, seen.partial_told)
+
+
 def note(cwd: Path) -> None:
     """A command runs in `cwd` this turn (terminal_exec.run, before it starts; blocking: call it off the loop). The
-    first in this process for that folder takes its inventory, so a repository already there is never new."""
+    first in this process for that folder takes its inventory, so a repository already there is never new; the first
+    in this turn keeps the folder as it was then."""
     turn = _TURN.get()
-    if turn is None:
+    if turn is None or turn.done:
         return
     folder = Path(os.path.realpath(cwd))
-    turn.folders[folder] = None
     with _LOCK:
-        if folder in _KNOWN:
+        if folder in turn.folders:
             return
-    found = scan(folder, since=time.time() + 3600)        # nothing is new from a time to come: the inventory only
+        seen = _KNOWN.get(folder)
+        if seen is not None:
+            turn.folders[folder] = _copy(seen)
+            return
+    looked = time.time()
+    found = scan(folder, since=looked + 3600)        # nothing is new from a time to come: the inventory only
     with _LOCK:
-        if folder not in _KNOWN:
-            _remember(_KNOWN, folder, found.repositories)
+        seen = _KNOWN.get(folder)
+        if seen is None:
+            seen = _Seen(found.repositories, looked)
+            _remember(_KNOWN, folder, seen)
+        turn.folders.setdefault(folder, _copy(seen))
 
 
-def _check(folder: Path, since: float) -> tuple[list[Item], str]:
+def _check(folder: Path, seen: _Seen, started: float) -> tuple[list[Item], str, bool]:
+    """One folder at a turn's end: what is new since Arslan last looked (or the turn started, if earlier), judged
+    against the inventory as the turn first saw it, with what still waits; the walk's `partial`, and whether a card
+    must say it with nothing else to name (once, until a walk completes again)."""
+    looked = time.time()
     with _LOCK:
-        known = _KNOWN.get(folder)
         waiting = dict(_WAITING.get(folder, {}))
-    found = scan(folder, since, known)
-    items = {item.path: item for item in found.items}
-    for path, item in waiting.items():           # still there and the same file: it comes back
+        kept = dict(_KEPT.get(folder, {}))
+    found = scan(folder, min(started, seen.looked) - _SLACK_S, seen.known)
+    items = {item.key: item for item in found.items if kept.get(item.key) != item.identity}
+    for key, item in waiting.items():           # still there and the same file: it comes back
         try:
-            same = _identity(os.lstat(path)) == item.identity
+            same = _identity(os.lstat(item.path)) == item.identity
         except OSError:
             same = False
-        if same and path not in items:
-            items[path] = item
-    shown = list(items.values())[:_ITEMS_MAX]
+        if same and key not in items:
+            items[key] = item
     with _LOCK:
-        _remember(_KNOWN, folder, found.repositories)
-        if shown:
-            _remember(_WAITING, folder, {item.path: item for item in shown})
+        last = _KNOWN.get(folder)
+        known = found.repositories
+        if found.partial and last is not None and last.known is not None:
+            known = known | last.known                 # a short walk drops nothing it didn't see
+        told = bool(found.partial) and last is not None and last.partial_told
+        _remember(_KNOWN, folder, _Seen(known, looked, partial_told=bool(found.partial)))
+        if items:
+            _remember(_WAITING, folder, dict(items))
         else:
             _WAITING.pop(folder, None)
-    return shown, found.partial
+    return list(items.values()), found.partial, bool(found.partial) and not told
 
 
 def _card(conversation: str, folder: Path, items: list[Item], partial: str) -> dict:
     from server.ws import protocol
-    paths = frozenset(item.path for item in items)
+    shown = items[:_ITEMS_MAX]
     with _LOCK:
-        for card_id, (where, who, named) in list(_CARDS.items()):
+        for card_id, (where, who, _named) in list(_CARDS.items()):
             if where == folder and who == conversation:
                 del _CARDS[card_id]                    # the newer card replaces the one still waiting
         card_id = secrets.token_hex(16)
-        _CARDS[card_id] = (folder, conversation, paths)
+        _CARDS[card_id] = (folder, conversation, {item.key: item for item in shown})
         while len(_CARDS) > 4 * _FOLDERS_MAX:
             del _CARDS[next(iter(_CARDS))]
     return protocol.sandbox_card(card_id, "git_hooks", folder=_inert(str(folder)),
-                                 items=[item.shown(folder) for item in items], partial=partial)
+                                 items=[item.shown(folder) for item in shown], partial=partial,
+                                 more=len(items) - len(shown))
 
 
-async def finish(token: contextvars.Token | None, conversation_id: str | None, emit) -> None:
-    """The turn ended (however it ended): each folder a command ran in is checked once, and a card shown for what is
-    new or still waiting. Never raises but for a stop; a failure is logged and the turn ends as it would."""
+def end(token: contextvars.Token | None) -> _Turn | None:
+    """The turn ended (however it ended): it is no longer the current turn, at once and without waiting, so nothing
+    later in the turn's ending can leave it set (tool_loop.run_native calls this first and `check` last)."""
     if token is None:
-        return
+        return None
     turn = _TURN.get()
     _TURN.reset(token)
     if turn is not None:
-        turn.done = True         # a job started in this turn, with a copy of its context, checks for itself
-    if turn is None or not turn.folders:
+        with _LOCK:
+            turn.done = True     # a job started in this turn, with a copy of its context, checks for itself
+    return turn
+
+
+async def check(turn: _Turn | None, conversation_id: str | None, emit) -> None:
+    """Each folder the ended turn's commands ran in is checked once, and a card shown for what is new or still
+    waiting, or for a walk that stopped short. Never raises but for a stop; a failure is logged and the turn ends as
+    it would. A folder a skipped check leaves is looked at from its last check at the next turn's end there."""
+    if turn is None:
         return
+    with _LOCK:
+        folders = list(turn.folders.items())
     import asyncio
-    for folder in turn.folders:
+    for folder, seen in folders:
         try:
-            items, partial = await asyncio.to_thread(_check, folder, turn.started - _SLACK_S)
-            if items:
+            items, partial, tell = await asyncio.to_thread(_check, folder, seen, turn.started)
+            if items or tell:
                 emit(_card(conversation_id or "", folder, items, partial))
         except Exception:  # noqa: BLE001 — the check is a notice: it never changes how the turn ends
             log.warning("the end-of-turn git check failed in %s", folder, exc_info=True)
+
+
+async def finish(token: contextvars.Token | None, conversation_id: str | None, emit) -> None:
+    """`end` then `check`, for a caller with nothing in between."""
+    await check(end(token), conversation_id, emit)
 
 
 class NotPending(Exception):
@@ -374,13 +501,27 @@ class NotPending(Exception):
 
 
 def answer(card_id: str, keep: bool) -> None:
-    """The user's click (only `POST /sandbox/git-cards/{card_id}` calls it). "Keep it": what the card named is no
-    longer waiting. "I'll delete it": nothing is deleted; it stays waiting and comes back while it is there."""
+    """The user's click (only `POST /sandbox/git-cards/{card_id}` calls it). "Keep it": what the card showed is no
+    longer waiting, each only while it is still the file the card showed (one changed since stays, and comes back as
+    it is now). "I'll delete it": nothing is deleted; what the card showed waits and comes back while it is there."""
     with _LOCK:
         card = _CARDS.pop(card_id, None)
         if card is None:
             raise NotPending(card_id)
-        folder, _, paths = card
-        if keep and folder in _WAITING:
-            for path in paths:
-                _WAITING[folder].pop(path, None)
+        folder, _, shown = card
+        waiting = _WAITING.get(folder)
+        if keep:
+            kept = _KEPT.get(folder)
+            if kept is None:
+                kept = {}
+                _remember(_KEPT, folder, kept)
+            for key, item in shown.items():
+                if waiting is not None and key in waiting and waiting[key].identity == item.identity:
+                    del waiting[key]
+                    kept[key] = item.identity
+            return
+        if waiting is None:
+            waiting = {}
+            _remember(_WAITING, folder, waiting)
+        for key, item in shown.items():
+            waiting.setdefault(key, item)

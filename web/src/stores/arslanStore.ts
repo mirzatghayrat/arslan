@@ -852,12 +852,20 @@ function makeActions(set: SetState, get: GetState) {
           if (frame.kind === "git_hooks") {
             // #1266 row 12: a turn's git hooks card. One per card id; a newer one for the same folder replaces the
             // one still open there (the server let it go too).
-            const entries = Array.isArray(frame.items) ? frame.items.filter((e): e is GitHooksCardEntry =>
-              !!e && typeof e === "object" && typeof e.path === "string" && typeof e.kind === "string") : [];
+            // Only the fields the card shows, each checked: a string, a list of strings, a count.
+            const entries: GitHooksCardEntry[] = (Array.isArray(frame.items) ? frame.items : []).flatMap((e) => {
+              if (!e || typeof e !== "object" || typeof e.path !== "string" || typeof e.kind !== "string") return [];
+              const lines = Array.isArray(e.lines) ? e.lines.filter((l): l is string => typeof l === "string") : [];
+              return [{ kind: e.kind, path: e.path, ...(typeof e.target === "string" && e.target ? { target: e.target } : {}),
+                ...(lines.length ? { lines } : {}), ...(e.cut === true ? { cut: true } : {}) }];
+            });
             const folder = typeof frame.folder === "string" ? frame.folder : "";
-            if (!id || !entries.length || state.items.some((it) => it.sandboxCard?.cardId === id)) break;
+            const partial = typeof frame.partial === "string" ? frame.partial : "";
+            const more = typeof frame.more === "number" && frame.more > 0 ? Math.floor(frame.more) : 0;
+            // A card names something, or says the walk stopped short (with nothing else to name).
+            if (!id || (!entries.length && !partial) || state.items.some((it) => it.sandboxCard?.cardId === id)) break;
             const card: SandboxCardItem = { cardId: id, kind: "git_hooks", folder, entries, state: "open",
-              ...(typeof frame.partial === "string" && frame.partial ? { partial: frame.partial } : {}) };
+              ...(partial ? { partial } : {}), ...(more ? { more } : {}) };
             const shut = state.items.map((it) => it.sandboxCard?.kind === "git_hooks" && it.sandboxCard.state === "open"
               && it.sandboxCard.folder === folder ? { ...it, sandboxCard: { ...it.sandboxCard, state: "dismissed" as const } } : it);
             set({ items: [...shut, { id: nextClientId(), kind: "sandbox", role: "arslan", content: "", sandboxCard: card }] });

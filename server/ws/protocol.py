@@ -219,14 +219,15 @@ def propose_enroll_node(*, call_id: str, name: str, host: str, user: str,
 
 def sandbox_card(card_id: str, kind: str, *, host: str | None = None,
                  addresses: list[str] | None = None, folder: str | None = None,
-                 items: list[dict] | None = None, partial: str = "") -> dict[str, Any]:
+                 items: list[dict] | None = None, partial: str = "", more: int = 0) -> dict[str, Any]:
     """SBX settings (the mock the user OK'd with A): the sandbox stopped a command, and the chat says why. Emitting this
     changes NOTHING. `kind` "certificates": its certificate check failed with "Allow system certificate checks in the
     sandbox" off, and the card's button opens Settings at that switch. "lan_device": the proxy refused a device on the
     LAN; the card shows `host` (when it was asked for by name) and `addresses` exactly as "Trust this device" pins them,
     and the click is answered over REST by `card_id` (trusted_devices.answer). "git_hooks" (#1266 row 12): at a turn's
     end, the git hooks and repositories new in the work `folder` (`git_turn_check`): each item's kind, path, target and
-    first lines, inert text; `partial` when the walk stopped short; "Keep it" or "I'll delete it" is answered over REST
+    start (`cut` when it is only the start), inert text; `more`, how many more wait past the card's; `partial` when the
+    walk stopped short; "Keep it" or "I'll delete it" is answered over REST
     by `card_id` (git_turn_check.answer). The Mac window's frame only: the Bridge's FrameMapper drops a type it doesn't
     know, and the socket answers no frame for it."""
     frame: dict[str, Any] = {"type": "sandbox_card", "card_id": card_id, "kind": kind}
@@ -234,6 +235,8 @@ def sandbox_card(card_id: str, kind: str, *, host: str | None = None,
         frame.update(folder=folder or "", items=list(items or []))
         if partial:
             frame["partial"] = partial
+        if more > 0:
+            frame["more"] = more
     if kind == "lan_device":
         frame["addresses"] = list(addresses or [])
         if host:

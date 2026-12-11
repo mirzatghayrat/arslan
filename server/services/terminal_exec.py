@@ -470,23 +470,24 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         # children included, instead of running on where nobody sees it.
         _kill_group(proc)
         await asyncio.shield(_reap_then_cancel(tasks))
-        if end_group:
-            await asyncio.shield(_end_group(proc))       # #1188
+        if git_config_ok or end_group:
+            await asyncio.shield(_end_group(proc))       # HR-1b: nothing runs on under the lift; #1188
         raise
     if pending:
         timed_out = True
         _kill_group(proc)
         _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
         await _cancel(pending)
+    left_running = await _end_group(proc) if git_config_ok else False      # HR-1b: the lift ends with the command
     unread_left = False
-    if UNREAD.get():
+    if UNREAD.get() and not git_config_ok:
         # #1149 review: a command Arslan can't read leaves nothing running in its group, where it could later find a
         # port Arslan opened after it started. One that moves to a group or session of its own (`set -m`, setpgid,
         # setsid) escapes this.
         unread_left = await _end_group(proc)
     # #1188: a verify run leaves nothing running in its group, which could keep writing its area while it is removed.
     # One that moves to a group or session of its own escapes this; it keeps the run's profile (its area, offline).
-    private_left = await _end_group(proc) if end_group else False
+    private_left = await _end_group(proc) if end_group and not git_config_ok else False
     full_out = out_buf.data().decode("utf-8", errors="replace")
     full_err = err_buf.data().decode("utf-8", errors="replace")
     stdout, cut_out = clip(fold_repeats(full_out))
@@ -521,8 +522,15 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["ended_left_running"] = True
     if unread_left and not timed_out:       # #1149 round 2: told what was ended
         result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
+    if left_running and not timed_out:
+        result["note"] = f"{result.get('note') or ''} {GIT_CONFIG_LEFT_NOTE}".strip()
     await _tell_left(result, proc.pid, env.get("ARSLAN_COMMAND_ID"), began)
     return result
+
+
+#: HR-1b (#1266 row 12 review): under the git_config lift nothing the command started runs on after it, with the lift.
+GIT_CONFIG_LEFT_NOTE = ("Arslan stopped what this command left running: under the git_config permission nothing may run on "
+                        "after the command.")
 
 
 #: #1194 audit: the check's own threads, so a slow `ps` never holds the shared default executor.
