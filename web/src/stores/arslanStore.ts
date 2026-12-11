@@ -35,6 +35,9 @@ export type CardApply = { busy: boolean; error?: string;
 
 interface ArslanState {
   items: ArslanThreadItem[];
+  /** #1266 (audit P2 on #1270): the server said mid-turn that undo is off (or back) for this conversation; `n` is new
+   *  each time, so the mode strip shows it before the change it was learnt for (`usePermissionMode`). */
+  undoOffPush: { n: number; undoOff: boolean } | null;
   streaming: boolean;
   streamingText: string;
   /** K8a (2026-11-03): what this reply showed and then replaced (stream_restart frames), in order. */
@@ -320,9 +323,12 @@ function _approvalNotice(state: { jobs: Record<string, JobCard>; jobNotice: { se
 
 const JOB_TOOLS = new Set(["start_background_work", "background_status", "stop_background_work"]);
 
+let _undoOffPushes = 0;
+
 function initialData() {
   return {
     items: [] as ArslanThreadItem[],
+    undoOffPush: null as { n: number; undoOff: boolean } | null,
     streaming: false,
     streamingText: "",
     streamingDrafts: [] as EarlierDraft[],
@@ -783,6 +789,9 @@ function makeActions(set: SetState, get: GetState) {
               planProposal: { projectId: frame.project_id, id: frame.proposal_id, diff: frame.diff, reason: frame.reason,
                 cleared: frame.cleared } }],
           });
+          break;
+        case "permission_mode_changed":
+          set({ undoOffPush: { n: ++_undoOffPushes, undoOff: frame.undo_off } });
           break;
         case "lesson_learned":
           set({

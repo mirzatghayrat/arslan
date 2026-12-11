@@ -743,10 +743,24 @@ async def mode_for(conversation_id: str | None, *, check_save: bool = False) -> 
     reason = await _fallback(check_save) if chosen == "ask_risky" else ""
     if conversation_id and check_save and not reason and execution_context.current_run_id() is not None:
         undo_off = await _undo_off()
-        (_NO_CHECKPOINT.add if undo_off else _NO_CHECKPOINT.discard)(conversation_id)
+        if undo_off != (conversation_id in _NO_CHECKPOINT):
+            (_NO_CHECKPOINT.add if undo_off else _NO_CHECKPOINT.discard)(conversation_id)
+            _tell_windows(conversation_id, undo_off)
     else:
         undo_off = conversation_id in _NO_CHECKPOINT
     return Mode("ask" if reason else chosen, chosen, reason, undo_off=undo_off)
+
+
+def _tell_windows(conversation_id: str, undo_off: bool) -> None:
+    """#1266, audit P2 on #1270 (a): a save-checking read runs before the change it is for (a write's card, the command
+    gate), so the windows open on the conversation hear that undo is off (or back) then, and show the notice before
+    that change, in the first turn too; they used to learn it only when the turn ended. A frame to every window on the
+    conversation (`run_registry`); none open, nothing is sent (the next read of the mode shows it)."""
+    from server.services import run_registry
+    try:
+        run_registry.make_emit(conversation_id)({"type": "permission_mode_changed", "undo_off": undo_off})
+    except Exception:  # noqa: BLE001 — a notice never stops the change; the window reads the mode at the turn's end
+        logger.warning("permission mode: telling the windows failed", exc_info=True)
 
 
 async def _chosen(conversation_id: str | None) -> str:

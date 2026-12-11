@@ -5,6 +5,7 @@ executor. A gate answers with the refusal to record (enrolling, with its card's 
 is `command_gate.check`, which answers with its plan instead."""
 from __future__ import annotations
 
+import os
 import re
 import uuid
 from pathlib import Path
@@ -59,10 +60,14 @@ async def _undo_covers_writes(conversation_id: str | None, path: str, attended: 
     as the working folder) keeps the card; under Full access the ladder (`decide`) answers it anyway. Only with someone to
     ask (`attended`): with nobody to ask the write in the user's folder stays refused and listed (SECURITY.md, S1 U14
     b), since the run's own folder and the one the file tools write in differ there. Not in "Ask every step" or plan
-    mode. Undo that can't save the folder asks nothing more (row 3's notice says so). Read with the save checked, as
-    the write's own card did. A write let through writes its ledger row, decided by the mode, as `decide` did for it
-    before. Unknown counts as no."""
-    from server.services import background_jobs, permissions
+    mode. Read with the save checked, as the write's own card did. A write let through writes its ledger row, decided by
+    the mode, as `decide` did for it before. Unknown counts as no.
+
+    Where undo can't save the folder (over the file or size cap, another volume, low disk, or the save failed: #1266,
+    audit P2 on #1270), a write over a file that exists isn't covered, so it asks its card, as main did there (it
+    fell back to "Ask every step"); a new file is covered (nothing of the user's is lost: undo would only remove it).
+    Claude Code keeps each file its edit tools change whatever the project's size; that per-file undo is a follow-up."""
+    from server.services import background_jobs, checkpoints, execution_context, permissions
     if not attended or permissions.current_asker() is None:
         return False
     try:
@@ -70,12 +75,29 @@ async def _undo_covers_writes(conversation_id: str | None, path: str, attended: 
         if state.mode not in ("ask_risky", "full_access"):
             return False
         root = await _workspace_root_or_none()
+        if root is None:
+            return False
+        if await checkpoints.save_blocked(execution_context.current_run_id(), root) and _names_a_file(root, path):
+            return False
     except Exception:  # noqa: BLE001 — fails closed: the write asks its card
         return False
     await permissions.record_standing(
         permissions.Request(kind="workspace_write", target=str(root) if root else "*", detail=path,
                             title=f"Let Arslan write in {root.name if root else 'the workspace'}?"),
         permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()), by="mode")
+    return True
+
+
+def _names_a_file(root, path: str) -> bool:
+    """Whether the file tools' `path` (relative to the working folder, `~` or absolute) names something that exists: a
+    link too, a broken one included. A path that can't be read counts as yes (the write asks)."""
+    try:
+        target = Path(path).expanduser()
+        os.lstat(target if target.is_absolute() else Path(root) / target)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, RuntimeError):     # `os.path.lexists` would read these as "no file"
+        return True
     return True
 
 
