@@ -72,7 +72,7 @@ def test_a_link_swapped_in_between_the_look_and_the_chmod_gets_nothing_chmodded(
     area = root / "area"
     area.mkdir()
     os.chmod(area, 0o000)
-    loose.extend([target, root / "moved"])
+    loose.extend([target, area, root / "moved"])           # area too: a run where the swap never happens leaves it 000
     real_stat, swapped = os.stat, []
 
     def stat_then_swap(name, *a, **k):
@@ -90,7 +90,8 @@ def test_a_link_swapped_in_between_the_look_and_the_chmod_gets_nothing_chmodded(
 
 
 @pytest.mark.skipif(ROOT, reason="root opens a mode-000 folder anyway")
-def test_where_chmod_can_t_skip_links_the_refusal_names_the_real_cause(monkeypatch, tmp_path, loose):
+@pytest.mark.parametrize("raised", [NotImplementedError, ValueError])
+def test_where_chmod_can_t_skip_links_the_refusal_names_the_real_cause(monkeypatch, tmp_path, loose, raised):
     root = tmp_path / "root"
     root.mkdir(mode=0o700)
     area = root / "area"
@@ -101,11 +102,27 @@ def test_where_chmod_can_t_skip_links_the_refusal_names_the_real_cause(monkeypat
 
     def no_lchmod(path, mode, *a, follow_symlinks=True, **k):
         if not follow_symlinks:
-            raise NotImplementedError("chmod: follow_symlinks unavailable on this platform")
+            raise raised("chmod: can't skip links here")
         return real_chmod(path, mode, *a, follow_symlinks=follow_symlinks, **k)
     monkeypatch.setattr(command_sandbox.os, "chmod", no_lchmod)
     with pytest.raises(OSError, match="of ours that can't be read or put right"):
         command_sandbox.cache_environment(area)
+
+
+@pytest.mark.skipif(ROOT, reason="root writes a read-only folder anyway")
+@pytest.mark.parametrize("mode", [0o500, 0o600, 0o400])
+def test_a_folder_of_ours_left_without_write_or_search_is_made_0700_too(tmp_path, loose, mode):
+    """The max review on #1265: the check was `& 0o077`, so 0500/0600/0400 stayed as they were and the command started
+    but its tools couldn't write their caches."""
+    root = tmp_path / "root"
+    root.mkdir(mode=0o700)
+    area = root / "area"
+    area.mkdir()
+    os.chmod(area, mode)
+    loose.append(area)
+    command_sandbox.cache_environment(area)
+    assert _mode(area) == 0o700
+    (area / "written").write_text("ok")
 
 
 # ── under real seatbelt ──────────────────────────────────────────────────────
