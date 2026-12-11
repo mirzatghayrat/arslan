@@ -96,7 +96,9 @@ async def _push_card(monkeypatch, folder: Path | None, command: str = "git push"
     with permissions.asking_with(asker):
         assert await command_confirm.Confirmations("c1").command(command, []) is True
     [frame] = asker.frames
-    assert frame["type"] == "propose_run_command" and frame["rules"] == ["git-push"] and frame["options"] == ["once"]
+    # #1266 row 6: a push in a work folder also offers "Always" in this project (test_1266_always_allow)
+    assert frame["type"] == "propose_run_command" and frame["rules"] == ["git-push"]
+    assert frame["options"] == (["once", "always"] if folder is not None else ["once"])
     return frame
 
 

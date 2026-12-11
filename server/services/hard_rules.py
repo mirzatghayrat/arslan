@@ -150,6 +150,8 @@ RUN_LATER: tuple[HardRule, ...] = (
 )
 
 NEVER_AUTO: tuple[HardRule, ...] = (
+    # #1266 row 6: no grant, mode or classifier answers these; the user's own "Always allow in this project" on the
+    # command's card does, for that exact command in that folder (`approvals.command_rule`), as a rule always could.
     HardRule("once-only-rules", "once-only", "permissions", f"{_PERMS}:_find_standing",
              _T + "test_s4a_outside_remote.py::test_a_layer_two_card_still_asks_under_the_grant_and_a_no_writes_no_grant_row",
              rules=NEVER_AUTO_RULES),

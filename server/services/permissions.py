@@ -92,7 +92,8 @@ _WINDOW_SCOPE_ONLY = frozenset({"outside"})
 # v0.1.66 (remembered sites): kinds whose "Always" only a Mac window may give. It covers every conversation, so it is
 # given only where the whole card is in front of the user: the island and the phone give their first choice, and the
 # Inbox's "Always allow" refuses it (`always_from`).
-_WINDOW_ALWAYS_ONLY = frozenset({"network"})
+_WINDOW_ALWAYS_ONLY = frozenset({"network",
+                                 "command"})    # #1266 row 6: a command's "Always", in this project
 # S4a (⓪Plan review, fix 3 and follow-up C): kinds that `decide` and `decide_many` always ask with a card, even where a
 # stored grant would answer: the caller reads the grant itself (`standing`) and writes its row when its step runs (the
 # tool loop's outside grant). Keyed on the kind, so no caller can forget it. The card's own choices are unchanged.
@@ -189,6 +190,10 @@ class Request:
     #: command. Set by `approvals._command_request` only for a lifted run-later command card (a command that writes a
     #: file that runs later, outside the sandbox). HR-2a's `run_later` kind (#851) covers the file tools' card.
     never_joined: bool = False
+    #: #1266 row 6: the target "Always" stores, and a rule is looked up under, when it isn't `target`: a command card's
+    #: key for this exact command in this project (`approvals.command_rule`), while `target` keeps what a grant and
+    #: the hard rules read (`rules:…`, `text:…`, `unsandboxed:*`). "" → `target`.
+    rule_target: str = ""
     #: TITLE1: how the texts the model reads name this step, when not as the card does. An MCP card shows
     #: the server's label as installed; the model reads it as a label (`label_of`). "" → `title`.
     model_title: str = ""
@@ -492,11 +497,16 @@ async def _find_standing(db, req: Request, ctx: Context):
         return None, None, None
     # Only a kind whose card offers "Always" has rules: a stray row for any other is not one. A `network` rule is a
     # remembered site, one listable host (#1103 review P3): a stray `network:*` row never answers S2a-1's whole-network
-    # card, nor one for an address or a public suffix.
-    rule = (await permission_store.find_rule(db, req.kind, req.target)
-            if req.kind not in _NEVER_ALWAYS and (req.kind != "network" or _a_site(req.target)) else None)
+    # card, nor one for an address or a public suffix. #1266 row 6: a `command` rule is one exact command in one
+    # project (`cmd:` keys, `approvals.command_rule`): never a stray `rules:`, `text:` or `unsandboxed:*` row.
+    key = req.rule_target or req.target
+    rule = (await permission_store.find_rule(db, req.kind, key)
+            if req.kind not in _NEVER_ALWAYS and (req.kind != "network" or _a_site(key))
+            and (req.kind != "command" or key.startswith("cmd:")) else None)
     if rule is not None:
         return Decision(True, "rule", "always"), rule, None
+    if req.kind == "command" and req.target.startswith("rules:"):
+        return None, None, None     # a layer ② card offers no "In this conversation": no grant answers it (S2a-2)
     grant = await permission_store.find_grant(db, ctx.conversation_id, ctx.task_id, req.kind, req.target)
     if grant is not None:
         return Decision(True, "grant", "task" if grant.task_id else "conversation"), None, grant
@@ -623,7 +633,7 @@ def _always_set(req: Request) -> list[list[str]]:
     """What "Always" stores for this request: [kind, target, label] each. An entry of
     `remember_as` without a label stores `always_label`."""
     return [[kind, target, label[0] if label else req.always_label]
-            for kind, target, *label in req.remember_as or ((req.kind, req.target),)]
+            for kind, target, *label in req.remember_as or ((req.kind, req.rule_target or req.target),)]
 
 
 def always_from(extra) -> list[tuple[str, str, str]]:

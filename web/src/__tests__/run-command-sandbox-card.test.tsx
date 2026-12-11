@@ -16,6 +16,20 @@ import AdvancedSection from "../components/settings/AdvancedSection";
 
 afterEach(() => cleanup());
 
+describe("#1266 row 6: Always allow in this project", () => {
+  it("a command card offers Always with its own label, and In this conversation keeps its plain words", () => {
+    const onConfirm = vi.fn();
+    render(<RunCommandCard callId="c9" pretty="npm publish" summary={serverSummary("npm publish")} permKind="command"
+                           rules={["publish"]} options={["once", "conversation", "always"]}
+                           alwaysLabel="“npm publish”, exactly as written, in /p" onConfirm={onConfirm} onCancel={vi.fn()} />);
+    expect(screen.getByTestId("runcmd-scope-conversation").parentElement).toHaveTextContent(/^kit\.scope\.conversation$/);
+    expect(screen.getByTestId("runcmd-scope-always").parentElement).toHaveTextContent("kit.scope.always");
+    fireEvent.click(screen.getByTestId("runcmd-scope-always"));
+    fireEvent.click(screen.getByTestId("runcmd-run"));
+    expect(onConfirm).toHaveBeenCalledWith("c9", "always");
+  });
+});
+
 describe("RunCommandCard sandbox questions", () => {
   it("asking to leave says so, and its \"In this conversation\" is for this conversation", () => {
     const onConfirm = vi.fn();

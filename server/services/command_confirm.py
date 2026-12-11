@@ -182,9 +182,11 @@ class Confirmations:
         # leads with the code's reading of it, as on the card that leaves the sandbox.
         unsandboxed = outside or let_out or (ask_all and not rules
                                              and await approvals.runs_unsandboxed(self.conversation_id))
+        remember = await _remembered(self.conversation_id, shell, rules, cwd, network=network, run_later=run_later,
+                                     delete=delete, unsandboxed=unsandboxed, lang=lang)      # #1266 row 6
         request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
-                                             delete_mode=delete, run_later=run_later)
+                                             delete_mode=delete, run_later=run_later, remember=remember)
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
         # S2a-3 step 4b: the card keeps this folder while it waits (`approvals.open_card`), so the island reads it from
@@ -196,6 +198,47 @@ class Confirmations:
         finally:
             approvals.CARD_FOLDER.reset(token)
         return decision.allowed
+
+
+#: #1266 row 6: rules whose card never offers "Always": a delete outside the work folder is permanent and its targets
+#: are read anew each time; `outside-reach` is how a card names launchctl (which only the user's own click starts);
+#: a command Arslan can't read can't be shown whole (what it downloads or decodes changes under the same text).
+NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable"})
+
+
+async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, network: bool, run_later, delete: str,
+                      unsandboxed: bool, lang: str) -> tuple[str, str]:
+    """#1266 row 6 (the user's decision of 2026-12-12, as Claude Code's "Yes, and don't ask again" for a command,
+    remembered per project): (key, label) when this command card may offer "Always allow in this project"
+    (`approvals.command_rule`), else ("", ""). Never:
+      - with nobody to ask, or for a sub-session's card (shown in its commander's window, the command written from a
+        brief the model wrote: the widest scope with the least context, as a site's "Always", #1103);
+      - with no work folder known (no project to key it to);
+      - for a card that also asks for the network after outside content (`network`), or for a command whose text names
+        a host only outside content named (`net_policy.judge`: outside content can steer where it sends);
+      - for a delete the gate couldn't place inside the work folder (`delete`), or a rule in `NEVER_REMEMBERED`;
+        nor for a write into a file that runs later, whose card stays one click per write (HR-3): the request
+        drops the key there (`approvals._command_request`);
+      - for anything naming launchctl, or an approved plain osascript or Shortcut that runs bare (its card is this
+        once: a Shortcut can't be inspected);
+      - nor for money, which is never a command card (`permissions._ONCE_ONLY`).
+    Remote commands and the card that leaves the sandbox are other kinds and don't reach here."""
+    import os
+    import re
+    from server.orchestrator import untrusted
+    from server.services import approvals, net_policy, permissions, task_service
+    if (cwd is None or network or delete or permissions.current_asker() is None
+            or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
+            or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell)):
+        return "", ""
+    try:
+        seen = untrusted.external_seen()
+        for host in net_policy.command_hosts(shell):
+            if await net_policy.judge(host, conversation_id, turn_seen=seen) == "outside_only":
+                return "", ""
+        return approvals.command_rule(os.path.realpath(cwd), rules, shell, unsandboxed, lang)
+    except Exception:  # noqa: BLE001 — unreadable: this time only, as before
+        return "", ""
 
 
 #: HR-2b: what the push card says when the outgoing files couldn't be read (the card still shows: fails closed).
