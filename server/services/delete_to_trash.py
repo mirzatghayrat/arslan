@@ -775,13 +775,15 @@ def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
         import logging
         logging.getLogger(__name__).exception("reach: the delete reader failed; the line is unsure")
         ctx.unsure = ctx.stopped = True
-    if ctx.plain and (ctx.commands != 1 or ctx.found or ctx.stopped):
+    if ctx.plain and (ctx.commands != 1 or ctx.found or ctx.stopped or _HIDDEN.search(command)):
         # #1266 review 5 (redesign, narrower): outside the working folder the card is only for a line that is one
         # plain delete, read whole. A `find` there is judged by its start, never by what its expression, `-follow`
         # or an `-exec` operand (`{}/..`, `x*/`) reaches; another command on the line may change what a path is
         # before the delete runs (`ln -s ~ x && rm -rf x/`); a line the reader stopped reading may hold either (a target
         # it can't follow, `"$X"`, keeps main's card for that target and leaves the others as they are). Those
-        # are refused, as main refused every delete outside.
+        # are refused, as main refused every delete outside. Review 6: a command can hide where the reader doesn't
+        # count one (a `$(…)` inside `$((…))` or `${…}`, a variable's value evaluated as arithmetic, `$((x))` with
+        # x='a[$(ln …)]'), so a line with any substitution or arithmetic syntax (`_HIDDEN`) gets no outside card.
         ctx.critical.extend(shown + ALONE for shown in ctx.plain)
     return Reach(tuple(ctx.outside), tuple(ctx.held), ctx.unsure, tuple(ctx.critical))
 
@@ -879,14 +881,16 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, cond: 
     assigned = {m.group(1) for w in words if (m := _ASSIGN.match(w.text))} & _STATE
     if not names:
         ctx.changed |= assigned                     # `HOME=x;`: from here on, `~` (or a bare `cd x`) isn't read
+        ctx.commands += 1                           # #1266 review 6: an assignment is a command of the line too
         return here, False
     first = names[0]
     name = os.path.basename(first.text)
     if name in _LOST or first.brace:
         return here, True
     alone = before in ("|", "|&") or after in ("|", "|&", "&")    # a pipeline's part or a background job: a subshell
-    if name not in ("cd", "pushd", "popd"):
+    if first.text not in ("cd", "pushd", "popd"):
         ctx.commands += 1                           # #1266 review 5: an outside delete gets its card only alone
+                                                    # (review 6: `./cd` is a program, not the builtin)
     if name in ("export", "declare", "typeset", "readonly", "local", "unset"):
         ctx.changed |= {(m.group(1) if (m := _ASSIGN.match(w.text)) else w.text) for w in names[1:]} & _STATE
         return here, False
@@ -1107,6 +1111,10 @@ ESCAPED = " (written with $'…' escapes)"
 #: #1266 review 4: how it marks an outside pattern it doesn't follow (`_judge`), and what that is.
 UNFOLLOWED = " (a pattern Arslan doesn't follow outside the working folder)"
 _UNFOLLOWED = re.compile(r"[\[\]{}]")
+#: #1266 review 6: substitution or arithmetic syntax anywhere in the line's text (quoted, in a heredoc, nested): `$(`
+#: (and `$((`), `$[`, or a `${…}` other than a plain `${NAME}`. A backquote alone is read as a subshell and counted;
+#: one the reader can't see sits inside one of these.
+_HIDDEN = re.compile(r"\$\(|\$\[|\$\{(?![A-Za-z_][A-Za-z0-9_]*\})")
 #: #1266 review 5: how it marks an outside target on a line that isn't one plain delete (`reach`).
 ALONE = " (outside the working folder, only a delete on its own line is asked)"
 

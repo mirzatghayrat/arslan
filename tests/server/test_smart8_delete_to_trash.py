@@ -605,7 +605,7 @@ _ROUND3 = [
     # #1266 review 5: outside, a delete beside another command or in a `find` is refused (critical, `ALONE`)
     ("echo $(rm -rf ~/x)", "critical"), ('echo "$(rm -rf ~/x)"', "critical"), ("echo `rm -rf ~/x`", "critical"),
     ("cat <(rm -rf ~/x)", "critical"), ("echo hi > >(rm -rf ~/x)", "critical"),
-    ("x=$(cd ~/Documents && rm -rf old)", "outside"), ("x=$(cd ~/Documents); rm -rf build", "inside"),
+    ("x=$(cd ~/Documents && rm -rf old)", "critical"), ("x=$(cd ~/Documents); rm -rf build", "inside"),
     ("cat <<E\n$(rm -rf ~/x)\nE", "critical"), ("cat <<'E'\n$(rm -rf ~/x)\nE", "inside"),
     ("cat <<-E\n\tE\nrm -rf /tmp/zz-abs", "critical"),                    # R6: a tab before the delimiter ends it
     ("echo $'it\\'s' ; rm -rf ~/x", "critical"),

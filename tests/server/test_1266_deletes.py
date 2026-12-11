@@ -601,3 +601,34 @@ def test_review_5_the_refusal_says_to_run_the_delete_alone(tree, arslan_data):
     work, out = tree
     said = dt.refusal(dt.reach(f"find {out} -name x -delete", work))
     assert "on its own line" in said["error"] and "on its own" in said["note"]
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf {out}/l/ $(( $(ln -s ~ {out}/l) 0 ))",                 # review 6: a command inside arithmetic
+    "rm -rf {out}/l/ $(( `ln -s ~ {out}/l` 0 ))",
+    'rm -rf {out}/l/ "$(( $(ln -s ~ {out}/l) 0 ))"',
+    "rm -rf {out}/l/ ${{u:-$(ln -s ~ {out}/l)}}",                  # inside `${…}`
+    "trash {out}/l/ ${{u:-`ln -s ~ {out}/l`}}",
+    "x='a[$(ln -s ~ {out}/l)]'; rm -rf {out}/l/ $((x))",           # a variable's value evaluated as arithmetic
+    "rm -rf {out}/l/ $[x]",
+    'rm -rf {out}/l/ "${{a[x]}}"',
+    "{{ rm -rf {out}/l/; }} <<E\n$(( $(ln -s ~ {out}/l) 0 ))\nE",  # in a heredoc body
+    'X=~; rm -rf {out}/sub/xa "$X"/',                              # an assignment is a command of the line
+    "./cd; rm -rf {out}/sub/xa",                                   # a program named cd isn't the builtin
+])
+def test_review_6_a_command_hidden_in_substitution_or_arithmetic_syntax_refuses_the_outside_card(tree, arslan_data,
+                                                                                               command):
+    """Review 6: the reader doesn't count a command inside `$((…))`, `${…}` or a variable's arithmetic value, so a
+    line with any substitution or arithmetic syntax gets no outside card (`_HIDDEN`), as main refused."""
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    found = dt.reach(command.format(out=out), work)
+    assert found.critical or found.protected, (command, found)
+
+
+@pytest.mark.parametrize("command", ['rm -rf "${{TMPDIR}}/x" {out}/sub/xa', 'rm -rf "$TMPDIR/x" {out}/sub/xa'])
+def test_review_6_a_plain_variable_is_no_hidden_command(tree, arslan_data, command):
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    found = dt.reach(command.format(out=out), work)
+    assert found.outside and not found.critical, (command, found)
