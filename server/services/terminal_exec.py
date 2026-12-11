@@ -319,6 +319,57 @@ def _pycache():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def _places(cwd: Path, kw: dict) -> tuple[tuple[Path, ...], str]:
+    """#1206: where this command could write other than its work folder, from its sandbox's own writable roots as given
+    here (the run's temp and its commands cache area; no allowed folder is passed), and Arslan's data folder: a git
+    pointer the guard finds leading through one of them is undone (`git_pointers`). With what couldn't be told, for the
+    step to say (rule (a) is off for it), never the command stopped."""
+    from server import config
+    from server.services import command_sandbox, run_temp
+    places: list[Path] = []
+    missing: list[str] = []
+    try:
+        cache = Path(kw["private"]) / "cache" if kw.get("private") else run_temp.cache_area(cwd, kw.get("tmp"))
+        real = Path(os.path.realpath(cwd))
+        places += [Path(r.path) for r in command_sandbox.writable_roots(cwd, kw.get("tmp"), cache)
+                   if r.tag != command_sandbox.DEVICE and Path(os.path.realpath(r.path)) != real]
+    except Exception as exc:  # noqa: BLE001 — said on the step
+        missing.append(f"its temp and cache folders ({type(exc).__name__})")
+    try:
+        places.append(Path(os.path.realpath(config.data_dir())))
+    except Exception as exc:  # noqa: BLE001 — said on the step
+        missing.append(f"Arslan's data folder ({type(exc).__name__})")
+    return tuple(places), "; ".join(missing)
+
+
+async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool, places=()):
+    """`git_config_guard.snapshot` off the loop. #1187 (the audit's P2): a stop that lands while it runs can't stop the
+    thread, so what the snapshot holds is handed over under a lock: to this coroutine when it is still waiting, else
+    released by whichever side finishes last (the thread, or the stop), whatever cancels the wait and whatever
+    becomes of the loop."""
+    import threading
+    from server.services import git_config_guard
+    lock, state = threading.Lock(), {"stopped": False, "saved": None}
+
+    def work():
+        saved = git_config_guard.snapshot(cwd, closed, grant=grant, view=view, places=places)
+        with lock:
+            if not state["stopped"]:
+                state["saved"] = saved
+                return saved
+        git_config_guard.release(saved)
+        return None
+    try:
+        return await asyncio.to_thread(work)
+    except BaseException:
+        with lock:
+            state["stopped"] = True
+            saved, state["saved"] = state["saved"], None
+        if saved is not None:
+            git_config_guard.release(saved)
+        raise
+
+
 async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
     """HR-1b: under the grant, the configs saved (else it runs held, and says so), then put back however it ended.
     D (`viewed`): git's view saved and compared too, with or without the grant; a config with a second name drops the
@@ -326,9 +377,10 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
     the command doesn't start; a check after it that can't finish leaves the repository unresolved (`_put_back`)."""
     from server.services import git_config_guard
     note, saved, failed = "", None, ""
+    places, unknown = _places(cwd, kw)
     for lift in (True, False) if granted else (False,):
         try:
-            saved = await asyncio.to_thread(git_config_guard.snapshot, cwd, kw["closed"], grant=lift, view=viewed)
+            saved = await _snapshot(cwd, kw["closed"], grant=lift, view=viewed, places=places)
             break
         except (git_config_guard.GuardError, OSError) as exc:
             if lift:
@@ -341,6 +393,8 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
                 break
     missing = git_config_guard.incomplete(saved) if saved is not None else {}
     if viewed and (saved is None or missing):
+        if saved is not None:
+            git_config_guard.release(saved)      # #1187 (v5 property 5): it never runs, so nothing is put back
         why = (git_config_guard._unresolved_names(missing) if missing
                else f"the working folder ({failed or 'it could not be read'})")
         return _unchecked(kw["cwd"], kw["sandbox"], f"{note} Arslan couldn't fully check git in {why} before this "
@@ -350,6 +404,10 @@ async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
         result = await _run(**kw)
         result["git_config_note"] = note
         return result
+    if viewed and unknown:                           # #1206 (P3): rule (a) is off for what couldn't be told
+        note = (f"{note} Arslan couldn't tell where this command could write outside the working folder ({unknown}), "
+                "so a git pointer leading there isn't undone after it, and a repository moved there could go with "
+                "that folder. Tell the user.").strip()
     lifted = saved.grant
     if lifted:
         git_config_guard.watch(cwd, kw["closed"])      # review delta 3: checked before every later command
@@ -426,8 +484,13 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
     proxy_port = None
     decided: dict = {}          # #1149 review: whether its profile went online (`command_sandbox.wrapper`)
     if sandbox:
-        cache = run_temp.cache("commands") if private is None else Path(private) / "cache"     # #1188: verify's own
-        env.update(command_sandbox.cache_environment(cache))     # SBX-5 §1c: its own cache
+        # #1188: verify's own; #1190 (PR 2): else the work folder's own area of the commands cache
+        try:
+            cache = run_temp.use_cache_area(cwd, tmp) if private is None else Path(private) / "cache"
+            env.update(command_sandbox.cache_environment(cache))     # SBX-5 §1c: its own cache
+        except OSError as exc:      # #1190 (PR 2): a link or a file where its cache goes: refused, and it says so
+            return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd), "sandbox": "workspace",
+                    "code": "cache_unusable", "error": f"not started: the commands cache isn't usable ({exc})"}
         env.update(command_sandbox.tool_environment(cache))      # E16: uv's and pipx's tool folders
         # SBX-6: online, the sandbox lets TCP out only to Arslan's local proxy, and the child is told to use
         # it (below, with its token); dev servers on loopback are reached directly. No proxy means the profile is offline.
