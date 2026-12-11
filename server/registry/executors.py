@@ -1037,8 +1037,11 @@ class RunCommandExecutor:
         else:
             life = limit
 
-        def start():
-            return terminal_exec.run(command, cwd=cwd, timeout_s=life,
+        async def start():
+            # L6 review: what a foreground call leaves holding its output stops at this call's limit
+            held = terminal_exec.HELD_LIMIT_S.set(limit)
+            try:
+                return await terminal_exec.run(command, cwd=cwd, timeout_s=life,
                                                  offline=terminal_exec.OFFLINE.get() or read_only,
                                                  sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
                                                  or (sandboxed and not terminal_exec.OUTSIDE_SANDBOX.get()),
@@ -1051,6 +1054,8 @@ class RunCommandExecutor:
                                                  walk_root=workspace if in_sub else None,
                                                  open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
                                                  read_only=read_only)
+            finally:
+                terminal_exec.HELD_LIMIT_S.reset(held)
         try:
             # #1193: the recorded folders go to the profile as they are, never resolved again (until it has started)
             with root_pin.carried(pins):
@@ -1069,6 +1074,7 @@ class RunCommandExecutor:
                         raise
                     if future.done():
                         result = future.result()
+                        task.log.discard()          # ended in the foreground: its output is in the result
                     else:
                         background_tasks.to_background(task, moved=not background)
                         result = background_tasks.started_result(task, limit=limit, moved=not background)

@@ -104,10 +104,19 @@ DRAIN_AFTER_KILL_S = 5.0
 # for that process to end (it waited to the time limit), and that process's later output is read and dropped, so it
 # never blocks or dies on a full or closed pipe.
 PIPE_GRACE_S = 1.0
+#: L6 review: the call's time limit, for a command kept past its call (`background_tasks`): what a foreground command
+#: left holding its output is stopped when that limit would have stopped the command (as before #1252's fix).
+HELD_LIMIT_S: contextvars.ContextVar[int | None] = contextvars.ContextVar("terminal_held_limit", default=None)
+#: L6 review: set by the tool loop for a goal's own check (`goal_checks`): it ends in its call, never moved.
+HOST_CHECK: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_host_check", default=False)
+#: L6 review: the groups whose leftovers hold a returned call's output, each stopped at its call's limit
+#: (`_end_held_at`), or at once by `end_held` (Arslan quits, the conversation is deleted).
+_held: dict = {}
 #: #1252: what the model reads when it returned that way. #1208's note (`_tell_left`) says which processes were left.
 HELD_OUTPUT_NOTE = ("Something this command started in the background still holds its output, so the call returned "
-                    "when the shell ended and what that process prints from now on isn't shown. To keep a server or "
-                    "watcher running and read its output, use run_in_background.")
+                    "when the shell ended and what that process prints from now on isn't shown. It is stopped when "
+                    "this call's time limit would have stopped the command. To keep a server or watcher running and "
+                    "read its output, use run_in_background.")
 # L6 (#1266): set by `background_tasks` only, never by the model, for a command it may keep running: where its output
 # also goes as it comes (`background_tasks.Log`), and who is told its process group once it has started.
 OUTPUT_LOG: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_output_log", default=None)
@@ -194,7 +203,7 @@ class _Capped:
 async def _pump(stream: asyncio.StreamReader, into: _Capped, log=None) -> None:
     while chunk := await stream.read(65536):
         into.add(chunk)
-        if log is not None:         # L6: a command Arslan may keep running (`background_tasks.Log`)
+        if log is not None and not into.closed:     # L6: a command Arslan may keep running (`background_tasks.Log`)
             log.write(chunk)
 
 
@@ -226,6 +235,31 @@ def _keep_draining(pending, *buffers: _Capped) -> None:
     for task in pending:
         _draining.add(task)
         task.add_done_callback(_draining.discard)
+
+
+async def _end_held_at(proc, pending, delay: float) -> None:
+    """L6 review: the call's leftovers that hold its output are stopped at its time limit, as the limit stopped them
+    before #1252's fix (the group is Arslan's own: its pipes still open means a process of it may be left)."""
+    _, pending = await asyncio.wait(pending, timeout=max(0.0, delay))
+    if pending and _group_alive(proc.pid):
+        _kill_group(proc)
+
+
+def _hold(proc, pending, delay: float | None) -> None:
+    if delay is None:
+        return
+    ender = asyncio.ensure_future(_end_held_at(proc, set(pending), delay))
+    _held[ender] = (proc, CONVERSATION.get())
+    ender.add_done_callback(lambda done: _held.pop(done, None))
+
+
+def end_held(conversation_id: str | None = None) -> None:
+    """Arslan quits (every conversation) or a conversation is deleted: what its calls left holding output stops now."""
+    for ender, (proc, whose) in list(_held.items()):
+        if conversation_id is None or whose == conversation_id:
+            if _group_alive(proc.pid):
+                _kill_group(proc)
+            ender.cancel()
 
 
 def _kill_group(proc) -> None:
@@ -679,6 +713,16 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         done, _ = await asyncio.wait(tasks[:1], timeout=timeout_s)
         if done:
             _, pending = await asyncio.wait(tasks[1:], timeout=PIPE_GRACE_S)
+            if pending and not _group_alive(proc.pid):
+                # L6 review: no process of its group is left, so a slow loop, not a leftover, kept the output back
+                _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
+            if pending and log is not None and getattr(log, "path", None) is not None:
+                # L6 review: a background task's command ends when its output does (a server it started with `&`
+                # keeps it running, listed and stoppable), within the task's own limit
+                left = None if timeout_s is None else max(0.0, began + timeout_s - time.time())
+                _, pending = await asyncio.wait(pending, timeout=left)
+                if pending:
+                    done = set()
     except asyncio.CancelledError:
         # The job or turn was stopped (from the phone or the window): the command stops with it,
         # children included, instead of running on where nobody sees it.
@@ -695,8 +739,10 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         pending = set()
     ends_group = git_config_ok or end_group or UNREAD.get()
     if pending and not ends_group:
-        held = True                 # #1252: told below; nothing is stopped (#1208 names what was left)
+        held = True                 # #1252: told below; stopped at the call's limit (#1208 names what was left)
         _keep_draining(pending, out_buf, err_buf)
+        limit = HELD_LIMIT_S.get() or timeout_s
+        _hold(proc, pending, None if limit is None else began + limit - time.time())
         pending = set()
     left_running = await _end_group(proc) if git_config_ok else False      # HR-1b: before the put-back
     unread_left = False

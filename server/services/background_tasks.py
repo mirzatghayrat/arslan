@@ -21,7 +21,13 @@ Never moved, and stopped at the time limit as before, because the risk each name
 - a command under the `git_config` permission (HR-1b): the lifted repository config is put back only when it ends;
 - a command Arslan can't read (#1149): what it left is ended when it returns, so it can't later reach a port Arslan
   opened after it started;
+- a command under a once-only app-data grant (SBX-5b): the folder it reopens is for that one call;
+- a goal's own check (`goal_checks`): its verdict is the command's end;
 - `sleep …`, as Claude Code.
+
+A background task's command ends when its output does: a server it started with `&` keeps the task running (listed,
+stoppable, within its limit). A foreground call returns when its shell ends (#1252); what it left holding the output
+is stopped at the call's time limit, or when Arslan quits or the conversation is deleted (`terminal_exec.end_held`).
 
 Only this server's own tasks are listed or stopped: a stop cancels the task's `terminal_exec.run`, which ends the
 process group that call started (`terminal_exec._kill_group`). Crash recovery stops a recorded group only when its
@@ -32,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import codecs
 import contextvars
 import itertools
 import json
@@ -114,6 +121,15 @@ class Log:
         if chunk:
             self._keep_tail(chunk, TAIL_BYTES)
 
+    def discard(self) -> None:
+        """Its command ended in the foreground: nothing of it is kept."""
+        self.closed = True
+        self._head, self._tail, self._tail_len = bytearray(), collections.deque(), 0
+
+    @property
+    def capped(self) -> bool:
+        return self._fd is not None and self.written >= LOG_CAP_BYTES
+
     def memory(self) -> bytes:
         gap = f"\n… [{self.skipped} bytes not kept] …\n".encode() if self.skipped else b""
         return bytes(self._head) + gap + b"".join(self._tail)
@@ -185,6 +201,7 @@ class Task:
     group_started: float | None = None
     cursor: int = 0
     future: asyncio.Future | None = field(default=None, repr=False)
+    ender: asyncio.Task | None = field(default=None, repr=False)
     spawned: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
     @property
@@ -301,6 +318,10 @@ def kept_from_background() -> str | None:
                 "only when it ends")
     if terminal_exec.UNREAD.get():
         return "Arslan can't read this command, so nothing it starts may outlive the call"
+    if terminal_exec.OPEN_ONCE.get() is not None:
+        return "the app folder you opened for it is open for this one call only"
+    if terminal_exec.HOST_CHECK.get():
+        return "a goal's check ends in its call: its verdict is how the command ended"
     return None
 
 
@@ -313,7 +334,7 @@ def started_result(task: Task, *, limit: int, moved: bool) -> dict:
     """What the call returns once its command runs in the background: Claude Code's words for a move."""
     from server.services import terminal_exec
     so_far = ""
-    if moved and task.log.path is not None:
+    if moved and task.log.path is not None and task.log.path.is_file():
         try:
             size = task.log.path.stat().st_size
             with open(task.log.path, "rb") as handle:
@@ -326,11 +347,14 @@ def started_result(task: Task, *, limit: int, moved: bool) -> dict:
             if moved else f"Started in the background as {task.id}.")
     life = (f" It stops after {UNATTENDED_LIFE_S // 60} min in the background: nobody sent this run, so nobody is "
             "watching it." if task.unattended else "")
-    note = (f"{head} Its output goes to {task.log.path}; read what is new with the process tool (action read), or the "
-            f"file with read_file. You'll get a message when it ends.{life} Stop it with the process tool (action "
-            "stop) once it isn't needed.")
+    where = (f"Its output goes to {task.log.path}; read what is new with the process tool (action read), or the file "
+             "with read_file." if task.log.path is not None else "Its output couldn't be saved to a file, so only its "
+             "last lines will be shown when it ends.")
+    note = (f"{head} {where} You'll get a message when it ends.{life} Stop it with the process tool (action stop) once "
+            "it isn't needed.")
     return {"ok": True, "exit_code": None, "background_task": task.id, "state": "running", "moved": moved,
-            "log": str(task.log.path), "stdout": terminal_exec.fold_repeats(so_far), "stderr": "", "cwd": task.cwd,
+            "log": str(task.log.path) if task.log.path is not None else None,
+            "stdout": terminal_exec.fold_repeats(so_far), "stderr": "", "cwd": task.cwd,
             "sandbox": task.mode, "note": note}
 
 
@@ -359,17 +383,25 @@ def to_background(task: Task, *, moved: bool) -> None:
     task.background_at = time.time()
     task.origin = "moved" if moved else "model"
     task.state = "running"
-    task.log.spill()
     if task.unattended:
         task.life_s = UNATTENDED_LIFE_S
+    # Listed and ended by `_ended` first, so a failure below never leaves a command running that nothing tracks
     _tasks[task.id] = task
-    _write_records()
-    _changed(task.conversation_id)
     task.future.add_done_callback(lambda _f: _ending(task))
+    try:
+        task.log.spill()
+    except OSError as exc:      # its log stays in memory (head and tail), shown in the end note
+        logger.warning("background task %s: its log couldn't be written (%s)", task.id, type(exc).__name__)
+    try:
+        _write_records()
+    except OSError as exc:
+        logger.warning("background task %s: not recorded for a crash (%s)", task.id, type(exc).__name__)
+    _changed(task.conversation_id)
 
 
 def _ending(task: Task) -> None:
     ender = asyncio.get_running_loop().create_task(_ended(task), context=contextvars.Context())
+    task.ender = ender
     _enders.add(ender)
     ender.add_done_callback(_enders.discard)
 
@@ -423,8 +455,9 @@ def how_it_ended(task: Task) -> str:
 
 
 def ended_note(task: Task) -> str:
-    return (f"Background command {task.id} (`{task.summary}`): {how_it_ended(task)}. Its whole output is in "
-            f"{task.log.path} (read it with read_file).")
+    where = (f"Its whole output is in {task.log.path} (read it with read_file)." if task.log.path is not None
+             else "Its output wasn't saved to a file.")
+    return f"Background command {task.id} (`{task.summary}`): {how_it_ended(task)}. {where}"
 
 
 def _duration(seconds: float) -> str:
@@ -448,9 +481,13 @@ async def _post(task: Task, note: str) -> None:
     from server.services import run_registry
     from server.ws import protocol
     tail = task.log.tail_text()
-    frame = untrusted.wrap_external if _online(task) else untrusted.wrap_tool_output
-    stored = f"{note}\n\nIts last lines:\n{frame(tail)}" if tail else note
     shown = f"{note}\n\n```\n{tail}\n```" if tail else note
+    if _online(task):
+        # Review round 1: framed as a job's result is (S64-0b), so a later turn, and a summary folding it, count it
+        # as outside content (`untrusted.outside_history`), as the same output does in the foreground
+        stored = untrusted.job_result(f"{note}\n\nIts last lines:\n{tail}" if tail else note)
+    else:
+        stored = f"{note}\n\nIts last lines:\n{untrusted.wrap_tool_output(tail)}" if tail else note
     message_id = await memory.add_message(task.conversation_id, "arslan", stored, display_content=shown)
     run_registry.make_emit(task.conversation_id)(protocol.message(message_id, shown, "arslan")
                                                  | {"background_task": task.id})
@@ -516,6 +553,8 @@ def get(task_id: str, conversation_id: str | None = None) -> Task | None:
 async def stop(task: Task, *, by: str) -> bool:
     """Ends it (its call's own cleanup ends its process group), recorded as stopped by `by`. False: it had ended."""
     if task.state not in ACTIVE or task.future is None or task.future.done():
+        if task.ender is not None and not task.ender.done():       # it ended a moment ago: its state is recorded now
+            await asyncio.wait({task.ender}, timeout=STOP_ALL_S)
         return False
     task.stopped_by = by
     task.future.cancel()
@@ -524,13 +563,17 @@ async def stop(task: Task, *, by: str) -> bool:
 
 
 async def stop_conversation(conversation_id: str) -> None:
-    """Its conversation was deleted: its tasks stop, with no note."""
+    """Its conversation was deleted: its tasks stop, with no note, and what its calls left holding output."""
+    from server.services import terminal_exec
+    terminal_exec.end_held(conversation_id)
     for task in [t for t in for_conversation(conversation_id) if t.state in ACTIVE]:
         await stop(task, by="conversation")
 
 
 async def stop_all() -> None:
-    """Arslan quits: every task stops, before the proxy does; no notes."""
+    """Arslan quits: every task stops, before the proxy does, and what calls left holding output; no notes."""
+    from server.services import terminal_exec
+    terminal_exec.end_held()
     live = [t for t in _tasks.values() if t.state in ACTIVE and t.future is not None and not t.future.done()]
     for task in live:
         task.stopped_by = "app_quit"
@@ -544,7 +587,8 @@ async def stop_all() -> None:
 def read(task: Task) -> dict:
     """What it printed since this conversation's last read, at most READ_CHARS (repeats folded), with its state."""
     from server.services import terminal_exec
-    out = {"id": task.id, "state": task.state, "command": task.summary, "log": str(task.log.path)}
+    out = {"id": task.id, "state": task.state, "command": task.summary,
+           "log": str(task.log.path) if task.log.path is not None else None}
     if task.state not in ACTIVE:
         out["ended"] = how_it_ended(task)
     path = task.log.path
@@ -554,16 +598,25 @@ def read(task: Task) -> dict:
         size = path.stat().st_size
         with open(path, "rb") as handle:
             handle.seek(task.cursor)
-            data = handle.read(READ_CHARS * 4)
+            data = handle.read(READ_CHARS)
     except OSError as exc:
         return out | {"output": "", "error": f"its log can't be read ({type(exc).__name__})"}
-    text = data.decode("utf-8", errors="ignore")[:READ_CHARS]
-    taken = len(text.encode("utf-8"))
-    task.cursor += taken
+    # Review round 1: the cursor moves by the bytes read, not by what decoded (bytes that aren't UTF-8 are shown as
+    # U+FFFD), keeping only a character cut at the end for the next read
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    text = decoder.decode(data)
+    cut = len(decoder.getstate()[0])
+    if cut and task.state not in ACTIVE and task.cursor + len(data) >= size:     # it ended mid-character
+        text += decoder.decode(b"", final=True)
+        cut = 0
+    task.cursor += len(data) - cut
     out["output"] = terminal_exec.fold_repeats(text)
     if task.cursor < size:
         out["more"] = (f"{size - task.cursor} more bytes are in the log: read again, or read the log with read_file "
                        "(offset, limit)")
+    elif task.log.capped and task.state in ACTIVE:
+        out["more"] = (f"its log reached its {LOG_CAP_BYTES // (1024 * 1024)} MiB cap: its last "
+                       f"{TAIL_BYTES // (1024 * 1024)} MiB is added when it ends")
     return out
 
 
