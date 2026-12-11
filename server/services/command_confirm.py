@@ -250,7 +250,7 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
     import os
     from pathlib import Path
     from server.orchestrator import untrusted
-    from server.services import approvals, git_config_guard, net_policy, permissions, task_service, terminal_policy
+    from server.services import approvals, git_config_guard, net_policy, task_service, terminal_policy
     if (cwd is None or network or delete or not attended
             or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
             or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell)):
