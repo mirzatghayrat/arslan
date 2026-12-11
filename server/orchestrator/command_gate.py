@@ -1116,7 +1116,9 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     from server.services import permissions
     permissions.LAST_DECISION.set(None)        # v0.1.66: nor an earlier decision, for `clicked` below
     once = {"once": True} if routed else {}           # S1-R1: a routed card is this time only
-    once = {**once, "outside_delete": True} if d.deletes_out else once     # #1266 row 2: its rule is on the card
+    # #1266 row 2: a delete outside the work folder is this time only on any card that runs it (review 3: the card
+    # `outside_sandbox: true` asks too, whose "In this conversation" would store a grant to leave the sandbox)
+    once = {**once, "once": True, "outside_delete": True} if d.deletes_out else once
     if not await confirm_command(command, argv, sandbox="outside", why=why, **once, **d.net_kw, **_delete_kw(d, True),
                                  **({"run_later": d.later_line} if d.later_line else {})):
         result = {"ok": False, "error": _declined("user declined running this command outside the sandbox", "running this command outside the sandbox")}

@@ -501,8 +501,10 @@ def _lex(command: str) -> tuple[list, bool]:
                 j, part = i + 2, []                            # $'…', with its backslash escapes
                 while j < n and command[j] != "'":
                     if command[j] == "\\" and j + 1 < n:
-                        part.append({"n": "\n", "t": "\t"}.get(command[j + 1], command[j + 1]))
-                        j += 2
+                        got, j = _ansi_c(command, j)           # #1266 review 5: bash 3.2's escapes, all of them
+                        if got is None:
+                            return lost()
+                        part.append(got)
                         continue
                     part.append(command[j])
                     j += 1
@@ -895,9 +897,7 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, cond: 
                                                           if word.text != "/" else "/"), phys)
                 if got is not None and only and got == ctx.root and word.text not in (".", "./"):
                     ctx.outside.append(f"{got} (the working folder itself)")   # `find <it> -delete` removes it too
-                elif not _judge(word, phys, ctx, inner=True, resolved=(got, kind), critical=only):
-                    # #1266 row 2: `find ~ -name x -delete` picks what it deletes, as `rm ~/x` would: a card, not a
-                    # critical path; `find ~ -delete` deletes all of it
+                elif not _judge(word, phys, ctx, inner=True, resolved=(got, kind)):
                     return here, True
             for word in execs:
                 if not _judge(word, phys, ctx, inner=False):
@@ -1005,9 +1005,8 @@ def _walk(raw: str, cwd: Path | None, ctx: _Ctx) -> list[_Word] | None:
     return [_Word(f, False, literal=True) for f in sorted(found) if os.path.lexists(f)]
 
 
-def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=None, critical: bool = True) -> bool:
-    """Add `word`'s verdict to `ctx`; False past the bound on targets read. Raises `_Budget` past the time budget.
-    `critical`: whether a critical path (`_critical`) here is one; not for a `find` that picks what it deletes."""
+def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=None) -> bool:
+    """Add `word`'s verdict to `ctx`; False past the bound on targets read. Raises `_Budget` past the time budget."""
     ctx.targets += 1
     _tick(ctx)
     if ctx.targets > _MAX_TARGETS:
@@ -1032,21 +1031,52 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
         shown = (f"{got}/{word.text.rsplit('/', 1)[-1]}" if kind == "glob"
                  else str(got) + {"link": " (a link)", "via": " (through a link)"}.get(kind, ""))
         ctx.outside.append(shown)
-        if critical and _critical(got, ctx):
+        if _critical(got, ctx):
             ctx.critical.append(shown)
     return True
+
+
+#: `$'…'`'s one-letter escapes as the Mac's bash 3.2 decodes them (`\u` is bash 4's: kept as written).
+_ANSI_C = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v",
+           "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def _ansi_c(command: str, j: int) -> tuple[str | None, int]:
+    r"""#1266 review 5: the escape at `command[j]` (a backslash) inside `$'…'`, as bash 3.2 reads it: the one-letter
+    ones, `\nnn` (octal, one to three digits), `\xHH` (hex, one or two), `\cX` (a control character); any other is
+    kept with its backslash. (text, the index after it); None for a byte that isn't plain ASCII or is NUL, which a path
+    can't be told from here (the reading is then unsure)."""
+    c = command[j + 1]
+    if c in _ANSI_C:
+        return _ANSI_C[c], j + 2
+    if c in "01234567":
+        digits = re.match(r"[0-7]{1,3}", command[j + 1:]).group()
+        value, end = int(digits, 8) & 0xFF, j + 1 + len(digits)
+    elif c == "x" and (m := re.match(r"[0-9A-Fa-f]{1,2}", command[j + 2:])):
+        value, end = int(m.group(), 16), j + 2 + len(m.group())
+    elif c == "c" and j + 2 < len(command):
+        value, end = ord(command[j + 2]) & 0x1F, j + 3
+    else:
+        return "\\" + c, j + 2
+    return (chr(value), end) if 0 < value < 0x80 else (None, end)
+
+
+#: #1266 review 2 and 6: critical folders `_critical` names, since neither `ismount` nor "directly in the root" finds them.
+_ROOT_FOLDERS = (Path("/System/Volumes/Data"), Path("/private/var"), Path("/private/etc"), Path("/private/tmp"))
 
 
 def _critical(got: Path, ctx: _Ctx) -> bool:
     """#1266 row 2 (the user's decision of 2026-12-12): Claude Code's critical paths for `rm` and `rmdir`, which no
     mode, card or rule lets a command delete here (https://code.claude.com/docs/en/permission-modes, "Critical
     paths"): the root folder, any folder directly in it, the home folder, a volume's root (a drive root's analogue on
-    a Mac, the Data volume's included), and the working folder and every folder above it. For a glob, or a `find`
-    whose whole expression is `-delete`, `got` is the folder whose contents go, so `~/*`, `/usr/*` and `find ~ -delete`
-    are critical (a glob inside the working folder is inside and never gets here); a `find` that picks what it deletes
-    (`find ~ -name x -delete`) isn't (`_judge`'s `critical`). Told by path and by identity, as `_judge` tells inside from outside."""
+    a Mac, the Data volume's included), and the working folder and every folder above it. For a glob or a `find`,
+    `got` is the folder whose contents go, so `~/*`, `/usr/*` and `find ~ -name x -delete` are critical: what a find
+    expression keeps can't be told from its text (`-mindepth 1`, `-delete -name x`, `-type f`), so a `find` over one is
+    refused whatever it picks (#1266 review 4); a glob inside the working folder is inside and never gets here. The
+    Data volume's own root (`/System/Volumes/Data`, which `ismount` doesn't report: it shares `/`'s device) and the
+    real folders of the root's links (`/private/var`, `/private/etc`, `/private/tmp`) count by name (review 2, 6). Told by path and by identity, as `_judge` tells inside from outside."""
     home = Path(os.path.realpath(os.path.expanduser("~")))
-    folders = {Path("/"), home, *(ctx.root.parents if ctx.root is not None else ()),
+    folders = {Path("/"), home, *_ROOT_FOLDERS, *(ctx.root.parents if ctx.root is not None else ()),
                *((ctx.root,) if ctx.root is not None else ())}
     ids = {i for i in map(_id, folders) if i}
     if got in folders or (got_id := _id(got)) is not None and got_id in ids:

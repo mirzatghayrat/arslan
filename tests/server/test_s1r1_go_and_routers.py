@@ -88,7 +88,7 @@ KEEPS_ITS_CARD = {
     "a default it falls back to": 'rm -rf "${TMPDIR:-/tmp}/x"',
     "out of temp by ..": 'rm -rf "$TMPDIR/../x"',
     "a second target elsewhere": 'rm -rf "$TMPDIR/x" ~/zz-allowed/y',
-    "another delete beside it": 'rm -rf "$TMPDIR/x"; find ~ -name zz -delete',
+    "another delete beside it": 'rm -rf "$TMPDIR/x"; find ~/zz-allowed -name zz -delete',     # ~ itself: critical
 }
 
 

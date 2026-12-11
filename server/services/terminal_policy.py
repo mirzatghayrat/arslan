@@ -1295,12 +1295,14 @@ def _as_inside(word: str) -> str:
     `_inside_literal`), and every folder below it on the way a real directory, not a link (a trailing `/` or `/.` goes
     through the last name too), which is all `_links_out` and the path half of `_line_may_have_moved` would check of
     the relative spelling; the other half, any other command on the line outside the sandbox, reads every target
-    whatever its spelling. The working folder itself is not translated (deleting it stays `delete-outside`). Anything
-    else unchanged."""
+    whatever its spelling. The working folder itself is not translated (deleting it stays `delete-outside`), nor a
+    word with `$`, a backquote or a backslash anywhere in it. Anything else unchanged."""
     root, original = _INSIDE.get(), word
     if root is not None and word.startswith("~/"):
         word = os.path.expanduser("~") + word[1:]           # the reading's own fold of home (`_detection_texts`)
-    if root is None or not word.startswith("/"):
+    if root is None or not word.startswith("/") or any(c in word for c in "$`\\"):
+        # #1266 review 1: a variable, substitution or escape anywhere, the last name too (`<folder>/$X` with
+        # `X=../Documents`, `~/proj/$_`), can lead out: never translated, so it reads as outside, as on main
         return original
     raw = word.split("/")
     if ".." in raw:

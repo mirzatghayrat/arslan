@@ -95,7 +95,7 @@ def test_the_anchor_does_not_leak_past_the_reading(tree):
 
 # ── the gate: which card, if any, and where it runs ─────────────────────────────────────────────────────────────────
 
-async def _check(monkeypatch, work, command, *, sandbox_on=True, available=True, click=True, nobody=False):
+async def _check(monkeypatch, work, command, *, sandbox_on=True, available=True, click=True, nobody=False, **args):
     async def sandbox():
         return sandbox_on
 
@@ -124,7 +124,7 @@ async def _check(monkeypatch, work, command, *, sandbox_on=True, available=True,
         return [{"key": "run_command", "description": "run"}]
     turn = ToolTurn(resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[],
                     confirm_command=None if nobody else cards, conversation_id="c1266")
-    plan = await command_gate.check("run_command", {"command": command}, turn)
+    plan = await command_gate.check("run_command", {"command": command, **args}, turn)
     return plan, asked
 
 
@@ -209,26 +209,84 @@ def test_critical_paths_by_identity_and_volumes(tree, home, monkeypatch, tmp_pat
     assert not dt.reach(f"rm -rf {outside}/victim/*", work).critical
 
 
-def test_a_find_that_picks_what_it_deletes_is_not_a_critical_path(tree, home, monkeypatch, tmp_path):
-    """`find ~ -name x -delete` deletes what matches, as `rm ~/x` would: outside, a card; `find ~ -delete` deletes all
-    of home, which is critical."""
-    work, _ = tree
+def test_a_find_over_a_critical_folder_is_refused_whatever_it_picks(tree, home, monkeypatch, tmp_path):
+    """Review 4: what a find expression keeps can't be told from its text (`-mindepth 1`, `-delete -name x`, `-type f`),
+    so a `find` over a critical folder is refused whatever it picks; over any other folder outside, it asks the card."""
+    work, outside = tree
     monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [tmp_path / "zz-arslan-data"])
-    for command in (f"find {home} -name .DS_Store -delete", "find ~ -name '*.tmp' -delete",
-                    f"find {work}/.. -type f -name x -delete"):
+    for command in (f"find {home} -name .DS_Store -delete", "find ~ -name '*.tmp' -delete", f"find {home} -delete",
+                    f"find {home} -delete -name x", f"find {home} -mindepth 1 -delete", f"find {work}/.. -type f -delete",
+                    f"find {home} -exec rm -rf {{}} +"):
+        assert dt.reach(command, work).critical, command
+    for command in (f"find {outside} -name x -delete", f"find {outside} -mindepth 1 -delete"):
         found = dt.reach(command, work)
         assert found.outside and not found.critical, command
-    for command in (f"find {home} -delete", "find ~ -delete", f"find {work}/.. -delete"):
-        found = dt.reach(command, work)
-        assert found.critical, command
 
 
-async def test_a_find_under_home_asks_its_card(monkeypatch, tree, home, tmp_path):
-    work, _ = tree
+async def test_a_find_under_home_is_refused_and_one_elsewhere_asks(monkeypatch, tree, home, tmp_path):
+    work, outside = tree
     monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [tmp_path / "zz-arslan-data"])
-    plan, asked = await _check(monkeypatch, work, f"find {home} -name zz -delete")
+    refused, asked = await _check(monkeypatch, work, f"find {home} -name zz -delete")
+    assert isinstance(refused, dict) and refused["ok"] is False and asked == []
+    plan, asked = await _check(monkeypatch, work, f"find {outside} -name zz -delete")
     assert isinstance(plan, command_gate.CommandPlan), plan
     assert len(asked) == 1 and asked[0]["outside_delete"] is True
+
+
+@pytest.mark.parametrize("path", ["/System/Volumes/Data", "/System/Volumes/Data/", "/System/Volumes/Data/*",
+                                  "/tmp/", "/tmp/*", "/var/", "/etc/", "/private/tmp"])
+def test_the_data_volume_and_the_roots_links_are_critical(tree, path):
+    """Review 2 and 6: the Data volume shares `/`'s device, so `ismount` misses it; `/tmp`, `/var` and `/etc` are
+    links into `/private`, so their real folders aren't directly in the root."""
+    work, _ = tree
+    for command in (f"rm -rf {path}", f"find {path.rstrip('*')} -name x -delete"):
+        found = dt.reach(command, work)
+        assert found.critical or found.protected, command      # under /private/tmp it holds this test's own data
+
+
+@pytest.mark.parametrize("path", ["/System/Volumes/Data", "/private/tmp", "/private/var", "/private/etc"])
+def test_those_folders_are_critical_by_name_whatever_the_work_folder(path):
+    from types import SimpleNamespace
+    assert dt._critical(Path(path), SimpleNamespace(root=None))
+    assert not dt._critical(Path(path) / "zz-1266" / "deeper", SimpleNamespace(root=None))
+
+
+def test_ansi_c_quoting_is_read_as_bash_3_2_reads_it(tree, home, monkeypatch, tmp_path):
+    """Review 5: `$'\\x2e\\x2e'` is `..` to bash; read as written it named a harmless path."""
+    work, _ = tree
+    data = home / ".zz-arslan"
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [data])
+    assert dt.reach("find ~/proj/$'\\x2e\\x2e' -delete", work).critical
+    assert dt.reach("rm -rf ~/$'\\x2e'zz-arslan", work).protected
+    assert dt.reach("rm -rf ~/$'\\056'zz-arslan", work).protected
+    assert dt.reach("rm -rf $'\\x2e\\x2e'/outdir", work).outside
+    assert dt.reach("rm -rf $'\\xe9'", work).unsure                       # a byte that isn't ASCII: not read
+
+
+@pytest.mark.parametrize("command", [
+    "X=../outdir; rm -rf {work}/$X", 'X="a {outside}/victim"; rm -rf {work}/$X', 'X=../outdir; rm -rf "{work}/$X"',
+    'for X in "../outdir"; do rm -rf {work}/$X; done', "echo ../outdir; rm -rf {work}/$_", "rm -rf ~/proj/$X",
+    "rm -rf {work}/`echo ..`", "rm -rf {work}/\\.\\."])
+async def test_review_1_a_variable_or_escape_in_the_last_name_keeps_its_card(monkeypatch, tree, command):
+    """With a stored grant to leave the sandbox, such a line ran outside with no card: an expansion anywhere in the
+    word keeps it outside, as on main."""
+    work, outside = tree
+    command = command.format(work=work, outside=outside)
+    assert "delete-outside" in tp.ask_rules(command, cwd=work, outside=True), command
+
+    async def grant(conversation_id, command):
+        return object()
+    monkeypatch.setattr(command_gate, "_outside_grant", grant)
+    plan, asked = await _check(monkeypatch, work, command)
+    assert asked or isinstance(plan, dict) and plan["ok"] is False, (command, plan)     # a card, or refused
+
+
+async def test_review_3_the_outside_sandbox_delete_card_is_once_only(monkeypatch, tree):
+    work, outside = tree
+    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", outside_sandbox=True, why="clean up")
+    assert isinstance(plan, command_gate.CommandPlan), plan
+    assert len(asked) == 1 and asked[0]["once"] is True and asked[0]["outside_delete"] is True
+    assert asked[0]["sandbox"] == "outside"
 
 
 def test_the_refusal_names_only_what_is_critical():
