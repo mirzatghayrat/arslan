@@ -174,8 +174,8 @@ async def test_row_2_text_the_policy_reads_as_inside_routes_by_where_it_resolves
     """`rm -rf link/victim` (link leads out): the routing follows `reach`, so the card names `delete-outside` itself."""
     work, outside = tree
     plan, asked = await _check(monkeypatch, work, "rm -rf link/victim")
-    assert isinstance(plan, command_gate.CommandPlan) and plan.run_outside
-    assert asked and asked[0]["outside_delete"] is True
+    # review 7 (B3): `link` is a name in the working folder, which a sandboxed command can re-point before the click
+    assert isinstance(plan, dict) and plan["ok"] is False and not asked
 
 
 @pytest.mark.parametrize("sandbox_on", [True, False])
@@ -570,13 +570,15 @@ def test_review_5_outside_the_card_is_only_for_one_plain_delete_on_its_own_line(
     assert said["ok"] is False
 
 
-@pytest.mark.parametrize("command", ['rm -rf "$TMPDIR/x" {out}/sub/xa', 'rm -rf "${{HOME}}/zz-none" {out}/sub/xa'])
-def test_review_5_a_target_the_reader_cant_follow_leaves_the_others_their_card(tree, arslan_data, command):
-    """A variable target keeps main's card for itself (unsure); the line is still one plain delete, read whole."""
+@pytest.mark.parametrize("command", ['rm -rf "$TMPDIR/x" {out}/sub/xa', 'rm -rf "${{HOME}}/zz-none" {out}/sub/xa',
+                                     'rm -rf {out}/sub/xa "$HOME//"'])
+def test_review_7_a_target_the_reader_cant_follow_refuses_the_others_card(tree, arslan_data, command):
+    """Review 7 (B1, was review 5's "keeps the others their card"): a target `reach` can't place would ride on the
+    others' outside card (`rm -rf ~/x "$HOME//"` deleted home's contents), so the whole line is refused."""
     work, out = tree
     (out / "sub" / "xa").mkdir(parents=True)
     found = dt.reach(command.format(out=out), work)
-    assert found.unsure and found.outside and not found.critical, (command, found)
+    assert found.unsure and found.outside and found.critical, (command, found)
 
 
 @pytest.mark.parametrize("command", ["rm -rf {out}/sub/xa", "rm {out}/sub/*.log", "cd {out} && rm -rf sub/xa",
@@ -627,18 +629,19 @@ def test_review_6_a_command_hidden_in_substitution_or_arithmetic_syntax_refuses_
 
 
 @pytest.mark.parametrize("command", ['rm -rf "${{TMPDIR}}/x" {out}/sub/xa', 'rm -rf "$TMPDIR/x" {out}/sub/xa'])
-def test_review_6_a_plain_variable_is_no_hidden_command(tree, arslan_data, command):
+def test_review_7_a_variable_is_refused_outside(tree, arslan_data, command):
+    """Review 7 (B1): `reach` can't place a variable, so no `$` passes the allowlist (review 6 let `$HOME`/`$TMPDIR`)."""
     work, out = tree
     (out / "sub" / "xa").mkdir(parents=True)
     found = dt.reach(command.format(out=out), work)
-    assert found.outside and not found.critical, (command, found)
+    assert found.outside and found.critical, (command, found)
 
 
 _PLAIN_OK = ["rm -rf ~/Downloads/old", "rm ~/x/*.log", "rm -rf /tmp/zz-build", "cd ~/x && rm -rf old",
-             'rm -rf "$TMPDIR/x" ~/y', 'rm -rf "${HOME}/y"', "rm -rf ~/x/Application\\ Support/z",
+             "rm -rf ~/x/Application\\ Support/z", "cd ~ && rm -rf x", "rm -rf ~/",
              "rm -rf \"a b\" 'c d'", "rmdir ~/a/b", "unlink ~/x/l", "trash -v ~/x/a", 'rm -rf ~/x/"[draft]"',
              "rm -rf ~/x/a?c", "rm -rfv ~/x", "rm -f /tmp/zz-x 2>/dev/null", "rm -rf ~/x >/dev/null 2>&1",
-             "rm -rf $HOME/x", "rm -rf ~", 'rm -rf ~/x/"a*b"/c']             # a quoted `*` is a literal name
+             "rm -rf ~", 'rm -rf ~/x/"a*b"/c']             # a quoted `*` is a literal name
 _PLAIN_REFUSED = [
     "rm -rf ~/x/l/ $(( $(ln -s ~ ~/x/l) 0 ))", "ln -s ~ x && rm -rf x/", "rm -rf x; ls", "rm -rf x | cat",
     "rm -rf x &", "X=~; rm -rf a", "rm -rf ~/x/l/ ${u:-x}", "rm -rf `x`", 'rm -rf "`x`"', "rm -rf ~/x/*/",
@@ -648,7 +651,10 @@ _PLAIN_REFUSED = [
     'rm "x$HOME"', "rm -rf ~/x #c", "rm\t~/x", "cd && rm x", "rm", "unlink -f x", 'rm -rf "a\\"b"', 'rm "!x"',
     "rm -rf x 2>~/y", "rm -rf x &> /dev/null", "rm -rf x\\\n/y", "nice rm -rf ~/x", "sudo rm -rf ~/x",
     "rm -rf ~/x &&", "&& rm -rf ~/x", "cd ~/x &&rm y", "rm -rf ~/x/a\x00b",
-    "rm ~/x -rf",                                     # an option after an operand (a GNU rm would read it)
+    "rm ~/x -rf",
+    # review 7: no variable at all (B1); a `~` a quote, a backslash or another character follows, or one not first (B2)
+    'rm -rf "$TMPDIR/x" ~/y', 'rm -rf "${HOME}/y"', "rm -rf $HOME/x", 'rm -rf ~/x "$HOME//"', "rm -rf ~\"\"/x",
+    'rm -rf ~"/x"', "rm -rf ~'/x'", "rm -rf ~\\/x", "rm -rf ''~/x", 'rm -rf ""~/x', "cd ~\"\" && rm x", "rm -rf ~x",                                     # an option after an operand (a GNU rm would read it)
 ]
 
 
@@ -673,3 +679,59 @@ def test_review_6_the_allowlist_decides_the_outside_card(tree, arslan_data, comm
     found = dt.reach(command.format(out=out), work)
     assert found.outside, (command, found)
     assert (not found.critical) is card, (command, found)
+
+
+# ── review 7 ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_review_7_b1_a_budget_run_out_refuses_the_card(tree, arslan_data, monkeypatch):
+    """B1: out of time, what wasn't read could be anything (`~//` after 1990 operands): unsure refuses the card."""
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    real, calls = dt._tick, []
+
+    def tick(ctx):                                      # the time runs out after the first target is read
+        calls.append(1)
+        if ctx.targets > 1:
+            raise dt._Budget
+        real(ctx)
+    monkeypatch.setattr(dt, "_tick", tick)
+    found = dt.reach(f"rm -rf {out}/sub/xa ~/zz-a ~/zz-b", work)
+    assert found.unsure and found.critical, found
+
+
+@pytest.mark.parametrize("command", ["rm -rf ~\"\"/zz-x", "rm -rf ~'/zz-x'", "rm -rf ~\\/zz-x"])
+def test_review_7_b2_a_quoted_tilde_never_gets_a_card(tree, arslan_data, command):
+    """B2: bash expands no `~` that a quote or backslash follows; the card would name home's `zz-x`, bash `./~/zz-x`."""
+    work, _ = tree
+    found = dt.reach(command, work)
+    assert not found.outside or found.critical, (command, found)
+
+
+@pytest.mark.parametrize("command", ["rm -rf l/", "rm -rf l/victim", "rm -rf {work}/l/victim", "cd l && rm -rf victim",
+                                     "cd {work}/l && rm -rf victim", "rm -rf sub/../l/victim"])
+def test_review_7_b3_a_path_through_a_name_in_the_working_folder_is_refused(tree, arslan_data, command):
+    """B3: `l` (in the working folder) may be re-pointed by a sandboxed command between the card and the click."""
+    work, out = tree
+    (work / "l").symlink_to(out)
+    (work / "sub").mkdir(exist_ok=True)
+    found = dt.reach(command.format(work=work), work)
+    assert found.outside and found.critical, (command, found)
+
+
+def test_review_7_b3_through_the_runs_temp_too(tree, arslan_data, tmp_path):
+    work, out = tree
+    temp = tmp_path / "run-temp"
+    temp.mkdir()
+    (temp / "l").symlink_to(out)
+    found = dt.reach(f"rm -rf {temp}/l/victim", work, (temp,))
+    assert found.outside and found.critical, found
+
+
+@pytest.mark.parametrize("command", ["rm -rf l", "rm -rf {out}/victim", "cd {out} && rm -rf victim",
+                                     "rm -rf l {out}/victim"])
+def test_review_7_b3_a_link_deleted_itself_or_a_path_outside_keeps_the_card(tree, arslan_data, command):
+    """`rm -rf l` removes the link (inside, no card); a path that goes through nothing writable keeps its card."""
+    work, out = tree
+    (work / "l").symlink_to(out)
+    found = dt.reach(command.format(out=out), work)
+    assert not found.critical, (command, found)

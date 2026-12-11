@@ -87,7 +87,6 @@ KEEPS_ITS_CARD = {
     "a command that sets TMPDIR": 'TMPDIR=~/zz-allowed rm -rf "$TMPDIR/x"',
     "a default it falls back to": 'rm -rf "${TMPDIR:-/tmp}/x"',
     "out of temp by ..": 'rm -rf "$TMPDIR/../x"',
-    "a second target elsewhere": 'rm -rf "$TMPDIR/x" ~/zz-allowed/y',
 }
 
 
@@ -96,6 +95,13 @@ async def test_a_delete_outside_the_runs_temp_keeps_its_card(gate, name):
     cards = []
     await _check(KEEPS_ITS_CARD[name], cards)
     assert len(cards) == 1 and cards[0].get("sandbox") != "outside"
+
+
+async def test_a_variable_beside_a_delete_outside_is_refused(gate):
+    """#1266 review 7 (B1): `"$TMPDIR/x"` can't be placed, so it can't ride on `~/zz-allowed/y`'s card."""
+    cards = []
+    out = await _check('rm -rf "$TMPDIR/x" ~/zz-allowed/y', cards)
+    assert cards == [] and isinstance(out, dict) and out["ok"] is False
 
 
 async def test_a_delete_outside_beside_another_command_is_refused(gate):

@@ -771,12 +771,14 @@ def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
         import logging
         logging.getLogger(__name__).exception("reach: the delete reader failed; the line is unsure")
         ctx.unsure = True
-    if ctx.plain and not plain_delete_line(command):
+    if ctx.plain and (ctx.unsure or not plain_delete_line(command) or _swappable(command, root, scratch)):
         # #1266 review 6 (the coordinator's allowlist, replacing reviews 5-6's command count, a denylist of shell
         # shapes that kept missing a command hidden where the reader doesn't count one): outside the working folder
         # the card is only for a line that is, as written, one plain delete (`plain_delete_line`). Anything else
         # there (a `find`, another command, a substitution, arithmetic, a redirect, an assignment...) is refused, as
-        # main refused every delete outside.
+        # main refused every delete outside. Review 7: nor when a target couldn't be placed (B1: `rm -rf ~/x "$HOME//"`
+        # would ride on `~/x`'s card; out of time too), or a path goes through a folder a sandboxed command can write
+        # (B3, `_swappable`: a link there may be re-pointed between the card and the click).
         ctx.critical.extend(shown + ALONE for shown in ctx.plain)
     return Reach(tuple(ctx.outside), tuple(ctx.held), ctx.unsure, tuple(ctx.critical))
 
@@ -1106,20 +1108,20 @@ ALONE = " (outside the working folder, only a delete on its own line is asked)"
 #: refused every delete outside.
 _PLAIN_PROGRAMS = ("rm", "rmdir", "unlink", "trash")
 _PLAIN_FLAGS = {"rm": re.compile(r"-[rRfvidIPx]+"), "rmdir": re.compile(r"-v"), "unlink": None, "trash": re.compile(r"-v")}
-#: Plain characters a word may hold outside quotes; `*` and `?` (a glob), `\` (escaping the next character), quotes,
-#: `~` and `$` are read on their own.
+#: Plain characters a word may hold outside quotes; `*` and `?` (a glob), `\` (escaping the next character), quotes
+#: and `~` are read on their own. Review 7 (B1): no `$` at all, not even `$HOME`: `reach` can't place a variable's
+#: value, and an operand it can't place must never ride on another's card.
 _PLAIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/+=,:@%-")
 #: Redirects that only discard output, read as whole words: `rm -f x 2>/dev/null`.
 _DISCARDS = frozenset({"2>/dev/null", ">/dev/null", "2>&1"})
-#: The variables an operand may start with, written `$NAME` or `${NAME}`.
-_PLAIN_VARS = ("HOME", "TMPDIR")
 
 
 def _plain_words(line: str) -> list[list[tuple[str, bool]]] | None:
     """The line's words, each a list of (character, quoted), or the `&&` token as [("&&", False)]; None for anything
-    outside the allowlist: a control character or newline, a character outside `_PLAIN_CHARS` unquoted, a backquote or
-    a backslash or `!` in double quotes, a `$` other than `$HOME`/`${HOME}`/`$TMPDIR`/`${TMPDIR}` at a word's start,
-    an unterminated quote, an `&` other than a lone `&&`."""
+    outside the allowlist: a control character or newline, a character outside `_PLAIN_CHARS` unquoted, a backquote,
+    a backslash, `$` or `!` in double quotes, a `~` unquoted anywhere but at a word's start before an unquoted `/`, a
+    space or the end (review 7, B2: bash expands no `~` a quote or backslash follows, `~""/x` is `./~/x`), an
+    unterminated quote, an `&` other than a lone `&&`."""
     if any(ord(c) < 0x20 or c == "\x7f" for c in line):
         return None
     words: list[list[tuple[str, bool]]] = []
@@ -1155,32 +1157,17 @@ def _plain_words(line: str) -> list[list[tuple[str, bool]]] | None:
             if end < 0:
                 return None
             inner = line[i + 1:end]
-            if any(ch in inner for ch in "`\\!"):
+            if any(ch in inner for ch in "`\\!$"):
                 return None
-            w = start()
-            j = 0
-            while j < len(inner):
-                if inner[j] == "$":
-                    got = _plain_name(inner, j, at_start=not w and j == 0)
-                    if got is None:
-                        return None
-                    w.append((f"${got[0]}", True))
-                    j = got[1]
-                else:
-                    w.append((inner[j], True))
-                    j += 1
+            start().extend((ch, True) for ch in inner)
             i = end + 1
         elif c == "\\":
             if i + 1 >= n:
                 return None
             start().append((line[i + 1], True))
             i += 2
-        elif c == "$":
-            got = _plain_name(line, i, at_start=word is None or not word)
-            if got is None:
-                return None
-            start().append((f"${got[0]}", False))
-            i = got[1]
+        elif c == "~" and (word is not None or line[i + 1:i + 2] not in ("/", " ", "")):
+            return None
         elif c in _PLAIN_CHARS or c in "*?~":
             start().append((c, False))
             i += 1
@@ -1189,23 +1176,9 @@ def _plain_words(line: str) -> list[list[tuple[str, bool]]] | None:
     return words
 
 
-def _plain_name(text: str, at: int, *, at_start: bool) -> tuple[str, int] | None:
-    """`$HOME`, `${HOME}`, `$TMPDIR` or `${TMPDIR}` at `text[at]`, only at a word's start: (the name, the index
-    after it). None otherwise."""
-    if not at_start:
-        return None
-    for name in _PLAIN_VARS:
-        for spelt in (f"${{{name}}}", f"${name}"):
-            if text.startswith(spelt, at):
-                after = at + len(spelt)
-                if spelt.endswith("}") or after >= len(text) or not (text[after].isalnum() or text[after] == "_"):
-                    return name, after
-    return None
-
-
 def _plain_operand(word: list[tuple[str, bool]], *, glob: bool) -> bool:
-    """A literal operand: `~` only as the first character and followed by `/` or the end (not `~user`); a variable
-    only first (`_scan`); `*`/`?` unquoted only in the last name (`glob`), which then must not match `.` or `..` nor
+    """A literal operand: `~` only as the first character and followed by `/` or the end (not `~user`; `_plain_words`);
+    `*`/`?` unquoted only in the last name (`glob`), which then must not match `.` or `..` nor
     end in `/`; never empty, never starting with `-`."""
     if not word or word[0][0] == "-" and not word[0][1]:
         return False
@@ -1230,24 +1203,76 @@ def _plain_operand(word: list[tuple[str, bool]], *, glob: bool) -> bool:
 def plain_delete_line(line: str) -> bool:
     """Whether the whole line is one plain delete Arslan may ask for outside the working folder (see `_PLAIN_FLAGS`).
     The only redirects read are whole words that discard output (`_DISCARDS`); any other is refused."""
+    return _plain_parts(line) is not None
+
+
+def _plain_parts(line: str) -> tuple[tuple[str, bool] | None, list[tuple[str, bool]]] | None:
+    """`plain_delete_line`'s reading: (the `cd` path or None, the operands), each as (its text, whether it starts
+    with a `~` bash expands); None when the line isn't one plain delete."""
     words = _plain_words(" ".join(w for w in line.strip(" ").split(" ") if w not in _DISCARDS))
     if not words:
-        return False
+        return None
     texts = ["".join(c for c, _ in w) for w in words]
     bare = [all(not q for _, q in w) for w in words]
+    cd = None
     if texts[0] == "cd" and bare[0]:
         if len(words) < 4 or texts[2] != "&&" or not _plain_operand(words[1], glob=False) or texts[1].startswith("-"):
-            return False
+            return None
+        cd = (texts[1], words[1][0] == ("~", False))
         words, texts, bare = words[3:], texts[3:], bare[3:]
     if "&&" in texts or not words or not bare[0] or texts[0] not in _PLAIN_PROGRAMS:
-        return False
+        return None
     flags, k = _PLAIN_FLAGS[texts[0]], 1
     while k < len(words) and texts[k].startswith("-") and bare[k]:
         if flags is None or not flags.fullmatch(texts[k]):
-            return False
+            return None
         k += 1
     operands = words[k:]
-    return bool(operands) and all(_plain_operand(w, glob=True) for w in operands)
+    if not operands or not all(_plain_operand(w, glob=True) for w in operands):
+        return None
+    return cd, [(texts[m], words[m][0] == ("~", False)) for m in range(k, len(words))]
+
+
+def _swappable(line: str, root: Path | None, scratch) -> bool:
+    """#1266 review 7 (B3): whether a path of this plain delete (`_plain_parts`) goes through a name in a folder a
+    command in the sandbox can write (the working folder, the run's temp and cache folders): what is there when the
+    card is read may be a link to somewhere else when the click runs the line (a command left running re-points it),
+    so such a delete outside is refused, as main refused every delete outside. A name the line deletes itself is
+    not gone through (`rm -rf link` removes the link), unless written with a `/` after it. True when unsure."""
+    parts = _plain_parts(line)
+    if parts is None:
+        return True
+    places = [p for p in (root, *scratch) if p is not None]
+
+    def through(text: str, tilde: bool, start: Path | None, *, whole: bool) -> Path | None:
+        if tilde:
+            text = os.path.expanduser("~") + text[1:]
+        here = Path("/") if text.startswith("/") else start
+        if here is None:
+            return None                                     # relative, with no folder to start from
+        names = [n for n in text.split("/")]
+        last = len(names) - 1
+        while last > 0 and names[last] == "":
+            last, whole = last - 1, True                    # a `/` after the last name: it is gone through
+        for k, name in enumerate(names[:last + 1]):
+            if name in ("", "."):
+                continue
+            if name == "..":
+                here = here.parent
+                continue
+            if k == last and not whole:
+                break
+            if any(_within(here, p) for p in places):
+                return None
+            here = Path(os.path.realpath(here / name))
+        return here
+
+    base = root
+    if parts[0] is not None:
+        base = through(*parts[0], root, whole=True)
+        if base is None:
+            return True
+    return any(through(text, tilde, base, whole=False) is None for text, tilde in parts[1])
 
 
 _ROOT_FOLDERS = (Path("/System/Volumes"), Path("/System/Volumes/Data"), Path("/private/var"), Path("/private/etc"),

@@ -547,7 +547,7 @@ _GATE_ROWS = [("cd link && cd .. && rm -rf build", "runs"), ("pushd -n /tmp && r
               ("rm -f x > /dev/null 2>&1", "runs"), ("rm -rf build\nls /usr/lib", "runs"),
               ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "runs"),
               ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "runs"), ("rm -rf build \\\ndist", "runs"),
-              ("rm -rf link/../victim", "asks"), ("cd sub\nrm -rf /tmp/zz-x", "refused"),
+              ("rm -rf link/../victim", "refused"), ("cd sub\nrm -rf /tmp/zz-x", "refused"),
               ("rm -rf \\\n/tmp/zz-old", "refused"), ("find /tmp/zz-find -delete", "refused"),
               ("rm -rf ../", "refused"), ("cd link && rm -rf ../..", "refused")]      # #1266 row 2: critical paths
 
