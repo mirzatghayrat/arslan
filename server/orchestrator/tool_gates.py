@@ -52,6 +52,24 @@ async def _writing_in_own_folder() -> bool:
         return False
 
 
+async def _undo_covers_writes(conversation_id: str | None) -> bool:
+    """#1266 row 5 (the user's decision of 2026-12-12; in auto mode Claude Code doesn't ask): in "Ask only when risky"
+    and Full access the file tools' write in the working folder asks no card, as undo covers it (`checkpoints`), and
+    with nobody to ask it runs as a command that needs no card does. Not when the working folder is home or holds it
+    (that fallback stands: undo can't save it), nor in "Ask every step" or plan mode. Whether the sandbox runs is no
+    matter to a file tool, so that fallback isn't read here. Undo that can't save the folder asks nothing more (row
+    3's notice says so). Read with the save checked, as the write's own card did. Unknown counts as no."""
+    from server.services import permissions
+    try:
+        state = await permissions.mode_for(conversation_id, check_save=True)
+        if state.chosen not in ("ask_risky", "full_access"):
+            return False
+        from server.orchestrator import command_gate
+        return not await command_gate._work_folder_holds_home()
+    except Exception:  # noqa: BLE001 — fails closed: the write asks its card
+        return False
+
+
 async def _workspace_root_or_none():
     """The workspace folder for a refusal's ledger row; unreadable means unnamed ("*")."""
     from server.registry import file_tools
@@ -290,8 +308,9 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
     # The remembering lives on the WS connection; here we only ask.
     # 0.1.48: Arslan's own folder (~/Arslan, the default) is its desk: writing there
     # does not ask. A folder the user chose still asks once per session, because that
-    # folder holds the user's own files.
-    if not await _writing_in_own_folder():
+    # folder holds the user's own files, in "Ask every step" (and with home as the folder): #1266 row 5, undo covers
+    # it in the default mode and Full access.
+    if not await _writing_in_own_folder() and not await _undo_covers_writes(conversation_id):
         if confirm_workspace_write is None:
             from server.services import permissions
             error = "writing to the workspace needs your permission, which is not available on this channel"
