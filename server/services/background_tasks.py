@@ -140,8 +140,9 @@ class Log:
             return self.path
         from server.services import tool_outputs
         folder = tool_outputs.outputs_dir(create=True)
-        self.path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-background-{os.urandom(4).hex()}.txt"
-        self._fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600)
+        path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-background-{os.urandom(4).hex()}.txt"
+        self._fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600)
+        self.path = path            # round 2: only a file that exists is named
         tool_outputs._remember(self.path)       # the conversation's own copies: its commands may read the file too
         kept, self._head, self._tail, self._tail_len, self.skipped = self.memory(), bytearray(), collections.deque(), 0, 0
         self.write(kept)
@@ -343,6 +344,8 @@ def started_result(task: Task, *, limit: int, moved: bool) -> dict:
             task.cursor = size
         except OSError:
             so_far = ""
+    elif moved:                 # round 2: its log couldn't be written; what it printed so far is in memory
+        so_far = task.log.memory().decode("utf-8", errors="ignore")[-READ_CHARS:]
     head = (f"Command did not complete within its {limit} s time limit and was moved to the background as {task.id}."
             if moved else f"Started in the background as {task.id}.")
     life = (f" It stops after {UNATTENDED_LIFE_S // 60} min in the background: nobody sent this run, so nobody is "

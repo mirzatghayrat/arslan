@@ -104,6 +104,7 @@ DRAIN_AFTER_KILL_S = 5.0
 # for that process to end (it waited to the time limit), and that process's later output is read and dropped, so it
 # never blocks or dies on a full or closed pipe.
 PIPE_GRACE_S = 1.0
+GROUP_CHECK_S = 2.0          # L6 review: how often a background task's wait for its output sees whether its group is left
 #: L6 review: the call's time limit, for a command kept past its call (`background_tasks`): what a foreground command
 #: left holding its output is stopped when that limit would have stopped the command (as before #1252's fix).
 HELD_LIMIT_S: contextvars.ContextVar[int | None] = contextvars.ContextVar("terminal_held_limit", default=None)
@@ -240,7 +241,13 @@ def _keep_draining(pending, *buffers: _Capped) -> None:
 async def _end_held_at(proc, pending, delay: float) -> None:
     """L6 review: the call's leftovers that hold its output are stopped at its time limit, as the limit stopped them
     before #1252's fix (the group is Arslan's own: its pipes still open means a process of it may be left)."""
-    _, pending = await asyncio.wait(pending, timeout=max(0.0, delay))
+    try:
+        _, pending = await asyncio.wait(pending, timeout=max(0.0, delay))
+    except asyncio.CancelledError:
+        # L6 review: cancelled when Arslan quits after `end_held` ran (a call that returned during the shutdown)
+        if any(not part.done() for part in pending) and _group_alive(proc.pid):
+            _kill_group(proc)
+        raise
     if pending and _group_alive(proc.pid):
         _kill_group(proc)
 
@@ -262,7 +269,22 @@ def end_held(conversation_id: str | None = None) -> None:
             ender.cancel()
 
 
+def _pid_taken(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def _kill_group(proc) -> None:
+    if getattr(proc, "returncode", None) is not None and _pid_taken(proc.pid):
+        # L6 review: the shell was reaped, so a live process with its pid is another's: the number was reused, and
+        # so may be the group's (a group outlives its leader only while a process of it is left, which keeps the
+        # number from being given out again)
+        return
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -718,10 +740,14 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
                 _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
             if pending and log is not None and getattr(log, "path", None) is not None:
                 # L6 review: a background task's command ends when its output does (a server it started with `&`
-                # keeps it running, listed and stoppable), within the task's own limit
-                left = None if timeout_s is None else max(0.0, began + timeout_s - time.time())
-                _, pending = await asyncio.wait(pending, timeout=left)
-                if pending:
+                # keeps it running, listed and stoppable), within the task's own limit. Only while a process of its
+                # group is left: one that moved to a session of its own isn't Arslan's to stop, and once the group is
+                # empty its number may be given out again (round 2), so the output is let go as a foreground call's.
+                end_at = None if timeout_s is None else began + timeout_s
+                while pending and _group_alive(proc.pid) and (end_at is None or time.time() < end_at):
+                    step = GROUP_CHECK_S if end_at is None else min(GROUP_CHECK_S, max(0.0, end_at - time.time()))
+                    _, pending = await asyncio.wait(pending, timeout=step)
+                if pending and end_at is not None and time.time() >= end_at and _group_alive(proc.pid):
                     done = set()
     except asyncio.CancelledError:
         # The job or turn was stopped (from the phone or the window): the command stops with it,
@@ -737,7 +763,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         _, pending = await asyncio.wait(tasks, timeout=DRAIN_AFTER_KILL_S)
         await _cancel(pending)
         pending = set()
-    ends_group = git_config_ok or end_group or UNREAD.get()
+    ends_group = git_config_ok or end_group or UNREAD.get() or HOST_CHECK.get()
     if pending and not ends_group:
         held = True                 # #1252: told below; stopped at the call's limit (#1208 names what was left)
         _keep_draining(pending, out_buf, err_buf)
@@ -751,6 +777,10 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         # port Arslan opened after it started. One that moves to a group or session of its own (`set -m`, setpgid,
         # setsid) escapes this.
         unread_left = await _end_group(proc)
+    if HOST_CHECK.get() and not (git_config_ok or UNREAD.get() or end_group):
+        # L6 review: a goal's check leaves nothing running in its group, which could change what is verified next
+        # (before #1252's fix the call waited, and its time limit ended it, before the host verified)
+        await _end_group(proc)
     # #1188: a verify run leaves nothing running in its group, which could keep writing its area while it is removed.
     # One that moves to a group or session of its own escapes this; it keeps the run's profile (its area, offline).
     private_left = await _end_group(proc) if end_group and not git_config_ok else False

@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+import types
 
 import pytest
 
@@ -382,16 +383,22 @@ def test_reading_bytes_that_arent_utf8_moves_on(tmp_path):
     assert background_tasks.read(task)["output"] == ""        # nothing new: not the same bytes again
 
 
-async def test_a_log_that_cant_be_written_still_leaves_the_task_listed_and_stoppable(wired, monkeypatch):
-    def refuse(_self):
-        raise OSError(28, "No space left on device")
-    monkeypatch.setattr(background_tasks.Log, "spill", refuse)
-    out = await _run({"command": "sleep 60", "run_in_background": True})
-    task = background_tasks.get(out["background_task"], CONV)
-    assert task is not None and task.state == "running" and out["log"] is None
-    assert await background_tasks.stop(task, by="user") is True
-    task = await _ended(task.id)
-    assert task.state == "stopped" and _group_gone(task.group)
+async def test_a_log_that_cant_be_written_still_leaves_the_task_listed_and_stoppable(wired, monkeypatch, tmp_path):
+    shut = tmp_path / "read-only"
+    shut.mkdir()
+    shut.chmod(0o500)
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: shut)
+    try:
+        out = await _run({"command": "echo so-far; sleep 60", "timeout_s": 5})
+        task = background_tasks.get(out["background_task"], CONV)
+        assert task is not None and task.state == "running" and out["moved"] is True
+        assert out["log"] is None and task.log.path is None and "so-far" in out["stdout"]
+        assert list(shut.iterdir()) == []
+        assert await background_tasks.stop(task, by="user") is True
+        task = await _ended(task.id)
+        assert task.state == "stopped" and _group_gone(task.group)
+    finally:
+        shut.chmod(0o700)
 
 
 async def test_what_a_foreground_call_left_holding_its_output_stops_at_its_limit(tmp_path):
@@ -430,3 +437,53 @@ async def test_a_background_task_runs_as_long_as_what_it_started_holds_its_outpu
     assert background_tasks.get(task_id).state == "running"
     task = await _ended(task_id)
     assert task.state == "exited" and task.exit_code == 0 and "started" in open(out["log"]).read()
+
+
+async def test_a_background_task_lets_go_of_output_held_outside_its_group(wired):
+    """Round 2: a process that moved to a session of its own isn't Arslan's to wait on or stop, and once the group is
+    empty its number may be given out again, so the task ends with its group."""
+    pid_file = wired["ws"] / "pid"
+    child = (f"python3 -c \"import os, time; os.setsid(); open('{pid_file}', 'w').write(str(os.getpid())); "
+             f"time.sleep(30)\" & sleep 0.5; echo started")
+    out = await _run({"command": child, "run_in_background": True})
+    try:
+        task = await _ended(out["background_task"], within=10)
+        assert task.state == "exited" and _group_gone(task.group)
+        assert os.kill(int(pid_file.read_text()), 0) is None        # still running: not ours to stop
+    finally:
+        if pid_file.exists():
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)       # started by this test
+
+
+def test_a_reaped_shells_reused_pid_is_never_signalled(monkeypatch):
+    sent = []
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: sent.append((pgid, sig)))
+    reused = types.SimpleNamespace(pid=os.getpid(), returncode=0)            # reaped; its pid now names a live process
+    terminal_exec._kill_group(reused)
+    assert sent == []
+    running = types.SimpleNamespace(pid=os.getpid(), returncode=None)        # not reaped: the pid is still its own
+    terminal_exec._kill_group(running)
+    assert sent == [(os.getpid(), signal.SIGKILL)]
+
+
+async def test_a_held_leftover_is_stopped_when_its_timer_is_cancelled_at_quit(tmp_path):
+    out = await terminal_exec.run("sleep 60 & echo $$", cwd=tmp_path, timeout_s=120)
+    group = int(out["stdout"].split()[0])
+    assert out.get("output_held") is True and not _group_gone(group)
+    for ender in list(terminal_exec._held):     # as the loop's teardown cancels it, after `end_held` ran
+        ender.cancel()
+    for _ in range(40):
+        if _group_gone(group):
+            break
+        await asyncio.sleep(0.05)
+    assert _group_gone(group)
+
+
+async def test_a_goal_checks_leftover_ends_when_the_check_returns(tmp_path):
+    token = terminal_exec.HOST_CHECK.set(True)
+    try:
+        out = await terminal_exec.run("sleep 60 & echo $$", cwd=tmp_path, timeout_s=120)
+    finally:
+        terminal_exec.HOST_CHECK.reset(token)
+    group = int(out["stdout"].split()[0])
+    assert not out.get("output_held") and _group_gone(group) and not terminal_exec._held
