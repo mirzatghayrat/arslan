@@ -19,3 +19,36 @@ def local_model(provider: str, base_url: str = "") -> bool:
     # A custom proxy on localhost may forward to a cloud model. Only the explicit
     # Ollama connection type is eligible; remote/LAN Ollama is not "local".
     return provider.casefold() == "ollama" and loopback_endpoint(base_url or "http://localhost:11434/v1")
+
+
+# #1266 review: the loopback ports Arslan sends model requests to (an Ollama or LM Studio on this Mac). An online
+# sandboxed command may listen (Claude Code's `allowLocalBinding`), and macOS lets a listener take a port another
+# program holds: with SO_REUSEADDR on a specific address over a wildcard holder, or on `::1` when the holder is on
+# `127.0.0.1` only and the client names `localhost` (it tries `::1` first). On these ports it would get every
+# conversation's prompts and answer as the model, so every sandbox profile refuses binds on them
+# (`sandbox_profile.default_deny_profile`, `bind_closed`). Only ever grows for the life of the server: a port that
+# stopped being a model endpoint stays closed to binds until the next start.
+_MODEL_PORTS: set[int] = set()
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def loopback_port(url: str) -> int | None:
+    """The port of a loopback http(s) endpoint, or None when the URL isn't one."""
+    if not loopback_endpoint(url):
+        return None
+    try:
+        parsed = urlsplit(url)
+        return parsed.port or _DEFAULT_PORTS[parsed.scheme]
+    except ValueError:
+        return None
+
+
+def note_model_endpoint(url: str) -> None:
+    """Record a model endpoint Arslan connects to: a loopback one's port is closed to sandboxed binds from now on."""
+    port = loopback_port(url or "")
+    if port is not None:
+        _MODEL_PORTS.add(port)
+
+
+def model_ports() -> tuple[int, ...]:
+    return tuple(sorted(_MODEL_PORTS))

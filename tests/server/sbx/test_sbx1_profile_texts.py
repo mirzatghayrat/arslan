@@ -245,6 +245,8 @@ def test_installed_mcp_server(T, A, monkeypatch):
 (allow network-outbound (remote tcp "localhost:41000"))
 (deny network-outbound (remote tcp "localhost:8741"))
 (allow network-bind network-inbound (local ip "*:*"))
+(deny network-bind (local ip "*:8741"))
+(deny network-bind (local ip "*:41000"))
 (deny appleevent-send)
 (deny user-preference-write)
 (deny file-read* file-write* file-map-executable (subpath "<T>/caches"))

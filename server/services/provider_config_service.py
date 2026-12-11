@@ -78,9 +78,30 @@ def record_test_verdict(row, *, ok: bool, detail: str | None) -> None:
     row.last_health_detail = detail
 
 
+def note_endpoint(provider: str, base_url: str | None) -> None:
+    """#1266 review: a configured model on this Mac (an Ollama preset left blank included) has its port closed to
+    sandboxed binds as soon as it is saved, before any request goes to it."""
+    from arslan.llm.locality import note_model_endpoint
+    from arslan.llm.presets import expand_preset
+    note_model_endpoint(expand_preset(provider or "", "", base_url or "")[2])
+
+
+async def note_every_endpoint(session: AsyncSession) -> None:
+    """At start: every configured model's endpoint, and the legacy flat setting's, before any command or MCP server
+    starts."""
+    from server.db.models import Setting
+    for provider, base_url in (await session.execute(select(ProviderConfig.provider, ProviderConfig.base_url))).all():
+        note_endpoint(provider, base_url)
+    legacy = dict((await session.execute(select(Setting.key, Setting.value).where(
+        Setting.key.in_(("llm_provider", "llm_base_url"))))).all())
+    if legacy.get("llm_provider") or legacy.get("llm_base_url"):
+        note_endpoint(legacy.get("llm_provider") or "", legacy.get("llm_base_url"))
+
+
 async def add_config(session: AsyncSession, *, label: str, provider: str, model: str,
                      base_url: str, api_key: str) -> dict:
     _require_custom_base_url(provider, base_url)
+    note_endpoint(provider, base_url)
     first = (await session.execute(select(ProviderConfig).limit(1))).scalar_one_or_none() is None
     row = ProviderConfig(label=label, provider=provider, model=model, base_url=base_url or None,
                          api_key=crypto.encrypt(api_key.strip()), is_primary=first)
@@ -101,6 +122,7 @@ async def update_config(session: AsyncSession, config_id: int, *, label: str | N
     effective_provider = provider if provider is not None else row.provider
     effective_base_url = base_url if base_url is not None else (row.base_url or "")
     _require_custom_base_url(effective_provider, effective_base_url)
+    note_endpoint(effective_provider, effective_base_url)
     if label is not None:
         row.label = label
     if provider is not None:

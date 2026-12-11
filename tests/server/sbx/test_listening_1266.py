@@ -264,18 +264,73 @@ def test_arslans_own_ports_and_a_system_proxys_stay_closed_by_every_local_addres
                 assert connect(h, host, ports[role], profile, probe=f"{role}-{host}") in REFUSED, (role, host)
             assert connect(h, host, ports["dev"], profile, probe=f"dev-{host}") == 0, host       # a dev server: open
         assert connect(h, "127.0.0.1", h.proxy_port, profile, probe="proxy") == 0                # Arslan's proxy: open
-        # and while they hold their port, a command can't bind it to stand in for them
-        taken = h.python("""
+        # and a command can't bind their ports to stand in for them, by any address or option (#1266 review: with
+        # SO_REUSEADDR over a wildcard holder, or on ::1, macOS itself lets it, measured; the profile refuses it)
+        for role in ("api", "system"):
+            taken = h.python(TAKE_PORT, ports[role], profile=profile, probe=f"take-{role}-port")
+            assert taken.returncode == 0, taken.stderr
+            assert [int(n) in REFUSED for n in taken.stdout.split()] == [True] * len(TAKE_WAYS), (role, taken.stdout)
+        free = h.python(TAKE_PORT, ports["dev"], profile=profile, probe="take-dev-port")      # the control
+        assert int(free.stdout.split()[1]) == 0, free.stdout     # SO_REUSEADDR on 127.0.0.1 over a wildcard holder
+
+
+# Each way a listener can take a port another program holds: (family, address, SO_REUSEADDR). Prints one errno each
+# (0: bound).
+TAKE_WAYS = (("4", "127.0.0.1", False), ("4", "127.0.0.1", True), ("6", "::1", False), ("6", "::1", True),
+             ("4", "0.0.0.0", True), ("6", "::", True))
+TAKE_PORT = """
 import socket, sys
-with socket.socket() as server:
-    try:
-        server.bind(('127.0.0.1', int(sys.argv[1])))
-    except OSError as exc:
-        print(exc.errno)
-    else:
-        print(0)
-""", ports["system"], profile=profile, probe="take-system-port")
-        assert taken.returncode == 0 and int(taken.stdout) == errno.EADDRINUSE, taken.stdout
+for family, host, reuse in %r:
+    with socket.socket(socket.AF_INET if family == '4' else socket.AF_INET6) as server:
+        if reuse:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            server.bind((host, int(sys.argv[1])))
+        except OSError as exc:
+            print(exc.errno)
+        else:
+            print(0)
+""" % (TAKE_WAYS,)
+
+
+@pytest.mark.macos
+@pytest.mark.sbx_mac
+@macos
+@online()
+def test_a_model_on_this_mac_cant_be_stood_in_for(h):
+    """#1266 review: Arslan sends model requests to `localhost:<port>` (the Ollama preset, LM Studio). A sandboxed
+    listener on `::1` there would get them (a client naming `localhost` tries `::1` first), as one with SO_REUSEADDR
+    on `127.0.0.1` would when the model listens on every address. Once Arslan knows the endpoint (an adapter made, a
+    config saved or read at start), no profile built after lets a command bind its port."""
+    from arslan.llm import locality
+    with socket.socket() as model, socket.socket() as other:
+        model.bind(("127.0.0.1", 0))            # Ollama's default: IPv4 loopback only
+        model.listen(4)
+        other.bind(("127.0.0.1", 0))
+        other.listen(4)
+        port = model.getsockname()[1]
+        before = h.profile(bound_ports=[], system_proxies=[])
+        stood_in = h.python(TAKE_PORT, port, profile=before, probe="model-port-unknown")    # the control
+        assert int(stood_in.stdout.split()[2]) == 0, stood_in.stdout        # ::1 binds beside a 127.0.0.1 holder
+        locality.note_model_endpoint(f"http://localhost:{port}/v1")
+        after = h.profile(bound_ports=[], system_proxies=[])
+        taken = h.python(TAKE_PORT, port, profile=after, probe="model-port")
+        assert [int(n) in REFUSED for n in taken.stdout.split()] == [True] * len(TAKE_WAYS), taken.stdout
+        free = h.python(TAKE_PORT, other.getsockname()[1], profile=after, probe="other-port")
+        assert int(free.stdout.split()[2]) == 0, free.stdout               # any other port: as before
+
+
+def test_every_way_arslan_learns_a_model_endpoint_records_its_loopback_port():
+    from arslan.llm import locality
+    from arslan.llm.adapter import LLMAdapter
+    from server.services import provider_config_service
+    from server.services.embedding_service import ApiEmbeddingProvider
+    LLMAdapter("openai", "m", api_key="k", base_url="http://127.0.0.1:1234/v1")
+    ApiEmbeddingProvider("http://[::1]:8081/v1", "k", "e")
+    provider_config_service.note_endpoint("ollama", "")             # the preset left blank: localhost:11434
+    provider_config_service.note_endpoint("openai", "https://api.openai.com/v1")      # not on this Mac
+    provider_config_service.note_endpoint("custom", "http://192.168.1.5:8000/v1")     # the LAN: not loopback
+    assert locality.model_ports() == (1234, 8081, 11434)
 
 
 # ── end to end: the product's own profile and proxy, a listener up ──────────

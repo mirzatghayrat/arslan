@@ -169,8 +169,8 @@ xfail = 0
 # wildcard or LAN bind reached at this Mac's LAN address (1); a listener's process still can't connect to a public
 # address directly (2), nor to Arslan's ports or a system proxy's (2); through run_command, out only through the proxy (1).
 ["server/sbx/test_listening_1266.py"]
-markers = 7
-cases = 11
+markers = 8
+cases = 13
 xfail = 0
 
 # 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy

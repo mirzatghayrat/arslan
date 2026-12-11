@@ -41,6 +41,8 @@ class ApiEmbeddingProvider:
 
     def __init__(self, base_url: str, api_key: str, model: str):
         self.base_url = base_url.rstrip("/")
+        from arslan.llm.locality import note_model_endpoint
+        note_model_endpoint(self.base_url)  # #1266 review: as the chat adapter's
         self.api_key = api_key
         self.model_id = model
 

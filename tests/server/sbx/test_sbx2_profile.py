@@ -37,7 +37,13 @@ def test_network_is_explicit_and_services_never_wholesale(mode):
         assert "(allow network-bind" not in text
     else:                                       # #1266: online, listening on IP (never a Unix socket), as Claude Code
         assert '(allow network-bind network-inbound (local ip "*:*"))' in text
-        assert "(deny network-bind" not in text
+        # #1266 review: but never on a port Arslan talks to there (its own, a system proxy's, its proxy), after the
+        # allow so the deny wins
+        closed = [43210, 43211, 43212] if mode == NetworkMode.PROXY else [43211, 43212]
+        lines = text.splitlines()
+        denies = [line for line in lines if line.startswith("(deny network-bind")]
+        assert denies == [f'(deny network-bind (local ip "*:{port}"))' for port in closed]
+        assert lines.index(denies[0]) > lines.index('(allow network-bind network-inbound (local ip "*:*"))')
     if mode == NetworkMode.NONE:
         assert "(deny network*)" in text
         assert "(allow network" not in text
