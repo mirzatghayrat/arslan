@@ -81,9 +81,9 @@ def record_test_verdict(row, *, ok: bool, detail: str | None) -> None:
 def note_endpoint(provider: str, base_url: str | None) -> None:
     """#1266 review: a configured model on this Mac (an Ollama preset left blank included) has its port closed to
     sandboxed binds as soon as it is saved, before any request goes to it."""
-    from arslan.llm.locality import note_model_endpoint
+    from arslan.llm.locality import note_local_endpoint
     from arslan.llm.presets import expand_preset
-    note_model_endpoint(expand_preset(provider or "", "", base_url or "")[2])
+    note_local_endpoint(expand_preset(provider or "", "", base_url or "")[2])
 
 
 async def note_every_endpoint(session: AsyncSession) -> None:
@@ -92,10 +92,9 @@ async def note_every_endpoint(session: AsyncSession) -> None:
     from server.db.models import Setting
     for provider, base_url in (await session.execute(select(ProviderConfig.provider, ProviderConfig.base_url))).all():
         note_endpoint(provider, base_url)
-    legacy = dict((await session.execute(select(Setting.key, Setting.value).where(
-        Setting.key.in_(("llm_provider", "llm_base_url"))))).all())
-    if legacy.get("llm_provider") or legacy.get("llm_base_url"):
-        note_endpoint(legacy.get("llm_provider") or "", legacy.get("llm_base_url"))
+    from server.services import settings_service
+    settings_service.note_endpoints(dict((await session.execute(select(Setting.key, Setting.value).where(
+        Setting.key.in_(("llm_provider", "llm_base_url", "search_base_url"))))).all()))
 
 
 async def add_config(session: AsyncSession, *, label: str, provider: str, model: str,

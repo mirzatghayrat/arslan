@@ -311,7 +311,7 @@ def default_deny_profile(
     wildcard holder; `::1` beside a holder on `127.0.0.1` only, which a client naming `localhost` tries first), so
     binds are refused, on every address and with any option, on the ports Arslan itself talks to there:
     `denied_ports` (its own and the system proxies'), the proxy's, and `bind_closed` (default: the loopback model
-    endpoints it has seen, `arslan.llm.locality.model_ports`). Every other port stays open to a bind.
+    endpoints it has seen, `arslan.llm.locality.local_ports`). Every other port stays open to a bind.
 
     ``terminals=False`` (B5, plan mode's read-only commands; v0.1.66, every
     sandboxed command): no terminal but the ptys it opens itself. `/dev/ttysN`
@@ -397,8 +397,8 @@ def default_deny_profile(
         # bind on a dual-stack socket. It is a local operation, so it adds no destination to the outbound rules above.
         rules.allow("network-bind network-inbound", '(local ip "*:*")')
         if bind_closed is None:
-            from arslan.llm.locality import model_ports
-            bind_closed = model_ports()
+            from arslan.llm.locality import local_ports
+            bind_closed = local_ports()
         closed_ports = {*denied_ports, *((proxy_port,) if proxy_port is not None else ()), *bind_closed}
         for port in sorted(closed_ports):
             if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:

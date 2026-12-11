@@ -68,8 +68,8 @@ class LLMAdapter:
         # Where it connects (server.orchestrator.context_window sizes history by it: a self-hosted
         # OpenAI-compatible server serves a small context).
         self.base_url = base_url
-        from arslan.llm.locality import note_model_endpoint
-        note_model_endpoint(base_url)       # #1266 review: a loopback model's port is closed to sandboxed binds
+        from arslan.llm.locality import note_local_endpoint
+        note_local_endpoint(base_url)       # #1266 review: a loopback model's port is closed to sandboxed binds
         self._provider = self._create_provider(provider_name, model, api_key, base_url)
         if max_tokens is not None:
             # Explicit opening output budget (e.g. a cost-capped eval whose

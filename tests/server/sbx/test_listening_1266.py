@@ -312,7 +312,7 @@ def test_a_model_on_this_mac_cant_be_stood_in_for(h):
         before = h.profile(bound_ports=[], system_proxies=[])
         stood_in = h.python(TAKE_PORT, port, profile=before, probe="model-port-unknown")    # the control
         assert int(stood_in.stdout.split()[2]) == 0, stood_in.stdout        # ::1 binds beside a 127.0.0.1 holder
-        locality.note_model_endpoint(f"http://localhost:{port}/v1")
+        locality.note_local_endpoint(f"http://localhost:{port}/v1")
         after = h.profile(bound_ports=[], system_proxies=[])
         taken = h.python(TAKE_PORT, port, profile=after, probe="model-port")
         assert [int(n) in REFUSED for n in taken.stdout.split()] == [True] * len(TAKE_WAYS), taken.stdout
@@ -323,14 +323,16 @@ def test_a_model_on_this_mac_cant_be_stood_in_for(h):
 def test_every_way_arslan_learns_a_model_endpoint_records_its_loopback_port():
     from arslan.llm import locality
     from arslan.llm.adapter import LLMAdapter
-    from server.services import provider_config_service
+    from server.services import provider_config_service, settings_service
     from server.services.embedding_service import ApiEmbeddingProvider
     LLMAdapter("openai", "m", api_key="k", base_url="http://127.0.0.1:1234/v1")
     ApiEmbeddingProvider("http://[::1]:8081/v1", "k", "e")
     provider_config_service.note_endpoint("ollama", "")             # the preset left blank: localhost:11434
     provider_config_service.note_endpoint("openai", "https://api.openai.com/v1")      # not on this Mac
     provider_config_service.note_endpoint("custom", "http://192.168.1.5:8000/v1")     # the LAN: not loopback
-    assert locality.model_ports() == (1234, 8081, 11434)
+    settings_service.note_endpoints({"search_base_url": "http://localhost:8888", "llm_provider": "",
+                                     "llm_base_url": "http://127.0.0.1:4000/v1"})     # SearXNG; a legacy model
+    assert locality.local_ports() == (1234, 4000, 8081, 8888, 11434)
 
 
 # ── end to end: the product's own profile and proxy, a listener up ──────────

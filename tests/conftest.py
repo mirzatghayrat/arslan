@@ -212,9 +212,9 @@ def _no_model_port_carried_over():
     """#1266 review: a model endpoint an earlier test's adapter recorded (`arslan.llm.locality`) would add a bind
     deny to every online profile built after it in the same worker. Each test starts with none."""
     from arslan.llm import locality
-    locality._MODEL_PORTS.clear()
+    locality._LOCAL_PORTS.clear()
     yield
-    locality._MODEL_PORTS.clear()
+    locality._LOCAL_PORTS.clear()
 
 
 @pytest.fixture(autouse=True)
