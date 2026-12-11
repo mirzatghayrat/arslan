@@ -129,7 +129,7 @@ class _Stub:
         return {"ok": True, "path": args.get("path")}
 
 
-async def _write(monkeypatch, *, ask=True):
+async def _write(monkeypatch, *, ask=True, asker=None):
     async def chose():
         return False                    # a folder the user chose, not Arslan's own
     monkeypatch.setattr(tool_gates, "_writing_in_own_folder", chose)
@@ -143,26 +143,61 @@ async def _write(monkeypatch, *, ask=True):
 
     async def resolve():
         return [{"key": "write_file", "description": "write"}]
-    result = await tool_loop._run_tool("write_file", {"path": "notes.txt", "content": "x"}, "{}", ToolTurn(
-        resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[],
-        confirm_workspace_write=card if ask else None, conversation_id=CONV))
+
+    async def window(req):              # the chat window's card surface; nobody when not asking
+        raise AssertionError("no permissions card here")
+    with permissions.asking_with(window if (ask if asker is None else asker) else None):
+        result = await tool_loop._run_tool("write_file", {"path": "notes.txt", "content": "x"}, "{}", ToolTurn(
+            resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[],
+            confirm_workspace_write=card if ask else None, conversation_id=CONV))
     return result, asked, stub.log
 
 
+async def _ledger():
+    from sqlalchemy import select
+    from server.db.models import ApprovalEvent
+    async with db_session.AsyncSessionLocal() as db:
+        return [(r.kind, r.decided_by, r.decision, r.detail) for r in (await db.execute(select(ApprovalEvent))).scalars()]
+
+
 @pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
-@pytest.mark.parametrize("ask", [True, False])
-async def test_row_5_the_default_mode_and_full_access_write_with_no_card(monkeypatch, chosen, ask):
+async def test_row_5_the_default_mode_and_full_access_write_with_no_card(monkeypatch, chosen):
     await _set(CONV, chosen)
-    result, asked, ran = await _write(monkeypatch, ask=ask)
+    result, asked, ran = await _write(monkeypatch)
     assert asked == [] and len(ran) == 1, result
+    assert await _ledger() == [("workspace_write", "mode", "allow", "notes.txt")]      # its row, as `decide` wrote it
 
 
-async def test_row_5_even_when_the_sandbox_is_off_a_file_write_asks_nothing(monkeypatch):
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_row_5_with_nobody_to_ask_a_write_in_the_users_folder_stays_refused(monkeypatch, chosen):
+    """Review 1-2: a scheduled run or the heartbeat writes in the user's folder only as before: refused and listed."""
+    await _set(CONV, chosen)
+    result, asked, ran = await _write(monkeypatch, ask=False)
+    assert result["ok"] is False and asked == [] and ran == [], result
+    assert [row[:3] for row in await _ledger()] == [("workspace_write", "policy", "deny")]
+
+
+async def test_row_5_a_job_that_can_ask_but_has_no_folder_card_stays_refused(monkeypatch):
+    """A background job binds a card surface (`background_jobs`) but has no folder card: refused, as on main."""
+    await _set(CONV, "ask_risky")
+    result, asked, ran = await _write(monkeypatch, ask=False, asker=True)
+    assert result["ok"] is False and ran == [], result
+
+
+async def test_row_5_with_a_card_surface_but_no_asker_it_asks(monkeypatch):
+    await _set(CONV, "ask_risky")
+    monkeypatch.setattr(permissions, "current_asker", lambda: None)
+    result, asked, ran = await _write(monkeypatch)
+    assert asked == ["notes.txt"] and ran == []
+
+
+async def test_row_5_while_the_sandbox_fallback_holds_a_file_write_asks(monkeypatch):
+    """Review 3: the window says "Asking every step for now"; the file tools' write asks too, as on main."""
     from server.services import command_sandbox
     await _set(CONV, "ask_risky")
     monkeypatch.setattr(command_sandbox, "available", lambda: False)
     result, asked, ran = await _write(monkeypatch)
-    assert asked == [] and len(ran) == 1, result
+    assert asked == ["notes.txt"] and ran == [], result
 
 
 async def test_row_5_ask_every_step_still_asks(monkeypatch):
@@ -171,8 +206,9 @@ async def test_row_5_ask_every_step_still_asks(monkeypatch):
     assert asked == ["notes.txt"] and ran == [] and result["ok"] is False
 
 
-async def test_row_5_with_home_as_the_work_folder_it_still_asks(monkeypatch):
-    await _set(CONV, "ask_risky")
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_row_5_with_home_as_the_work_folder_it_still_asks(monkeypatch, chosen):
+    await _set(CONV, chosen)
 
     async def yes():
         return True
@@ -196,3 +232,19 @@ async def test_row_5_with_no_undo_it_still_writes_with_no_card(monkeypatch):
         result, asked, ran = await _write(monkeypatch)
     assert asked == [] and len(ran) == 1
     assert (await permissions.mode_for(CONV)).undo_off is True               # the notice
+
+
+async def test_row_3_while_a_fallback_holds_no_folder_is_saved(monkeypatch):
+    """Review nit: the window says "Asking every step for now"; the save that only feeds the notice isn't made."""
+    from server.services import command_sandbox
+    await _set(CONV, "ask_risky")
+    monkeypatch.setattr(command_sandbox, "available", lambda: False)
+    called = []
+
+    async def spy(*a, **k):
+        called.append(a)
+        return True
+    monkeypatch.setattr(checkpoints, "save_blocked", spy)
+    with execution_context.bind_run(6608):
+        mode = await permissions.mode_for(CONV, check_save=True)
+    assert (mode.mode, mode.fallback, called) == ("ask", "sandbox_off", [])

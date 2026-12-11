@@ -52,22 +52,34 @@ async def _writing_in_own_folder() -> bool:
         return False
 
 
-async def _undo_covers_writes(conversation_id: str | None) -> bool:
+async def _undo_covers_writes(conversation_id: str | None, path: str, attended: bool) -> bool:
     """#1266 row 5 (the user's decision of 2026-12-12; in auto mode Claude Code doesn't ask): in "Ask only when risky"
-    and Full access the file tools' write in the working folder asks no card, as undo covers it (`checkpoints`), and
-    with nobody to ask it runs as a command that needs no card does. Not when the working folder is home or holds it
-    (that fallback stands: undo can't save it), nor in "Ask every step" or plan mode. Whether the sandbox runs is no
-    matter to a file tool, so that fallback isn't read here. Undo that can't save the folder asks nothing more (row
-    3's notice says so). Read with the save checked, as the write's own card did. Unknown counts as no."""
+    and Full access the file tools' write in the working folder asks no card, as undo covers it (`checkpoints`). The
+    mode as it runs is read (`Mode.mode`), so a fallback that holds ("Asking every step for now": the sandbox off, home
+    as the working folder) keeps the card, and home as the folder keeps it in Full access too. Only with someone to
+    ask (`attended`): with nobody to ask the write in the user's folder stays refused and listed (SECURITY.md, S1 U14
+    b), since the run's own folder and the one the file tools write in differ there. Not in "Ask every step" or plan
+    mode. Undo that can't save the folder asks nothing more (row 3's notice says so). Read with the save checked, as
+    the write's own card did. A write let through writes its ledger row, decided by the mode, as `decide` did for it
+    before. Unknown counts as no."""
     from server.services import permissions
+    if not attended or permissions.current_asker() is None:
+        return False
     try:
         state = await permissions.mode_for(conversation_id, check_save=True)
-        if state.chosen not in ("ask_risky", "full_access"):
+        if state.mode not in ("ask_risky", "full_access"):
             return False
         from server.orchestrator import command_gate
-        return not await command_gate._work_folder_holds_home()
+        if await command_gate._work_folder_holds_home():
+            return False
+        root = await _workspace_root_or_none()
     except Exception:  # noqa: BLE001 — fails closed: the write asks its card
         return False
+    await permissions.record_standing(
+        permissions.Request(kind="workspace_write", target=str(root) if root else "*", detail=path,
+                            title=f"Let Arslan write in {root.name if root else 'the workspace'}?"),
+        permissions.Context(conversation_id), by="mode")
+    return True
 
 
 async def _workspace_root_or_none():
@@ -310,7 +322,8 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
     # does not ask. A folder the user chose still asks once per session, because that
     # folder holds the user's own files, in "Ask every step" (and with home as the folder): #1266 row 5, undo covers
     # it in the default mode and Full access.
-    if not await _writing_in_own_folder() and not await _undo_covers_writes(conversation_id):
+    if not await _writing_in_own_folder() and not await _undo_covers_writes(
+            conversation_id, str(args.get("path") or ""), attended=confirm_workspace_write is not None):
         if confirm_workspace_write is None:
             from server.services import permissions
             error = "writing to the workspace needs your permission, which is not available on this channel"

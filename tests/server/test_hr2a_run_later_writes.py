@@ -519,6 +519,8 @@ async def test_the_run_later_card_stands_in_for_the_folders_card(db, tmp_path):
     chosen.mkdir()
     async with db_session.AsyncSessionLocal() as s:
         s.add(Setting(key="workspace_dir", value=str(chosen)))
+        # #1266 row 5: in the default mode undo covers the folder's card, so "Ask every step", where it still asks
+        s.add(Setting(key="default_permission_mode", value="ask"))
         await s.commit()
     folder_cards: list[str] = []
 
@@ -532,9 +534,6 @@ async def test_the_run_later_card_stands_in_for_the_folders_card(db, tmp_path):
                                   confirm_workspace_write=folder_card)
         assert out["ok"] is approved and [f["perm_kind"] for f in asker.frames] == ["run_later"]
     assert folder_cards == [] and (chosen / ".envrc").read_text() == "True"
-    async with db_session.AsyncSessionLocal() as s:              # #1266 row 5: in the default mode undo covers it
-        s.add(Setting(key="default_permission_mode", value="ask"))
-        await s.commit()
     with permissions.asking_with(_Asker(True)):                  # an ordinary write still asks the folder's card
         assert (await _dispatch("write_file", {"path": "notes.md", "content": "x"},
                                 confirm_workspace_write=folder_card))["ok"] is True

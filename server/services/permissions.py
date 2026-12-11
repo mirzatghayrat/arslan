@@ -738,15 +738,14 @@ async def mode_for(conversation_id: str | None, *, check_save: bool = False) -> 
     chosen = await _chosen(conversation_id)
     if chosen not in ("ask_risky", "full_access"):
         return Mode(chosen, chosen)
-    # #1266 row 3: whether undo holds is read in both modes that run steps unasked, and changes nothing they ask
-    if conversation_id and check_save and execution_context.current_run_id() is not None:
+    # #1266 row 3: whether undo holds is read in both modes that run steps unasked, and changes nothing they ask. Not
+    # while a fallback holds (the window says "Asking every step for now"), so no folder is saved for a card.
+    reason = await _fallback(check_save) if chosen == "ask_risky" else ""
+    if conversation_id and check_save and not reason and execution_context.current_run_id() is not None:
         undo_off = await _undo_off()
         (_NO_CHECKPOINT.add if undo_off else _NO_CHECKPOINT.discard)(conversation_id)
     else:
         undo_off = conversation_id in _NO_CHECKPOINT
-    if chosen != "ask_risky":
-        return Mode(chosen, chosen, undo_off=undo_off)
-    reason = await _fallback()
     return Mode("ask" if reason else chosen, chosen, reason, undo_off=undo_off)
 
 
