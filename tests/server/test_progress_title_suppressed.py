@@ -7,6 +7,8 @@ sidebar does.
 """
 from datetime import datetime, timedelta
 
+import pytest
+
 from server.db import session as db_session
 from server.db.models import ArslanMessage, MemorySuppression, Run
 from server.run_kinds import USER_RUN_KINDS
@@ -14,6 +16,14 @@ from server.services import progress
 
 NOW = datetime.utcnow()
 SOURCE = "My blood pressure pills are at 8am"
+
+
+@pytest.fixture(autouse=True)
+def _today_started_an_hour_ago(monkeypatch):
+    """#1255: "today" starts at local midnight and each run here ends a minute before NOW, so in the first minute after
+    midnight the run is yesterday's and `done_today` lists nothing. Pin the day's start an hour before NOW, as
+    test_inb7f_progress_tool does, so the result doesn't depend on when the test runs."""
+    monkeypatch.setattr(progress, "today_start", lambda now=None: NOW - timedelta(hours=1))
 
 
 async def _seed(db_maker, *, later=None):
