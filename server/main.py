@@ -408,6 +408,16 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as ledger_session:
         await memory_deletion_ledger.sync(ledger_session)
 
+    # #1266 review: every configured model on this Mac has its port closed to sandboxed binds before any command or
+    # MCP server starts (`arslan.llm.locality`). Best-effort: a model used later is recorded when its adapter is made.
+    try:
+        from server.services import provider_config_service
+
+        async with AsyncSessionLocal() as endpoints_session:
+            await provider_config_service.note_every_endpoint(endpoints_session)
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("model endpoints were not read at boot (non-fatal): %s", exc)
+
     # 0.1.61 §A5: a "for this task" grant ends with its task, and no turn or job survives a
     # restart: drop every one the last run left, before any request or background work. The
     # conversation grants stay. Best-effort — a failure is logged and never blocks boot.

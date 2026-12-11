@@ -47,7 +47,8 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     `mach-lookup`), no POSIX IPC, the network only when declared. SBX-6 MCP proxy: declared network is the
     commands' proxy mode, TCP only to `sandbox_proxy`'s port (`proxy_port`) and to loopback, minus every port
     Arslan listens on (`bound_ports`, read now when not given) and the system proxies' loopback ports
-    (`system_proxies`, likewise), with no DNS and no UDP inside. Declared with no proxy port, or with Arslan's own
+    (`system_proxies`, likewise), with no DNS and no UDP out (it may listen, UDP included, as a command online may:
+    #1266). Declared with no proxy port, or with Arslan's own
     ports unknown, is offline. `trust_service` (the user's `sandbox_system_certificates`) grants the certificate
     trust service in proxy mode only, as for commands. The base closes the user's protected paths last, over
     the grants, so a granted ~ never opens ~/.ssh or Arslan's data. Then, after them, the server's runtimes

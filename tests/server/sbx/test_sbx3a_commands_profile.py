@@ -170,10 +170,11 @@ def test_online_is_the_proxy_and_offline_is_none(home):
     online = command_sandbox.commands_profile(home / "ws", proxy_port=41000, bound_ports=[], system_proxies=[])
     offline = command_sandbox.commands_profile(home / "ws", offline=True)
     assert '(allow network-outbound (remote tcp "localhost:41000"))' in online   # SBX-6 retires D2's any-declared
-    assert '"*:*"' not in online and "mDNSResponder" not in online
+    assert 'remote tcp "*:*"' not in online and "mDNSResponder" not in online   # no other destination
     assert "(deny network*)" in offline and '"*:*"' not in offline
-    for text in (online, offline):
-        assert "(deny network-bind network-inbound)" in text                 # D1: listening stays denied
+    # #1266 (v0.1.66-beta.3) replaces D1: online it may listen, on IP (no destination); offline it may not
+    assert '(allow network-bind network-inbound (local ip "*:*"))' in online
+    assert "(deny network-bind network-inbound)" in offline and "(allow network-bind" not in offline
 
 
 def test_the_writable_devices_are_the_bases_and_other_apps_data_is_closed(home):

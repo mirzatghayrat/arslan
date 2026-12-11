@@ -1535,7 +1535,7 @@
     "askForNow": "Preguntar en cada paso (por ahora)",
     "fallbackBanner": "Por ahora pregunta en cada paso: {{reason}} Vuelve solo a «Preguntar solo si hay riesgo».",
     "reasonSandboxOff": "el entorno aislado no está en marcha.",
-    "reasonNoCheckpoint": "Arslan no puede guardar un punto de control de esta carpeta (demasiados archivos o demasiado grandes), así que los cambios no se podrían deshacer.",
+    "undoOffBanner": "Los cambios en esta carpeta no se pueden deshacer: Arslan no puede guardar un punto de control (demasiados archivos o demasiado grandes, otro disco o poco espacio libre). Los pasos siguen ejecutándose según tu modo.",
     "reasonHomeFolder": "la carpeta de trabajo es toda tu carpeta personal.",
     "start": "Empezar",
     "startsIn": "Empieza en {{mode}}",

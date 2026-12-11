@@ -52,6 +52,33 @@ async def _writing_in_own_folder() -> bool:
         return False
 
 
+async def _undo_covers_writes(conversation_id: str | None, path: str, attended: bool) -> bool:
+    """#1266 row 5 (the user's decision of 2026-12-12; in auto mode Claude Code doesn't ask): in "Ask only when risky"
+    and Full access the file tools' write in the working folder asks no card, as undo covers it (`checkpoints`). The
+    mode as it runs is read (`Mode.mode`), so a fallback that holds ("Asking every step for now": the sandbox off, home
+    as the working folder) keeps the card; under Full access the ladder (`decide`) answers it anyway. Only with someone to
+    ask (`attended`): with nobody to ask the write in the user's folder stays refused and listed (SECURITY.md, S1 U14
+    b), since the run's own folder and the one the file tools write in differ there. Not in "Ask every step" or plan
+    mode. Undo that can't save the folder asks nothing more (row 3's notice says so). Read with the save checked, as
+    the write's own card did. A write let through writes its ledger row, decided by the mode, as `decide` did for it
+    before. Unknown counts as no."""
+    from server.services import background_jobs, permissions
+    if not attended or permissions.current_asker() is None:
+        return False
+    try:
+        state = await permissions.mode_for(conversation_id, check_save=True)
+        if state.mode not in ("ask_risky", "full_access"):
+            return False
+        root = await _workspace_root_or_none()
+    except Exception:  # noqa: BLE001 — fails closed: the write asks its card
+        return False
+    await permissions.record_standing(
+        permissions.Request(kind="workspace_write", target=str(root) if root else "*", detail=path,
+                            title=f"Let Arslan write in {root.name if root else 'the workspace'}?"),
+        permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()), by="mode")
+    return True
+
+
 async def _workspace_root_or_none():
     """The workspace folder for a refusal's ledger row; unreadable means unnamed ("*")."""
     from server.registry import file_tools
@@ -290,8 +317,10 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
     # The remembering lives on the WS connection; here we only ask.
     # 0.1.48: Arslan's own folder (~/Arslan, the default) is its desk: writing there
     # does not ask. A folder the user chose still asks once per session, because that
-    # folder holds the user's own files.
-    if not await _writing_in_own_folder():
+    # folder holds the user's own files, in "Ask every step" (and with home as the folder): #1266 row 5, undo covers
+    # it in the default mode and Full access.
+    if not await _writing_in_own_folder() and not await _undo_covers_writes(
+            conversation_id, str(args.get("path") or ""), attended=confirm_workspace_write is not None):
         if confirm_workspace_write is None:
             from server.services import permissions
             error = "writing to the workspace needs your permission, which is not available on this channel"
