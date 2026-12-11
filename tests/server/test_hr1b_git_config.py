@@ -1,6 +1,7 @@
 """HR-1b (v0.1.64): git may update a repository's config under this conversation's git_config grant. #1266 row 12:
 nothing is put back after the command any more (the allowlist, the revert and the checks around each command are
-gone); what a command leaves is named by the git check at the turn's end (tests/server/test_git_turn_check_1266.py).
+gone, as no mainstream agent has them); the kernel deny is the boundary. A config the lift reaches with a second name
+keeps a granted run held (`git_config_lift`, tests/server/test_git_config_lift_1267.py).
 
 - terminal_exec: the lift reaches the commands profile in the sandbox only; the environment has no template folder.
 - The profile: `git_config_ok` leaves the four config names out of the commands profile's denies and nothing else

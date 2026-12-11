@@ -300,7 +300,7 @@ def test_without_the_grant_a_plain_write_to_the_sample_beside_the_config_is_as_i
 @macos
 @pytest.mark.parametrize("sbx", ["commands"], indirect=True)
 async def test_a_config_with_a_second_name_runs_held_with_a_note(sbx, monkeypatch):
-    """Blocker 3 (b), on the product path (restored in #1267 review 3, `git_turn_check.lift_allowed`): a config with
+    """Blocker 3 (b), on the product path (restored in #1267 review 3, `git_config_lift.lift_allowed`): a config with
     another name (made outside, before the command) drops the lift for the run, as without the grant, and the step
     says why. The lift is by path: a write through it would land in the other name, outside the work folder too."""
     for name in ("HOME", "TMPDIR", "ARSLAN_DATA_DIR", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"):

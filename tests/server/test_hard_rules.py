@@ -64,8 +64,8 @@ def test_ids_are_unique_and_every_row_names_a_layer():
     assert {"run-later/direct-forms", "run-later/click-lift", "run-later/never-auto"} <= later
 
 
-#: #1266 row 12: the git check at a turn's end, one row per thing it names (written out, not derived).
-POST_RUN_IDS = {"post-run/new-hooks-card"}
+#: The check after each command, one row per thing it does (written out, not derived).
+POST_RUN_IDS: set[str] = set()      # #1266 row 12: no check after each command
 
 
 @pytest.mark.timeout(600)
@@ -75,7 +75,6 @@ def test_the_post_run_rows_resolve_like_the_others():
     assert rows == list(hard_rules.POST_RUN)
     for row in rows:
         module, name = row.holder.split(":")
-        assert module == "server.services.git_turn_check"
         assert callable(getattr(importlib.import_module(module), name)), row.id
     assert hr.unresolved(rows, hr.collected(tuple(sorted({row.test.split("::")[0] for row in rows})))) == []
 

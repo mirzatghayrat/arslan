@@ -914,34 +914,18 @@ export type ArslanServerMessage =
   | { type: "clarify_options"; question: string; options: ClarifyOption[] }
   // SBX settings: the sandbox stopped a command (protocol.sandbox_card). 🔒 Backend only; a device card's answer goes
   // over REST by its card_id, with the device it showed.
-  | { type: "sandbox_card"; card_id: string; kind: "certificates" | "lan_device" | "git_hooks"; host?: string; addresses?: string[];
-      // #1266 row 12: a turn's git hooks card (git_turn_check): the work folder, what is new there, inert text
-      folder?: string; items?: GitHooksCardEntry[]; partial?: string; more?: number }
+  | { type: "sandbox_card"; card_id: string; kind: "certificates" | "lan_device"; host?: string; addresses?: string[] }
   | { type: "suggest_update"; spawn_id: number; spawn_name: string;
       current: SpawnUpdateCurrent; changes: SpawnUpdateChanges; reason?: string };
 
-/** #1266 row 12: one thing a turn's git hooks card names. Every string is inert text from the server. */
-export interface GitHooksCardEntry {
-  kind: "repository" | "hook" | "hooks_link" | "pointer" | "hooks_path" | "config_hook";
-  path: string;
-  target?: string;
-  lines?: string[];
-  /** the lines are only the start of the file */
-  cut?: boolean;
-}
-
 /** SBX settings: a card in the chat for a command the sandbox stopped. `state` is this window's: open, the device
- *  trusted, or put away ("Not now"). A git hooks card (#1266 row 12) is "kept" or "deleting" once answered. */
+ *  trusted, or put away ("Not now"). */
 export interface SandboxCardItem {
   cardId: string;
-  kind: "certificates" | "lan_device" | "git_hooks";
+  kind: "certificates" | "lan_device";
   host?: string;
   addresses?: string[];
-  folder?: string;
-  entries?: GitHooksCardEntry[];
-  partial?: string;
-  more?: number;
-  state: "open" | "trusted" | "dismissed" | "kept" | "deleting";
+  state: "open" | "trusted" | "dismissed";
 }
 
 export interface RunStepDto {

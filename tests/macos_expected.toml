@@ -471,15 +471,13 @@ markers = 1
 cases = 3
 xfail = 0
 
-# v0.1.66 #1266 row 12: under real seatbelt, in a turn: the kernel still refuses a hook and .git/config, and a hook a
-# command writes in a bare repository stays where it is and is named on the turn's card; under the git_config card a
-# core.hooksPath stays set and is named, and what a granted command leaves running is ended; no git is started around a
-# command; `git worktree add` works in the sandbox and its `.git` file is named; a `commondir` with a NUL and a linked
-# worktree's `commondir` (not held by name) are named with the hooks they lead to; a 1,500-link chain behind a
-# `commondir` and a rename after "I'll delete it" don't switch the check off.
-["server/test_git_turn_check_kernel_1266.py"]
-markers = 7
-cases = 7
+# v0.1.66 #1266 row 12, #1267: under real seatbelt: the kernel still refuses a hook and .git/config, and a hook a
+# command writes in a bare repository stays where it is; under the git_config card a core.hooksPath stays set, the hooks
+# stay held and what a granted command leaves running is ended; no git is started around a command; `git worktree add`
+# works in the sandbox; a config the lift reaches with a second name keeps a granted run held, in four layouts.
+["server/test_git_guard_slim_kernel_1266.py"]
+markers = 6
+cases = 9
 xfail = 0
 
 # 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec

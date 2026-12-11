@@ -9,7 +9,8 @@ test that proves it:
               direct forms outside the sandbox, lifted only by a click on its own card; HR-2 adds the file tools);
   NEVER_AUTO  what only the user answers, never a grant, a rule, a mode or a classifier (`never_auto`);
   ABSOLUTE    what holds under the least strict settings Arslan has, and the network cut after outside content, by path;
-  POST_RUN    what the git check at a turn's end names on a card (#1266 row 12; it undoes nothing).
+  POST_RUN    what is checked after each command: nothing since #1266 row 12 (HR-1c's git check was removed; the
+              kernel's hold on git's hooks and configs is RUN_LATER's).
 
 The rule keys and kinds come from the tables that decide them (terminal_policy, permissions), never copied: a row
 names a key, and tests/server/test_hard_rules.py fails when a key or a kind has no row, or a row's test is not
@@ -22,7 +23,7 @@ from dataclasses import dataclass
 from server.services import permissions, run_later, terminal_policy
 
 #: Where a rule is held: the command's text, the seatbelt profile, the tool loop's gate, the permission ladder, and
-#: the git check at a turn's end (#1266 row 12, `git_turn_check`: it names, it doesn't undo).
+#: the check after each command (none since #1266 row 12).
 LAYERS = ("parser", "kernel", "gate", "permissions", "post-run")
 
 #: Every key the parser's tables give a command: layer ①'s and layer ②'s (with `delete-outside` and `unreadable`).
@@ -226,16 +227,9 @@ ABSOLUTE: tuple[HardRule, ...] = (
          _T + "test_s2a2_three_layers.py::test_a_card_that_asks_for_the_network_too_says_so_and_the_island_leaves_it"),
 )
 
-def _post_run(key: str, holder: str, test: str) -> HardRule:
-    return HardRule("post-run/" + key, "post-run", "post-run", f"server.services.git_turn_check:{holder}", _T + test)
-
-
-#: #1266 row 12: what the git check at a turn's end names on a card (`git_turn_check`), in place of HR-1c's check after
-#: each command (which put back, quarantined and renamed). It undoes nothing; the kernel's hold is RUN_LATER's.
-POST_RUN: tuple[HardRule, ...] = (
-    _post_run("new-hooks-card", "scan",
-              "test_git_turn_check_1266.py::test_a_hook_a_command_adds_is_named_on_a_card_at_the_turns_end"),
-)
+#: #1266 row 12: HR-1c's check after each command (put back, quarantine, rename) is gone, as no mainstream agent has
+#: one; the kernel's hold on git's hooks and configs is RUN_LATER's. A turn-end notice may come back (#1244).
+POST_RUN: tuple[HardRule, ...] = ()
 
 ALL: tuple[HardRule, ...] = (*DIRECT, *RUN_LATER, *NEVER_AUTO, *ABSOLUTE, *POST_RUN)
 

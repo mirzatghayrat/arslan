@@ -245,8 +245,9 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
     SBX-3 §1a: TMPDIR is the run's own folder (`run_temp`), shared by the run's commands; a command
     outside any run gets one of its own that goes with it.
 
-    HR-1b: `git_config`, the grant, lifts the config deny in the sandbox. #1266 row 12: nothing is checked or put back
-    around a command any more; its work folder is noted for the turn's one git check at its end (`git_turn_check`).
+    HR-1b: `git_config`, the grant, lifts the config deny in the sandbox, unless a config there is a link or has a
+    second name, or the work folder can't be looked through (`git_config_lift.lift_allowed`: then it runs held, with
+    `git_config_note`). #1266 row 12: nothing is snapshotted or put back around a command any more.
 
     SBX-10: `walk_root`, a sub-session's commander's workspace, is walked for run-later files in the sandbox's
     profile (`command_sandbox.wrapper`); writes stay in `cwd`.
@@ -262,12 +263,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
     its commands cache `private/cache`, not the run's temp or the shared cache, which other commands read; its profile
     closes the rest of verify's root and lets nothing in the area get an ACL or a flag; and its process group is ended
     when it ends, however it ends (`ended_left_running` when something was left)."""
-    from server.services import execution_context, git_turn_check, run_temp
-    try:
-        await asyncio.to_thread(git_turn_check.note, cwd, closed)       # #1266 row 12: the turn's end checks this folder
-    except Exception:  # noqa: BLE001 — a notice only: the command runs either way
-        import logging
-        logging.getLogger(__name__).warning("noting the work folder for the git check failed", exc_info=True)
+    from server.services import execution_context, git_config_lift, run_temp
     if private is not None and not sandbox:
         raise ValueError("a verify run's own area is for a sandboxed run only")
     temp = (contextlib.nullcontext((None, Path(private) / "tmp")) if private is not None
@@ -280,7 +276,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
                   closed_again=closed_again)
         lift, held_note = True, ""
         if git_config and sandbox:     # HR-1b: a config with a second name keeps the run held, as on main
-            lift, held_note = await asyncio.to_thread(git_turn_check.lift_allowed, cwd, closed)
+            lift, held_note = await asyncio.to_thread(git_config_lift.lift_allowed, cwd, closed)
         result = await _run(**kw, git_config_ok=bool(git_config and sandbox and lift))
         if held_note:
             result["git_config_note"] = held_note

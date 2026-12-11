@@ -220,9 +220,10 @@ this into `docs/releases/v0.1.66.md`.
   command in the sandbox, put changed settings back, move new hooks into a quarantine folder and rename a new `.git`
   aside; that took seconds per command in a work folder with many repositories (8.1 s with 290 repositories) and much
   longer after a command removed many. The sandbox still refuses writes to a repository's hooks and settings, as Claude
-  Code's does. Instead, at the end of a turn Arslan names the git hooks and repositories that are new in the work folder
-  on a card ("Keep it" or "I'll delete it"); nothing is moved. Under the "Let git update this repository's settings"
-  card, the settings a command sets now stay as it set them, and the card says so (#1266, #1196, #1241, #1244).
+  Code's does; what it doesn't hold by name (a new repository, a bare repository's hooks, a folder a setting points
+  to) is no longer looked at, as in Claude Code, and a notice for it is planned (#1244). Under the "Let git update
+  this repository's settings" card, the settings a command sets now stay as it set them, and the card says so; a
+  config with a second name (a hard link) still keeps git from updating it (#1266, #1196, #1241).
 
 ### Known issues
 

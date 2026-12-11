@@ -4,7 +4,7 @@ import { announceProactiveChange } from "../api/proactive";
 import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { createSpeaker } from "../lib/speech";
-import type { ActionKind, ArslanServerMessage, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, GitHooksCardEntry, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep } from "../api/client.types";
+import type { ActionKind, ArslanServerMessage, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep } from "../api/client.types";
 import type { MessageAttachment } from "../types";
 
 let _cardSeq = 0;
@@ -849,28 +849,6 @@ function makeActions(set: SetState, get: GetState) {
           // SBX settings: a card in the chat for a command the sandbox stopped. One per card id (a replayed frame
           // adds none), and one certificate card open at a time. 🔒 From the backend frame only.
           const id = typeof frame.card_id === "string" ? frame.card_id : "";
-          if (frame.kind === "git_hooks") {
-            // #1266 row 12: a turn's git hooks card. One per card id; a newer one for the same folder replaces the
-            // one still open there (the server let it go too).
-            // Only the fields the card shows, each checked: a string, a list of strings, a count.
-            const entries: GitHooksCardEntry[] = (Array.isArray(frame.items) ? frame.items : []).flatMap((e) => {
-              if (!e || typeof e !== "object" || typeof e.path !== "string" || typeof e.kind !== "string") return [];
-              const lines = Array.isArray(e.lines) ? e.lines.filter((l): l is string => typeof l === "string") : [];
-              return [{ kind: e.kind, path: e.path, ...(typeof e.target === "string" && e.target ? { target: e.target } : {}),
-                ...(lines.length ? { lines } : {}), ...(e.cut === true ? { cut: true } : {}) }];
-            });
-            const folder = typeof frame.folder === "string" ? frame.folder : "";
-            const partial = typeof frame.partial === "string" ? frame.partial : "";
-            const more = typeof frame.more === "number" && frame.more > 0 ? Math.floor(frame.more) : 0;
-            // A card names something, or says the walk stopped short (with nothing else to name).
-            if (!id || (!entries.length && !partial) || state.items.some((it) => it.sandboxCard?.cardId === id)) break;
-            const card: SandboxCardItem = { cardId: id, kind: "git_hooks", folder, entries, state: "open",
-              ...(partial ? { partial } : {}), ...(more ? { more } : {}) };
-            const shut = state.items.map((it) => it.sandboxCard?.kind === "git_hooks" && it.sandboxCard.state === "open"
-              && it.sandboxCard.folder === folder ? { ...it, sandboxCard: { ...it.sandboxCard, state: "dismissed" as const } } : it);
-            set({ items: [...shut, { id: nextClientId(), kind: "sandbox", role: "arslan", content: "", sandboxCard: card }] });
-            break;
-          }
           const lan = frame.kind === "lan_device";
           const addresses = Array.isArray(frame.addresses) ? frame.addresses.filter((a): a is string => typeof a === "string") : [];
           const open = (c?: SandboxCardItem) => c?.state === "open" && c.kind === "certificates";
