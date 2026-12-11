@@ -513,7 +513,7 @@ STARTERS = {
     "server/services/command_sandbox.py": (2, "fixed probes of seatbelt itself"),
     "server/services/file_reader.py": (1, "textutil on a file: a fixed tool"),
     "server/services/git_changes.py": (4, "git readers with hooks and fsmonitor off; gh"),
-    "server/services/git_config_guard.py": (3, "git config readers in a scratch folder; /bin/chmod"),
+    "server/services/git_config_guard.py": (2, "git config readers in a scratch folder (#1187: no /bin/chmod)"),
     "server/services/hands_client.py": (1, "Arslan Hands, Arslan's own helper app"),
     "server/services/input_formats.py": (1, "ffprobe on a file: a fixed tool"),
     "server/services/lan_scan.py": (2, "fixed network readers"),

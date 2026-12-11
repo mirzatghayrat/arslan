@@ -85,7 +85,7 @@ def test_the_writable_roots_are_tagged(tmp_path):
     from server.services import run_temp
     # SBX-5 §1c: the one cache a command writes is Arslan's own; the user's are read-only.
     assert {path for path, tag in tags.items() if tag == "shared_cache"} == {
-        str(command_sandbox._real(run_temp.cache("commands")))}
+        str(command_sandbox._real(run_temp.cache_area(tmp_path)))}
     assert not {str(command_sandbox._real(home / n)) for n in ("Library/Caches", ".cache", ".npm")} & set(tags)
     assert {r.path for r in roots if r.tag == "device"} == {      # v0.1.66: no ptys
         "/dev/null", "/dev/zero", "/dev/tty", "/dev/fd"}
@@ -127,38 +127,43 @@ def home(monkeypatch, tmp_path):
     return home
 
 
+def _own_cache(ws: Path) -> Path:
+    """#1190 (PR 2): the work folder's own area of the commands cache, which its profile leaves open."""
+    return next(Path(r.path) for r in command_sandbox.writable_roots(ws) if r.tag == "shared_cache")
+
+
 def _base_for(home, network, **kw):
     roots = command_sandbox.writable_roots(home / "ws")
     return sandbox_profile.default_deny_profile(
         [Path(r.path) for r in roots if r.tag != "device"],
         [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders()],
-        closed=command_sandbox.app_data(), network=network, terminals=False, **kw)
+        closed=command_sandbox.app_data(), network=network, terminals=False, own_cache=_own_cache(home / "ws"), **kw)
 
 
-def _shared_caches_read_only() -> str:
+def _shared_caches_read_only(ws: Path | None = None) -> str:
     """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies, the launchd gap's, and
     the Trash closed last (#1162)."""
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text
     # v0.1.66 (the launchd gap): then launchctl never starts (`command_sandbox.LAUNCHCTL`).
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
             + RUN_LATER_TEXT + home_text() + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
-            + trash_closed())
+            + trash_closed(_own_cache(ws) if ws is not None else None))
 
 
-def trash_closed() -> str:
+def trash_closed(own_cache: Path | None = None) -> str:
     """#1162: every preset's last three rules, the Trash closed to files, programs and sockets (`close_trash`); #1188:
     just before them, verify's root closed; #1190: and the runs' and the server's temp roots (`close_private`)."""
     rules = sandbox_profile.Profile("deny")
-    sandbox_profile.close_private(rules)
+    sandbox_profile.close_private(rules, own_cache=own_cache)
     sandbox_profile.close_trash(rules)
     return "".join(rules.text().splitlines(True)[2:])
 
 
 def test_the_commands_profile_starts_with_the_base_text(home):
     assert command_sandbox.commands_profile(home / "ws", offline=True) == (
-        _base_for(home, NetworkMode.NONE) + _shared_caches_read_only())
+        _base_for(home, NetworkMode.NONE) + _shared_caches_read_only(home / "ws"))
     online = command_sandbox.commands_profile(home / "ws", proxy_port=41000, bound_ports=[], system_proxies=[])
-    assert online == _base_for(home, NetworkMode.PROXY, proxy_port=41000) + _shared_caches_read_only()
+    assert online == _base_for(home, NetworkMode.PROXY, proxy_port=41000) + _shared_caches_read_only(home / "ws")
 
 
 def test_online_is_the_proxy_and_offline_is_none(home):
@@ -196,8 +201,8 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text
     later = (RUN_LATER_TEXT + home_text().replace(os.path.realpath(home), "<H>")).splitlines()
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
-    assert text.endswith(trash_closed())                    # #1162: the Trash, last; then what is checked below
-    shown = shown[:-len(trash_closed().splitlines())]       # #1188: verify's root just before it
+    assert text.endswith(trash_closed(_own_cache(desk / "ws")))     # #1162: the Trash, last; then what is checked below
+    shown = shown[:-len(trash_closed(_own_cache(desk / "ws")).splitlines())]       # #1188, #1190: the temp roots before it
     tail = shown[len(shown) - 6 - len(later):]
     assert tail[0] == '(allow file-read* file-write* file-map-executable (subpath "<H>/Desktop/ws"))'
     assert tail[1] == '(allow file-read* file-map-executable (subpath "<H>/Desktop/proj"))'
@@ -224,7 +229,8 @@ def test_a_closed_folder_with_nothing_inside_to_reopen_stays_closed(home):
     expected = sandbox_profile.default_deny_profile(
         [Path(r.path) for r in roots if r.tag != "device"],
         [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders()],
-        closed=shut, network=NetworkMode.NONE, terminals=False) + _shared_caches_read_only()
+        closed=shut, network=NetworkMode.NONE, terminals=False,
+        own_cache=_own_cache(home / "ws")) + _shared_caches_read_only(home / "ws")
     assert command_sandbox.commands_profile(home / "ws", offline=True, closed=[desk]) == expected
     assert command_sandbox.commands_profile(home / "ws", offline=True, closed=[desk], readable=[other]) == expected
 

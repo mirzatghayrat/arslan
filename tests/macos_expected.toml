@@ -29,6 +29,13 @@ markers = 6
 cases = 17
 xfail = 0
 
+# v0.1.66 (#1206): a sandboxed command's git pointers (S1, S3, S3b, S4 in run temp and the cache) through the real
+# profile and guard; worktree add still works.
+["server/sbx/test_git_pointers_sandbox_1206.py"]
+markers = 2
+cases = 11
+xfail = 0
+
 # 0.1.64 L-991-r2-7: no hard link from the commands profile to a protected or write-denied file (a key in ~/.ssh,
 # Arslan's data, a LaunchAgents plist, a shared cache), with the work folder apart and at home (2 cases), nor to a new
 # name inside one of those folders, likewise (2 cases).
@@ -393,6 +400,13 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 (#1190, PR 2): one commands cache per work folder under real seatbelt: another folder's area is closed, the old
+# shared cache is read by no command, copies work in its own area.
+["server/test_cache_areas_1190.py"]
+markers = 9
+cases = 9
+xfail = 0
+
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
 ["server/test_cap10_verify.py"]
 markers = 2
@@ -470,6 +484,13 @@ xfail = 0
 ["server/test_file_tools_arslan_data_1131.py"]
 markers = 1
 cases = 3
+xfail = 0
+
+# v0.1.66 (#1206): the pointers git follows, judged after a command: the generated set (shape x target x where x
+# held x form) and the frozen table's rows, through real git.
+["server/test_git_pointers_1206.py"]
+markers = 15
+cases = 152
 xfail = 0
 
 # 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec
@@ -557,6 +578,13 @@ markers = 10
 cases = 12
 xfail = 0
 
+# v0.1.66 (#1187): every cell of the name trades (who x held x form x entry x edit, plus the folder modes) keeps
+# the four properties, through real git.
+["server/test_name_trades_generated_1187.py"]
+markers = 1
+cases = 750
+xfail = 0
+
 ["server/test_ocr_fallback.py"]
 markers = 3
 cases = 3
@@ -603,6 +631,26 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.66 (#1187): no git setting written through a link; the fallback; held folders released and never inherited.
+["server/test_put_back_held_1187.py"]
+markers = 29
+cases = 47
+xfail = 0
+
+# v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
+# tests (an image and a text file each) run on both platforms; the macOS job runs them against O_NOFOLLOW_ANY and
+# F_GETPATH. An image in ~/.ARSLAN is Arslan's data only on a volume that folds letter case.
+# v0.1.66 (#1161, #1174): the git-hook quarantine asks git under seatbelt; disk images through hdiutil.
+["server/test_quarantine_1161.py"]
+markers = 7
+cases = 8
+xfail = 0
+
+["server/test_quarantine_r2_1161.py"]
+markers = 23
+cases = 34
+xfail = 0
+
 # v0.1.66 (#1195): a reader returns what it judged. The macOS job runs /files/html through textutil (the swap before
 # the open, twice, and after it; five mislabelled documents), a root spelled through /tmp, and a race against a swapper
 # under the commands profile.
@@ -611,9 +659,6 @@ markers = 8
 cases = 18
 xfail = 0
 
-# v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
-# tests (an image and a text file each) run on both platforms; the macOS job runs them against O_NOFOLLOW_ANY and
-# F_GETPATH. An image in ~/.ARSLAN is Arslan's data only on a volume that folds letter case.
 ["server/test_read_file_images_1134.py"]
 markers = 3
 cases = 5

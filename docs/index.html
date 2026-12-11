@@ -339,6 +339,20 @@ h1{font-size:clamp(46px,8.4vw,108px);line-height:.96;letter-spacing:-.045em;font
 .limits li:last-child{border-bottom:0}
 @media (max-width:900px){.ship{grid-template-columns:1fr}.log li{grid-template-columns:60px 1fr}.log .d{display:none}}
 
+/* architecture teaser */
+.arch{display:grid;grid-template-columns:1.25fr 1fr;gap:28px;margin-top:56px;align-items:stretch}
+.arch-pv{display:block;min-height:320px}
+.arch-pv img{width:100%;height:100%;object-fit:cover;object-position:top left;opacity:.92;transition:opacity .2s}
+.arch-pv:hover img{opacity:1}
+.arch-pv .btn{position:absolute;left:20px;bottom:20px}
+.arch-tours{display:grid;gap:10px;align-content:start}
+.arch-tour{display:flex;gap:14px;align-items:center;padding:14px 18px;border-radius:16px;background:var(--s1);border:1px solid var(--line);transition:border-color .15s,background .15s}
+.arch-tour:hover{border-color:var(--line2);background:var(--s2)}
+.arch-tour .k{font:500 11px/1 var(--mono);color:var(--dim);min-width:22px}
+.arch-tour b{font-weight:600;font-size:15px}.arch-tour small{display:block;color:var(--mu);font-size:13px;margin-top:2px}
+.arch-tour .ar{margin-left:auto;color:var(--dim)}
+@media (max-width:900px){.arch{grid-template-columns:1fr}.arch-pv{min-height:0}}
+
 /* finale */
 .fin{text-align:center;padding:clamp(110px,14vw,180px) 0;overflow:hidden;isolation:isolate}
 .fin::before{content:"";position:absolute;left:50%;top:50%;width:900px;height:600px;transform:translate(-50%,-50%);z-index:-1;background:radial-gradient(closest-side,rgba(255,255,255,.07),transparent 70%)}
@@ -418,6 +432,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
     <li><a href="#hands">Hands</a></li>
     <li><a href="#devices">Mac + iPhone</a></li>
     <li><a href="#privacy">Privacy</a></li>
+    <li><a href="architecture/">Architecture</a></li>
     <li><a href="#ship">Changelog</a></li>
     <li><a href="docs/">Docs</a></li>
   </ul>
@@ -661,9 +676,27 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   </div>
 </div></section>
 
+<!-- ARCHITECTURE -->
+<section class="sec" id="architecture" style="padding-top:0"><div class="wrap">
+  <p class="eyebrow rv"><span class="n">07</span>Architecture</p>
+  <h2 class="rv d1">Every part of Arslan, <span class="g">and how a turn moves through it.</span></h2>
+  <p class="lede rv d2">An interactive floorplan: <b>27 parts</b> — six layers on your Mac and the outside services they talk to — the wires between them, and six guided flows you can play step by step. Read it as an everyday user, an engineer, or an AI agent.</p>
+  <div class="arch rv d3">
+    <a class="card arch-pv" href="architecture/"><img src="assets/v2/architecture-preview.jpg" width="2000" height="1622" loading="lazy" alt="The Arslan floorplan, playing the prompt-injection flow"><span class="btn pri">Open the floorplan →</span></a>
+    <div class="arch-tours">
+      <a class="arch-tour" href="architecture/?tour=turn"><span class="k">01</span><span><b>Full turn lifecycle</b><small>8 steps</small></span><span class="ar" aria-hidden="true">→</span></a>
+      <a class="arch-tour" href="architecture/?tour=injection"><span class="k">02</span><span><b>Prompt injection &amp; taint cutoff</b><small>6 steps</small></span><span class="ar" aria-hidden="true">→</span></a>
+      <a class="arch-tour" href="architecture/?tour=boot"><span class="k">03</span><span><b>Startup &amp; process handshake</b><small>4 steps</small></span><span class="ar" aria-hidden="true">→</span></a>
+      <a class="arch-tour" href="architecture/?tour=concurrency"><span class="k">04</span><span><b>Sub-sessions, jobs &amp; steering</b><small>4 steps</small></span><span class="ar" aria-hidden="true">→</span></a>
+      <a class="arch-tour" href="architecture/?tour=mobile"><span class="k">05</span><span><b>Mac ↔ iPhone approval</b><small>4 steps</small></span><span class="ar" aria-hidden="true">→</span></a>
+      <a class="arch-tour" href="architecture/?tour=memory"><span class="k">06</span><span><b>Memory privacy, search &amp; undo</b><small>3 steps</small></span><span class="ar" aria-hidden="true">→</span></a>
+    </div>
+  </div>
+</div></section>
+
 <!-- FILM -->
 <section class="sec" id="film" style="padding-top:0"><div class="wrap">
-  <p class="eyebrow rv"><span class="n">07</span>The system map</p>
+  <p class="eyebrow rv"><span class="n">08</span>The system map</p>
   <h2 class="rv d1">Eight subsystems. One loop. <span class="g">All gates on.</span></h2>
   <div class="film rv d2" id="filmbox">
     <video id="filmv" playsinline preload="none" poster="assets/v2/system-map-60s.jpg" src="assets/v2/system-map-60s.mp4"></video>
@@ -674,7 +707,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
 
 <!-- 08 SHIPPING -->
 <section class="sec" id="ship"><div class="wrap">
-  <p class="eyebrow rv"><span class="n">08</span>Open source, shipped in the open</p>
+  <p class="eyebrow rv"><span class="n">09</span>Open source, shipped in the open</p>
   <h2 class="rv d1">The latest releases. <span class="g">Every one signed and notarized.</span></h2>
   <div class="ship">
     <div class="card log rv d1"><ul>

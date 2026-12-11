@@ -157,7 +157,7 @@ def test_a_hook_that_appeared_during_the_command_is_quarantined_and_one_from_bef
     assert outcome.quarantined == ["pre-commit"] and _quarantined(tmp_path) == ["pre-commit"]
     assert sorted(os.listdir(git / "hooks")) == ["post-checkout", f"{STAND_IN}.sample"]
     kept = next((tmp_path / "quarantine").iterdir()) / "0-pre-commit"
-    assert not stat.S_IMODE(kept.stat().st_mode) & 0o111
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o755      # #1187: kept, so moving it back restores it
     assert "pre-commit" in outcome.message() and STAND_IN not in outcome.message()
 
 
@@ -175,20 +175,25 @@ def test_a_changed_hook_is_quarantined_too(ws, tmp_path):
 @seatbelt
 @pytest.mark.parametrize("inside", [True, False])
 def test_a_git_folder_replaced_by_a_gitdir_file(ws, tmp_path, inside):
-    """Inside the work folder the stand-in's hook is quarantined; outside it, the new `.git` file is renamed aside."""
-    _init(ws / "r")
+    """#1206 (rule b): the new `.git` file is set aside and the user's own git folder, found by identity, moved back to
+    its name, so git reads it again (on main it stayed behind the file). Inside the work folder the stand-in's hook is
+    quarantined too; outside it, the stand-in is left alone. The hooks folder git read changed, so the step says the
+    repository is checked again before the next command, which then runs."""
+    git = _init(ws / "r")
     saved = _snap(ws)
     stand_in = _init((ws if inside else tmp_path) / f"{STAND_IN}.git", "--bare")
     _hook(stand_in / "hooks")
-    os.rename(ws / "r" / ".git", ws / f"{STAND_IN}-old")
+    os.rename(git, ws / f"{STAND_IN}-old")
     (ws / "r" / ".git").write_text(f"gitdir: {stand_in}\n")
     outcome = git_config_guard.restore(saved)
-    assert outcome.moved == [os.path.join("r", ".git")]
+    assert git.is_dir() and not (ws / f"{STAND_IN}-old").exists() and outcome.moved == []
+    assert len(outcome.moved_back) == 1 and "set aside" in outcome.pointers_undone[0]
     if inside:
-        assert outcome.quarantined == ["pre-commit"] and outcome.aside == []
+        assert outcome.quarantined == ["pre-commit"]
     else:
-        assert outcome.quarantined == [] and outcome.aside == [os.path.join("r", ".git")]
-        assert not (ws / "r" / ".git").exists() and (stand_in / "hooks" / "pre-commit").exists()
+        assert outcome.quarantined == [] and (stand_in / "hooks" / "pre-commit").exists()
+    git_config_guard.keep_unresolved(outcome.unresolved, saved)
+    git_config_guard.resolve("git status", ws / "r")                     # the next command runs
 
 
 @pytest.mark.macos
@@ -362,11 +367,21 @@ def test_each_round_3_class_has_its_hook_quarantined(ws, tmp_path, name):
     else:
         _hook(hooks)
     outcome = git_config_guard.restore(saved)
+    if name == "symlink hooks":     # #1161: a hooks folder that is a link: the link renamed aside, nothing moved
+        assert outcome.quarantined == [] and [Path(p).parent.name for p in outcome.hooks_aside] == [".git"]
+        assert outcome.unanswered == [] and (ws / f"{STAND_IN}-hooks" / "pre-commit").exists(), outcome.message()
+        return
+    if name == "included hooksPath":
+        # #1161 round 2 (§1b): a folder git reaches only now, through a changed core.hooksPath, is never emptied (its
+        # files need not be the run's); the run's own included file that set it is moved, so git no longer reads the
+        # setting, and the repository waits for a full check. The hook can't run.
+        assert outcome.quarantined == [] and outcome.pointed == [str(hooks)] and (hooks / "pre-commit").exists()
+        assert outcome.includes_moved == ["core.hookspath in " + f"{STAND_IN}.cfg"], outcome.message()
+        assert Path(os.path.realpath(ws / "r")) in outcome.unresolved
+        assert not (ws / f"{STAND_IN}.cfg").exists()
+        return
     assert outcome.quarantined == ["pre-commit"] and outcome.unanswered == [], outcome.message()
-    assert outcome.moved == ([os.path.join("r", ".git")] if name in ("symlink hooks", "included hooksPath") else [])
-    # HR-1c: the included file that set the hooks path is quarantined too.
-    assert outcome.includes_moved == (["core.hookspath in " + f"{STAND_IN}.cfg"] if name == "included hooksPath"
-                                      else [])
+    assert outcome.moved == [] and outcome.includes_moved == []
 
 
 # ── the allowlist without the grant ──────────────────────────────────────────
@@ -554,7 +569,8 @@ async def test_g2_a_check_after_the_command_that_cant_finish_refuses_the_next_co
                        git_config_guard.GuardError("stand-in: git couldn't be asked"), after=1)
         elif what == "quarantine":
             _hook(r1 / ".git" / "hooks")
-            _in_r1(monkeypatch, r1, "_quarantine", lambda path, box: path, PermissionError(1, "Operation not permitted"))
+            _in_r1(monkeypatch, r1, "_quarantine", lambda held, here, name, *a: here,
+                   PermissionError(1, "Operation not permitted"))
         else:
             _in_r1(monkeypatch, r1, "restore", lambda saved, *a: saved.folder, OSError(5, "Input/output error"))
     ran = _fake_run(monkeypatch, effect)
