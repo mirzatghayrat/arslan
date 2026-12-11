@@ -56,21 +56,18 @@ async def _undo_covers_writes(conversation_id: str | None, path: str, attended: 
     """#1266 row 5 (the user's decision of 2026-12-12; in auto mode Claude Code doesn't ask): in "Ask only when risky"
     and Full access the file tools' write in the working folder asks no card, as undo covers it (`checkpoints`). The
     mode as it runs is read (`Mode.mode`), so a fallback that holds ("Asking every step for now": the sandbox off, home
-    as the working folder) keeps the card, and home as the folder keeps it in Full access too. Only with someone to
+    as the working folder) keeps the card; under Full access the ladder (`decide`) answers it anyway. Only with someone to
     ask (`attended`): with nobody to ask the write in the user's folder stays refused and listed (SECURITY.md, S1 U14
     b), since the run's own folder and the one the file tools write in differ there. Not in "Ask every step" or plan
     mode. Undo that can't save the folder asks nothing more (row 3's notice says so). Read with the save checked, as
     the write's own card did. A write let through writes its ledger row, decided by the mode, as `decide` did for it
     before. Unknown counts as no."""
-    from server.services import permissions
+    from server.services import background_jobs, permissions
     if not attended or permissions.current_asker() is None:
         return False
     try:
         state = await permissions.mode_for(conversation_id, check_save=True)
         if state.mode not in ("ask_risky", "full_access"):
-            return False
-        from server.orchestrator import command_gate
-        if await command_gate._work_folder_holds_home():
             return False
         root = await _workspace_root_or_none()
     except Exception:  # noqa: BLE001 — fails closed: the write asks its card
@@ -78,7 +75,7 @@ async def _undo_covers_writes(conversation_id: str | None, path: str, attended: 
     await permissions.record_standing(
         permissions.Request(kind="workspace_write", target=str(root) if root else "*", detail=path,
                             title=f"Let Arslan write in {root.name if root else 'the workspace'}?"),
-        permissions.Context(conversation_id), by="mode")
+        permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()), by="mode")
     return True
 
 

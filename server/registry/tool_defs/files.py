@@ -70,8 +70,9 @@ FILES = (
                         "not Desktop/Documents. " + (
                             "The workspace is your own folder: saving there needs no "
                             "permission — just write the file." if offer.own_folder else
-                            "The user is asked for write permission: for this write, or for "
-                            "any file in the folder for the rest of the conversation.")),
+                            "Depending on the conversation's mode, the user may be asked for "
+                            "write permission first: for this write, or for any file in the "
+                            "folder for the rest of the conversation.")),
          {"type": "object", "properties": {
              "path": {"type": "string", "minLength": 1,
                       "description": "Destination file path within the configured workspace; "

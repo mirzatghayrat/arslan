@@ -206,9 +206,9 @@ async def test_row_5_ask_every_step_still_asks(monkeypatch):
     assert asked == ["notes.txt"] and ran == [] and result["ok"] is False
 
 
-@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
-async def test_row_5_with_home_as_the_work_folder_it_still_asks(monkeypatch, chosen):
-    await _set(CONV, chosen)
+async def test_row_5_with_home_as_the_work_folder_it_still_asks(monkeypatch):
+    """"Ask only when risky" falls back with home as the folder; under Full access the ladder answers, as on main."""
+    await _set(CONV, "ask_risky")
 
     async def yes():
         return True
