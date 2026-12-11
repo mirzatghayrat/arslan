@@ -186,7 +186,8 @@ class Confirmations:
         # #1266 row 6; someone to ask: this card's own surface (a job's), else the turn's
         remember = await _remembered(self.conversation_id, shell, rules, cwd, network=network, run_later=run_later,
                                      delete=delete, unsandboxed=unsandboxed, lang=lang,
-                                     attended=(self.asker or permissions.current_asker()) is not None)
+                                     attended=(self.asker or permissions.current_asker()) is not None,
+                                     pushed=pushed)
         request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
                                              delete_mode=delete, run_later=run_later, remember=remember)
@@ -211,63 +212,87 @@ class Confirmations:
 #: same text runs whatever the file it names holds by then.
 NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable", "login-items", "open-app"})
 
-#: Review 1 (HIGH-1): any word that looks like a host name (`git@host:r.git`, `host:path`, `host/path`, ssh's host, a
-#: `--registry` value), after percent-decoding: each is judged, not only `scheme://host`.
-_HOSTLIKE = re.compile(r"(?<![\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}(?![\w-])", re.I)
+#: #1266 row 6, review 2 (redesign): programs that hand what they're given to something that runs it later or
+#: elsewhere (LaunchServices, atrun, cron, launchd, Apple Events, Shortcuts), read on every command of the line, never
+#: from the card's rules (`ask_rules` names `outside-reach` only when no other rule matched: `npm publish; open x`).
+NEVER_REMEMBERED_PROGRAMS = frozenset({"open", "at", "batch", "crontab", "launchctl", "osascript", "shortcuts"})
 
 
-def _hosts(text: str) -> set[str]:
-    from urllib.parse import unquote
-    from server.services import net_policy
-    found = set(net_policy.command_hosts(text))
-    for spelled in {text, unquote(text), unquote(unquote(text))}:
-        found |= {m.group(0).lower().rstrip(".") for m in _HOSTLIKE.finditer(spelled)}
-    return found
+def _hands_off(shell: str) -> bool:
+    from server.services import terminal_policy
+    try:
+        return any(words and words[0].rsplit("/", 1)[-1].lower() in NEVER_REMEMBERED_PROGRAMS
+                   for words in terminal_policy._command_words(shell))
+    except Exception:  # noqa: BLE001 — fails closed: a reading that breaks offers nothing
+        return True
+
+
+def _rewrites_urls(cwd) -> bool:
+    """Review 2 (P3-1): git rewrites a push's url through `url.<base>.insteadOf`/`pushInsteadOf`, from the repository's
+    config or the user's (`push_destination` reads neither), so the destination the key holds may not be where git
+    pushes. Any `url.*` setting git lists here, or a git that can't answer, means yes."""
+    import subprocess
+    from server.services import git_config_guard
+    try:
+        done = subprocess.run([git_config_guard._git_binary(), "-C", str(cwd), "config", "--get-regexp", r"^url\."],
+                              capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+    except Exception:  # noqa: BLE001 — fails closed
+        return True
+    return done.returncode != 1 or bool(done.stdout.strip())
 
 
 async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, network: bool, run_later, delete: str,
-                      unsandboxed: bool, lang: str, attended: bool) -> tuple[str, str]:
+                      unsandboxed: bool, lang: str, attended: bool, pushed: list[str] = ()) -> tuple[str, str]:
     """#1266 row 6 (the user's decision of 2026-12-12, as Claude Code's "Yes, and don't ask again" for a command,
     remembered per project): (key, label) when this command card may offer "Always allow in this project"
-    (`approvals.command_rule`), else ("", ""). Never:
+    (`approvals.command_rule`); (key, "") when a rule the user made for it may answer it but the card offers none (a
+    conversation that read outside content, or a card that also asks for the network after it); else ("", ""). Never:
       - with nobody to ask, or for a sub-session's card (shown in its commander's window, the command written from a
         brief the model wrote: the widest scope with the least context, as a site's "Always", #1103);
       - with no work folder known (no project to key it to);
-      - for a card that also asks for the network after outside content (`network`), or for a command whose text, or a
-        push's destination, names a host only outside content named (`net_policy.judge` on every host-like word,
-        `_hosts`: outside content can steer where it sends);
+      - offered in a conversation that has read outside content (this turn's mark, or `net_policy.outside_seen`), or
+        on a card that also asks for the network after it (`network`). Review 2 (redesign, an allow shape): outside
+        content can steer what a command sends where, and judging each host word missed spellings three times (an
+        address, an underscore, a quote spliced in), so a rule is only made where no outside content was read. Its
+        record is the same in-memory one NET-a judges sites by (a restart forgets it, as it forgets which sites were
+        seen). A rule made elsewhere still answers there: the user approved that exact text in this project;
       - for a line the reader refuses (`terminal_policy.reading(...).refused`), even when a named rule matched;
-      - for a `git push` whose destination can't be read; a push's rule keys its destination (`push_destination`), so
-        it asks again once the remote's url changes;
+      - for a `git push` whose destination can't be read, whose url git may rewrite (`_rewrites_urls`), or whose
+        outgoing commits change a CI file or can't be listed (HR-2b: the card that names them is the CI files' guard;
+        review 2 NEW-1). Both are read once, from the card's own lines (`pushed`, `_pushed_ci`); a push's rule keys its
+        destination, so it asks again once the remote's url changes;
       - for a delete the gate couldn't place inside the work folder (`delete`), or a rule in `NEVER_REMEMBERED`;
         nor for a write into a file that runs later, whose card stays one click per write (HR-3): the request
         drops the key there (`approvals._command_request`);
-      - for anything naming launchctl, or an approved plain osascript or Shortcut that runs bare (its card is this
+      - for a line with `open`, `at`, `batch`, crontab, launchctl, osascript or Shortcuts in any command of it
+        (`_hands_off`, sandbox or not), for anything naming launchctl, or an approved plain osascript or Shortcut that
+        runs bare (its card is this
         once: a Shortcut can't be inspected);
       - nor for money, which is never a command card (`permissions._ONCE_ONLY`).
     Remote commands and the card that leaves the sandbox are other kinds and don't reach here."""
     import asyncio
     import os
-    from pathlib import Path
     from server.orchestrator import untrusted
-    from server.services import approvals, git_config_guard, net_policy, task_service, terminal_policy
-    if (cwd is None or network or delete or not attended
+    from server.services import approvals, net_policy, task_service, terminal_policy
+    if (cwd is None or delete or not attended
             or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
-            or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell)):
+            or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell) or _hands_off(shell)):
         return "", ""
+    # what outside content may have steered offers no "Always"; a rule the user made elsewhere for this exact command
+    # in this project still answers it, as Claude Code's does (the key pins the text, rules, folder and destination)
+    offer = not (network or untrusted.external_seen() or net_policy.outside_seen(conversation_id))
     try:
         if terminal_policy.reading(shell).refused:
             return "", ""
         destination: list[str] = []
         if "git-push" in rules:
-            destination = await asyncio.to_thread(git_config_guard.push_destination, Path(cwd), shell) or []
-            if not destination:
-                return "", ""
-        seen = untrusted.external_seen()
-        for host in _hosts(" ".join([shell, *destination])):
-            if await net_policy.judge(host, conversation_id, turn_seen=seen) == "outside_only":
-                return "", ""
-        return approvals.command_rule(os.path.realpath(cwd), rules, shell, unsandboxed, lang, destination=destination)
+            destination = [line.removeprefix(_DESTINATION) for line in pushed if line.startswith(_DESTINATION)]
+            if (not destination or len(destination) != len(pushed)
+                    or await asyncio.to_thread(_rewrites_urls, cwd)):
+                return "", ""          # unknown, a CI file, an unlisted push, or a url git may rewrite: card each time
+        key, label = approvals.command_rule(os.path.realpath(cwd), rules, shell, unsandboxed, lang,
+                                            destination=destination)
+        return key, label if offer else ""
     except Exception:  # noqa: BLE001 — unreadable: this time only, as before
         return "", ""
 
@@ -276,6 +301,7 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
 PUSH_UNLISTED = "Arslan couldn't list the files this push sends"
 #: HR-3: what it says when where the push goes couldn't be read (the card still shows).
 PUSH_UNKNOWN = "Push destination unknown"
+_DESTINATION = "Push destination: "
 
 
 async def _pushed_ci(shell: str, cwd) -> list[str]:
@@ -293,7 +319,7 @@ async def _pushed_ci(shell: str, cwd) -> list[str]:
         except Exception:  # noqa: BLE001 — fails closed: the card says it couldn't read it
             return None
     urls, found = await read(git_config_guard.push_destination), await read(git_config_guard.outgoing_ci)
-    return ([f"Push destination: {url}" for url in urls] if urls else [PUSH_UNKNOWN]) + (
+    return ([f"{_DESTINATION}{url}" for url in urls] if urls else [PUSH_UNKNOWN]) + (
         [PUSH_UNLISTED] if found is None else [f"CI file: {name}" for name in found])
 
 

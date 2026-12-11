@@ -93,13 +93,19 @@ async def _push_card(monkeypatch, folder: Path | None, command: str = "git push"
     monkeypatch.setattr(command_gate, "run_folder", run_folder)
     monkeypatch.setattr(settings_service, "default_permission_mode", AsyncMock(return_value="ask_risky"))
     asker = _Asker()
-    with permissions.asking_with(asker):
-        assert await command_confirm.Confirmations("c1").command(command, []) is True
+    turn = untrusted.track_turn("c1")                       # a clean turn, as the tool loop starts one
+    try:
+        with permissions.asking_with(asker):
+            assert await command_confirm.Confirmations("c1").command(command, []) is True
+    finally:
+        untrusted.end_turn(turn)
     [frame] = asker.frames
-    # #1266 row 6: a push in a work folder whose destination it reads also offers "Always" in this project
-    # (test_1266_always_allow); where the push goes unread, this time only
+    # #1266 row 6: a push in a work folder whose destination it reads, that changes no CI file and whose files it
+    # could list, also offers "Always" in this project (test_1266_always_allow); otherwise this time only
     assert frame["type"] == "propose_run_command" and frame["rules"] == ["git-push"]
-    known = folder is not None and any(str(t).startswith("Push destination: ") for t in frame["summary"]["touches"])
+    touches = [str(t) for t in frame["summary"]["touches"]]
+    known = (folder is not None and any(t.startswith("Push destination: ") for t in touches)
+             and not any(t.startswith("CI file: ") or t == command_confirm.PUSH_UNLISTED for t in touches))
     assert frame["options"] == (["once", "always"] if known else ["once"])
     return frame
 

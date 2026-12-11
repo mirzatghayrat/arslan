@@ -174,6 +174,8 @@ async def _ledger(maker) -> list:
 
 
 async def test_a_job_command_card_offers_the_windows_choices_and_is_recorded_for_its_job(job_db, monkeypatch):
+    from server.orchestrator import untrusted
+    turn = untrusted.track_turn(None)              # the job's own turn, clean (#1266 row 6 offers "Always" there)
     windows = Windows(("yes", "conversation"))
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: windows)
     assert await approvals.JobConfirmations("conv", job_id="job-1").command("rm old.txt", []) is True
@@ -187,6 +189,7 @@ async def test_a_job_command_card_offers_the_windows_choices_and_is_recorded_for
     assert len(windows.cards) == 1
     assert [(r.job_id, r.kind, r.decided_by, r.scope) for r in await _ledger(job_db)] == [
         ("job-1", "command", "user", "conversation"), ("job-2", "command", "grant", "conversation")]
+    untrusted.end_turn(turn)
 
 
 async def test_always_on_a_job_rule_card_stores_nothing_and_the_next_job_is_asked(job_db, monkeypatch):

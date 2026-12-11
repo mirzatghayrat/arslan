@@ -536,8 +536,9 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
     names the file (`card_purpose.phrase`).
 
     `remember` (#1266 row 6, the user's decision of 2026-12-12, as Claude Code's "don't ask again" for a command):
-    (key, label) from `command_rule` when `Confirmations.command` found this card may offer "Always" in this project,
-    else ("", ""). Then the card also offers "Always" (a Mac window only: `permissions._WINDOW_ALWAYS_ONLY`), which
+    (key, label) from `command_rule` when `Confirmations.command` found this card may offer "Always" in this project;
+    (key, "") when a rule stored under the key may answer it but the card offers none (a conversation that read
+    outside content); else ("", ""). With a label the card also offers "Always" (a Mac window only: `permissions._WINDOW_ALWAYS_ONLY`), which
     stores the key, and a rule under that key answers the same command, matching the same rules, in the same project
     (`permissions._find_standing`). A layer ② card is then no longer this time only, but still offers no "In this
     conversation"."""
@@ -545,7 +546,8 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
     net = " It will use the network, this time." if network else ""
     later = {"once_only": True, "conversation_ok": False, "never_joined": True} if run_later else {}
     key, label = remember
-    always = {"always_label": label, "rule_target": key} if key and label and not later else {}
+    # a key with no label: a stored rule may answer, but the card offers no "Always" (`command_confirm._remembered`)
+    always = {"rule_target": key, **({"always_label": label} if label else {})} if key and not later else {}
 
     def plain(old: str, **where) -> str:
         # #689 review 2: a card that also asks for the network says so in its title.
