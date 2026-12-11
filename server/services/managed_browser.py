@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import sys
 import tempfile
 
@@ -132,6 +133,28 @@ async def setup() -> dict:
         return await asyncio.to_thread(status)
 
 
+def _preview_folder() -> tempfile.TemporaryDirectory:
+    """#1224 (#1152): the preview's work and output folder, in the server's own temp area (`server_temp.area()`), which
+    every sandbox profile closes, so no command can swap a name in it. Before `install` (tests), the temp folder this
+    process uses; never /tmp, which a command can write when its work folder holds it."""
+    from server.services import server_temp
+    return tempfile.TemporaryDirectory(prefix="arslan-b-", dir=server_temp.area())
+
+
+def _read_snapshot(output: Path) -> str:
+    """The page text from `output/snapshot.md`, opened O_NOFOLLOW and judged as opened (a regular file), never by its
+    name first: a link there is refused, never read through (#1152)."""
+    try:
+        fd = os.open(output / "snapshot.md", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        raise RuntimeError("Browser produced no page snapshot") from None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise RuntimeError("Browser produced no page snapshot")
+    with os.fdopen(fd, "rb") as stream:
+        return stream.read(128000).decode("utf-8", errors="replace")[:32000]
+
+
 async def preview(url: str) -> dict:
     try:
         return await _preview(url)
@@ -158,9 +181,9 @@ async def _preview(url: str) -> dict:
         # one whose work folder held /tmp could change them); round 3 (audit P2-5): its HOME and TMPDIR there too
         # (Playwright's temp files and this throwaway profile; Chromium's own temp files go to macOS's per-user temp
         # folder, which ignores TMPDIR). #1156: and its control socket, bound by a short relative name from that folder
-        # (`browser_proxy.mcp_place`: the absolute path is too long for a Unix socket), unnamed by `seal`. Its work
-        # folder and output stay in /tmp (#1152).
-        with (tempfile.TemporaryDirectory(prefix="arslan-b-", dir="/tmp") as temp,
+        # (`browser_proxy.mcp_place`: the absolute path is too long for a Unix socket), unnamed by `seal`. #1224: its
+        # work folder and output in the server's own temp area, which every sandbox profile closes (#1190), never /tmp.
+        with (_preview_folder() as temp,
               browser_proxy.launch_folder() as launch):
             work = Path(temp)
             output = work / "output"
@@ -220,11 +243,7 @@ async def _preview(url: str) -> dict:
                             with suppress(browser_proxy.SocketLeft):
                                 browser_proxy.seal(launch)
                 # MCP never receives arbitrary output paths from the caller.
-                snapshot = output / "snapshot.md"
-                if snapshot.is_symlink() or not snapshot.is_file():
-                    raise RuntimeError("Browser produced no page snapshot")
-                with snapshot.open("rb") as stream:
-                    text = stream.read(128000).decode("utf-8", errors="replace")[:32000]
+                text = _read_snapshot(output)
                 owner = execution_context.current_run_id()
                 artifacts = []
                 if owner is not None:
