@@ -386,6 +386,12 @@ markers = 9
 cases = 9
 xfail = 0
 
+# v0.1.66 (#1264): a command that chmods its own cache area to 000 doesn't stop the next one, under real seatbelt.
+["server/test_cache_mode_1264.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
 ["server/test_cap10_verify.py"]
 markers = 2
