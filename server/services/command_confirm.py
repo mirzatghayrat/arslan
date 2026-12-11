@@ -183,8 +183,10 @@ class Confirmations:
         # leads with the code's reading of it, as on the card that leaves the sandbox.
         unsandboxed = outside or let_out or (ask_all and not rules
                                              and await approvals.runs_unsandboxed(self.conversation_id))
+        # #1266 row 6; someone to ask: this card's own surface (a job's), else the turn's
         remember = await _remembered(self.conversation_id, shell, rules, cwd, network=network, run_later=run_later,
-                                     delete=delete, unsandboxed=unsandboxed, lang=lang)      # #1266 row 6
+                                     delete=delete, unsandboxed=unsandboxed, lang=lang,
+                                     attended=(self.asker or permissions.current_asker()) is not None)
         request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
                                              delete_mode=delete, run_later=run_later, remember=remember)
@@ -224,7 +226,7 @@ def _hosts(text: str) -> set[str]:
 
 
 async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, network: bool, run_later, delete: str,
-                      unsandboxed: bool, lang: str) -> tuple[str, str]:
+                      unsandboxed: bool, lang: str, attended: bool) -> tuple[str, str]:
     """#1266 row 6 (the user's decision of 2026-12-12, as Claude Code's "Yes, and don't ask again" for a command,
     remembered per project): (key, label) when this command card may offer "Always allow in this project"
     (`approvals.command_rule`), else ("", ""). Never:
@@ -249,7 +251,7 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
     from pathlib import Path
     from server.orchestrator import untrusted
     from server.services import approvals, git_config_guard, net_policy, permissions, task_service, terminal_policy
-    if (cwd is None or network or delete or permissions.current_asker() is None
+    if (cwd is None or network or delete or not attended
             or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
             or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell)):
         return "", ""

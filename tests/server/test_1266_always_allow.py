@@ -152,7 +152,7 @@ async def test_with_nobody_to_ask_nothing_is_offered_and_no_rule_answers(monkeyp
     assert permissions.current_asker() is None
     assert await command_confirm.Confirmations("c1").command("npm publish", []) is False
     assert await command_confirm._remembered("c1", "npm publish", ["publish"], proj, network=False, run_later=(),
-                                             delete="", unsandboxed=False, lang="en") == ("", "")
+                                             delete="", unsandboxed=False, lang="en", attended=False) == ("", "")
 
 
 async def test_a_stray_command_rule_answers_nothing(monkeypatch, tmp_path):

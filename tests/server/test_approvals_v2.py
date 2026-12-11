@@ -179,8 +179,9 @@ async def test_a_job_command_card_offers_the_windows_choices_and_is_recorded_for
     assert await approvals.JobConfirmations("conv", job_id="job-1").command("rm old.txt", []) is True
     [card] = windows.cards
     assert card["type"] == "propose_run_command" and card["background"] is True
-    # S2a-2: `rm old.txt` is layer ③; with no sandbox around it the card is this time or this conversation.
-    assert card["options"] == ["once", "conversation"] and not card.get("always_label")
+    # S2a-2: `rm old.txt` is layer ③; with no sandbox around it the card is this time or this conversation, and
+    # #1266 row 6: "Always" for this exact command in this project, a job's card as the window's (they join)
+    assert card["options"] == ["once", "conversation", "always"] and "rm old.txt" in card.get("always_label", "")
     # A job's grants are its conversation's: the next job in it is not asked again.
     assert await approvals.JobConfirmations("conv", job_id="job-2").command("rm old.txt", []) is True
     assert len(windows.cards) == 1
