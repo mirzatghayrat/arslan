@@ -79,7 +79,7 @@ class Confirmations:
     async def command(self, command: str, argv: list, *, remote_host: str | None = None,
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
-                      run_later=(), once: bool = False, let_out: bool = False) -> bool:
+                      run_later=(), once: bool = False, let_out: bool = False, outside_delete: bool = False) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -88,7 +88,9 @@ class Confirmations:
         `run_later` (HR-3 part 1): what it writes that runs later, where the kernel's hold doesn't stand (the gate's
         click-lift rule): the outside card names it, and the command's own card is this time only
         (`approvals._command_request`). `once` (S1-R1): the gate routed a rule to the card that leaves the sandbox, so
-        it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant)."""
+        it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant).
+        `outside_delete` (#1266 row 2): the gate resolved a target outside the working folder, so the card names
+        `delete-outside` whatever the text's own reading found: once only, never automatic, and permanent on its face."""
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
@@ -109,6 +111,8 @@ class Confirmations:
             # #1085 review LOW 2: `outside-reach` is named only when no other rule matched, so a card that leaves the
             # sandbox with a launchctl verb in it says so (and Full access still asks), whatever else matched.
             rules = rules | {"outside-reach"}
+        if outside_delete:
+            rules = rules | {"delete-outside"}
         if outside and terminal_policy.reading(shell).refused:
             # S1-R1 follow-up B: `unreadable` is dropped once a named rule matched (`ask_rules`), so a routed card
             # (`pbpaste; <a line Arslan can't read>`) would list only the router; the click runs all of it outside.

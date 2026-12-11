@@ -1,8 +1,9 @@
 """Deletes outside the working folder (v0.1.66, the user's rule 2): Arslan no longer moves them to the Trash (SMART-8,
-removed). The gate reads where each target of each delete in a command resolves (`reach`); one that resolves outside
-the working folder, or is Arslan's own data or keys, isn't run, and the step names the path for the user to delete
-themselves. A delete whose every target resolves inside runs as any command there (undo where its checkpoint saved
-it); one whose targets can't be told from the words keeps the card it had ("permanent", or the sandbox's).
+removed). The gate reads where each target of each delete in a command resolves (`reach`); one that is Arslan's own
+data or keys, or a critical path (#1266 row 2, `_critical`), isn't run, and the step names the path. One that resolves
+elsewhere outside the working folder asks a once-only card that says the delete is permanent (#1266 row 2). A delete
+whose every target resolves inside runs as any command there (undo where its checkpoint saved it); one whose targets
+can't be told from the words keeps the card it had ("permanent", or the sandbox's).
 
 What stays here serves undo and the git-hook quarantine (an item of the working folder renamed into its volume's
 Trash through descriptors: `into_trash`, `move_held`, `_open_held`), `plan` (the one-`rm` reading that `command_confirm`
@@ -350,6 +351,8 @@ class Reach:
     outside: tuple[str, ...]       # targets resolved outside the working folder (or the working folder itself)
     protected: tuple[str, ...]     # targets that are, are inside, or hold Arslan's own data or keys
     unsure: bool                   # something the reader couldn't follow (it adds nothing to the two above)
+    #: #1266 row 2: of `outside`, those on Claude Code's critical paths (`_critical`), which a command never deletes
+    critical: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -664,6 +667,7 @@ class _Ctx:
     protected_ids: set
     outside: list = field(default_factory=list)
     held: list = field(default_factory=list)
+    critical: list = field(default_factory=list)    # #1266 row 2: `Reach.critical`
     unsure: bool = False
     targets: int = 0
     changed: set = field(default_factory=set)       # HOME, CDPATH… set on the line: `~` or a bare `cd` not read after
@@ -750,7 +754,7 @@ def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
         import logging
         logging.getLogger(__name__).exception("reach: the delete reader failed; the line is unsure")
         ctx.unsure = True
-    return Reach(tuple(ctx.outside), tuple(ctx.held), ctx.unsure)
+    return Reach(tuple(ctx.outside), tuple(ctx.held), ctx.unsure, tuple(ctx.critical))
 
 
 def _read(command: str, here: Path | None, ctx: _Ctx, depth: int) -> None:
@@ -1022,9 +1026,31 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
         return True                                 # the run's temp or cache: main's rules
     elif root is None or not (_within(got, root) or _under(got, {root_id})) or \
             not inner and (got == root or root_id is not None and _id(got) == root_id):
-        ctx.outside.append(f"{got}/{word.text.rsplit('/', 1)[-1]}" if kind == "glob"
-                           else str(got) + {"link": " (a link)", "via": " (through a link)"}.get(kind, ""))
+        shown = (f"{got}/{word.text.rsplit('/', 1)[-1]}" if kind == "glob"
+                 else str(got) + {"link": " (a link)", "via": " (through a link)"}.get(kind, ""))
+        ctx.outside.append(shown)
+        if _critical(got, ctx):
+            ctx.critical.append(shown)
     return True
+
+
+def _critical(got: Path, ctx: _Ctx) -> bool:
+    """#1266 row 2 (the user's decision of 2026-12-12): Claude Code's critical paths for `rm` and `rmdir`, which no
+    mode, card or rule lets a command delete here (https://code.claude.com/docs/en/permission-modes, "Critical
+    paths"): the root folder, any folder directly in it, the home folder, a volume's root (a drive root's analogue on
+    a Mac, the Data volume's included), and the working folder and every folder above it. For a glob or a `find`,
+    `got` is the folder whose contents go, so `~/*` and `/usr/*` are critical (a glob inside the working folder is
+    inside and never gets here). Told by path and by identity, as `_judge` tells inside from outside."""
+    home = Path(os.path.realpath(os.path.expanduser("~")))
+    folders = {Path("/"), home, *(ctx.root.parents if ctx.root is not None else ()),
+               *((ctx.root,) if ctx.root is not None else ())}
+    ids = {i for i in map(_id, folders) if i}
+    if got in folders or (got_id := _id(got)) is not None and got_id in ids:
+        return True
+    if os.path.ismount(got) or got.parent == Path("/") or _id(got.parent) == _id(Path("/")):
+        return True                 # a volume's root, or a folder directly in the root folder
+    return got.parent == Path("/System/Volumes/Data") or (
+        (data := _id(Path("/System/Volumes/Data"))) is not None and _id(got.parent) == data)
 
 
 def _matches_protected(word: _Word, got: Path, ctx: _Ctx) -> bool:
@@ -1251,8 +1277,8 @@ def _via(raw: str, cwd: Path | None, got: Path) -> str:
 
 
 def refusal(found: Reach) -> dict:
-    """The gate's refusal of a delete that reaches outside the working folder, or Arslan's own data: the paths, at most
-    `SHOWN` and how many more, for the user to delete themselves; nothing ran."""
+    """The gate's refusal of a delete that reaches Arslan's own data or a critical path (#1266 row 2): the paths, at
+    most `SHOWN` and how many more; nothing ran."""
     def shown(paths) -> str:
         more = len(paths) - SHOWN
         return "; ".join(f"`{p}`" for p in paths[:SHOWN]) + (f"; and {more} more" if more > 0 else "")
@@ -1261,8 +1287,10 @@ def refusal(found: Reach) -> dict:
                 "error": "Not run: this deletes Arslan's own data or keys, which a command never deletes: "
                          f"{shown(found.protected)}. Nothing was deleted.",
                 "note": "Tell the user. Don't run this delete again in another form."}
+    # #1266 row 2: only a critical path is refused now; any other delete outside the working folder asks its card
     return {"ok": False, "executed": False,
-            "error": "Not run: this deletes outside the working folder, and Arslan doesn't delete or move anything "
-                     f"there. Nothing was deleted or moved: {shown(found.outside)}.",
-            "note": "Ask the user to delete these themselves (in the Finder or Terminal), and give them the paths "
-                    "above. Don't run this delete again in another form for these paths."}
+            "error": "Not run: this deletes the root folder, a folder directly in it, a volume, the home folder, or "
+                     "the working folder or a folder above it, which a command never deletes: "
+                     f"{shown(found.critical)}. Nothing was deleted.",
+            "note": "Tell the user what you wanted to delete and why; they can delete it themselves. Don't run this "
+                    "delete again in another form for these paths."}

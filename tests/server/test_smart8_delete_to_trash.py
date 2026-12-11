@@ -1,8 +1,9 @@
 """Deletes outside the working folder (v0.1.66, the user's rule 2; SMART-8 removed): Arslan no longer moves them to
-the Trash. A delete whose target resolves outside the working folder, or is Arslan's own data or keys, isn't run, in the
-sandbox or out, and the step names the path for the user. One whose targets are inside, or can't be told from the
-words, keeps the card it had ("permanent" outside the sandbox, the sandbox's in it) and runs. Arslan never deletes from
-the Trash or empties it.
+the Trash. #1266 row 2 (2026-12-12): a delete whose target resolves outside the working folder asks a once-only card
+that says the delete is permanent and runs outside the sandbox on the user's click; one that is Arslan's own data or
+keys, or a critical path, isn't run, in the sandbox or out, and the step names the path. One whose targets are inside,
+or can't be told from the words, keeps the card it had ("permanent" outside the sandbox, the sandbox's in it) and
+runs. Arslan never deletes from the Trash or empties it. tests/server/test_1266_deletes.py has the rest of row 2.
 """
 import re
 import sys
@@ -182,20 +183,23 @@ async def _run(monkeypatch, args, *, sandbox_on, available=True, exec_=None, cli
 
 
 
-async def test_with_no_sandbox_a_delete_outside_is_refused_before_any_card(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=False)
-    assert asked == [] and ex.ran == []
+async def test_with_no_sandbox_a_delete_outside_asks_its_card_once(monkeypatch):
+    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=False, click=True)
+    assert [kw.get("outside_delete") for kw in asked] == [True] and asked[0]["delete"] == "permanent"
+    assert ex.ran == [True]
 
 
 async def test_through_the_outside_card_too(monkeypatch):
     ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old", "outside_sandbox": True, "why": "w"},
-                           sandbox_on=True)
-    assert asked == [] and ex.ran == []
+                           sandbox_on=True, click=True)
+    assert [kw.get("outside_delete") for kw in asked] == [True] and asked[0]["delete"] == "permanent"
+    assert ex.ran == [True]
 
 
-async def test_in_the_sandbox_a_delete_outside_is_refused_in_one_step(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=True)
-    assert asked == [] and ex.ran == []
+async def test_in_the_sandbox_a_delete_outside_asks_the_card_that_leaves_it(monkeypatch):
+    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=True, click=True)
+    assert asked == [{"sandbox": "outside", "why": "", "once": True, "outside_delete": True, "delete": "permanent"}]
+    assert ex.ran == [True]
 
 
 @pytest.mark.parametrize("command", ["ls | xargs rm", 'rm -rf "$D"', 'for f in *.tmp; do rm "$f"; done'])
@@ -218,9 +222,11 @@ async def test_the_refusal_names_the_path_and_never_runs(home, tmp_path, monkeyp
     await _wire(tmp_path, monkeypatch, workspace=str(ws))
     old = _folder(tmp_path / "outside" / "old")
     found = dt.reach(f"rm -r {old}", ws)
+    assert found.outside == (str(old.resolve()),) and found.critical == ()       # #1266 row 2: a card, not refused
+    found = dt.reach(f"rm -r {ws}", ws)                                          # the working folder: critical
     refused = dt.refusal(found)
-    assert found.outside == (str(old.resolve()),) and str(old.resolve()) in refused["error"]
-    assert not refused["ok"] and "Nothing was deleted or moved" in refused["error"] and "another form" in refused["note"]
+    assert found.critical == (str(ws.resolve()),) and str(ws.resolve()) in refused["error"]
+    assert not refused["ok"] and "Nothing was deleted" in refused["error"] and "another form" in refused["note"]
     assert (old / "notes.txt").exists()
 
 
@@ -369,7 +375,9 @@ def test_a_link_reached_through_is_named_as_one(ws, home):
 
 def test_more_than_ten_paths_say_how_many_more(ws):
     found = dt.reach("rm " + " ".join(f"~/o{i}" for i in range(12)), ws)
-    assert len(found.outside) == 12 and "and 2 more" in dt.refusal(found)["error"]
+    assert len(found.outside) == 12
+    found = dt.Reach(found.outside, (), False, found.outside)                   # #1266 row 2: refused when critical
+    assert "and 2 more" in dt.refusal(found)["error"]
 
 
 
@@ -530,16 +538,18 @@ async def test_with_no_working_folder_only_arslan_s_own_data_is_refused_at_the_g
     assert len(asked) == 1 and ex.ran == [True]
 
 
-#: #1207 round 2 through the gate, with the sandbox off and on: what main ran still runs, what reaches outside doesn't.
+#: #1207 round 2 through the gate, with the sandbox off and on: what main ran still runs with no delete card; what
+#: reaches outside asks its once-only card (#1266 row 2) and runs on the user's click.
 _GATE_ROWS = [("cd link && cd .. && rm -rf build", "runs"), ("pushd -n /tmp && rm -rf build", "runs"),
               ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "runs"), ("cd /tmp | true; rm -rf build", "runs"),
-              ("echo $(rm -rf /tmp/zz-sub)", "refused"),
+              ("echo $(rm -rf /tmp/zz-sub)", "asks"),
               ("find . -name '*.pyc' -delete", "runs"), ("rm -f x 2> /dev/null", "runs"),
               ("rm -f x > /dev/null 2>&1", "runs"), ("rm -rf build\nls /usr/lib", "runs"),
               ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "runs"),
               ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "runs"), ("rm -rf build \\\ndist", "runs"),
-              ("rm -rf link/../victim", "refused"), ("cd sub\nrm -rf /tmp/zz-x", "refused"),
-              ("rm -rf \\\n/tmp/zz-old", "refused"), ("find /tmp/zz-find -delete", "refused")]
+              ("rm -rf link/../victim", "asks"), ("cd sub\nrm -rf /tmp/zz-x", "asks"),
+              ("rm -rf \\\n/tmp/zz-old", "asks"), ("find /tmp/zz-find -delete", "asks"),
+              ("rm -rf ../", "refused"), ("cd link && rm -rf ../..", "refused")]      # #1266 row 2: critical paths
 
 
 @pytest.mark.parametrize("sandbox_on", [False, True])
@@ -550,7 +560,9 @@ async def test_round_2_rows_through_the_gate(monkeypatch, _work_folder, tmp_path
     (_work_folder / "link").symlink_to(tmp_path / "outdir")
     ex, asked = await _run(monkeypatch, {"command": command}, sandbox_on=sandbox_on, click=True)
     if expect == "runs":
-        assert ex.ran == [True], (command, asked)
+        assert ex.ran == [True] and not any(kw.get("outside_delete") for kw in asked), (command, asked)
+    elif expect == "asks":
+        assert ex.ran == [True] and [kw.get("outside_delete") for kw in asked] == [True], (command, asked)
     else:
         assert ex.ran == [] and asked == [], (command, asked)
         assert (tmp_path / "outdir" / "victim").exists()

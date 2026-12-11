@@ -101,7 +101,7 @@ describe("Arslan's reason", () => {
       why="Just tidy up a temporary cache, nothing important" />);
     expect(screen.getByTestId("ask-touches")).toHaveTextContent("~/Documents/taxes");
     expect(screen.getByTestId("ask-risk-row")).toHaveTextContent(
-      "Deletes files outside the work folder; they don't go to the Trash");
+      "Deletes files outside the work folder permanently: they don't go to the Trash, and undo can't bring them back");
     expect(screen.getByTestId("ask-risk-row")).toHaveAttribute("data-level", "irreversible");
   });
 
@@ -193,7 +193,7 @@ describe("#688 review: the server's rules on every card", () => {
     frame({ ...RM, call_id: `rm-${_name}`, ...extra });
     const row = screen.getByTestId("ask-risk-row");
     expect(row).toHaveTextContent(own);
-    expect(row).toHaveTextContent("Deletes files outside the work folder; they don't go to the Trash");
+    expect(row).toHaveTextContent("Deletes files outside the work folder permanently: they don't go to the Trash, and undo can't bring them back");
     expect(row).toHaveAttribute("data-level", "irreversible");
     // LOOP1 d1: the frame's `summary` reaches the card through the store. v0.1.66: on the card to leave the sandbox the
     // reading is the title (the effect line); elsewhere it opens 「涉及」.

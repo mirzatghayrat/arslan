@@ -956,7 +956,7 @@
       "unsandboxed": "Läuft ohne Sandbox",
       "network": "Nutzt diesmal das Netzwerk",
       "rule": {
-        "delete-outside": "Löscht Dateien außerhalb des Arbeitsordners; sie landen nicht im Papierkorb",
+        "delete-outside": "Löscht Dateien außerhalb des Arbeitsordners endgültig: Sie landen nicht im Papierkorb, und Rückgängig holt sie nicht zurück",
         "send-mail": "Sendet eine E-Mail in deinem Namen; das lässt sich nicht zurücknehmen",
         "send-message": "Sendet oder postet in deinem Namen; das lässt sich nicht zurücknehmen",
         "upload": "Sendet Daten an eine Website oder eine Cloud",

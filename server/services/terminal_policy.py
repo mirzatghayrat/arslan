@@ -43,6 +43,8 @@ holds a layer ③ command, and a command outside it runs with the user's own per
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import functools
 import os
 import posixpath
@@ -128,7 +130,8 @@ _LAUNCHED = (r"(?:command" + _H + r"+(?:-p" + _H + r"+)?"
 _CMD = _ONCE_POS + _LAUNCHED
 # SMART-8: a delete reaching into a Trash. Finder emptying it needs Apple Events, which both profiles deny, and
 # mac_applescript refuses it itself (`hands_service`). A permanent delete from the Trash is the user's own act; Arslan
-# runs no delete outside the working folder (v0.1.66) and never takes anything out of the Trash. It reads commands: a
+# runs a delete outside the working folder only on the user's click on its once-only card (#1266 row 2) and never
+# takes anything out of the Trash. It reads commands: a
 # launcher (`/bin/rm`, `command rm`, `FOO=1 rm`, `timeout 5 rm`) is read through, and prose or a read-only `find` that
 # only names the Trash is not refused. Forms this can't prove (a glob or variable naming the folder) stay on the
 # delete card, which no grant answers (#686 review).
@@ -1258,8 +1261,71 @@ _DELETE_LINE = re.compile(_ONCE_POS + _LAUNCHED + r"(rm|rmdir|unlink|trash|srm)"
 _FIND_DELETE = re.compile(_POS + r"find\s+([^\n;&|]*?)\s(?:-delete\b|-exec(?:dir)?\s+(?:[^\s]*/)?rm\b)", re.I)
 
 
+#: #1266 row 1: the working folder's real path while `assess` or `ask_rules` reads a command with one (`_reading_from`),
+#: so a delete target written as an absolute path into it reads as the same relative path (`_as_inside`). None: no
+#: working folder, or one that is home or holds it (as `_holds_home`: there S1 keeps asking).
+_INSIDE: contextvars.ContextVar[str | None] = contextvars.ContextVar("terminal_policy_inside", default=None)
+
+
+@contextlib.contextmanager
+def _reading_from(cwd, text: str):
+    """`_INSIDE` set from `cwd` for the reading of `text` inside the block (unset again after it). Not for a line that
+    names HOME at all: the reading folds the home folder into `~` (`_detection_texts`), which such a line may move."""
+    root = None
+    if cwd is not None and not re.search(r"HOME", str(text or "")):
+        try:
+            path = os.fspath(cwd)
+            root = os.path.realpath(path) if isinstance(path, str) and path.startswith("/") else None
+        except (OSError, TypeError, ValueError):
+            root = None
+        if root is not None and (root == "/" or _holds_home(root)):
+            root = None
+    token = _INSIDE.set(root)
+    try:
+        yield
+    finally:
+        _INSIDE.reset(token)
+
+
+def _as_inside(word: str) -> str:
+    """#1266 row 1 (the user's decision of 2026-12-12, Claude Code's reading): a delete target written as a literal
+    absolute path into the working folder reads as the same path relative to it (`./sub/x`) where `_outside_target`
+    judges it, so it takes the rules a relative one takes: no `delete-outside` of its own. Only a plain path: no `..`
+    anywhere, nothing the shell expands before its last name, the working folder found by identity along it (as
+    `_inside_literal`), and every folder below it on the way a real directory, not a link (a trailing `/` or `/.` goes
+    through the last name too), which is all `_links_out` and the path half of `_line_may_have_moved` would check of
+    the relative spelling; the other half, any other command on the line outside the sandbox, reads every target
+    whatever its spelling. The working folder itself is not translated (deleting it stays `delete-outside`). Anything
+    else unchanged."""
+    root, original = _INSIDE.get(), word
+    if root is not None and word.startswith("~/"):
+        word = os.path.expanduser("~") + word[1:]           # the reading's own fold of home (`_detection_texts`)
+    if root is None or not word.startswith("/"):
+        return original
+    raw = word.split("/")
+    if ".." in raw:
+        return original
+    through = raw[-1] in ("", ".")
+    names = [part for part in raw if part not in ("", ".")]
+    if not names or any(_EXPANDS.search(part) for part in (names if through else names[:-1])):
+        return original
+    for cut in range(len(names)):                  # the shortest prefix that is the working folder itself
+        try:
+            if os.path.samefile("/" + "/".join(names[:cut]), root):
+                break
+        except (OSError, ValueError):
+            continue
+    else:
+        return original
+    below = names[cut:]
+    on_way = below if through else below[:-1]
+    if not all(_real_dirs(os.path.join(root, *on_way[:depth])) for depth in range(1, len(on_way) + 1)):
+        return original
+    return "./" + "/".join(below) + ("/" if through else "")
+
+
 def _outside_target(word: str) -> bool:
-    word = word.strip()
+    word = _as_inside(word.strip())
     if not word:
         return False
     if word.startswith(("/", "~", "$")) or "$(" in word or "`" in word or "${" in word:
@@ -1846,6 +1912,11 @@ def _layer_two(texts: tuple[str, ...], commands: tuple[tuple[str, ...], ...], *,
 def assess(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> Assessment:
     """The layer and first rule; without cwd, folder observations never change the verdict. `outside`: the command
     runs outside the sandbox (S2a-3 step 5, `outside-reach`); False reads exactly as before it."""
+    with _reading_from(cwd, command):
+        return _assess(command, cwd=cwd, outside=outside)
+
+
+def _assess(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> Assessment:
     text = str(command or "")
     if not text.strip():
         return Assessment("forbid", "empty", "no command")
@@ -1881,7 +1952,12 @@ def _not_understood(text: str) -> str:
 def ask_rules(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> set[str]:
     """Every layer ② rule the command matches (and `unreadable`). `assess` names only the first,
     which is what the card shows; a card's target lists all of them (`rules:<rule>|<rule>`)."""
-    verdict = assess(command, cwd=cwd, outside=outside)
+    with _reading_from(cwd, command):
+        return _ask_rules(command, cwd=cwd, outside=outside)
+
+
+def _ask_rules(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> set[str]:
+    verdict = _assess(command, cwd=cwd, outside=outside)
     if verdict.level != "ask":
         return set()
     text = str(command or "")

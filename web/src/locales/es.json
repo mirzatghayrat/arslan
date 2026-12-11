@@ -956,7 +956,7 @@
       "unsandboxed": "Se ejecuta sin entorno aislado",
       "network": "Usa la red, esta vez",
       "rule": {
-        "delete-outside": "Borra archivos fuera de la carpeta de trabajo; no van a la Papelera",
+        "delete-outside": "Borra de forma permanente archivos fuera de la carpeta de trabajo: no van a la Papelera y deshacer no los recupera",
         "send-mail": "Envía un correo en tu nombre; no se puede deshacer",
         "send-message": "Envía o publica en tu nombre; no se puede deshacer",
         "upload": "Envía datos a un sitio web o a la nube",
