@@ -368,6 +368,10 @@ class _Word:
     #: #1266 review 2-5: part of it is written with `$'…'`, whose escapes (octal, `\xHH`, `\x{HH}`, `\cX`, a NUL that
     #: cuts the word) can spell any path; Arslan doesn't decode them, and refuses the delete (`_judge`).
     escaped: bool = False
+    #: #1266 review 3 (B2): a glob that reaches outside the working folder is judged by that folder (`_walk`, never
+    #: listed); this is the pattern of the name it matched there (`*` in `~/*/x`), so a `find` started there is refused
+    #: only when that name could be one that holds Arslan's data (`_matches_protected`).
+    walked: str = ""
 
 
 @dataclass(frozen=True)
@@ -463,7 +467,8 @@ def _lex(command: str) -> tuple[list, bool]:
         if started:
             text = "".join(buf)
             if want_delim is not None:
-                heredocs.append((want_delim, text, not quoted))
+                # #1266 review 3: bash decodes a `$'…'` delimiter, which isn't decoded here: None, so the line is lost
+                heredocs.append((want_delim, None if ansi else text, not quoted))
                 want_delim = None
             elif skip:
                 skip = False
@@ -501,6 +506,10 @@ def _lex(command: str) -> tuple[list, bool]:
                 quoted_text(command[i + 1:q])
                 started = quoted = True
                 i = q + 1
+            elif c == "$" and i + 1 < n and command[i + 1] == "$":
+                buf.append("$$")                               # the shell's PID: `$$'…'` is `$$` then a plain `'…'`
+                started = True
+                i += 2
             elif c == "$" and i + 1 < n and command[i + 1] == "'":
                 # $'…': delimited as bash's lexer does (a backslash pairs with the next character; the first unpaired
                 # `'` ends it), its body kept as written and the word marked: its escapes are never decoded here
@@ -550,6 +559,8 @@ def _lex(command: str) -> tuple[list, bool]:
                 i = j
             elif c == "$" and i + 1 < n and command[i + 1] in "({":
                 j = _balanced(command, i + 1, command[i + 1], ")" if command[i + 1] == "(" else "}")
+                if command[i + 1] == "{" and "$'" in command[i:j]:
+                    return lost()                              # review 3: `${x:-$'\'}'}`, not delimited here
                 if command[i + 1] == "(":
                     out.append(_Sub(command[i + 2:j - 1]))
                 buf.append(command[i:j])
@@ -617,6 +628,8 @@ def _lex(command: str) -> tuple[list, bool]:
                 i += len(op)
                 cmd_start = len(out)
                 if op == "\n":
+                    if any(delim is None for _, delim, _ in heredocs):
+                        return lost()
                     for strip, delim, expands in heredocs:     # each heredoc's body: data, up to its delimiter line
                         body_start = i
                         while i < n:
@@ -898,8 +911,10 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, cond: 
                                                           if word.text != "/" else "/"), phys)
                 if word.escaped:
                     _judge(word, phys, ctx, inner=False)        # refused: see `_Word.escaped`
-                elif got is not None and only and got == ctx.root and word.text not in (".", "./"):
-                    # `find <it> -delete` removes it too: the working folder is a critical path (#1266 review 2-4)
+                elif got is not None and only and word.text not in (".", "./") and (
+                        got == ctx.root or ctx.root_id is not None and _id(got) == ctx.root_id):
+                    # `find <it> -delete` removes it too: the working folder is a critical path (#1266 review 2-4),
+                    # however it is spelled (by identity, review 3: another letter case, `/System/Volumes/Data/…`)
                     ctx.critical.append(f"{got} (the working folder itself)")
                 elif not _judge(word, phys, ctx, inner=True, resolved=(got, kind)):
                     return here, True
@@ -925,8 +940,8 @@ def _find_starts(starts: list[_Word], cwd: Path | None, ctx: _Ctx) -> list[_Word
                 out.append(w)
                 continue
             walked = _walk(raw, cwd, ctx)
-            out += [None] if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False, literal=True)
-                                                  for w in walked]
+            out += [None] if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False, literal=True,
+                                                        walked=w.walked) for w in walked]
     return out
 
 
@@ -964,8 +979,8 @@ def _expanded(word: _Word, cwd: Path | None, ctx: _Ctx, depth: int = 0) -> list[
             or "$" in raw or "`" in raw:
         return [word]                               # a glob in the last name: judged by the folder it reaches into
     walked = _walk(raw, cwd, ctx)
-    return None if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False, literal=True)
-                                        for w in walked]
+    return None if walked is None else [_Word(w.text + ("/" if raw.endswith("/") else ""), False, literal=True,
+                                              walked=w.walked) for w in walked]
 
 
 _GLOBBED = re.compile(r"[*?\[]")
@@ -996,7 +1011,7 @@ def _walk(raw: str, cwd: Path | None, ctx: _Ctx) -> list[_Word] | None:
                     or any(_within(real, a) for a in ctx.scratch) or _under(real, ctx.scratch_ids)):
                 if k > first:
                     return None                                 # reached through a match: unsure, never listed
-                return [_Word(str(real) + "/", False, literal=True)]  # never listed: the folder itself is the target
+                return [_Word(str(real) + "/", False, literal=True, walked=part)]  # never listed: the folder itself
             if _in_private(real, ctx):
                 return None                                     # macOS would ask first: never listed, unsure
             try:
@@ -1039,6 +1054,13 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
             not inner and (got == root or root_id is not None and _id(got) == root_id):
         shown = (f"{got}/{word.text.rsplit('/', 1)[-1]}" if kind == "glob"
                  else str(got) + {"link": " (a link)", "via": " (through a link)"}.get(kind, ""))
+        if inner and kind != "glob" and (_matches_protected(word.walked, got, ctx) if word.walked
+                                         else touches_protected(got)):
+            # #1266 review 3 (B2): outside the working folder a `find` walks all of `got`, and what its expression
+            # picks there can't be told from the text, so a start that holds Arslan's data at any depth is refused
+            # (`find ~/Library -name Cache -delete`), as a delete of it. A glob: `_matches_protected`.
+            ctx.held.append(str(got))
+            return True
         ctx.outside.append(shown)
         if _critical(got, ctx):
             ctx.critical.append(shown)
@@ -1074,14 +1096,22 @@ def _critical(got: Path, ctx: _Ctx) -> bool:
         (data := _id(Path("/System/Volumes/Data"))) is not None and _id(got.parent) == data)
 
 
-def _matches_protected(word: _Word, got: Path, ctx: _Ctx) -> bool:
-    """A glob's last name could match Arslan's own data in the folder it reaches into (`.arsl*`, `.[a-z]*`,
-    `Application Support/*`), compared without case, as the Mac's disk finds them."""
+def _matches_protected(word: _Word | str, got: Path, ctx: _Ctx) -> bool:
+    """A glob's last name could match Arslan's own data, or a folder that holds it at any depth, in the folder it
+    reaches into (`.arsl*`, `.[a-z]*`, `Application Support/*`, and `~/Library/*`, #1266 review 3 B2), compared
+    without case, as the Mac's disk finds them. `word` may be the pattern itself (`_Word.walked`)."""
     import fnmatch
-    pattern = word.text.rstrip("/").rsplit("/", 1)[-1].casefold()
+    pattern = (word if isinstance(word, str) else word.text.rstrip("/").rsplit("/", 1)[-1]).casefold()
     got_id = _id(got)
-    return any((p.parent == got or got_id is not None and _id(p.parent) == got_id)
-               and fnmatch.fnmatchcase(p.name.casefold(), pattern) for p in ctx.protected)
+    for p in ctx.protected:
+        for entry in (p, *p.parents):
+            if entry.parent == entry:
+                break
+            if entry.parent == got or got_id is not None and _id(entry.parent) == got_id:
+                if fnmatch.fnmatchcase(entry.name.casefold(), pattern):
+                    return True
+                break
+    return False
 
 
 def _command_words(words: list[_Word]) -> list[_Word] | None:
@@ -1207,8 +1237,30 @@ def _find(args: list[_Word]) -> tuple[list[_Word], bool, bool, bool, list[_Word]
                 found = found or any("{}" in w.text for w in operands)
             j = end
         j += 1
-    return (starts or [_Word(".", False)], "-delete" in texts or found, follows, texts == ["-delete"], execs, execdir,
+    return (starts or [_Word(".", False)], "-delete" in texts or found, follows, _takes_start(texts), execs, execdir,
             heads)
+
+
+#: find's primaries that test nothing, so they can't leave the start folder out of what `-delete` removes.
+_NO_TEST = frozenset({"-delete", "-depth", "-d", "-print", "-print0", "-ls", "-x", "-xdev", "-mount"})
+
+
+def _takes_start(texts: list[str]) -> bool:
+    """#1266 review 3: whether find's expression deletes its start folder too: no test that could leave it out
+    (`-delete`, `-depth -delete`, `-print -delete`, `-maxdepth 3 -delete`; `-delete` implies `-depth`, so the folder
+    goes once it is empty), and no `-mindepth` of 1 or more. An expression with any test (`-name`, `-type`, an unknown
+    primary) isn't read as taking it."""
+    k = 0
+    while k < len(texts):
+        if texts[k] in ("-maxdepth", "-mindepth") and k + 1 < len(texts):
+            if texts[k] == "-mindepth" and not (texts[k + 1].isdigit() and int(texts[k + 1]) == 0):
+                return False
+            k += 2
+            continue
+        if texts[k] not in _NO_TEST:
+            return False
+        k += 1
+    return True
 
 
 def _operands(words: list[_Word]) -> list[_Word]:

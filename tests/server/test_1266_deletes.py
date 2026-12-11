@@ -398,3 +398,101 @@ async def test_row_2_a_delete_reach_places_outside_asks_even_when_the_text_reads
     plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim")
     assert isinstance(plan, command_gate.CommandPlan), plan
     assert [kw.get("outside_delete") for kw in asked] == [True]
+
+
+# ── review 3 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("command", ["git -C {work}/link clean -fdx", "git --work-tree={work}/link clean -fdx",
+                                     "git -C ~/proj/link clean -fdx", "git -C {work} --work-tree=link clean -fdx",
+                                     "find {work}/link -follow -delete", "find {work}/link -delete",
+                                     "find -L {work}/link -name x -delete"])
+def test_review_3_b1_a_folder_a_command_goes_into_is_read_through_its_last_name(tree, command):
+    """B1, outside the sandbox (in it the kernel holds a clean, as on main): row 1's translation leaves a delete's last
+    name unread (`rm` removes the link itself), but `git -C`, `--work-tree` and a `find` start go into it:
+    `<work>/link` leads out, so it isn't inside."""
+    work, _ = tree
+    assert "delete-outside" in tp.ask_rules(command.format(work=work), cwd=work, outside=True), command
+
+
+@pytest.mark.parametrize("outside", [False, True])
+@pytest.mark.parametrize("command", ["git -C {work}/sub clean -fdx", "find {work}/sub -delete",
+                                     "find {work}/sub/old -name f -delete", "git --work-tree={work}/sub clean -fd"])
+def test_review_3_b1_a_real_folder_inside_still_reads_inside(tree, command, outside):
+    work, _ = tree
+    assert "delete-outside" not in tp.ask_rules(command.format(work=work), cwd=work, outside=outside), command
+
+
+@pytest.fixture
+def arslan_data(home, monkeypatch):
+    data = home / "Library" / "Application Support" / "Arslan"
+    data.mkdir(parents=True)
+    (home / "Library" / "Caches").mkdir()
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [data])
+    return data
+
+
+@pytest.mark.parametrize("command", ["rm -rf ~/Library/*", "rm -rf ~/Library/A*", "rm -rf ~/Library/*/Arslan",
+                                     "find ~/Library/* -name x -delete", "find ~/Lib*/App* -delete",
+                                     "find ~/Library -delete", "find ~/Library -mindepth 1 -delete",
+                                     "find ~/Library -name Cache -delete",
+                                     "find ~/Library/Application\\ Support -name '*.sqlite' -delete"])
+def test_review_3_b2_a_glob_or_find_over_a_folder_that_holds_arslans_data_is_refused(tree, arslan_data, command):
+    """B2: outside the working folder what a glob or `find` picks can't be told from the text: a folder that holds
+    Arslan's data at any depth is refused, as main refused every delete outside."""
+    work, _ = tree
+    found = dt.reach(command, work)
+    assert found.protected and not found.critical, (command, found)
+    assert dt.refusal(found)["ok"] is False
+
+
+@pytest.mark.parametrize("command", ["find {out} -name '*.log' -delete", "rm -rf ~/Library/C*",
+                                     "find ~/Library/C* -delete"])
+def test_review_3_b2_what_cant_reach_arslans_data_still_asks_its_card(tree, arslan_data, command):
+    work, out = tree
+    found = dt.reach(command.format(out=out), work)
+    assert found.outside and not found.protected and not found.critical, (command, found)
+
+
+def test_review_3_b2_a_glob_find_start_in_home_is_judged_by_its_pattern(tree, arslan_data):
+    """`find ~/x*` can't reach `~/Library`: not refused for Arslan's data (home is a critical path on its own)."""
+    work, _ = tree
+    assert not dt.reach("find ~/x* -delete", work).protected
+    assert dt.reach("find ~/L* -delete", work).protected
+
+
+@pytest.mark.parametrize("command", ["find {up} -delete", "find {work}/ -depth -delete", "find {work} -print -delete",
+                                     "find {work} -maxdepth 2 -delete", "find {work} -mindepth 0 -delete",
+                                     "find ~/proj -depth -delete", "find {work}/sub/.. -d -delete"])
+def test_review_3_find_over_the_work_folder_with_no_test_is_refused_however_spelled(tree, command):
+    """BSD find removes its start once it is empty when no test leaves it out (`-delete` implies `-depth`); the
+    working folder is told by identity, so another letter case reads the same."""
+    work, _ = tree
+    found = dt.reach(command.format(work=work, up=str(work).upper()), work)
+    if not found.critical and str(work).upper() != str(work) and not os.path.exists(str(work).upper()):
+        pytest.skip("a case-sensitive disk: the upper-case spelling is another folder")
+    assert found.critical and not found.outside or found.critical, (command, found)
+
+
+@pytest.mark.parametrize("command", ["find {work} -name '*.pyc' -delete", "find {work} -mindepth 1 -delete",
+                                     "find {work} -type f -delete", "find . -delete"])
+def test_review_3_a_find_whose_expression_may_leave_the_work_folder_out_stays_inside(tree, command):
+    work, _ = tree
+    found = dt.reach(command.format(work=work), work)
+    assert not found.critical and not found.outside, (command, found)
+
+
+@pytest.mark.parametrize("command", [
+    "echo $$'\\'; rm -rf ~/.zz-arslan #'",                         # `$$` then a plain quote: the rm is read
+    "echo ${zzunset:-$'\\'}'}; rm -rf ~/.zz-arslan #'",             # `$'` in a `${…}`: lost, never blind
+    "cat <<$'E\\x4fF'\nx\nEOF\nrm -rf ~/.zz-arslan\nE\\x4fF"])      # a delimiter bash decodes: lost
+def test_review_3_what_the_lexer_cant_delimit_as_bash_is_never_read_as_nothing(tree, home, monkeypatch, command):
+    work, _ = tree
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".zz-arslan"])
+    found = dt.reach(command, work)
+    assert found.protected or found.critical or found.unsure, (command, found)
+
+
+def test_review_3_the_pid_alone_changes_nothing(tree):
+    work, _ = tree
+    found = dt.reach("echo $$; rm -rf sub/old", work)
+    assert not (found.outside or found.critical or found.unsure or found.protected)

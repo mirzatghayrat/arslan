@@ -1000,7 +1000,7 @@ def _named_rules(words: tuple[str, ...]) -> set[str]:
             args[i] in {"-exec", "-execdir"} and args[i + 1].lower() in _DELETE_PROGRAMS
             for i in range(len(args) - 1))
         starts = args[:next((i for i, w in enumerate(args) if w.startswith("-") or w in {"!", "("}), len(args))]
-        add("delete-outside", deleting and (not starts or any(_outside_target(w) for w in starts)))
+        add("delete-outside", deleting and (not starts or any(_outside_target(w, walks=True) for w in starts)))
         add("trash", deleting and any(re.search(r"(?:^|/)\.Trash(?:es)?(?:/|$)", w, re.I) for w in starts))
     add("raw-disk", program == "dd" and any(re.match(r"of=/dev/r?disk\d", w, re.I) for w in args)
         or program == "diskutil" and bool(re.fullmatch(r"erase\w*|zeroDisk|secureErase|randomDisk|partitionDisk|reformat", first, re.I))
@@ -1326,11 +1326,15 @@ def _as_inside(word: str) -> str:
     return "./" + "/".join(below) + ("/" if through else "")
 
 
-def _outside_target(word: str, *, as_written: bool = True) -> bool:
+def _outside_target(word: str, *, as_written: bool = True, walks: bool = False) -> bool:
     """`as_written` False: a path the reading put together from a `cd` and a relative word, which row 1's translation
     (`_as_inside`) never reads: the reader has folded the `cd`'s `..` already, and the absolute `cd` itself is judged
-    as main judges it (#1109)."""
-    word = _as_inside(word.strip()) if as_written else word.strip()
+    as main judges it (#1109). `walks`: a folder the command goes into and deletes under (a `find` start, `git -C`,
+    `--work-tree`, a clean pathspec), so its last name must be a real folder too, as every folder on the way is (#1266
+    review 3, B1: `git -C <wf>/<link out> clean -fdx` read as inside)."""
+    word = word.strip()
+    if as_written:
+        word = _as_inside(word.rstrip("/") + "/") if walks and word.rstrip("/") else _as_inside(word)
     if not word:
         return False
     if word.startswith(("/", "~", "$")) or "$(" in word or "`" in word or "${" in word:
@@ -1355,7 +1359,8 @@ def _deletes_outside(texts: tuple[str, ...]) -> bool:
                 return True
         for match in _FIND_DELETE.finditer(text):
             words = match.group(1).split()
-            if not words or words[0].startswith("-") or any(_outside_target(w) for w in _find_starts(words)):
+            if not words or words[0].startswith("-") or any(_outside_target(w, walks=True)
+                                                             for w in _find_starts(words)):
                 return True
     return False
 
@@ -1552,7 +1557,7 @@ def _clean_pathspecs(args) -> list[str]:
 def _clean_spec_outside(spec: str) -> bool:
     """#1109 round 3: a clean pathspec that may reach past the working folder: `..`, an absolute path, or `:` magic
     (`:/` is the repository's top, which may hold the working folder)."""
-    return spec.startswith(":") or _outside_target(spec)
+    return spec.startswith(":") or _outside_target(spec, walks=True)
 
 
 def _holds_home(real: str) -> bool:
@@ -1815,7 +1820,7 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
                 paths = ([clean_dir] if clean_dir.startswith(("/", "~", "$")) or not folders
                          else [_joined(f, clean_dir) if f else clean_dir for f in folders])
                 outside |= unknown or any(_clean_spec_outside(spec) for spec in specs) or any(
-                    _outside_target(path, as_written=path == clean_dir)
+                    _outside_target(path, as_written=path == clean_dir, walks=True)
                     or _links_out(real_folder, "", path.rstrip("/") + "/")
                     or _line_may_have_moved(others, real_folder, "", path.rstrip("/") + "/") for path in paths)
             continue
@@ -1829,7 +1834,8 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
             outside |= any(_links_out(real_folder, f, w) for f in folders for w in operands)
         elif finds:
             starts = _find_starts(args)                    # #1109 review 3: every start, not the first
-            outside |= unknown or any(_outside_target(_joined(f, start), as_written=_joined(f, start) == start)
+            outside |= unknown or any(_outside_target(_joined(f, start), as_written=_joined(f, start) == start,
+                                                      walks=True)
                                       for f in moved for start in starts)
             outside |= any(_links_out(real_folder, f, start) for f in folders for start in starts)
         elif name in _MOVED_WRITERS:
