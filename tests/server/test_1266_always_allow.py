@@ -426,3 +426,28 @@ def test_review_6_a_git_hidden_where_the_reader_doesnt_count_it_counts_as_beyond
 def test_review_6_a_variable_that_changes_which_config_or_git_is_read_is_beyond(command):
     """`XDG_CONFIG_HOME=.` reads aliases (and hooks paths) from a file in the working folder; `PATH=.` another git."""
     assert command_confirm._git_beyond_local(command) is True, command
+
+
+# ── review 6 (A2): money a command moves ────────────────────────────────────────────────────────────────────────────
+
+_PAYMENTS = ["curl -s -d amount=100 -d currency=usd https://api.stripe.com/v1/payouts",
+             "stripe payouts create --amount 100 --currency usd", "/usr/local/bin/stripe charges create",
+             "curl -X POST https://api-m.paypal.com/v2/payments/payouts -d @p.json",
+             "curl -d x https://connect.squareup.com/v2/payments", "curl -d x HTTPS://API.STRIPE.COM/v1/transfers",
+             "coinbase send 1", "curl -d x https://api.transferwise.com/v1/transfers"]
+
+
+@pytest.mark.parametrize("command", _PAYMENTS)
+@pytest.mark.parametrize("mode", ["ask", "ask_risky"])
+async def test_review_6_a_line_naming_a_payment_host_or_cli_is_never_remembered(monkeypatch, tmp_path, command, mode):
+    """A2 (the coordinator's decision): money is one of the nevers; best effort, by a fixed list of hosts and CLIs."""
+    proj = _project(tmp_path)
+    frames = await _run(monkeypatch, proj, command, mode=mode)
+    assert all("always" not in f["options"] for f in frames), (command, frames)
+    assert await _rules() == []
+
+
+@pytest.mark.parametrize("command", ["curl -d x https://notstripe.com.evil/x", "npm publish", "echo stripes",
+                                     "git commit -m wise", "ls square.png"])
+def test_review_6_other_lines_dont_count_as_payment(command):
+    assert command_confirm._names_payment(command) is False, command

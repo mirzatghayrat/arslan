@@ -239,6 +239,28 @@ _GIT_PROGRAM = re.compile(r"""(?:^|[\s;&|(`'"/])git-[A-Za-z]""")
 _ASSIGNMENT = re.compile(r"""(?:^|[\s;&|(`'"])(?:GIT_[A-Za-z0-9_]*|XDG_CONFIG_HOME|HOME|PATH|PREFIX)=""")
 
 
+#: #1266 row 6, review 6 (A2, the coordinator's decision of 2026-12-12): money is one of "Always"'s nevers, and a
+#: command can move it (`curl -d … https://api.stripe.com/v1/payouts`, `stripe payouts create`), which Arslan reads as
+#: an upload or nothing. Best effort: a line naming a payment provider's API host or CLI from this fixed list is
+#: never remembered; an unlisted provider, or a url the line doesn't spell (a variable, a file), isn't caught.
+_PAYMENT_HOSTS = re.compile(
+    r"(?i)(?<![a-z0-9-])(?:[a-z0-9-]+\.)*(?:stripe\.com|paypal\.com|braintreegateway\.com|squareup\.com|"
+    r"squareupsandbox\.com|adyen\.com|adyenpayments\.com|transferwise\.com|wise\.com|coinbase\.com|plaid\.com|"
+    r"checkout\.com|razorpay\.com|mollie\.com|klarna\.com|paddle\.com|lemonsqueezy\.com|gocardless\.com|"
+    r"revolut\.com|mercury\.com|dwolla\.com|authorize\.net|worldpay\.com|payoneer\.com|venmo\.com|"
+    r"cash\.app|alipay\.com|wechatpay\.com|binance\.com|kraken\.com)(?![a-z0-9-])")
+#: (not `square` or `wise`, common words: their API hosts are listed above)
+PAYMENT_PROGRAMS = ("stripe", "paypal", "braintree", "coinbase", "plaid", "razorpay")
+#: A CLI's name as a word of its own, a path's last name too (`/usr/local/bin/stripe`): the reader drops a program
+#: written as a path, so the text is read (`echo stripe` counts too: best effort errs toward a card).
+_PAYMENT_PROGRAM = re.compile(r"""(?i)(?:^|[\s;&|(`'"/])(?:%s)(?=[\s;&|)`'"]|$)""" % "|".join(PAYMENT_PROGRAMS))
+
+
+def _names_payment(shell: str) -> bool:
+    """Review 6 (A2): whether the line names a payment provider's API host (`_PAYMENT_HOSTS`) or CLI."""
+    return bool(_PAYMENT_HOSTS.search(shell) or _PAYMENT_PROGRAM.search(shell))
+
+
 def _git_beyond_local(shell: str) -> bool:
     """Review 6 (A1): True when the line may run git other than as `LOCAL_GIT_VERBS` allow, or can't be told."""
     from server.services import terminal_policy
@@ -291,7 +313,8 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
         (`_hands_off`, sandbox or not), for anything naming launchctl, or an approved plain osascript or Shortcut that
         runs bare (its card is this
         once: a Shortcut can't be inspected);
-      - nor for money, which is never a command card (`permissions._ONCE_ONLY`).
+      - nor for money: the `money` card is once only (`permissions._ONCE_ONLY`), and a line naming a payment API host
+        or CLI (`_names_payment`, review 6: best effort, an unlisted provider or an indirect url isn't caught).
     Remote commands and the card that leaves the sandbox are other kinds and don't reach here."""
     import os
     from server.orchestrator import untrusted
@@ -299,7 +322,7 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
     if (cwd is None or delete or not attended
             or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
             or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell) or _hands_off(shell)
-            or _git_beyond_local(shell)):
+            or _git_beyond_local(shell) or _names_payment(shell)):
         return "", ""
     # what outside content may have steered offers no "Always"; a rule the user made elsewhere for this exact command
     # in this project still answers it, as Claude Code's does (the key pins the text, rules and folder)
