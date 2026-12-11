@@ -692,11 +692,7 @@ class _Ctx:
     chained: bool = False                           # a `cd` after `&&` moved the folder for the rest of its chain only
     only_cds: bool = True                           # every element of the current `&&` chain so far is a `cd`
     private_ids: set | None = None                  # the folders macOS asks before listing (`_private_ids`), lazily
-    commands: int = 0                               # #1266 review 5: commands read other than `cd`/`pushd`/`popd`
-    in_find: bool = False                           # the command being read is a `find`
-    found: bool = False                             # a `find` reached outside the working folder
     plain: list = field(default_factory=list)       # outside targets that would get the card (none refused)
-    stopped: bool = False                           # the reader stopped before the line's end (not a target's unsure)
 
 
 class _Budget(Exception):
@@ -770,20 +766,17 @@ def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
     try:
         _read(command, root, ctx, 0)
     except _Budget:
-        ctx.unsure = ctx.stopped = True                           # out of budget: what was read stands, the rest adds nothing
+        ctx.unsure = True                           # out of budget: what was read stands, the rest adds nothing
     except Exception:  # noqa: BLE001 — #1207 (P-b): nothing in the reader raises out of the gate
         import logging
         logging.getLogger(__name__).exception("reach: the delete reader failed; the line is unsure")
-        ctx.unsure = ctx.stopped = True
-    if ctx.plain and (ctx.commands != 1 or ctx.found or ctx.stopped or _HIDDEN.search(command)):
-        # #1266 review 5 (redesign, narrower): outside the working folder the card is only for a line that is one
-        # plain delete, read whole. A `find` there is judged by its start, never by what its expression, `-follow`
-        # or an `-exec` operand (`{}/..`, `x*/`) reaches; another command on the line may change what a path is
-        # before the delete runs (`ln -s ~ x && rm -rf x/`); a line the reader stopped reading may hold either (a target
-        # it can't follow, `"$X"`, keeps main's card for that target and leaves the others as they are). Those
-        # are refused, as main refused every delete outside. Review 6: a command can hide where the reader doesn't
-        # count one (a `$(…)` inside `$((…))` or `${…}`, a variable's value evaluated as arithmetic, `$((x))` with
-        # x='a[$(ln …)]'), so a line with any substitution or arithmetic syntax (`_HIDDEN`) gets no outside card.
+        ctx.unsure = True
+    if ctx.plain and not plain_delete_line(command):
+        # #1266 review 6 (the coordinator's allowlist, replacing reviews 5-6's command count, a denylist of shell
+        # shapes that kept missing a command hidden where the reader doesn't count one): outside the working folder
+        # the card is only for a line that is, as written, one plain delete (`plain_delete_line`). Anything else
+        # there (a `find`, another command, a substitution, arithmetic, a redirect, an assignment...) is refused, as
+        # main refused every delete outside.
         ctx.critical.extend(shown + ALONE for shown in ctx.plain)
     return Reach(tuple(ctx.outside), tuple(ctx.held), ctx.unsure, tuple(ctx.critical))
 
@@ -793,11 +786,10 @@ def _read(command: str, here: Path | None, ctx: _Ctx, depth: int) -> None:
     do a pipeline part's and a background job's, a compound command (`{ }`, a loop, `if`) included; a `cd` that may not
     run (in a loop or `if`, after `&&`, `||` or `!`) leaves the folder unknown after it."""
     if depth > _MAX_DEPTH:
-        ctx.unsure = ctx.stopped = True
+        ctx.unsure = True
         return
     tokens, lost = _lex(command)
     ctx.unsure |= lost
-    ctx.stopped |= lost
     stack: list[Path | None] = []
     blocks: list[tuple[str, Path | None, bool]] = []    # (kind, the folder before it, whether it is piped into)
     words: list[_Word] = []
@@ -813,7 +805,7 @@ def _read(command: str, here: Path | None, ctx: _Ctx, depth: int) -> None:
         here, stop = _command(words, here, ctx, before, token, blocks)
         words = []
         if stop:
-            ctx.unsure = ctx.stopped = True
+            ctx.unsure = True
             return
         if token in (";", "\n", "&") and ctx.chained:
             here, ctx.chained = None, False          # the chain ended: whether its `cd` ran isn't known
@@ -821,12 +813,12 @@ def _read(command: str, here: Path | None, ctx: _Ctx, depth: int) -> None:
             stack.append(here)
         elif token == ")":
             if not stack:
-                ctx.unsure = ctx.stopped = True
+                ctx.unsure = True
                 return
             here = stack.pop()
         before = token
     if _command(words, here, ctx, before, None, blocks)[1]:
-        ctx.unsure = ctx.stopped = True
+        ctx.unsure = True
 
 
 def _command(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, blocks: list) -> tuple[Path | None, bool]:
@@ -881,16 +873,12 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, cond: 
     assigned = {m.group(1) for w in words if (m := _ASSIGN.match(w.text))} & _STATE
     if not names:
         ctx.changed |= assigned                     # `HOME=x;`: from here on, `~` (or a bare `cd x`) isn't read
-        ctx.commands += 1                           # #1266 review 6: an assignment is a command of the line too
         return here, False
     first = names[0]
     name = os.path.basename(first.text)
     if name in _LOST or first.brace:
         return here, True
     alone = before in ("|", "|&") or after in ("|", "|&", "&")    # a pipeline's part or a background job: a subshell
-    if first.text not in ("cd", "pushd", "popd"):
-        ctx.commands += 1                           # #1266 review 5: an outside delete gets its card only alone
-                                                    # (review 6: `./cd` is a program, not the builtin)
     if name in ("export", "declare", "typeset", "readonly", "local", "unset"):
         ctx.changed |= {(m.group(1) if (m := _ASSIGN.match(w.text)) else w.text) for w in names[1:]} & _STATE
         return here, False
@@ -901,7 +889,6 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, cond: 
             return here, False                      # -n: the stack only
         moved = None if name == "popd" or assigned & {"CDPATH", "HOME"} else _changed_to(names[1:], here, ctx.changed)
         return (None if after == "||" or cond else moved), False    # it may not have run, or not have moved
-    ctx.in_find = name == "find"
     phys = Path(os.path.realpath(here)) if here is not None else None
     if name == "xargs" and any(os.path.basename(w.text) in _DELETERS for w in names[1:]):
         ctx.unsure = True
@@ -1082,7 +1069,6 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
             ctx.held.append(str(got))
             return True
         ctx.outside.append(shown)
-        ctx.found |= ctx.in_find
         if _critical(got, ctx):
             ctx.critical.append(shown)
         elif word.walked or _UNFOLLOWED.search(word.text) or _dots(word.text):
@@ -1111,12 +1097,158 @@ ESCAPED = " (written with $'…' escapes)"
 #: #1266 review 4: how it marks an outside pattern it doesn't follow (`_judge`), and what that is.
 UNFOLLOWED = " (a pattern Arslan doesn't follow outside the working folder)"
 _UNFOLLOWED = re.compile(r"[\[\]{}]")
-#: #1266 review 6: substitution or arithmetic syntax anywhere in the line's text (quoted, in a heredoc, nested): `$(`
-#: (and `$((`), `$[`, or a `${…}` other than a plain `${NAME}`. A backquote alone is read as a subshell and counted;
-#: one the reader can't see sits inside one of these.
-_HIDDEN = re.compile(r"\$\(|\$\[|\$\{(?![A-Za-z_][A-Za-z0-9_]*\})")
 #: #1266 review 5: how it marks an outside target on a line that isn't one plain delete (`reach`).
 ALONE = " (outside the working folder, only a delete on its own line is asked)"
+
+#: #1266 review 6 (the coordinator's allowlist): outside the working folder the card is only for a line of exactly
+#: this shape, decided on the raw text alone: optionally `cd <literal path> &&`, then one `rm`, `rmdir`, `unlink`
+#: or `trash` with flags from `_PLAIN_FLAGS` and literal operands (`_plain_operand`). Anything else outside is refused, as main
+#: refused every delete outside.
+_PLAIN_PROGRAMS = ("rm", "rmdir", "unlink", "trash")
+_PLAIN_FLAGS = {"rm": re.compile(r"-[rRfvidIPx]+"), "rmdir": re.compile(r"-v"), "unlink": None, "trash": re.compile(r"-v")}
+#: Plain characters a word may hold outside quotes; `*` and `?` (a glob), `\` (escaping the next character), quotes,
+#: `~` and `$` are read on their own.
+_PLAIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/+=,:@%-")
+#: Redirects that only discard output, read as whole words: `rm -f x 2>/dev/null`.
+_DISCARDS = frozenset({"2>/dev/null", ">/dev/null", "2>&1"})
+#: The variables an operand may start with, written `$NAME` or `${NAME}`.
+_PLAIN_VARS = ("HOME", "TMPDIR")
+
+
+def _plain_words(line: str) -> list[list[tuple[str, bool]]] | None:
+    """The line's words, each a list of (character, quoted), or the `&&` token as [("&&", False)]; None for anything
+    outside the allowlist: a control character or newline, a character outside `_PLAIN_CHARS` unquoted, a backquote or
+    a backslash or `!` in double quotes, a `$` other than `$HOME`/`${HOME}`/`$TMPDIR`/`${TMPDIR}` at a word's start,
+    an unterminated quote, an `&` other than a lone `&&`."""
+    if any(ord(c) < 0x20 or c == "\x7f" for c in line):
+        return None
+    words: list[list[tuple[str, bool]]] = []
+    word: list[tuple[str, bool]] | None = None
+    i, n = 0, len(line)
+
+    def start():
+        nonlocal word
+        if word is None:
+            word = []
+            words.append(word)
+        return word
+
+    while i < n:
+        c = line[i]
+        if c == " ":
+            word = None
+            i += 1
+        elif c == "&":
+            if line[i:i + 2] != "&&" or word is not None or (i + 2 < n and line[i + 2] != " "):
+                return None
+            words.append([("&&", False)])
+            i += 2
+        elif c == "'":
+            end = line.find("'", i + 1)
+            if end < 0:
+                return None
+            w = start()
+            w.extend((ch, True) for ch in line[i + 1:end])
+            i = end + 1
+        elif c == '"':
+            end = line.find('"', i + 1)
+            if end < 0:
+                return None
+            inner = line[i + 1:end]
+            if any(ch in inner for ch in "`\\!"):
+                return None
+            w = start()
+            j = 0
+            while j < len(inner):
+                if inner[j] == "$":
+                    got = _plain_name(inner, j, at_start=not w and j == 0)
+                    if got is None:
+                        return None
+                    w.append((f"${got[0]}", True))
+                    j = got[1]
+                else:
+                    w.append((inner[j], True))
+                    j += 1
+            i = end + 1
+        elif c == "\\":
+            if i + 1 >= n:
+                return None
+            start().append((line[i + 1], True))
+            i += 2
+        elif c == "$":
+            got = _plain_name(line, i, at_start=word is None or not word)
+            if got is None:
+                return None
+            start().append((f"${got[0]}", False))
+            i = got[1]
+        elif c in _PLAIN_CHARS or c in "*?~":
+            start().append((c, False))
+            i += 1
+        else:
+            return None
+    return words
+
+
+def _plain_name(text: str, at: int, *, at_start: bool) -> tuple[str, int] | None:
+    """`$HOME`, `${HOME}`, `$TMPDIR` or `${TMPDIR}` at `text[at]`, only at a word's start: (the name, the index
+    after it). None otherwise."""
+    if not at_start:
+        return None
+    for name in _PLAIN_VARS:
+        for spelt in (f"${{{name}}}", f"${name}"):
+            if text.startswith(spelt, at):
+                after = at + len(spelt)
+                if spelt.endswith("}") or after >= len(text) or not (text[after].isalnum() or text[after] == "_"):
+                    return name, after
+    return None
+
+
+def _plain_operand(word: list[tuple[str, bool]], *, glob: bool) -> bool:
+    """A literal operand: `~` only as the first character and followed by `/` or the end (not `~user`); a variable
+    only first (`_scan`); `*`/`?` unquoted only in the last name (`glob`), which then must not match `.` or `..` nor
+    end in `/`; never empty, never starting with `-`."""
+    if not word or word[0][0] == "-" and not word[0][1]:
+        return False
+    text = [c for c, _ in word]
+    for k, (c, quoted) in enumerate(word):
+        if c == "~" and not quoted:
+            if k != 0 or (len(word) > 1 and word[1][0] != "/"):
+                return False
+    globbed = [k for k, (c, quoted) in enumerate(word) if c in "*?" and not quoted]
+    if not globbed:
+        return True
+    if not glob:
+        return False
+    slashes = [k for k, (c, _) in enumerate(word) if c == "/"]
+    if slashes and slashes[-1] > globbed[0]:
+        return False                                  # a glob with names after it, or ending in `/`
+    import fnmatch
+    last = "".join(text[(slashes[-1] + 1 if slashes else 0):])
+    return not last.startswith(".") or not (fnmatch.fnmatchcase(".", last) or fnmatch.fnmatchcase("..", last))
+
+
+def plain_delete_line(line: str) -> bool:
+    """Whether the whole line is one plain delete Arslan may ask for outside the working folder (see `_PLAIN_FLAGS`).
+    The only redirects read are whole words that discard output (`_DISCARDS`); any other is refused."""
+    words = _plain_words(" ".join(w for w in line.strip(" ").split(" ") if w not in _DISCARDS))
+    if not words:
+        return False
+    texts = ["".join(c for c, _ in w) for w in words]
+    bare = [all(not q for _, q in w) for w in words]
+    if texts[0] == "cd" and bare[0]:
+        if len(words) < 4 or texts[2] != "&&" or not _plain_operand(words[1], glob=False) or texts[1].startswith("-"):
+            return False
+        words, texts, bare = words[3:], texts[3:], bare[3:]
+    if "&&" in texts or not words or not bare[0] or texts[0] not in _PLAIN_PROGRAMS:
+        return False
+    flags, k = _PLAIN_FLAGS[texts[0]], 1
+    while k < len(words) and texts[k].startswith("-") and bare[k]:
+        if flags is None or not flags.fullmatch(texts[k]):
+            return False
+        k += 1
+    operands = words[k:]
+    return bool(operands) and all(_plain_operand(w, glob=True) for w in operands)
+
 
 _ROOT_FOLDERS = (Path("/System/Volumes"), Path("/System/Volumes/Data"), Path("/private/var"), Path("/private/etc"),
                  Path("/private/tmp"))
@@ -1419,8 +1551,9 @@ def refusal(found: Reach) -> dict:
     if alone and len(alone) + len(unfollowed) == len(found.critical):
         return {"ok": False, "executed": False,
                 "error": "Not run: outside the working folder Arslan asks only for a delete on its own line, one `rm`, "
-                         "`rmdir`, `unlink` or `trash` with its paths written out (not `find`, and no other command "
-                         f"beside it): {shown(alone + unfollowed)}. Nothing was deleted.",
+                         "`rmdir`, `unlink` or `trash` with its paths written out (a `cd <path> &&` before it at most; "
+                         f"not `find`, and no other command beside it): {shown(alone + unfollowed)}. Nothing was "
+                         "deleted.",
                 "note": "Run the delete on its own, naming each path (list them first if you need to)."}
     if unfollowed and len(unfollowed) == len(found.critical):
         return {"ok": False, "executed": False,

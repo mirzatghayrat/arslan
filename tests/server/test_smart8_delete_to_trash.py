@@ -547,8 +547,8 @@ _GATE_ROWS = [("cd link && cd .. && rm -rf build", "runs"), ("pushd -n /tmp && r
               ("rm -f x > /dev/null 2>&1", "runs"), ("rm -rf build\nls /usr/lib", "runs"),
               ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "runs"),
               ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "runs"), ("rm -rf build \\\ndist", "runs"),
-              ("rm -rf link/../victim", "asks"), ("cd sub\nrm -rf /tmp/zz-x", "asks"),
-              ("rm -rf \\\n/tmp/zz-old", "asks"), ("find /tmp/zz-find -delete", "refused"),
+              ("rm -rf link/../victim", "asks"), ("cd sub\nrm -rf /tmp/zz-x", "refused"),
+              ("rm -rf \\\n/tmp/zz-old", "refused"), ("find /tmp/zz-find -delete", "refused"),
               ("rm -rf ../", "refused"), ("cd link && rm -rf ../..", "refused")]      # #1266 row 2: critical paths
 
 
@@ -594,10 +594,12 @@ def _verdict(found) -> str:
 
 
 _ROUND3 = [
+    # #1266 review 6 (an allowlist): outside the working folder only a line that is one plain delete gets the card;
+    # a wrapper (`nice`, `exec`, `caffeinate`...), a brace list, `*/x`, more than one `cd`, an assignment: refused
     # the two blockers: a `cd` is kept as the shell keeps it (logical), and `pushd -n` doesn't move
     ("cd link && cd .. && rm -rf build", "inside"), ("cd real && cd ../link && cd .. && rm -rf build", "inside"),
-    ("pushd -n ~/Documents && rm -rf old", "inside"), ("cd ~/alias-sub && cd .. && rm -rf x", "outside"),
-    ("cd -P link && cd .. && rm -rf build", "outside"), ("cd link/../missing && rm -rf build", "unsure"),
+    ("pushd -n ~/Documents && rm -rf old", "inside"), ("cd ~/alias-sub && cd .. && rm -rf x", "critical"),
+    ("cd -P link && cd .. && rm -rf build", "critical"), ("cd link/../missing && rm -rf build", "unsure"),
     # the audit's false refusals: a substitution stays in its word, quoted or not; a `cd` that doesn't move the shell
     ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "inside"), ("cd /tmp | true; rm -rf build", "inside"),
     ("cd /tmp & rm -rf build", "inside"), ("cd /tmp/zz-missing || true; rm -rf build", "unsure"),
@@ -610,8 +612,8 @@ _ROUND3 = [
     ("cat <<-E\n\tE\nrm -rf /tmp/zz-abs", "critical"),                    # R6: a tab before the delimiter ends it
     ("echo $'it\\'s' ; rm -rf ~/x", "critical"),
     # braces and a glob in a folder on the way, as bash expands them
-    ("rm -rf {build,/tmp/zz-abs}", "outside"), ("rm -rf {~/a,build}", "outside"), ("rm -rf {.,..}/x", "outside"),
-    ("rm -rf {a,b}", "inside"), ("rm -rf {1..3}", "unsure"), ("rm -rf */victim", "outside"),
+    ("rm -rf {build,/tmp/zz-abs}", "critical"), ("rm -rf {~/a,build}", "critical"), ("rm -rf {.,..}/x", "critical"),
+    ("rm -rf {a,b}", "inside"), ("rm -rf {1..3}", "unsure"), ("rm -rf */victim", "critical"),
     # find's own forms
     ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "critical"), ("find {ws} -delete", "critical"),     # #1266 review 2-4
     ("find . -delete", "inside"), ("find {ws} -name x -delete", "inside"), ("find . -execdir rm {} +", "unsure"),
@@ -619,8 +621,8 @@ _ROUND3 = [
     ("find *.tmp -delete", "inside"), ("find link -delete", "inside"), ("find -H link -delete", "critical"),
     ("find link/ -delete", "critical"), ("find *.tmp -name x -delete", "inside"), ("find lin? -delete", "inside"),
     # launchers read through, and those that aren't
-    ("command -p rm -rf ~/x", "outside"), ("exec -a x rm -rf ~/x", "outside"), ("nice -n5 rm -rf ~/x", "outside"),
-    ("caffeinate rm -rf ~/x", "outside"), ("caffeinate -t 5 rm -rf ~/x", "outside"), ("arch -arm64 rm -rf ~/x", "outside"),
+    ("command -p rm -rf ~/x", "critical"), ("exec -a x rm -rf ~/x", "critical"), ("nice -n5 rm -rf ~/x", "critical"),
+    ("caffeinate rm -rf ~/x", "critical"), ("caffeinate -t 5 rm -rf ~/x", "critical"), ("arch -arm64 rm -rf ~/x", "critical"),
     ("sh -c 'rm -rf ~/x'", "inside"), ("eval 'rm -rf ~/x'", "inside"),
     # what the reader can't follow adds nothing
     ("true |& rm -rf ~/x", "unsure"), ("rm -rf ~/x &>> log", "unsure"),     # bash 3.2 can't parse either: nothing runs
@@ -629,7 +631,7 @@ _ROUND3 = [
     ("export CDPATH=~; cd Documents && rm -rf old", "unsure"), ("CDPATH=~; cd Documents && rm -rf old", "unsure"),
     ("cd Documents && rm -rf old", "inside"), ("export HOME=~/Documents; rm -rf ~/x", "unsure"),
     ("cd /tmp || true; rm -rf build", "unsure"),  # it may not have moved (a folder it can't enter): not read as either
-    ("HOME=~/Documents rm -rf ~/x", "outside"),
+    ("HOME=~/Documents rm -rf ~/x", "critical"),
 ]
 
 

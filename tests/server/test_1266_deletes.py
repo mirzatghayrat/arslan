@@ -570,7 +570,7 @@ def test_review_5_outside_the_card_is_only_for_one_plain_delete_on_its_own_line(
     assert said["ok"] is False
 
 
-@pytest.mark.parametrize("command", ['rm -rf "$TMPDIR/x" {out}/sub/xa', 'rm -rf "$HOME_ISH" {out}/sub/xa'])
+@pytest.mark.parametrize("command", ['rm -rf "$TMPDIR/x" {out}/sub/xa', 'rm -rf "${{HOME}}/zz-none" {out}/sub/xa'])
 def test_review_5_a_target_the_reader_cant_follow_leaves_the_others_their_card(tree, arslan_data, command):
     """A variable target keeps main's card for itself (unsure); the line is still one plain delete, read whole."""
     work, out = tree
@@ -632,3 +632,44 @@ def test_review_6_a_plain_variable_is_no_hidden_command(tree, arslan_data, comma
     (out / "sub" / "xa").mkdir(parents=True)
     found = dt.reach(command.format(out=out), work)
     assert found.outside and not found.critical, (command, found)
+
+
+_PLAIN_OK = ["rm -rf ~/Downloads/old", "rm ~/x/*.log", "rm -rf /tmp/zz-build", "cd ~/x && rm -rf old",
+             'rm -rf "$TMPDIR/x" ~/y', 'rm -rf "${HOME}/y"', "rm -rf ~/x/Application\\ Support/z",
+             "rm -rf \"a b\" 'c d'", "rmdir ~/a/b", "unlink ~/x/l", "trash -v ~/x/a", 'rm -rf ~/x/"[draft]"',
+             "rm -rf ~/x/a?c", "rm -rfv ~/x", "rm -f /tmp/zz-x 2>/dev/null", "rm -rf ~/x >/dev/null 2>&1",
+             "rm -rf $HOME/x", "rm -rf ~", 'rm -rf ~/x/"a*b"/c']             # a quoted `*` is a literal name
+_PLAIN_REFUSED = [
+    "rm -rf ~/x/l/ $(( $(ln -s ~ ~/x/l) 0 ))", "ln -s ~ x && rm -rf x/", "rm -rf x; ls", "rm -rf x | cat",
+    "rm -rf x &", "X=~; rm -rf a", "rm -rf ~/x/l/ ${u:-x}", "rm -rf `x`", 'rm -rf "`x`"', "rm -rf ~/x/*/",
+    "rm -rf ~/x/*/y", "rm -rf ~/x/.*", "rm -rf ~/x/.?", "rm -rf ~user/x", "rm -rf a~/b", "rm -rf ~/{a,b}",
+    "rm -rf ~/[ab]", "find ~/x -delete", "./rm ~/x", "rm -- ~/x", "rm -rf > ~/y x", "rm -rf x\nls", "rmdir -p ~/a/b",
+    "cd ~/a* && rm x", "cd ~/a && cd b && rm x", "rm $HOMEX/y", "rm -rf a\\", 'rm -rf "unterminated', "rm -rf $X",
+    'rm "x$HOME"', "rm -rf ~/x #c", "rm\t~/x", "cd && rm x", "rm", "unlink -f x", 'rm -rf "a\\"b"', 'rm "!x"',
+    "rm -rf x 2>~/y", "rm -rf x &> /dev/null", "rm -rf x\\\n/y", "nice rm -rf ~/x", "sudo rm -rf ~/x",
+    "rm -rf ~/x &&", "&& rm -rf ~/x", "cd ~/x &&rm y", "rm -rf ~/x/a\x00b",
+    "rm ~/x -rf",                                     # an option after an operand (a GNU rm would read it)
+]
+
+
+@pytest.mark.parametrize("line", _PLAIN_OK)
+def test_review_6_allowlist_plain_lines(line):
+    """The coordinator's allowlist (review 6): the whole line, as written, is one plain delete."""
+    assert dt.plain_delete_line(line), line
+
+
+@pytest.mark.parametrize("line", _PLAIN_REFUSED)
+def test_review_6_allowlist_refuses_every_other_shape(line):
+    assert not dt.plain_delete_line(line), line
+
+
+@pytest.mark.parametrize("command,card", [("rm -rf {out}/sub/xa 2>/dev/null", True),
+                                          ("rm -rf {out}/sub/xa > {out}/y", False),
+                                          ("cd {out} && rm -rf sub/xa", True),
+                                          ("nice rm -rf {out}/sub/xa", False)])
+def test_review_6_the_allowlist_decides_the_outside_card(tree, arslan_data, command, card):
+    work, out = tree
+    (out / "sub" / "xa").mkdir(parents=True)
+    found = dt.reach(command.format(out=out), work)
+    assert found.outside, (command, found)
+    assert (not found.critical) is card, (command, found)
