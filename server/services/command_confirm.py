@@ -12,6 +12,7 @@ Every rule card, the workspace write and the schedule are decided by `permission
 from __future__ import annotations
 
 import contextlib
+import re
 import dataclasses
 import uuid
 
@@ -201,9 +202,25 @@ class Confirmations:
 
 
 #: #1266 row 6: rules whose card never offers "Always": a delete outside the work folder is permanent and its targets
-#: are read anew each time; `outside-reach` is how a card names launchctl (which only the user's own click starts);
-#: a command Arslan can't read can't be shown whole (what it downloads or decodes changes under the same text).
-NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable"})
+#: are read anew each time; `outside-reach` is how a card names launchctl, `at` and `batch` (which only the user's own
+#: click starts); a command Arslan can't read can't be shown whole (what it downloads or decodes changes under the same
+#: text). Review 1 (MED-2), launchctl's own risk class: `login-items` (crontab, login items) and `open-app` (LaunchServices
+#: runs a `.command` file or an app outside every profile) start code later or elsewhere that no floor holds, and the
+#: same text runs whatever the file it names holds by then.
+NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable", "login-items", "open-app"})
+
+#: Review 1 (HIGH-1): any word that looks like a host name (`git@host:r.git`, `host:path`, `host/path`, ssh's host, a
+#: `--registry` value), after percent-decoding: each is judged, not only `scheme://host`.
+_HOSTLIKE = re.compile(r"(?<![\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}(?![\w-])", re.I)
+
+
+def _hosts(text: str) -> set[str]:
+    from urllib.parse import unquote
+    from server.services import net_policy
+    found = set(net_policy.command_hosts(text))
+    for spelled in {text, unquote(text), unquote(unquote(text))}:
+        found |= {m.group(0).lower().rstrip(".") for m in _HOSTLIKE.finditer(spelled)}
+    return found
 
 
 async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, network: bool, run_later, delete: str,
@@ -214,8 +231,12 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
       - with nobody to ask, or for a sub-session's card (shown in its commander's window, the command written from a
         brief the model wrote: the widest scope with the least context, as a site's "Always", #1103);
       - with no work folder known (no project to key it to);
-      - for a card that also asks for the network after outside content (`network`), or for a command whose text names
-        a host only outside content named (`net_policy.judge`: outside content can steer where it sends);
+      - for a card that also asks for the network after outside content (`network`), or for a command whose text, or a
+        push's destination, names a host only outside content named (`net_policy.judge` on every host-like word,
+        `_hosts`: outside content can steer where it sends);
+      - for a line the reader refuses (`terminal_policy.reading(...).refused`), even when a named rule matched;
+      - for a `git push` whose destination can't be read; a push's rule keys its destination (`push_destination`), so
+        it asks again once the remote's url changes;
       - for a delete the gate couldn't place inside the work folder (`delete`), or a rule in `NEVER_REMEMBERED`;
         nor for a write into a file that runs later, whose card stays one click per write (HR-3): the request
         drops the key there (`approvals._command_request`);
@@ -223,20 +244,28 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
         once: a Shortcut can't be inspected);
       - nor for money, which is never a command card (`permissions._ONCE_ONLY`).
     Remote commands and the card that leaves the sandbox are other kinds and don't reach here."""
+    import asyncio
     import os
-    import re
+    from pathlib import Path
     from server.orchestrator import untrusted
-    from server.services import approvals, net_policy, permissions, task_service
+    from server.services import approvals, git_config_guard, net_policy, permissions, task_service, terminal_policy
     if (cwd is None or network or delete or permissions.current_asker() is None
             or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
             or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell)):
         return "", ""
     try:
+        if terminal_policy.reading(shell).refused:
+            return "", ""
+        destination: list[str] = []
+        if "git-push" in rules:
+            destination = await asyncio.to_thread(git_config_guard.push_destination, Path(cwd), shell) or []
+            if not destination:
+                return "", ""
         seen = untrusted.external_seen()
-        for host in net_policy.command_hosts(shell):
+        for host in _hosts(" ".join([shell, *destination])):
             if await net_policy.judge(host, conversation_id, turn_seen=seen) == "outside_only":
                 return "", ""
-        return approvals.command_rule(os.path.realpath(cwd), rules, shell, unsandboxed, lang)
+        return approvals.command_rule(os.path.realpath(cwd), rules, shell, unsandboxed, lang, destination=destination)
     except Exception:  # noqa: BLE001 — unreadable: this time only, as before
         return "", ""
 

@@ -575,7 +575,8 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
             where = (" It runs as you, outside the sandbox; Arslan cannot see what the Shortcut does."
                      if "shortcuts" in rules else " It runs outside the sandbox, this once.")
         elif unsandboxed:
-            where = " It runs outside the sandbox, this once."
+            # #1266 row 6 review (LOW-2): this card may offer "Always", so it no longer says "this once"
+            where = " It runs outside the sandbox."
         old = f"Run `{shell[:80]}`?{where}{net}"
         return permissions.Request(kind="command", target="rules:" + "|".join(rules),
                                    title=plain(old, shortcut_as_you=bool(bare) and "shortcuts" in rules, outside=bool(bare),
@@ -602,18 +603,21 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
 REMEMBER_MAX = 300
 
 
-def command_rule(project: str, rules, shell: str, outside: bool, lang: str = "en") -> tuple[str, str]:
+def command_rule(project: str, rules, shell: str, outside: bool, lang: str = "en", *,
+                 destination: list[str] | None = None) -> tuple[str, str]:
     """#1266 row 6: (key, label) of "Always allow this command in this project", or ("", "") where the command can't be
     shown whole in one line (longer than `REMEMBER_MAX`, a line break, a control or invisible character, more than
     one space in a row: what `untrusted.clean_name` would change). The key is `cmd:` and JSON of the project (the work
     folder's real path), where it runs ("outside" with no sandbox around it, else "sandbox"), the layer ② rules it
     matched (sorted) and the exact text: the same command elsewhere, matching other rules, or running where it didn't,
-    asks again. The label names the command and the project, each in a bidi isolate."""
+    asks again. A push adds where it pushes (`destination`, its urls as git picks them), so a changed remote asks
+    again. The label names the command and the project, each in a bidi isolate."""
     from server.orchestrator import untrusted
     from server.services import card_purpose
     if not project or not shell or untrusted.clean_name(shell, REMEMBER_MAX) != shell:     # cut past REMEMBER_MAX
         return "", ""
-    key = "cmd:" + json.dumps([project, "outside" if outside else "sandbox", sorted(rules), shell], ensure_ascii=False)
+    parts = [project, "outside" if outside else "sandbox", sorted(rules), shell]
+    key = "cmd:" + json.dumps(parts + ([sorted(destination)] if destination else []), ensure_ascii=False)
     shown = untrusted.clean_name(project, 200)
     return key, card_purpose._say(lang, "card", "cmdAlways", {"command": f"\u2068{shell}\u2069",
                                                               "project": f"\u2068{shown}\u2069"})
