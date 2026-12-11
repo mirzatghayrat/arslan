@@ -300,9 +300,12 @@ def default_deny_profile(
     online modes allow outbound localhost connections. Proxy and port-22 exclude
     supplied Arslan listener ports.
     Port-22 also rejects excluding port 22: its non-localhost allow covers that port.
-    All modes deny binds/listens: Seatbelt's localhost bind filter also permits
-    wildcard binds. Restoring dev servers requires a
-    card decision before SBX-3 wiring. Offline also denies Unix sockets.
+    Online modes may listen (#1266, v0.1.66-beta.3, the user's mainstream-first decision of 2026-12-12): a TCP or
+    UDP bind, and connections in, on any local address, as sandbox-runtime's `allowLocalBinding` writes it
+    (`(local ip "*:*")`). Seatbelt can't hold a bind to loopback: its `localhost` filter admits `0.0.0.0`, `::`
+    and this Mac's LAN address too (measured on macOS 27.2.1), so a server a command starts may be reachable
+    from the LAN. Outbound is unchanged: written by remote end, so a listener grants no way out. A Unix-socket
+    bind stays refused (`ip` is no Unix socket). Offline denies binds as before, with every other network call.
 
     ``terminals=False`` (B5, plan mode's read-only commands; v0.1.66, every
     sandboxed command): no terminal but the ptys it opens itself. `/dev/ttysN`
@@ -380,8 +383,14 @@ def default_deny_profile(
             rules.allow("network-outbound", remote_tcp("*", 22))
         for port in sorted(set(denied_ports)):
             rules.deny("network-outbound", remote_tcp("localhost", port))
+    if network == NetworkMode.NONE:
+        rules.deny("network-bind network-inbound")
+    else:
+        # #1266: listening, as sandbox-runtime (after its PR #316) writes it. `*:*` rather than `localhost:*`: the two
+        # admit the same binds here (wildcard and LAN binds included, measured), and `*:*` also matches an IPv4-mapped
+        # bind on a dual-stack socket. It is a local operation, so it adds no destination to the outbound rules above.
+        rules.allow("network-bind network-inbound", '(local ip "*:*")')
     # Explicit denials document boundaries that must survive future additions.
-    rules.deny("network-bind network-inbound")
     rules.deny("appleevent-send")
     rules.deny("user-preference-write")
     if not terminals:

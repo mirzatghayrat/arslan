@@ -32,8 +32,12 @@ def test_network_is_explicit_and_services_never_wholesale(mode):
     assert "(allow network*)" not in text
     assert "(allow user-preference-write" not in text
     assert "(deny appleevent-send)" in text
-    assert "(deny network-bind network-inbound)" in text
-    assert "(allow network-bind" not in text
+    if mode == NetworkMode.NONE:
+        assert "(deny network-bind network-inbound)" in text
+        assert "(allow network-bind" not in text
+    else:                                       # #1266: online, listening on IP (never a Unix socket), as Claude Code
+        assert '(allow network-bind network-inbound (local ip "*:*"))' in text
+        assert "(deny network-bind" not in text
     if mode == NetworkMode.NONE:
         assert "(deny network*)" in text
         assert "(allow network" not in text
