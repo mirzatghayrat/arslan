@@ -1520,7 +1520,7 @@
   },
   "gitHooksCard": {
     "title": "Neue Git-Hooks oder Repositorys in {{folder}}",
-    "body": "Diese sind neu oder geändert, seit Arslan zuletzt in diesen Ordner geschaut hat, oder noch von einer früheren Karte da. Git führt einen Hook mit deinen Rechten aus, sobald du oder ein Befehl Git in diesem Repository verwendet. Arslan hat nichts verschoben oder geändert. Bis du nachgesehen hast, führe Git in diesem Repository nicht selbst aus.",
+    "body": "Diese sind neu oder geändert, seit Arslan zuletzt in diesen Ordner geschaut hat, oder noch von einer früheren Karte da. Git führt einen Hook mit deinen Rechten aus, sobald du oder ein Befehl Git in diesem Repository verwendet. Arslan hat nichts verschoben oder geändert. Bis du nachgesehen hast, führe Git in diesem Repository nicht selbst aus. Diese Prüfung ist ein Hinweis nach bestem Bemühen: Was die Hooks und Einstellungen eines Repositorys schützt, ist, dass Befehle in der Sandbox sie nicht schreiben können.",
     "partial": "Arslan konnte nicht jeden Ordner durchsehen ({{why}}), es kann also noch mehr geben.",
     "kind_repository": "Neues Repository",
     "kind_hook": "Hook",
@@ -1529,7 +1529,7 @@
     "kind_hooks_path": "Setzt core.hooksPath",
     "kind_config_hook": "Legt einen Hook in den Einstellungen fest",
     "cut": "Nur der Anfang der Datei wird gezeigt.",
-    "more": "{{count}} weitere sind hier nicht aufgeführt. Sie erscheinen am Ende des nächsten Durchgangs, der in diesem Ordner einen Befehl ausführt.",
+    "more": "{{count}} weitere sind hier nicht aufgeführt. Sobald du diese Karte beantwortet hast, erscheinen sie am Ende des nächsten Durchgangs, der in diesem Ordner einen Befehl ausführt.",
     "keep": "Behalten",
     "keepHint": "Nichts ändert sich. Arslan fragt nicht erneut, solange sie sich nicht ändern.",
     "delete": "Ich lösche es",

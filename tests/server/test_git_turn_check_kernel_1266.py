@@ -144,3 +144,27 @@ async def test_worktree_add_in_the_sandbox_still_works_and_its_pointer_is_named(
                           capture_output=True, timeout=60).returncode == 0
     [frame] = frames
     assert [(item["kind"], item["path"]) for item in frame["items"]] == [("pointer", "wt-in/.git")]
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_what_the_kernel_doesnt_hold_by_name_is_named_a_nul_and_a_worktrees_commondir_included(ws):
+    """#1267 review round 2 (A, C): the kernel holds `.git/config` and the hooks by name; a command in the sandbox can
+    write a `commondir` (with a NUL, which git reads up to) and a linked worktree's `commondir`. The turn's card names
+    both, with the hooks of the folders they lead to; the check isn't switched off."""
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(ws), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+           "GIT_AUTHOR_NAME": "u", "GIT_AUTHOR_EMAIL": "u@x", "GIT_COMMITTER_NAME": "u", "GIT_COMMITTER_EMAIL": "u@x"}
+    for args in (["commit", "-q", "--allow-empty", "-m", "c0"], ["worktree", "add", "-q", "../wt"]):
+        assert subprocess.run(["git", "-C", "app", *args], cwd=ws, env=env, capture_output=True,
+                              timeout=60).returncode == 0
+    time.sleep(0.1)                         # older than the check's slack: the user's own worktree, before the turn
+    assert (await _turn(ws, ("true", False)))[1] == []
+    time.sleep(0.1)
+    planted = "mkdir -p e/hooks && printf '#!/bin/sh\\necho {s}\\n' > e/hooks/pre-commit && ".format(s=STAND_IN)
+    results, frames = await _turn(
+        ws, (planted + "printf '../../e\\000\\n' > app/.git/commondir", False),
+        ("printf '../../../../e\\n' > app/.git/worktrees/wt/commondir", False))
+    assert all(result["ok"] for result in results), results
+    [frame] = frames
+    assert sorted((item["kind"], item["path"]) for item in frame["items"]) == [
+        ("hook", "e/hooks/pre-commit"), ("pointer", "app/.git/commondir"), ("pointer", "app/.git/worktrees/wt/commondir")]

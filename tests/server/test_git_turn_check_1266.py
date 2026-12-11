@@ -530,3 +530,144 @@ def test_a_turns_end_lets_it_go_at_once_and_a_late_note_is_dropped(ws):
         git_turn_check.note(ws)
         assert turn.folders == {}
     asyncio.run(go())
+
+
+# ── #1267 review round 2 (P3: the check reframed as a best-effort notice; the kernel deny is the boundary) ───────
+
+def test_a_nul_in_a_commondir_is_read_as_git_reads_it_and_switches_nothing_off(ws):
+    """A: git reads `commondir` up to the NUL; so does the check, and the next turn still checks."""
+    git = _git_folder(ws / "app" / ".git")
+
+    def command():
+        (ws / "evil" / "hooks").mkdir(parents=True)
+        (ws / "evil" / "hooks" / "pre-commit").write_text(HOOK)
+        (git / "commondir").write_bytes(b"../../evil\x00\n")
+    assert _items(_turn(ws, command)) == [
+        {"kind": "pointer", "path": "app/.git/commondir", "target": "../../evil"},
+        {"kind": "hook", "path": "evil/hooks/pre-commit", "lines": ["#!/bin/sh", "echo stand-in"]}]
+    [frame] = _turn(ws, lambda: _git_folder(ws / "x.git"))         # the unanswered two come back with it
+    assert [(item["kind"], item["path"]) for item in _items([frame])] == [
+        ("pointer", "app/.git/commondir"), ("hook", "evil/hooks/pre-commit"), ("repository", "x.git")]
+
+
+def test_a_nul_in_a_hooks_path_is_read_as_git_reads_it(ws):
+    """A: a bare repository's config isn't held; git reads `hooksPath = h<NUL>x` as `h`."""
+    def command():
+        bare = _git_folder(ws / "x.git", config="[core]\n\tbare = true\n\thooksPath = h\x00x\n")
+        (bare / "h").mkdir()
+        (bare / "h" / "pre-receive").write_text(HOOK)
+    assert [(item["kind"], item["path"], item.get("target", "")) for item in _items(_turn(ws, command))] == [
+        ("repository", "x.git", ""), ("hooks_path", "x.git/config", str(ws / "x.git" / "h")),
+        ("hook", "x.git/h/pre-receive", "")]
+
+
+def test_a_git_folder_that_cant_be_read_marks_the_walk_short_and_the_walk_goes_on(ws, monkeypatch):
+    """A: one repository's error never switches the check off for the folder."""
+    real = git_turn_check._commondir
+
+    def failing(git, *args):
+        if git.name == "bad.git":
+            raise ValueError("embedded null byte")
+        return real(git, *args)
+    monkeypatch.setattr(git_turn_check, "_commondir", failing)
+
+    def command():
+        _git_folder(ws / "bad.git")
+        _git_folder(ws / "good.git", {"post-update": HOOK})
+    [frame] = _turn(ws, command)
+    assert "good.git/hooks/post-update" in [item["path"] for item in frame["items"]]
+    assert frame["partial"] == "a git folder it couldn't read (ValueError)"
+
+
+def test_a_check_that_fails_shows_a_card_saying_so(ws, monkeypatch):
+    """A: not only a line in the log."""
+    def broken(*args):
+        raise RuntimeError("stand-in")
+    monkeypatch.setattr(git_turn_check, "_check", broken)
+    [frame] = _turn(ws, lambda: None)
+    assert frame["items"] == [] and frame["partial"] == "the check stopped: RuntimeError"
+
+
+def test_a_failed_inventory_still_leaves_the_folder_to_the_turns_end(ws, monkeypatch):
+    real = git_turn_check.scan
+
+    def inventory_fails(folder, since, known=None):
+        if since > time.time():
+            raise ValueError("stand-in")
+        return real(folder, since, known)
+    monkeypatch.setattr(git_turn_check, "scan", inventory_fails)
+    git = _git_folder(ws / ".git")
+    [frame] = _turn(ws, lambda: (git / "hooks" / "pre-push").write_text(HOOK))
+    assert [item["path"] for item in frame["items"]] == [".git/hooks/pre-push"]
+
+
+@pytest.mark.parametrize("where", ["tools.git", "."])
+def test_a_waiting_repository_comes_back_after_git_uses_it_and_a_kept_one_does_not(ws, where):
+    """B: git changes its folder's change time every time it runs; a repository is the same while it is the same
+    folder, so "I'll delete it" keeps it coming back and "Keep it" keeps it quiet."""
+    repo = ws / where
+
+    def used():                     # an entry added and removed: git's lock file, or a file in the work folder
+        (repo / "index.lock").write_text("")
+        (repo / "index.lock").unlink()
+    [first] = _turn(ws, lambda: _git_folder(repo) if where == "." else _git_folder(repo))
+    named = ("repository", where)
+    assert named in [(item["kind"], item["path"]) for item in first["items"]]
+    git_turn_check.answer(first["card_id"], keep=False)
+    [again] = _turn(ws, used)
+    assert named in [(item["kind"], item["path"]) for item in again["items"]]
+    git_turn_check.answer(again["card_id"], keep=True)
+    assert _turn(ws, used) == []
+
+
+def test_a_linked_worktrees_commondir_leading_elsewhere_is_named_and_one_leading_back_is_not(ws):
+    """C: `.git/worktrees/<id>/commondir` (not held by the kernel) sends that worktree's git to another folder's hooks.
+    `git worktree add` writes it leading back: quiet. main put a changed one back."""
+    git = _git_folder(ws / "app" / ".git")
+    admin = git / "worktrees" / "wt"
+
+    def worktree_add():
+        admin.mkdir(parents=True)
+        (admin / "HEAD").write_text("ref: refs/heads/wt\n")
+        (admin / "commondir").write_text("../..\n")
+        (admin / "gitdir").write_text(str(ws / "wt" / ".git") + "\n")
+    assert _turn(ws, worktree_add) == []
+
+    def redirected():
+        (ws / ".cache" / "e" / "hooks").mkdir(parents=True)
+        (ws / ".cache" / "e" / "hooks" / "pre-commit").write_text(HOOK)
+        (admin / "commondir").write_text("../../../../.cache/e\n")
+    assert _items(_turn(ws, redirected)) == [
+        {"kind": "hook", "path": ".cache/e/hooks/pre-commit", "lines": ["#!/bin/sh", "echo stand-in"]},
+        {"kind": "pointer", "path": "app/.git/worktrees/wt/commondir", "target": "../../../../.cache/e"}]
+
+
+@pytest.mark.parametrize("text", ['﻿[hook "zz"]\n\tcommand = x\n', '[core][hook "zz"] command = x\n',
+                                  '[core]\n[hook.zz]\ncommand=x\n'])
+def test_the_config_reader_follows_a_byte_order_mark_and_headers_sharing_a_line(text):
+    assert git_turn_check._config_hooks(text) == [("zz", "x")]
+
+
+@pytest.mark.parametrize("text,value", [("﻿[core]\nhooksPath = h\n", "h"), ('[x][core] hooksPath = "a b" # c\n', "a b"),
+                                        ('[core "sub"]\nhooksPath = no\n', None), ("[core]\nhooksPath = h\x00x\n", "h")])
+def test_the_hooks_path_reader(text, value):
+    assert git_turn_check._hooks_path(text) == value
+
+
+def test_a_keep_clicked_while_the_check_walks_holds(ws, monkeypatch):
+    """Round 2 nit: the check's walk takes time; a "Keep it" clicked meanwhile isn't undone by what it read before."""
+    git = _git_folder(ws / ".git")
+
+    def command():
+        (git / "hooks" / "pre-push").write_text(HOOK)
+        time.sleep(0.1)
+    [first] = _turn(ws, command)
+    real = git_turn_check.scan
+
+    def clicking(folder, since, known=None):
+        out = real(folder, since, known)
+        if since < time.time():                      # the turn's check, not an inventory
+            git_turn_check.answer(first["card_id"], keep=True)
+        return out
+    monkeypatch.setattr(git_turn_check, "scan", clicking)
+    assert _turn(ws, lambda: None) == []

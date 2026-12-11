@@ -1520,7 +1520,7 @@
   },
   "gitHooksCard": {
     "title": "Hooks o repositorios de git nuevos en {{folder}}",
-    "body": "Son nuevos o cambiaron desde la última vez que Arslan revisó esta carpeta, o siguen aquí desde una tarjeta anterior. Git ejecuta un hook con tus permisos la próxima vez que tú o un comando uséis git en ese repositorio. Arslan no movió ni cambió nada. Hasta que lo revises, no ejecutes git tú mismo en ese repositorio.",
+    "body": "Son nuevos o cambiaron desde la última vez que Arslan revisó esta carpeta, o siguen aquí desde una tarjeta anterior. Git ejecuta un hook con tus permisos la próxima vez que tú o un comando uséis git en ese repositorio. Arslan no movió ni cambió nada. Hasta que lo revises, no ejecutes git tú mismo en ese repositorio. Esta comprobación es un aviso hecho lo mejor posible: lo que protege los hooks y la configuración de un repositorio es que los comandos del sandbox no pueden escribirlos.",
     "partial": "Arslan no pudo revisar todas las carpetas ({{why}}), así que puede haber más.",
     "kind_repository": "Repositorio nuevo",
     "kind_hook": "Hook",
@@ -1529,7 +1529,7 @@
     "kind_hooks_path": "Define core.hooksPath",
     "kind_config_hook": "Define un hook en la configuración",
     "cut": "Solo se muestra el principio del archivo.",
-    "more": "{{count}} más no aparecen aquí. Se mostrarán al final del próximo turno que ejecute un comando en esta carpeta.",
+    "more": "{{count}} más no aparecen aquí. Cuando respondas esta tarjeta, se mostrarán al final del próximo turno que ejecute un comando en esta carpeta.",
     "keep": "Conservarlo",
     "keepHint": "No cambia nada. Arslan no volverá a preguntar salvo que cambien.",
     "delete": "Lo borraré yo",

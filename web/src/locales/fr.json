@@ -1520,7 +1520,7 @@
   },
   "gitHooksCard": {
     "title": "Nouveaux hooks ou dépôts git dans {{folder}}",
-    "body": "Ils sont nouveaux ou ont changé depuis qu'Arslan a regardé ce dossier pour la dernière fois, ou sont encore là depuis une carte précédente. Git exécute un hook avec vos droits la prochaine fois que vous ou une commande utilisez git dans ce dépôt. Arslan n'a rien déplacé ni modifié. Tant que vous n'avez pas regardé, n'exécutez pas git vous-même dans ce dépôt.",
+    "body": "Ils sont nouveaux ou ont changé depuis qu'Arslan a regardé ce dossier pour la dernière fois, ou sont encore là depuis une carte précédente. Git exécute un hook avec vos droits la prochaine fois que vous ou une commande utilisez git dans ce dépôt. Arslan n'a rien déplacé ni modifié. Tant que vous n'avez pas regardé, n'exécutez pas git vous-même dans ce dépôt. Cette vérification est un avertissement au mieux : ce qui protège les hooks et les réglages d'un dépôt, c'est que les commandes du bac à sable ne peuvent pas les écrire.",
     "partial": "Arslan n'a pas pu parcourir tous les dossiers ({{why}}), il peut donc y en avoir d'autres.",
     "kind_repository": "Nouveau dépôt",
     "kind_hook": "Hook",
@@ -1529,7 +1529,7 @@
     "kind_hooks_path": "Définit core.hooksPath",
     "kind_config_hook": "Définit un hook dans les réglages",
     "cut": "Seul le début du fichier est affiché.",
-    "more": "{{count}} autres ne sont pas listés ici. Ils seront affichés à la fin du prochain tour qui exécute une commande dans ce dossier.",
+    "more": "{{count}} autres ne sont pas listés ici. Une fois cette carte répondue, ils seront affichés à la fin du prochain tour qui exécute une commande dans ce dossier.",
     "keep": "Le garder",
     "keepHint": "Rien ne change. Arslan ne redemandera pas, sauf s'ils changent.",
     "delete": "Je vais le supprimer",

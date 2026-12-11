@@ -7,7 +7,8 @@ folders at any depth in the kernel (`run_later`, family "git"), and only the `gi
 for one conversation, and only while a command runs (terminal_exec ends what a granted command leaves running). Nothing
 is snapshotted, put back, moved, quarantined or renamed around a command any more.
 
-What this adds, beyond the mainstream: at the end of a turn in which a command ran (`begin`, `note`, `finish`), one
+That kernel deny is the boundary. What this adds, beyond the mainstream, is a best-effort NOTICE, not a boundary: it
+refuses nothing, and what it can't see is named below. At the end of a turn in which a command ran (`begin`, `note`, `finish`), one
 walk of each work folder it ran in finds what is new since Arslan last looked at that folder (its last check, or its
 inventory; whichever is older, the turn's start):
   - a repository that is new there: a git folder (a `.git` folder, a bare repository, a folder with HEAD and a
@@ -18,10 +19,13 @@ inventory; whichever is older, the turn's start):
   - a hook (a file named as git runs one, `HOOK_NAMES`) in a git folder's hooks folder, where `core.hooksPath` points or
     in the folder a `commondir` names, whose ctime is that recent; every hook of a new repository;
   - a hooks folder that is a link, a `.git` file or link, or a `commondir`, made or changed since (a pointer git
-    follows to another git folder, whose hooks and config it then uses);
+    follows to another git folder, whose hooks and config it then uses), a linked worktree's `commondir` included when
+    it leads anywhere but back to its repository (main put that one back);
   - a `core.hooksPath` or a `hook.<name>.command` in a config changed since (the `git_config` card lifts the config
     deny; a bare repository's config isn't held).
-If anything is found, or the walk stopped short (once, until a walk completes again), the user gets one card
+Paths and values are read as git reads them (up to a NUL). A git folder it can't read marks the walk as stopped short
+and the walk goes on; a check that fails says so on a card. If anything is found, or the walk stopped short (once,
+until a walk completes again), the user gets one card
 (`protocol.sandbox_card`, kind "git_hooks") naming each path and the start of a hook as inert text (and saying when it
 is only the start), with two answers, each saying what follows: "Keep it" (nothing changes; not asked again unless it
 changes) or "I'll delete it" (Arslan deletes nothing; the card comes back at each turn's end while it is there). Past
@@ -32,10 +36,12 @@ until it's answered.
 The inventory (a work folder's git folders, by identity) is taken by the first command a process runs in that folder
 (`note`, one walk) and renewed at each check; a turn judges against the inventory as it first saw it, so another turn
 ending in the same folder meanwhile hides nothing. Residuals, named: what the walk doesn't open (node_modules, links,
-past MAX_FOLDERS folders, a folder it can't read; the card says when it stopped short); what changes in a folder no
-later turn runs a command in (a process that left the command's group, the file tools in a turn with no command), until
-one does; a repository or hook the user makes reads as new (one "Keep it"); settings reached through an included file;
-git outside Arslan and its other runners.
+past MAX_FOLDERS folders, a folder it can't read; the card says when it stopped short); what a process a command left
+running writes after the check (any command outside the git_config card may leave one), and what the file tools write
+in a turn with no command, until the next turn's end that runs a command in that folder; and in that window git run
+there (a shell prompt's `git status`) runs it; what is written after the last check and before Arslan restarts (the
+next inventory takes it as it is); a repository or hook the user makes reads as new (one "Keep it"); settings reached
+through an included file; settings that name programs other than hooks; git outside Arslan and its other runners.
 """
 from __future__ import annotations
 
@@ -117,6 +123,14 @@ def _identity(st: os.stat_result) -> tuple[int, int, int]:
     return st.st_dev, st.st_ino, st.st_ctime_ns
 
 
+def _same(item: Item, identity: tuple[int, int, int] | None) -> bool:
+    """Whether `identity` is still the file `item` named: a repository by its folder alone (git changes its folder's
+    change time every time it runs), anything else also by its change time (a rewrite is a new version)."""
+    if identity is None:
+        return False
+    return identity[:2] == item.identity[:2] if item.kind == "repository" else identity == item.identity
+
+
 def _inert(text: str) -> str:
     """Untrusted text as the card shows it: control and format characters (bidi included) written as `\\u{XXXX}`."""
     return "".join(ch if ch == "\t" or unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp")
@@ -171,24 +185,52 @@ def _read_small(path: Path) -> str | None:
 _SECTION = re.compile(r'\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\](.*)$')
 
 
-def _config_hooks(text: str) -> list[tuple[str, str]]:
-    """The hooks a config defines (`hook.<name>.command`, git 2.46+: run for the events `hook.<name>.event` names), as
-    (name, command). Sections ignore case, `[hook "x"]` and `[hook.x]` both; includes are not followed."""
-    out, section, sub = [], "", ""
-    for line in text.splitlines():
-        head = _SECTION.match(line)
-        if head:
+def _as_git_reads(text: str) -> str:
+    """A path or value as git reads it from a file: trailing newlines dropped, then up to the first NUL (git uses it
+    as a C string), so a NUL can't hide from this check what git follows."""
+    return text.rstrip("\r\n").split("\0", 1)[0]
+
+
+def _readlink(path) -> str:
+    try:
+        return os.readlink(path)
+    except OSError:              # gone or replaced since its stat: nothing to show
+        return ""
+
+
+def _config_entries(text: str):
+    """(section, subsection, key, raw value or None) for each key in one config file's text, as git parses it closely
+    enough here: sections ignore case, `[x "sub"]` and `[x.sub]` both, a header may share its line with another header
+    or a key, a leading byte-order mark is skipped. Includes are not followed."""
+    section = sub = ""
+    for line in text.lstrip("\ufeff").splitlines():
+        while (head := _SECTION.match(line)) is not None:
             name = head.group(1).lower()
             section, sub = ((name.partition(".")[0], name.partition(".")[2]) if head.group(2) is None
                             else (name, head.group(2)))
             line = head.group(3)
         line = line.strip()
-        if not line or line[0] in "#;" or section != "hook":
+        if not line or line[0] in "#;":
             continue
         key, eq, value = line.partition("=")
-        if key.strip().lower() == "command":
-            out.append((sub, value.strip() if eq else ""))
-    return out
+        yield section, sub, key.strip().lower(), (value if eq else None)
+
+
+def _config_hooks(text: str) -> list[tuple[str, str]]:
+    """The hooks a config defines (`hook.<name>.command`, git 2.46+: run for the events `hook.<name>.event` names), as
+    (name, command)."""
+    return [(sub, (value or "").strip()) for section, sub, key, value in _config_entries(text)
+            if section == "hook" and key == "command"]
+
+
+def _hooks_path(text: str) -> str | None:
+    """The last `core.hooksPath` in one config file's text, as git reads it (up to a NUL), or None."""
+    from server.services import run_later
+    found = None
+    for section, sub, key, value in _config_entries(text):
+        if section == "core" and not sub and key == "hookspath" and value is not None:
+            found = _as_git_reads(run_later._value(value))
+    return found or None
 
 
 def _hooks_in(folder: Path, since_ns: int, every: bool, scan: Scan, seen: set[str]) -> None:
@@ -208,7 +250,7 @@ def _hooks_in(folder: Path, since_ns: int, every: bool, scan: Scan, seen: set[st
             continue
         if (every or st.st_ctime_ns >= since_ns) and entry.path not in seen:
             seen.add(entry.path)
-            target = os.readlink(entry.path) if stat.S_ISLNK(st.st_mode) else ""
+            target = _readlink(entry.path) if stat.S_ISLNK(st.st_mode) else ""
             lines, cut = _first_lines(Path(entry.path)) if not target else ((), False)
             scan.items.append(Item("hook", entry.path, _identity(st), target=target, lines=lines, cut=cut))
 
@@ -216,14 +258,13 @@ def _hooks_in(folder: Path, since_ns: int, every: bool, scan: Scan, seen: set[st
 def _hooks_and_config(git: Path, top: Path, since_ns: int, every: bool, scan: Scan, seen: set[str]) -> None:
     """What git runs from one git folder: its hooks folder (a link to it named), its hooks, the hooks its config
     defines and where its `core.hooksPath` points (named when the config changed since, or `every`)."""
-    from server.services import run_later
     hooks = git / "hooks"
     try:
         hst = os.lstat(hooks)
     except OSError:
         hst = None
     if hst is not None and stat.S_ISLNK(hst.st_mode) and (every or hst.st_ctime_ns >= since_ns):
-        scan.items.append(Item("hooks_link", str(hooks), _identity(hst), target=os.readlink(hooks)))
+        scan.items.append(Item("hooks_link", str(hooks), _identity(hst), target=_readlink(hooks)))
     if hst is not None:
         _hooks_in(hooks, since_ns, every, scan, seen)
     for name in ("config", "config.worktree"):
@@ -239,7 +280,7 @@ def _hooks_and_config(git: Path, top: Path, since_ns: int, every: bool, scan: Sc
             for hook, command in _config_hooks(text):
                 scan.items.append(Item("config_hook", str(git / name), _identity(cst),
                                        target=f"{hook}: {command}"[:_TARGET_MAX]))
-        value = run_later._core_hooks_path(text)
+        value = _hooks_path(text)
         if not value:
             continue
         target = Path(os.path.expanduser(value))
@@ -262,17 +303,43 @@ def _git_folder(git: Path, top: Path, st: os.stat_result, since_ns: int, known: 
     if new:
         scan.items.append(Item("repository", str(git), _identity(st)))
     _hooks_and_config(git, top, since_ns, new, scan, seen)
+    _commondir(git, None, top, since_ns, new, scan, seen)
+    try:
+        admins = [Path(e.path) for e in os.scandir(git / "worktrees") if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        admins = []
+    for admin in admins:         # a linked worktree's git folder: named when its commondir leads anywhere but here
+        _commondir(admin, git, top, since_ns, new, scan, seen)
+        _hooks_and_config(admin, top, since_ns, False, scan, seen)          # its own config.worktree
+
+
+def _commondir(git: Path, home: Path | None, top: Path, since_ns: int, every: bool, scan: Scan,
+               seen: set[str]) -> None:
+    """A git folder's `commondir` (the folder git takes the rest from, its hooks and config included): named when made
+    or changed since, or `every`, with what git runs from the folder it names. A linked worktree's (`home`, the git
+    folder it belongs to) is left alone while it leads back to `home`, as `git worktree add` writes it."""
     try:
         cst = os.lstat(git / "commondir")
     except OSError:
         return
-    pointed = new or cst.st_ctime_ns >= since_ns
-    named = (_read_small(git / "commondir") or "").strip()
+    named = _as_git_reads(_read_small(git / "commondir") or "")
+    common = Path(os.path.realpath(named if os.path.isabs(named) else git / named)) if named else None
+    if home is not None and common == Path(os.path.realpath(home)):
+        return
+    pointed = every or cst.st_ctime_ns >= since_ns
     if pointed:
         scan.items.append(Item("pointer", str(git / "commondir"), _identity(cst), target=named[:_TARGET_MAX]))
-    if named:
-        common = Path(os.path.realpath(named if os.path.isabs(named) else git / named))
+    if common is not None:
         _hooks_and_config(common, top, since_ns, pointed, scan, seen)
+
+
+def _guarded(out: Scan, look, *args) -> None:
+    """One git folder looked at: what it can't read (a NUL in a path, a file gone mid-read) marks the walk as stopped
+    short and the walk goes on, so no file in one repository can switch the check off for the folder."""
+    try:
+        look(*args)
+    except (OSError, ValueError) as exc:
+        out.partial = out.partial or f"a git folder it couldn't read ({type(exc).__name__})"
 
 
 def scan(folder: Path, since: float, known: set | None = None) -> Scan:
@@ -302,7 +369,7 @@ def scan(folder: Path, since: float, known: set | None = None) -> Scan:
                 st = os.lstat(current)
             except OSError:
                 continue
-            _git_folder(current, current, st, since_ns, known, out, seen, moved)
+            _guarded(out, _git_folder, current, current, st, since_ns, known, out, seen, moved)
             stack.append((current / "modules", True, moved))
             if current != root:
                 continue                # the work folder itself made a repository: what is in it is walked too
@@ -314,11 +381,11 @@ def scan(folder: Path, since: float, known: set | None = None) -> Scan:
                 continue
             if name == ".git" and not modules:
                 if stat.S_ISDIR(st.st_mode):
-                    _git_folder(Path(entry.path), current, st, since_ns, known, out, seen, moved)
+                    _guarded(out, _git_folder, Path(entry.path), current, st, since_ns, known, out, seen, moved)
                     stack.append((Path(entry.path) / "modules", True, moved))
                 elif st.st_ctime_ns >= since_ns and not (stat.S_ISREG(st.st_mode) and st.st_size == 0):
-                    target = (os.readlink(entry.path) if stat.S_ISLNK(st.st_mode)
-                              else (_read_small(Path(entry.path)) or "").strip()[:_TARGET_MAX])
+                    target = (_readlink(entry.path) if stat.S_ISLNK(st.st_mode)
+                              else _as_git_reads(_read_small(Path(entry.path)) or "").strip()[:_TARGET_MAX])
                     out.items.append(Item("pointer", entry.path, _identity(st), target=target))
                 continue
             if not stat.S_ISDIR(st.st_mode) or (name == "node_modules" and not modules):
@@ -404,7 +471,13 @@ def note(cwd: Path) -> None:
             turn.folders[folder] = _copy(seen)
             return
     looked = time.time()
-    found = scan(folder, since=looked + 3600)        # nothing is new from a time to come: the inventory only
+    try:
+        found = scan(folder, since=looked + 3600)    # nothing is new from a time to come: the inventory only
+    except Exception:  # noqa: BLE001 — no inventory: the turn's end judges by birthtime, and takes one then
+        log.warning("the git inventory of %s failed", folder, exc_info=True)
+        with _LOCK:
+            turn.folders.setdefault(folder, _Seen(None, looked))
+        return
     with _LOCK:
         seen = _KNOWN.get(folder)
         if seen is None:
@@ -422,15 +495,17 @@ def _check(folder: Path, seen: _Seen, started: float) -> tuple[list[Item], str, 
         waiting = dict(_WAITING.get(folder, {}))
         kept = dict(_KEPT.get(folder, {}))
     found = scan(folder, min(started, seen.looked) - _SLACK_S, seen.known)
-    items = {item.key: item for item in found.items if kept.get(item.key) != item.identity}
+    items = {item.key: item for item in found.items if not _same(item, kept.get(item.key))}
     for key, item in waiting.items():           # still there and the same file: it comes back
         try:
-            same = _identity(os.lstat(item.path)) == item.identity
+            same = _same(item, _identity(os.lstat(item.path)))
         except OSError:
             same = False
         if same and key not in items:
             items[key] = item
     with _LOCK:
+        kept = _KEPT.get(folder, {})                # a "Keep it" clicked while this walk ran
+        items = {key: item for key, item in items.items() if not _same(item, kept.get(key))}
         last = _KNOWN.get(folder)
         known = found.repositories
         if found.partial and last is not None and last.known is not None:
@@ -456,7 +531,7 @@ def _card(conversation: str, folder: Path, items: list[Item], partial: str) -> d
         while len(_CARDS) > 4 * _FOLDERS_MAX:
             del _CARDS[next(iter(_CARDS))]
     return protocol.sandbox_card(card_id, "git_hooks", folder=_inert(str(folder)),
-                                 items=[item.shown(folder) for item in shown], partial=partial,
+                                 items=[item.shown(folder) for item in shown], partial=_inert(partial),
                                  more=len(items) - len(shown))
 
 
@@ -487,8 +562,12 @@ async def check(turn: _Turn | None, conversation_id: str | None, emit) -> None:
             items, partial, tell = await asyncio.to_thread(_check, folder, seen, turn.started)
             if items or tell:
                 emit(_card(conversation_id or "", folder, items, partial))
-        except Exception:  # noqa: BLE001 — the check is a notice: it never changes how the turn ends
+        except Exception as exc:  # noqa: BLE001 — a notice: it never changes how the turn ends, but it says it failed
             log.warning("the end-of-turn git check failed in %s", folder, exc_info=True)
+            try:
+                emit(_card(conversation_id or "", folder, [], f"the check stopped: {type(exc).__name__}"))
+            except Exception:  # noqa: BLE001
+                log.warning("the card for a failed git check couldn't be shown", exc_info=True)
 
 
 async def finish(token: contextvars.Token | None, conversation_id: str | None, emit) -> None:
@@ -516,7 +595,7 @@ def answer(card_id: str, keep: bool) -> None:
                 kept = {}
                 _remember(_KEPT, folder, kept)
             for key, item in shown.items():
-                if waiting is not None and key in waiting and waiting[key].identity == item.identity:
+                if waiting is not None and key in waiting and _same(waiting[key], item.identity):
                     del waiting[key]
                     kept[key] = item.identity
             return
