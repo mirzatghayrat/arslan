@@ -40,7 +40,7 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     the user (read/write); `read` = extra read-only paths (Arslan's runtimes).
 
     SBX-5: its tools write this server's own cache (`cache`, `root/cache` by default: never shared with another
-    server), never the commands' one (`peer_cache`, `run_temp.cache("commands")` by default: closed after the
+    server), never the commands' one (`peer_cache`, every area of `run_temp.cache_root()` by default: closed after the
     grants) nor the user's shared caches; and the CAP6b folders are never written, even inside a granted parent.
 
     SBX-4: SBX-2's shared base (`default_deny_profile`): only the listed system services (no wholesale
@@ -55,7 +55,7 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     from server.services import command_sandbox, run_temp, sandbox_proxy
     granted = [real(Path(p)) for p in folders]
     own = real(root) / "cache" if cache is None else real(cache)
-    peer = real(run_temp.cache("commands") if peer_cache is None else peer_cache)
+    peer = real(run_temp.cache_root() if peer_cache is None else peer_cache)      # #1190 (PR 2): every area
     mode, denied = NetworkMode.NONE, ()
     if network and proxy_port is not None:
         bound = sandbox_proxy.listening_ports() if bound_ports is None else list(bound_ports)

@@ -307,7 +307,7 @@ async def test_a_cleanup_failure_is_reported_never_raised(box, monkeypatch):
 async def test_the_shared_commands_cache_is_no_channel_from_a_verify_run(box):
     """The test hard-links its project file into the commands cache every sandboxed command reads and writes. Refused;
     nothing lands there. CONTROL: an ordinary command writes that cache (it is its own)."""
-    shared = run_temp.cache("commands")
+    shared = run_temp.cache_area(box["w2"])          # #1190 (PR 2): W2's own area of the commands cache
     ctl = await terminal_exec.run("echo ok > \"$(dirname \"$XDG_CACHE_HOME\")/ctl-1188\"", cwd=box["w2"],
                                   sandbox=True, offline=True, timeout_s=30)
     assert (shared / "ctl-1188").read_text().strip() == "ok", ctl
@@ -577,7 +577,7 @@ async def test_nothing_the_run_writes_can_be_linked_or_copied_outside_its_area(b
                                   cwd=box["w2"], sandbox=True, offline=True, timeout_s=30)
     assert ctl["exit_code"] == 0                    # makes the conversation's run temp and the shared cache
     project_verify.sweep()
-    outside = {"shared-cache": run_temp.cache("commands"), "runs-temp": run_temp.root(), "temp": box["temp"],
+    outside = {"shared-cache": run_temp.cache_area(box["w2"]), "runs-temp": run_temp.root(), "temp": box["temp"],
                "verify-root": run_temp.verify_root(), "original": box["proj"], "other-work-folder": box["w2"],
                "home": box["home"]}
     inside = {"copy": ".", "tmp": "$TMPDIR", "cache": "$(dirname \"$XDG_CACHE_HOME\")"}

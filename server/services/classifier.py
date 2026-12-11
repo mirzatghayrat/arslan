@@ -167,7 +167,7 @@ def _in(path: Path, root: Path) -> bool:
 
 def _outside_scope(action: Action, workspace: Path, tmpdir: Path | None) -> bool:
     scope = [workspace, *([tmpdir] if tmpdir is not None else [])]
-    caches = [*command_sandbox.shared_caches(), run_temp.cache("commands")]     # writable, but never in scope
+    caches = [*command_sandbox.shared_caches(), run_temp.cache_root()]      # writable (its area), never in scope
     return any(not Path(t).is_absolute() or any(_in(Path(t), c) for c in caches)
                or not any(_in(Path(t), r) for r in scope) for t in action.write_targets)
 
