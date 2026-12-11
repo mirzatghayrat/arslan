@@ -187,6 +187,10 @@ class Confirmations:
                                              delete_mode=delete, run_later=run_later)
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
+        if not unsandboxed and not remote_host:
+            from server.orchestrator.command_gate import _work_folder_holds_home
+            if await _work_folder_holds_home():
+                request = dataclasses.replace(request, home_writable=True)      # #1266 row 4, review 3 (B1)
         # S2a-3 step 4b: the card keeps this folder while it waits (`approvals.open_card`), so the island reads it from
         # the same folder, server-side (no frame key)
         token = approvals.CARD_FOLDER.set(cwd)

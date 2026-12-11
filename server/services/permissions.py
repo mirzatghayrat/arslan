@@ -190,6 +190,10 @@ class Request:
     #: command. Set by `approvals._command_request` only for a lifted run-later command card (a command that writes a
     #: file that runs later, outside the sandbox). HR-2a's `run_later` kind (#851) covers the file tools' card.
     never_joined: bool = False
+    #: #1266 row 4 (review 3, B1): a command card that runs in the sandbox while the working folder is home or holds
+    #: it, where the sandbox may write all of home (S2a-3 ruling 7: shell startup files, the global git config).
+    #: Full access reads such a card as it reads one outside the sandbox (`_full_access_runs`). Server-side only.
+    home_writable: bool = False
     #: TITLE1: how the texts the model reads name this step, when not as the card does. An MCP card shows
     #: the server's label as installed; the model reads it as a label (`label_of`). "" → `title`.
     model_title: str = ""
@@ -826,7 +830,8 @@ _FULL_ACCESS_KINDS = frozenset({"schedule", "mcp_tool", "destructive", "app", "c
 
 
 #: #1266 row 4 review: layer ② rules Full access still asks for, each for a named risk the mode's yes can't hold:
-#:   - `open-app`, `outside-reach`: LaunchServices, atrun or launchd run what the command hands them outside every
+#:   - `open-app` (and `open`, `at`, `batch` outside the sandbox: `_hands_off`, read on the words, not here, since
+#:     `outside-reach` is named only when no other rule matched): LaunchServices, atrun or launchd run what the command hands them outside every
 #:     Arslan profile (SECURITY.md: `open` of a `.command` file starts Terminal, launchctl included), so neither the
 #:     launchctl hold nor the run-later hold reaches it;
 #:   - `login-items`: crontab and login items write what runs later, outside any profile (crontab's own card stays in
@@ -880,12 +885,14 @@ def _full_access_runs(req: Request) -> bool:
     the mode whatever this-time-only rules the command matched (sending, publishing, git push, deleting outside the
     work folder, force-quitting, the keychain...), except:
       - `launchctl` (`_launchctl`): the user's own click starts it, as since 2026-12-01;
-      - a rule in `_FULL_ACCESS_ASKS`, each for the risk named there; these are matched on their own, never hidden
-        by another rule of the line;
+      - a rule in `_FULL_ACCESS_ASKS`, each for the risk named there, matched on its own beside the line's other
+        rules; a line the reader can't parse names only `unreadable`, which `_unreadable` below reads where it
+        counts (outside the sandbox, or home as the working folder); elsewhere the kernel holds it;
       - outside the sandbox, `open`, `at` or `batch` anywhere in the line (`_hands_off`, read on every command's words,
         whatever else the line matched): LaunchServices and atrun run what they're handed outside every profile;
-      - outside the sandbox, a write into a file that runs later (`hard_rules._writes_run_later`) or a line it can't
-        read (`_unreadable`): there only the click on its own card lets it through (HR-3's lift, `command_gate`), so
+      - outside the sandbox, and in it where the working folder is home or holds it (`Request.home_writable`: there
+        the sandbox may write all of home, so S2a-3's ruling 7 asks), a write into a file that runs later
+        (`hard_rules._writes_run_later`) or a line it can't read (`_unreadable`): there only the click on its own card lets it through (HR-3's lift, `command_gate`), so
         the card is asked, never a refusal after the mode's yes. The named risk: code that runs later, outside any
         sandbox, unseen (git hooks, a LaunchAgent, `.envrc`), or launchctl in a form the reader can't see. In the
         sandbox the kernel holds those files and launchctl, so they aren't asked there;
@@ -910,7 +917,7 @@ def _full_access_runs(req: Request) -> bool:
         # a command card runs outside when the gate says so: it marks the frame (`unsandboxed`) and, for a write that
         # runs later, makes the card one click per command (`never_joined`, `approvals._command_request`)
         carried = frame.get("rules", []) if isinstance(frame.get("rules", []), list) else []
-        outside = req.never_joined or bool(frame.get("unsandboxed"))
+        outside = req.never_joined or bool(frame.get("unsandboxed")) or req.home_writable
     try:
         rules = set(terminal_policy.ask_rules(detail, outside=outside)) | {str(r) for r in carried}
     except Exception:  # noqa: BLE001 — fails closed: rules that can't be read ask
