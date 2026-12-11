@@ -871,7 +871,11 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
         # the user's allowed folders (S4b-0's `allowed`, which the sandbox profile accepts but no caller passes): once
         # they are wired, a delete in one would be refused here as outside unless they join this list. Whether they
         # should is the user's decision (#1207 round 2).
-        scratch = (run_temp.cache("commands"), run_temp.folder(run_id) if run_id is not None else None)
+        # #1190 (PR 2): the commands cache is the working folder's own area (in the run's temp on a volume with no
+        # lasting one), never another folder's
+        run_folder_path = run_temp.folder(run_id) if run_id is not None else None
+        own_cache = run_temp.cache_area(Path(d.cwd), run_folder_path) if d.cwd is not None else None
+        scratch = (own_cache, run_folder_path)
         # #1207 round 3: off the event loop (each target is a few stats; a long line holds up to a few thousand)
         found = await asyncio.to_thread(delete_to_trash.reach, command, Path(d.cwd) if d.cwd is not None else None,
                                         scratch)
@@ -992,7 +996,9 @@ def _deletes_only_in_run_temp(command: str, cwd) -> bool:
     from server.services import execution_context, run_temp, terminal_policy
     text = str(command or "")
     stand_in = _TMPDIR_LITERAL.sub(lambda m: f'"{_RUN_TEMP_STAND_IN}{m.group(1)}"', text)
-    folders = [str(run_temp.cache("commands"))]
+    # #1190 (PR 2): its folder's own lasting area (named); a run's own cache is in its temp folder, below
+    area = run_temp.cache_area(Path(cwd)) if cwd else None
+    folders = [str(area)] if area is not None and run_temp.is_lasting_area(area) else []
     run_id = execution_context.current_run_id()
     if run_id is not None:
         folders.append(str(run_temp.folder(run_id)))

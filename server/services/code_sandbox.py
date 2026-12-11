@@ -385,7 +385,7 @@ async def run_python(code: str, *, timeout_s: float = TIMEOUT_S,
         # Read-only references (PC-3 ②): copy CONTENT into references/. The REAL read-only
         # enforcement is the seatbelt deny rule below (applied to the realpath of this dir);
         # the 0o444/0o555 mode bits are belt-and-suspenders (advisory against the owner).
-        # Perms are restored in `finally` so cleanup (rmtree) still works.
+        # The cleanup (`_remove_scratch`) clears them through descriptors, never by path (#1225).
         ro_dir = tmp / "references"
         wrote_ro = False
         for fname, content in (read_only_files or {}).items():
@@ -501,17 +501,8 @@ async def run_python(code: str, *, timeout_s: float = TIMEOUT_S,
         return result
     finally:
         root_pin.release(pins)
-        # Restore write perms on the locked-down references/ so rmtree can clean it up
-        # (a 0o555 dir / 0o444 files would otherwise leak the tmpdir).
-        ro_dir = tmp / "references"
-        if not ro_dir.is_symlink() and ro_dir.is_dir():
-            try:
-                ro_dir.chmod(0o755)
-                for p in ro_dir.iterdir():
-                    if not p.is_symlink():
-                        p.chmod(0o644)
-            except OSError:
-                pass
+        # #1225: nothing here by path. The scratch is the sandboxed code's to write, and what it left running can swap
+        # a link in after any check; `_remove_tree` clears the read-only references' modes through descriptors itself.
         _remove_scratch(tmp)
 
 
