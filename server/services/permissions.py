@@ -892,8 +892,10 @@ def _full_access_runs(req: Request) -> bool:
         whatever else the line matched): LaunchServices and atrun run what they're handed outside every profile;
       - outside the sandbox, and in it where the working folder is home or holds it (`Request.home_writable`: there
         the sandbox may write all of home, so S2a-3's ruling 7 asks), a write into a file that runs later
-        (`hard_rules._writes_run_later`) or a line it can't read (`_unreadable`): there only the click on its own card lets it through (HR-3's lift, `command_gate`), so
-        the card is asked, never a refusal after the mode's yes. The named risk: code that runs later, outside any
+        (`hard_rules._writes_run_later`) or a line it can't read (`_unreadable`): outside, only the click on its own
+        card lets it through (HR-3's lift, `command_gate`), so the card is asked, never a refusal after the mode's
+        yes; at home a card that shows is asked, and a line the gate runs with no card there (a plain run-later
+        write, alone or beside force-quitting) is a named known limit (SECURITY.md). The named risk: code that runs later, outside any
         sandbox, unseen (git hooks, a LaunchAgent, `.envrc`), or launchctl in a form the reader can't see. In the
         sandbox the kernel holds those files and launchctl, so they aren't asked there;
       - a request that isn't well formed (no text; an outside card with no rule list): it fails closed.
