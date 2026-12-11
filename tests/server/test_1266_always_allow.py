@@ -387,3 +387,42 @@ async def test_review_4_a_history_that_cant_be_read_offers_no_always(monkeypatch
     monkeypatch.setattr(skill_forge, "_conversation_read_outside", AsyncMock(side_effect=RuntimeError("stand-in")))
     [frame] = await _run(monkeypatch, proj, "npm publish", _Asker("once"))
     assert frame["options"] == ["once"]
+
+
+# ── review 6 (A1): git beyond local verbs ───────────────────────────────────────────────────────────────────────────
+
+_GIT_SENDS = ["git send-pack ../r.git main", "git p origin main", "XDG_CONFIG_HOME=. git p origin main",
+              "git -c alias.p=push p origin main", "git http-push https://zz-fine.example/r.git main", "jj git push",
+              "hub push origin main", "git-send-pack ../r.git main", "/usr/bin/git status", "sh -c 'git p'",
+              "git -C sub status", "env GIT_CONFIG_GLOBAL=./g git status", "PATH=. git status",
+              "curl -s -d x http://127.0.0.1:9/; git send-pack ../r.git main", "git st", "git lfs push origin main",
+              "git svn dcommit", "git p4 submit", "git --git-dir=alt.git p", "git remote add x u", "git config alias.p push"]
+
+
+@pytest.mark.parametrize("command", _GIT_SENDS)
+@pytest.mark.parametrize("mode", ["ask", "ask_risky"])
+async def test_review_6_git_beyond_local_verbs_is_never_remembered(monkeypatch, tmp_path, command, mode):
+    """A1: a push hides behind names the `git-push` rule doesn't read (send-pack, an alias, `-c`, `git-*`, jj, hub);
+    a line that runs git is remembered only for `LOCAL_GIT_VERBS`, written plainly."""
+    proj = _repo(tmp_path)
+    frames = await _run(monkeypatch, proj, command, mode=mode)          # answered "Always" if it were offered
+    assert all("always" not in f["options"] for f in frames), (command, frames)
+    assert await _rules() == []
+
+
+@pytest.mark.parametrize("command", ["git status", "git add . && git commit -m 'a=b'", "git fetch && git rebase main",
+                                     "git stash && git pull", "npm publish", "cat .git/config"])
+def test_review_6_local_git_and_other_lines_stay_rememberable(command):
+    assert command_confirm._git_beyond_local(command) is False, command
+
+
+def test_review_6_a_git_hidden_where_the_reader_doesnt_count_it_counts_as_beyond():
+    assert command_confirm._git_beyond_local("echo git") is True
+    assert command_confirm._git_beyond_local("eval \"$(printf 'git p')\"") is True
+
+
+@pytest.mark.parametrize("command", ["XDG_CONFIG_HOME=. git status", "GIT_CONFIG_GLOBAL=./g git status",
+                                     "PATH=. git status", "HOME=. git status"])
+def test_review_6_a_variable_that_changes_which_config_or_git_is_read_is_beyond(command):
+    """`XDG_CONFIG_HOME=.` reads aliases (and hooks paths) from a file in the working folder; `PATH=.` another git."""
+    assert command_confirm._git_beyond_local(command) is True, command

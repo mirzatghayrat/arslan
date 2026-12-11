@@ -221,7 +221,39 @@ NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable", "
 #: elsewhere (LaunchServices, atrun, cron, launchd, Apple Events, Shortcuts), read on every command of the line, never
 #: from the card's rules (`ask_rules` names `outside-reach` only when no other rule matched: `npm publish; open x`).
 NEVER_REMEMBERED_PROGRAMS = frozenset({"open", "at", "batch", "crontab", "launchctl", "osascript", "shortcuts",
-                                       "automator"})
+                                       "automator",
+                                       "jj", "hub", "sl"})  # review 6 (A1): front-ends that push a git repository
+
+#: #1266 row 6, review 6 (A1, an allowlist): the git commands a remembered line may run, each local or bringing in
+#: only. A push hides behind names the `git-push` rule doesn't read (`send-pack`, `http-push`, an alias such as
+#: `git p` that config, `-c alias.p=push` or `XDG_CONFIG_HOME=.` defines, a `git-*` program), so a line that runs
+#: git is remembered only when each git command in it is `git <verb>` with a verb from here, no option before it
+#: and none of `_ASSIGNMENT`'s variables set on the line (a builtin's name can't be an alias: git ignores one).
+LOCAL_GIT_VERBS = frozenset({"status", "diff", "log", "show", "add", "commit", "restore", "switch", "checkout",
+                             "branch", "stash", "reset", "rm", "mv", "tag", "init", "blame", "grep", "fetch", "pull",
+                             "merge", "rebase", "cherry-pick", "revert", "rev-parse", "ls-files", "describe",
+                             "shortlog", "clean", "bisect", "worktree", "clone", "version", "help"})
+_GIT_WORD = re.compile(r"""(?:^|[\s;&|(`'"])(?:[^\s;&|(`'"]*/)?git(?=[\s;&|)`'"]|$)""")
+_GIT_PROGRAM = re.compile(r"""(?:^|[\s;&|(`'"/])git-[A-Za-z]""")
+#: The variables that change which config, aliases or git a command reads (`XDG_CONFIG_HOME=. git p`, `PATH=. git`)
+_ASSIGNMENT = re.compile(r"""(?:^|[\s;&|(`'"])(?:GIT_[A-Za-z0-9_]*|XDG_CONFIG_HOME|HOME|PATH|PREFIX)=""")
+
+
+def _git_beyond_local(shell: str) -> bool:
+    """Review 6 (A1): True when the line may run git other than as `LOCAL_GIT_VERBS` allow, or can't be told."""
+    from server.services import terminal_policy
+    if _GIT_PROGRAM.search(shell):
+        return True
+    mentions = len(_GIT_WORD.findall(shell))
+    if not mentions:
+        return False
+    try:
+        gits = [words for words in terminal_policy._command_words(shell)
+                if words and words[0].rsplit("/", 1)[-1] == "git"]
+    except Exception:  # noqa: BLE001 — fails closed
+        return True
+    return (len(gits) != mentions or bool(_ASSIGNMENT.search(shell))
+            or any(len(words) < 2 or words[1] not in LOCAL_GIT_VERBS for words in gits))
 
 
 def _hands_off(shell: str) -> bool:
@@ -249,7 +281,9 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
         record is the same in-memory one NET-a judges sites by (a restart forgets it, as it forgets which sites were
         seen). A rule made elsewhere still answers there: the user approved that exact text in this project;
       - for a line the reader refuses (`terminal_policy.reading(...).refused`), even when a named rule matched;
-      - for a `git push` (`NEVER_REMEMBERED`, review 5): what it sends can't be checked from inside this Mac;
+      - for a `git push` (`NEVER_REMEMBERED`, review 5): what it sends can't be checked from inside this Mac; nor
+        for a line running git beyond `LOCAL_GIT_VERBS` (`_git_beyond_local`, review 6: `send-pack`, an alias, `-c`,
+        `git-*`), or `jj`, `hub`, `sl`;
       - for a delete the gate couldn't place inside the work folder (`delete`), or a rule in `NEVER_REMEMBERED`;
         nor for a write into a file that runs later, whose card stays one click per write (HR-3): the request
         drops the key there (`approvals._command_request`);
@@ -264,7 +298,8 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
     from server.services import approvals, net_policy, task_service, terminal_policy
     if (cwd is None or delete or not attended
             or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
-            or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell) or _hands_off(shell)):
+            or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell) or _hands_off(shell)
+            or _git_beyond_local(shell)):
         return "", ""
     # what outside content may have steered offers no "Always"; a rule the user made elsewhere for this exact command
     # in this project still answers it, as Claude Code's does (the key pins the text, rules and folder)
