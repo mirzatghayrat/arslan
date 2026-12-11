@@ -13,6 +13,7 @@ import type { SandboxCardItem } from '../api/client.types';
 import { openSection } from '../lib/sections';
 import { useArslanStore } from '../stores/arslanStore';
 import { Button, toast } from './kit';
+import GitHooksCard from './GitHooksCard';
 import { refusalText } from './settings/SandboxNetworkPanel';
 
 export default function SandboxCard({ card }: { card: SandboxCardItem }) {
@@ -20,6 +21,7 @@ export default function SandboxCard({ card }: { card: SandboxCardItem }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (card.state === 'dismissed') return null;
+  if (card.kind === 'git_hooks') return <GitHooksCard card={card} />;     // #1266 row 12
 
   const lan = card.kind === 'lan_device';
   const addresses = (card.addresses ?? []).join(', ');

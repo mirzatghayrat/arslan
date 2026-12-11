@@ -96,7 +96,7 @@ async def test_a_walk_root_that_cant_be_pinned_or_doesnt_hold_the_folder_refuses
 @pytest.mark.parametrize("hooks_path", [False, True], ids=["no-hooks-path", "hooks-path"])
 def test_the_git_config_lift_stays_in_the_sub_sessions_folder(tmp_path, hooks_path):
     """HR-1b with SBX-10 (any OS, the profile's filters): the walk root adds its hooksPath target and lifts nothing,
-    so under the git_config grant a config name is lifted only in the child's folder, where git_config_guard looks."""
+    so under the git_config grant a config name is lifted only in the child's folder."""
     ws = (tmp_path / "ws").resolve()
     kid = ws / "sub" / "kid"
     (kid / "hp").mkdir(parents=True)

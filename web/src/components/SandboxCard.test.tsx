@@ -123,3 +123,61 @@ describe("SBX settings: the chat cards in English", () => {
     expect(screen.getAllByRole("button", { name: "Not now" })).toHaveLength(2);
   });
 });
+
+describe("#1266 row 12: a turn's git hooks card", () => {
+  const items = [
+    { kind: "repository", path: "x.git" },
+    { kind: "hook", path: "x.git/hooks/post-receive", lines: ["#!/bin/sh", "echo \\u{202E}stand-in"] },
+    { kind: "hooks_path", path: "app/.git/config", target: "/w/app/.githooks" },
+  ];
+  const git = (x: Record<string, unknown> = {}) => frame({ kind: "git_hooks", card_id: "g1", folder: "/w", items, ...x } as never);
+  beforeAll(async () => { await i18n.changeLanguage("en"); });
+  beforeEach(() => {
+    request.mockReset();
+    useArslanStore.setState(initialArslanState(), true);
+  });
+
+  it("names each path, shows a hook's lines as text, and says what each answer does before it is clicked", () => {
+    git();
+    render(<Chat />);
+    expect(screen.getByTestId("sandbox-card-title")).toHaveTextContent("New git hooks or repositories in /w");
+    expect(screen.getAllByTestId("git-hooks-entry").map((li) => li.textContent)).toEqual([
+      "New repository: x.git", "Hook: x.git/hooks/post-receive#!/bin/sh\necho \\u{202E}stand-in",
+      "Sets core.hooksPath: app/.git/config → /w/app/.githooks"]);
+    expect(screen.getByText(/Arslan didn't move or change anything\. Until you've looked, don't run git/)).toBeInTheDocument();
+    expect(screen.getByText("Nothing changes. Arslan won't ask about these again unless they change.")).toBeInTheDocument();
+    expect(screen.getByText(/^Arslan deletes nothing\. Delete them yourself; until they're gone, this card comes back/))
+      .toBeInTheDocument();
+  });
+
+  it.each([[true, "git-hooks-keep", "kept", "Kept."], [false, "git-hooks-delete", "deleting", "Arslan deleted nothing."]])(
+    "an answer (keep=%s) goes to this card over REST and the card says what happened", async (keep, button, state, said) => {
+      git();
+      render(<Chat />);
+      request.mockResolvedValueOnce({ ok: true });
+      await act(async () => { fireEvent.click(screen.getByTestId(button as string)); });
+      expect(request).toHaveBeenCalledWith("/sandbox/git-cards/g1", { method: "POST", body: JSON.stringify({ keep }) });
+      expect(cards()[0].state).toBe(state);
+      expect(screen.getByTestId("git-hooks-answered")).toHaveTextContent(said as string);
+      expect(screen.queryByTestId("git-hooks-keep")).toBeNull();
+    });
+
+  it("a card the server no longer holds says so and keeps its buttons", async () => {
+    git();
+    render(<Chat />);
+    request.mockRejectedValueOnce(new ApiError("x", 404, { code: "not_pending" }));
+    await act(async () => { fireEvent.click(screen.getByTestId("git-hooks-keep")); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("This card is no longer valid.");
+    expect(cards()[0].state).toBe("open");
+  });
+
+  it("a frame with nothing to name adds no card, and a newer card for the same folder puts the open one away", () => {
+    git({ card_id: "empty", items: [] });
+    expect(cards()).toEqual([]);
+    git();
+    git();                                                  // replayed
+    git({ card_id: "g2" });
+    git({ card_id: "other", folder: "/elsewhere" });
+    expect(cards().map((c) => [c.cardId, c.state])).toEqual([["g1", "dismissed"], ["g2", "open"], ["other", "open"]]);
+  });
+});

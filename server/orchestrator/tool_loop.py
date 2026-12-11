@@ -853,6 +853,9 @@ async def run_native(**kwargs) -> dict:
     outer_limits = context_window.enter()
     # S2a-1 piece 5: the saved outputs of this turn belong to its conversation (a command may read them).
     copies_of = tool_outputs.conversation.set(request.conversation_id)
+    # #1266 row 12: the work folders this turn's commands run in get one git check at its end (`git_turn_check`).
+    from server.services import git_turn_check
+    git_turn = git_turn_check.begin()
     # v0.1.66 (#1120 audit): the turn a refused request option is counted in (param_heal's second strike).
     from arslan.llm import param_heal
     this_run = param_heal.Run()
@@ -915,6 +918,7 @@ async def run_native(**kwargs) -> dict:
         run_trace.record_outside(not known_local)   # INB2: the run's own record (runs.read_outside), the allowlist
         _SENT_IS_FINAL.reset(sent_is_final)
         tool_outputs.conversation.reset(copies_of)
+        await git_turn_check.finish(git_turn, request.conversation_id, request.emit)
 
 
 def _learn_after(request: TurnRequest, state: TurnState, result: dict) -> None:

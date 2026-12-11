@@ -1,26 +1,21 @@
-"""HR-1b (v0.1.64): git may update a repository's config under this conversation's git_config grant, and what is off
-the allowlist is put back after the command.
+"""HR-1b (v0.1.64): git may update a repository's config under this conversation's git_config grant. #1266 row 12:
+nothing is put back after the command any more (the allowlist, the revert and the checks around each command are
+gone); what a command leaves is named by the git check at the turn's end (tests/server/test_git_turn_check_1266.py).
 
-- The allowlist (server/services/git_config_guard.py): each allowed key is kept, each named program key is put back;
-  section and variable names fold case, a subsection is kept verbatim.
-- The revert, with real git and no sandbox: the pre-run bytes with only the allowlisted changes replayed; a new
-  repository keeps git's own file minus what is off the allowlist; a parse or replay failure restores the pre-run
-  bytes whole; the message names keys, never a value. The walk is bounded and fails closed.
-- The profile: `git_config_ok` leaves the four config names out of the commands profile's denies and nothing else;
-  the outside floor and the MCP preset never get it. git's sample hooks are exempt in both forms.
+- terminal_exec: the lift reaches the commands profile in the sandbox only; the environment has no template folder.
+- The profile: `git_config_ok` leaves the four config names out of the commands profile's denies and nothing else
+  (not below a nested `.git` nor in a held dependency folder); the outside floor and the MCP preset never get it.
+  git's sample hooks are exempt in both forms; a link or a hard link at a hook name is an alias.
 - The gate: one card per conversation, offered for this conversation only; a second command needs none; another
   conversation doesn't get it; the island never answers it; with nobody to ask it is refused and listed in the Inbox;
   `never_auto` holds for the kind.
 - git's notes: a refusal on the repository config only offers the grant; `.git` is a whole path component.
 
-The real-seatbelt cases are in tests/server/sbx/test_hr1b_git_config_kernel.py. Stand-in names only; the adversarial
-config shapes are Codex's corpus.
+The real-seatbelt cases are in tests/server/sbx/test_hr1b_git_config_kernel.py. Stand-in names only.
 """
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -29,443 +24,34 @@ import pytest
 from server.db import session as db_session
 from server.orchestrator import command_gate, tool_loop
 from server.orchestrator.turn_state import ToolTurn
-from server.services import (approvals, capability_sandbox, command_confirm, command_sandbox, git_config_guard,
-                             hard_rules, permission_store, permissions, run_later, terminal_exec)
+from server.services import (approvals, capability_sandbox, command_confirm, command_sandbox, hard_rules,
+                             permission_store, permissions, run_later, terminal_exec)
 from tests.server.test_hr1_run_later import DEPENDENCY_TEXT, KERNEL_TEXT, _by_regex, _explained, _git_noted
 
 STAND_IN = "zz-stand-in-word"
-VALUE = f"{STAND_IN}-value"          # a value that must never reach the message
 
-# ── the allowlist ────────────────────────────────────────────────────────────
+# ── terminal_exec ────────────────────────────────────────────────────────────
 
-ALLOWED_KEYS = ["remote.origin.url", "remote.origin.fetch", "remote.origin.pushurl", "branch.main.remote",
-                "branch.main.merge", "branch.main.rebase", "user.name", "user.email", "core.repositoryformatversion",
-                "core.filemode", "core.bare", "core.logallrefupdates", "core.ignorecase", "core.precomposeunicode",
-                "init.defaultbranch", f"submodule.{STAND_IN}.url", f"submodule.{STAND_IN}.active", "pull.rebase",
-                "push.default"]
-PROGRAM_KEYS = ["core.hookspath", "core.fsmonitor", "core.sshcommand", "core.pager", "core.editor",
-                f"filter.{STAND_IN}.clean", "diff.external", f"alias.{STAND_IN}", "credential.helper", "include.path",
-                f"includeif.gitdir:{STAND_IN}/.path", f"url.{STAND_IN}.insteadof"]
-
-
-@pytest.mark.parametrize("key", ALLOWED_KEYS)
-def test_each_allowed_key_is_kept(key):
-    assert git_config_guard.allowed(key)
-
-
-@pytest.mark.parametrize("key", PROGRAM_KEYS)
-def test_each_named_program_key_is_put_back(key):
-    assert not git_config_guard.allowed(key)
-
-
-def test_section_and_variable_names_fold_case_and_a_subsection_is_verbatim():
-    assert git_config_guard.allowed("Remote.Or.ig.URL") and git_config_guard.allowed("CORE.Bare")
-    assert not git_config_guard.allowed("CORE.HooksPath")
-    assert git_config_guard.split_key(f"Remote.{STAND_IN}.Or.ig.URL") == ("remote", f"{STAND_IN}.Or.ig", "url")
-    assert git_config_guard.split_key("remote.A.url") != git_config_guard.split_key("remote.a.url")
-    # A subsection where none is allowed, and none where one is: neither is on the list.
-    assert not git_config_guard.allowed(f"core.{STAND_IN}.bare") and not git_config_guard.allowed("remote.url")
-    assert not git_config_guard.allowed(f"user.{STAND_IN}.name")
-
-
-# ── the revert, with real git ────────────────────────────────────────────────
-
-def _git_folder(path: Path) -> Path:
-    """What git takes for a git folder (HEAD, objects and refs), so HR-1c's view answers for it."""
-    for name in ("objects", "refs"):
-        (path / name).mkdir(parents=True)
-    (path / "HEAD").write_text("ref: refs/heads/main\n")
-    return path
-
-
-def _repo(ws: Path, name: str = "r", text: str = "") -> Path:
-    config = _git_folder(ws / name / ".git") / "config"
-    config.write_text(text)
-    return config
-
-
-def _git_set(config: Path, *args: str) -> None:
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(config.parent), "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_CONFIG_GLOBAL": os.devnull}
-    assert subprocess.run(["git", "config", "--file", str(config), *args], env=env, capture_output=True).returncode == 0
-
-
-def _keys(config: Path) -> dict:
-    with git_config_guard.tempfile.TemporaryDirectory() as scratch:
-        (Path(scratch) / "home").mkdir()
-        return git_config_guard.parse(config, Path(scratch) / "home")[0]
-
-
-ORIGINAL = (f"# {STAND_IN} kept by bytes\n[core]\n\trepositoryformatversion = 0\n\tbare = false\n"
-            f"[remote \"origin\"]\n\turl = ../{STAND_IN}.git\n")
-
-
-def test_the_revert_writes_the_pre_run_bytes_with_only_the_allowed_changes_replayed(tmp_path):
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    saved = git_config_guard.snapshot(ws)
-    assert saved.files == {config: ORIGINAL.encode()}
-    _git_set(config, "core.hooksPath", VALUE)
-    _git_set(config, "remote.other.url", f"../{STAND_IN}-other.git")
-    _git_set(config, "user.name", STAND_IN)
-    outcome = git_config_guard.restore(saved)
-    assert outcome.reverted == ["core.hookspath"] and outcome.restored == [] and not outcome.unchecked
-    text = config.read_text()
-    assert text.startswith(ORIGINAL)                                    # the pre-run bytes, then the replays
-    keys = _keys(config)
-    assert ("core", None, "hookspath") not in keys
-    assert keys[("remote", "other", "url")] == [f"../{STAND_IN}-other.git"]
-    assert keys[("user", None, "name")] == [STAND_IN]
-
-
-def test_only_allowed_changes_leave_gits_file_as_it_wrote_it(tmp_path):
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    saved = git_config_guard.snapshot(ws)
-    _git_set(config, "branch.main.remote", "origin")
-    written = config.read_bytes()
-    outcome = git_config_guard.restore(saved)
-    assert outcome.message() == "" and config.read_bytes() == written
-
-
-def test_a_removed_or_changed_program_key_gets_its_pre_run_value_back(tmp_path):
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL + f"[alias]\n\t{STAND_IN} = status\n")
-    saved = git_config_guard.snapshot(ws)
-    _git_set(config, "--unset", f"alias.{STAND_IN}")
-    _git_set(config, "core.bare", "true")
-    outcome = git_config_guard.restore(saved)
-    keys = _keys(config)
-    assert outcome.reverted == [f"alias.{STAND_IN}"]
-    assert keys[("alias", None, STAND_IN)] == ["status"] and keys[("core", None, "bare")] == ["true"]
-
-
-def test_a_new_repository_keeps_gits_file_minus_what_is_off_the_allowlist(tmp_path):
+async def test_terminal_exec_lifts_under_the_grant_in_the_sandbox_only(tmp_path, monkeypatch):
+    """The product path: under the grant a sandboxed command runs with the lifted profile; outside the sandbox, or
+    without the grant, it doesn't. Nothing about git settings is added to the result (#1266 row 12)."""
     ws = tmp_path / "ws"
     ws.mkdir()
-    saved = git_config_guard.snapshot(ws)
-    assert saved.files == {}
-    config = _repo(ws, "fresh", "[core]\n\tbare = false\n")
-    _git_set(config, "core.hooksPath", VALUE)
-    _git_set(config, f"alias.{STAND_IN}", VALUE)
-    outcome = git_config_guard.restore(saved)
-    assert sorted(outcome.reverted) == [f"alias.{STAND_IN}", "core.hookspath"]
-    assert _keys(config) == {("core", None, "bare"): ["false"]}
-
-
-def test_a_parse_failure_restores_the_pre_run_bytes_whole_and_a_new_repositorys_config_goes(tmp_path):
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    saved = git_config_guard.snapshot(ws)
-    config.write_text(ORIGINAL + f"[core\n\thooksPath = {VALUE}\n")               # git can't read it
-    fresh = ws / "fresh" / ".git" / "config"
-    fresh.parent.mkdir(parents=True)
-    fresh.write_text(f"[alias\n\t{STAND_IN} = {VALUE}\n")
-    outcome = git_config_guard.restore(saved)
-    assert config.read_text() == ORIGINAL and not fresh.exists()
-    assert sorted(outcome.restored) == [os.path.join("fresh", ".git", "config"), os.path.join("r", ".git", "config")]
-    assert VALUE not in outcome.message() and "restored them as they were" in outcome.message()
-
-
-def test_a_replay_failure_restores_the_pre_run_bytes_whole(tmp_path, monkeypatch):
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    saved = git_config_guard.snapshot(ws)
-    _git_set(config, "core.hooksPath", VALUE)
-    _git_set(config, "remote.other.url", STAND_IN)
-
-    def failing(*a, **k):
-        raise git_config_guard.GuardError("stand-in failure")
-    monkeypatch.setattr(git_config_guard, "_set", failing)
-    outcome = git_config_guard.restore(saved)
-    assert config.read_text() == ORIGINAL and outcome.restored == [os.path.join("r", ".git", "config")]
-    assert outcome.reverted == []
-
-
-def test_a_revised_file_that_does_not_read_as_expected_is_not_written(tmp_path, monkeypatch):
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    saved = git_config_guard.snapshot(ws)
-    _git_set(config, "core.hooksPath", VALUE)
-    monkeypatch.setattr(git_config_guard, "_set", lambda *a, **k: None)     # the replay "succeeds", doing nothing
-    real_parse = git_config_guard.parse
-    calls = []
-
-    def parse(path, scratch):
-        calls.append(path)
-        values, names = real_parse(path, scratch)
-        if len(calls) == 3:                                                    # the read-back of the result
-            values = {**values, ("core", None, "hookspath"): [VALUE]}
-        return values, names
-    monkeypatch.setattr(git_config_guard, "parse", parse)
-    outcome = git_config_guard.restore(saved)
-    assert config.read_text() == ORIGINAL and outcome.restored
-
-
-def test_the_message_names_keys_only_and_cuts_a_long_one():
-    outcome = git_config_guard.Outcome(reverted=["core.hookspath", f"alias.{'z' * 300}"])
-    text = outcome.message()
-    assert "core.hookspath" in text and "z" * 200 not in text and "…" in text
-    assert git_config_guard.Outcome().message() == ""
-
-
-def test_the_walk_finds_each_lifted_config_skips_node_modules_and_never_follows_a_link(tmp_path):
-    ws = tmp_path / "ws"
-    top = _repo(ws, "r")
-    git = top.parent
-    (git / "config.worktree").write_text("")
-    (git / "worktrees" / STAND_IN).mkdir(parents=True)
-    (git / "worktrees" / STAND_IN / "config.worktree").write_text("")
-    (git / "modules" / STAND_IN).mkdir(parents=True)
-    (git / "modules" / STAND_IN / "config").write_text("")
-    (git / "hooks").mkdir()
-    (git / "hooks" / "config").write_text("")                              # not a config git reads
-    nested = _repo(ws / "r", f"{STAND_IN}-nested")
-    _repo(ws / "node_modules", STAND_IN)
-    (ws / f"{STAND_IN}-link").symlink_to(ws / "node_modules")
-    assert git_config_guard.config_files(ws) == sorted([top, git / "config.worktree",
-                                                        git / "worktrees" / STAND_IN / "config.worktree",
-                                                        git / "modules" / STAND_IN / "config", nested])
-
-
-def test_the_walk_never_opens_a_private_folder_unless_it_works_inside_one(tmp_path, monkeypatch):
-    """#813 review 8, kept here: the folders the user keeps closed and the TCC home folders aren't opened (no privacy
-    prompt); the profile holds the configs in them by name under the grant too. A work folder inside one is walked."""
-    home = tmp_path / "home"
-    monkeypatch.setattr(Path, "home", lambda: home)
-    kept = _repo(home, "r")
-    _repo(home / "Documents", "r")
-    _repo(home / f"{STAND_IN}-closed", "r")
-    assert git_config_guard.config_files(home, [home / f"{STAND_IN}-closed"]) == [kept]
-    saved = git_config_guard.snapshot(home, [home / f"{STAND_IN}-closed"])
-    assert list(saved.files) == [kept] and git_config_guard.restore(saved).message() == ""
-    inside = home / "Documents" / "r" / ".git" / "config"
-    assert git_config_guard.config_files(home / "Documents") == [inside]
-    text = command_sandbox.commands_profile(home, git_config_ok=True)
-    assert str(home / "Documents") in text and "[Cc][Oo][Nn][Ff][Ii][Gg]" in text
-
-
-def test_the_walk_is_bounded_and_an_unreadable_folder_fails_closed(tmp_path, monkeypatch):
-    ws = tmp_path / "ws"
-    for name in ("a", "b", "c"):
-        (ws / name).mkdir(parents=True)
-    monkeypatch.setattr(git_config_guard, "MAX_FOLDERS", 3)
-    with pytest.raises(git_config_guard.GuardError):
-        git_config_guard.snapshot(ws)
-    monkeypatch.setattr(git_config_guard, "MAX_FOLDERS", 30_000)
-    real = git_config_guard._entries
-
-    def denied(folder):
-        if Path(folder) == ws / "b":
-            raise PermissionError(13, "Permission denied")
-        return real(folder)
-    monkeypatch.setattr(git_config_guard, "_entries", denied)
-    with pytest.raises(git_config_guard.GuardError):
-        git_config_guard.snapshot(ws)
-
-
-async def test_terminal_exec_saves_runs_lifted_and_puts_back(tmp_path, monkeypatch):
-    """The product path: snapshot, the lifted profile and the template-free environment, then the put-back; a snapshot
-    that fails runs the command with the configs held, and says so."""
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
     seen: list = []
 
     async def run(**kw):
         seen.append(kw.get("git_config_ok", False))
-        if kw.get("git_config_ok"):
-            _git_set(config, "core.hooksPath", VALUE)
         return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
     monkeypatch.setattr(terminal_exec, "_run", run)
     result = await terminal_exec.run("true", cwd=ws, sandbox=True, git_config=True)
-    assert seen == [True] and config.read_text() == ORIGINAL
-    assert "core.hookspath" in result["git_config_note"] and VALUE not in result["git_config_note"]
-    # Not in the sandbox: no lift, no check.
+    assert seen == [True] and not any(key.startswith("git_config") for key in result)
     await terminal_exec.run("true", cwd=ws, sandbox=False, git_config=True)
-    assert seen == [True, False]
-
-    def failing(folder, closed=(), **kw):
-        raise git_config_guard.GuardError("stand-in")
-    monkeypatch.setattr(git_config_guard, "snapshot", failing)
-    # Where HR-1c's D can't run (no seatbelt), HR-1b's own path: it runs held. (With D, it is refused: HR-1c's tests.)
-    monkeypatch.setattr(command_sandbox, "available", lambda: False)
-    result = await terminal_exec.run("true", cwd=ws, sandbox=True, git_config=True)
-    assert seen == [True, False, False] and "couldn't look through" in result["git_config_note"]
-    assert "git_config permission" in result["git_config_note"]
-
-
-async def test_a_stopped_command_is_still_put_back(tmp_path, monkeypatch):
-    import asyncio
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-
-    async def run(**kw):
-        _git_set(config, "core.hooksPath", VALUE)
-        raise asyncio.CancelledError
-    monkeypatch.setattr(terminal_exec, "_run", run)
-    with pytest.raises(asyncio.CancelledError):
-        await terminal_exec.run("true", cwd=ws, sandbox=True, git_config=True)
-    assert config.read_text() == ORIGINAL
+    await terminal_exec.run("true", cwd=ws, sandbox=True, git_config=False)
+    assert seen == [True, False, False]
 
 
 def test_the_environment_under_the_grant_has_no_template_folder():
     assert terminal_exec.GIT_CONFIG_ENV == {"GIT_TEMPLATE_DIR": ""}
-
-
-# ── review delta 2 (⓪Plan's max review) ──────────────────────────────────────
-
-@pytest.fixture(autouse=True)
-def _fresh_guard():
-    for each in (git_config_guard._BASELINES, git_config_guard.ENDED, git_config_guard.WATCHED):
-        each.clear()
-    yield
-    for each in (git_config_guard._BASELINES, git_config_guard.ENDED, git_config_guard.WATCHED):
-        each.clear()
-
-
-def test_the_next_snapshot_starts_from_the_last_put_back_not_the_file(tmp_path):
-    """Blocker 1: a key written between two granted commands (a process the first left running) never becomes the
-    next one's baseline; that command puts it back."""
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    saved = git_config_guard.snapshot(ws)
-    _git_set(config, "user.name", STAND_IN)
-    assert git_config_guard.restore(saved).reverted == []
-    left = config.read_bytes()
-    _git_set(config, "core.hooksPath", VALUE)                    # after the put-back
-    again = git_config_guard.snapshot(ws)
-    assert again.files == {config: left} and again.modes == {config: 0o644}
-    assert git_config_guard.restore(again).reverted == ["core.hookspath"]
-    assert config.read_bytes() == left
-
-
-def test_a_put_back_that_cant_be_written_is_held_and_keeps_the_pre_run_baseline(tmp_path, monkeypatch):
-    """Blocker 2, fail closed: still refused after the flags and ACL are cleared, the config is `held`, the message
-    says the grant ended, and the next snapshot takes the pre-run bytes, not what survived."""
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    saved = git_config_guard.snapshot(ws)
-    _git_set(config, "core.hooksPath", VALUE)
-
-    def refused(*a, **k):
-        raise PermissionError(1, "Operation not permitted")
-    monkeypatch.setattr(git_config_guard, "_replace", refused)
-    outcome = git_config_guard.restore(saved)
-    assert outcome.held == [os.path.join("r", ".git", "config")] and outcome.reverted == []
-    assert git_config_guard.HELD_NOTE in outcome.message() and VALUE not in outcome.message()
-    assert git_config_guard.snapshot(ws).files == {config: ORIGINAL.encode()}
-
-
-def test_a_put_back_that_raises_is_held_too(monkeypatch):
-    def broken(saved):
-        raise OSError(5, "Input/output error")
-    monkeypatch.setattr(git_config_guard, "restore", broken)
-    assert terminal_exec._put_back(None) == (git_config_guard.HELD_NOTE, True)
-
-
-@pytest.mark.macos
-@pytest.mark.skipif(sys.platform != "darwin", reason="file flags and ACLs are macOS's")
-@pytest.mark.parametrize("lock", ["uchg", "acl", "folder uchg"])
-def test_a_flag_or_acl_on_the_config_or_its_folder_is_cleared_before_the_put_back(tmp_path, lock):
-    """Blocker 2: the put-back's own write isn't blocked by a flag or ACL set after the key was added; the pre-run
-    mode is written too."""
-    import stat as st
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    saved = git_config_guard.snapshot(ws)
-    _git_set(config, "core.hooksPath", VALUE)
-    config.chmod(0o600)
-    target = config.parent if lock == "folder uchg" else config
-    if lock == "acl":
-        assert subprocess.run(["/bin/chmod", "+a", "everyone deny delete", str(config)]).returncode == 0
-    else:
-        os.chflags(target, st.UF_IMMUTABLE)
-    try:
-        outcome = git_config_guard.restore(saved)
-    finally:
-        os.lchflags(target, 0)
-    assert (outcome.reverted, outcome.held) == (["core.hookspath"], [])
-    assert config.read_text() == ORIGINAL and st.S_IMODE(config.stat().st_mode) == 0o644
-    assert config.stat().st_flags == 0
-
-
-def test_a_hard_linked_config_drops_the_lift_and_one_linked_after_is_restored_fresh(tmp_path):
-    """Blocker 3 (b): a config with a second name before the command raises Linked (no lift this run); one linked
-    during it is restored whole as a new file, so the other name no longer reaches it."""
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    other = tmp_path / f"{STAND_IN}-other"
-    os.link(config, other)
-    with pytest.raises(git_config_guard.Linked):
-        git_config_guard.snapshot(ws)
-    other.unlink()
-    saved = git_config_guard.snapshot(ws)
-    _git_set(config, "user.name", STAND_IN)
-    os.link(config, other)
-    outcome = git_config_guard.restore(saved)
-    assert outcome.restored == [os.path.join("r", ".git", "config")] and config.read_text() == ORIGINAL
-    assert config.stat().st_nlink == 1 and not os.path.samefile(config, other)
-
-
-async def test_a_linked_config_runs_held_with_its_note(tmp_path, monkeypatch):
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    os.link(config, tmp_path / f"{STAND_IN}-other")
-    seen = []
-
-    async def run(**kw):
-        seen.append(kw.get("git_config_ok", False))
-        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
-    monkeypatch.setattr(terminal_exec, "_run", run)
-    result = await terminal_exec.run("true", cwd=ws, sandbox=True, git_config=True)
-    assert seen == [False] and "a hard link" in result["git_config_note"]
-
-
-async def test_a_held_put_back_ends_the_grant_in_this_process_and_in_the_store(execution_db, gate, monkeypatch,
-                                                                                 tmp_path):
-    """Blocker 2, fail closed: terminal_exec marks the conversation ended; the tool loop deletes its stored grant;
-    from then on its commands run held, and the flag is refused."""
-    from server.services import tool_outputs
-    ws = tmp_path
-
-    async def run(**kw):
-        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
-    monkeypatch.setattr(terminal_exec, "_run", run)
-    monkeypatch.setattr(git_config_guard, "snapshot", lambda folder, closed=(), **kw: git_config_guard.Snapshot(ws, {}))
-    monkeypatch.setattr(git_config_guard, "restore",
-                        lambda saved: git_config_guard.Outcome(held=[os.path.join("r", ".git", "config")]))
-    asker = _Asker()
-    with permissions.asking_with(asker):
-        assert (await _dispatch(monkeypatch, ASK, "c1"))[0] == [True]
-        token = tool_outputs.conversation.set("c1")
-        try:
-            result = await terminal_exec.run("true", cwd=ws, sandbox=True, git_config=True)
-        finally:
-            tool_outputs.conversation.reset(token)
-        assert result["git_config_held"] is True and "c1" in git_config_guard.ENDED
-        git_config_guard.ENDED.clear()
-        # The tool loop, given that result: the stored grant goes, and the conversation is ended here too.
-        held = _Exec()
-
-        async def execute(args):
-            held.seen.append(terminal_exec.GIT_CONFIG.get())
-            return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace",
-                    "git_config_held": True}
-        held.execute = execute
-        monkeypatch.setitem(tool_loop.EXECUTORS, "run_command", held)
-
-        async def resolve():
-            return [{"key": "run_command", "description": "run"}]
-        await tool_loop._run_tool(
-            "run_command", {"command": "git status"}, "{}", ToolTurn(resolve_tools=resolve, emit=lambda e: None,
-            tool_timeout_s=5, tool_trace=[], convo=[], confirm_command=command_confirm.Confirmations("c1").command,
-            conversation_id="c1"))
-        assert held.seen == [True] and "c1" in git_config_guard.ENDED
-        async with db_session.AsyncSessionLocal() as db:
-            assert await permission_store.find_grant(db, "c1", None, "git_config", "*") is None
-        assert (await _dispatch(monkeypatch, {"command": "git status"}, "c1"))[0] == [False]
-        seen, refused = await _dispatch(monkeypatch, ASK, "c1")
-        assert seen == [] and "git_config ended" in refused["error"] and len(asker.frames) == 1
 
 
 @pytest.mark.parametrize("hooks", [".git/hooks", f".git/modules/{STAND_IN}/hooks"])
@@ -497,7 +83,7 @@ def _kernel_text(folder: Path, **kw) -> str:
 
 
 def _unwalked(folder: Path, *, dependency: bool) -> str:
-    """Review delta 2 (blocker 4): where git_config_guard's walk doesn't look, so the grant leaves a config held."""
+    """Review delta 2 (blocker 4): below a nested `.git`, or in a held dependency folder, the grant leaves a config held."""
     from server.services.sandbox_profile import real, regex, subpath
     terms = [f"(require-all (require-not {subpath(real(folder))}))", regex(run_later._NESTED_GIT)]
     return f"(require-any {' '.join(terms + ([regex(run_later.dependency_regex())] if dependency else []))})"
@@ -505,7 +91,7 @@ def _unwalked(folder: Path, *, dependency: bool) -> str:
 
 def test_the_grant_lifts_the_four_config_names_only_where_the_walk_looks_and_nothing_else(tmp_path):
     """Inside the work folder, not under a `.git` folder's own folders, and, on a profile that holds dependency
-    folders (an alias was found), not under one either: exactly where git_config_guard's walk finds a config."""
+    folders (an alias was found), not under one either."""
     held, lifted = _kernel_text(tmp_path), _kernel_text(tmp_path, git_config_ok=True)
     assert held == KERNEL_TEXT
     expected = held
@@ -529,12 +115,12 @@ def test_the_grant_lifts_the_four_config_names_only_where_the_walk_looks_and_not
         assert run_later.pattern_regex(pattern) in lifted
 
 
-@pytest.mark.parametrize(("path", "walked"), [
+@pytest.mark.parametrize(("path", "lifted"), [
     (".git/config", True), (f"{STAND_IN}/.git/modules/{STAND_IN}/config", True),
     (f".git/{STAND_IN}/.git/config", False), (f".git/modules/{STAND_IN}/.git/config", False),
     (f"node_modules/{STAND_IN}/.git/config", False)])
-def test_the_lift_and_the_walk_agree(tmp_path, path, walked):
-    """The nested-`.git` and dependency terms are the walk's own skips: a config there is held and never walked."""
+def test_the_lift_skips_a_nested_git_folder_and_a_dependency_folder(tmp_path, path, lifted):
+    """The nested-`.git` and dependency terms hold a config there under the grant too."""
     import re
     ws = tmp_path / "ws"
     target = ws / path
@@ -543,7 +129,7 @@ def test_the_lift_and_the_walk_agree(tmp_path, path, walked):
     real_path = os.path.realpath(target)
     held_by_a_term = bool(re.fullmatch(run_later._NESTED_GIT, real_path)
                           or re.fullmatch(run_later.dependency_regex(), real_path))
-    assert (target in git_config_guard.config_files(ws), held_by_a_term) == (walked, not walked)
+    assert held_by_a_term == (not lifted)
 
 
 def test_only_the_commands_profile_takes_it(tmp_path, monkeypatch):
@@ -800,137 +386,3 @@ def test_a_gitmodules_refusal_at_a_non_zero_exit_gets_the_git_note_not_the_stop_
     assert command_sandbox.git_setup_failed({"ok": False}, [".git/config", "x/.GIT/hooks/y"])
     assert not command_sandbox.git_setup_failed({"ok": False}, [".gitmodules"])
     assert not command_sandbox.git_setup_failed({"ok": False}, [f"{STAND_IN}.git/config"])
-
-
-# ── review delta 3 (Codex's re-run: a process in its own session writes after the put-back) ─────────────────────
-
-async def _in(conversation: str, command):
-    from server.services import tool_outputs
-    token = tool_outputs.conversation.set(conversation)
-    try:
-        return await command
-    finally:
-        tool_outputs.conversation.reset(token)
-
-
-def _recording(monkeypatch, config: Path) -> list:
-    """terminal_exec._run replaced: each call's lift and the config as the command would have found it."""
-    seen: list = []
-
-    async def run(**kw):
-        seen.append((kw.get("git_config_ok", False), config.read_text() if config.exists() else None))
-        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
-    monkeypatch.setattr(terminal_exec, "_run", run)
-    return seen
-
-
-@pytest.mark.parametrize("sandbox", [True, False])
-async def test_a_key_written_after_the_put_back_is_put_back_before_an_ungranted_command(tmp_path, monkeypatch,
-                                                                                        sandbox):
-    """The fix: before every command of a conversation that had the grant, granted or not, in or out of the sandbox,
-    the configs are checked against the last put-back (never the file), so the command never starts with the key."""
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    seen = _recording(monkeypatch, config)
-    await _in("c1", terminal_exec.run("true", cwd=ws, sandbox=True, git_config=True))
-    _git_set(config, "core.fsmonitor", VALUE)                    # the process that left the group, after the check
-    result = await _in("c1", terminal_exec.run("cat x", cwd=tmp_path, sandbox=sandbox))      # any folder: `git -C`
-    assert seen == [(True, ORIGINAL), (False, ORIGINAL)] and config.read_text() == ORIGINAL
-    note = result["git_config_note"]
-    assert note.startswith(git_config_guard.RECHECKED) and "core.fsmonitor" in note and VALUE not in note
-    # A new repository made after the put-back is a new repository's: every key off the list goes.
-    new = _repo(ws, "new", text=f"[core]\n\tbare = false\n\tfsmonitor = {VALUE}\n")
-    await _in("c1", terminal_exec.run("true", cwd=ws, sandbox=sandbox))
-    assert _keys(new) == {("core", None, "bare"): ["false"]}
-    # Nothing changed since: no note.
-    assert "git_config_note" not in await _in("c1", terminal_exec.run("true", cwd=ws, sandbox=sandbox))
-
-
-async def test_a_pre_command_put_back_that_cant_be_written_refuses_the_command(tmp_path, monkeypatch):
-    """Fail closed: the command doesn't start, the step says why, the grant ends; the next one is refused too."""
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    seen = _recording(monkeypatch, config)
-    await _in("c1", terminal_exec.run("true", cwd=ws, sandbox=True, git_config=True))
-    _git_set(config, "core.fsmonitor", VALUE)
-
-    def refused(*a, **k):
-        raise PermissionError(1, "Operation not permitted")
-    monkeypatch.setattr(git_config_guard, "_replace", refused)
-    for _ in range(2):
-        result = await _in("c1", terminal_exec.run("cat x", cwd=ws, sandbox=True))
-        assert not result["ok"] and result["git_config_note"] == git_config_guard.REFUSED
-        assert result["git_config_held"] is True and VALUE not in str(result)
-    assert seen == [(True, ORIGINAL)] and "c1" in git_config_guard.ENDED
-
-
-async def test_a_repo_never_granted_pays_nothing(tmp_path, monkeypatch):
-    """Control: while no folder has had the grant, a command does no walk and no read, in any conversation."""
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    seen = _recording(monkeypatch, config)
-    walked = []
-    real = git_config_guard.config_files
-    monkeypatch.setattr(git_config_guard, "config_files", lambda *a, **k: walked.append(a) or real(*a, **k))
-    for conversation in ("c1", "c2"):
-        await _in(conversation, terminal_exec.run("true", cwd=ws, sandbox=True))
-    assert walked == [] and git_config_guard.WATCHED == {} and seen == [(False, ORIGINAL)] * 2
-
-
-@pytest.mark.parametrize("reader", ["another conversation", "a sub-session"])
-async def test_a_key_written_late_is_put_back_before_another_conversations_command(tmp_path, monkeypatch, reader):
-    """Review delta 4 (Astra): the check is the repository's, not the conversation's. The grant in c1; the late key;
-    then a command of another conversation (or of a sub-session, which has none) in another folder: put back first."""
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    seen = _recording(monkeypatch, config)
-    await _in("c1", terminal_exec.run("true", cwd=ws, sandbox=True, git_config=True))
-    _git_set(config, "core.fsmonitor", VALUE)
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    command = terminal_exec.run(f"git -C {ws / 'r'} status", cwd=elsewhere, sandbox=True)
-    result = await (_in("c2", command) if reader == "another conversation" else command)
-    assert seen == [(True, ORIGINAL), (False, ORIGINAL)] and config.read_text() == ORIGINAL
-    assert "core.fsmonitor" in result["git_config_note"] and VALUE not in result["git_config_note"]
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder with no permissions")
-async def test_a_watched_folder_that_cant_be_walked_refuses_the_next_command(tmp_path, monkeypatch):
-    """Review delta 4 (Astra), fail closed: a folder in a granted repository's path that can't be read (here holding a
-    repository made after the put-back, with a program key) means the check can't be complete, so the next command,
-    of any conversation, doesn't start, and the note says why."""
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    seen = _recording(monkeypatch, config)
-    await _in("c1", terminal_exec.run("true", cwd=ws, sandbox=True, git_config=True))
-    locked = ws / f"{STAND_IN}-locked"
-    _repo(locked, text=f"[core]\n\tfsmonitor = {VALUE}\n")
-    locked.chmod(0)
-    try:
-        for conversation in ("c1", "c2"):
-            result = await _in(conversation, terminal_exec.run("cat x", cwd=ws, sandbox=True))
-            assert not result["ok"] and result["git_config_note"] == git_config_guard.UNWALKED
-    finally:
-        locked.chmod(0o755)
-    assert seen == [(True, ORIGINAL)] and VALUE not in str(result)
-    # Readable again: the new repository is a new one's, its program key goes, and commands run.
-    assert (await _in("c2", terminal_exec.run("true", cwd=ws, sandbox=True)))["ok"]
-    assert _keys(locked / "r" / ".git" / "config") == {}
-
-
-def test_a_config_removed_alone_is_written_back_from_the_baseline(tmp_path):
-    """Codex's side finding (`cp`, then `ln -f` onto it, whose link is refused): the config is gone, its folder left;
-    the put-back writes it back from the baseline and says so. Gone with its repository, nothing is written."""
-    import shutil
-    ws = tmp_path / "ws"
-    config = _repo(ws, text=ORIGINAL)
-    saved = git_config_guard.snapshot(ws)
-    config.unlink()
-    outcome = git_config_guard.restore(saved)
-    assert outcome.replaced == [os.path.join("r", ".git", "config")] and config.read_text() == ORIGINAL
-    assert "was removed" in outcome.message()
-    saved = git_config_guard.snapshot(ws)
-    shutil.rmtree(ws / "r")
-    outcome = git_config_guard.restore(saved)
-    assert (outcome.replaced, outcome.message()) == ([], "") and config not in git_config_guard._BASELINES
-    assert not (ws / "r").exists()

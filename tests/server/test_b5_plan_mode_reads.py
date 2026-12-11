@@ -170,7 +170,7 @@ def plan_mode(execution_db, monkeypatch, tmp_path):
     monkeypatch.setattr(checkpoints, "ensure", ensure)
     # Every stage after plan mode's, each card, and each way to list or record a decision: none is entered.
     for owner, name in [(command_gate, n) for n in (
-            "_where_it_runs", "_card", "_outside_card", "_command_card", "_git_config", "_git_include",
+            "_where_it_runs", "_card", "_outside_card", "_command_card", "_git_config",
             "_git_refused_card", "_app_data", "_network", "_network_after_outside_content", "_outside_grant",
             "_unattended", "_runs_offline_unread")] + [(permissions, "decide"), (permissions, "standing"),
                                                        (permissions, "note_standing")]:
@@ -219,7 +219,6 @@ BRANCHES = {
     "the network after outside content": ({"command": 'rg "https://api.example.com" src/'}, "runs"),
     "a url in a search": ({"command": 'git log --grep "https://example.com/issue"'}, "runs"),
     "a launchctl read verb": ({"command": "launchctl list"}, "runs"),
-    "the git_include card (a marked repository)": ({"command": "git status"}, "runs"),
     "the git_refused card (a refusal earlier)": ({"command": "git commit -m stand-in"}, "runs"),
 }
 

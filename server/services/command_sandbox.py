@@ -658,11 +658,12 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     file, inside this folder, and readable. The install (CAP7 / HOOK-3) must refuse hard links in plugin folders.
 
     HR-1b: `git_config_ok`, the git_config grant, lifts the config names (`run_later.GIT_CONFIG`) where
-    git_config_guard's walk looks, links, flags and ACLs still denied. Nothing else changes; never the outside floor.
+    the work folder's own walk reaches (`run_later.kernel_filters`), links, flags and ACLs still denied. Nothing else
+    changes; never the outside floor. #1266 row 12: nothing is put back after the command any more.
 
     SBX-10: `walk_root`, for a sub-session's command, is its commander's workspace (pinned by `wrapper`): HR-1's walk
     and hooksPath read cover all of it (`run_later_folders(walk_roots=...)`), writes stay in `workspace`. The
-    git_config lift stays where git_config_guard looks (`workspace`), never the rest of `walk_root`.
+    git_config lift stays in `workspace`, never the rest of `walk_root`.
 
     SBX-5b: `open_once`, one closed folder (an app's listed folder, `app_data_entry`) reopened read-only for this one
     command, set only by the user's click on that command's once-only `app_data` card and never stored. One

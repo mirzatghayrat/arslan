@@ -377,9 +377,10 @@ def _git_config_request(why: str = ""):
     from server.services import permissions
     return permissions.Request(
         kind="git_config", target="*", title="Let git update this repository's settings?",
-        detail=("For the rest of this conversation, in the working folder: upstreams, remotes, user.name and "
-                "user.email. Settings that name programs (hooks, editors, filters, aliases) are put back after each "
-                "command."),
+        detail=("For the rest of this conversation, commands in the sandbox may change the git settings of the "
+                "repositories in the working folder, and git can make new repositories there (clone, init). That "
+                "includes settings that name a program git runs later (core.hooksPath, core.fsmonitor, filters, "
+                "aliases): Arslan doesn't put any back. Hooks themselves stay closed to commands."),
         model_title="Let git update this repository's settings (git_config) in this conversation?", why=why)
 
 
@@ -387,12 +388,7 @@ async def _git_config(args: dict, conversation_id: str | None) -> bool | dict:
     """HR-1b: whether this command runs under the git_config grant (stored: every sandboxed command, no card; a failed
     lookup is none), or the refusal the model reads. Otherwise only `git_config: true` with a why asks: one card."""
     from server.orchestrator import untrusted as _untrusted
-    from server.services import background_jobs, git_config_guard, permissions
-    if (conversation_id or "") in git_config_guard.ENDED:      # review delta 2: a put-back failed here
-        await end_git_config(conversation_id)
-        return False if args.get("git_config") is not True else {
-            "ok": False, "external": False, "executed": False, "error": "git_config ended in this conversation (a "
-            "put-back failed after an earlier command). Tell the user which settings to change instead."}
+    from server.services import background_jobs, permissions
     context = permissions.Context(conversation_id, job_id=background_jobs._inside_job.get())
     request = _git_config_request()
     try:
@@ -413,58 +409,6 @@ async def _git_config(args: dict, conversation_id: str | None) -> bool | dict:
     if decision.allowed:
         return True
     return {"ok": False, "error": decision.model_text or "the user did not let git update this repository's settings"}
-
-
-async def end_git_config(conversation_id: str | None) -> None:
-    """HR-1b review delta 2: a put-back failed. No lift again here (ENDED) nor after a restart (the grant deleted)."""
-    import logging
-    from server.db import session as db_session
-    from server.services import git_config_guard, permission_store
-    git_config_guard.ENDED.add(conversation_id or "")
-    try:
-        async with db_session.AsyncSessionLocal() as db:
-            grant = await permission_store.find_grant(db, conversation_id, None, "git_config", "*")
-            if grant is not None and await permission_store.delete_conversation_grant(db, grant.id):
-                await db.commit()
-    except Exception:  # noqa: BLE001 — ENDED holds the configs in this process either way
-        logging.getLogger(__name__).warning("ending the git_config grant failed", exc_info=True)
-
-
-async def _git_include(command: str, conversation_id: str | None) -> dict | None:
-    """HR-1c: a git command in a repository whose effective settings changed through an included file outside the
-    working folder during an earlier command (git_config_guard.mark) asks first: one card, this time only (kind
-    `git_include`, never automatic; the island never answers it; with nobody to ask it is refused and listed in the
-    Inbox). A yes clears the mark, a no keeps it. The working folder is read only when this conversation has a mark;
-    unknown, every mark counts. None: it runs."""
-    from server.services import background_jobs, git_config_guard, permissions
-    if not (git_config_guard.runs_git(command) and git_config_guard.marked(conversation_id, None)):
-        return None
-    from pathlib import Path
-    from server.db import session as db_session
-    from server.services import settings_service
-    try:
-        async with db_session.AsyncSessionLocal() as db:
-            folder = await settings_service.workspace_dir(db)
-    except Exception:  # noqa: BLE001 — fails closed: an unknown folder means every mark counts
-        folder = None
-    repos = git_config_guard.marked(conversation_id, Path(folder) if folder else None)
-    if not repos:
-        return None
-    request = permissions.Request(
-        kind="git_include", target="git_include:" + str(min(repos)),
-        title="Run git where its settings changed through a file outside the working folder?",
-        detail=(f"{command[:300]}\n\nDuring an earlier command, git settings that can name programs changed through "
-                "an included file outside the working folder: "
-                + "; ".join(f"{top}: {said}" for top, said in sorted(repos.items()))[:1500]),
-        model_title="Run git in a repository whose settings changed through an included file outside the working "
-                    "folder?", conversation_ok=False, once_only=True)
-    decision = await permissions.decide(request, permissions.Context(
-        conversation_id, job_id=background_jobs._inside_job.get()))
-    if decision.allowed:
-        git_config_guard.unmark(conversation_id, repos)
-        return None
-    return {"ok": False, "error": decision.model_text or "the user did not let git run in a repository whose "
-                                                          "settings changed through a file outside the working folder"}
 
 
 #: HR-2b: a `git add` or `git commit` in the text, generously (a false positive is one more card in a marked
@@ -681,9 +625,6 @@ async def _stages(args: dict, turn: ToolTurn, judging: bool, mode: str) -> dict 
     git_config = await _git_config(args, turn.conversation_id) if draft.confined and not draft.run_outside else False
     if isinstance(git_config, dict):
         return git_config
-    refused = await _git_include(command, turn.conversation_id)         # HR-1c: in the sandbox or out
-    if refused is not None:
-        return refused
     refused = await _git_refused_card(command, turn.conversation_id)    # HR-2b
     if refused is not None:
         return refused

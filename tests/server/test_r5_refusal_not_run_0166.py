@@ -151,7 +151,6 @@ async def _passes(*_args, **_kw):
 
 @pytest.mark.parametrize("stage,value", [
     pytest.param("_git_config", _refused, id="git_config"),
-    pytest.param("_git_include", _refused, id="git_include"),
     pytest.param("_git_refused_card", _refused, id="git_refused"),
     pytest.param("_app_data", _refused, id="app_data"),
 ])

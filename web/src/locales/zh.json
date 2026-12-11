@@ -1518,6 +1518,23 @@
     "namedDevice": "{{name}}（{{addresses}}）",
     "cardGone": "这张卡已经失效了，可以在设置里加这台设备。"
   },
+  "gitHooksCard": {
+    "title": "{{folder}} 里有新的 git 钩子或仓库",
+    "body": "这一轮里有命令新建或改了下面这些。下次你或命令在那个仓库里用 git 时，git 会以你的权限运行钩子。Arslan 没有移动或改动任何东西。你看过之前，先别自己在那个仓库里运行 git。",
+    "partial": "Arslan 没能看完所有文件夹（{{why}}），可能还有别的。",
+    "kind_repository": "新仓库",
+    "kind_hook": "钩子",
+    "kind_hooks_link": "钩子文件夹是个链接",
+    "kind_pointer": "让 git 指向别的文件夹",
+    "kind_hooks_path": "设置了 core.hooksPath",
+    "keep": "留着",
+    "keepHint": "什么都不变。除非它们再变，Arslan 不会再问。",
+    "delete": "我来删",
+    "deleteHint": "Arslan 什么都不删。你自己删；删掉之前，这个文件夹里每轮跑过命令后，这张卡都会再出现。",
+    "kept": "已留着。除非它们再变，Arslan 不会再问。",
+    "deleting": "Arslan 什么都没删。删掉之前，这个文件夹里每轮跑过命令后，这张卡都会再出现。",
+    "gone": "这张卡已经失效了。"
+  },
   "modes": {
     "pillAria": "权限模式：{{label}}",
     "plan": "计划",

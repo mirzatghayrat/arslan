@@ -28,7 +28,7 @@ import re
 from pathlib import Path
 
 from server.orchestrator import untrusted
-from server.services import git_config_guard, shell_grammar, terminal_policy
+from server.services import git_read, shell_grammar, terminal_policy
 
 _SERVER = Path(__file__).resolve().parent.parent
 _TEXT_PATH = _SERVER / "resources/card-purposes.json"
@@ -703,7 +703,7 @@ def _summed(nodes: list[dict], depth: int, work: dict, once: dict[int, int] | No
 
 def shown(value):
     """HR-3, the one point where a typed url's credentials come off on their way to a card: its userinfo is removed
-    (`git_config_guard.without_credentials`: a `scheme://` url's `user:pass@`, a token alone, a plain ssh user; an
+    (`git_read.without_credentials`: a `scheme://` url's `user:pass@`, a token alone, a plain ssh user; an
     scp-like `user@host:path` stays as written), and nothing else changes. A str is a title's param, a list a touches
     row, and a reading is both: each text param of its purpose (an inner purpose's too) and each touches item, listed
     once. `summarize` returns every reading through it, whichever step read the line, so a reading added later can't
@@ -716,9 +716,9 @@ def shown(value):
     joined to it with its `//` collapsed, `_rebase`); the command as typed, which the Mac card shows whole; and in a
     reason or a label, a credential that isn't a url's userinfo (`shown_words`)."""
     if isinstance(value, str):
-        return git_config_guard.without_credentials(value)
+        return git_read.without_credentials(value)
     if isinstance(value, list):
-        return [git_config_guard.without_credentials(item) for item in value]
+        return [git_read.without_credentials(item) for item in value]
     return {**value, "purpose": _shown_purpose(value["purpose"]), "touches": _unique(shown(list(value["touches"])))}
 
 

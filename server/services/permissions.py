@@ -50,7 +50,6 @@ KINDS = frozenset({"command", "folder", "outside", "send", "destructive", "syste
                    "mcp_tool", "other_agent", "capability", "schedule", "remote",
                    "workspace_write", "network", "git_config",
                    "run_later",    # HR-2a: a file tool's write into a file that runs later (once only)
-                   "git_include",   # HR-1c: git after an included file outside the working folder changed
                    "git_refused",   # HR-2b: git add/commit after git's refusal left the tree half updated
                    "app_data"})     # SBX-5b: another app's listed private data, one read or command (once only)
 #: What an answer may store (`remember_as`, `grant_as`) is one of `KINDS` or one of these: kinds
@@ -83,8 +82,7 @@ _TASK_FIRST = frozenset({"app", "shortcut", "site"})
 # card (`network:*`) still never does, since no request for it carries an `always_label`.
 _NEVER_ALWAYS = (_ONCE_ONLY
                  | frozenset({"destructive", "screen", "workspace_write", "schedule", "site", "shortcut",
-                              "mcp_tool", "outside", "git_config",  # S1: no "Always" for an MCP tool in this release
-                              "git_include"}))   # HR-1c: its card is this time only (`once_only`, command_gate)
+                              "mcp_tool", "outside", "git_config"}))  # S1: no "Always" for an MCP tool in this release
 # S4a (⓪Plan review, fix 1): kinds whose "In this conversation" only a Mac window may give. The Inbox lists every
 # conversation's cards, a background job's too: a click there must not let every later command of a conversation
 # the user is not looking at out of the sandbox, past a restart. Elsewhere such a yes is this time.
@@ -126,10 +124,10 @@ _LIVE_GRANT_TARGETS = {
     "app": bool, "site": bool, "shortcut": bool,                           # a bundle id, an origin, a name
 }
 #: Kinds no current request is granted for, besides `_ONCE_ONLY`: `destructive` is asked once only (the MCP card), and
-#: nothing builds a `folder`, `send` or `screen` request; HR-1c's `git_include` is asked once only too. A grant of one
+#: nothing builds a `folder`, `send` or `screen` request. A grant of one
 #: of these, of a kind outside KINDS, or of a target not above (a 0.1.61–0.1.62 rule card's `command` /
 #: `rules:<rules>`) is dead.
-_NEVER_GRANTED = frozenset({"destructive", "folder", "send", "screen", "git_include"})
+_NEVER_GRANTED = frozenset({"destructive", "folder", "send", "screen"})
 # Every kind is classified, so a kind added later must say whether its grants are read before the page can hide them.
 if set(_LIVE_GRANT_TARGETS) | _ONCE_ONLY | _NEVER_GRANTED != KINDS or set(_LIVE_GRANT_TARGETS) & (_ONCE_ONLY | _NEVER_GRANTED):
     raise AssertionError("every kind is exactly one of: live grant targets, once only, never granted")

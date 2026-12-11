@@ -81,7 +81,7 @@ SAMPLE_HOOKS: dict[str, str] = {".git/hooks/**": ".git/hooks/*.sample",
                                 ".git/modules/*/hooks/**": ".git/modules/*/hooks/*.sample"}
 
 #: HR-1b (ruling 2): the config names the git_config grant lifts in the commands profile only (`kernel_filters`), and
-#: nothing else; git_config_guard puts back what changed past its allowlist. The file tools keep them (`matches`).
+#: nothing else (#1266 row 12: nothing is put back after it any more). The file tools keep them (`matches`).
 GIT_CONFIG: tuple[str, ...] = (".git/config", ".git/config.worktree", ".git/worktrees/*/config.worktree",
                                ".git/modules/*/config")
 
@@ -215,7 +215,7 @@ def dependency_regex() -> str:
     return "^.*/(" + "|".join(map(_component, DEPENDENCY_FOLDERS)) + ")/.*$"
 
 
-#: HR-1b (review delta 2): a path below a `.git` folder's own `.git` folder, which git_config_guard's walk doesn't open.
+#: HR-1b (review delta 2): a path below a `.git` folder's own `.git` folder, where the grant lifts nothing.
 _NESTED_GIT = "^.*/" + _component(".git") + "/(.*/)?" + _component(".git") + "/.*$"
 
 
@@ -417,10 +417,10 @@ def kernel_filters(folders: Iterable[Path], *, roots: Iterable[Path] = (),
     Each name is wrapped to exempt dependency folders only when `exempts` holds for the real paths of `folders`
     and `roots` (an MCP server's own folder) and not `aliased` (#813 review 9: the walk found a held name that links
     out of its folder, or couldn't finish); otherwise it is the bare regex. HR-1b: a hooks name exempts SAMPLE_HOOKS
-    unless `aliased`; `git_config_ok` lifts GIT_CONFIG only where git_config_guard's walk looks (in `folders`, not in
+    unless `aliased`; `git_config_ok` lifts GIT_CONFIG only in `folders` (not in
     a held dependency folder nor below a nested `.git`; at a link's target it stays held). Built from constants.
     SBX-10: `walk_roots` (a sub-session's commander's workspace) count for the exemption and have their hooksPath
-    targets held, but lift nothing: the git_config lift stays in `folders`, where the guard looks."""
+    targets held, but lift nothing: the git_config lift stays in `folders`."""
     from server.services.sandbox_profile import real, regex, subpath
     folders, walk_roots = list(folders), list(walk_roots)
     unless = ([f"(require-not {regex(dependency_regex())})"]

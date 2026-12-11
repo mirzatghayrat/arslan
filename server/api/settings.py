@@ -533,3 +533,19 @@ async def answer_sandbox_card(card_id: str, body: SandboxCardAnswer, db: AsyncSe
     return {"devices": devices}
 
 
+class GitCardAnswer(BaseModel):
+    keep: bool
+
+
+@router.post("/sandbox/git-cards/{card_id}", response_model=dict)
+async def answer_git_card(card_id: str, body: GitCardAnswer) -> dict:
+    """#1266 row 12: the user's click on a turn's git hooks card, bound to that card: "Keep it" (`keep`) or "I'll
+    delete it". Nothing is deleted or moved either way (`git_turn_check.answer`); 404 when no such card waits."""
+    from server.services import git_turn_check
+    try:
+        git_turn_check.answer(card_id, body.keep)
+    except git_turn_check.NotPending:
+        raise HTTPException(status_code=404, detail={"code": "not_pending"}) from None
+    return {"ok": True}
+
+

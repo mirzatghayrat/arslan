@@ -1518,6 +1518,23 @@
     "namedDevice": "{{name}} ({{addresses}})",
     "cardGone": "This card is no longer valid. You can add the device in Settings."
   },
+  "gitHooksCard": {
+    "title": "New git hooks or repositories in {{folder}}",
+    "body": "A command in this turn added or changed these. Git runs a hook with your rights the next time you or a command uses git in that repository. Arslan didn't move or change anything. Until you've looked, don't run git in that repository yourself.",
+    "partial": "Arslan couldn't look through every folder ({{why}}), so there may be more.",
+    "kind_repository": "New repository",
+    "kind_hook": "Hook",
+    "kind_hooks_link": "Hooks folder is a link",
+    "kind_pointer": "Points git to another folder",
+    "kind_hooks_path": "Sets core.hooksPath",
+    "keep": "Keep it",
+    "keepHint": "Nothing changes. Arslan won't ask about these again unless they change.",
+    "delete": "I'll delete it",
+    "deleteHint": "Arslan deletes nothing. Delete them yourself; until they're gone, this card comes back at the end of each turn that runs a command in this folder.",
+    "kept": "Kept. Arslan won't ask about these again unless they change.",
+    "deleting": "Arslan deleted nothing. Until they're gone, this card comes back at the end of each turn that runs a command in this folder.",
+    "gone": "This card is no longer valid."
+  },
   "modes": {
     "pillAria": "Permission mode: {{label}}",
     "plan": "Plan",

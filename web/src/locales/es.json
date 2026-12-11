@@ -1518,6 +1518,23 @@
     "namedDevice": "{{name}} ({{addresses}})",
     "cardGone": "Esta tarjeta ya no es válida. Puedes añadir el dispositivo en Ajustes."
   },
+  "gitHooksCard": {
+    "title": "Hooks o repositorios de git nuevos en {{folder}}",
+    "body": "Un comando de este turno los creó o cambió. Git ejecuta un hook con tus permisos la próxima vez que tú o un comando uséis git en ese repositorio. Arslan no movió ni cambió nada. Hasta que lo revises, no ejecutes git tú mismo en ese repositorio.",
+    "partial": "Arslan no pudo revisar todas las carpetas ({{why}}), así que puede haber más.",
+    "kind_repository": "Repositorio nuevo",
+    "kind_hook": "Hook",
+    "kind_hooks_link": "La carpeta de hooks es un enlace",
+    "kind_pointer": "Dirige git a otra carpeta",
+    "kind_hooks_path": "Define core.hooksPath",
+    "keep": "Conservarlo",
+    "keepHint": "No cambia nada. Arslan no volverá a preguntar salvo que cambien.",
+    "delete": "Lo borraré yo",
+    "deleteHint": "Arslan no borra nada. Bórralos tú; hasta que desaparezcan, esta tarjeta vuelve al final de cada turno que ejecute un comando en esta carpeta.",
+    "kept": "Conservado. Arslan no volverá a preguntar salvo que cambien.",
+    "deleting": "Arslan no borró nada. Hasta que desaparezcan, esta tarjeta vuelve al final de cada turno que ejecute un comando en esta carpeta.",
+    "gone": "Esta tarjeta ya no es válida."
+  },
   "modes": {
     "pillAria": "Modo de permisos: {{label}}",
     "plan": "Planificar",

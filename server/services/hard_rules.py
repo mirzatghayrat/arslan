@@ -9,7 +9,7 @@ test that proves it:
               direct forms outside the sandbox, lifted only by a click on its own card; HR-2 adds the file tools);
   NEVER_AUTO  what only the user answers, never a grant, a rule, a mode or a classifier (`never_auto`);
   ABSOLUTE    what holds under the least strict settings Arslan has, and the network cut after outside content, by path;
-  POST_RUN    what the check after each command undoes or names in git's own view of each repository (HR-1c).
+  POST_RUN    what the git check at a turn's end names on a card (#1266 row 12; it undoes nothing).
 
 The rule keys and kinds come from the tables that decide them (terminal_policy, permissions), never copied: a row
 names a key, and tests/server/test_hard_rules.py fails when a key or a kind has no row, or a row's test is not
@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from server.services import permissions, run_later, terminal_policy
 
 #: Where a rule is held: the command's text, the seatbelt profile, the tool loop's gate, the permission ladder, and
-#: the check after each command (HR-1c: git's own view of each repository, `git_config_guard.restore`).
+#: the git check at a turn's end (#1266 row 12, `git_turn_check`: it names, it doesn't undo).
 LAYERS = ("parser", "kernel", "gate", "permissions", "post-run")
 
 #: Every key the parser's tables give a command: layer ①'s and layer ②'s (with `delete-outside` and `unreadable`).
@@ -35,8 +35,7 @@ NEVER_AUTO_RULES = terminal_policy.ONCE_ONLY_RULES
 #: would still ask).
 FULL_ACCESS_ASKS = frozenset({"send", "site", "shortcut"})
 NEVER_AUTO_KINDS = (permissions._ONCE_ONLY | permissions._ALWAYS_ASKS | {"network"} | FULL_ACCESS_ASKS
-                    | permissions._CONVERSATION_ONLY        # HR-1b: git_config, the user's own click only
-                    | {"git_include"})                      # HR-1c: git after an include outside changed
+                    | permissions._CONVERSATION_ONLY)       # HR-1b: git_config, the user's own click only
 #: Kinds whose request decides (a command by its rules; HR-2 adds a write by its path). Written out, not derived: a
 #: kind added to permissions.KINDS is never answered automatically until it is placed here or in NEVER_AUTO_KINDS
 #: (the meta-test fails meanwhile).
@@ -164,9 +163,6 @@ NEVER_AUTO: tuple[HardRule, ...] = (
     HardRule("git-config", "user-only", "permissions", f"{_PERMS}:options_for",
              _T + "test_hr1b_git_config.py::test_the_card_asks_once_per_conversation_and_never_leaks_to_another",
              kinds=permissions._CONVERSATION_ONLY),
-    HardRule("git-include", "once-only", "gate", f"{_GATE}:_git_include",
-             _T + "test_hr1c_git_include.py::test_the_marked_repositorys_next_git_command_asks_once_and_not_the_island",
-             kinds=frozenset({"git_include"})),
     # HR-2b: its kind is once only (`once-only-kinds` above places it); this row names where it is asked.
     HardRule("git-refused", "once-only", "gate", f"{_GATE}:_git_refused_card",
              _T + "test_hr2b_git_cards.py::test_after_a_git_refusal_the_next_commit_asks_once_and_status_does_not"),
@@ -231,18 +227,14 @@ ABSOLUTE: tuple[HardRule, ...] = (
 )
 
 def _post_run(key: str, holder: str, test: str) -> HardRule:
-    return HardRule("post-run/" + key, "post-run", "post-run", f"server.services.git_config_guard:{holder}", _T + test)
+    return HardRule("post-run/" + key, "post-run", "post-run", f"server.services.git_turn_check:{holder}", _T + test)
 
 
-#: HR-1c: what the check after each command in the sandbox (and one under the outside floor that holds run-later
-#: files) undoes or names, from git's own view of each repository (terminal_exec._guarded).
+#: #1266 row 12: what the git check at a turn's end names on a card (`git_turn_check`), in place of HR-1c's check after
+#: each command (which put back, quarantined and renamed). It undoes nothing; the kernel's hold is RUN_LATER's.
 POST_RUN: tuple[HardRule, ...] = (
-    _post_run("hooks-quarantine", "_check_hooks", "test_hr1c_git_view.py::"
-              "test_a_hook_that_appeared_during_the_command_is_quarantined_and_one_from_before_is_not"),
-    _post_run("config-revert", "_revised",
-              "test_hr1c_git_view.py::test_without_the_grant_a_config_changed_through_another_name_is_put_back"),
-    _post_run("include-check", "_check_includes",
-              "test_hr1c_git_include.py::test_an_include_in_the_work_folder_given_a_program_key_is_quarantined"),
+    _post_run("new-hooks-card", "scan",
+              "test_git_turn_check_1266.py::test_a_hook_a_command_adds_is_named_on_a_card_at_the_turns_end"),
 )
 
 ALL: tuple[HardRule, ...] = (*DIRECT, *RUN_LATER, *NEVER_AUTO, *ABSOLUTE, *POST_RUN)

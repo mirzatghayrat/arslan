@@ -1518,6 +1518,23 @@
     "namedDevice": "{{name}} ({{addresses}})",
     "cardGone": "Diese Karte gilt nicht mehr. Du kannst das Gerät in den Einstellungen hinzufügen."
   },
+  "gitHooksCard": {
+    "title": "Neue Git-Hooks oder Repositorys in {{folder}}",
+    "body": "Ein Befehl in diesem Durchgang hat diese angelegt oder geändert. Git führt einen Hook mit deinen Rechten aus, sobald du oder ein Befehl Git in diesem Repository verwendet. Arslan hat nichts verschoben oder geändert. Bis du nachgesehen hast, führe Git in diesem Repository nicht selbst aus.",
+    "partial": "Arslan konnte nicht jeden Ordner durchsehen ({{why}}), es kann also noch mehr geben.",
+    "kind_repository": "Neues Repository",
+    "kind_hook": "Hook",
+    "kind_hooks_link": "Hooks-Ordner ist ein Link",
+    "kind_pointer": "Leitet Git in einen anderen Ordner",
+    "kind_hooks_path": "Setzt core.hooksPath",
+    "keep": "Behalten",
+    "keepHint": "Nichts ändert sich. Arslan fragt nicht erneut, solange sie sich nicht ändern.",
+    "delete": "Ich lösche es",
+    "deleteHint": "Arslan löscht nichts. Lösche sie selbst; bis sie weg sind, erscheint diese Karte am Ende jedes Durchgangs, der in diesem Ordner einen Befehl ausführt.",
+    "kept": "Behalten. Arslan fragt nicht erneut, solange sie sich nicht ändern.",
+    "deleting": "Arslan hat nichts gelöscht. Bis sie weg sind, erscheint diese Karte am Ende jedes Durchgangs, der in diesem Ordner einen Befehl ausführt.",
+    "gone": "Diese Karte gilt nicht mehr."
+  },
   "modes": {
     "pillAria": "Berechtigungsmodus: {{label}}",
     "plan": "Planen",
