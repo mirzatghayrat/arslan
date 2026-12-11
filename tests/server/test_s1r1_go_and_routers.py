@@ -114,8 +114,8 @@ async def test_a_delete_in_the_runs_own_temp_folder_by_its_path(gate, monkeypatc
             cards = []
             await _check(command, cards)
             assert cards == [], command
-        cards = []
-        await _check(f"rm -rf {tmp_path}/elsewhere", cards)
+        cards = []      # #1266 row 1: an absolute path in the work folder is inside, so elsewhere is beside it
+        await _check(f"rm -rf {tmp_path.parent}/{tmp_path.name}-elsewhere", cards)
         assert len(cards) == 1
 
 

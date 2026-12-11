@@ -84,11 +84,14 @@ async def test_a_change_of_folder_out_of_the_working_folder_asks_delete_outside(
                                                                                  monkeypatch):
     work, elsewhere = folders
     _work_folder(monkeypatch, work)
-    # A name the words resolve outside is refused, with no card (the SMART-8 removal): the user deletes it themselves.
+    # #1266 row 2: a name the words resolve outside asks its once-only card, which says the delete is permanent.
     command = f"cd {elsewhere} && rm {STAND_IN}"
     result = await _check(command, command_confirm.Confirmations("c1").command)
-    assert result["ok"] is False and "outside the working folder" in result["error"], result
-    assert shown == []
+    assert isinstance(result, dict) and result["ok"] is False, result        # a card, answered no: not a run
+    (request, _island), = shown
+    assert "delete-outside" in request.frame["rules"] and request.once_only
+    assert request.frame.get("delete_mode") == "permanent"
+    shown.clear()
     # A target the words can't resolve (a variable) after the same change of folder keeps the card.
     command = f'cd {elsewhere} && rm "$ZZ_STAND_IN"'
     result = await _check(command, command_confirm.Confirmations("c1").command)

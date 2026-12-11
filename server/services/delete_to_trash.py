@@ -895,7 +895,9 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, cond: 
                                                           if word.text != "/" else "/"), phys)
                 if got is not None and only and got == ctx.root and word.text not in (".", "./"):
                     ctx.outside.append(f"{got} (the working folder itself)")   # `find <it> -delete` removes it too
-                elif not _judge(word, phys, ctx, inner=True, resolved=(got, kind)):
+                elif not _judge(word, phys, ctx, inner=True, resolved=(got, kind), critical=only):
+                    # #1266 row 2: `find ~ -name x -delete` picks what it deletes, as `rm ~/x` would: a card, not a
+                    # critical path; `find ~ -delete` deletes all of it
                     return here, True
             for word in execs:
                 if not _judge(word, phys, ctx, inner=False):
@@ -1003,8 +1005,9 @@ def _walk(raw: str, cwd: Path | None, ctx: _Ctx) -> list[_Word] | None:
     return [_Word(f, False, literal=True) for f in sorted(found) if os.path.lexists(f)]
 
 
-def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=None) -> bool:
-    """Add `word`'s verdict to `ctx`; False past the bound on targets read. Raises `_Budget` past the time budget."""
+def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=None, critical: bool = True) -> bool:
+    """Add `word`'s verdict to `ctx`; False past the bound on targets read. Raises `_Budget` past the time budget.
+    `critical`: whether a critical path (`_critical`) here is one; not for a `find` that picks what it deletes."""
     ctx.targets += 1
     _tick(ctx)
     if ctx.targets > _MAX_TARGETS:
@@ -1029,7 +1032,7 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
         shown = (f"{got}/{word.text.rsplit('/', 1)[-1]}" if kind == "glob"
                  else str(got) + {"link": " (a link)", "via": " (through a link)"}.get(kind, ""))
         ctx.outside.append(shown)
-        if _critical(got, ctx):
+        if critical and _critical(got, ctx):
             ctx.critical.append(shown)
     return True
 
@@ -1038,9 +1041,10 @@ def _critical(got: Path, ctx: _Ctx) -> bool:
     """#1266 row 2 (the user's decision of 2026-12-12): Claude Code's critical paths for `rm` and `rmdir`, which no
     mode, card or rule lets a command delete here (https://code.claude.com/docs/en/permission-modes, "Critical
     paths"): the root folder, any folder directly in it, the home folder, a volume's root (a drive root's analogue on
-    a Mac, the Data volume's included), and the working folder and every folder above it. For a glob or a `find`,
-    `got` is the folder whose contents go, so `~/*` and `/usr/*` are critical (a glob inside the working folder is
-    inside and never gets here). Told by path and by identity, as `_judge` tells inside from outside."""
+    a Mac, the Data volume's included), and the working folder and every folder above it. For a glob, or a `find`
+    whose whole expression is `-delete`, `got` is the folder whose contents go, so `~/*`, `/usr/*` and `find ~ -delete`
+    are critical (a glob inside the working folder is inside and never gets here); a `find` that picks what it deletes
+    (`find ~ -name x -delete`) isn't (`_judge`'s `critical`). Told by path and by identity, as `_judge` tells inside from outside."""
     home = Path(os.path.realpath(os.path.expanduser("~")))
     folders = {Path("/"), home, *(ctx.root.parents if ctx.root is not None else ()),
                *((ctx.root,) if ctx.root is not None else ())}

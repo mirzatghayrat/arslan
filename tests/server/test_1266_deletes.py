@@ -209,6 +209,28 @@ def test_critical_paths_by_identity_and_volumes(tree, home, monkeypatch, tmp_pat
     assert not dt.reach(f"rm -rf {outside}/victim/*", work).critical
 
 
+def test_a_find_that_picks_what_it_deletes_is_not_a_critical_path(tree, home, monkeypatch, tmp_path):
+    """`find ~ -name x -delete` deletes what matches, as `rm ~/x` would: outside, a card; `find ~ -delete` deletes all
+    of home, which is critical."""
+    work, _ = tree
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [tmp_path / "zz-arslan-data"])
+    for command in (f"find {home} -name .DS_Store -delete", "find ~ -name '*.tmp' -delete",
+                    f"find {work}/.. -type f -name x -delete"):
+        found = dt.reach(command, work)
+        assert found.outside and not found.critical, command
+    for command in (f"find {home} -delete", "find ~ -delete", f"find {work}/.. -delete"):
+        found = dt.reach(command, work)
+        assert found.critical, command
+
+
+async def test_a_find_under_home_asks_its_card(monkeypatch, tree, home, tmp_path):
+    work, _ = tree
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [tmp_path / "zz-arslan-data"])
+    plan, asked = await _check(monkeypatch, work, f"find {home} -name zz -delete")
+    assert isinstance(plan, command_gate.CommandPlan), plan
+    assert len(asked) == 1 and asked[0]["outside_delete"] is True
+
+
 def test_the_refusal_names_only_what_is_critical():
     refused = dt.refusal(dt.Reach(("/a", "/b"), (), False, ("/b",)))
     assert "`/b`" in refused["error"] and "`/a`" not in refused["error"] and refused["executed"] is False
