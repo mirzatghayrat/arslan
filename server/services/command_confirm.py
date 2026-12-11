@@ -238,17 +238,43 @@ def _hands_off(shell: str) -> bool:
         return True
 
 
+#: Review 4 (an allowlist): the git settings under which a remembered push sends the current branch alone, to the
+#: destination its key holds, and nothing else: per section, the keys that may be set (any other is `_rewrites_urls`).
+_REMOTE_KEYS = frozenset({"url", "fetch", "tagopt", "prune", "prunetags", "promisor", "partialclonefilter",
+                          "skipdefaultupdate", "skipfetchall"})
+#: push.default values that send the current branch only, to a branch of its own name (`upstream` may send it to
+#: another, `branch.<name>.merge`; `simple` refuses a name that differs).
+_SAME_BRANCH = frozenset({"simple", "current"})
+
+
+def _push_setting_fine(name: str, value: str) -> bool:
+    section, _, rest = name.lower().partition(".")
+    subsection, _, key = rest.rpartition(".")
+    if section == "push":
+        return (not subsection and key == "autosetupremote"
+                or not subsection and key == "default" and value.strip().lower() in _SAME_BRANCH)
+    if section == "remote":
+        return bool(subsection) and key in _REMOTE_KEYS
+    if section == "branch":
+        return bool(subsection) and key != "pushremote"
+    if section == "submodule":
+        return bool(subsection)                      # `submodule.recurse` pushes the submodules too
+    return False                                     # url.<base>.insteadOf / pushInsteadOf, anything else
+
+
 def _rewrites_urls(cwd) -> bool:
-    """Review 2 (P3-1), review 3: whether git may push elsewhere, or other branches, than the push card reads, from
-    the repository's config or the user's (the card's readers read the repository's alone): `url.<base>.insteadOf`
-    or `pushInsteadOf` (the destination the key holds may not be where git pushes), `remote.<name>.push` or
-    `remote.<name>.mirror` (other refs than the current branch), or a `push.default` other than one that sends the
-    current branch only. Any of them, or a git that can't answer, means yes."""
+    """Review 2 (P3-1), review 3, review 4 (an allowlist): whether git may push elsewhere, or other refs, than the
+    push card reads, from any config git reads here (the repository's, the user's, the system's, their includes; the
+    card's readers read the repository's alone). Only the settings `_push_setting_fine` lists may be set in the
+    sections a push reads (`push`, `remote`, `branch`, `submodule`, `url`): a `url.<base>.insteadOf`, a
+    `remote.<name>.push`, `pushurl` or `mirror`, `remote.pushDefault`, `branch.<name>.pushRemote`, `push.followTags`
+    (tags beside the branch), `push.recurseSubmodules` or `submodule.recurse` (other repositories), a `push.default`
+    other than `simple` or `current`, or a git that can't answer, means yes."""
     import subprocess
     from server.services import git_config_guard
     try:
-        done = subprocess.run([git_config_guard._git_binary(), "-C", str(cwd), "config", "--get-regexp",
-                               r"^(url\.|remote\..*\.(push|mirror)$|push\.default$)"],
+        done = subprocess.run([git_config_guard._git_binary(), "-C", str(cwd), "config", "-z", "--get-regexp",
+                               r"^(url|remote|push|branch|submodule)\."],
                               capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
     except Exception:  # noqa: BLE001 — fails closed
         return True
@@ -256,10 +282,11 @@ def _rewrites_urls(cwd) -> bool:
         return False
     if done.returncode != 0:
         return True
-    for line in done.stdout.decode("utf-8", errors="replace").splitlines():
-        name, _, value = line.partition(" ")
-        if name.lower() != "push.default" or value.strip().lower() not in git_config_guard._ONE_BRANCH:
-            return True
+    for entry in done.stdout.decode("utf-8", errors="replace").split("\0"):
+        if entry:
+            name, _, value = entry.partition("\n")
+            if not _push_setting_fine(name, value):
+                return True
     return False
 
 
@@ -268,33 +295,46 @@ def _push_bases() -> Path:
     return data_dir() / "push-bases.json"
 
 
+def _read(entry: Path, args: tuple[str, ...]) -> bytes | None:
+    """git's output for `args` in the repository `entry`, read as the push card's readers read
+    (`git_config_guard._each`: read-only seatbelt, pinned environment), with replace refs off (review 4: `git
+    replace` makes the readers see other commits than the ones a push sends; pack-objects ignores them)."""
+    from server.services import git_config_guard
+    return git_config_guard._each([entry], ("--no-replace-objects", *args))[entry]
+
+
 def _head(cwd) -> tuple[str, str] | None:
-    """(the current branch's ref, its commit), read as the push card's readers read (`git_config_guard._each`:
-    read-only seatbelt, pinned environment); None when it can't be read (no repository top here, a detached HEAD,
-    no seatbelt)."""
+    """(the current branch's ref, its commit), read through `_read`; None when it can't be read (no repository top
+    here, a detached HEAD, no seatbelt)."""
     from server.services import git_config_guard
     repository = git_config_guard._own_repository(Path(cwd))
     if repository is None:
         return None
     entry = repository[0]
-    ref = git_config_guard._each([entry], git_config_guard._CURRENT)[entry]
-    sha = git_config_guard._each([entry], ("rev-parse", "--verify", "-q", "HEAD^{commit}"))[entry]
+    ref = _read(entry, git_config_guard._CURRENT)
+    sha = _read(entry, ("rev-parse", "--verify", "-q", "HEAD^{commit}"))
     if not ref or not sha:
         return None
     return ref.decode("utf-8", errors="replace").strip(), sha.decode("ascii", errors="replace").strip()
 
 
+#: Review 4: each outgoing commit's own changes (not the net diff, which a commit adding a file and one removing it
+#: cancel while both are sent), a merge against its first parent, no rename pairing (a CI file moved out is named).
+_EACH_COMMIT = ("-c", "core.fsmonitor=false", "log", "--no-renames", "--no-relative", "--name-only", "--format=",
+                "-z", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent")
+
+
 def _ci_since(cwd, base: str) -> list[str] | None:
-    """The CI files the commits from `base` to HEAD change; None when `base` isn't HEAD or one of its ancestors, or
-    git can't answer."""
+    """The CI files any commit from `base` to HEAD changes (`_EACH_COMMIT`, through `_read`); None when `base` isn't
+    HEAD or one of its ancestors, or git can't answer."""
     from server.services import git_config_guard, run_later
     repository = git_config_guard._own_repository(Path(cwd))
     if repository is None or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
         return None
     entry = repository[0]
-    if git_config_guard._each([entry], ("merge-base", "--is-ancestor", base, "HEAD"))[entry] is None:
+    if _read(entry, ("merge-base", "--is-ancestor", base, "HEAD")) is None:
         return None
-    out = git_config_guard._each([entry], (*git_config_guard._OUTGOING, f"{base}..HEAD", "--"))[entry]
+    out = _read(entry, (*_EACH_COMMIT, f"{base}..HEAD", "--"))
     if out is None:
         return None
     return sorted({n for n in out.decode("utf-8", errors="surrogateescape").split("\0") if n and run_later.is_ci_file(n)})
@@ -366,7 +406,8 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
         review 2 NEW-1). Both are read once, from the card's own lines (`pushed`, `_pushed_ci`); a push's rule keys its
         destination, so it asks again once the remote's url changes. Review 3: those lines are read from the
         remote-tracking ref, which a sandboxed command may move, so a rule answers a push only from a base Arslan
-        recorded (`_push_checked`); a config that sends other branches (`_rewrites_urls`) offers nothing;
+        recorded (`_push_checked`); a config outside the settings a plain push reads (`_rewrites_urls`, an allowlist
+        since review 4: tags, submodules, other refs or another remote) offers nothing;
       - for a delete the gate couldn't place inside the work folder (`delete`), or a rule in `NEVER_REMEMBERED`;
         nor for a write into a file that runs later, whose card stays one click per write (HR-3): the request
         drops the key there (`approvals._command_request`);
@@ -391,7 +432,10 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
     offer = not (network or untrusted.external_seen() or net_policy.outside_seen(conversation_id))
     if offer:
         from server.services import skill_forge
-        offer = not await skill_forge._conversation_read_outside(conversation_id)
+        try:
+            offer = not await skill_forge._conversation_read_outside(conversation_id)
+        except Exception:  # noqa: BLE001 — review 4 (P3): unreadable history offers no "Always"; the card still shows
+            offer = False
     try:
         if terminal_policy.reading(shell).refused:
             return "", ""

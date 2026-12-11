@@ -105,7 +105,9 @@ async def _push_card(monkeypatch, folder: Path | None, command: str = "git push"
     assert frame["type"] == "propose_run_command" and frame["rules"] == ["git-push"]
     touches = [str(t) for t in frame["summary"]["touches"]]
     known = (folder is not None and any(t.startswith("Push destination: ") for t in touches)
-             and not any(t.startswith("CI file: ") or t == command_confirm.PUSH_UNLISTED for t in touches))
+             and not any(t.startswith("CI file: ") or t == command_confirm.PUSH_UNLISTED for t in touches)
+             # #1266 review 4: a setting beyond an ordinary clone's (`pushurl`, `remote.pushDefault`) offers none
+             and not command_confirm._rewrites_urls(folder))
     assert frame["options"] == (["once", "always"] if known else ["once"])
     return frame
 
