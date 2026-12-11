@@ -119,7 +119,16 @@ def _no_write_card(env):
     env.confirm_workspace_write = None
 
 
+def _ask_every_step(env):
+    """#1266 row 5: in the default mode undo covers a write in the working folder, so the folder's card asks only in
+    "Ask every step"."""
+    async def ask(_conversation_id):
+        return "ask"
+    env.monkeypatch.setattr(permissions, "_chosen", ask)
+
+
 def _write_declined(env):
+    _ask_every_step(env)
     env.confirm_workspace_write = env._card("write", False)
 
 
@@ -439,6 +448,8 @@ def _declining(env, card, *, expired):
 async def test_a_card_that_says_no_tells_the_model_what_it_said(chain, expired, monkeypatch):
     args, callback, card, subject = DECLINING[chain]
     env = _Env(chain.split("#")[0], args, monkeypatch)
+    if card == "write":
+        _ask_every_step(env)
     setattr(env, callback, _declining(env, card, expired=expired))
     result = await env.run()
     assert result["error"] == (f"Nobody answered the card for {subject} in 30 minutes. This is NOT a refusal. "

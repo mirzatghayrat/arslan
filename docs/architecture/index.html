@@ -878,7 +878,7 @@
         files: 'server/services/approvals.py · server/orchestrator/command_gate.py · api/approvals.py',
         plain: 'Broadcasts the exact same approval card to your Mac window, notch, and iPhone. First click wins, and four per-chat modes let you choose how often it asks.',
         dev: 'Binds every card to a specific call_id and action kind. Unanswered cards wait 30 minutes and expire without counting as a refusal. Modes: Plan, Ask Every Step, Ask When Risky (default), Full Access.',
-        ai: 'Auto-degrades from "Ask When Risky" to "Ask Every Step" if the sandbox cannot start, the workspace is your home directory, or undo checkpoints cannot be saved. Risky rules never offer "Always".',
+        ai: 'Auto-degrades from "Ask When Risky" to "Ask Every Step" if the sandbox cannot start or the workspace is your home directory; when undo checkpoints cannot be saved it keeps going and shows one notice. Risky rules never offer "Always".',
         limits: 'Capability installs and unsandboxed AppleScript can only be approved in the Mac window; pressing bare Enter never accidentally approves a card (requires Cmd+Enter).'
       },
       sandbox: {

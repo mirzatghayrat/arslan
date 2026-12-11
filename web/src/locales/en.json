@@ -1535,7 +1535,7 @@
     "askForNow": "Ask every step (for now)",
     "fallbackBanner": "Asking every step for now: {{reason}} It goes back to Ask only when risky on its own.",
     "reasonSandboxOff": "the sandbox isn’t running.",
-    "reasonNoCheckpoint": "Arslan can’t save a checkpoint of this folder (too many or too large files), so changes couldn’t be undone.",
+    "undoOffBanner": "Changes in this folder can’t be undone: Arslan can’t save a checkpoint of it (too many or too large files, another disk, or low disk space). Steps still run as your mode says.",
     "reasonHomeFolder": "the work folder is your whole home folder.",
     "start": "Start",
     "startsIn": "Starts in {{mode}}",

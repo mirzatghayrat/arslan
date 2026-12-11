@@ -1535,7 +1535,7 @@
     "askForNow": "Bei jedem Schritt fragen (vorerst)",
     "fallbackBanner": "Fragt vorerst bei jedem Schritt: {{reason}} Es kehrt von selbst zu „Nur bei Risiko fragen“ zurück.",
     "reasonSandboxOff": "Die Sandbox läuft nicht.",
-    "reasonNoCheckpoint": "Arslan kann von diesem Ordner keinen Prüfpunkt speichern (zu viele oder zu große Dateien), Änderungen ließen sich also nicht rückgängig machen.",
+    "undoOffBanner": "Änderungen in diesem Ordner lassen sich nicht rückgängig machen: Arslan kann keinen Prüfpunkt davon speichern (zu viele oder zu große Dateien, ein anderes Laufwerk oder zu wenig freier Speicher). Schritte laufen weiter so, wie dein Modus es vorsieht.",
     "reasonHomeFolder": "Der Arbeitsordner ist dein ganzer Benutzerordner.",
     "start": "Starten",
     "startsIn": "Startet in {{mode}}",

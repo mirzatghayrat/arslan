@@ -1535,7 +1535,7 @@
     "askForNow": "每一步都问（暂时）",
     "fallbackBanner": "暂时每一步都问：{{reason}} 之后会自己回到「只在有风险时问」。",
     "reasonSandboxOff": "沙盒没有在运行。",
-    "reasonNoCheckpoint": "Arslan 没法给这个文件夹存检查点（文件太多或太大），改动将无法撤回。",
+    "undoOffBanner": "这个文件夹里的改动无法撤销：Arslan 没法给它存检查点（文件太多或太大、在另一块磁盘上，或磁盘空间不足）。步骤仍按你选的模式运行。",
     "reasonHomeFolder": "工作文件夹是你的整个主目录。",
     "start": "开始",
     "startsIn": "以「{{mode}}」开始",
