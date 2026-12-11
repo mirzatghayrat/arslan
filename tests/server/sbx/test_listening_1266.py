@@ -16,6 +16,7 @@ import signal
 import socket
 import subprocess
 import sys
+import warnings
 
 import pytest
 
@@ -117,6 +118,14 @@ def connect(h: Harness, host: str, port: int, profile: str, *, probe: str) -> in
     result = h.python(CONNECT, family, host, port, profile=profile, probe=probe)
     assert result.returncode == 0, result.stderr
     return int(result.stdout)
+
+
+def before_1266(profile: str) -> str:
+    """The same profile with #1266's listening rules back as they were: every bind refused."""
+    lines = [line for line in profile.splitlines() if not line.strip().startswith('(deny network-bind (local ip')]
+    allow = '(allow network-bind network-inbound (local ip "*:*"))'
+    assert sum(allow in line for line in lines) == 1, profile
+    return "\n".join(line.replace(allow, "(deny network-bind network-inbound)") for line in lines) + "\n"
 
 
 # ── listening works ──────────────────────────────────────────────────────────
@@ -262,7 +271,16 @@ def test_arslans_own_ports_and_a_system_proxys_stay_closed_by_every_local_addres
         for host in ("127.0.0.1", "::ffff:127.0.0.1", *([lan] if lan else [])):
             for role in ("api", "system"):
                 assert connect(h, host, ports[role], profile, probe=f"{role}-{host}") in REFUSED, (role, host)
-            assert connect(h, host, ports["dev"], profile, probe=f"dev-{host}") == 0, host       # a dev server: open
+            reached = connect(h, host, ports["dev"], profile, probe=f"dev-{host}")
+            if host.startswith("::ffff:"):
+                # A mapped connect is judged by the outbound `localhost:*` allow, which #1266 doesn't change: on the
+                # GitHub runner's macOS 26 seatbelt refuses it (EPERM), on macOS 27 it admits it. Either way it is what
+                # the profile before #1266 gives (its listening rules put back), measured here on the machine it runs.
+                before = connect(h, host, ports["dev"], before_1266(profile), probe=f"dev-{host}-before")
+                warnings.warn(f"#1266: a mapped loopback connect to a dev port gives {reached}, before #1266 {before}")
+                assert reached == before, (host, reached, before)
+            else:
+                assert reached == 0, host       # a dev server: open
         assert connect(h, "127.0.0.1", h.proxy_port, profile, probe="proxy") == 0                # Arslan's proxy: open
         # and a command can't bind their ports to stand in for them, by any address or option (#1266 review: with
         # SO_REUSEADDR over a wildcard holder, or on ::1, macOS itself lets it, measured; the profile refuses it)
