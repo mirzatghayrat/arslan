@@ -93,6 +93,11 @@ def counts_as_external(tool_key: str, args: dict | None) -> bool:
         return True
     if tool_key == "run_command":
         return bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
+    if tool_key == "process" and str((args or {}).get("action") or "") == "read":
+        # L6 (#1266): a background command's output, judged as its `run_command` was; one that can't be found counts
+        from server.services import background_tasks
+        task = background_tasks.get(str((args or {}).get("id") or ""))
+        return task is None or bool(_NETWORK_COMMAND.search(task.command))
     return False
 
 

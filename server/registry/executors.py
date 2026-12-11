@@ -914,6 +914,12 @@ class RunCommandExecutor:
                 return {"ok": False, "code": "time_limit", "executed": False,
                         "error": f"not started: {int(left)} s are left in this run, too little "
                                  "for a command and the reply after it"}
+        # L6 (#1266): `run_in_background`, refused before anything runs where nothing may outlive the call
+        from server.services import background_tasks
+        background = args.get("run_in_background") is True
+        if background and (why := background_tasks.kept_from_background()):
+            return {"ok": False, "executed": False, "not_started": True, "code": "no_background",
+                    "error": f"not started in the background: {why}; run it in the foreground"}
         # SUB5c: a sub-session's command works in its own folder, the one place it may write, and always in the
         # sandbox: no switch, grant or card lets it out (the gate refuses those first; this is the second line).
         in_sub = settings_service.run_sub_folder() != ()
@@ -1015,10 +1021,24 @@ class RunCommandExecutor:
         started = _time.time()       # v0.1.66: the process's own window (any card was answered before this)
         run_id = execution_context.current_run_id()
         from server.services import root_pin
-        try:
-            # #1193: the recorded folders go to the profile as they are, never resolved again
-            with root_pin.carried(pins):
-                result = await terminal_exec.run(command, cwd=cwd, timeout_s=limit,
+        # L6 (#1266): a command that may outlive this call runs as a background task's (`background_tasks`): one
+        # started with run_in_background returns once it runs; one still running at its time limit moves there
+        # instead of being stopped. Where nobody sent this run (a job, a woken turn, a scheduled run) it is
+        # unattended: 30 min in the background at most. Elsewhere it has no limit, as Claude Code's.
+        from server.services import background_jobs
+        unattended = background_jobs.inside_job() or permissions.current_asker() is None
+        keep = background or background_tasks.movable(command)
+        task = None
+        if keep:
+            task = background_tasks.begin(command, conversation_id=tool_outputs.conversation.get() or conversation,
+                                          cwd=cwd, run_id=run_id, unattended=unattended, background=background)
+            life = ((background_tasks.UNATTENDED_LIFE_S if background else limit + background_tasks.UNATTENDED_LIFE_S)
+                    if unattended else None)
+        else:
+            life = limit
+
+        def start():
+            return terminal_exec.run(command, cwd=cwd, timeout_s=life,
                                                  offline=terminal_exec.OFFLINE.get() or read_only,
                                                  sandbox=in_sub or terminal_exec.SANDBOX_ONLY.get() or read_only
                                                  or (sandboxed and not terminal_exec.OUTSIDE_SANDBOX.get()),
@@ -1031,6 +1051,27 @@ class RunCommandExecutor:
                                                  walk_root=workspace if in_sub else None,
                                                  open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
                                                  read_only=read_only)
+        try:
+            # #1193: the recorded folders go to the profile as they are, never resolved again (until it has started)
+            with root_pin.carried(pins):
+                if task is None:
+                    result = await start()
+                else:
+                    future = background_tasks.launch(task, start)
+                    try:
+                        if background:
+                            await task.spawned.wait()       # started, or ended before it could
+                        else:
+                            await asyncio.wait({future}, timeout=limit)
+                    except BaseException:       # the turn was stopped first: the command stops with it, as before
+                        future.cancel()
+                        await asyncio.shield(asyncio.gather(future, return_exceptions=True))
+                        raise
+                    if future.done():
+                        result = future.result()
+                    else:
+                        background_tasks.to_background(task, moved=not background)
+                        result = background_tasks.started_result(task, limit=limit, moved=not background)
         finally:
             # v0.1.66: the process's own window, one record for both readers (agreed with Exec): the step's run time
             # against its wait for a click, and which of the folder's changes it may have made (checkpoints.note_command).
@@ -1042,7 +1083,9 @@ class RunCommandExecutor:
         if read_only:           # B5: for the tool loop (no outside grant used, not out of the sandbox); taken off there
             result["read_only"] = True
         head = command if len(command) <= 80 else command[:77] + "…"
-        result["summary"] = (f"`{head}` → exit {result['exit_code']}" if not result.get("error", "").startswith("stopped")
+        result["summary"] = (f"`{head}` → running in the background ({result['background_task']})"
+                             if result.get("background_task") else
+                             f"`{head}` → exit {result['exit_code']}" if not result.get("error", "").startswith("stopped")
                              else f"`{head}` → {result['error']}")
         if result.get("git_config_note"):
             result["summary"] += f" · {result['git_config_note']}"    # HR-1b: the user sees it on the step
@@ -1053,6 +1096,33 @@ class RunCommandExecutor:
             result["moved"] = moved
             result["summary"] += f" · {moved}"
         return result
+
+
+class ProcessExecutor:
+    """L6 (#1266): this conversation's background commands (`background_tasks`): list, read, stop. Another
+    conversation's task reads as no such task."""
+
+    key = "process"
+    timeout_s = 30
+
+    async def execute(self, args: dict) -> dict:
+        from server.services import background_tasks, tool_outputs
+        conversation = tool_outputs.conversation.get()
+        action = str(args.get("action") or "")
+        if action == "list":
+            return {"ok": True, "tasks": [{k: row[k] for k in ("id", "command", "state", "origin", "exit_code", "ran_s",
+                                                                "stopped_by", "log")}
+                                          for row in background_tasks.listed(conversation)["tasks"]]}
+        if action not in ("read", "stop"):
+            return {"ok": False, "error": "action is one of list, read, stop"}
+        task = background_tasks.get(str(args.get("id") or ""), conversation or "")
+        if task is None:
+            return {"ok": False, "error": f"no background task {args.get('id')!r} in this conversation (list shows them)"}
+        if action == "read":
+            return {"ok": True, **background_tasks.read(task)}
+        stopped = await background_tasks.stop(task, by="model")
+        return {"ok": True, "id": task.id, "state": task.state,
+                "note": "stopped" if stopped else f"it had already ended: {background_tasks.how_it_ended(task)}"}
 
 
 class VerifyExecutor:
@@ -1233,7 +1303,7 @@ from server.registry.file_tools import (  # noqa: E402 — registry assembly
 
 EXECUTORS = {e.key: e for e in (
     WebSearchExecutor(), WebExtractExecutor(), ChartExecutor(),
-    RunPythonExecutor(), RunCommandExecutor(), ListMyCapabilitiesExecutor(), WhatsNewExecutor(), MyStatusExecutor(),
+    RunPythonExecutor(), RunCommandExecutor(), ProcessExecutor(), ListMyCapabilitiesExecutor(), WhatsNewExecutor(), MyStatusExecutor(),
     ProgressReportExecutor(),
     FindCapabilityExecutor(), VerifyExecutor(),
     ReadSkillExecutor(), RecallExecutor(), RememberExecutor(), ConversationSearchExecutor(), MemoryNoteExecutor(),

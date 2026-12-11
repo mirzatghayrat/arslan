@@ -271,6 +271,9 @@ async def delete_conversation(
             raise HTTPException(404, detail="not_found") from None
         raise HTTPException(409 if exc.code == "sub_sessions_running" else 422,
                             detail={"code": exc.code, **exc.extra}) from None
+    from server.services import background_tasks
+    for gone in ids:                # L6 (#1266): its background commands stop with it (Claude Code: the session ends)
+        await background_tasks.stop_conversation(gone)
     deleted: dict[str, int] = {}
     # Injected session — see list_conversations for why. With this endpoint on
     # the module global and the listing on the injection, the two talked to
