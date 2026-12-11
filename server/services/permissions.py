@@ -194,10 +194,6 @@ class Request:
     #: key for this exact command in this project (`approvals.command_rule`), while `target` keeps what a grant and
     #: the hard rules read (`rules:…`, `text:…`, `unsandboxed:*`). "" → `target`.
     rule_target: str = ""
-    #: #1266 row 6, review 3: False when a rule stored under `rule_target` may not answer this card, though the card
-    #: may still offer "Always": a `git push` whose outgoing commits Arslan can't check from a base it recorded
-    #: (`command_confirm._push_checked`). Server-side only.
-    rule_answers: bool = True
     #: TITLE1: how the texts the model reads name this step, when not as the card does. An MCP card shows
     #: the server's label as installed; the model reads it as a label (`label_of`). "" → `title`.
     model_title: str = ""
@@ -506,7 +502,7 @@ async def _find_standing(db, req: Request, ctx: Context):
     key = req.rule_target or req.target
     rule = (await permission_store.find_rule(db, req.kind, key)
             if req.kind not in _NEVER_ALWAYS and (req.kind != "network" or _a_site(key))
-            and (req.kind != "command" or key.startswith("cmd:") and req.rule_answers) else None)
+            and (req.kind != "command" or key.startswith("cmd:")) else None)
     if rule is not None:
         return Decision(True, "rule", "always"), rule, None
     if req.kind == "command" and req.target.startswith("rules:"):

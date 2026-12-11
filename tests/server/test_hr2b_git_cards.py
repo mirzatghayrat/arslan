@@ -100,15 +100,8 @@ async def _push_card(monkeypatch, folder: Path | None, command: str = "git push"
     finally:
         untrusted.end_turn(turn)
     [frame] = asker.frames
-    # #1266 row 6: a push in a work folder whose destination it reads, that changes no CI file and whose files it
-    # could list, also offers "Always" in this project (test_1266_always_allow); otherwise this time only
-    assert frame["type"] == "propose_run_command" and frame["rules"] == ["git-push"]
-    touches = [str(t) for t in frame["summary"]["touches"]]
-    known = (folder is not None and any(t.startswith("Push destination: ") for t in touches)
-             and not any(t.startswith("CI file: ") or t == command_confirm.PUSH_UNLISTED for t in touches)
-             # #1266 review 4: a setting beyond an ordinary clone's (`pushurl`, `remote.pushDefault`) offers none
-             and not command_confirm._rewrites_urls(folder))
-    assert frame["options"] == (["once", "always"] if known else ["once"])
+    # #1266 row 6, review 5: a push never offers "Always" (`command_confirm.NEVER_REMEMBERED`): this time only
+    assert frame["type"] == "propose_run_command" and frame["rules"] == ["git-push"] and frame["options"] == ["once"]
     return frame
 
 

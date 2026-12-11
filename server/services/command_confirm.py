@@ -14,13 +14,9 @@ from __future__ import annotations
 import contextlib
 import re
 import dataclasses
-import logging
 import uuid
-from pathlib import Path
 
 from server.ws import protocol
-
-logger = logging.getLogger(__name__)
 
 
 def remote_target(host: str) -> str:
@@ -190,15 +186,10 @@ class Confirmations:
         # #1266 row 6; someone to ask: this card's own surface (a job's), else the turn's
         remember = await _remembered(self.conversation_id, shell, rules, cwd, network=network, run_later=run_later,
                                      delete=delete, unsandboxed=unsandboxed, lang=lang,
-                                     attended=(self.asker or permissions.current_asker()) is not None,
-                                     pushed=pushed)
+                                     attended=(self.asker or permissions.current_asker()) is not None)
         request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
                                              delete_mode=delete, run_later=run_later, remember=remember)
-        base = None
-        if remember[0] and "git-push" in rules:
-            base, answers = await _push_checked(cwd, remember[0])
-            request = dataclasses.replace(request, rule_answers=answers)
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
         # S2a-3 step 4b: the card keeps this folder while it waits (`approvals.open_card`), so the island reads it from
@@ -209,8 +200,6 @@ class Confirmations:
                 decision = await permissions.decide(request, self._context())
         finally:
             approvals.CARD_FOLDER.reset(token)
-        if base is not None and decision.allowed and decision.by in ("user", "rule"):
-            _record_push_base(*base)        # what this push sends was shown on its card, or checked from the last base
         return decision.allowed
 
 
@@ -220,7 +209,13 @@ class Confirmations:
 #: text). Review 1 (MED-2), launchctl's own risk class: `login-items` (crontab, login items) and `open-app` (LaunchServices
 #: runs a `.command` file or an app outside every profile) start code later or elsewhere that no floor holds, and the
 #: same text runs whatever the file it names holds by then.
-NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable", "login-items", "open-app"})
+#: Review 5 (the coordinator's decision of 2026-12-12): `git-push` too. A remembered push was answered from what git's
+#: readers showed of the outgoing commits, and a sandboxed command can make those readers see other commits than the
+#: push sends (a `.git/info/grafts` line, which `--no-replace-objects` doesn't turn off, or a rewritten loose object
+#: file, which git doesn't re-hash), so a new CI workflow could leave with no card. A push keeps its once-only card,
+#: as on main, until the commands profile makes `.git/objects`, `info/grafts`, `shallow` and the commit-graph
+#: read-only (the follow-up linked from #1266).
+NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable", "login-items", "open-app", "git-push"})
 
 #: #1266 row 6, review 2 (redesign): programs that hand what they're given to something that runs it later or
 #: elsewhere (LaunchServices, atrun, cron, launchd, Apple Events, Shortcuts), read on every command of the line, never
@@ -238,155 +233,8 @@ def _hands_off(shell: str) -> bool:
         return True
 
 
-#: Review 4 (an allowlist): the git settings under which a remembered push sends the current branch alone, to the
-#: destination its key holds, and nothing else: per section, the keys that may be set (any other is `_rewrites_urls`).
-_REMOTE_KEYS = frozenset({"url", "fetch", "tagopt", "prune", "prunetags", "promisor", "partialclonefilter",
-                          "skipdefaultupdate", "skipfetchall"})
-#: push.default values that send the current branch only, to a branch of its own name (`upstream` may send it to
-#: another, `branch.<name>.merge`; `simple` refuses a name that differs).
-_SAME_BRANCH = frozenset({"simple", "current"})
-
-
-def _push_setting_fine(name: str, value: str) -> bool:
-    section, _, rest = name.lower().partition(".")
-    subsection, _, key = rest.rpartition(".")
-    if section == "push":
-        return (not subsection and key == "autosetupremote"
-                or not subsection and key == "default" and value.strip().lower() in _SAME_BRANCH)
-    if section == "remote":
-        return bool(subsection) and key in _REMOTE_KEYS
-    if section == "branch":
-        return bool(subsection) and key != "pushremote"
-    if section == "submodule":
-        return bool(subsection)                      # `submodule.recurse` pushes the submodules too
-    return False                                     # url.<base>.insteadOf / pushInsteadOf, anything else
-
-
-def _rewrites_urls(cwd) -> bool:
-    """Review 2 (P3-1), review 3, review 4 (an allowlist): whether git may push elsewhere, or other refs, than the
-    push card reads, from any config git reads here (the repository's, the user's, the system's, their includes; the
-    card's readers read the repository's alone). Only the settings `_push_setting_fine` lists may be set in the
-    sections a push reads (`push`, `remote`, `branch`, `submodule`, `url`): a `url.<base>.insteadOf`, a
-    `remote.<name>.push`, `pushurl` or `mirror`, `remote.pushDefault`, `branch.<name>.pushRemote`, `push.followTags`
-    (tags beside the branch), `push.recurseSubmodules` or `submodule.recurse` (other repositories), a `push.default`
-    other than `simple` or `current`, or a git that can't answer, means yes."""
-    import subprocess
-    from server.services import git_config_guard
-    try:
-        done = subprocess.run([git_config_guard._git_binary(), "-C", str(cwd), "config", "-z", "--get-regexp",
-                               r"^(url|remote|push|branch|submodule)\."],
-                              capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
-    except Exception:  # noqa: BLE001 — fails closed
-        return True
-    if done.returncode == 1 and not done.stdout.strip():
-        return False
-    if done.returncode != 0:
-        return True
-    for entry in done.stdout.decode("utf-8", errors="replace").split("\0"):
-        if entry:
-            name, _, value = entry.partition("\n")
-            if not _push_setting_fine(name, value):
-                return True
-    return False
-
-
-def _push_bases() -> Path:
-    from server.config import data_dir
-    return data_dir() / "push-bases.json"
-
-
-def _read(entry: Path, args: tuple[str, ...]) -> bytes | None:
-    """git's output for `args` in the repository `entry`, read as the push card's readers read
-    (`git_config_guard._each`: read-only seatbelt, pinned environment), with replace refs off (review 4: `git
-    replace` makes the readers see other commits than the ones a push sends; pack-objects ignores them)."""
-    from server.services import git_config_guard
-    return git_config_guard._each([entry], ("--no-replace-objects", *args))[entry]
-
-
-def _head(cwd) -> tuple[str, str] | None:
-    """(the current branch's ref, its commit), read through `_read`; None when it can't be read (no repository top
-    here, a detached HEAD, no seatbelt)."""
-    from server.services import git_config_guard
-    repository = git_config_guard._own_repository(Path(cwd))
-    if repository is None:
-        return None
-    entry = repository[0]
-    ref = _read(entry, git_config_guard._CURRENT)
-    sha = _read(entry, ("rev-parse", "--verify", "-q", "HEAD^{commit}"))
-    if not ref or not sha:
-        return None
-    return ref.decode("utf-8", errors="replace").strip(), sha.decode("ascii", errors="replace").strip()
-
-
-#: Review 4: each outgoing commit's own changes (not the net diff, which a commit adding a file and one removing it
-#: cancel while both are sent), a merge against its first parent, no rename pairing (a CI file moved out is named).
-_EACH_COMMIT = ("-c", "core.fsmonitor=false", "log", "--no-renames", "--no-relative", "--name-only", "--format=",
-                "-z", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent")
-
-
-def _ci_since(cwd, base: str) -> list[str] | None:
-    """The CI files any commit from `base` to HEAD changes (`_EACH_COMMIT`, through `_read`); None when `base` isn't
-    HEAD or one of its ancestors, or git can't answer."""
-    from server.services import git_config_guard, run_later
-    repository = git_config_guard._own_repository(Path(cwd))
-    if repository is None or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
-        return None
-    entry = repository[0]
-    if _read(entry, ("merge-base", "--is-ancestor", base, "HEAD")) is None:
-        return None
-    out = _read(entry, (*_EACH_COMMIT, f"{base}..HEAD", "--"))
-    if out is None:
-        return None
-    return sorted({n for n in out.decode("utf-8", errors="surrogateescape").split("\0") if n and run_later.is_ci_file(n)})
-
-
-async def _push_checked(cwd, key: str) -> tuple[tuple[str, str] | None, bool]:
-    """#1266 row 6, review 3 (NEW): ((where to record, the commit) or None, whether a rule may answer this push).
-    The push card's own CI lines (HR-2b) are read from the remote-tracking ref, which any command in the sandbox may
-    move (`git update-ref`), so a rule can't trust them: it answers only when Arslan recorded a base for this
-    project, destination and branch (`_record_push_base`, in Arslan's data folder, which no command may write) that
-    is HEAD or an ancestor of it, and the commits since change no CI file. Otherwise the card shows (offering
-    "Always" where it may), and the user's yes, or a rule's, records HEAD as the next base."""
-    import asyncio
-    try:
-        head = await asyncio.to_thread(_head, cwd)
-        if head is None:
-            return None, False
-        where = f"{key}\n{head[0]}"
-        base = _read_push_bases().get(where)
-        found = await asyncio.to_thread(_ci_since, cwd, base) if base else None
-        return (where, head[1]), found == []
-    except Exception:  # noqa: BLE001 — fails closed: the card shows
-        return None, False
-
-
-def _read_push_bases() -> dict:
-    import json
-    try:
-        got = json.loads(_push_bases().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return got if isinstance(got, dict) else {}
-
-
-def _record_push_base(where: str, sha: str) -> None:
-    import json
-    import os
-    import tempfile
-    try:
-        bases = {**_read_push_bases(), where: sha}
-        path = _push_bases()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, name = tempfile.mkstemp(dir=path.parent, prefix=".push-bases-")
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump(bases, out)
-        os.replace(name, path)
-    except Exception:  # noqa: BLE001 — not recorded: the next push shows its card
-        logger.warning("push base not recorded", exc_info=True)
-
-
 async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, network: bool, run_later, delete: str,
-                      unsandboxed: bool, lang: str, attended: bool, pushed: list[str] = ()) -> tuple[str, str]:
+                      unsandboxed: bool, lang: str, attended: bool) -> tuple[str, str]:
     """#1266 row 6 (the user's decision of 2026-12-12, as Claude Code's "Yes, and don't ask again" for a command,
     remembered per project): (key, label) when this command card may offer "Always allow in this project"
     (`approvals.command_rule`); (key, "") when a rule the user made for it may answer it but the card offers none (a
@@ -401,13 +249,7 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
         record is the same in-memory one NET-a judges sites by (a restart forgets it, as it forgets which sites were
         seen). A rule made elsewhere still answers there: the user approved that exact text in this project;
       - for a line the reader refuses (`terminal_policy.reading(...).refused`), even when a named rule matched;
-      - for a `git push` whose destination can't be read, whose url git may rewrite (`_rewrites_urls`), or whose
-        outgoing commits change a CI file or can't be listed (HR-2b: the card that names them is the CI files' guard;
-        review 2 NEW-1). Both are read once, from the card's own lines (`pushed`, `_pushed_ci`); a push's rule keys its
-        destination, so it asks again once the remote's url changes. Review 3: those lines are read from the
-        remote-tracking ref, which a sandboxed command may move, so a rule answers a push only from a base Arslan
-        recorded (`_push_checked`); a config outside the settings a plain push reads (`_rewrites_urls`, an allowlist
-        since review 4: tags, submodules, other refs or another remote) offers nothing;
+      - for a `git push` (`NEVER_REMEMBERED`, review 5): what it sends can't be checked from inside this Mac;
       - for a delete the gate couldn't place inside the work folder (`delete`), or a rule in `NEVER_REMEMBERED`;
         nor for a write into a file that runs later, whose card stays one click per write (HR-3): the request
         drops the key there (`approvals._command_request`);
@@ -417,7 +259,6 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
         once: a Shortcut can't be inspected);
       - nor for money, which is never a command card (`permissions._ONCE_ONLY`).
     Remote commands and the card that leaves the sandbox are other kinds and don't reach here."""
-    import asyncio
     import os
     from server.orchestrator import untrusted
     from server.services import approvals, net_policy, task_service, terminal_policy
@@ -426,7 +267,7 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
             or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell) or _hands_off(shell)):
         return "", ""
     # what outside content may have steered offers no "Always"; a rule the user made elsewhere for this exact command
-    # in this project still answers it, as Claude Code's does (the key pins the text, rules, folder and destination)
+    # in this project still answers it, as Claude Code's does (the key pins the text, rules and folder)
     # review 3 (P3): the in-memory record is gone after a restart; what the history keeps is read too (skill_forge's
     # reader: a `<turn_tools>` line, a job's result, a summary folding outside content in)
     offer = not (network or untrusted.external_seen() or net_policy.outside_seen(conversation_id))
@@ -439,14 +280,7 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
     try:
         if terminal_policy.reading(shell).refused:
             return "", ""
-        destination: list[str] = []
-        if "git-push" in rules:
-            destination = [line.removeprefix(_DESTINATION) for line in pushed if line.startswith(_DESTINATION)]
-            if (not destination or len(destination) != len(pushed)
-                    or await asyncio.to_thread(_rewrites_urls, cwd)):
-                return "", ""          # unknown, a CI file, an unlisted push, or a url git may rewrite: card each time
-        key, label = approvals.command_rule(os.path.realpath(cwd), rules, shell, unsandboxed, lang,
-                                            destination=destination)
+        key, label = approvals.command_rule(os.path.realpath(cwd), rules, shell, unsandboxed, lang)
         return key, label if offer else ""
     except Exception:  # noqa: BLE001 — unreadable: this time only, as before
         return "", ""
@@ -456,7 +290,6 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
 PUSH_UNLISTED = "Arslan couldn't list the files this push sends"
 #: HR-3: what it says when where the push goes couldn't be read (the card still shows).
 PUSH_UNKNOWN = "Push destination unknown"
-_DESTINATION = "Push destination: "
 
 
 async def _pushed_ci(shell: str, cwd) -> list[str]:
@@ -474,7 +307,7 @@ async def _pushed_ci(shell: str, cwd) -> list[str]:
         except Exception:  # noqa: BLE001 — fails closed: the card says it couldn't read it
             return None
     urls, found = await read(git_config_guard.push_destination), await read(git_config_guard.outgoing_ci)
-    return ([f"{_DESTINATION}{url}" for url in urls] if urls else [PUSH_UNKNOWN]) + (
+    return ([f"Push destination: {url}" for url in urls] if urls else [PUSH_UNKNOWN]) + (
         [PUSH_UNLISTED] if found is None else [f"CI file: {name}" for name in found])
 
 
