@@ -251,16 +251,53 @@ def test_those_folders_are_critical_by_name_whatever_the_work_folder(path):
     assert not dt._critical(Path(path) / "zz-1266" / "deeper", SimpleNamespace(root=None))
 
 
-def test_ansi_c_quoting_is_read_as_bash_3_2_reads_it(tree, home, monkeypatch, tmp_path):
-    """Review 5: `$'\\x2e\\x2e'` is `..` to bash; read as written it named a harmless path."""
+@pytest.mark.parametrize("command", [
+    "find ~/proj/$'\\x2e\\x2e' -delete", "rm -rf ~/$'\\x2e'zz-arslan", "rm -rf ~/$'\\056'zz-arslan",
+    "rm -rf $'\\x2e\\x2e'/outdir", "rm -rf $'\\xe9'", "find ~/proj/$'\\x{2e}\\x{2e}' -delete",
+    "rm -rf $'\\x{2f}'Users", "rm -rf ~/$'\\0'", "find ~/$'\\c@' -delete", "rm -rf $'\\x2f'tmp/*",
+    "rm -rf ~/proj/$'\\x{2e}\\x{2e}'/$'\\x{2e}'zz-arslan", "find $'\\x{2f}'System/Volumes/Data -delete",
+    "rm -rf $'\\x2e'*/x", "rm -rf proj$'\\x2f'*/x"])
+def test_a_delete_written_with_ansi_c_escapes_is_refused(tree, command):
+    """Review 5 (two rounds): bash's `$'…'` escapes (octal, `\\xHH`, `\\x{HH}`, `\\cX`, a NUL that cuts the word)
+    can spell any path; decoding them missed some each round, so a delete written with them is refused, never read."""
     work, _ = tree
-    data = home / ".zz-arslan"
-    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [data])
-    assert dt.reach("find ~/proj/$'\\x2e\\x2e' -delete", work).critical
-    assert dt.reach("rm -rf ~/$'\\x2e'zz-arslan", work).protected
-    assert dt.reach("rm -rf ~/$'\\056'zz-arslan", work).protected
-    assert dt.reach("rm -rf $'\\x2e\\x2e'/outdir", work).outside
-    assert dt.reach("rm -rf $'\\xe9'", work).unsure                       # a byte that isn't ASCII: not read
+    found = dt.reach(command, work)
+    assert found.critical and all(p.endswith(dt.ESCAPED) for p in found.critical), (command, found)
+    refused = dt.refusal(found)
+    assert refused["ok"] is False and "$'" in refused["error"] and "plainly" in refused["note"]
+
+
+@pytest.mark.parametrize("command", ["echo $'\\c'; find ~ -delete #'", "echo $'\\c'; rm -rf ~/.zz-arslan #'",
+                                     "echo $'it\\'s'; rm -rf ~/.zz-arslan"])
+def test_a_backslash_pairs_with_the_quote_as_in_bash(tree, home, monkeypatch, command):
+    """Review 2-5(a): `$'\\c'` ends at its quote; what follows is read, not swallowed into the string."""
+    work, _ = tree
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [home / ".zz-arslan"])
+    found = dt.reach(command, work)
+    assert (found.critical or found.protected) and not found.unsure, (command, found)     # read, not lost
+
+
+def test_a_quoted_string_with_ansi_c_that_deletes_nothing_is_no_matter(tree):
+    work, _ = tree
+    assert not dt.reach("echo $'a\\tb'; rm -rf build", work).critical
+
+
+@pytest.mark.parametrize("command", ["rm -rf /System/Volumes/D[a]ta", "rm -rf /System/Volumes/Dat*",
+                                     "rm -rf /System/Volumes/*", "find /System/Volumes -delete",
+                                     "find /System/Volumes -mindepth 1 -delete",
+                                     "find /System/Volumes/Data/.. -name zz -delete"])
+def test_review_2_2_the_volumes_folder_is_critical(tree, command):
+    work, _ = tree
+    assert dt.reach(command, work).critical, command
+
+
+@pytest.mark.parametrize("command", ["find {wf} -delete", "find {wf}/ -delete", "find {wf}/sub/.. -delete",
+                                     "find {wf}/sub/.* -delete"])
+def test_review_2_4_a_find_over_the_work_folder_itself_is_refused(tree, command):
+    work, _ = tree
+    (work / "sub").mkdir(exist_ok=True)
+    found = dt.reach(command.format(wf=work), work)
+    assert found.critical and not found.outside, (command, found)
 
 
 @pytest.mark.parametrize("command", [

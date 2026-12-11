@@ -1326,8 +1326,11 @@ def _as_inside(word: str) -> str:
     return "./" + "/".join(below) + ("/" if through else "")
 
 
-def _outside_target(word: str) -> bool:
-    word = _as_inside(word.strip())
+def _outside_target(word: str, *, as_written: bool = True) -> bool:
+    """`as_written` False: a path the reading put together from a `cd` and a relative word, which row 1's translation
+    (`_as_inside`) never reads: the reader has folded the `cd`'s `..` already, and the absolute `cd` itself is judged
+    as main judges it (#1109)."""
+    word = _as_inside(word.strip()) if as_written else word.strip()
     if not word:
         return False
     if word.startswith(("/", "~", "$")) or "$(" in word or "`" in word or "${" in word:
@@ -1812,7 +1815,8 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
                 paths = ([clean_dir] if clean_dir.startswith(("/", "~", "$")) or not folders
                          else [_joined(f, clean_dir) if f else clean_dir for f in folders])
                 outside |= unknown or any(_clean_spec_outside(spec) for spec in specs) or any(
-                    _outside_target(path) or _links_out(real_folder, "", path.rstrip("/") + "/")
+                    _outside_target(path, as_written=path == clean_dir)
+                    or _links_out(real_folder, "", path.rstrip("/") + "/")
                     or _line_may_have_moved(others, real_folder, "", path.rstrip("/") + "/") for path in paths)
             continue
         if outside_run and (name in _MOVED_DELETERS or finds):
@@ -1821,11 +1825,12 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
                            for f in (folders or ("",)) for w in targets)
         if name in _MOVED_DELETERS:
             outside |= unknown or (bool(moved) and (not plain or any(
-                _outside_target(_joined(f, w)) for f in moved for w in operands)))
+                _outside_target(_joined(f, w), as_written=_joined(f, w) == w) for f in moved for w in operands)))
             outside |= any(_links_out(real_folder, f, w) for f in folders for w in operands)
         elif finds:
             starts = _find_starts(args)                    # #1109 review 3: every start, not the first
-            outside |= unknown or any(_outside_target(_joined(f, start)) for f in moved for start in starts)
+            outside |= unknown or any(_outside_target(_joined(f, start), as_written=_joined(f, start) == start)
+                                      for f in moved for start in starts)
             outside |= any(_links_out(real_folder, f, start) for f in folders for start in starts)
         elif name in _MOVED_WRITERS:
             protected |= any(_protected(moved, w) or (unknown and _relative(w)) for w in operands)

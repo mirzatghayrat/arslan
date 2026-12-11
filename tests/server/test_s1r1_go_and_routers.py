@@ -361,7 +361,7 @@ async def test_a_card_that_leaves_with_a_launchctl_verb_names_it(execution_db, g
     'export TMP\\DIR=/; rm -rf "$TMPDIR/x"', "read -r TMP''DIR; rm -rf \"$TMPDIR/x\"",
     'declare -x TMP\\DIR=/; rm -rf "$TMPDIR/x"', '. ./env.sh; rm -rf "$TMPDIR/x"',
     'BASH_ENV=./env.sh bash -c \'rm -rf "$TMPDIR/x"\'', 'rm -rf "$TMPDIR/$x"', 'rm -rf "$TMPDIR"/.?/.?',
-    "rm -rf \"$TMPDIR/\"$'\\x2e\\x2e'", 'mv ~/a "$TMPDIR/x" && rm -rf "$TMPDIR/x"', 'rm -rf $TMPDIR/x',
+    'mv ~/a "$TMPDIR/x" && rm -rf "$TMPDIR/x"', 'rm -rf $TMPDIR/x',
     'rm -rf "$TMPDIR/../x"'])
 async def test_only_a_strictly_literal_temp_path_goes(gate, command):
     """LOW 3: anything but a quoted `"$TMPDIR/<plain names>"`, with nothing in the line that sets, reads in, sources or
@@ -369,6 +369,13 @@ async def test_only_a_strictly_literal_temp_path_goes(gate, command):
     cards = []
     await _check(command, cards)
     assert len(cards) == 1, command
+
+
+async def test_a_temp_path_written_with_ansi_c_escapes_is_refused(gate):
+    """#1266 review 2-5: `$'\\x2e\\x2e'` is `..` to bash; a delete written with `$'…'` is refused, never decoded."""
+    cards = []
+    refused = await _check("rm -rf \"$TMPDIR/\"$'\\x2e\\x2e'", cards)
+    assert isinstance(refused, dict) and refused["ok"] is False and "$'" in refused["error"] and cards == []
 
 
 # ── S1-R1 follow-up ───────────────────────────────────────────────────────────────────────────────────────────────

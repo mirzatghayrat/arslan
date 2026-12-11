@@ -365,6 +365,9 @@ class _Word:
     literal: bool = False
     #: Quoted and live glob characters in one word (`"a*"*`): not followed, so unsure (main's card).
     mixed: bool = False
+    #: #1266 review 2-5: part of it is written with `$'…'`, whose escapes (octal, `\xHH`, `\x{HH}`, `\cX`, a NUL that
+    #: cuts the word) can spell any path; Arslan doesn't decode them, and refuses the delete (`_judge`).
+    escaped: bool = False
 
 
 @dataclass(frozen=True)
@@ -445,6 +448,7 @@ def _lex(command: str) -> tuple[list, bool]:
     buf: list[str] = []
     started = tilde = brace = quoted = False
     qglob = aglob = False          # a glob character from quoted text / a live one, in the word being read
+    ansi = False                   # the word being read has `$'…'` text (`_Word.escaped`)
     skip = False                   # the next word is a redirect's file
     heredocs: list[tuple[bool, str, bool]] = []      # (strip tabs, delimiter, the body expands)
     want_delim: bool | None = None
@@ -455,7 +459,7 @@ def _lex(command: str) -> tuple[list, bool]:
         return out, True
 
     def end_word() -> None:
-        nonlocal buf, started, tilde, skip, want_delim, brace, quoted, qglob, aglob
+        nonlocal buf, started, tilde, skip, want_delim, brace, quoted, qglob, aglob, ansi
         if started:
             text = "".join(buf)
             if want_delim is not None:
@@ -464,8 +468,8 @@ def _lex(command: str) -> tuple[list, bool]:
             elif skip:
                 skip = False
             else:
-                out.append(_Word(text, tilde, brace, qglob and not aglob, qglob and (aglob or brace)))
-        buf, started, tilde, brace, quoted, qglob, aglob = [], False, False, False, False, False, False
+                out.append(_Word(text, tilde, brace, qglob and not aglob, qglob and (aglob or brace), ansi))
+        buf, started, tilde, brace, quoted, qglob, aglob, ansi = [], False, False, False, False, False, False, False
 
     def quoted_text(text: str) -> None:
         nonlocal qglob
@@ -498,20 +502,17 @@ def _lex(command: str) -> tuple[list, bool]:
                 started = quoted = True
                 i = q + 1
             elif c == "$" and i + 1 < n and command[i + 1] == "'":
-                j, part = i + 2, []                            # $'…', with its backslash escapes
+                # $'…': delimited as bash's lexer does (a backslash pairs with the next character; the first unpaired
+                # `'` ends it), its body kept as written and the word marked: its escapes are never decoded here
+                # (#1266 review 2-5: two rounds of decoding them missed `\c'`, `\x{HH}` and NUL), so a delete of it
+                # is refused (`_judge`)
+                j = i + 2
                 while j < n and command[j] != "'":
-                    if command[j] == "\\" and j + 1 < n:
-                        got, j = _ansi_c(command, j)           # #1266 review 5: bash 3.2's escapes, all of them
-                        if got is None:
-                            return lost()
-                        part.append(got)
-                        continue
-                    part.append(command[j])
-                    j += 1
+                    j += 2 if command[j] == "\\" else 1
                 if j >= n:
                     return lost()
-                quoted_text("".join(part))
-                started = quoted = True
+                quoted_text(command[i + 2:j])
+                started = quoted = ansi = True
                 i = j + 1
             elif c == '"' or c == "$" and i + 1 < n and command[i + 1] == '"':
                 start = i + 1 if c == '"' else i + 2
@@ -895,8 +896,11 @@ def _act(words: list[_Word], here: Path | None, ctx: _Ctx, before, after, cond: 
                     continue
                 got, kind = _resolved(dataclasses.replace(word, text=word.text.rstrip("/") + "/"
                                                           if word.text != "/" else "/"), phys)
-                if got is not None and only and got == ctx.root and word.text not in (".", "./"):
-                    ctx.outside.append(f"{got} (the working folder itself)")   # `find <it> -delete` removes it too
+                if word.escaped:
+                    _judge(word, phys, ctx, inner=False)        # refused: see `_Word.escaped`
+                elif got is not None and only and got == ctx.root and word.text not in (".", "./"):
+                    # `find <it> -delete` removes it too: the working folder is a critical path (#1266 review 2-4)
+                    ctx.critical.append(f"{got} (the working folder itself)")
                 elif not _judge(word, phys, ctx, inner=True, resolved=(got, kind)):
                     return here, True
             for word in execs:
@@ -937,6 +941,8 @@ def _expanded(word: _Word, cwd: Path | None, ctx: _Ctx, depth: int = 0) -> list[
     it is (a glob in the last name is judged by the folder it reaches into). None when it can't be read (nested or
     ranged braces, a variable, too many matches)."""
     text = word.text
+    if word.escaped:
+        return [word]                               # judged as written, so refused (`_Word.escaped`)
     if word.mixed:
         return None
     if word.brace:
@@ -1015,6 +1021,9 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
     if word.tilde and "HOME" in ctx.changed:
         ctx.unsure = True                           # `~` after `HOME=…` on the same line
         return True
+    if word.escaped:
+        ctx.critical.append(word.text + ESCAPED)
+        return True
     got, kind = resolved if resolved is not None else _resolved(word, cwd)
     if got is None:
         ctx.unsure = True
@@ -1036,33 +1045,11 @@ def _judge(word: _Word, cwd: Path | None, ctx: _Ctx, *, inner: bool, resolved=No
     return True
 
 
-#: `$'…'`'s one-letter escapes as the Mac's bash 3.2 decodes them (`\u` is bash 4's: kept as written).
-_ANSI_C = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v",
-           "\\": "\\", "'": "'", '"': '"', "?": "?"}
+#: How `reach` marks a target written with `$'…'` in `critical` (`_Word.escaped`), for `refusal`'s words.
+ESCAPED = " (written with $'…' escapes)"
 
-
-def _ansi_c(command: str, j: int) -> tuple[str | None, int]:
-    r"""#1266 review 5: the escape at `command[j]` (a backslash) inside `$'…'`, as bash 3.2 reads it: the one-letter
-    ones, `\nnn` (octal, one to three digits), `\xHH` (hex, one or two), `\cX` (a control character); any other is
-    kept with its backslash. (text, the index after it); None for a byte that isn't plain ASCII or is NUL, which a path
-    can't be told from here (the reading is then unsure)."""
-    c = command[j + 1]
-    if c in _ANSI_C:
-        return _ANSI_C[c], j + 2
-    if c in "01234567":
-        digits = re.match(r"[0-7]{1,3}", command[j + 1:]).group()
-        value, end = int(digits, 8) & 0xFF, j + 1 + len(digits)
-    elif c == "x" and (m := re.match(r"[0-9A-Fa-f]{1,2}", command[j + 2:])):
-        value, end = int(m.group(), 16), j + 2 + len(m.group())
-    elif c == "c" and j + 2 < len(command):
-        value, end = ord(command[j + 2]) & 0x1F, j + 3
-    else:
-        return "\\" + c, j + 2
-    return (chr(value), end) if 0 < value < 0x80 else (None, end)
-
-
-#: #1266 review 2 and 6: critical folders `_critical` names, since neither `ismount` nor "directly in the root" finds them.
-_ROOT_FOLDERS = (Path("/System/Volumes/Data"), Path("/private/var"), Path("/private/etc"), Path("/private/tmp"))
+_ROOT_FOLDERS = (Path("/System/Volumes"), Path("/System/Volumes/Data"), Path("/private/var"), Path("/private/etc"),
+                 Path("/private/tmp"))
 
 
 def _critical(got: Path, ctx: _Ctx) -> bool:
@@ -1321,6 +1308,12 @@ def refusal(found: Reach) -> dict:
                 "error": "Not run: this deletes Arslan's own data or keys, which a command never deletes: "
                          f"{shown(found.protected)}. Nothing was deleted.",
                 "note": "Tell the user. Don't run this delete again in another form."}
+    escaped = [p for p in found.critical if p.endswith(ESCAPED)]
+    if escaped:
+        return {"ok": False, "executed": False,
+                "error": "Not run: a path this deletes is written with $'…' escapes, which can spell any path and which "
+                         f"Arslan doesn't decode: {shown(escaped)}. Nothing was deleted.",
+                "note": "Write the path plainly, in plain or double quotes, and run it again."}
     # #1266 row 2: only a critical path is refused now; any other delete outside the working folder asks its card
     return {"ok": False, "executed": False,
             "error": "Not run: this deletes the root folder, a folder directly in it, a volume, the home folder, or "

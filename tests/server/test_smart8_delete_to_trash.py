@@ -589,7 +589,8 @@ def tree(ws, home):
 
 
 def _verdict(found) -> str:
-    return "protected" if found.protected else "outside" if found.outside else "unsure" if found.unsure else "inside"
+    return ("protected" if found.protected else "critical" if found.critical else "outside" if found.outside
+            else "unsure" if found.unsure else "inside")
 
 
 _ROUND3 = [
@@ -611,7 +612,7 @@ _ROUND3 = [
     ("rm -rf {build,/tmp/zz-abs}", "outside"), ("rm -rf {~/a,build}", "outside"), ("rm -rf {.,..}/x", "outside"),
     ("rm -rf {a,b}", "inside"), ("rm -rf {1..3}", "unsure"), ("rm -rf */victim", "outside"),
     # find's own forms
-    ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "outside"), ("find {ws} -delete", "outside"),
+    ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "outside"), ("find {ws} -delete", "critical"),     # #1266 review 2-4
     ("find . -delete", "inside"), ("find {ws} -name x -delete", "inside"), ("find . -execdir rm {} +", "unsure"),
     # the audit's two: a glob start is its matches, each an entry; a start that is a link is the link (no -H/-L)
     ("find *.tmp -delete", "inside"), ("find link -delete", "inside"), ("find -H link -delete", "outside"),
