@@ -180,27 +180,47 @@ def _submodule(ws: Path, path: str) -> Path:
 
 @pytest.mark.macos
 @seatbelt
-async def test_a_submodule_under_a_folder_has_its_hooks_and_config_held(ws):
-    """#1267 review 5: `git submodule add <url> libs/foo` keeps the submodule's git folder at `.git/modules/libs/foo`.
-    Its hooks and config are held as a one-name submodule's are (main matched one name, and put back the rest); a
-    sample hook and a branch named `feature/hooks` or `config` (in refs and logs) are not; under the card its config
-    is lifted and its hooks stay held."""
-    gitdir = _submodule(ws, "libs/foo")
+@pytest.mark.parametrize("capped", [False, True])
+async def test_a_submodules_hooks_and_config_are_held_and_its_git_folder_stays_in_place(ws, monkeypatch, capped):
+    """#1267 review 6: a submodule one name under `.git/modules` (main's names) has its hooks and config held, and its
+    git folder is held in place, as Claude Code's sandbox holds the folders above each name it protects: renamed away
+    and back, a hook or config written under the other name would go unseen. With HR-1's walk capped (here after one
+    entry) it is held by name instead. A sample hook and a branch named `feature/hooks` or `config` are not held; under
+    the card its config is lifted, its hooks stay held and it stays in place."""
+    from server.services import run_later
+    gitdir = _submodule(ws, "foo")
+    if capped:
+        monkeypatch.setattr(run_later, "WALK_ENTRIES", 1)
     rel = gitdir.relative_to(ws)
-    hook, config, sample, branch, card_config, card_hook = await _run(
+    hook, config, moved, sample, branch, card_config, card_hook, card_moved = await _run(
         ws,
         (f"printf '#!/bin/sh\\n' > {rel}/hooks/post-checkout", False),
         (f"printf '[core]\\n\\tfsmonitor = {STAND_IN}\\n' >> {rel}/config", False),
+        (f"mv {rel} {rel}-{STAND_IN}", False),
         (f"printf '#!/bin/sh\\n' > {rel}/hooks/post-checkout.sample", False),
-        ("git -C app/libs/foo branch feature/hooks && git -C app/libs/foo branch config", False),
-        (f"git -C app/libs/foo config user.name {STAND_IN}-u", True),
-        (f"printf '#!/bin/sh\\n' > {rel}/hooks/post-checkout", True))
+        ("git -C app/foo branch feature/hooks && git -C app/foo branch config", False),
+        (f"git -C app/foo config user.name {STAND_IN}-u", True),
+        (f"printf '#!/bin/sh\\n' > {rel}/hooks/post-checkout", True),
+        (f"mv {rel} {rel}-{STAND_IN}", True))
     assert not hook["ok"] and not (gitdir / "hooks" / "post-checkout").exists(), hook
     assert not config["ok"] and "fsmonitor" not in (gitdir / "config").read_text(), config
-    assert sample["ok"], sample
+    assert not moved["ok"] and gitdir.is_dir(), moved
+    assert sample["ok"] is not capped, sample           # a capped walk drops the sample exemption, as on main
     assert branch["ok"] and (gitdir / "refs" / "heads" / "feature" / "hooks").is_file(), branch
     assert card_config["ok"] and f"name = {STAND_IN}-u" in (gitdir / "config").read_text(), card_config
     assert not card_hook["ok"] and not (gitdir / "hooks" / "post-checkout").exists(), card_hook
+    assert not card_moved["ok"] and gitdir.is_dir(), card_moved
+
+
+@pytest.mark.macos
+@seatbelt
+async def test_a_submodule_under_a_folder_is_a_named_residual(ws):
+    """#1267 review 6: `git submodule add <url> libs/foo` keeps the git folder at `.git/modules/libs/foo`, deeper than
+    the names reach (as in Claude Code's sandbox, which names no `.git/modules` at all): a hook written there stays
+    where it was put (SECURITY.md, named residual). Until v0.1.66 beta.2 the per-command put-back removed it."""
+    gitdir = _submodule(ws, "libs/foo")
+    [hook] = await _run(ws, (f"printf '#!/bin/sh\\n' > {gitdir.relative_to(ws)}/hooks/post-checkout", False))
+    assert hook["ok"] and (gitdir / "hooks" / "post-checkout").is_file(), hook
 
 
 @pytest.mark.macos
@@ -208,7 +228,7 @@ async def test_a_submodule_under_a_folder_has_its_hooks_and_config_held(ws):
 async def test_under_the_card_a_private_folder_in_the_work_folder_keeps_its_configs_held(ws, monkeypatch):
     """#1267 review 5: `git_config_lift` doesn't look in a private folder (here ~/Music, a link into the work folder),
     so the profile keeps the config names held there under the card, also when HR-1's walk stopped before it (here
-    after 1 entry) and so never held its names itself."""
+    after 1 entry) and so never held its names itself; and holds it in place, so a rename can't leave both (review 6)."""
     from server.services import run_later
     home = ws.parent / "home"
     music = ws / "media" / "Music"
@@ -219,7 +239,10 @@ async def test_under_the_card_a_private_folder_in_the_work_folder_keeps_its_conf
     (home / "Music").symlink_to(music)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setattr(run_later, "WALK_ENTRIES", 1)
-    held, lifted = await _run(ws, (f"printf '[core]\\n\\tfsmonitor = {STAND_IN}\\n' >> media/Music/r/.git/config", True),
-                              (f"git -C app config user.name {STAND_IN}", True))
+    held, moved, lifted = await _run(
+        ws, (f"printf '[core]\\n\\tfsmonitor = {STAND_IN}\\n' >> media/Music/r/.git/config", True),
+        (f"mv media/Music media/{STAND_IN}", True),                  # review 6: held in place under the card
+        (f"git -C app config user.name {STAND_IN}", True))
     assert not held["ok"] and STAND_IN not in config.read_text(), held
+    assert not moved["ok"] and music.is_dir(), moved
     assert lifted["ok"], lifted                                    # elsewhere in the work folder the card applies

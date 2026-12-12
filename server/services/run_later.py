@@ -42,15 +42,13 @@ macOS 26, tests/server/sbx/test_hr1_launch_agents_kernel.py).
 
 Not on the list, and why: the rest of `.git` (commit, branch, checkout and stash must keep working); the user's
 other home-level files (shell startup, global git config: the commands profile doesn't make them writable unless the
-work folder is ~; a separate set, not this one); and a bare repository's hooks (Codex's corpus). A submodule's git
-folder is at any depth under `.git/modules` (`libs/foo`, a nested submodule's `a/modules/b`: #1267 review 5), but not
-through a `refs`, `logs` or `objects` folder below its first name (`DEEP_DATA`). A `.git` (or any held name or held folder) that is a
+work folder is ~; a separate set, not this one); a submodule's git folder deeper than one name under
+`.git/modules`, and a bare repository's hooks (Codex's corpus). A `.git` (or any held name or held folder) that is a
 link to a path named otherwise is held at that path (`link_filters`, #813 review 10).
 """
 from __future__ import annotations
 
 import fnmatch
-import functools
 import itertools
 import os
 import re
@@ -59,13 +57,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
-#: The names, by family. A pattern is path components; `*` in one is any run of characters but `/`, a final `**` is
-#: the folder itself and everything below it, and a `**` before the last component is one or more components (a
-#: submodule's name under `.git/modules`, `DEEP_DATA` aside).
+#: The names, by family. A pattern is path components; `*` in one is any run of characters but `/`, and a final
+#: `**` is the folder itself and everything below it.
 FAMILIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # git runs hooks and loads config (which can name programs: core.hooksPath, core.fsmonitor, filters, aliases).
     ("git", (".git/hooks/**", ".git/config", ".git/config.worktree", ".git/worktrees/*/config.worktree",
-             ".git/modules/**/hooks/**", ".git/modules/**/config", ".gitmodules")),
+             ".git/modules/*/hooks/**", ".git/modules/*/config", ".gitmodules")),
     ("envrc", (".envrc",)),                                     # direnv runs it on cd
     # Editors run tasks and launch configs, and load settings and MCP servers (VS Code reads .vscode/mcp.json).
     ("editor", (".vscode/tasks.json", ".vscode/launch.json", ".vscode/settings.json", ".vscode/mcp.json",
@@ -81,18 +78,12 @@ FAMILIES: tuple[tuple[str, tuple[str, ...]], ...] = (
 #: HR-1b (ruling 1): git's sample hooks (git never runs a `.sample` file), exempt below each hooks pattern as the whole
 #: last component, in the kernel's filter and in `family`; an exact hook name stays held, a rename into one too.
 SAMPLE_HOOKS: dict[str, str] = {".git/hooks/**": ".git/hooks/*.sample",
-                                ".git/modules/**/hooks/**": ".git/modules/**/hooks/*.sample"}
+                                ".git/modules/*/hooks/**": ".git/modules/*/hooks/*.sample"}
 
 #: HR-1b (ruling 2): the config names the git_config grant lifts in the commands profile only (`kernel_filters`), and
 #: nothing else (#1266 row 12: nothing is put back after it any more). The file tools keep them (`matches`).
 GIT_CONFIG: tuple[str, ...] = (".git/config", ".git/config.worktree", ".git/worktrees/*/config.worktree",
-                               ".git/modules/**/config")
-
-#: #1267 review 5: a mid-path `**` (a submodule's name, one or more components) never runs through these folders
-#: below its first component: git's refs, reflogs and objects, where a branch or tag may be named `hooks` or `config`
-#: (`refs/remotes/origin/feature/hooks`). So a fetch or commit in a submodule still updates them. A git folder a
-#: submodule's name puts in one (`a/refs/b`) is a named residual (SECURITY.md).
-DEEP_DATA: tuple[str, ...] = ("refs", "logs", "objects")
+                               ".git/modules/*/config")
 
 #: CI files: recognised, not denied (the user's list decision, #813 review 3). A CI job runs only after a push, on
 #: the CI service and not on this Mac, so their guard moves to the push card (HR-2b), which uses `is_ci_file` to name
@@ -196,28 +187,12 @@ def _component(glob: str) -> str:
     return "".join(out)
 
 
-#: A mid-path `**`: one or more components.
-_SPAN = "[^/]+(/[^/]+)*"
-
-
 def _pattern_body(pattern: str) -> str:
     parts = pattern.split("/")
     below = parts[-1] == "**"
     if below:
         parts = parts[:-1]
-    return "/".join(_SPAN if part == "**" else _component(part) for part in parts) + ("(/.*)?" if below else "")
-
-
-def _deep(pattern: str) -> bool:
-    """The pattern has a mid-path `**` (its `DEEP_DATA` exemption applies)."""
-    return "**" in pattern.split("/")[:-1]
-
-
-def deep_data_regex() -> str:
-    """#1267 review 5: a path through a `DEEP_DATA` folder below the first name under `.git/modules`, which a deep
-    pattern leaves out (`kernel_filters`, `family`)."""
-    return ("^.*/" + _component(".git") + "/" + _component("modules") + "/[^/]+/(.*/)?("
-            + "|".join(map(_component, DEEP_DATA)) + ")/.*$")
+    return "/".join(map(_component, parts)) + ("(/.*)?" if below else "")
 
 
 def pattern_regex(pattern: str) -> str:
@@ -285,16 +260,7 @@ def family(path, root=None, *, aliased: bool = False) -> str | None:
     return None
 
 
-@functools.cache
-def _deep_regexes(pattern: str) -> tuple[re.Pattern, re.Pattern]:
-    return re.compile(pattern_regex(pattern)), re.compile(deep_data_regex())
-
-
 def _anywhere(parts: tuple[str, ...], pattern: str) -> bool:
-    if _deep(pattern):          # #1267 review 5: the kernel's own two regexes, so the file tools hold what it holds
-        name, data = _deep_regexes(pattern)
-        path = "/" + "/".join(parts)
-        return name.match(path) is not None and data.match(path) is None
     names = tuple(pattern.split("/"))
     return any(_fits(parts[i:], names) for i in range(len(parts)))
 
@@ -452,10 +418,9 @@ def kernel_filters(folders: Iterable[Path], *, roots: Iterable[Path] = (),
     and `roots` (an MCP server's own folder) and not `aliased` (#813 review 9: the walk found a held name that links
     out of its folder, or couldn't finish); otherwise it is the bare regex. HR-1b: a hooks name exempts SAMPLE_HOOKS
     unless `aliased`; `git_config_ok` lifts GIT_CONFIG only in `folders` (not in
-    a held dependency folder nor below a nested `.git`, nor in a private or closed folder in them (`private_folders`
-    of `closed`, but one a folder is in), which `git_config_lift.lifted` doesn't look in either: #1267 review 5; at a
-    link's target it stays held). A deep pattern leaves `deep_data_regex` out, `aliased` too: no link makes a branch
-    named `hooks` a hook. Built from constants.
+    a held dependency folder nor below a nested `.git`, nor in a private or closed folder inside them
+    (`private_folders` of `closed`), which `git_config_lift.lifted` doesn't look in either, #1267 review 5; at a
+    link's target it stays held). Built from constants.
     SBX-10: `walk_roots` (a sub-session's commander's workspace) count for the exemption and have their hooksPath
     targets held, but lift nothing: the git_config lift stays in `folders`."""
     from server.services.sandbox_profile import real, regex, subpath
@@ -465,15 +430,13 @@ def kernel_filters(folders: Iterable[Path], *, roots: Iterable[Path] = (),
     outside = " ".join(f"(require-not {subpath(real(Path(os.path.abspath(f))))})" for f in folders)
     unwalked = [f"(require-all {outside})", regex(_NESTED_GIT)] + ([] if unless else [regex(dependency_regex())])
     if git_config_ok:
-        reals = [real(Path(os.path.abspath(f))) for f in folders]
-        unwalked += [subpath(p) for p in private_folders(closed) if any(f in p.parents for f in reals)]
-    data = [f"(require-not {regex(deep_data_regex())})"]
+        unwalked += [subpath(p) for p in inside_private(folders, closed)]
 
     def name(pattern: str) -> str:
         sample = ([f"(require-not {regex(pattern_regex(SAMPLE_HOOKS[pattern]))})"]
                   if pattern in SAMPLE_HOOKS and not aliased else [])
         lifted = [f"(require-any {' '.join(unwalked)})"] if git_config_ok and pattern in GIT_CONFIG and folders else []
-        parts = [regex(pattern_regex(pattern)), *sample, *(data if _deep(pattern) else []), *lifted, *unless]
+        parts = [regex(pattern_regex(pattern)), *sample, *lifted, *unless]
         return parts[0] if len(parts) == 1 else f"(require-all {' '.join(parts)})"
     out = [tuple(name(p) for p in patterns) for _, patterns in FAMILIES]
     targets: list[str] = []
@@ -488,6 +451,15 @@ def kernel_filters(folders: Iterable[Path], *, roots: Iterable[Path] = (),
     if targets:
         out.append(tuple(targets))
     return out
+
+
+def inside_private(folders: Iterable[Path], closed: Iterable[Path] = ()) -> list[Path]:
+    """#1267 reviews 5 and 6: the private and closed folders (`private_folders`) strictly inside one of `folders`, by
+    real path: the ones `git_config_lift.lifted` doesn't look in. Under the git_config grant the profile keeps the
+    config names held in them and holds each in place (`command_sandbox`), so it can't be renamed out from under that."""
+    from server.services.sandbox_profile import real
+    reals = [real(Path(os.path.abspath(f))) for f in folders]
+    return [p for p in private_folders(closed) if any(f in p.parents for f in reals)]
 
 
 def _exempt(folders: Iterable[Path], roots: Iterable[Path]) -> bool:
@@ -534,6 +506,10 @@ def _held_folder_tree() -> dict[str, dict]:
 
 
 HELD_FOLDERS = _held_folder_tree()
+
+#: #1267 review 6: each submodule's git folder one name under `.git/modules`, held in place as a held folder is: by the
+#: walk (`inside_held`), and by name when the walk is incomplete (`folder_filters`), where a new one then can't be made.
+HELD_SUBMODULE = ".git/modules/*"
 
 #: The walk's caps (#813 review 6). Past any of them, or on a folder it can't list, the walk is incomplete and the
 #: profile holds the held folders by name instead (`folder_filters`): closed and constant in size, at the cost of
@@ -841,6 +817,11 @@ def held_folders(folders: Iterable[Path], *, roots: Iterable[Path] = (), closed:
                 inside_held(folder / entry.name, sub)       # an empty `sub` too (.git/hooks): for its links
             elif sub is None and _is_folder_entry(entry) and _below(_parts(folder / entry.name)):
                 # HR-1b: a folder behind a `*` (`.git/modules/<name>`), listed for links at its hook names, as `through`.
+                # #1267 review 6: a submodule's git folder is held in place too, as Claude Code's sandbox holds the
+                # folders above each name it protects: renaming it away, writing its hooks or config under the new
+                # name and renaming it back would otherwise go unseen. Not a linked worktree's (`git worktree remove`).
+                if folder.name.casefold() == "modules":
+                    keep(folder / entry.name)
                 through(folder / entry.name, folder / entry.name)
             else:
                 hard_linked(entry, folder / entry.name)
@@ -891,11 +872,8 @@ def _is_link_entry(entry: os.DirEntry) -> bool:
 
 
 #: FAMILIES' patterns as (components, whether everything below them is held): `.husky/**` is ((".husky",), True).
-#: #1267 review 5: a mid-path `**` counts as one `*` component here, as on main: the walk looks for links at a
-#: submodule's hook and config names one name deep under `.git/modules` (a link deeper is a named residual).
 _SPLIT: tuple[tuple[tuple[str, ...], bool], ...] = tuple(
-    (tuple(p.replace("/**/", "/*/").split("/")[:-1]), True) if p.endswith("/**")
-    else (tuple(p.replace("/**/", "/*/").split("/")), False)
+    (tuple(p.split("/")[:-1]), True) if p.endswith("/**") else (tuple(p.split("/")), False)
     for _, patterns in FAMILIES for p in patterns)
 
 #: Each pattern's first component, case-folded, as one regex (`_below`'s quick test).
@@ -1028,7 +1006,8 @@ def folder_filters(folders: Iterable[Path], *, roots: Iterable[Path] = (), alias
     not what's inside), with the same dependency exemption as `kernel_filters` (none when `aliased`). Making one is
     then refused too."""
     exempt = _exempt(list(folders), roots) and not aliased
-    return tuple(_filter("^.*/" + "/".join(map(_component, chain)) + "$", exempt) for chain in _chains(HELD_FOLDERS))
+    return (*(_filter("^.*/" + "/".join(map(_component, chain)) + "$", exempt) for chain in _chains(HELD_FOLDERS)),
+            _filter(pattern_regex(HELD_SUBMODULE), exempt))
 
 
 def held_name_regex() -> str:

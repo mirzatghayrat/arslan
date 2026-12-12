@@ -819,9 +819,12 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.deny("file-link file-write-flags file-write-acl", *run_later.git_config_filters())
     if hold.at_targets:                     # #813 review 10: the held names at a link's real path
         after.deny("file-write*", *hold.at_targets)
+    # #1267 review 6: under the git_config grant every private or closed folder inside the work folder, whose configs
+    # stay held above and which the lift's check doesn't look in, is held in place too: renamed, it would leave both.
+    private_kept = run_later.inside_private([workspace], closed) if git_config_ok else []
     held = held_ancestors(writable, [*protected, *shut, *shared_caches(), _verify_root()],
                           planted=cap6b_spellings(plugin_folder),
-                          kept=hold.kept)
+                          kept=[*hold.kept, *private_kept])
     if held:
         after.deny("file-write*", *map(literal, held))
     if hold.by_name:

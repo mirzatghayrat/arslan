@@ -75,13 +75,6 @@ def test_a_hard_linked_file_at_a_hook_name_is_an_alias(tmp_path, hooks):
 CONFIG_REGEXES = [run_later.pattern_regex(p) for p in run_later.GIT_CONFIG]
 
 
-def _head(regex: str) -> str:
-    """A config name's regex as the profile writes it first: a submodule's (any depth, #1267 review 5) with its refs,
-    logs and objects left out."""
-    data = f' (require-not (regex #"{run_later.deep_data_regex()}"))' if "[^/]+(" in regex else ""
-    return f'(regex #"{regex}"){data}'
-
-
 def _lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if "[Gg][Ii][Tt]" in line or "[Hh][Uu][Ss][Kk][Yy]" in line]
 
@@ -104,9 +97,9 @@ def test_the_grant_lifts_the_four_config_names_only_where_the_walk_looks_and_not
     assert held == KERNEL_TEXT
     expected = held
     for regex in CONFIG_REGEXES:
-        assert f'(require-all {_head(regex)} {DEPENDENCY_TEXT})' in held
-        expected = expected.replace(f'(require-all {_head(regex)} {DEPENDENCY_TEXT})',
-                                    f'(require-all {_head(regex)} {_unwalked(tmp_path, dependency=False)} '
+        assert f'(require-all (regex #"{regex}") {DEPENDENCY_TEXT})' in held
+        expected = expected.replace(f'(require-all (regex #"{regex}") {DEPENDENCY_TEXT})',
+                                    f'(require-all (regex #"{regex}") {_unwalked(tmp_path, dependency=False)} '
                                     f'{DEPENDENCY_TEXT})')
     assert lifted == expected and expected != held
     aliased, aliased_lifted = _kernel_text(tmp_path, aliased=True), _kernel_text(tmp_path, aliased=True,
@@ -114,11 +107,11 @@ def test_the_grant_lifts_the_four_config_names_only_where_the_walk_looks_and_not
     expected = aliased
     for regex in CONFIG_REGEXES:
         assert aliased.count(f'(regex #"{regex}")') == 1
-        bare = f'(require-all {_head(regex)})' if "[^/]+(" in regex else _head(regex)
-        expected = expected.replace(bare, f'(require-all {_head(regex)} {_unwalked(tmp_path, dependency=True)})')
+        expected = expected.replace(f'(regex #"{regex}")',
+                                    f'(require-all (regex #"{regex}") {_unwalked(tmp_path, dependency=True)})')
     assert aliased_lifted == expected and expected != aliased
     # The hooks, .gitmodules and every other family stay.
-    for pattern in (".git/hooks/**", ".git/modules/**/hooks/**", ".gitmodules", ".envrc", ".husky/**",
+    for pattern in (".git/hooks/**", ".git/modules/*/hooks/**", ".gitmodules", ".envrc", ".husky/**",
                     ".vscode/settings.json", ".npmrc", ".claude/settings*.json"):
         assert run_later.pattern_regex(pattern) in lifted
 
@@ -145,8 +138,8 @@ def test_only_the_commands_profile_takes_it(tmp_path, monkeypatch):
     (tmp_path / "home" / "ws").mkdir(parents=True)
     ws = tmp_path / "home" / "ws"
     granted, held = command_sandbox.commands_profile(ws, git_config_ok=True), command_sandbox.commands_profile(ws)
-    assert all(f'(require-all {_head(r)} (require-any ' in granted for r in CONFIG_REGEXES)
-    assert all(f'(require-all {_head(r)} (require-any ' not in held for r in CONFIG_REGEXES)
+    assert all(f'(require-all (regex #"{r}") (require-any ' in granted for r in CONFIG_REGEXES)
+    assert all(f'(require-all (regex #"{r}") (require-any ' not in held for r in CONFIG_REGEXES)
     # Review delta 2 (blockers 2 and 3): even lifted, no hard link, file flag or ACL on a config.
     links = "(deny file-link file-write-flags file-write-acl " + " ".join(run_later.git_config_filters()) + ")"
     assert links in granted and "file-link" not in held
