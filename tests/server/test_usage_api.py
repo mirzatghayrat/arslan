@@ -127,6 +127,31 @@ async def test_conversation_usage_aggregates_runs_and_ledger(client):
     assert scopes["judge"]["usd"] is None
 
 
+async def test_a_run_and_a_ledger_row_with_their_own_price_are_counted_at_it(client):
+    """beta.4 (#1299 follow-up): a row that kept its price by cache tier (`usd`, migration 0107) is counted at it;
+    priced from tokens_in alone, an Anthropic row with large cache reads and writes came out far too low. A row
+    from before keeps the old price."""
+    opus, cached_usd = "claude-opus-5-5", (232 * 4 + 2_000_000 * 0.20 + 100_000 * 5 + 900 * 20) / 1_000_000
+    cid = "conv-cache"
+    async with db_session.AsyncSessionLocal() as db:
+        db.add(_priced_run(cid, opus, cached_usd))
+        row = _ledger(cid, scope="answer", model=opus, provider="anthropic", tin=232, tout=900, total=1132)
+        row.usd = cached_usd
+        db.add(row)
+        db.add(_run(cid, model=SONNET, provider="anthropic", tin=1000, tout=500, task_tokens=1500))    # older
+        await db.commit()
+    body = (await client.get(f"/api/v1/conversations/{cid}/usage", headers=AUTH)).json()
+    assert body["usd_total"] == pytest.approx(2 * cached_usd + prices.usd(SONNET, 1000, 500))
+    summary = (await client.get("/api/v1/usage/summary?range=24h", headers=AUTH)).json()
+    assert summary["usd_total"] == pytest.approx(2 * cached_usd + prices.usd(SONNET, 1000, 500))
+
+
+def _priced_run(cid, model, usd):
+    run = _run(cid, model=model, provider="anthropic", tin=232, tout=900, kind="host", task_tokens=1132)
+    run.usd = usd
+    return run
+
+
 async def test_conversation_usage_nothing_priceable_is_null_not_zero(client):
     cid = "conv-unpriced"
     async with db_session.AsyncSessionLocal() as db:

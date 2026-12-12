@@ -523,6 +523,9 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             # the tool loop tells the model so (`command_gate`), for a command it reads as for one it can't (audit
             # P2-3: a read one was told nothing)
             result["fell_offline"] = True
+        if run is not None and isinstance(result, dict):
+            # beta.4 (item 7): the sites its proxy let it reach; none means its output came from this Mac alone
+            result["net_reached"] = sorted(run.reached)
         return result
     finally:
         net_policy.end_run(run)             # its connections too: none outlives it (Codex round 1, F2)

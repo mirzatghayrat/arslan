@@ -1046,7 +1046,8 @@ async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDe
             task_tokens=run.task_tokens, status=run.status,
             overall_score=run.overall_score, overall_badge=run.overall_badge,
             model=run.model, provider=run.provider,
-            tokens_in=run.tokens_in, tokens_out=run.tokens_out,
+            # beta.4 (item 11): the whole input, cache included, where the run kept it (`Run.input_total`)
+            tokens_in=run.input_total if run.input_total is not None else run.tokens_in, tokens_out=run.tokens_out,
             tokens_estimated=run.tokens_estimated,
             error_kind=run.error_kind, error_text=run.error_text,
             system_prompt=run.system_prompt, injected_kb=run.injected_kb,

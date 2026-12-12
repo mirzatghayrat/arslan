@@ -127,3 +127,12 @@ async def test_settings_retention_days_defaults_30(client):
     resp = await client.get("/api/v1/settings")
     assert resp.status_code == 200
     assert resp.json()["run_debug_retention_days"] == 30
+
+
+async def test_run_detail_tokens_in_is_the_whole_input_cache_included(client):
+    """beta.4 (item 11): the run's input as the replay and its export show it is the whole input (`input_total`), as
+    the composer's ring and the costs count it; a run from before the column shows `tokens_in` as before."""
+    whole = await _seed_run(client, model="claude-x", provider="anthropic", tokens_in=232, input_total=48_232)
+    older = await _seed_run(client, tokens_in=100, input_total=None)
+    assert (await client.get(f"/api/v1/runs/{whole}")).json()["run"]["tokens_in"] == 48_232
+    assert (await client.get(f"/api/v1/runs/{older}")).json()["run"]["tokens_in"] == 100

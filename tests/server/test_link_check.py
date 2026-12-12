@@ -24,6 +24,20 @@ def test_normalize_ignores_scheme_www_slash_fragment_and_encoding():
     assert n("https://jobs.example/a?id=1") != n("https://jobs.example/a?id=2")
 
 
+@pytest.mark.parametrize("text", [
+    "\u89c1https://jobs.example/a\uff09\u7136\u540e",       # a full-width close paren, then text
+    "\uff08https://jobs.example/a\uff09",                   # inside full-width parens
+    "https://jobs.example/a\uff0c\u4e0b\u4e00\u4e2a",       # a full-width comma
+    "https://jobs.example/a\u3011",                         # a CJK close bracket (U+3011)
+    "\u300chttps://jobs.example/a\u300d",                   # CJK corner quotes
+    "https://jobs.example/a\uff1a",                         # a full-width colon at the end
+])
+def test_full_width_and_cjk_punctuation_after_a_link_is_not_part_of_it(text):
+    """beta.4 (item 8): only a few CJK marks were left out before, so `https://x/a\uff09` kept its \uff09."""
+    assert link_check.urls_in(text) == ["https://jobs.example/a"]
+    assert link_check.normalize("https://jobs.example/a\uff09") == "jobs.example/a"
+
+
 def test_evidence_is_every_link_the_turn_saw_but_not_its_own_writes_or_failures():
     seen = link_check.evidence([SEARCH, PAGE, CMD, FAILED, OWN])
     for url in ("https://m.jobs.example/a", "https://jobs.example/b", "https://jobs.example/c",

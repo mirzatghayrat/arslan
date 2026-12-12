@@ -93,7 +93,8 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
         await recorder.finalize(
             summary_message_id=summary_id, full_output=output,
             model=usage["model"], provider=usage["provider"],
-            tokens_in=usage["tokens_in"], tokens_out=usage["tokens_out"],
+            tokens_in=usage["tokens_in"], tokens_out=usage["tokens_out"], input_total=usage["input_total"],
+            usd=usage_sink.priced(usage["buckets"]),        # #1299: by cache tier, as the chat footer
             tokens_estimated=usage["tokens_in"] is None,
             error_kind="HostError" if error else failure.get("kind"), error_text=error or failure.get("text"),
             system_prompt=prompt["system_prompt"], injected_kb=prompt["injected_kb"],

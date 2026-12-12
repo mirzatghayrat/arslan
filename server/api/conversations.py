@@ -202,7 +202,7 @@ async def conversation_usage(conversation_id: str) -> ConversationUsageOut:
     (scope "spawn") + usage_ledger rows (answer/router/judge/…). Honesty: usd_total
     sums only priceable items (known-price model, non-estimated tokens) and is None
     when nothing was priceable; usd_partial says some tokens carry no USD figure."""
-    from server.api.usage import fetch_usage_items, item_usd
+    from server.api.usage import fetch_usage_items, item_cost
 
     items = await fetch_usage_items(conversation_id=conversation_id)
 
@@ -211,10 +211,11 @@ async def conversation_usage(conversation_id: str) -> ConversationUsageOut:
     usd_partial = False
     estimated_any = False
     by_scope: dict[str, dict] = {}
-    for scope, provider, model, tin, tout, est, total, _ts in items:
+    for item in items:
+        scope, provider, model, tin, tout, est, total, _ts = item
         tokens_total += total
         estimated_any = estimated_any or est
-        usd = item_usd(model, tin, tout, est, provider)
+        usd = item_cost(item)          # #1299: the row's own price by cache tier first
         s = by_scope.setdefault(scope, {"tokens_total": 0, "usd": None})
         s["tokens_total"] += total
         if usd is None:

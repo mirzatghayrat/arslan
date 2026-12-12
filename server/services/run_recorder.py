@@ -330,7 +330,7 @@ class RunRecorder:
     async def finalize(self, *, summary_message_id: int | None, full_output: str,
                         model: str | None = None, provider: str | None = None,
                         tokens_in: int | None = None, tokens_out: int | None = None,
-                        tokens_estimated: bool = False,
+                        tokens_estimated: bool = False, input_total: int | None = None, usd: float | None = None,
                         error_kind: str | None = None, error_text: str | None = None,
                         system_prompt: str | None = None, injected_kb: str | None = None,
                         injected_kb_sources: list | None = None,
@@ -404,6 +404,8 @@ class RunRecorder:
                         run.model = model
                         run.provider = provider
                         run.tokens_in = tokens_in
+                        run.input_total = input_total      # beta.4 (item 11): the whole input, cache included
+                        run.usd = usd                      # #1299: by cache tier (`usage_sink.priced`), or None
                         run.tokens_out = tokens_out
                         run.tokens_estimated = tokens_estimated
                         run.error_kind = error_kind

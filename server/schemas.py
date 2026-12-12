@@ -406,6 +406,8 @@ class RunOut(BaseModel):
     overall_badge: str | None
     model: str | None = None
     provider: str | None = None
+    # beta.4 (item 11): the whole input, cache reads and writes included (`Run.input_total`); `Run.tokens_in` for a run
+    # from before migration 0107. The runs page, the replay and its export show it.
     tokens_in: int | None = None
     tokens_out: int | None = None
     tokens_estimated: bool = False
