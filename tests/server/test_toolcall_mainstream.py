@@ -204,7 +204,28 @@ _PROSE = "## 安全\n密钥：存放在系统钥匙串里，不写进任何文�
     "password: Summer(2024)",
     "password: Abc[123]",
     "password: pw(9981)",
-], ids=range(32))
+    # a shape is an exception only when the shape itself is clean: the name, what is inside, what follows
+    "WiFi密码：Tp886612（主卧）",
+    "密码：Tp886612（管理员）",
+    "password: Tp886612(admin)",
+    "password: hunter22(x)",
+    "password: hunter22()",
+    "password: hunter22[a]",
+    "password: hunter22(",
+    "password: pw(!@#$%^)",
+    "password: Secret(@Home!)",
+    "password: P(@ssword!",
+    "password: abc[!!!!]",
+    "password: $Summer2024",
+    "password: $ecret123",
+    "password: %Summer2024%",
+    "password: ${Tp886612}",
+    "password: $(Tp886612)",
+    "password: <Summer!>",
+    "password: <p@ssword>",
+    # accepted cost: a hash call after a password label reads like a password
+    "password: sha256(value)",
+], ids=range(51))
 def test_a_real_secret_in_tool_arguments_is_still_refused(text):
     assert content_policy.contains_secret_data({"path": "notes.md", "content": text})
     assert content_policy.contains_credential(text)          # the memory screen is unchanged
@@ -233,7 +254,10 @@ def test_a_real_secret_in_tool_arguments_is_still_refused(text):
     "(password: required)",
     "密码：请到设置页面填写！然后保存",
     "password = get_secret(name)",
-], ids=range(21))
+    "password: $DB_PASSWORD",
+    "password: %APPDATA%",
+    "password: $AWS_KEY2",
+], ids=range(24))
 def test_prose_and_code_that_only_name_a_secret_pass_the_tool_screen(text):
     assert not content_policy.contains_secret_data({"path": "notes.md", "content": text})
 

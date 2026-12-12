@@ -29,13 +29,23 @@ def contains_credential(content: str) -> bool:
     return any(pattern.search(normalized) for pattern in _SECRET_PATTERNS)
 
 
-#: The whole value is a variable, placeholder, mask or call shape, not a value: `$NAME`, `${…}`, `$(…)`, `%NAME%`,
-#: `<words>`, `****`, `name(…)` or `name[…]` with no digit inside and nothing after the closing bracket (`Summer(2024)`
-#: and `pw(9981)` look like passwords and are refused, as main refused them). The capture stops at a space or a
-#: quote, so `<your key here>` arrives as `<your` and `os.environ["KEY"]` as `os.environ[`: an opening bracket with
-#: nothing digit-holding after it is the same shape.
-_NOT_A_VALUE = re.compile(r"\$[A-Za-z_]\w*|\$\{[^}]*\}?|\$\([^)]*\)?|%[A-Za-z_]\w*%|<[^\d<>]*>?|[*xX•.\-_#]+"
-                          r"|[A-Za-z_][\w.]*(?:\([^()\d]*\)|\[[^\[\]\d]*\]|[(\[][^\d()\[\]]*)")
+#: The whole value is a variable, placeholder, mask or call shape, not a value, and only when the shape itself is
+#: clean (the audit of #1301: a shape wrapped round a password is still a password):
+#: - a variable `$NAME`, `${NAME}`, `$(NAME)`, `%NAME%`, where NAME is lowercase or snake case with no digit, or an
+#:   all-caps environment name (`$DB_PASSWORD`, `$AWS_KEY2`, `%APPDATA%`; `$Summer2024`, `$ecret123` are refused);
+#: - a placeholder `<words>` with no digit or symbol (`<your password>`; `<p@ssword>` is refused);
+#: - a mask (`****`);
+#: - a call or index on a name with no digit, with nothing but names inside (`getpass.getpass()`, `Optional[str]`,
+#:   `get_secret(name)`; `hunter22()`, `Summer(2024)`, `Secret(@Home!)` are refused). So are `sha256(value)` and
+#:   `md5(pw)`: accepted, a hash call right after a password label is rare and reads like a password.
+#: The capture stops at a space or a quote, so `<your key here>` arrives as `<your` and `os.environ["KEY"]` as
+#: `os.environ[`: an unclosed bracket with only names after it is the same shape.
+_VARIABLE_NAME = r"(?:[a-z_]+|[A-Z][A-Z0-9_]*)"
+_INSIDE = r"[A-Za-z_.]*"
+_NOT_A_VALUE = re.compile(
+    rf"\$(?:{_VARIABLE_NAME}|\{{{_VARIABLE_NAME}\}}?|\({_VARIABLE_NAME}\)?)|%{_VARIABLE_NAME}%"
+    r"|<(?:[^\W\d]|[- ])*>?|[*xX•.\-_#]+"
+    rf"|[A-Za-z_][A-Za-z_.]*(?:\({_INSIDE}\)|\[{_INSIDE}\]|[(\[]{_INSIDE})")
 _WORD_JOINERS = "_-.'"
 _SENTENCE = ",;:!?()"
 _CLOSERS = {")": "(", "]": "[", "}": "{", ">": "<"}
