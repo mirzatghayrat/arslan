@@ -74,24 +74,43 @@ def from_the_web(tool_key: str, args: dict | None, result: dict | None = None) -
 
 
 def _command_online(args: dict | None, result: dict | None) -> bool:
-    """beta.4 (item 7): whether a command's output came from the network. Never framed as less outside than main read
-    it, except where that is proven:
-    - a site Arslan's proxy opened for it (`net_reached`, `terminal_exec.run`): web content, whatever its text;
+    """beta.4 (item 7; #1299, the user's choice B on 2026-12-12): whether a command's output came from the network.
+    - a site Arslan's proxy opened for it (`net_reached`): web content, whatever its text, in any sandbox mode;
     - a run in the workspace sandbox whose profile was offline (`offline`, `fell_offline`): tool output. The offline
       profile denies all network, loopback included (`command_sandbox`);
-    - otherwise its text is read for the network (`_NETWORK_COMMAND`), as main reads it. The proxy is NOT the only way
-      out, so an empty record proves nothing (#1299 audit P2, review): in the workspace sandbox online, loopback is
-      open and never passes the proxy (a SOCKS or HTTP proxy on 127.0.0.1, `ALL_PROXY` from a sourced file, a dev
-      server, a local database or Docker, `ssh -p 2222 localhost`), and a command may listen for inbound connections
-      (#1269); a run whose sandbox was unavailable (`sandbox: unavailable`, unconfined after its card) or outside it
-      has every way out. So a local `grep fetch` in an online run is still framed as web content (a named residual;
-      sharpening the text reading is a follow-up). A non-empty record only ever adds framing."""
+    - an online run in the workspace sandbox with an empty record: web content only when its text names a way round
+      the proxy (`_LOCAL_ROUTE`: a loopback address, a proxy flag, URL or variable, an ssh tunnel, a port-forward).
+      The proxy is not the only way out: loopback is open (local proxies, dev servers, local databases or Docker) and
+      a command may listen for inbound connections (#1269). A way round it the text doesn't name (a script that opens
+      127.0.0.1 itself, `source env.sh && curl …` where env.sh sets a local proxy) is framed as tool output: the
+      accepted residual, listed in the release notes' Known issues;
+    - a run whose sandbox was unavailable (unconfined, though it carried a proxy token), or one outside it: its text
+      is read for the network (`_NETWORK_COMMAND`), as before."""
+    command = str((args or {}).get("command") or "")
     if result is not None:
         if _reached_sites(result):
             return True
-        if result.get("sandbox") == "workspace" and (result.get("offline") or result.get("fell_offline")):
-            return False
-    return bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
+        if result.get("sandbox") == "workspace":
+            if result.get("offline") or result.get("fell_offline"):
+                return False
+            if isinstance(result.get("net_reached"), list):       # online, with the proxy's (empty) record
+                return _names_a_local_route(command)
+    return bool(_NETWORK_COMMAND.search(command))
+
+
+#: #1299 (choice B): what in a command's text names a way to the network round Arslan's proxy. Case-insensitive: a
+#: loopback address, a proxy URL scheme, a proxy variable assignment, an ssh tunnel, a kubectl port-forward.
+_LOCAL_ROUTE = re.compile(
+    r"\b(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0)\b|\[?::1\]?(?![\w:])|\bsocks[45]h?://"
+    r"|\b(?:all|https?)_proxy\s*="
+    r"|\bssh\b[^|;&\n]*\s-[A-Za-z]*[DLR]"
+    r"|\bkubectl\b[^|;&\n]*\bport-forward\b", re.I)
+#: Proxy flags, case-sensitive (curl's -X is the request method, not -x the proxy).
+_PROXY_FLAG = re.compile(r"(?:^|\s)(?:-x|--proxy|--preproxy|--socks[45]h?|--proxy1\.0)(?=[\s=]|$)")
+
+
+def _names_a_local_route(command: str) -> bool:
+    return bool(_LOCAL_ROUTE.search(command) or _PROXY_FLAG.search(command))
 
 
 def _reached_sites(result: dict | None) -> bool:

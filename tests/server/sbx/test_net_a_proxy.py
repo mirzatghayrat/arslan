@@ -627,15 +627,15 @@ async def test_a_tunnelled_connection_is_recorded_as_reached(execution_db, monke
 
 
 async def test_a_sandboxed_online_run_that_reached_nothing_records_none(execution_db, monkeypatch, tmp_path, origin):
-    """It only read a local file: the proxy saw nothing. An empty record proves nothing online (loopback never passes
-    the proxy, #1299 audit P2), so its output is read by its text as before: `cat` is tool output, a text that names
-    the network is still web content (the named residual)."""
+    """It only read a local file: the proxy saw nothing, and its text names no way round the proxy, so it is tool
+    output (#1299, choice B); one that names loopback is still web content."""
     (tmp_path / "notes.txt").write_text("call fetch() on https://example.com\n")
     async with _online(monkeypatch, origin[0]), _turn():
         result = await terminal_exec.run("cat notes.txt", cwd=tmp_path, sandbox=True)
     assert "fetch" in result["stdout"] and result["net_reached"] == [], result
     assert untrusted.from_the_web("run_command", {"command": "cat notes.txt"}, result) is False
-    assert untrusted.from_the_web("run_command", {"command": "grep fetch notes.txt"}, result) is True
+    assert untrusted.from_the_web("run_command", {"command": "grep fetch notes.txt"}, result) is False
+    assert untrusted.from_the_web("run_command", {"command": "curl http://localhost:3000/"}, result) is True
 
 
 async def test_after_a_no_on_the_pre_flight_card_the_command_runs_and_the_proxy_still_refuses_the_site(

@@ -8,8 +8,10 @@ https:// came back as a web page; and a refusal (nothing ran) was framed the sam
   server's own words, so it stays outside content);
 - a site the proxy recorded (`net_reached` non-empty) is web content, whatever the text, and marks the turn;
 - a sandboxed run with an offline profile is tool output (that profile denies all network, loopback included);
-- otherwise the command's text is read as before: online in the sandbox an empty record proves nothing, since
-  loopback (a local SOCKS/HTTP proxy, a dev server, ssh to localhost) never passes Arslan's proxy (#1299 audit P2).
+- online in the workspace sandbox with an empty record, web content only when the text names a way round the
+  proxy (a loopback address, a proxy flag, URL or variable, an ssh tunnel, a port-forward); otherwise tool output.
+  A way round it the text doesn't name is the accepted residual (#1299, the user's choice B, in Known issues);
+- an unavailable sandbox, or outside it: the command's text, as before.
 """
 import pytest
 
@@ -29,15 +31,25 @@ def _ran(stdout, **extra):
     return {"ok": True, "exit_code": 0, "stdout": stdout, "stderr": "", **extra}
 
 
-LOOPBACK = ["curl -x socks5h://127.0.0.1:1080 https://example.com", "ALL_PROXY=socks5h://127.0.0.1:1080 git clone x",
-            "source env.sh && curl https://example.com", "curl http://localhost:3000/api",
-            "ssh -p 2222 localhost cat notes", "nc 127.0.0.1 8118"]
+LOCAL_ROUTES = ["curl -x socks5h://127.0.0.1:1080 https://example.com/page",
+                "ALL_PROXY=socks5://127.0.0.1:9050 git clone https://example.com/repo.git",
+                "curl http://localhost:3000/api/feed", "ssh -p 2222 localhost cat notes.txt", "nc 127.0.0.1 8118",
+                "curl --proxy http://10.0.0.2:3128 https://example.com", "https_proxy=http://proxy.lan:3128 pip download x",
+                "ssh -D 1080 host", "ssh -L 8080:example.com:80 host", "kubectl port-forward svc/web 8080:80",
+                "curl http://[::1]:8000/"]
 
 
-@pytest.mark.parametrize("command", LOOPBACK)
-def test_an_online_sandbox_run_with_an_empty_record_is_read_by_its_text(command):
-    """#1299 audit P2: loopback is open online and the proxy never sees it, so an empty record proves nothing."""
+@pytest.mark.parametrize("command", LOCAL_ROUTES)
+def test_an_online_sandbox_run_that_names_a_way_round_the_proxy_is_web_content(command):
+    """#1299 (choice B): loopback is open online and the proxy never sees it; a text that names it is framed."""
     assert _framed(command, _ran("<html>", sandbox="workspace", net_reached=[])) == "web"
+
+
+@pytest.mark.parametrize("command", ["source env.sh && curl -s https://example.com/page",     # the accepted residual
+                                     "grep -rn fetch web/src", "cat notes/https://links.md",
+                                     "curl -X POST https://example.com", "tar -xzf a.tgz"])
+def test_an_online_sandbox_run_with_an_empty_record_and_no_named_route_is_tool_output(command):
+    assert _framed(command, _ran("output", sandbox="workspace", net_reached=[])) == "tool"
 
 
 def test_an_unavailable_sandbox_run_is_read_by_its_text_and_a_record_only_adds_framing():
