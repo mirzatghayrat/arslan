@@ -7,9 +7,10 @@ user's working folder. The stored message names it on one line (`reference`), wh
 line, and read_file can open any of them (`read_root`). Deleting the conversation deletes its folder (`delete`).
 
 A model that refuses pictures (DeepSeek's API) gets what this Mac's text recognition read off them instead. That text
-is kept beside the picture (`<picture>.ocr.txt`), so a picture is read once, not on every turn (`cached_ocr`), and a
-conversation whose model refused a re-sent picture stops re-sending them until a turn with a picture of its own goes
-through (`refused`, in memory: after a restart the first turn finds out again).
+is kept beside the picture (`<picture>.ocr.txt`), so a picture is read once, not on every turn (`cached_ocr`). Once a
+model refused pictures in a conversation, that conversation sends it the text instead of the pictures (`refused`, by
+conversation AND model, in memory: after a restart the first turn finds out again); switched to a model that sees, the
+next turn sends the pictures again.
 """
 from __future__ import annotations
 
@@ -47,8 +48,8 @@ _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 _LINE = re.compile(r"\[图片:(?P<name>.*), saved at (?P<path>/.*) \((?P<mime>image/[A-Za-z0-9.+-]+), [^()\n]*\)\]")
 _FILE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}-[^/]*")
 
-#: Conversations whose model refused a re-sent picture (see the module's note).
-_refused: set[str] = set()
+#: (conversation, model) pairs where that model refused pictures (see the module's note).
+_refused: set[tuple[str, str]] = set()
 
 
 def root() -> Path:
@@ -173,17 +174,17 @@ def keep_ocr(path: str | None, text: str) -> None:
         pass
 
 
-def refused(conversation_id: str) -> bool:
-    return conversation_id in _refused
+def refused(conversation_id: str, model: str) -> bool:
+    return (conversation_id, model) in _refused
 
 
-def note_refused(conversation_id: str, refused_now: bool) -> None:
-    (_refused.add if refused_now else _refused.discard)(conversation_id)
+def note_refused(conversation_id: str, model: str, refused_now: bool) -> None:
+    (_refused.add if refused_now else _refused.discard)((conversation_id, model))
 
 
 def delete(conversation_id: str) -> None:
     """The conversation's pictures go with it (DELETE /conversations/{id}), as its messages do: for good."""
-    _refused.discard(conversation_id)
+    _refused.difference_update({pair for pair in _refused if pair[0] == conversation_id})
     where = folder(conversation_id)
     if where.is_symlink():
         where.unlink(missing_ok=True)

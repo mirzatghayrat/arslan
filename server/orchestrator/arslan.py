@@ -628,6 +628,17 @@ async def _read_images_locally(images: list[dict]) -> str | None:
     return "\n\n".join(parts) if parts else None
 
 
+async def _picture_model(conversation_id: str) -> str:
+    """D4: which model a turn sending pictures goes to (`tool_loop._adapter_for_turn`, as `has_images` picks it), to
+    remember a refusal by: its protocol, provider, endpoint and model. "" when it can't be told (never fails a turn)."""
+    try:
+        adapter = await tool_loop._adapter_for_turn(has_images=True, conversation_id=conversation_id)
+    except Exception:  # noqa: BLE001 — unknown: every unknown model shares one memory
+        return ""
+    return "|".join(str(getattr(adapter, key, "") or "")
+                    for key in ("provider_name", "_report_provider", "base_url", "model"))
+
+
 def _history_pictures(history: list[dict], budget: int, *, as_text: bool = False) -> tuple[list[dict], list[tuple]]:
     """D4: the history with the newest `budget` pictures saved from earlier turns (`pasted_images.references`) back
     in their user messages as image blocks, after the message's text, which keeps naming each one; older pictures stay
@@ -925,6 +936,7 @@ class _AnswerContext:
     # D4: the pictures of earlier turns sent again (`_history_pictures`), and the history as stored, for a retry
     resent: tuple = ()
     stored_history: tuple = ()
+    picture_model: str = ""     # D4: the model this turn's pictures go to, a refusal remembered by (`_picture_model`)
 
 
 #: The dispatch sent an error frame instead of a reply: the turn ends with nothing stored.
@@ -968,12 +980,15 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
     # D4: the newest pictures pasted before, this turn's own counted first, go again (the history's last message is
     # this turn's, sent as `llm_user`).
     stored, current = ctx["history"][:-1], ctx["history"][-1:]
-    history, resent = _history_pictures(stored, pasted_images.KEPT - len(images or ()),
-                                        as_text=pasted_images.refused(conversation_id))
+    budget = pasted_images.KEPT - len(images or ())
+    # Asked only when a picture may go (a turn with none, after none, builds no extra adapter).
+    pictured = budget > 0 and any(PICTURE_LINE in str(m.get("content") or "") for m in stored)
+    picture_model = await _picture_model(conversation_id) if images or pictured else ""
+    history, resent = _history_pictures(stored, budget, as_text=pasted_images.refused(conversation_id, picture_model))
     ctx = {**ctx, "history": [*history, *current]}
     return _AnswerContext(ctx=ctx, system=system, context=context, llm_user=llm_user, kb_block=kb_block, card=card,
                           traced=traced, rule_files=rule_files, rules=rules, resent=tuple(resent),
-                          stored_history=tuple(stored))
+                          stored_history=tuple(stored), picture_model=picture_model)
 
 
 async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventSink, turn: _AnswerContext, *,
@@ -1057,7 +1072,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
     try:
         result = await _dispatch(llm_user)
         if pictures:
-            pasted_images.note_refused(conversation_id, False)     # this model takes pictures
+            pasted_images.note_refused(conversation_id, turn.picture_model, False)     # this model takes pictures
     except TaskError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -1070,9 +1085,10 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         recovered = None
         refused = pictures and ocr_fallback.model_refused_the_image(str(exc))
         if refused:
-            # D4: no picture of an earlier turn is sent again from now on, the text read off it instead
-            # (`pasted_images.refused`), so a model that can't see doesn't fail every later turn's first request.
-            pasted_images.note_refused(conversation_id, True)
+            # D4: no picture of an earlier turn is sent to this model again, the text read off it instead
+            # (`pasted_images.refused`, by conversation and model), so a model that can't see doesn't fail every later
+            # turn's first request; another model in this conversation still gets the pictures.
+            pasted_images.note_refused(conversation_id, turn.picture_model, True)
         if refused and images:
             recovered = await _read_images_locally(images)
         if refused and turn.resent:

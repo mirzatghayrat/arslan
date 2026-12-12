@@ -239,3 +239,19 @@ def test_a_picture_in_the_history_is_measured_as_a_picture_not_as_its_base64():
     assert trajectory.image_count(history) == 1
     assert model_step._rendered_size(history) < trajectory.IMAGE_SIZE_CHARS + 1_000
     assert huge["data"] in json.dumps(trajectory.to_legacy(history))     # what is sent keeps the picture
+
+
+async def test_switched_to_a_model_that_sees_the_next_turn_sends_the_pictures_again(maker, monkeypatch,  # noqa: F811
+                                                                                     data_dir):
+    """A refusal is remembered for the model that refused, not the conversation: DeepSeek refused the picture; the
+    conversation switched to Claude, and Claude's next request carries it as an image, as a mainstream agent's would."""
+    _wire(monkeypatch, "openai-compatible", refuse_images=True)
+    monkeypatch.setattr(ocr_fallback, "read_locally", lambda data, **kw: ("TOTAL 42", ocr_vision.OK))
+    await _turn("chat-10", "what does it say?", [picture(RED)])
+    deepseek_again = _wire(monkeypatch, "openai-compatible", refuse_images=True)
+    await _turn("chat-10", "again?")
+    assert deepseek_again and not any(_pictures(body) for body in deepseek_again)     # the refusal still holds
+    claude = _wire(monkeypatch, "anthropic")
+    events = await _turn("chat-10", "now can you see it?")
+    assert not [e for e in events if e.get("type") == "error"], events
+    assert _pictures(claude[0]) == [RED], "the model that sees was sent the text, not the picture"
