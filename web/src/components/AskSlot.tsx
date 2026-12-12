@@ -134,7 +134,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
         expiresAt={expires(n)} queue={queue} onHide={() => hideCard(n.callId)} onDone={() => clearPendingEnrollNode(n.callId)} />) })),
     ...pendingWorkspaceWrites.map((w) => ({ seq: w.seq ?? 0, key: `ws:${w.callId}`, render: (queue: AskQueuePosition) => (
       <WorkspaceWriteCard callId={w.callId} workspace={w.workspace}
-        action={w.action} path={w.path} background={w.background}
+        action={w.action} path={w.path} background={w.background} noUndo={w.noUndo}
         options={w.options} alwaysLabel={w.alwaysLabel} subSession={w.subSession}
         expiresAt={expires(w)} queue={queue}
         onConfirm={(callId, scope) => { yes('confirm_workspace_write', callId, w, scope); clearPendingWorkspaceWrite(w.callId); }}

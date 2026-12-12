@@ -557,10 +557,16 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     except root_pin.Swapped as exc:
         return _swapped(cwd, mode, exc)
     began = time.time()          # #1194: what it starts carries its marker and starts from here on (`_tell_left`)
-    proc = await asyncio.create_subprocess_exec(
-        *prefix, *SHELL, "-c", command, cwd=str(cwd), env=env,
-        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        start_new_session=True)          # its own process group, so a timeout can stop children too
+    hold_fd = run_temp.hold(temp_key)       # #1263: inherited by all it starts; its run's folder stays while one holds it
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *prefix, *SHELL, "-c", command, cwd=str(cwd), env=env,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,      # its own process group, so a timeout can stop children too
+            pass_fds=() if hold_fd is None else (hold_fd,))
+    finally:
+        if hold_fd is not None:
+            os.close(hold_fd)
     # NET-a, Codex round 1 F1: its proxy token works only for this process's run (its session, and what descends from it)
     net_policy.bind(net_run, proc.pid)
     command_sandbox.release_pins(profile)

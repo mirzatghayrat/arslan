@@ -159,6 +159,15 @@ markers = 2
 cases = 2
 xfail = 0
 
+# #1263 (v0.1.66-beta.3): a run's temp folder stays while a leftover that left its group (setsid, a double fork) is
+# alive, at the run's end and at the next start (4 + 4 cases: the hold alone and TMPDIR alone), at a command's end
+# outside any run, a run with nothing left still removes it, and `nohup` keeps it by its group. #1286 review: a `/bin/sh`
+# loop a Python server started in a session of its own, seen by its working folder alone (1 case). Seatbelt is macOS-only.
+["server/sbx/test_run_temp_leftovers_1263.py"]
+markers = 6
+cases = 12
+xfail = 0
+
 # 0.1.64 S4b-0, the user's allowed folders as extra writable roots: an allowed root pinned and a swap after the build
 # refused (1 case); a link given as one refused, and a walk root still pinned in its place (1 case); `cp` into one
 # works and the folder beside it stays denied (1 case); inside one, a git hook, the `.git` folder and a hooksPath

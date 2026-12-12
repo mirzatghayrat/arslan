@@ -67,7 +67,7 @@ class Confirmations:
         with self._surface():
             decision = await permissions.decide(permissions.Request(
                 kind="workspace_write", target=str(root), title=title, once_only=no_undo,
-                detail=path, frame=protocol.propose_workspace_write(uuid.uuid4().hex, str(root), action, path)),
+                detail=path, frame=protocol.propose_workspace_write(uuid.uuid4().hex, str(root), action, path, no_undo=no_undo)),
                 self._context())
         return decision.allowed
 
