@@ -215,14 +215,43 @@ class Confirmations:
 #: file, which git doesn't re-hash), so a new CI workflow could leave with no card. A push keeps its once-only card,
 #: as on main, until the commands profile makes `.git/objects`, `info/grafts`, `shallow` and the commit-graph
 #: read-only (the follow-up linked from #1266).
-NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable", "login-items", "open-app", "git-push"})
+NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable", "login-items", "open-app", "git-push",
+                              # the audit of e55fe98e8 (P2, the coordinator's decision of 2026-12-12): every rule Full
+                              # access still asks for (`permissions._FULL_ACCESS_ASKS`). Their text pins the command,
+                              # not what it hands on: what a protected file gets is what the source file holds by then,
+                              # and an AppleScript or a Shortcut does what it says by then
+                              "apple-events", "shortcuts", "protected-write"})
+#: The audit's P3-1: what pushes a branch as `git push` does, under another program's verb (`gh pr create` pushes the
+#: branch first), never remembered for git push's reason (review 5): (program, subcommand words) read on every command.
+_PUSHES = frozenset({("gh", ("pr", "create")), ("gh", ("pr", "new")), ("gh", ("repo", "sync")),
+                     ("gh", ("repo", "create")),                # `--push` pushes the folder's branch
+                     ("glab", ("mr", "create")), ("glab", ("mr", "new"))})
+
+
+def _pushes(shell: str) -> bool:
+    """Whether a command of the line pushes a branch under another verb (`_PUSHES`: its two words in order, anything
+    between them; and any `gt`, Graphite's `submit`, `ss`, `sync`…, `NEVER_REMEMBERED_PROGRAMS`). Errs toward a card
+    (`gh pr list --search create` counts). Fails closed."""
+    from server.services import terminal_policy
+    try:
+        for words in terminal_policy._command_words(shell):
+            if not words:
+                continue
+            program, rest = words[0].rsplit("/", 1)[-1].lower(), [w.lower() for w in words[1:]]
+            # the second word anywhere after the first: gh and glab take options between them (`gh pr -R o/r create`)
+            if any(p == program and a in rest and b in rest[rest.index(a) + 1:] for p, (a, b) in _PUSHES):
+                return True
+        return False
+    except Exception:  # noqa: BLE001
+        return True
 
 #: #1266 row 6, review 2 (redesign): programs that hand what they're given to something that runs it later or
 #: elsewhere (LaunchServices, atrun, cron, launchd, Apple Events, Shortcuts), read on every command of the line, never
 #: from the card's rules (`ask_rules` names `outside-reach` only when no other rule matched: `npm publish; open x`).
 NEVER_REMEMBERED_PROGRAMS = frozenset({"open", "at", "batch", "crontab", "launchctl", "osascript", "shortcuts",
                                        "automator",
-                                       "jj", "hub", "sl"})  # review 6 (A1): front-ends that push a git repository
+                                       "jj", "hub", "sl",   # review 6 (A1): front-ends that push a git repository
+                                       "gt"})               # the audit of e55fe98e8 (P3-1): Graphite's CLI
 
 #: #1266 row 6, review 7 (R2, the coordinator's decision of 2026-12-12: an allowlist by shape, as #1268's plain lines).
 #: Name lists missed spellings two rounds running (`GIT`, which macOS runs as git; `g\\it`, `"g"it`; `XDG_CONFIG_HOME`
@@ -401,8 +430,9 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
       - for a line the reader refuses (`terminal_policy.reading(...).refused`), even when a named rule matched;
       - for a line not in the plain shape (`_plain_shape`, review 7, R2: no `$`, backslash, backtick, glob or
         assignment, each program a plain lowercase name the reader reads the same, no builtin, wrapper or shell);
-      - for a line naming git at all, or `jj`, `hub`, `sl` (`_names_never`, review 7: git's config can be steered by a
-        file a sandboxed command may write; a `git push` was never remembered, review 5);
+      - for a line naming git at all, or `jj`, `hub`, `sl`, `gt` (`_names_never`, review 7: git's config can be steered
+        by a file a sandboxed command may write; a `git push` was never remembered, review 5), nor a push under another
+        program's verb (`_pushes`: `gh pr create`, `gh repo create`/`sync`, `glab mr create`; the audit's P3-1);
       - for a delete the gate couldn't place inside the work folder (`delete`), or a rule in `NEVER_REMEMBERED`;
         nor for a write into a file that runs later, whose card stays one click per write (HR-3): the request
         drops the key there (`approvals._command_request`);
@@ -419,7 +449,7 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
     if (cwd is None or delete or not attended
             or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
             or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell) or _hands_off(shell)
-            or not _plain_shape(shell) or _names_never(shell) or _names_payment(shell)):
+            or not _plain_shape(shell) or _names_never(shell) or _names_payment(shell) or _pushes(shell)):
         return "", ""
     # what outside content may have steered offers no "Always"; a rule the user made elsewhere for this exact command
     # in this project still answers it, as Claude Code's does (the key pins the text, rules and folder)

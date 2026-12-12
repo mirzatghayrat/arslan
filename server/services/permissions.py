@@ -491,6 +491,20 @@ async def _standing(req: Request, ctx: Context, mode: str) -> Decision | None:
     return decision
 
 
+def _never_remembered(req: Request, key: str) -> bool:
+    """#1266 row 6, the audit of e55fe98e8 (P2): a command card whose rules, on the card or in its key, include one
+    "Always" never offers (`command_confirm.NEVER_REMEMBERED`) is never answered by a stored rule either, so a rule
+    stored before a rule joined that list can't answer it. Fails closed."""
+    import json
+    from server.services.command_confirm import NEVER_REMEMBERED
+    try:
+        rules = set(req.target[len("rules:"):].split("|")) if req.target.startswith("rules:") else set()
+        rules |= set(json.loads(key[len("cmd:"):])[2])
+        return bool(rules & NEVER_REMEMBERED)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 async def _find_standing(db, req: Request, ctx: Context):
     """(decision, rule, grant) of the rule or grant that answers `req`, or (None, None, None)."""
     if req.kind in _ONCE_ONLY or req.once_only:
@@ -502,7 +516,7 @@ async def _find_standing(db, req: Request, ctx: Context):
     key = req.rule_target or req.target
     rule = (await permission_store.find_rule(db, req.kind, key)
             if req.kind not in _NEVER_ALWAYS and (req.kind != "network" or _a_site(key))
-            and (req.kind != "command" or key.startswith("cmd:")) else None)
+            and (req.kind != "command" or key.startswith("cmd:") and not _never_remembered(req, key)) else None)
     if rule is not None:
         return Decision(True, "rule", "always"), rule, None
     if req.kind == "command" and req.target.startswith("rules:"):

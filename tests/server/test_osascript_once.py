@@ -229,14 +229,16 @@ def test_a_once_only_request_offers_once_whatever_its_kind():
 
 async def test_no_rule_or_grant_answers_a_once_only_request(execution_db):
     from server.db import session as db_session
-    from server.services import permission_store
+    from server.services import approvals, permission_store
     async with db_session.AsyncSessionLocal() as db:
         # #1266 row 6: a command's rule is one exact command in a project (a `cmd:` key), looked up by `rule_target`
-        await permission_store.add_rule(db, "command", "cmd:zz", label="installs software", created_from="t")
+        # (a key `command_rule` makes: one it can't read is never an answer, `permissions._never_remembered`)
+        key = approvals.command_rule("/zz/proj", ["install"], "pip install zz", False)[0]
+        await permission_store.add_rule(db, "command", key, label="installs software", created_from="t")
         await permission_store.add_grant(db, "c-once", "", "command", "rules:install")
         await db.commit()
     ctx = permissions.Context(conversation_id="c-once")
     base = dict(kind="command", target="rules:install", title="t", always_label="installs software",
-                rule_target="cmd:zz")
+                rule_target=key)
     assert await permissions._standing(permissions.Request(**base, once_only=True), ctx, "") is None
     assert await permissions._standing(permissions.Request(**base), ctx, "") is not None

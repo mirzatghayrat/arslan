@@ -511,3 +511,67 @@ def test_review_6_other_lines_dont_count_as_payment(command):
 def test_review_7_an_unclosed_quote_is_no_shape_of_its_own(command):
     """The scanner refuses it itself, not only because the reader can't read it either."""
     assert command_confirm._plain_words(command) is None, command
+
+
+# ── the audit of e55fe98e8: no "Always" for a rule Full access still asks for, nor for a push under another verb ──────
+
+# P2: a write into a credential, agent or system file pins the text, not what lands there (the source file's bytes by
+# then), and with no sandbox around it nothing else holds it; launchctl's risk class (`login-items`) likewise.
+_AUDIT_P2 = ["cp notes.md ~/.claude/CLAUDE.md", "cp creds ~/.aws/credentials", "cp k ~/.ssh/id_ed25519",
+             "cp x /etc/hosts", "cp agent.md ~/.codex/AGENTS.md", "install -m 600 creds ~/.aws/credentials",
+             "mv k ~/.ssh/authorized_keys", "ln -sf cfg ~/.aws/config", "chmod 600 ~/.ssh/id_ed25519",
+             "rsync settings.json ~/.claude/settings.json", "dd if=x of=/etc/hosts",
+             "sed -i '' s/a/b/ ~/.aws/credentials", "defaults write com.zz.app x 1"]
+
+
+@pytest.mark.parametrize("command", _AUDIT_P2)
+@pytest.mark.parametrize("let_out", [False, True], ids=["sandbox", "no sandbox"])
+async def test_audit_p2_a_rule_full_access_still_asks_for_is_never_remembered(monkeypatch, tmp_path, command, let_out):
+    from server.services import terminal_policy
+    assert set(terminal_policy.ask_rules(command, outside=let_out)) & command_confirm.NEVER_REMEMBERED, command
+    frames = await _run(monkeypatch, _project(tmp_path), command, let_out=let_out)   # answered "Always" if offered
+    assert frames and all("always" not in f["options"] for f in frames), (command, frames)
+    assert await _rules() == []
+
+
+def test_audit_p2_never_remembered_holds_every_rule_full_access_still_asks_for():
+    assert {"open-app", "login-items", "apple-events", "shortcuts", "protected-write"} <= command_confirm.NEVER_REMEMBERED
+
+
+@pytest.mark.parametrize("rules, command", [(["protected-write"], "cp creds ~/.aws/credentials"),
+                                            (["apple-events"], "osascript -e beep"),
+                                            (["publish", "shortcuts"], "npm publish; shortcuts run Zz")])
+async def test_audit_p2_a_rule_stored_before_answers_nothing(monkeypatch, tmp_path, rules, command):
+    """A rule stored under such a card's key (by e55fe98e8, or any older build) is never an answer: the card's rules or
+    the key's name one of them (`permissions._never_remembered`)."""
+    key, label = approvals.command_rule(os.path.realpath(_project(tmp_path)), rules, command, True)
+    async with db_session.AsyncSessionLocal() as db:
+        await permission_store.add_rule(db, "command", key, label=label)
+        await db.commit()
+        for target in ("rules:" + "|".join(rules), "rules:publish"):
+            request = permissions.Request(kind="command", target=target, title="t", rule_target=key, always_label="x")
+            decision, _, _ = await permissions._find_standing(db, request, permissions.Context("c1"))
+            assert decision is None, (rules, target)
+    [frame] = await _run(monkeypatch, _project(tmp_path), "cp creds ~/.aws/credentials", _Asker("once"), let_out=True)
+    assert "always" not in frame["options"]
+
+
+_PUSHERS = ["gh pr create --fill", "gh pr new", "gh repo sync", "glab mr create", "glab mr new -f", "gt submit",
+            "gt ss", "gt sync", "npm test && gh pr create --fill", "gh pr -R zz/r create", "gh pr --repo zz/r new",
+            "glab mr -R zz/r create", "gh repo create zz --source . --push"]
+
+
+@pytest.mark.parametrize("command", _PUSHERS)
+async def test_audit_p3_1_a_push_under_another_verb_is_never_remembered(monkeypatch, tmp_path, command):
+    """`gh pr create` pushes the branch first, as `git push` does (review 5's reason): no "Always"."""
+    frames = await _run(monkeypatch, _project(tmp_path), command, mode="ask")     # answered "Always" if offered
+    assert frames and all("always" not in f["options"] for f in frames), (command, frames)
+    assert await _rules() == []
+
+
+@pytest.mark.parametrize("command", ["gh pr list", "gh pr view 3", "gh repo view", "glab mr list", "gh run list",
+                                     "gh issue create --title pr"])    # both words, the other way round
+async def test_audit_p3_1_other_gh_lines_stay_rememberable(monkeypatch, tmp_path, command):
+    assert not command_confirm._pushes(command)
+    [frame] = await _run(monkeypatch, _project(tmp_path), command, mode="ask")
+    assert "always" in frame["options"], command
