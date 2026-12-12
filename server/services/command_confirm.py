@@ -131,11 +131,9 @@ class Confirmations:
         if deletes:
             net = f" {deletes}{net}"
         if sandbox == "outside":
-            # S4a: this time, or every command of this conversation — a background job's too — for as long as
-            # the conversation lasts (a stored grant, `outside` / `*`). No "Always". Only a Mac window gives
-            # more than this time (the Inbox, the phone and the island: this time); the island never answers
-            # it at all. Always a card: the tool loop reads the stored grant itself, and writes its row when
-            # the command runs (`permissions._ALWAYS_ASKS`).
+            # S4a, v0.1.66-beta.4 (D2): this time only, as in Claude Code (`outside` is in `permissions._ONCE_ONLY`):
+            # the next command that has to leave the sandbox asks again. No "In this conversation", no "Always"; the
+            # island never answers it at all.
             frame = {**protocol.propose_run_command(
                 uuid.uuid4().hex, command, argv,
                 reason=verdict.reason if verdict.level == "ask" else "",
@@ -190,7 +188,7 @@ class Confirmations:
         # S2a-3 step 5 (#798 review 1): a card the gate says runs outside (`outside`) is marked so in either policy,
         # its rules card too; otherwise as before, "ask for every command" asks where it would run.
         # v0.1.66 (the user's decision of 2026-12-02): `let_out`, the gate says this command already runs outside the
-        # sandbox (a stored grant, the setting off, seatbelt unable to start), so its card is marked too: the window
+        # sandbox (the setting off, seatbelt unable to start), so its card is marked too: the window
         # leads with the code's reading of it, as on the card that leaves the sandbox.
         unsandboxed = outside or let_out or (ask_all and not rules
                                              and await approvals.runs_unsandboxed(self.conversation_id))

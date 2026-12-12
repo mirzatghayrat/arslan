@@ -261,7 +261,8 @@ class _OpenSessions:
 # The plan's scope table (§A4): which choices a card offers for which kind. Task 5's API refuses to
 # create a rule for any kind that never offers "Always".
 ONCE_ONLY = ["money", "app_risky", "capability", "other_agent", "system", "opaque", "remote", "takeover", "run_later",
-             "git_refused", "app_data"]    # HR-2b, SBX-5b
+             "git_refused", "app_data",    # HR-2b, SBX-5b
+             "outside"]                    # v0.1.66-beta.4, the user's decision D2: leaving the sandbox is per call
 
 
 @pytest.mark.parametrize("kind", ONCE_ONLY)

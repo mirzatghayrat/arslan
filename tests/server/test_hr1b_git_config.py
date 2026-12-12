@@ -142,7 +142,8 @@ def test_only_the_commands_profile_takes_it(tmp_path, monkeypatch):
     assert all(f'(require-all (regex #"{r}") (require-any ' not in held for r in CONFIG_REGEXES)
     # Review delta 2 (blockers 2 and 3): even lifted, no hard link, file flag or ACL on a config.
     links = "(deny file-link file-write-flags file-write-acl " + " ".join(run_later.git_config_filters()) + ")"
-    assert links in granted and "file-link" not in held
+    # held: no such line for the configs (v0.1.66-beta.4's home startup files take `file-link` of their own)
+    assert links in granted and links not in held and "file-write-flags" not in held
     # The outside floor and the MCP preset have no such parameter: they always hold them.
     floor = command_sandbox.minimal_profile(run_later_in=ws)
     mcp = capability_sandbox.profile(root=tmp_path / "home" / "mcp", folders=[str(ws)], network=False, read=[])

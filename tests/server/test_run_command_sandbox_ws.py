@@ -92,14 +92,15 @@ def test_a_stop_shows_no_card_and_asking_to_leave_shows_one_with_the_models_reas
         assert adapter.saw_the_stop
         assert card["sandbox"] == "outside" and "rule" not in card
         assert card["why"] == "it moves a file out of the working folder"
-        assert card["perm_kind"] == "outside" and card["options"] == ["once", "conversation"]
+        # v0.1.66-beta.4 (D2): this time only; an old client's "conversation" answer is read as this time
+        assert card["perm_kind"] == "outside" and card["options"] == ["once"]
         ws.send_json({"type": "confirm_run_command", "call_id": card["call_id"], "scope": "conversation"})
         after = _collect_until(ws, "stream_end")
         results = [f for f in after if f.get("type") == "tool_result"]
         assert results and results[0]["ok"] is True
 
     assert stops.outside == [False, True]
-    assert app_client.portal.call(_grants, app_client) == [("main", "", "outside", "*")]
+    assert app_client.portal.call(_grants, app_client) == []
     assert fake.calls == []
 
     # Never saved as a standing rule (S6: of any kind).
@@ -111,8 +112,9 @@ def test_a_stop_shows_no_card_and_asking_to_leave_shows_one_with_the_models_reas
     assert app_client.portal.call(rules) == []
 
 
-def test_the_window_that_was_given_the_grant_runs_outside_from_the_start(app_client, monkeypatch):
-    """S4a: a stored grant, so a reload (a new socket) or a restart keeps it."""
+def test_a_window_given_the_old_grant_runs_in_the_sandbox(app_client, monkeypatch):
+    """S4a stored the outside card's "In this conversation" as a grant; v0.1.66-beta.4 (D2) no longer reads it, so
+    the command starts in the sandbox (before D2: outside, with no card)."""
     # Pinned so CI's Linux runs it too: with no sandbox, S5a's fallback turns "ask only when risky"
     # into "ask every step", and the grant no longer skips the card.
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
@@ -127,4 +129,4 @@ def test_the_window_that_was_given_the_grant_runs_outside_from_the_start(app_cli
         ws.send_json({"type": "user_message", "content": "move my screenshot to Pictures"})
         frames = _collect_until(ws, "stream_end")
     assert "propose_run_command" not in [f["type"] for f in frames]
-    assert stops.outside == [True]
+    assert stops.outside == [False]
