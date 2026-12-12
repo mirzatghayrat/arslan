@@ -558,7 +558,14 @@ async def test_audit_p2_a_rule_stored_before_answers_nothing(monkeypatch, tmp_pa
 
 _PUSHERS = ["gh pr create --fill", "gh pr new", "gh repo sync", "glab mr create", "glab mr new -f", "gt submit",
             "gt ss", "gt sync", "npm test && gh pr create --fill", "gh pr -R zz/r create", "gh pr --repo zz/r new",
-            "glab mr -R zz/r create", "gh repo create zz --source . --push"]
+            "glab mr -R zz/r create", "gh repo create zz --source . --push",
+            # the delta review of d23819374: gh's alias of `repo create`, Graphite's other name, and a runner that hands
+            # the push on (the program at any word, and in a quoted word's own words)
+            "gh repo new zz --source . --push --private", "graphite submit", "graphite ss", "graphite stack submit",
+            "uv run gh pr create --fill", "uv run --no-project gh pr create --fill", "npm exec -- gh pr create --fill",
+            "op run -- glab mr create --fill", "poetry run gh repo sync", 'hyperfine "gh pr create --fill"',
+            "uv run gh repo new zz --push --source .", "taskpolicy -b gh pr create --fill",
+            "npm test && uv run gh pr create --fill", "/opt/homebrew/bin/gh pr create --fill"]
 
 
 @pytest.mark.parametrize("command", _PUSHERS)

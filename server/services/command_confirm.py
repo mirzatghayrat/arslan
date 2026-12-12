@@ -224,23 +224,25 @@ NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable", "
 #: The audit's P3-1: what pushes a branch as `git push` does, under another program's verb (`gh pr create` pushes the
 #: branch first), never remembered for git push's reason (review 5): (program, subcommand words) read on every command.
 _PUSHES = frozenset({("gh", ("pr", "create")), ("gh", ("pr", "new")), ("gh", ("repo", "sync")),
-                     ("gh", ("repo", "create")),                # `--push` pushes the folder's branch
+                     ("gh", ("repo", "create")), ("gh", ("repo", "new")),   # `--push` pushes the folder's branch
                      ("glab", ("mr", "create")), ("glab", ("mr", "new"))})
 
 
 def _pushes(shell: str) -> bool:
     """Whether a command of the line pushes a branch under another verb (`_PUSHES`: its two words in order, anything
     between them; and any `gt`, Graphite's `submit`, `ss`, `sync`…, `NEVER_REMEMBERED_PROGRAMS`). Errs toward a card
-    (`gh pr list --search create` counts). Fails closed."""
+    (`gh pr list --search create` counts). The program is read at any word of a command, and in a word's own words,
+    as `_names_never` reads gt and git: a runner hands it on (`uv run gh pr create`, `op run -- glab mr create`,
+    `hyperfine "gh pr create"`; the delta review of d23819374). Fails closed."""
     from server.services import terminal_policy
     try:
         for words in terminal_policy._command_words(shell):
-            if not words:
-                continue
-            program, rest = words[0].rsplit("/", 1)[-1].lower(), [w.lower() for w in words[1:]]
-            # the second word anywhere after the first: gh and glab take options between them (`gh pr -R o/r create`)
-            if any(p == program and a in rest and b in rest[rest.index(a) + 1:] for p, (a, b) in _PUSHES):
-                return True
+            tokens = [t.lower() for w in words for t in w.split()]
+            for i, token in enumerate(tokens):
+                program, rest = token.rsplit("/", 1)[-1], tokens[i + 1:]
+                # the second word anywhere after the first: gh and glab take options between them (`gh pr -R o/r create`)
+                if any(p == program and a in rest and b in rest[rest.index(a) + 1:] for p, (a, b) in _PUSHES):
+                    return True
         return False
     except Exception:  # noqa: BLE001
         return True
@@ -251,7 +253,7 @@ def _pushes(shell: str) -> bool:
 NEVER_REMEMBERED_PROGRAMS = frozenset({"open", "at", "batch", "crontab", "launchctl", "osascript", "shortcuts",
                                        "automator",
                                        "jj", "hub", "sl",   # review 6 (A1): front-ends that push a git repository
-                                       "gt"})               # the audit of e55fe98e8 (P3-1): Graphite's CLI
+                                       "gt", "graphite"})   # the audit of e55fe98e8 (P3-1): Graphite's CLI, both names
 
 #: #1266 row 6, review 7 (R2, the coordinator's decision of 2026-12-12: an allowlist by shape, as #1268's plain lines).
 #: Name lists missed spellings two rounds running (`GIT`, which macOS runs as git; `g\\it`, `"g"it`; `XDG_CONFIG_HOME`
