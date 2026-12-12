@@ -1220,6 +1220,10 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
     if full and footer:
         full += footer
         emit({"type": "stream_chunk", "content": footer})
+    # T1b: the turn's native messages replay only the reply the model wrote; a reply the host added to here (the
+    # promise correction, the source footer) goes as text, so the next turns see what the user saw.
+    if full != (result.get("final") or ""):
+        result["native_turn"] = None
     # K2: the turn's tool summary rides after the reply in `content` (the model's history);
     # display_content keeps the reply alone. No block for an empty reply: readers fall back to
     # `content` when display_content is empty, and would show it.
@@ -1228,9 +1232,11 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
         # T1: and what the calls returned, which the next turns' history replays while it fits (turn_tools.results).
         msg_id = await memory.add_message(
             conversation_id, "arslan", f"{full}\n\n{tools_block}", display_content=full,
-            tool_results=turn_tools.results(result.get("tool_trace"), outside=result.get("external_seen") is True))
+            tool_results=turn_tools.results(result.get("tool_trace"), outside=result.get("external_seen") is True),
+            native_turn=result.get("native_turn"))     # T1b: the same turn as the model saw it (turn_replay)
     else:
-        msg_id = await memory.add_message(conversation_id, "arslan", full)
+        msg_id = await memory.add_message(conversation_id, "arslan", full,
+                                          native_turn=result.get("native_turn") if full else None)
     # S3-M3 Task 5 seam choice: the answer turn's usage rides the stream_end the body
     # ALREADY emits (one frame shape for dispatch + answer, no extra answer_usage frame).
     # _handle_answer_body runs inside the host Run's usage_sink.collecting()

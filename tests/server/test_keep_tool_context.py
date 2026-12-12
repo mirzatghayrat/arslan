@@ -10,6 +10,7 @@ import json
 import pytest
 from sqlalchemy import select
 
+from arslan.context_budget import estimate_tokens
 from arslan.llm import model_windows
 from arslan.llm.providers.anthropic_provider import AnthropicProvider
 from server.db.models import ArslanMessage, ArslanSummary
@@ -269,10 +270,212 @@ def test_the_history_budget_is_by_the_window_for_every_provider():
     assert context_window.history_budget(context_window.LOCAL_WINDOW) == 3_276
 
 
-async def test_migration_0108_adds_the_column_once(execution_db):
+async def test_migration_0108_adds_the_columns_once(execution_db):
     from server.db.migrations.versions._0108_message_tool_results import upgrade_sync
+
+    def columns(c):
+        return [r[1] for r in c.exec_driver_sql("PRAGMA table_info(arslan_messages)")]
     async with execution_db.kw["bind"].begin() as conn:
+        for column in ("tool_results", "native_turn"):         # a database from before 0108
+            await conn.exec_driver_sql(f"ALTER TABLE arslan_messages DROP COLUMN {column}")
+        assert not {"tool_results", "native_turn"} & set(await conn.run_sync(columns))
         await conn.run_sync(upgrade_sync)
         await conn.run_sync(upgrade_sync)
-        cols = await conn.run_sync(lambda c: [r[1] for r in c.exec_driver_sql("PRAGMA table_info(arslan_messages)")])
-    assert cols.count("tool_results") == 1
+        cols = await conn.run_sync(columns)
+    assert cols.count("tool_results") == 1 and cols.count("native_turn") == 1
+
+
+# ── T1b: earlier turns natively, byte for byte, to the model that ran them ─────────────────────────────────────────
+
+def _use(call_id, url):
+    return {"role": "assistant", "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 5},
+            "content": [{"type": "thinking", "thinking": "", "signature": f"sig-{call_id}"},
+                        {"type": "tool_use", "id": call_id, "name": "web_extract", "input": {"url": url}}]}
+
+
+def _end(text):
+    return {"role": "assistant", "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 5},
+            "content": [{"type": "text", "text": text}]}
+
+
+def _claude(monkeypatch, sent, replies, model="claude-opus-5-5"):
+    import httpx
+
+    from arslan.llm.adapter import LLMAdapter
+    from server.registry import executors
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=replies.pop(0))
+    adapter = LLMAdapter("anthropic", model)
+    adapter._provider = AnthropicProvider(model, api_key="k", transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: adapter)
+    monkeypatch.setitem(executors.EXECUTORS, "web_extract", _Page())
+
+    async def tools():
+        return [{"key": "web_extract", "description": "read a page"}]
+
+    async def no_facts(conversation_id, message):
+        return []
+    monkeypatch.setattr(arslan, "_arslan_tools", tools)
+    monkeypatch.setattr(turn_facts, "extract", no_facts)
+
+
+def _unmarked(value):
+    if isinstance(value, dict):
+        return {k: _unmarked(v) for k, v in value.items() if k != "cache_control"}
+    if isinstance(value, list):
+        return [_unmarked(v) for v in value]
+    return value
+
+
+async def _claude_turn_one(monkeypatch, cid, sent):
+    from arslan.llm import param_heal
+    param_heal.forget()
+    _claude(monkeypatch, sent, [_use("toolu_01", "https://ferry.test/a"), _use("toolu_02", "https://ferry.test/b"),
+                                _end("The first boat is at 07:40.")])
+    await arslan.handle_user_message(cid, "when is the first ferry?", lambda event: None)
+    return len(sent)
+
+
+async def test_turn_two_starts_with_turn_ones_last_request_byte_for_byte(execution_db, monkeypatch):
+    """Same endpoint, model and key: the new turn's first request is turn 1's last request, then turn 1's answer and
+    the new message, so the prompt cache reads all of turn 1 (Claude Code's append-only conversation)."""
+    sent: list[dict] = []
+    first = await _claude_turn_one(monkeypatch, "t1b-same", sent)
+    _claude(monkeypatch, sent, [_end("From pier nine.")])
+    await arslan.handle_user_message("t1b-same", "and from which pier?", lambda event: None)
+    last, opening = _unmarked(sent[first - 1]), _unmarked(sent[first])
+    assert opening["system"] == last["system"] and opening["tools"] == last["tools"]
+    prefix = opening["messages"][:len(last["messages"])]
+    assert json.dumps(prefix, sort_keys=True) == json.dumps(last["messages"], sort_keys=True)
+    after = opening["messages"][len(last["messages"]):]
+    assert after[0]["role"] == "assistant" and "07:40" in json.dumps(after[0])
+    assert after[-1]["role"] == "user" and "which pier" in json.dumps(after[-1])
+
+
+async def test_another_model_gets_turn_one_as_text(execution_db, monkeypatch):
+    """Another model (or endpoint, or key): turn 1's messages never go to it natively (thinking blocks and tool ids are
+    the first model's); it gets the text replay, results included, framed as outside content."""
+    sent: list[dict] = []
+    first = await _claude_turn_one(monkeypatch, "t1b-other", sent)
+    _claude(monkeypatch, sent, [_end("From pier nine.")], model="claude-sonnet-5-5")
+    await arslan.handle_user_message("t1b-other", "and from which pier?", lambda event: None)
+    opening = json.dumps(sent[first]["messages"], ensure_ascii=False)
+    assert '"tool_use"' not in opening and "sig-toolu_01" not in opening
+    assert "pier nine" in opening and untrusted.DELIM_OPEN in opening
+
+
+async def test_a_memory_or_knowledge_change_sends_turn_one_as_text(execution_db, monkeypatch):
+    """Turn 1's request carried the memory and knowledge it was shown; once either store changed (an entry deleted,
+    paused or added, a collection), it is replayed as text, which never carries them."""
+    from server.db.models import Collection
+    sent: list[dict] = []
+    first = await _claude_turn_one(monkeypatch, "t1b-memory", sent)
+    async with execution_db() as db:
+        db.add(Collection(name="harbor docs"))
+        await db.commit()
+    _claude(monkeypatch, sent, [_end("From pier nine.")])
+    await arslan.handle_user_message("t1b-memory", "and from which pier?", lambda event: None)
+    opening = json.dumps(sent[first]["messages"])
+    assert '"tool_use"' not in opening and "sig-toolu_01" not in opening and "pier nine" in opening
+
+
+async def test_a_result_past_the_stored_cap_keeps_the_turn_as_text(execution_db, monkeypatch):
+    sent: list[dict] = []
+
+    class _Long:
+        async def execute(self, args):
+            return {"ok": True, "url": args["url"], "text": "harbor " * 4_000}       # 28k characters
+    from arslan.llm import param_heal
+    param_heal.forget()
+    _claude(monkeypatch, sent, [_use("toolu_01", "https://ferry.test/a"), _end("Done.")])
+    from server.registry import executors
+    monkeypatch.setitem(executors.EXECUTORS, "web_extract", _Long())
+    await arslan.handle_user_message("t1b-long", "read it", lambda event: None)
+    async with execution_db() as db:
+        row = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-long",
+                                                            ArslanMessage.role == "arslan"))).scalars().one()
+    assert row.native_turn is None and row.tool_results            # the text replay, cut to its cap, still goes
+
+
+async def test_compaction_drops_the_native_messages_of_the_turns_it_folds(execution_db, monkeypatch):
+    sent: list[dict] = []
+    await _claude_turn_one(monkeypatch, "t1b-fold", sent)
+    summarizer = _Summarizer()
+    monkeypatch.setattr(memory, "_get_adapter", lambda *_: summarizer)
+    await _seed("t1b-fold", 6)
+    async with execution_db() as db:
+        first = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-fold",
+                                                              ArslanMessage.role == "arslan"))).scalars().first()
+    assert first.native_turn
+    await memory.maybe_compact("t1b-fold", budget=6_000)
+    async with execution_db() as db:
+        first = await db.get(ArslanMessage, first.id)
+    assert summarizer.calls and first.native_turn is None and first.tool_results is None
+
+
+async def test_over_the_budget_a_native_turn_goes_as_text_first(execution_db, monkeypatch):
+    """Native turns weigh more than their text replay (thinking blocks, JSON): over the budget, the oldest go to text
+    before any tool result is dropped, and none is sent cut."""
+    from server.orchestrator import turn_replay
+
+    async def unchanged():
+        return "stores-unchanged"        # read outside a turn here, where the turn's memory scope isn't bound
+    monkeypatch.setattr(turn_replay, "context_state", unchanged)
+    sent: list[dict] = []
+    await _claude_turn_one(monkeypatch, "t1b-budget", sent)
+    await memory.add_message("t1b-budget", "user", "and from which pier?")
+    roomy = await memory.assemble_working_context("t1b-budget", budget=50_000)
+    assert any(turn_replay.NATIVE in m for m in roomy["history"])
+    native = next(m[turn_replay.NATIVE] for m in roomy["history"] if turn_replay.NATIVE in m)
+    text = sum(estimate_tokens(m["content"]) for m in roomy["history"])
+    tight = await memory.assemble_working_context("t1b-budget", budget=text + turn_replay.size(native) // 2)
+    assert not any(turn_replay.NATIVE in m or turn_replay.TAIL in m for m in tight["history"])
+    assert "pier nine" in json.dumps(tight["history"])                 # the results still go, as text
+
+
+async def test_a_reply_with_the_host_footer_goes_as_text(execution_db, monkeypatch):
+    """The source footer (or the promise correction) is the host's, not in the model's reply: the turn is replayed as
+    text, so the next turns see the reply the user saw."""
+    from arslan.companion import source_links
+    monkeypatch.setattr(source_links, "source_link_footer", lambda *a, **k: "\n\nSources: ferry.test")
+    sent: list[dict] = []
+    await _claude_turn_one(monkeypatch, "t1b-footer", sent)
+    async with execution_db() as db:
+        row = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-footer",
+                                                            ArslanMessage.role == "arslan"))).scalars().one()
+    assert "Sources: ferry.test" in row.display_content and row.native_turn is None
+
+
+@pytest.mark.parametrize("change", ["memory turned off", "another project", "cloud memory withdrawn",
+                                    "an entry deleted"])
+async def test_the_replay_state_changes_with_what_the_request_could_carry(execution_db, change):
+    """turn_replay.context_state: what decides the memory a turn's request carries; any change and the earlier
+    turns go as text. The task and run, new every turn, don't count."""
+    from server.orchestrator import turn_replay
+    from server.services import personal_context
+    from server.services.personal_context import TaskMemoryContext
+    base = TaskMemoryContext(task_id="t1", run_id="r1", conversation_id="c", cloud_memory_allowed=True)
+    with personal_context.bind(base):
+        before = await turn_replay.context_state()
+    with personal_context.bind(TaskMemoryContext(task_id="t2", run_id="r2", conversation_id="c",
+                                                 cloud_memory_allowed=True)):
+        assert await turn_replay.context_state() == before            # a new turn alone changes nothing
+    after = {"memory turned off": dict(no_memory=True), "another project": dict(project_id="p2"),
+             "cloud memory withdrawn": dict(cloud_memory_allowed=False)}.get(change)
+    if after is None:
+        from server.db.companion_models import MemoryStoreState
+        async with execution_db() as db:
+            state = await db.get(MemoryStoreState, 1)
+            if state is None:
+                db.add(MemoryStoreState(id=1, instance_id="i", deletion_epoch=1))
+            else:
+                state.deletion_epoch += 1
+            await db.commit()
+        context = base
+    else:
+        context = TaskMemoryContext(task_id="t3", run_id="r3", conversation_id="c",
+                                    **{"cloud_memory_allowed": True, **after})
+    with personal_context.bind(context):
+        assert await turn_replay.context_state() != before

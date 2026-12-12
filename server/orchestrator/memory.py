@@ -146,6 +146,7 @@ async def add_message(
     source: str | None = None,
     run_id: int | None = None,
     tool_results: str | None = None,
+    native_turn: str | None = None,
 ) -> int:
     """Append an arslan_messages row; return its id. `run_id` on a user message: one sent while that run
     was working, which it read mid-turn (K9b); the turn's own first message has none.
@@ -161,7 +162,8 @@ async def add_message(
     from server.db.companion_models import ConversationContext
     from server.services import sub_sessions
     row = {"conversation_id": conversation_id, "role": role, "content": content, "display_content": display_content,
-           "job_outcome": job_outcome, "source": source, "run_id": run_id, "tool_results": tool_results}
+           "job_outcome": job_outcome, "source": source, "run_id": run_id, "tool_results": tool_results,
+           "native_turn": native_turn}
     column = ArslanMessage.__table__.c
     tombstone = select(ConversationContext.id).where(ConversationContext.id == conversation_id,
                                                      ConversationContext.kind == sub_sessions.DELETED)
@@ -225,32 +227,55 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
     original_summary = summ.summary if summ else ""
     summary = clip_context(original_summary, max(1, budget // 2))
     remaining = budget - estimate_tokens(summary)
-    # T1: over the budget, the oldest turns' tool results go first, oldest call first (their outcome lines stay); only
-    # then, as before, the oldest messages. Compaction after the turn (maybe_compact) usually comes first, at 75%.
-    over = sum(estimate_tokens(message["content"]) for message in history) - remaining
+    # T1b: the turns that may go natively, byte for byte, to the model that ran them (turn_replay): answer index ->
+    # (the turn's first message, its stored messages, what they weigh past its text replay).
+    natives = await _natives(msgs, history)
+    # T1: over the budget, the oldest turns go to their text replay first (T1b), then lose their tool results, oldest
+    # call first (their outcome lines stay); only then, as before, the oldest messages. Compaction after the turn
+    # (maybe_compact) usually comes first, at 75%.
+    over = sum(estimate_tokens(message["content"]) for message in history) + sum(
+        extra for _, _, extra in natives.values()) - remaining
     full_history = list(history)
-    for index, calls in carried:
+    by_turn = dict(carried)
+    for index in sorted({*by_turn, *natives}):
         if over <= 0:
             break
+        if index in natives:
+            over -= natives.pop(index)[2]
+        calls = by_turn.get(index)
+        if calls is None:
+            continue
         for row in calls:
             if over <= 0:
                 break
             if row.get("body"):
                 over -= estimate_tokens(row["body"])
                 row["body"] = None
+                natives.pop(index, None)
         history[index] = {**history[index], "content": _replayed(msgs[index], calls)}
     bounded = []
     used = []
-    for source, message in reversed(list(zip(msgs, history))):
+    whole: set[int] = set()
+    for index in range(len(msgs) - 1, -1, -1):
+        source, message = msgs[index], history[index]
         content = clip_context(message["content"], remaining)
         if content:
-            bounded.append({**message, "content": content})
+            bounded.append((index, {**message, "content": content}))
             used.append(source)
             remaining -= estimate_tokens(content)
+            if content == message["content"]:
+                whole.add(index)
         if remaining <= 0 or content != message["content"]:
             break
     bounded.reverse()
-    truncated = summary != original_summary or bounded != full_history
+    truncated = summary != original_summary or [m for _, m in bounded] != full_history
+    tagged = {}
+    for index, (start, native, _extra) in natives.items():
+        if all(i in whole for i in range(start, index + 1)):
+            from server.orchestrator import turn_replay
+            tagged[start] = {turn_replay.NATIVE: native}
+            tagged.update({i: {turn_replay.TAIL: True} for i in range(start + 1, index + 1)})
+    bounded = [{**message, **tagged.get(index, {})} for index, message in bounded]
     from server.services import task_service
     runtime = task_service.current()
     if runtime is not None:
@@ -262,6 +287,30 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
                                      [ref for c, ref in summaries if c == owner])
     return {"summary": summary, "history": bounded, "truncated": truncated,
             "budget_mode": "estimated_text_tokens"}
+
+
+async def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
+    """T1b: each answer whose turn may be replayed natively (turn_replay.parsed: stored, and the memory and knowledge
+    stores as they were then): answer index -> (its turn's first message, the stored messages, their estimated tokens
+    past the text replay of that turn's messages). A turn's messages are its user message, the messages sent while it
+    ran (K9b, `run_id` set) and the answer; any other message among them and it goes as text."""
+    from server.orchestrator import turn_replay
+    if not any(getattr(m, "native_turn", None) for m in msgs):
+        return {}
+    state = await turn_replay.context_state()
+    out: dict[int, tuple[int, dict, int]] = {}
+    for index, m in enumerate(msgs):
+        native = turn_replay.parsed(getattr(m, "native_turn", None), state) if m.role != "user" else None
+        if native is None:
+            continue
+        start = index - 1
+        while start >= 0 and msgs[start].role == "user" and getattr(msgs[start], "run_id", None) is not None:
+            start -= 1
+        if start < 0 or msgs[start].role != "user":
+            continue
+        text = sum(estimate_tokens(history[i]["content"]) for i in range(start, index + 1))
+        out[index] = (start, native, max(0, turn_replay.size(native) - text))
+    return out
 
 
 async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> None:
@@ -294,7 +343,9 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         budget = max(1, budget if budget is not None else _token_budget())
         kept = _kept_start(msgs)
         # T1: measured as the history replays them, tool results included.
-        sizes = [estimate_tokens(_replayed(m)) for m in msgs]
+        from server.orchestrator import turn_replay
+        sizes = [max(estimate_tokens(_replayed(m)), turn_replay.stored_size(getattr(m, "native_turn", None)))
+                 for m in msgs]       # T1b: a turn replayed natively weighs at least its stored messages
         if sum(sizes) <= budget * COMPACT_AT or len(msgs) < 2:
             return
         while kept < len(msgs) - 1 and sum(sizes[kept:]) > budget // 2:
@@ -348,11 +399,13 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
                 select(literal(conversation_id), literal(new_summary), literal(new_cutoff))
                 .where(memory_snapshot_guard.unchanged(snapshot_token), ~exists(newer), exists(folded))))
             if written.rowcount:
-                # T1: the folded turns' stored tool results are no longer replayed: dropped, which bounds what the
-                # database keeps of them to the turns not yet folded.
+                # T1: the folded turns' stored tool results and native messages (T1b) are no longer replayed:
+                # dropped, which bounds what the database keeps of them to the turns not yet folded. The summary
+                # replaces them, which rewrites the prompt cache once, as a mainstream agent's compaction does.
                 await db.execute(update(ArslanMessage).where(
                     ArslanMessage.conversation_id == conversation_id, ArslanMessage.id <= new_cutoff,
-                    ArslanMessage.tool_results.is_not(None)).values(tool_results=None))
+                    (ArslanMessage.tool_results.is_not(None)) | (ArslanMessage.native_turn.is_not(None))
+                ).values(tool_results=None, native_turn=None))
             await db.commit()
     except Exception:  # noqa: BLE001 - degrade gracefully, keep full thread
         logger.warning("compaction failed for %s; keeping full thread", conversation_id, exc_info=True)

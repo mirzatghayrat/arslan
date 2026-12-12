@@ -61,6 +61,10 @@ class TurnState:
     `own_folder`, `ws_root`, `offline_note` and `can_save` come from the table the turn opened with, and a table read
     again mid-turn doesn't change them."""
     tool_trace: list[dict] = field(default_factory=list)
+    # T1b (turn_replay): the memory and knowledge stores' digest when the turn opened, and the model's own answer as
+    # the trajectory keeps it (its continuation), for the next turns' native replay; None where there is none.
+    context_state: str | None = None
+    final_reply: dict | None = None
     recalled_lessons: list[dict] = field(default_factory=list)
     ws_root: Any = None
     started: float = 0.0

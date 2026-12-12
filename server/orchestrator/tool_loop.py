@@ -866,9 +866,14 @@ async def run_native(**kwargs) -> dict:
     this_run = param_heal.Run()
     this_turn = param_heal.TURN.set(this_run)
     try:
+        from server.orchestrator import turn_replay
+        state.context_state = await turn_replay.context_state()
         result = await _run_native(request, state)
         if isinstance(result, dict):
             result["external_seen"] = _untrusted.external_seen()
+            # T1b: the turn's native messages for the next turns' replay (None where it can't be replayed)
+            result["native_turn"] = (turn_replay.capture(state, state.final_reply)
+                                     if result.get("final") and not result.get("escalation") else None)
             _learn_after(request, state, result)
         return result
     except BudgetExceeded as stopped:
@@ -1022,7 +1027,8 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     if stream_without_tools:
         if wired or allow_escalation:
             raise ValueError("plain streaming requires an explicitly empty tool set")
-        conversation, compacted = bounded_history(list(history) + [{"role": "user", "content": user_content}])
+        from server.orchestrator import turn_replay
+        conversation, compacted = bounded_history(turn_replay.plain(history) + [{"role": "user", "content": user_content}])
         pieces = []
         # Partial streams are never replayed automatically. Provider admission,
         # cancellation and the enclosing task-wide timeout are the same boundary.
@@ -1053,7 +1059,9 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     # handled call. It is rendered per request (_render_request); compaction
     # evicts whole call groups.
     current_request = trajectory.request(user_content)
-    convo: list[dict] = list(history) + [current_request]
+    # T1b: earlier turns natively where this model ran them, else as text (turn_replay)
+    from server.orchestrator import turn_replay
+    convo: list[dict] = turn_replay.expand(history, a) + [current_request]
     # 0.1.52 S5: practices learned before that match this request ride in the status
     # block (never the system prompt). Host turns only; recall applies memory's permissions.
     lesson_notes: list[str] = []

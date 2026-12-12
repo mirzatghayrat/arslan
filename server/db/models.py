@@ -94,6 +94,9 @@ class ArslanMessage(Base):
     # JSON, capped per result and per turn). The history replays it while the conversation fits; compaction drops it
     # for the turns it folds (memory.maybe_compact). NULL: no calls, a row from before 0108, or folded.
     tool_results = Column(Text, nullable=True)
+    # T1b (0108): on an answer, its turn's messages as the provider got them (server/orchestrator/turn_replay.py, JSON),
+    # replayed byte for byte to the same endpoint and model; dropped with tool_results when compaction folds the turn.
+    native_turn = Column(Text, nullable=True)
 
 
 class ArslanSummary(Base):
