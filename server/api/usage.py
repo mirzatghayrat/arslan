@@ -43,7 +43,6 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 # ledger scope or deleted.
 NOT_COVERED = [
     "ingest",
-    "tool_intent",
     "note_service",
 ]
 

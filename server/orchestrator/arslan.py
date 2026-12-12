@@ -34,7 +34,6 @@ from server.orchestrator.answer_rules import (  # noqa: F401
     ARSLAN_SYSTEM as _ARSLAN_SYSTEM,
     CAPABILITY_SELF as _CAPABILITY_SELF,
     CLARIFY_CHOICE_NUDGE as _CLARIFY_CHOICE_NUDGE,
-    LEGACY_ANSWER_STABLE_PREFIX as _LEGACY_ANSWER_STABLE_PREFIX,
     NO_BACKGROUND_EXEC as _NO_BACKGROUND_EXEC,
     NO_REPASTE as _NO_REPASTE,
     OUTPUT_RULES as _OUTPUT_RULES,
@@ -157,19 +156,7 @@ def _now_line() -> str:
 # LOOP1 e: the prefix is built from one piece per rule in answer_rules.py (the version line too).
 
 
-async def _status_route_named() -> bool:
-    """H1-c: whether the prompt says how to reach my_status (the `status_route_in_prompt` switch; OFF = the old wording).
-    A setting that can't be read means the default. DELETE-BY: v0.1.67, with the switch
-    (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet)."""
-    from server.services import settings_service
-    try:
-        async with db_session.AsyncSessionLocal() as db:
-            return await settings_service.status_route_in_prompt(db)
-    except Exception:  # noqa: BLE001 — a prompt's wording is never a reason to fail a turn
-        return True
-
-
-def _build_answer_system(*, route: str = "", status_route: bool = True):
+def _build_answer_system(*, route: str = ""):
     """Arslan's answer system: the static guards, plus a route's fixed text (background work's).
 
     0.1.63 K3: nothing per turn is in it any more, so it is the same bytes from turn to turn and Claude
@@ -177,9 +164,7 @@ def _build_answer_system(*, route: str = "", status_route: bool = True):
     rides at the start of the turn's request (`_turn_context`). CachedSystem keeps its two parts until
     v0.1.64 (K3 card §5: merge them into one then); the provider marks the system's last block.
     """
-    # H1-c: status_route=False is the old my_status wording. DELETE-BY: v0.1.67, with the switch
-    # (v0.1.66: no bench result yet).
-    return build_cached_system(_ANSWER_STABLE_PREFIX if status_route else _LEGACY_ANSWER_STABLE_PREFIX, route)
+    return build_cached_system(_ANSWER_STABLE_PREFIX, route)
 
 
 def _turn_context(*, addendum: str = "", facts: str, summary: str, kb_block: str, mcp_line: str = "",
@@ -895,7 +880,7 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     except Exception as exc:  # noqa: BLE001 — retrieval is never fatal
         logger.warning("background kb retrieve failed (non-fatal): %s", exc)
     asked = next((m.get("content") for m in reversed(ctx["history"]) if m.get("role") == "user"), None)
-    system = _build_answer_system(route=BACKGROUND_SYSTEM, status_route=await _status_route_named())
+    system = _build_answer_system(route=BACKGROUND_SYSTEM)
     rules, rule_files = await folder_rules.for_turn(conversation_id)
     context = _turn_context(facts=facts, summary=ctx["summary"], kb_block=kb_block,
                             language=await _turn_language_line(asked if isinstance(asked, str) else goal),
@@ -1001,7 +986,7 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
         kb_block = _knowledge.knowledge_block(_kb)
     except Exception as exc:  # noqa: BLE001 — retrieval is never fatal
         logger.warning("arslan kb retrieve failed (non-fatal): %s", exc)
-    system = _build_answer_system(status_route=await _status_route_named())
+    system = _build_answer_system()
     rules, rule_files = await folder_rules.for_turn(conversation_id)
     context = _turn_context(addendum=extra_system.strip(), facts=facts, summary=ctx["summary"], kb_block=kb_block,
                             language=await _turn_language_line(user_message), mcp_line=await _mcp_status_line(),
@@ -1330,17 +1315,22 @@ async def _skill_index(limit: int = 80) -> str:
 # to this table (server/orchestrator/on_demand.py). Chosen by 30 days of one user's calls (⓪Plan, Q2):
 # run_command 320, web 156, desktop_* 90, memory 47, jobs 29, list_my_capabilities 25, MCP 18,
 # ask_user_choice ~12, read_skill 9, browser_open/look 8; update_plan stays for K5's working method.
-# To keep a request under 12k characters (the master plan's K7 row; ⓪Plan chose A): the browser and a
-# job's status and stop are found on demand too. find_tools names them. attach_file is resident again (v0.1.64
+# To keep a request under 12k characters (the master plan's K7 row; ⓪Plan chose A): the browser is found on demand
+# too (a job's status and stop were, until beta.4; see below). find_tools names them. attach_file is resident again (v0.1.64
 # fix): on demand it took find_tools then use_tool, and a model stopped after the first hop with the file unsent.
 # With Hands on, the whole desktop family is resident: a Hands task is one long turn (Q1).
 # C3b's demotions (browser back/click/type/select/press, propose_capability) are here.
 # L6 (#1266): `process` goes with run_command, resident for the same reason as attach_file: a background command's
 # output and stop must not take two hops.
+# beta.4 (toolcall): the agent's own state (my_status, whats_new) and a background job's status and stop are resident
+# too, as Claude Code keeps its core tools loaded and searches only for MCP and deferred ones. find_tools found a tool in
+# 15 of its 45 real calls; run 914 spent a find_tools hop to reach a tool it knew by name. find_tools stays for MCP and
+# rare tools (schedules, charts, the browser, Mac automation, SSH, sub-sessions).
 RESIDENT = frozenset({
     "web_search", "web_extract", "read_file", "list_dir", "search_files", "write_file", "edit_file",
-    "run_command", "update_plan", "ask_user_choice", "start_background_work", "recall", "remember",
-    "read_skill", "list_my_capabilities", "attach_file", "process"})
+    "run_command", "update_plan", "ask_user_choice", "start_background_work", "background_status",
+    "stop_background_work", "recall", "remember", "read_skill", "list_my_capabilities", "my_status", "whats_new",
+    "attach_file", "process"})
 
 
 def _resident(key: str) -> bool:

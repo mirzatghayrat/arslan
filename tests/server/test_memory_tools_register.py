@@ -125,8 +125,9 @@ def test_native_param_schemas_cover_recall_and_remember():
 
     remember = _NATIVE_PARAM_SCHEMAS["remember"]
     props = remember["properties"]
-    assert set(props["kind"]["enum"]) == {"fact", "learning", "note", "preference"}
-    assert set(props["action"]["enum"]) == {"append", "supersede", "mark_stale", "delete"}
+    # beta.4 (toolcall): only what the executor accepts; deleting and marking stale are the user's, in Memory
+    assert set(props["kind"]["enum"]) == {"fact", "learning", "preference"}
+    assert set(props["action"]["enum"]) == {"append", "supersede"}
     assert props["content"]["type"] == "string"
     assert "target_id" in props
     required = set(remember.get("required", []))
