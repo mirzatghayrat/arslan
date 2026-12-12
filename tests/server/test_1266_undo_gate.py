@@ -97,6 +97,7 @@ async def test_b_with_no_undo_a_write_over_an_existing_file_asks_a_card_the_mode
             asked, frames, result = await _write(monkeypatch, tool, args)
         assert len(frames) == 1 and result.get("ok") is not True, (tool, args, result)
         assert frames[0]["options"] == ["once"], (tool, args)                         # nothing remembered
+        assert frames[0].get("no_undo") is True, (tool, args)       # the window and the island say undo can't
         assert [(tmp_path / "work" / n).read_text() for n in "abc"] == ["a", "b", "c"], (tool, args)   # unchanged
         assert permissions.NO_UNDO_WRITE.get() is False
 
@@ -341,3 +342,11 @@ async def test_a_a_command_moved_to_the_background_hears_before_its_first_change
         await background_tasks.stop_all()
         tool_outputs.conversation.reset(token)
         background_tasks._reset_for_tests()
+
+
+def test_b_only_a_write_undo_cant_put_back_is_marked_on_the_window_frame():
+    """The audit's P2 on #1285: the window and the island read `no_undo` (the phone, the title); any other write card
+    carries no such key."""
+    from server.ws import protocol
+    assert "no_undo" not in protocol.propose_workspace_write("c", "/w", "write_file", "a")
+    assert protocol.propose_workspace_write("c", "/w", "write_file", "a", no_undo=True)["no_undo"] is True

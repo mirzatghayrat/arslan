@@ -1241,12 +1241,15 @@
   },
   "wswrite": {
     "label": "Workspace access",
+    "noUndoLabel": "Replace a file undo can’t bring back",
+    "noUndoBody": "Arslan wants to replace this file in your folder. Undo can’t put it back: Arslan couldn’t save a checkpoint of this folder.",
     "body": "Arslan wants to write in your workspace:",
     "allow": "Allow",
     "deny": "Not now",
     "action": {
       "write": "create or overwrite",
-      "edit": "edit"
+      "edit": "edit",
+      "replace": "replace"
     },
     "anyFile": "any file in this folder"
   },
@@ -1535,7 +1538,7 @@
     "askForNow": "Ask every step (for now)",
     "fallbackBanner": "Asking every step for now: {{reason}} It goes back to Ask only when risky on its own.",
     "reasonSandboxOff": "the sandbox isn’t running.",
-    "undoOffBanner": "Changes in this folder can’t be undone: Arslan can’t save a checkpoint of it (too many or too large files, another disk, or low disk space). Steps still run as your mode says.",
+    "undoOffBanner": "Changes in this folder can’t be undone: Arslan can’t save a checkpoint of it (too many or too large files, another disk, or low disk space). Steps still run as your mode says, except that Arslan’s file tools ask before writing over a file outside its own folder.",
     "reasonHomeFolder": "the work folder is your whole home folder.",
     "start": "Start",
     "startsIn": "Starts in {{mode}}",

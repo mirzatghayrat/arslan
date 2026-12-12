@@ -1241,12 +1241,15 @@
   },
   "wswrite": {
     "label": "工作区访问",
+    "noUndoLabel": "覆盖一个撤销不回来的文件",
+    "noUndoBody": "Arslan 想覆盖你文件夹里的这个文件。撤销没法把它找回来：Arslan 没能给这个文件夹存检查点。",
     "body": "Arslan 想在你的工作区里写入:",
     "allow": "允许",
     "deny": "暂不",
     "action": {
       "write": "创建或覆盖",
-      "edit": "修改"
+      "edit": "修改",
+      "replace": "覆盖"
     },
     "anyFile": "这个文件夹里的任何文件"
   },
@@ -1535,7 +1538,7 @@
     "askForNow": "每一步都问（暂时）",
     "fallbackBanner": "暂时每一步都问：{{reason}} 之后会自己回到「只在有风险时问」。",
     "reasonSandboxOff": "沙盒没有在运行。",
-    "undoOffBanner": "这个文件夹里的改动无法撤销：Arslan 没法给它存检查点（文件太多或太大、在另一块磁盘上，或磁盘空间不足）。步骤仍按你选的模式运行。",
+    "undoOffBanner": "这个文件夹里的改动无法撤销：Arslan 没法给它存检查点（文件太多或太大、在另一块磁盘上，或磁盘空间不足）。步骤仍按你选的模式运行，只是在 Arslan 自己的文件夹之外，Arslan 的文件工具覆盖文件前会先问你。",
     "reasonHomeFolder": "工作文件夹是你的整个主目录。",
     "start": "开始",
     "startsIn": "以「{{mode}}」开始",

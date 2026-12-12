@@ -13,6 +13,8 @@ interface Props {
   /** The file that triggered it, shown as context. */
   path: string;
   background?: boolean;
+  /** #1266 (the audit's P2 on #1285): it replaces this file where undo can't put it back; the card says so. */
+  noUndo?: boolean;
   expiresAt?: number | null;
   /** 0.1.61 §A4: Once / In this conversation (a card from the permission layer); absent on an old frame. */
   options?: string[];
@@ -35,16 +37,17 @@ interface Props {
  * context; no "remember". The person chooses how long the yes lasts (the frame's options, 0.1.61:
  * permissions.decide sends every write card), and a No takes a note.
  */
-export default function WorkspaceWriteCard({ callId, workspace, action, path, background, expiresAt, options, alwaysLabel, subSession,
+export default function WorkspaceWriteCard({ callId, workspace, action, path, background, noUndo, expiresAt, options, alwaysLabel, subSession,
                                              busy, queue, onOpenContext, onConfirm, onCancel }: Props) {
   const { t } = useTranslation();
-  const verb = action === "edit_file" ? t("wswrite.action.edit") : t("wswrite.action.write");
+  const verb = noUndo ? t("wswrite.action.replace") : action === "edit_file" ? t("wswrite.action.edit") : t("wswrite.action.write");
   // Starts on the narrowest choice the card shows: Always is never the default, whatever its place.
   const [scope, setScope] = useState(() => scopeToSend(options, undefined, alwaysLabel) ?? "");
   return (
     <AskCard testId="wswrite-card" who={background ? t("jobs.askingBadge") : t("kit.whoArslan")}
-      title={t("wswrite.label")}
-      detail={<><p className="text-[13px] text-muted-foreground">{t("wswrite.body")}</p><CodeBox code={workspace} numbered={false} /></>}
+      title={noUndo ? t("wswrite.noUndoLabel") : t("wswrite.label")}
+      detail={<><p className="text-[13px] text-muted-foreground" data-testid={noUndo ? "wswrite-no-undo" : undefined}>
+        {noUndo ? t("wswrite.noUndoBody") : t("wswrite.body")}</p><CodeBox code={workspace} numbered={false} /></>}
       context={[{ icon: lineIcon(FileText), text: `${verb} · ${path}` }]}
       // "In this conversation" covers any file in the folder, not the one shown (the grant's target is the folder).
       options={<ScopeChoice options={options} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
