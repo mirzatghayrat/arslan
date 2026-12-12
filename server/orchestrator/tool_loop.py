@@ -207,7 +207,7 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     # S64-0c: a failure counts once the call reached the outside (an MCP server's error, a network command's
     # output on a non-zero exit); only a result that says it never left (`executed: False`) does not.
     reached = result.get("executed") is not False
-    if reached and (_untrusted.counts_as_external(tool_key, args)
+    if reached and (_untrusted.counts_as_external(tool_key, args, result)
                     or (tool_key in ("read_skill", "background_status", "find_tools")  # S64-0b/0c: per result
                         and result.get("external") is True)):
         _untrusted.mark_external(raw_payload)    # 0.1.52: this turn read outside content (NET-a: its sites, as read)

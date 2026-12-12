@@ -74,20 +74,28 @@ def from_the_web(tool_key: str, args: dict | None, result: dict | None = None) -
 
 
 def _command_online(args: dict | None, result: dict | None) -> bool:
-    """beta.4 (item 7): whether a command's output came from the network. In the workspace sandbox the command's
-    only way out is Arslan's proxy (TCP to it and to loopback, no DNS: `command_sandbox`), so the proxy's record
-    decides (`net_reached`, `terminal_exec.run`), and an offline sandboxed run reached nothing. A command run
-    outside the sandbox has no such record: its text is read for the network (`_NETWORK_COMMAND`), which can
-    frame a local `grep fetch` as web content. Kept there on purpose, as the conservative side: nothing else
-    says what an unconfined command reached, and output wrongly framed as tool output is the risk that
-    matters (the model taking a page's words as a tool's). A result with no record (one moved to the
-    background, one the sandbox didn't start) is read the same way."""
+    """beta.4 (item 7): whether a command's output came from the network. Never framed as less outside than main read
+    it, except where that is proven:
+    - a site Arslan's proxy opened for it (`net_reached`, `terminal_exec.run`): web content, whatever its text;
+    - a sandboxed run whose profile was offline (`offline`, `fell_offline`): tool output. The offline profile denies
+      all network, loopback included (`command_sandbox`);
+    - otherwise its text is read for the network (`_NETWORK_COMMAND`), as before. An empty proxy record proves
+      nothing in an online sandbox run: loopback is open there and the proxy never sees it (a SOCKS or HTTP proxy on
+      127.0.0.1, `ALL_PROXY` set in a sourced file, a local dev server, `ssh -p 2222 localhost`, #1299 audit P2). So
+      a local `grep fetch` in an online sandbox run is still framed as web content (a named residual; sharpening the
+      text reading is a follow-up). Outside the sandbox there is no record at all."""
     if result is not None:
-        if isinstance(result.get("net_reached"), list):
-            return bool(result["net_reached"])
+        if _reached_sites(result):
+            return True
         if result.get("sandbox") == "workspace" and (result.get("offline") or result.get("fell_offline")):
             return False
     return bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
+
+
+def _reached_sites(result: dict | None) -> bool:
+    """#1299: the proxy recorded at least one site this command reached."""
+    reached = (result or {}).get("net_reached")
+    return isinstance(reached, list) and bool(reached)
 
 
 def _background_read_online(args: dict | None) -> bool:
@@ -121,11 +129,12 @@ _NETWORK_COMMAND = re.compile(
     r"|requests|urllib\d?|httpx|aiohttp|fetch)\b|https?://", re.I)
 
 
-def counts_as_external(tool_key: str, args: dict | None) -> bool:
+def counts_as_external(tool_key: str, args: dict | None, result: dict | None = None) -> bool:
     if tool_key in _OUTSIDE_TOOLS or tool_key.startswith(("browser_", "mcp_")):
         return True
     if tool_key == "run_command":
-        return bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
+        # #1299 audit P3: a site the proxy recorded raises the mark whatever the command's text; never lowers it
+        return _reached_sites(result) or bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
     if tool_key == "process":       # L6 (#1266): a background command's output, judged as its `run_command` was
         return _background_read_online(args)
     return False

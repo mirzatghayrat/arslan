@@ -619,12 +619,15 @@ async def test_a_run_records_the_sites_it_reached_and_not_the_ones_refused(execu
 
 
 async def test_a_sandboxed_online_run_that_reached_nothing_records_none(execution_db, monkeypatch, tmp_path, origin):
-    """Its text names fetch and https://, but it only read a local file: the proxy saw nothing, so it is tool output."""
+    """It only read a local file: the proxy saw nothing. An empty record proves nothing online (loopback never passes
+    the proxy, #1299 audit P2), so its output is read by its text as before: `cat` is tool output, a text that names
+    the network is still web content (the named residual)."""
     (tmp_path / "notes.txt").write_text("call fetch() on https://example.com\n")
     async with _online(monkeypatch, origin[0]), _turn():
         result = await terminal_exec.run("cat notes.txt", cwd=tmp_path, sandbox=True)
     assert "fetch" in result["stdout"] and result["net_reached"] == [], result
-    assert untrusted.from_the_web("run_command", {"command": "grep fetch notes.txt # https://x"}, result) is False
+    assert untrusted.from_the_web("run_command", {"command": "cat notes.txt"}, result) is False
+    assert untrusted.from_the_web("run_command", {"command": "grep fetch notes.txt"}, result) is True
 
 
 async def test_after_a_no_on_the_pre_flight_card_the_command_runs_and_the_proxy_still_refuses_the_site(
