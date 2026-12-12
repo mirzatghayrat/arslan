@@ -114,7 +114,7 @@ async def test_a_host_run_keeps_its_price_by_cache_tier(execution_db):
     await host_run.execute("host-usd", "question", lambda e: None, body)
     async with execution_db() as db:
         run = (await db.execute(select(Run))).scalar_one()
-    assert run.usd == pytest.approx(CACHED_USD)
+    assert run.usd == pytest.approx(CACHED_USD) and run.priced is True
     assert run.usd > 10 * prices.usd(OPUS, 232, 900)            # the old price, from tokens_in alone
 
 
@@ -126,4 +126,4 @@ async def test_an_estimated_host_run_keeps_no_price(execution_db):
     await host_run.execute("host-est", "question", lambda e: None, body)
     async with execution_db() as db:
         run = (await db.execute(select(Run))).scalar_one()
-    assert run.usd is None
+    assert run.usd is None and run.priced is True          # written with its price: unknown, not the token formula

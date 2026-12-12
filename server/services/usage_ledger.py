@@ -77,7 +77,7 @@ def _build_rows(scope_name: str, conversation_id: str | None,
         # #1299: the bucket's dollars by cache tier (`usage_sink.priced`, one bucket); tokens_in leaves the cache out
         rows.append(UsageLedger(**common, model=b["model"], provider=b["provider"],
                                 tokens_in=tin, tokens_out=tout, tokens_total=total,
-                                tokens_estimated=estimated, usd=usage_sink.priced([b])))
+                                tokens_estimated=estimated, usd=usage_sink.priced([b]), priced=True))
     return rows
 
 

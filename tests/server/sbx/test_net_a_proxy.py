@@ -618,6 +618,14 @@ async def test_a_run_records_the_sites_it_reached_and_not_the_ones_refused(execu
     assert untrusted.from_the_web("run_command", {"command": "python3 get.py"}, result) is True
 
 
+@pytest.mark.skipif(shutil.which("curl") is None, reason="needs curl")
+async def test_a_tunnelled_connection_is_recorded_as_reached(execution_db, monkeypatch, tmp_path, origin):
+    """#1299 review: the CONNECT path records the site too (`curl -p` tunnels even a plain http:// address)."""
+    async with _online(monkeypatch, origin[0]), _turn():
+        result = await terminal_exec.run("curl -s -p http://weather.example/", cwd=tmp_path, sandbox=True)
+    assert result["net_reached"] == ["weather.example"], result
+
+
 async def test_a_sandboxed_online_run_that_reached_nothing_records_none(execution_db, monkeypatch, tmp_path, origin):
     """It only read a local file: the proxy saw nothing. An empty record proves nothing online (loopback never passes
     the proxy, #1299 audit P2), so its output is read by its text as before: `cat` is tool output, a text that names

@@ -122,7 +122,7 @@ async def test_scope_keeps_each_buckets_price_by_cache_tier(memdb):
         usage_sink.report(3000)
     by_model = {r.model: r for r in await _rows(memdb)}
     assert by_model["claude-x"].usd == pytest.approx(0.75)
-    assert by_model["gpt-y"].usd is None
+    assert by_model["gpt-y"].usd is None and by_model["gpt-y"].priced is True
 
 
 async def test_scope_single_blind_bucket_gets_estimated_total(memdb):

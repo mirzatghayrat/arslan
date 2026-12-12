@@ -3,13 +3,16 @@
 `runs.tokens_in` and `usage_ledger.tokens_in` are the provider's input figure as reported; Anthropic's input_tokens
 leaves out the cache, so a long cached run showed a few hundred input tokens (run-914: 232 for 46 steps), and the usage
 pages, pricing tokens_in and tokens_out alone, left out its cache reads and writes. Nullable columns:
-`runs.input_total` (the whole input, usage_sink's `input_total`), and `runs.usd` and `usage_ledger.usd` (the dollars
-by cache tier, as the chat footer sums them: `usage_sink.priced`). Rows from before keep none and are priced as before.
+`runs.input_total` (the whole input, usage_sink's `input_total`); `runs.usd` and `usage_ledger.usd` (the dollars
+by cache tier, as the chat footer sums them: `usage_sink.priced`); and `runs.priced` and `usage_ledger.priced` (1: the
+row was written with that price, so a NULL `usd` means unknown). Rows from before keep none (priced NULL) and are
+priced from their tokens as before.
 Idempotent; a database without a table is left alone.
 """
 from __future__ import annotations
 
-_COLUMNS = {"runs": (("input_total", "INTEGER"), ("usd", "REAL")), "usage_ledger": (("usd", "REAL"),)}
+_COLUMNS = {"runs": (("input_total", "INTEGER"), ("usd", "REAL"), ("priced", "INTEGER")),
+            "usage_ledger": (("usd", "REAL"), ("priced", "INTEGER"))}
 
 
 def upgrade_sync(connection) -> None:
@@ -24,4 +27,5 @@ def upgrade_sync(connection) -> None:
 
 
 def downgrade_sync(connection) -> None:
-    """The columns stay: an older build ignores them."""
+    """Nothing is undone here. An older build doesn't read a migrated database: it refuses it as
+    `database_schema_unsupported` (migrations/runner.py), and the way back is the backup taken before the upgrade."""

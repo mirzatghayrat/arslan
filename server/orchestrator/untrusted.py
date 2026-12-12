@@ -77,13 +77,15 @@ def _command_online(args: dict | None, result: dict | None) -> bool:
     """beta.4 (item 7): whether a command's output came from the network. Never framed as less outside than main read
     it, except where that is proven:
     - a site Arslan's proxy opened for it (`net_reached`, `terminal_exec.run`): web content, whatever its text;
-    - a sandboxed run whose profile was offline (`offline`, `fell_offline`): tool output. The offline profile denies
-      all network, loopback included (`command_sandbox`);
-    - otherwise its text is read for the network (`_NETWORK_COMMAND`), as before. An empty proxy record proves
-      nothing in an online sandbox run: loopback is open there and the proxy never sees it (a SOCKS or HTTP proxy on
-      127.0.0.1, `ALL_PROXY` set in a sourced file, a local dev server, `ssh -p 2222 localhost`, #1299 audit P2). So
-      a local `grep fetch` in an online sandbox run is still framed as web content (a named residual; sharpening the
-      text reading is a follow-up). Outside the sandbox there is no record at all."""
+    - a run in the workspace sandbox whose profile was offline (`offline`, `fell_offline`): tool output. The offline
+      profile denies all network, loopback included (`command_sandbox`);
+    - otherwise its text is read for the network (`_NETWORK_COMMAND`), as main reads it. The proxy is NOT the only way
+      out, so an empty record proves nothing (#1299 audit P2, review): in the workspace sandbox online, loopback is
+      open and never passes the proxy (a SOCKS or HTTP proxy on 127.0.0.1, `ALL_PROXY` from a sourced file, a dev
+      server, a local database or Docker, `ssh -p 2222 localhost`), and a command may listen for inbound connections
+      (#1269); a run whose sandbox was unavailable (`sandbox: unavailable`, unconfined after its card) or outside it
+      has every way out. So a local `grep fetch` in an online run is still framed as web content (a named residual;
+      sharpening the text reading is a follow-up). A non-empty record only ever adds framing."""
     if result is not None:
         if _reached_sites(result):
             return True
@@ -93,7 +95,7 @@ def _command_online(args: dict | None, result: dict | None) -> bool:
 
 
 def _reached_sites(result: dict | None) -> bool:
-    """#1299: the proxy recorded at least one site this command reached."""
+    """#1299: the proxy recorded at least one site this command reached (positive evidence, whatever the sandbox)."""
     reached = (result or {}).get("net_reached")
     return isinstance(reached, list) and bool(reached)
 

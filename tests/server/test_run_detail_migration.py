@@ -37,8 +37,8 @@ def test_0107_adds_the_whole_input_and_price_columns_once_and_leaves_a_database_
     with engine.begin() as connection:
         m0107.upgrade_sync(connection)
         m0107.upgrade_sync(connection)                     # idempotent
-        runs = connection.exec_driver_sql("SELECT tokens_in, input_total, usd FROM runs").all()
-        ledger = connection.exec_driver_sql("SELECT tokens_in, usd FROM usage_ledger").all()
-    assert [tuple(r) for r in runs] == [(232, None, None)] and [tuple(r) for r in ledger] == [(7, None)]
+        runs = connection.exec_driver_sql("SELECT tokens_in, input_total, usd, priced FROM runs").all()
+        ledger = connection.exec_driver_sql("SELECT tokens_in, usd, priced FROM usage_ledger").all()
+    assert [tuple(r) for r in runs] == [(232, None, None, None)] and [tuple(r) for r in ledger] == [(7, None, None)]
     with sa.create_engine(f"sqlite:///{tmp_path / 'empty.sqlite'}").begin() as connection:
         m0107.upgrade_sync(connection)

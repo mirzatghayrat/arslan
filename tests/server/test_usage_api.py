@@ -136,7 +136,7 @@ async def test_a_run_and_a_ledger_row_with_their_own_price_are_counted_at_it(cli
     async with db_session.AsyncSessionLocal() as db:
         db.add(_priced_run(cid, opus, cached_usd))
         row = _ledger(cid, scope="answer", model=opus, provider="anthropic", tin=232, tout=900, total=1132)
-        row.usd = cached_usd
+        row.usd, row.priced = cached_usd, True
         db.add(row)
         db.add(_run(cid, model=SONNET, provider="anthropic", tin=1000, tout=500, task_tokens=1500))    # older
         await db.commit()
@@ -146,9 +146,24 @@ async def test_a_run_and_a_ledger_row_with_their_own_price_are_counted_at_it(cli
     assert summary["usd_total"] == pytest.approx(2 * cached_usd + prices.usd(SONNET, 1000, 500))
 
 
+async def test_a_row_written_with_its_price_and_none_known_is_unknown_not_the_token_formula(client):
+    """#1299 review: a new row with an unknown price (`priced`, usd None) shows unknown; only a row from before
+    (priced NULL) is priced from its tokens."""
+    cid = "conv-unknown-price"
+    async with db_session.AsyncSessionLocal() as db:
+        run = _run(cid, model=SONNET, provider="anthropic", tin=1000, tout=500, task_tokens=1500, kind="host")
+        run.priced = True
+        row = _ledger(cid, scope="answer", model=SONNET, provider="anthropic", tin=1000, tout=500, total=1500)
+        row.priced = True
+        db.add_all([run, row])
+        await db.commit()
+    body = (await client.get(f"/api/v1/conversations/{cid}/usage", headers=AUTH)).json()
+    assert body["usd_total"] is None and body["usd_partial"] is True
+
+
 def _priced_run(cid, model, usd):
     run = _run(cid, model=model, provider="anthropic", tin=232, tout=900, kind="host", task_tokens=1132)
-    run.usd = usd
+    run.usd, run.priced = usd, True
     return run
 
 

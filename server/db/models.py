@@ -398,6 +398,9 @@ class Run(Base):
     # as the chat footer sums them (`usage_sink.priced`). NULL when unknown (an estimate, an unpriced model) or from
     # before 0107; the usage pages then price tokens_in and tokens_out as before.
     usd = Column(Float, nullable=True)
+    # #1299 review: true once the run was written with `usd` (a NULL `usd` is then unknown, never the token formula);
+    # NULL for a run from before 0107 or one finalized without usage (`item_usd`).
+    priced = Column(Boolean, nullable=True)
     tokens_out = Column(Integer, nullable=True)       # real provider output tokens
     tokens_estimated = Column(Boolean, nullable=False, default=False)  # true → task_tokens is an estimate
     # T11: this run's input carried image blocks ⇒ it can never be replayed
@@ -660,6 +663,7 @@ class UsageLedger(Base):
     # #1299 (migration 0107): the row's dollars by cache tier (its bucket's, as `Run.usd`); tokens_in above is the
     # provider's figure, which for Anthropic leaves out the cache. NULL: unknown, or a row from before 0107.
     usd = Column(Float, nullable=True)
+    priced = Column(Boolean, nullable=True)       # #1299 review: true for rows written with `usd` (as `Run.priced`)
 
 
 class ScheduledTask(Base):

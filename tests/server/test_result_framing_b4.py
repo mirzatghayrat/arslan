@@ -40,6 +40,22 @@ def test_an_online_sandbox_run_with_an_empty_record_is_read_by_its_text(command)
     assert _framed(command, _ran("<html>", sandbox="workspace", net_reached=[])) == "web"
 
 
+def test_an_unavailable_sandbox_run_is_read_by_its_text_and_a_record_only_adds_framing():
+    """#1299 review: a run whose sandbox was unavailable ran unconfined, so its empty record proves nothing."""
+    assert _framed("curl -s https://example.com", _ran("<html>", sandbox="unavailable", net_reached=[])) == "web"
+    assert _framed("ls", _ran("a.txt", sandbox="unavailable", net_reached=[])) == "tool"
+    assert _framed("python3 tool.py", _ran("<html>", sandbox="unavailable", net_reached=["example.com"])) == "web"
+
+
+def test_the_salvage_digest_leaves_out_the_commands_host_records():
+    """#1299 review: `ran` and `net_reached` stay out of every copy the model reads, the salvage digest included."""
+    from server.orchestrator import answer_salvage
+    step = {"tool": "run_command", "args": {"command": "x"},
+            "result": _ran("OUT", sandbox="workspace", net_reached=["example.com"], ran={"started": 1, "ended": 2})}
+    for text in (answer_salvage._evidence_digest([step]), answer_salvage._clean_findings([step])):
+        assert "net_reached" not in text and "example.com" not in text and "started" not in text, text
+
+
 def test_an_offline_sandboxed_grep_is_tool_output():
     out = _ran("web/src/api.ts:12: const r = await fetch(url)", sandbox="workspace", offline=True)
     assert _framed("grep -rn fetch web/src", out) == "tool"

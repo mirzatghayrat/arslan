@@ -38,6 +38,18 @@ def test_full_width_and_cjk_punctuation_after_a_link_is_not_part_of_it(text):
     assert link_check.normalize("https://jobs.example/a\uff09") == "jobs.example/a"
 
 
+@pytest.mark.parametrize("url", [
+    "https://ja.wikipedia.org/wiki/\u4f50\u3005\u6728\u5e0c",      # the iteration mark U+3005
+    "https://example.jp/\u3007\u3006",                              # U+3007, U+3006: letters
+    "https://example.jp/\uff71\uff72",                              # half-width katakana
+    "https://example.jp/\uff21\uff11",                              # full-width letter and digit
+])
+def test_letters_and_digits_in_those_blocks_stay_part_of_a_link(url):
+    """#1299 review: only punctuation, symbols and spaces in those blocks end a link."""
+    assert link_check.urls_in(f"{url}\u3002\u6b21") == [url]
+    assert link_check.urls_in(f"\uff08{url}\uff09") == [url]
+
+
 def test_evidence_is_every_link_the_turn_saw_but_not_its_own_writes_or_failures():
     seen = link_check.evidence([SEARCH, PAGE, CMD, FAILED, OWN])
     for url in ("https://m.jobs.example/a", "https://jobs.example/b", "https://jobs.example/c",
