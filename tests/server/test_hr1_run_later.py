@@ -31,7 +31,7 @@ STAND_IN = "zz-stand-in-word"
 #: The names' regexes, one deny line per family in run_later.FAMILIES' order. Every profile writes each regex
 #: wrapped as `(require-all <regex> DEPENDENCY_TEXT)` (RUN_LATER_TEXT below).
 RUN_LATER_REGEXES = """\
-(deny file-write* (regex #"^.*/[.][Gg][Ii][Tt]/[Hh][Oo][Oo][Kk][Ss](/.*)?$") (regex #"^.*/[.][Gg][Ii][Tt]/[Cc][Oo][Nn][Ff][Ii][Gg]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Cc][Oo][Nn][Ff][Ii][Gg][.][Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]/[^/]*/[Cc][Oo][Nn][Ff][Ii][Gg][.][Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]*/[Hh][Oo][Oo][Kk][Ss](/.*)?$") (regex #"^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]*/[Cc][Oo][Nn][Ff][Ii][Gg]$") (regex #"^.*/[.][Gg][Ii][Tt][Mm][Oo][Dd][Uu][Ll][Ee][Ss]$"))
+(deny file-write* (regex #"^.*/[.][Gg][Ii][Tt]/[Hh][Oo][Oo][Kk][Ss](/.*)?$") (regex #"^.*/[.][Gg][Ii][Tt]/[Cc][Oo][Nn][Ff][Ii][Gg]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Cc][Oo][Nn][Ff][Ii][Gg][.][Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]/[^/]*/[Cc][Oo][Nn][Ff][Ii][Gg][.][Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]*/[Hh][Oo][Oo][Kk][Ss](/.*)?$") (regex #"^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]*/[Cc][Oo][Nn][Ff][Ii][Gg]$") (regex #"^.*/[.][Gg][Ii][Tt]/[Mm][Oo][Dd][Uu][Ll][Ee][Ss]/[^/]*/[Cc][Oo][Nn][Ff][Ii][Gg][.][Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee]$") (regex #"^.*/[.][Gg][Ii][Tt][Mm][Oo][Dd][Uu][Ll][Ee][Ss]$"))
 (deny file-write* (regex #"^.*/[.][Ee][Nn][Vv][Rr][Cc]$"))
 (deny file-write* (regex #"^.*/[.][Vv][Ss][Cc][Oo][Dd][Ee]/[Tt][Aa][Ss][Kk][Ss][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Vv][Ss][Cc][Oo][Dd][Ee]/[Ll][Aa][Uu][Nn][Cc][Hh][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Vv][Ss][Cc][Oo][Dd][Ee]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Vv][Ss][Cc][Oo][Dd][Ee]/[Mm][Cc][Pp][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[^/]*[.][Cc][Oo][Dd][Ee]-[Ww][Oo][Rr][Kk][Ss][Pp][Aa][Cc][Ee]$"))
 (deny file-write* (regex #"^.*/[.][Cc][Ll][Aa][Uu][Dd][Ee]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][^/]*[.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Cc][Ll][Aa][Uu][Dd][Ee]/[Ll][Aa][Uu][Nn][Cc][Hh][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Mm][Cc][Pp][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Cc][Oo][Dd][Ee][Xx]/[Cc][Oo][Nn][Ff][Ii][Gg][.][Tt][Oo][Mm][Ll]$") (regex #"^.*/[.][Gg][Ee][Mm][Ii][Nn][Ii]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][.][Jj][Ss][Oo][Nn]$") (regex #"^.*/[.][Cc][Uu][Rr][Ss][Oo][Rr]/[^/]*[.][Jj][Ss][Oo][Nn]$"))
@@ -45,6 +45,7 @@ HELD = [
     ("/w/.git/config", "git"), ("/w/a/.git/config", "git"), ("/System/Volumes/Data/w/.git/config", "git"),
     ("/w/.git/config.worktree", "git"), (f"/w/.git/worktrees/{STAND_IN}/config.worktree", "git"),
     (f"/w/.git/modules/{STAND_IN}/hooks/post-checkout", "git"), (f"/w/.git/modules/{STAND_IN}/config", "git"),
+    (f"/w/.git/modules/{STAND_IN}/config.worktree", "git"),                    # #1267 review 7
     ("/w/.gitmodules", "git"), ("/w/sub/.gitmodules", "git"),
     ("/w/.envrc", "envrc"), ("/w/a/b/.envrc", "envrc"),
     ("/w/.vscode/tasks.json", "editor"), ("/w/.vscode/launch.json", "editor"), ("/w/.vscode/settings.json", "editor"),
@@ -328,7 +329,7 @@ def test_the_walk_finds_the_held_folders_each_after_the_ones_above_it(tmp_path):
     ws = _tree(tmp_path / "ws")
     walk = run_later.held_folders([ws])
     assert walk.complete
-    expected = _found(ws, ".git", ".git/hooks", ".git/modules", ".git/worktrees", ".claude",
+    expected = _found(ws, ".git", ".git/hooks", ".git/modules", f".git/modules/{STAND_IN}", ".git/worktrees", ".claude",
                       f".claude/worktrees/{STAND_IN}/.git", f".claude/worktrees/{STAND_IN}/.git/hooks",
                       "sub/.vscode", "sub/.husky")
     assert sorted(walk.folders) == sorted(expected)
@@ -350,14 +351,15 @@ def test_inside_a_dependency_folder_the_walk_holds_nothing_unless_the_root_is_in
 
 @pytest.mark.parametrize("caps", [{"max_entries": 3}, {"max_depth": 1}, {"max_held": 8}, {"max_held_bytes": 400}])
 def test_the_walk_stops_at_its_caps_incomplete(tmp_path, caps):
-    ws = _tree(tmp_path / "ws")                    # 9 held folders and a link's target (sub/.cursor, review 10)
+    ws = _tree(tmp_path / "ws")                    # 10 held folders (#1267 review 6: a submodule's git folder too)
+    #                                                and a link's target (sub/.cursor, review 10)
     walk = run_later.held_folders([ws], **caps)
     assert not walk.complete
     assert len(walk.folders) <= caps.get("max_held", 10)
     if "max_held" in caps or "max_held_bytes" in caps:
         # #813 review 11: past a held-folder cap the walk goes on, and the link's target is still held.
         assert walk.targets == run_later.held_folders([ws]).targets != ()
-    assert run_later.held_folders([ws], max_entries=1000, max_depth=8, max_held=9).complete
+    assert run_later.held_folders([ws], max_entries=1000, max_depth=8, max_held=10).complete
 
 
 def _aliased(ws: Path) -> Path:
@@ -428,10 +430,10 @@ def test_an_alias_turns_the_exemption_off_holds_its_target_and_says_so(home, cap
     ("w/.claude", {(("settings*.json",), False), (("launch.json",), False)}),
     ("w/.git", {(("hooks",), True), (("config",), False), (("config.worktree",), False),
                 (("worktrees", "*", "config.worktree"), False), (("modules", "*", "hooks"), True),
-                (("modules", "*", "config"), False)}),
+                (("modules", "*", "config"), False), (("modules", "*", "config.worktree"), False)}),
     ("w/.git/hooks", {((), True)}),
-    ("w/.git/modules/m", {(("hooks",), True), (("config",), False)}),
-    ("w/.GIT/Modules/m", {(("hooks",), True), (("config",), False)}),
+    ("w/.git/modules/m", {(("hooks",), True), (("config",), False), (("config.worktree",), False)}),
+    ("w/.GIT/Modules/m", {(("hooks",), True), (("config",), False), (("config.worktree",), False)}),
     ("w/vsc", set()), ("w/settings.json", set()), ("w/.vscode-x", set()),
 ])
 def test_the_held_names_at_and_below_a_path_come_from_the_patterns(path, below):
@@ -877,9 +879,10 @@ async def test_the_hooks_path_target_is_denied_and_an_unreadable_config_builds_n
         raise AssertionError("started")
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
     monkeypatch.setattr(terminal_exec.asyncio, "create_subprocess_exec", spawn)
-    # HR-1c (review delta 1): D's check reads the config before the profile is built, and refuses first.
-    result = await terminal_exec.run(f"echo {STAND_IN}", cwd=ws, sandbox=True)
-    assert result["code"] == "git_unchecked" and started == []
+    # The profile can't be built, so the command doesn't start (as before HR-1c; #1266 row 12 removed its check).
+    with pytest.raises(OSError):
+        await terminal_exec.run(f"echo {STAND_IN}", cwd=ws, sandbox=True)
+    assert started == []
 
 
 def test_a_permission_error_fails_closed_and_no_repository_reads_as_none(tmp_path, monkeypatch):

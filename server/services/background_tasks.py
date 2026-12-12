@@ -6,9 +6,13 @@ Two ways in, as Claude Code's Bash tool (https://code.claude.com/docs/en/tools-r
   unless it starts with `sleep`), and the call returns what it printed so far.
 
 A task is the same `terminal_exec.run` the foreground command was: the same gate decision, sandbox profile, proxy
-token, temp folder and git checks, all ended by that call's own cleanup when the process ends. Nothing is re-judged and
-nothing is widened by running longer. What this adds is bookkeeping: an id, a bounded log on disk, a life limit, a stop,
-the list the user sees, and what happens when it ends.
+token and temp folder, all ended by that call's own cleanup when the process ends. Nothing in a repository is put back
+when it ends (#1266 row 12, #1267): a change the user makes to a repository's settings or hooks while it runs stays.
+When Arslan's check of its result (`terminal_exec.explain`) finds git couldn't change a protected file, HR-1's note,
+which also makes the conversation's next `git add` or `commit` ask first, is in its end note (`git_told`), as it is
+beside a foreground command's output. Nothing is re-judged and nothing is widened by running longer. What this adds
+is bookkeeping: an id, a bounded log on disk, a life limit, a stop, the list the user sees, and what happens when it
+ends.
 
 Life (Claude Code's numbers): a task a chat turn started or moved has no time limit; it runs until it ends, the user or
 the model stops it, its conversation is deleted, or Arslan quits. One started or moved where nobody sent the turn (a
@@ -18,7 +22,8 @@ conversation and, when nothing else runs there, wakes one turn to look at it; an
 wakes nothing, so a woken turn can't keep a command alive by starting it again.
 
 Never moved, and stopped at the time limit as before, because the risk each names outlives the call:
-- a command under the `git_config` permission (HR-1b): the lifted repository config is put back only when it ends;
+- a command under the `git_config` permission (HR-1b): the lift of the repository's settings is for its one call, and
+  nothing it started runs on after it (`terminal_exec._end_group`); nothing is put back;
 - a command Arslan can't read (#1149): what it left is ended when it returns, so it can't later reach a port Arslan
   opened after it started;
 - a command under a once-only app-data grant (SBX-5b): the folder it reopens is for that one call;
@@ -199,6 +204,7 @@ class Task:
     life_s: int | None = None        # from the background start or the move; None: no limit
     group: int | None = None
     mode: str | None = None          # its sandbox, as terminal_exec reports it
+    note: str | None = None          # HR-1's git note on its result (`git_told`): in the end note
     group_started: float | None = None
     cursor: int = 0
     future: asyncio.Future | None = field(default=None, repr=False)
@@ -315,8 +321,9 @@ def kept_from_background() -> str | None:
     """Why a command of this call may not outlive it (named in the module's docstring), or None."""
     from server.services import terminal_exec
     if terminal_exec.GIT_CONFIG.get():
-        return ("under the git_config permission a command can't keep running: the repository's settings are put back "
-                "only when it ends")
+        return ("under the git_config permission a command can't keep running: the permission holds for this "
+                "conversation, but each command's lift of the repository's settings is for its one call, and nothing "
+                "it starts may run on after it")
     if terminal_exec.UNREAD.get():
         return "Arslan can't read this command, so nothing it starts may outlive the call"
     if terminal_exec.OPEN_ONCE.get() is not None:
@@ -420,6 +427,7 @@ async def _ended(task: Task) -> None:
     else:
         result = future.result() or {}
         task.exit_code = result.get("exit_code")
+        task.note = git_told(result)     # #1267 review 10: HR-1's git note, told as beside a foreground command
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
     task.log.close()
@@ -457,10 +465,22 @@ def how_it_ended(task: Task) -> str:
     return f"it ended with exit code {task.exit_code} after {ran}"
 
 
+def git_told(result: dict) -> str | None:
+    """HR-1's git note, when Arslan's check of the result (`terminal_exec.explain`) wrote one: the one git check that
+    runs when a background command ends (it also makes the conversation's next `git add` or `commit` ask first), so its
+    end note says it (#1267 review 10). Only that note, a fixed text: the result's other notes are written for a call
+    that returns (#1252's held-output note), and some name files or hosts unframed (#1267 review 11)."""
+    from server.services import command_sandbox
+    note = result.get("note") or ""
+    return next((told for told in (command_sandbox.git_note(git_config=True), command_sandbox.git_note())
+                 if told in note), None)
+
+
 def ended_note(task: Task) -> str:
     where = (f"Its whole output is in {task.log.path} (read it with read_file)." if task.log.path is not None
              else "Its output wasn't saved to a file.")
-    return f"Background command {task.id} (`{task.summary}`): {how_it_ended(task)}. {where}"
+    said = f" {task.note}" if task.note else ""
+    return f"Background command {task.id} (`{task.summary}`): {how_it_ended(task)}.{said} {where}"
 
 
 def _duration(seconds: float) -> str:

@@ -684,11 +684,12 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     file, inside this folder, and readable. The install (CAP7 / HOOK-3) must refuse hard links in plugin folders.
 
     HR-1b: `git_config_ok`, the git_config grant, lifts the config names (`run_later.GIT_CONFIG`) where
-    git_config_guard's walk looks, links, flags and ACLs still denied. Nothing else changes; never the outside floor.
+    the work folder's own walk reaches (`run_later.kernel_filters`), links, flags and ACLs still denied. Nothing else
+    changes; never the outside floor. #1266 row 12: nothing is put back after the command any more.
 
     SBX-10: `walk_root`, for a sub-session's command, is its commander's workspace (pinned by `wrapper`): HR-1's walk
     and hooksPath read cover all of it (`run_later_folders(walk_roots=...)`), writes stay in `workspace`. The
-    git_config lift stays where git_config_guard looks (`workspace`), never the rest of `walk_root`.
+    git_config lift stays in `workspace`, never the rest of `walk_root`.
 
     SBX-5b: `open_once`, one closed folder (an app's listed folder, `app_data_entry`) reopened read-only for this one
     command, set only by the user's click on that command's once-only `app_data` card and never stored. One
@@ -808,8 +809,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     # HR-1b: under the git_config grant the repository config names are left out; at a link's target they stay held.
     # SBX-10: the walk root's hooksPath is held too, and the lift stays inside `workspace`, where the guard looks.
     # S4b-0: so do the allowed roots: their hooksPath held and the exemption judged with them, no lift there.
+    # #1267 review 5: and none in a private or closed folder in the work folder, which the lift's check skips.
     for filters in run_later.kernel_filters([workspace], aliased=hold.aliased, git_config_ok=git_config_ok,
-                                            walk_roots=[*walk, *allowed]):
+                                            walk_roots=[*walk, *allowed], closed=closed):
         after.deny("file-write*", *filters)
     after.deny("file-write*", *run_later.home_filters(Path.home()))      # LaunchAgents and login items, always
     if git_config_ok:
@@ -817,9 +819,13 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.deny("file-link file-write-flags file-write-acl", *run_later.git_config_filters())
     if hold.at_targets:                     # #813 review 10: the held names at a link's real path
         after.deny("file-write*", *hold.at_targets)
+    # #1267 review 6: under the git_config grant every private or closed folder inside the work folder, whose configs
+    # stay held above and which the lift's check doesn't look in, is held in place too: renamed, it would leave both.
+    # The folders inside it aren't (a repository moved out of it is lifted unchecked: SECURITY.md, review 7).
+    private_kept = run_later.inside_private([workspace], closed) if git_config_ok else []
     held = held_ancestors(writable, [*protected, *shut, *shared_caches(), _verify_root()],
                           planted=cap6b_spellings(plugin_folder),
-                          kept=hold.kept)
+                          kept=[*hold.kept, *private_kept])
     if held:
         after.deny("file-write*", *map(literal, held))
     if hold.by_name:
@@ -1352,8 +1358,8 @@ def git_config_only(held: list[str], cwd: Path) -> bool:
 #: HR-1b: what a refusal on the repository's config only adds, in the sandbox without the grant.
 GIT_CONFIG_HINT = (" If git needed to update this repository's settings (.git/config: an upstream, a remote, "
                    "user.name), call run_command again with git_config: true and a short why: the user is asked once "
-                   "for this conversation, and settings that name programs (hooks, editors, filters, aliases) are put "
-                   "back after each command.")
+                   "for this conversation. Under it a command can set any setting there, including ones that name "
+                   "programs git runs later (hooks, editors, filters, aliases), and nothing is put back.")
 
 
 def git_note(*, git_config: bool = False) -> str:

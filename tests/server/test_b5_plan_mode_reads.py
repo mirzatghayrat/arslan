@@ -170,7 +170,7 @@ def plan_mode(execution_db, monkeypatch, tmp_path):
     monkeypatch.setattr(checkpoints, "ensure", ensure)
     # Every stage after plan mode's, each card, and each way to list or record a decision: none is entered.
     for owner, name in [(command_gate, n) for n in (
-            "_where_it_runs", "_card", "_outside_card", "_command_card", "_git_config", "_git_include",
+            "_where_it_runs", "_card", "_outside_card", "_command_card", "_git_config",
             "_git_refused_card", "_app_data", "_network", "_network_after_outside_content", "_outside_grant",
             "_unattended", "_runs_offline_unread")] + [(permissions, "decide"), (permissions, "standing"),
                                                        (permissions, "note_standing")]:
@@ -219,7 +219,6 @@ BRANCHES = {
     "the network after outside content": ({"command": 'rg "https://api.example.com" src/'}, "runs"),
     "a url in a search": ({"command": 'git log --grep "https://example.com/issue"'}, "runs"),
     "a launchctl read verb": ({"command": "launchctl list"}, "runs"),
-    "the git_include card (a marked repository)": ({"command": "git status"}, "runs"),
     "the git_refused card (a refusal earlier)": ({"command": "git commit -m stand-in"}, "runs"),
 }
 
@@ -534,6 +533,8 @@ def test_in_plan_mode_git_is_not_offered_the_git_config_grant(monkeypatch):
     stderr = "error: could not lock config file .git/config: Operation not permitted"
     try:
         assert command_sandbox.GIT_CONFIG_HINT in _explained(stderr)["note"]
+        assert "put back after" not in _explained(stderr)["note"]      # #1267 review 5: nothing is put back now
+        assert "nothing is put back" in command_sandbox.GIT_CONFIG_HINT
         assert command_sandbox.GIT_CONFIG_HINT not in _explained(stderr, read_only=True)["note"]
     finally:
         command_sandbox.GIT_REFUSED_IN.discard("")          # the act-mode call's mark (no conversation)

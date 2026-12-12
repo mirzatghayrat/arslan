@@ -316,11 +316,12 @@ def test_key_generation_and_a_backup_still_work_with_their_temp_in_the_area(box,
 
 @pytest.mark.macos
 @MAC
-def test_the_git_guard_s_view_still_reads_a_repository(box, tmp_path):
-    from server.services import git_config_guard
+def test_the_push_cards_git_readers_still_read_a_repository(box, tmp_path):
+    """#1266 row 12 moved them from git_config_guard to git_read, with their scratch folder (`arslan-git-view-`)."""
+    from server.services import git_read
     repo = tmp_path / "repo"
     subprocess.run(["/usr/bin/git", "init", "-q", str(repo)], check=True)
-    answers = git_config_guard.view([repo.resolve() / ".git"])
+    answers = git_read._each([repo.resolve() / ".git"], git_read._LIST)
     assert answers[repo.resolve() / ".git"] is not None, answers
 
 
@@ -762,8 +763,7 @@ KNOWN_NO_DIR = {
     ("services/ssh_exec.py", "arslan-sshrun-"), ("services/video_input.py", "arslan-frames-"),
     ("services/backup.py", "arslan-backup-"), ("services/ssh_keys.py", "arslan-keygen-"),
     ("services/ssh_keys.py", "arslan-ssh-"), ("services/input_formats.py", "arslan-media-"),
-    ("services/git_config_guard.py", "arslan-git-view-"), ("services/git_config_guard.py", "arslan-git-config-"),
-    ("services/git_config_guard.py", "arslan-git-staged-"),   # #1187: a staged include's copy, parsed (as -config-)
+    ("services/git_read.py", "arslan-git-view-"),             # #1266: the push card's readers
     ("services/managed_browser.py", "arslan-browser-setup-"), ("services/command_sandbox.py", "arslan-sandbox-probe-"),
     ("services/code_sandbox.py", "arslan-sbx-"), ("services/artifact_validation.py", "arslan-validate-"),
 }

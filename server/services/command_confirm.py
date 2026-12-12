@@ -205,20 +205,20 @@ PUSH_UNKNOWN = "Push destination unknown"
 
 
 async def _pushed_ci(shell: str, cwd) -> list[str]:
-    """HR-2b: the push card's lines for the CI files its outgoing commits change (`git_config_guard.outgoing_ci`, off
+    """HR-2b: the push card's lines for the CI files its outgoing commits change (`git_read.outgoing_ci`, off
     the event loop): one per file, PUSH_UNLISTED when they couldn't be read (no folder, a git failure or timeout, an
     error), [] when there are none. A CI job runs on the CI service after a push, so the push is where it is named.
-    HR-3: led by where it pushes (`git_config_guard.push_destination`), a line per url, else PUSH_UNKNOWN."""
+    HR-3: led by where it pushes (`git_read.push_destination`), a line per url, else PUSH_UNKNOWN."""
     import asyncio
     from pathlib import Path
-    from server.services import git_config_guard
+    from server.services import git_read
 
     async def read(reader):
         try:
             return None if cwd is None else await asyncio.to_thread(reader, Path(cwd), shell)
         except Exception:  # noqa: BLE001 — fails closed: the card says it couldn't read it
             return None
-    urls, found = await read(git_config_guard.push_destination), await read(git_config_guard.outgoing_ci)
+    urls, found = await read(git_read.push_destination), await read(git_read.outgoing_ci)
     return ([f"Push destination: {url}" for url in urls] if urls else [PUSH_UNKNOWN]) + (
         [PUSH_UNLISTED] if found is None else [f"CI file: {name}" for name in found])
 

@@ -3,10 +3,9 @@
 The measured chain (bench E16, Sonnet r2/r3): `uvx` stops in the sandbox on `~/.local/share/uv/tools` (a lock file it
 makes even for a one-off run); the model moves uv's folders into the work folder; uv's cache holds an empty `.git`
 file (`sdists-v9/.git`, which stops git looking further up); git_config_guard read that as a repository git couldn't
-answer for, and refused every command after it, `echo hello` included.
+answer for, and refused every command after it, `echo hello` included. #1266 row 12 removed that per-command check
+(and with it the walk's tests here); later commands beside uv's cache still run.
 
-- the walk skips an empty regular `.git` file (git refuses it, so nothing runs through it); a `.git` file with any
-  content, or a link, is still a repository to check, and one a command writes into is found after it;
 - the commands sandbox points uv's and pipx's tool folders into the commands cache (`TOOL_ENV`), and a command's own
   assignment still wins; capability servers keep theirs (`CACHE_ENV` unchanged).
 """
@@ -19,9 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from server.services import command_sandbox, git_config_guard, run_temp, terminal_exec
+from server.services import command_sandbox, run_temp, terminal_exec
 
-STAND_IN = "zz-stand-in-word"
 seatbelt = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(),
                               reason="git is asked in seatbelt, which is macOS-only")
 
@@ -34,7 +32,7 @@ def _git(folder: Path, *args: str) -> None:
 
 
 def _uv_cache(ws: Path, marker: bytes = b"") -> Path:
-    """uv's cache as it leaves it (the parts the walk sees): `sdists-v9/.git` (empty) and `.gitignore`."""
+    """uv's cache as it leaves it (the parts git sees): `sdists-v9/.git` (empty) and `.gitignore`."""
     sdists = ws / ".uv-cache" / "sdists-v9"
     sdists.mkdir(parents=True)
     (sdists / ".git").write_bytes(marker)
@@ -44,86 +42,10 @@ def _uv_cache(ws: Path, marker: bytes = b"") -> Path:
 
 
 @pytest.fixture
-def ws(tmp_path, monkeypatch):
-    monkeypatch.setattr(git_config_guard, "QUARANTINE", tmp_path / "quarantine")
-    monkeypatch.setattr(git_config_guard, "UNRESOLVED", {})
+def ws(tmp_path):
     folder = tmp_path / "ws"
     folder.mkdir()
     return Path(os.path.realpath(folder))
-
-
-# ── the walk ─────────────────────────────────────────────────────────────────
-
-def test_an_empty_git_file_is_not_a_repository(ws):
-    _uv_cache(ws)
-    assert git_config_guard._walk(ws)[1] == []
-
-
-@pytest.mark.parametrize("content", [b"\n", b"x", b"gitdir: elsewhere\n"])
-def test_a_git_file_with_any_content_is_still_a_repository(ws, content):
-    marker = _uv_cache(ws, content)
-    assert git_config_guard._walk(ws)[1] == [marker]
-
-
-def test_a_link_to_an_empty_file_is_still_a_repository(ws, tmp_path):
-    (tmp_path / "empty").write_bytes(b"")
-    (ws / "r").mkdir()
-    (ws / "r" / ".git").symlink_to(tmp_path / "empty")
-    assert git_config_guard._walk(ws)[1] == [ws / "r" / ".git"]
-
-
-def test_an_empty_entry_that_is_not_a_regular_file_is_still_a_repository(ws):
-    """A FIFO named `.git` is size 0 too: it is checked as before, not skipped."""
-    (ws / "r").mkdir()
-    os.mkfifo(ws / "r" / ".git")
-    assert git_config_guard._walk(ws)[1] == [ws / "r" / ".git"]
-
-
-def test_an_empty_git_file_with_a_second_name_is_still_a_repository(ws, tmp_path):
-    """#1105 review: a hard link elsewhere could be written through after the check; one name only is skipped."""
-    marker = _uv_cache(ws)
-    os.link(marker, tmp_path / "zz-other-name")
-    assert git_config_guard._walk(ws)[1] == [marker]
-
-
-def test_an_entry_it_cant_stat_is_still_a_repository(ws, monkeypatch):
-    class Entry:
-        def stat(self, follow_symlinks=True):
-            raise PermissionError(1, "Operation not permitted")
-    assert git_config_guard._stopper(Entry()) is False
-
-
-def test_git_refuses_an_empty_git_file_there_and_below(ws):
-    """The premise, measured with git itself: an empty `.git` file is "invalid gitfile format", not a repository."""
-    marker = _uv_cache(ws)
-    (marker.parent / "below").mkdir()
-    for where in (marker.parent, marker.parent / "below"):
-        ran = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=where, capture_output=True, text=True,
-                             env={"PATH": "/usr/bin:/bin", "HOME": str(ws), "GIT_CONFIG_NOSYSTEM": "1"}, timeout=60)
-        assert ran.returncode == 128 and "invalid gitfile format" in ran.stderr
-
-
-@pytest.mark.macos
-@seatbelt
-def test_snapshot_beside_a_repository_is_complete(ws):
-    _git(ws, "init", "-q")
-    _uv_cache(ws)
-    saved = git_config_guard.snapshot(ws, grant=False, view=True)
-    assert list(saved.repos) == [ws / ".git"] and git_config_guard.incomplete(saved) == {}
-
-
-@pytest.mark.macos
-@seatbelt
-def test_an_empty_git_file_a_command_points_outside_is_renamed_aside(ws, tmp_path):
-    """Written into during the command, it is a new `.git` after it, checked as one."""
-    marker = _uv_cache(ws)
-    saved = git_config_guard.snapshot(ws, grant=False, view=True)
-    outside = tmp_path / f"{STAND_IN}.git"
-    outside.mkdir()
-    _git(outside, "init", "-q", "--bare")
-    marker.write_text(f"gitdir: {outside}\n")
-    outcome = git_config_guard.restore(saved)
-    assert outcome.aside == [os.path.join(".uv-cache", "sdists-v9", ".git")] and not marker.exists()
 
 
 # ── terminal_exec, in the real sandbox ───────────────────────────────────────
@@ -139,16 +61,7 @@ async def test_e16_later_commands_run_beside_uvs_cache(ws):
     _uv_cache(ws)
     for cmd in ("echo hello", "git status --short"):
         result = await _run(cmd, ws)
-        assert result["ok"] and result.get("code") != "git_unchecked", result
-
-
-@pytest.mark.macos
-@seatbelt
-async def test_a_git_file_git_cannot_read_still_stops_the_command(ws):
-    """The control: only the empty file is skipped; one with content git refuses is still unchecked."""
-    _uv_cache(ws, b"x")
-    result = await _run("echo hello", ws)
-    assert result["code"] == "git_unchecked" and not result["ok"]
+        assert result["ok"], result
 
 
 @pytest.mark.macos
