@@ -55,7 +55,8 @@ def create(database: Path, previous: str, target: str) -> Path:
         directory.mkdir(mode=0o700, exist_ok=True)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         destination = directory / f"upgrade-from-schema-{previous}-to-0.1.40-schema-{target}-{timestamp}-{uuid4().hex[:8]}.zip"
-        backup.create(data, destination, db_path=database)
+        # D4: no pasted pictures (migrations never touch them; a large folder must never stop the app's start)
+        backup.create(data, destination, db_path=database, include_uploads=False)
         # Only our automatic upgrade archives; never delete manual/user backups.
         archives = sorted((p for p in directory.glob("upgrade-from-schema-*-to-*-schema-*.zip")
                            if p.is_file() and not p.is_symlink()), key=lambda p: p.name)

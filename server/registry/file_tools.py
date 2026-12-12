@@ -466,10 +466,14 @@ class ReadFileExecutor:
     async def execute(self, args: dict) -> dict:
         approved = _take_app_data()            # first: an early return leaves no click for a later call (SBX-5b)
         roots, ws = await _read_ctx()
-        # Saved long tool outputs (0.1.49 S9) are always readable, never listable. So are the pictures pasted into a
-        # chat (D4, v0.1.66 beta.4): a stored message names where each was saved, for the model to open again.
-        from server.services import pasted_images, tool_outputs
-        allowed = pasted_images.read_root(args.get("path", "")) or tool_outputs.outputs_dir()
+        # Saved long tool outputs (0.1.49 S9) are always readable, never listable. So are the pictures pasted into
+        # this conversation (D4, v0.1.66 beta.4; a side chat: and the chat it branched from), whose stored messages name
+        # where each was saved, for the model to open again. Never another conversation's.
+        from server.services import pasted_images, personal_context, tool_outputs
+        ctx = personal_context.current()
+        allowed = pasted_images.read_root(
+            args.get("path", ""), await pasted_images.conversation_folders(ctx.conversation_id if ctx else None)
+        ) or tool_outputs.outputs_dir()
         roots = [*roots, allowed]
         try:
             # #1131: Arslan's own data is refused, but for the saved outputs read_file pages and the pasted pictures

@@ -448,6 +448,13 @@ async def lifespan(app: FastAPI):
         run_temp.sweep()
     except Exception as exc:  # noqa: BLE001 — must never block boot
         logger.warning("run temp folders of the last start were not swept at boot (non-fatal): %s", exc)
+    try:        # D4: the pasted pictures of conversations that are gone (deleted, or a message never stored)
+        from server.services import pasted_images
+
+        if removed := await pasted_images.sweep():
+            logger.info("removed the pictures of %d conversation(s) that no longer exist", removed)
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("pasted pictures of gone conversations were not swept at boot (non-fatal): %s", exc)
     try:        # #1188: verify's root made (every profile holds it closed) and the areas a cleanup left removed
         from server.services import project_verify
 

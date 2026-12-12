@@ -265,6 +265,8 @@ def build_user_blocks(
             "type": "image",
             "mime_type": img.get("mime_type") or "image/png",
             "data": img.get("data") or "",
+            # D4: where it was saved, so the text read off it is kept there (model_step); never sent
+            **({"_saved_path": img["saved_path"]} if img.get("saved_path") else {}),
         })
     return blocks
 
@@ -326,10 +328,14 @@ async def handle_user_message(
     stored_text = persisted_user_text(user_message, images)
     context_text = persisted_user_text(user_message, images, saved)
     framed = untrusted.brought_back(context_text) if back else None
-    source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
-                                                 **({"display_content": stored_text}
-                                                    if framed or context_text != stored_text else {}),
-                                                 source=side_chats.BACK_SOURCE if back else source)
+    try:
+        source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
+                                                     **({"display_content": stored_text}
+                                                        if framed or context_text != stored_text else {}),
+                                                     source=side_chats.BACK_SOURCE if back else source)
+    except BaseException:
+        pasted_images.discard(saved)        # never stored (the conversation was deleted meanwhile): nothing names them
+        raise
     if images:      # where each one was saved, so the text read off a refused one is kept beside it
         images = [{**img, "saved_path": got["path"]} if got else img for img, got in zip(images, saved)]
     if source == "phone":
@@ -635,41 +641,49 @@ async def _picture_model(conversation_id: str) -> str:
         adapter = await tool_loop._adapter_for_turn(has_images=True, conversation_id=conversation_id)
     except Exception:  # noqa: BLE001 — unknown: every unknown model shares one memory
         return ""
-    return "|".join(str(getattr(adapter, key, "") or "")
-                    for key in ("provider_name", "_report_provider", "base_url", "model"))
+    return pasted_images.model_key(adapter)
 
 
-def _history_pictures(history: list[dict], budget: int, *, as_text: bool = False) -> tuple[list[dict], list[tuple]]:
-    """D4: the history with the newest `budget` pictures saved from earlier turns (`pasted_images.references`) back
-    in their user messages as image blocks, after the message's text, which keeps naming each one; older pictures stay
-    their line. `as_text` (the conversation's model refused pictures): the text read off each before, when there is
-    some, instead of the picture. Returns the history and what went in: (index, [ref...]) per message, newest first.
-    A message brought in from outside (a sub-session's brief, a side chat's reply) is left as it is."""
-    out, sent, left = list(history), [], max(0, budget)
+def _history_pictures(history: list[dict], budget: int, folders: list, *,
+                      as_text: bool = False) -> tuple[list[dict], list[tuple], str | None]:
+    """D4: the history with the newest `budget` pictures saved from earlier turns (`pasted_images.references`, in this
+    conversation's `folders`) back in their user messages as image blocks, after the message's text, which keeps naming
+    each one; older pictures stay their line. Every line names where its picture is now (a restore may have moved the
+    data folder). `as_text` (this model refused pictures here): the text read off each before, when there is some,
+    instead of the picture. A message brought in from outside (a sub-session's brief, a side chat's reply) is left as
+    it is.
+
+    Returns the history, what went in as pictures ((index, [ref...]) per message, newest first), and, when a picture
+    of an earlier turn went in either way, the text read off them so far ("" when none): a picture is outside content
+    (S64-0b), on every turn that carries it."""
+    out, sent, left, earlier = list(history), [], max(0, budget), None
     for index in range(len(out) - 1, -1, -1):
-        if left <= 0:
-            break
         message = out[index]
         content = message.get("content")
         if message.get("role") != "user" or not isinstance(content, str) \
                 or content.startswith(untrusted.USER_FRAMES):
             continue
-        refs = pasted_images.references(content)[-left:]
+        refs = pasted_images.references(content, folders)
+        for ref in refs:
+            content = content.replace(ref["line"], ref["now"])
+        out[index] = {**message, "content": content} if refs else message
+        refs = refs[-left:] if left > 0 else []
         if not refs:
             continue
         left -= len(refs)
+        read = [(ref, pasted_images.cached_ocr(ref["path"])) for ref in refs]
+        texts = [f"{ocr_fallback.ocr_source(ref['name'])}\n{text}" for ref, text in read if text and text.strip()]
+        earlier = "\n\n".join(filter(None, (earlier, *texts)))
         if as_text:
-            read = [(ref, pasted_images.cached_ocr(ref["path"])) for ref in refs]
-            notes = [f"{ocr_fallback.ocr_source(ref['name'])}\n{text}" for ref, text in read if text and text.strip()]
-            if notes:
-                out[index] = {**message, "content": content + "\n\n" + "\n\n".join(notes)}
+            if texts:
+                out[index] = {**message, "content": content + "\n\n" + "\n\n".join(texts)}
             continue
         blocks = [(ref, pasted_images.block(ref)) for ref in refs]
         blocks = [(ref, b) for ref, b in blocks if b is not None]
         if blocks:
             out[index] = {**message, "content": [{"type": "text", "text": content}, *(b for _, b in blocks)]}
             sent.append((index, [ref for ref, _ in blocks]))
-    return out, sent
+    return out, sent, earlier
 
 
 async def _history_read_locally(history: list[dict], sent: list[tuple]) -> tuple[list[dict], str]:
@@ -937,6 +951,7 @@ class _AnswerContext:
     resent: tuple = ()
     stored_history: tuple = ()
     picture_model: str = ""     # D4: the model this turn's pictures go to, a refusal remembered by (`_picture_model`)
+    earlier_text: str | None = None     # D4: a picture of an earlier turn went in (outside content), and its text
 
 
 #: The dispatch sent an error frame instead of a reply: the turn ends with nothing stored.
@@ -984,11 +999,13 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
     # Asked only when a picture may go (a turn with none, after none, builds no extra adapter).
     pictured = budget > 0 and any(PICTURE_LINE in str(m.get("content") or "") for m in stored)
     picture_model = await _picture_model(conversation_id) if images or pictured else ""
-    history, resent = _history_pictures(stored, budget, as_text=pasted_images.refused(conversation_id, picture_model))
+    folders = await pasted_images.conversation_folders(conversation_id) if images or pictured else []
+    history, resent, earlier = _history_pictures(stored, budget, folders,
+                                                 as_text=pasted_images.refused(conversation_id, picture_model))
     ctx = {**ctx, "history": [*history, *current]}
     return _AnswerContext(ctx=ctx, system=system, context=context, llm_user=llm_user, kb_block=kb_block, card=card,
                           traced=traced, rule_files=rule_files, rules=rules, resent=tuple(resent),
-                          stored_history=tuple(stored), picture_model=picture_model)
+                          stored_history=tuple(stored), picture_model=picture_model, earlier_text=earlier)
 
 
 async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventSink, turn: _AnswerContext, *,
@@ -1011,11 +1028,12 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         # NET-a (Codex round 1 F5): a marked rolling summary is outside content too; the turn records the sites it
         # names, and those of the text OCR read off a refused picture (`ocr_text`, the retry below).
         # SIDE-1 (card, rule 3): every turn of a side chat that started marked starts marked.
+        # D4: so is a turn carrying a picture of an earlier turn, sent again or as the text read off it.
         summary = untrusted.outside_summary(ctx["summary"])
         with request_policy.prompt_cache(long=True), untrusted.carried(
-                bool(attached_context or images or summary) or rule_files > 0
+                bool(attached_context or images or summary) or rule_files > 0 or turn.earlier_text is not None
                 or (side and outside_at_start is not False),
-                text="\n".join(filter(None, (attached_context, turn.rules, summary, ocr_text)))), \
+                text="\n".join(filter(None, (attached_context, turn.rules, summary, ocr_text, turn.earlier_text)))), \
                 untrusted.off_list_in(bool(kb_block) or bool(card) or traced):
             return await _run_answer(user_content, history)
 
@@ -1069,10 +1087,13 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         )
 
     pictures = bool(images) or bool(turn.resent)
+    refusals = pasted_images.refusals
     try:
         result = await _dispatch(llm_user)
-        if pictures:
-            pasted_images.note_refused(conversation_id, turn.picture_model, False)     # this model takes pictures
+        if images and pasted_images.refusals == refusals:
+            # this turn's own pictures went through with no refusal on the way (model_step notes one): this model
+            # takes pictures, so the earlier ones go to it again
+            pasted_images.note_refused(conversation_id, turn.picture_model, False)
     except TaskError:
         raise
     except Exception as exc:  # noqa: BLE001
