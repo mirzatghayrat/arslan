@@ -1241,12 +1241,15 @@
   },
   "wswrite": {
     "label": "Accès à l'espace de travail",
+    "noUndoLabel": "Remplacer un fichier qu’annuler ne restaurera pas",
+    "noUndoBody": "Arslan souhaite remplacer ce fichier de votre dossier. Annuler ne pourra pas le restaurer : Arslan n’a pas pu enregistrer de point de contrôle de ce dossier.",
     "body": "Arslan souhaite écrire dans votre espace de travail :",
     "allow": "Autoriser",
     "deny": "Pas maintenant",
     "action": {
       "write": "créer ou écraser",
-      "edit": "modifier"
+      "edit": "modifier",
+      "replace": "remplacer"
     },
     "anyFile": "n’importe quel fichier de ce dossier"
   },
@@ -1535,7 +1538,7 @@
     "askForNow": "Demander à chaque étape (pour l’instant)",
     "fallbackBanner": "Demande à chaque étape pour l’instant : {{reason}} Revient tout seul à « Demander seulement si risqué ».",
     "reasonSandboxOff": "le bac à sable ne tourne pas.",
-    "undoOffBanner": "Les modifications dans ce dossier ne peuvent pas être annulées : Arslan ne peut pas en enregistrer de point de contrôle (trop de fichiers ou trop volumineux, un autre disque, ou peu d’espace libre). Les étapes s’exécutent toujours selon votre mode.",
+    "undoOffBanner": "Les modifications dans ce dossier ne peuvent pas être annulées : Arslan ne peut pas en enregistrer de point de contrôle (trop de fichiers ou trop volumineux, un autre disque, ou peu d’espace libre). Les étapes s’exécutent toujours selon votre mode, sauf que remplacer un fichier vous est d’abord demandé.",
     "reasonHomeFolder": "le dossier de travail est tout votre dossier personnel.",
     "start": "Démarrer",
     "startsIn": "Démarre en {{mode}}",

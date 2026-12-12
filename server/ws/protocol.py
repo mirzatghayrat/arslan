@@ -192,14 +192,16 @@ def capability_result(call_id: str, source_id: str | None, state: str, **detail:
     return {"type": "capability_result", "call_id": call_id, "source_id": source_id, "state": state, **detail}
 
 
-def propose_workspace_write(call_id: str, workspace: str, action: str, path: str) -> dict[str, Any]:
+def propose_workspace_write(call_id: str, workspace: str, action: str, path: str, *,
+                            no_undo: bool = False) -> dict[str, Any]:
     """Arslan asks for write access to the workspace — ONCE per session, not per
     file. Emitting this frame writes NOTHING; only the user's
     `confirm_workspace_write {call_id}` grants it (or `cancel_workspace_write`).
     The card names the directory, because that — not this one filename — is what
-    is being agreed to."""
+    is being agreed to. `no_undo` (#1266, the audit's P2 on #1285): the card asks to replace this one file where undo
+    can't put it back, so the window and the island say so in the user's language (the phone reads the title)."""
     return {"type": "propose_workspace_write", "call_id": call_id,
-            "workspace": workspace, "action": action, "path": path}
+            "workspace": workspace, "action": action, "path": path, **({"no_undo": True} if no_undo else {})}
 
 
 def propose_enroll_node(*, call_id: str, name: str, host: str, user: str,

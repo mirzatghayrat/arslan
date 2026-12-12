@@ -1241,12 +1241,15 @@
   },
   "wswrite": {
     "label": "Acceso al espacio de trabajo",
+    "noUndoLabel": "Reemplazar un archivo que deshacer no recupera",
+    "noUndoBody": "Arslan quiere reemplazar este archivo de tu carpeta. Deshacer no podrá recuperarlo: Arslan no pudo guardar un punto de control de esta carpeta.",
     "body": "Arslan quiere escribir en tu espacio de trabajo:",
     "allow": "Permitir",
     "deny": "Ahora no",
     "action": {
       "write": "crear o sobrescribir",
-      "edit": "editar"
+      "edit": "editar",
+      "replace": "reemplazar"
     },
     "anyFile": "cualquier archivo de esta carpeta"
   },
@@ -1535,7 +1538,7 @@
     "askForNow": "Preguntar en cada paso (por ahora)",
     "fallbackBanner": "Por ahora pregunta en cada paso: {{reason}} Vuelve solo a «Preguntar solo si hay riesgo».",
     "reasonSandboxOff": "el entorno aislado no está en marcha.",
-    "undoOffBanner": "Los cambios en esta carpeta no se pueden deshacer: Arslan no puede guardar un punto de control (demasiados archivos o demasiado grandes, otro disco o poco espacio libre). Los pasos siguen ejecutándose según tu modo.",
+    "undoOffBanner": "Los cambios en esta carpeta no se pueden deshacer: Arslan no puede guardar un punto de control (demasiados archivos o demasiado grandes, otro disco o poco espacio libre). Los pasos siguen ejecutándose según tu modo, salvo que reemplazar un archivo te lo pregunta antes.",
     "reasonHomeFolder": "la carpeta de trabajo es toda tu carpeta personal.",
     "start": "Empezar",
     "startsIn": "Empieza en {{mode}}",
