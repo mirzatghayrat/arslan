@@ -713,7 +713,8 @@ class Run:
     started: asyncio.Event = field(default_factory=asyncio.Event)       # set with `root`
     connections: set = field(default_factory=set)          # the proxy's connections of it (their tasks): `end_run`
     #: beta.4 (item 7): the sites the proxy opened a connection to for it, as `normalize` writes them. In the workspace
-    #: sandbox the proxy is the only way out, so this is what the command reached (`untrusted.from_the_web`).
+    #: sandbox the proxy is the way out to the internet, so this is what the command reached through it; loopback
+    #: stays open, so a local forwarder isn't in it (`untrusted.from_the_web` reads the command's text for that).
     reached: set[str] = field(default_factory=set)
 
 

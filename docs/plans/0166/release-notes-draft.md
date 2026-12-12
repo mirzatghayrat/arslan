@@ -210,6 +210,17 @@ this into `docs/releases/v0.1.66.md`.
   (#1243). Before you run `git gc` in a repository Arslan has run commands in, check that
   `.git/objects/info/alternates` doesn't exist or holds only lines you added.
 
+#### Behaviour changes in beta.4
+
+- In a scheduled task's run, a command that actually reached the internet (`npm ci`, `pip install`) now counts as
+  the run having read outside content, so the run's later commands go offline (#1299).
+- A pasted picture's saved location is shown to the model on later turns, so it can still open the picture (#1300).
+- When you undo a turn, its pictures stay on disk until the conversation is deleted (#1300).
+- A regular backup that would go over its size limits leaves pictures out, and says so in the archive's manifest,
+  instead of failing (#1300).
+- After you switch from a local model to a cloud one, what tools returned in earlier turns of the conversation goes
+  to the cloud provider with the rest of the conversation, as in mainstream agents (#1302).
+
 ### v0.1.66-beta.4: commands and the sandbox (#1303)
 
 - Commands in the sandbox can write `/tmp` and `/var/tmp` again, as in Codex, so here-documents (`python3 - <<'PY'`)
@@ -234,6 +245,17 @@ this into `docs/releases/v0.1.66.md`.
 - A command that reaches a site through a local proxy without naming it in the command (for example a script that
   opens 127.0.0.1 itself, or `source env.sh && curl …` where env.sh sets a local proxy) is shown to the model as
   ordinary command output, not marked as web content (#1299).
+- Data a command receives on a port it listens on (what `nc -l` prints, the request log of `python -m http.server`),
+  and local services a tool reaches by default (`redis-cli` or `mongosh` with no host given), also come back to the model as
+  ordinary command output, not marked as web content.
+- A program that ignores the proxy settings Arslan gives a command, and reaches a local proxy on this Mac by a name
+  rather than an address, isn't marked as web content either.
+- Proxy settings a tool keeps in its own configuration aren't recognised either: a proxy in your `~/.curlrc` or set
+  with `git config --global http.proxy`, npm's and pip's config variables, Java's `-Dhttp.proxyHost`, a `git config
+  http.proxy` set in an earlier command, ssh's ProxyJump or ProxyCommand, and a curl config file read with `-K`. What
+  such a command fetches comes back to the model as ordinary command output (#1304).
+- The check that keeps a password out of what a tool is asked to do lets through a password written as an all-caps
+  variable name with a digit (`$HUNTER22`), because it can't tell it from a real variable such as `$AWS_KEY2` (#1301).
 - A command the model runs, in the sandbox, offline or online, can read the start-up environment and command-line
   arguments of most other programs running as you, and so any key passed that way: a key you gave an MCP server in
   its settings, or one you exported in a terminal (every program started from that terminal has it). It can put what

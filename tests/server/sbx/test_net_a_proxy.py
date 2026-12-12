@@ -626,6 +626,18 @@ async def test_a_tunnelled_connection_is_recorded_as_reached(execution_db, monke
     assert result["net_reached"] == ["weather.example"], result
 
 
+@pytest.mark.skipif(shutil.which("curl") is None, reason="needs curl")
+async def test_a_hosts_file_name_goes_through_the_proxy_and_is_framed_by_its_record(execution_db, monkeypatch,
+                                                                                     tmp_path, origin):
+    """beta.4 follow-up to #1299: a name the hosts file may point at this Mac (myapp.test) isn't loopback in the
+    command's text, but curl sends it through the proxy (NO_PROXY lists only localhost, 127.0.0.1 and ::1), so the
+    proxy records it and the output is framed as web content by that record."""
+    async with _online(monkeypatch, origin[0]), _turn():
+        result = await terminal_exec.run("curl -s http://myapp.test/api", cwd=tmp_path, sandbox=True)
+    assert result["net_reached"] == ["myapp.test"], result
+    assert untrusted.from_the_web("run_command", {"command": "curl -s http://myapp.test/api"}, result) is True
+
+
 async def test_a_sandboxed_online_run_that_reached_nothing_records_none(execution_db, monkeypatch, tmp_path, origin):
     """It only read a local file: the proxy saw nothing, and its text names no way round the proxy, so it is tool
     output (#1299, choice B); one that names loopback is still web content."""
