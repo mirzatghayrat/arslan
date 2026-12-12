@@ -956,7 +956,7 @@
       "unsandboxed": "Runs with no sandbox around it",
       "network": "Uses the network, this time",
       "rule": {
-        "delete-outside": "Deletes files outside the work folder; they don't go to the Trash",
+        "delete-outside": "Deletes files outside the work folder permanently: they don't go to the Trash, and undo can't bring them back",
         "send-mail": "Sends an email in your name; it can't be taken back",
         "send-message": "Sends or posts in your name; it can't be taken back",
         "upload": "Sends data to a website or a cloud",

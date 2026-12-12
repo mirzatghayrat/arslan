@@ -956,7 +956,7 @@
       "unsandboxed": "S’exécute sans bac à sable",
       "network": "Utilise le réseau, cette fois",
       "rule": {
-        "delete-outside": "Supprime des fichiers hors du dossier de travail ; ils ne vont pas dans la Corbeille",
+        "delete-outside": "Supprime définitivement des fichiers hors du dossier de travail : ils ne vont pas dans la Corbeille, et l'annulation ne les récupère pas",
         "send-mail": "Envoie un e-mail en votre nom ; impossible de l’annuler",
         "send-message": "Envoie ou publie en votre nom ; impossible de l’annuler",
         "upload": "Envoie des données à un site web ou un cloud",

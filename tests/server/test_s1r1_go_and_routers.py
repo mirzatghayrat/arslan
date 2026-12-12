@@ -87,8 +87,6 @@ KEEPS_ITS_CARD = {
     "a command that sets TMPDIR": 'TMPDIR=~/zz-allowed rm -rf "$TMPDIR/x"',
     "a default it falls back to": 'rm -rf "${TMPDIR:-/tmp}/x"',
     "out of temp by ..": 'rm -rf "$TMPDIR/../x"',
-    "a second target elsewhere": 'rm -rf "$TMPDIR/x" ~/zz-allowed/y',
-    "another delete beside it": 'rm -rf "$TMPDIR/x"; find ~ -name zz -delete',
 }
 
 
@@ -97,6 +95,21 @@ async def test_a_delete_outside_the_runs_temp_keeps_its_card(gate, name):
     cards = []
     await _check(KEEPS_ITS_CARD[name], cards)
     assert len(cards) == 1 and cards[0].get("sandbox") != "outside"
+
+
+async def test_a_variable_beside_a_delete_outside_is_refused(gate):
+    """#1266 review 7 (B1): `"$TMPDIR/x"` can't be placed, so it can't ride on `~/zz-allowed/y`'s card."""
+    cards = []
+    out = await _check('rm -rf "$TMPDIR/x" ~/zz-allowed/y', cards)
+    assert cards == [] and isinstance(out, dict) and out["ok"] is False
+
+
+async def test_a_delete_outside_beside_another_command_is_refused(gate):
+    """#1266 review 5: outside the working folder only a delete alone on its line asks; one beside another command (a
+    `find` here) is refused, as on main."""
+    cards = []
+    out = await _check('rm -rf "$TMPDIR/x"; find ~/zz-allowed -name zz -delete', cards)
+    assert cards == [] and isinstance(out, dict) and out["ok"] is False
 
 
 async def test_a_delete_in_the_runs_own_temp_folder_by_its_path(gate, monkeypatch, tmp_path):
@@ -114,8 +127,9 @@ async def test_a_delete_in_the_runs_own_temp_folder_by_its_path(gate, monkeypatc
             cards = []
             await _check(command, cards)
             assert cards == [], command
-        cards = []
-        await _check(f"rm -rf {tmp_path}/elsewhere", cards)
+        cards = []      # #1266 row 1: an absolute path in the work folder is inside, so elsewhere is beside it
+        (tmp_path.parent / f"{tmp_path.name}-elsewhere").mkdir()      # design B: a card only for what is there
+        await _check(f"rm -rf {tmp_path.parent}/{tmp_path.name}-elsewhere", cards)
         assert len(cards) == 1
 
 
@@ -361,7 +375,7 @@ async def test_a_card_that_leaves_with_a_launchctl_verb_names_it(execution_db, g
     'export TMP\\DIR=/; rm -rf "$TMPDIR/x"', "read -r TMP''DIR; rm -rf \"$TMPDIR/x\"",
     'declare -x TMP\\DIR=/; rm -rf "$TMPDIR/x"', '. ./env.sh; rm -rf "$TMPDIR/x"',
     'BASH_ENV=./env.sh bash -c \'rm -rf "$TMPDIR/x"\'', 'rm -rf "$TMPDIR/$x"', 'rm -rf "$TMPDIR"/.?/.?',
-    "rm -rf \"$TMPDIR/\"$'\\x2e\\x2e'", 'mv ~/a "$TMPDIR/x" && rm -rf "$TMPDIR/x"', 'rm -rf $TMPDIR/x',
+    'mv ~/a "$TMPDIR/x" && rm -rf "$TMPDIR/x"', 'rm -rf $TMPDIR/x',
     'rm -rf "$TMPDIR/../x"'])
 async def test_only_a_strictly_literal_temp_path_goes(gate, command):
     """LOW 3: anything but a quoted `"$TMPDIR/<plain names>"`, with nothing in the line that sets, reads in, sources or
@@ -369,6 +383,13 @@ async def test_only_a_strictly_literal_temp_path_goes(gate, command):
     cards = []
     await _check(command, cards)
     assert len(cards) == 1, command
+
+
+async def test_a_temp_path_written_with_ansi_c_escapes_is_refused(gate):
+    """#1266 review 2-5: `$'\\x2e\\x2e'` is `..` to bash; a delete written with `$'…'` is refused, never decoded."""
+    cards = []
+    refused = await _check("rm -rf \"$TMPDIR/\"$'\\x2e\\x2e'", cards)
+    assert isinstance(refused, dict) and refused["ok"] is False and "$'" in refused["error"] and cards == []
 
 
 # ── S1-R1 follow-up ───────────────────────────────────────────────────────────────────────────────────────────────

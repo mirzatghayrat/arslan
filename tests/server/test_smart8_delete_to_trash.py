@@ -1,8 +1,9 @@
 """Deletes outside the working folder (v0.1.66, the user's rule 2; SMART-8 removed): Arslan no longer moves them to
-the Trash. A delete whose target resolves outside the working folder, or is Arslan's own data or keys, isn't run, in the
-sandbox or out, and the step names the path for the user. One whose targets are inside, or can't be told from the
-words, keeps the card it had ("permanent" outside the sandbox, the sandbox's in it) and runs. Arslan never deletes from
-the Trash or empties it.
+the Trash. #1266 row 2 (2026-12-12): a delete whose target resolves outside the working folder asks a once-only card
+that says the delete is permanent and runs outside the sandbox on the user's click; one that is Arslan's own data or
+keys, or a critical path, isn't run, in the sandbox or out, and the step names the path. One whose targets are inside,
+or can't be told from the words, keeps the card it had ("permanent" outside the sandbox, the sandbox's in it) and
+runs. Arslan never deletes from the Trash or empties it. tests/server/test_1266_deletes.py has the rest of row 2.
 """
 import re
 import sys
@@ -182,20 +183,28 @@ async def _run(monkeypatch, args, *, sandbox_on, available=True, exec_=None, cli
 
 
 
-async def test_with_no_sandbox_a_delete_outside_is_refused_before_any_card(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=False)
-    assert asked == [] and ex.ran == []
+def _stub_outside_delete(monkeypatch) -> list:
+    """#1266 row 2, design B: Arslan deletes the card's entries itself; here `resolve` and `carry_out` are stand-ins,
+    so nothing under the real /tmp is read or deleted (test_1266_deletes.py covers them on a scratch tree)."""
+    from server.services import outside_delete
+    done: list = []
+    plan = outside_delete.Plan("rm", True, False, False, (outside_delete.Entry("/tmp/smart8-old", (), (0, 0), True),))
+    monkeypatch.setattr(outside_delete, "resolve", lambda line, cwd, writable: plan)
+
+    def carry_out(p):
+        done.append(p.listed)
+        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": ""}
+    monkeypatch.setattr(outside_delete, "carry_out", carry_out)
+    return done
 
 
-async def test_through_the_outside_card_too(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old", "outside_sandbox": True, "why": "w"},
-                           sandbox_on=True)
-    assert asked == [] and ex.ran == []
-
-
-async def test_in_the_sandbox_a_delete_outside_is_refused_in_one_step(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=True)
-    assert asked == [] and ex.ran == []
+@pytest.mark.parametrize("args,sandbox_on", [({}, False), ({"outside_sandbox": True, "why": "w"}, True), ({}, True)])
+async def test_a_delete_outside_asks_one_card_and_arslan_deletes_it_itself(monkeypatch, args, sandbox_on):
+    done = _stub_outside_delete(monkeypatch)
+    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old", **args}, sandbox_on=sandbox_on, click=True)
+    assert [kw.get("outside_delete") for kw in asked] == [True] and asked[0]["delete"] == "permanent"
+    assert asked[0]["once"] is True and "sandbox" not in asked[0]
+    assert ex.ran == [] and done == [("/tmp/smart8-old",)]          # the shell never ran it
 
 
 @pytest.mark.parametrize("command", ["ls | xargs rm", 'rm -rf "$D"', 'for f in *.tmp; do rm "$f"; done'])
@@ -218,9 +227,11 @@ async def test_the_refusal_names_the_path_and_never_runs(home, tmp_path, monkeyp
     await _wire(tmp_path, monkeypatch, workspace=str(ws))
     old = _folder(tmp_path / "outside" / "old")
     found = dt.reach(f"rm -r {old}", ws)
+    assert found.outside == (str(old.resolve()),) and found.critical == ()       # #1266 row 2: a card, not refused
+    found = dt.reach(f"rm -r {ws}", ws)                                          # the working folder: critical
     refused = dt.refusal(found)
-    assert found.outside == (str(old.resolve()),) and str(old.resolve()) in refused["error"]
-    assert not refused["ok"] and "Nothing was deleted or moved" in refused["error"] and "another form" in refused["note"]
+    assert found.critical == (str(ws.resolve()),) and str(ws.resolve()) in refused["error"]
+    assert not refused["ok"] and "Nothing was deleted" in refused["error"] and "another form" in refused["note"]
     assert (old / "notes.txt").exists()
 
 
@@ -369,7 +380,9 @@ def test_a_link_reached_through_is_named_as_one(ws, home):
 
 def test_more_than_ten_paths_say_how_many_more(ws):
     found = dt.reach("rm " + " ".join(f"~/o{i}" for i in range(12)), ws)
-    assert len(found.outside) == 12 and "and 2 more" in dt.refusal(found)["error"]
+    assert len(found.outside) == 12
+    found = dt.Reach(found.outside, (), False, found.outside)                   # #1266 row 2: refused when critical
+    assert "and 2 more" in dt.refusal(found)["error"]
 
 
 
@@ -530,7 +543,8 @@ async def test_with_no_working_folder_only_arslan_s_own_data_is_refused_at_the_g
     assert len(asked) == 1 and ex.ran == [True]
 
 
-#: #1207 round 2 through the gate, with the sandbox off and on: what main ran still runs, what reaches outside doesn't.
+#: #1207 round 2 through the gate, with the sandbox off and on: what main ran still runs with no delete card; what
+#: reaches outside asks its once-only card (#1266 row 2) and runs on the user's click.
 _GATE_ROWS = [("cd link && cd .. && rm -rf build", "runs"), ("pushd -n /tmp && rm -rf build", "runs"),
               ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "runs"), ("cd /tmp | true; rm -rf build", "runs"),
               ("echo $(rm -rf /tmp/zz-sub)", "refused"),
@@ -539,7 +553,8 @@ _GATE_ROWS = [("cd link && cd .. && rm -rf build", "runs"), ("pushd -n /tmp && r
               ('git commit -m "tidy\nrm -rf /tmp/zz-x is gone"', "runs"),
               ("cat > clean.sh <<'E'\n#!/bin/sh\nrm -rf /tmp/build\nE", "runs"), ("rm -rf build \\\ndist", "runs"),
               ("rm -rf link/../victim", "refused"), ("cd sub\nrm -rf /tmp/zz-x", "refused"),
-              ("rm -rf \\\n/tmp/zz-old", "refused"), ("find /tmp/zz-find -delete", "refused")]
+              ("rm -rf \\\n/tmp/zz-old", "refused"), ("find /tmp/zz-find -delete", "refused"),
+              ("rm -rf ../", "refused"), ("cd link && rm -rf ../..", "refused")]      # #1266 row 2: critical paths
 
 
 @pytest.mark.parametrize("sandbox_on", [False, True])
@@ -550,7 +565,9 @@ async def test_round_2_rows_through_the_gate(monkeypatch, _work_folder, tmp_path
     (_work_folder / "link").symlink_to(tmp_path / "outdir")
     ex, asked = await _run(monkeypatch, {"command": command}, sandbox_on=sandbox_on, click=True)
     if expect == "runs":
-        assert ex.ran == [True], (command, asked)
+        assert ex.ran == [True] and not any(kw.get("outside_delete") for kw in asked), (command, asked)
+    elif expect == "asks":
+        assert ex.ran == [True] and [kw.get("outside_delete") for kw in asked] == [True], (command, asked)
     else:
         assert ex.ran == [] and asked == [], (command, asked)
         assert (tmp_path / "outdir" / "victim").exists()
@@ -577,36 +594,40 @@ def tree(ws, home):
 
 
 def _verdict(found) -> str:
-    return "protected" if found.protected else "outside" if found.outside else "unsure" if found.unsure else "inside"
+    return ("protected" if found.protected else "critical" if found.critical else "outside" if found.outside
+            else "unsure" if found.unsure else "inside")
 
 
 _ROUND3 = [
+    # #1266 review 6 (an allowlist): outside the working folder only a line that is one plain delete gets the card;
+    # a wrapper (`nice`, `exec`, `caffeinate`...), a brace list, `*/x`, more than one `cd`, an assignment: refused
     # the two blockers: a `cd` is kept as the shell keeps it (logical), and `pushd -n` doesn't move
     ("cd link && cd .. && rm -rf build", "inside"), ("cd real && cd ../link && cd .. && rm -rf build", "inside"),
-    ("pushd -n ~/Documents && rm -rf old", "inside"), ("cd ~/alias-sub && cd .. && rm -rf x", "outside"),
-    ("cd -P link && cd .. && rm -rf build", "outside"), ("cd link/../missing && rm -rf build", "unsure"),
+    ("pushd -n ~/Documents && rm -rf old", "inside"), ("cd ~/alias-sub && cd .. && rm -rf x", "critical"),
+    ("cd -P link && cd .. && rm -rf build", "critical"), ("cd link/../missing && rm -rf build", "unsure"),
     # the audit's false refusals: a substitution stays in its word, quoted or not; a `cd` that doesn't move the shell
     ('echo "$(echo "a; rm -rf /tmp/zz-abs")"', "inside"), ("cd /tmp | true; rm -rf build", "inside"),
     ("cd /tmp & rm -rf build", "inside"), ("cd /tmp/zz-missing || true; rm -rf build", "unsure"),
     # substitutions are read, as subshells where they stand
-    ("echo $(rm -rf ~/x)", "outside"), ('echo "$(rm -rf ~/x)"', "outside"), ("echo `rm -rf ~/x`", "outside"),
-    ("cat <(rm -rf ~/x)", "outside"), ("echo hi > >(rm -rf ~/x)", "outside"),
-    ("x=$(cd ~/Documents && rm -rf old)", "outside"), ("x=$(cd ~/Documents); rm -rf build", "inside"),
-    ("cat <<E\n$(rm -rf ~/x)\nE", "outside"), ("cat <<'E'\n$(rm -rf ~/x)\nE", "inside"),
-    ("cat <<-E\n\tE\nrm -rf /tmp/zz-abs", "outside"),                    # R6: a tab before the delimiter ends it
-    ("echo $'it\\'s' ; rm -rf ~/x", "outside"),
+    # #1266 review 5: outside, a delete beside another command or in a `find` is refused (critical, `ALONE`)
+    ("echo $(rm -rf ~/x)", "critical"), ('echo "$(rm -rf ~/x)"', "critical"), ("echo `rm -rf ~/x`", "critical"),
+    ("cat <(rm -rf ~/x)", "critical"), ("echo hi > >(rm -rf ~/x)", "critical"),
+    ("x=$(cd ~/Documents && rm -rf old)", "critical"), ("x=$(cd ~/Documents); rm -rf build", "inside"),
+    ("cat <<E\n$(rm -rf ~/x)\nE", "critical"), ("cat <<'E'\n$(rm -rf ~/x)\nE", "inside"),
+    ("cat <<-E\n\tE\nrm -rf /tmp/zz-abs", "critical"),                    # R6: a tab before the delimiter ends it
+    ("echo $'it\\'s' ; rm -rf ~/x", "critical"),
     # braces and a glob in a folder on the way, as bash expands them
-    ("rm -rf {build,/tmp/zz-abs}", "outside"), ("rm -rf {~/a,build}", "outside"), ("rm -rf {.,..}/x", "outside"),
-    ("rm -rf {a,b}", "inside"), ("rm -rf {1..3}", "unsure"), ("rm -rf */victim", "outside"),
+    ("rm -rf {build,/tmp/zz-abs}", "critical"), ("rm -rf {~/a,build}", "critical"), ("rm -rf {.,..}/x", "critical"),
+    ("rm -rf {a,b}", "inside"), ("rm -rf {1..3}", "unsure"), ("rm -rf */victim", "critical"),
     # find's own forms
-    ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "outside"), ("find {ws} -delete", "outside"),
+    ("find . -maxdepth 0 -exec rm -rf /tmp/zz-abs \;", "critical"), ("find {ws} -delete", "critical"),     # #1266 review 2-4
     ("find . -delete", "inside"), ("find {ws} -name x -delete", "inside"), ("find . -execdir rm {} +", "unsure"),
     # the audit's two: a glob start is its matches, each an entry; a start that is a link is the link (no -H/-L)
-    ("find *.tmp -delete", "inside"), ("find link -delete", "inside"), ("find -H link -delete", "outside"),
-    ("find link/ -delete", "outside"), ("find *.tmp -name x -delete", "inside"), ("find lin? -delete", "inside"),
+    ("find *.tmp -delete", "inside"), ("find link -delete", "inside"), ("find -H link -delete", "critical"),
+    ("find link/ -delete", "critical"), ("find *.tmp -name x -delete", "inside"), ("find lin? -delete", "inside"),
     # launchers read through, and those that aren't
-    ("command -p rm -rf ~/x", "outside"), ("exec -a x rm -rf ~/x", "outside"), ("nice -n5 rm -rf ~/x", "outside"),
-    ("caffeinate rm -rf ~/x", "outside"), ("caffeinate -t 5 rm -rf ~/x", "outside"), ("arch -arm64 rm -rf ~/x", "outside"),
+    ("command -p rm -rf ~/x", "critical"), ("exec -a x rm -rf ~/x", "critical"), ("nice -n5 rm -rf ~/x", "critical"),
+    ("caffeinate rm -rf ~/x", "critical"), ("caffeinate -t 5 rm -rf ~/x", "critical"), ("arch -arm64 rm -rf ~/x", "critical"),
     ("sh -c 'rm -rf ~/x'", "inside"), ("eval 'rm -rf ~/x'", "inside"),
     # what the reader can't follow adds nothing
     ("true |& rm -rf ~/x", "unsure"), ("rm -rf ~/x &>> log", "unsure"),     # bash 3.2 can't parse either: nothing runs
@@ -615,7 +636,7 @@ _ROUND3 = [
     ("export CDPATH=~; cd Documents && rm -rf old", "unsure"), ("CDPATH=~; cd Documents && rm -rf old", "unsure"),
     ("cd Documents && rm -rf old", "inside"), ("export HOME=~/Documents; rm -rf ~/x", "unsure"),
     ("cd /tmp || true; rm -rf build", "unsure"),  # it may not have moved (a folder it can't enter): not read as either
-    ("HOME=~/Documents rm -rf ~/x", "outside"),
+    ("HOME=~/Documents rm -rf ~/x", "critical"),
 ]
 
 

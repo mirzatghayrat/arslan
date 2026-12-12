@@ -639,6 +639,8 @@ async def check(tool_key, args: dict, turn: ToolTurn) -> dict | CommandPlan:
     # stage can leave it out. A refusal without it marked the turn as having read outside content when the command
     # looked like a network one (`tool_loop._record_tool_result`, S64-0c). A command that ran and failed is the
     # executor's result, never this one, and stays marked.
+    if isinstance(settled, dict) and settled.pop(_CARRIED_OUT, False):
+        return {**settled, "executed": True}        # #1266 row 2, design B: Arslan deleted the card's entries itself
     return {**settled, "executed": False} if isinstance(settled, dict) else settled
 
 
@@ -674,6 +676,8 @@ async def _stages(args: dict, turn: ToolTurn, judging: bool, mode: str) -> dict 
     refused = await _where_it_runs(draft, args, turn.conversation_id)
     if refused is not None:
         return refused
+    if draft.delete_plan is not None:
+        return await _delete_itself(draft, args, turn.confirm_command, turn.conversation_id)
     refused = await _card(draft, args, turn.confirm_command, turn.conversation_id)
     if refused is not None:
         return refused
@@ -711,6 +715,12 @@ class _Draft:
     own: bool = False                  # SUB5c: a sub-session's command, which writes only in its own folder
     sandbox_on: bool = False
     deletes_outside: bool = False      # terminal_policy's `delete-outside` read where it runs (the card's delete wording)
+    #: #1266 row 2: the targets `delete_to_trash.reach` resolved outside the working folder (none critical, none
+    #: Arslan's own): a once-only card that runs the command outside the sandbox, which says the delete is permanent
+    deletes_out: tuple = ()
+    #: #1266 row 2, design B: the entries that card lists (`outside_delete.resolve`), which Arslan deletes itself on the
+    #: click (`_delete_itself`); the line itself never runs
+    delete_plan: object = None
     confined: bool = False
     wants_out: bool = False            # the call asks to leave the sandbox (`outside_sandbox: true`)
     outside_grant: object = None       # S4a: this conversation's stored grant to leave the sandbox, as first read
@@ -856,11 +866,13 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
                                                                       outside=d.outside or d.wants_out)
     from server.services import delete_to_trash
     if d.deletes_outside or delete_to_trash.DELETES.search(command):
-        # v0.1.66 (the user's rule 2, SMART-8 removed): a delete whose target resolves outside the working folder, or
-        # is Arslan's own data or keys (a relative `rm -rf .arslan` included), isn't run, in the sandbox or out, and
-        # the step names the path for the user. One whose targets are inside, or can't be told, keeps its card
-        # ("permanent", or the sandbox's) and runs. With no working folder known, only Arslan's own data is refused
-        # here: the executor refuses that run anyway, and "outside the working folder" would name none.
+        # #1266 row 2 (the user's decision of 2026-12-12, Claude Code's rules): a delete of Arslan's own data or keys
+        # (a relative `rm -rf .arslan` included) or of a critical path (`delete_to_trash._critical`: the root folder,
+        # a folder directly in it, a volume, home, the working folder or a folder above it) isn't run, in the sandbox
+        # or out, and the step names the path. Any other target outside the working folder asks a once-only card
+        # that says the delete is permanent, and on the user's click runs outside the sandbox (`_card`). One whose
+        # targets are inside, or can't be told, keeps its card ("permanent", or the sandbox's) and runs. With no
+        # working folder known, nothing is routed as outside: the executor refuses that run anyway.
         if "\x00" in command:                # #1207 round 2: no shell can be given it (it crashed the reading)
             return {"ok": False, "executed": False, "error": "Not run: the command has a NUL byte, which no shell "
                     "can run. Nothing was deleted.", "note": "Write the command again without it."}
@@ -879,8 +891,25 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
         # #1207 round 3: off the event loop (each target is a few stats; a long line holds up to a few thousand)
         found = await asyncio.to_thread(delete_to_trash.reach, command, Path(d.cwd) if d.cwd is not None else None,
                                         scratch)
-        if found.protected or found.outside and d.cwd is not None:
+        if found.protected or found.critical:
             return delete_to_trash.refusal(found)
+        if found.outside and d.cwd is not None:
+            # #1266 row 2, design B (the coordinator's decision): the card lists the entries resolved now, and on
+            # the click Arslan deletes those itself (`outside_delete`), never the shell's `rm`. A line it can't
+            # resolve that way is refused, as main refused every delete outside.
+            from server.services import outside_delete
+            writable = [Path(d.cwd), *scratch]
+            try:
+                d.delete_plan = await asyncio.to_thread(outside_delete.resolve, command, Path(d.cwd), writable)
+            except outside_delete.Refused as exc:
+                shown = "; ".join(f"`{p}`" for p in exc.paths[:delete_to_trash.SHOWN])
+                return {"ok": False, "executed": False,
+                        "error": f"Not run: this deletes outside the working folder, and {exc.reason}"
+                                 f"{': ' + shown if shown else ''}. Nothing was deleted.",
+                        "note": "Outside the working folder Arslan asks only for one plain `rm`, `rmdir` or `unlink` "
+                                "with its paths written out, none in or through the working folder; tell the user, "
+                                "who can delete it themselves."}
+            d.deletes_out, d.deletes_outside = d.delete_plan.listed, True
     d.out_kw = {"outside": True} if d.verdict.rule == terminal_policy.OUTSIDE_REACH[0] else {}
     # HR-3 part 1, the click-lift rule: in the sandbox the kernel holds the files that run later (HR-1). Wherever this
     # command would run outside it (a grant, the setting off, seatbelt unable to start), a write into one, by a direct
@@ -933,7 +962,7 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
         if _is_go(d.command, rules, d.cwd) and not d.lift and not await _asks_for_everything():
             # S1-R1: the kernel holds what these rules guard inside the sandbox (the S1 table's "go"), so no card.
             return None
-    if (d.verdict.level == "run" and not d.lift and not await _asks_for_everything()
+    if (d.verdict.level == "run" and not d.lift and not d.deletes_out and not await _asks_for_everything()
             and (d.outside_grant is not None or (d.sandbox_on and command_sandbox.available()))):
         # S2a-2 layer ③: no card, and decided here only. In the sandbox only when it can start (R4: with
         # seatbelt unavailable the command would run unwrapped). Outside it under this conversation's
@@ -1063,6 +1092,45 @@ def _routers(command: str, rules: set[str]) -> list[str]:
     return sorted(found)
 
 
+#: The key `_delete_itself` marks its result with, so `check` reports it as carried out (`executed`), not refused.
+_CARRIED_OUT = "_carried_out"
+
+
+async def _delete_itself(d: _Draft, args: dict, confirm_command, conversation_id: str | None) -> dict:
+    """#1266 row 2, design B: a delete outside the working folder. Its card is once only, lists the entries
+    (`outside_delete.card_line`) and says the delete is permanent; on the user's click Arslan deletes those entries
+    itself (`outside_delete.carry_out`), each only if it is still what the card listed. The line never runs, so no
+    other stage (the network, git's) has anything to judge. A sub-session can't (it writes only in its own folder)."""
+    from server.services import card_purpose, outside_delete, permissions
+    if d.own:
+        return {"ok": False, "executed": False,
+                "error": "a sub-session deletes only in its own folder; this deletes outside it. Nothing was deleted.",
+                "note": "Say in your report what the commander should delete."}
+    if confirm_command is None:
+        return {"ok": False, "executed": False, "error": await _unattended(
+            "deleting outside the working folder needs the user's click, which is not available here",
+            _outside_request(d.command, card_purpose.phrase(d.command, "", lang=await card_purpose.language(),
+                                                            outside=True)), conversation_id),
+                "note": "Tell the user what you would delete."}
+    if not d.delete_plan.entries:      # nothing there to delete: no card, as `rm` would say (or, with -f, not)
+        return {**await asyncio.to_thread(outside_delete.carry_out, d.delete_plan), "cwd": str(d.cwd),
+                _CARRIED_OUT: True}
+    permissions.LAST_DECISION.set(None)
+    said = card_purpose.shown_name(args.get("why"), 300)
+    line = outside_delete.card_line(d.delete_plan, await card_purpose.language())
+    if not await confirm_command(d.command, d.argv, **({"why": said} if said else {}), delete="permanent",
+                                 outside_delete=True, once=True, consequence=line):
+        return {"ok": False, "error": _declined("user declined this delete outside the working folder",
+                                                "this delete outside the working folder")}
+    decided = permissions.LAST_DECISION.get()
+    if decided is None or decided.by != "user":
+        return {"ok": False, "executed": False,
+                "error": "Not run: a delete outside the working folder is carried out only on the user's own click. "
+                         "Nothing was deleted."}
+    result = await asyncio.to_thread(outside_delete.carry_out, d.delete_plan)
+    return {**result, "cwd": str(d.cwd), _CARRIED_OUT: True}
+
+
 async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id: str | None,
                         routed: list[str] | None = None) -> dict | None:
     """The card for `outside_sandbox: true`: asked up front, always a card, even for a command that would just run,
@@ -1104,6 +1172,9 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     from server.services import permissions
     permissions.LAST_DECISION.set(None)        # v0.1.66: nor an earlier decision, for `clicked` below
     once = {"once": True} if routed else {}           # S1-R1: a routed card is this time only
+    # #1266 row 2: a delete outside the work folder is this time only on any card that runs it (review 3: the card
+    # `outside_sandbox: true` asks too, whose "In this conversation" would store a grant to leave the sandbox)
+    once = {**once, "once": True, "outside_delete": True} if d.deletes_out else once
     if not await confirm_command(command, argv, sandbox="outside", why=why, **once, **d.net_kw, **_delete_kw(d, True),
                                  **({"run_later": d.later_line} if d.later_line else {})):
         result = {"ok": False, "error": _declined("user declined running this command outside the sandbox", "running this command outside the sandbox")}
@@ -1156,6 +1227,7 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     said = card_purpose.shown_name(args.get("why"), 300)
     approved = await confirm_command(command, argv, **({"why": said} if said else {}), **d.net_kw,
                                      **_delete_kw(d, d.run_outside), **d.out_kw,
+                                     **({"outside_delete": True} if d.deletes_out else {}),     # #1266 row 2
                                      **({"run_later": d.later_line} if d.lift and d.later_line else {}),
                                      **({"let_out": True} if d.outside else {}))   # v0.1.66: it runs outside already
     if not approved:

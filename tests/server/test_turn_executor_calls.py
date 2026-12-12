@@ -110,12 +110,19 @@ async def test_after_outside_content_a_command_in_the_sandbox_reaches_its_call_o
     assert [(tool, around["offline"]) for tool, _args, around in turn.ran] == [("web_extract", False), ("run_command", False)]
 
 
-async def test_a_delete_outside_the_working_folder_is_refused_before_any_card(monkeypatch, turn_db):
-    """v0.1.66 (the user's rule 2): Arslan doesn't run it, in the sandbox or out; the step names the path."""
+async def test_a_delete_outside_the_working_folder_asks_its_once_only_card(monkeypatch, turn_db):
+    """#1266 row 2 (the user's decision of 2026-12-12; v0.1.66 refused it): a delete outside the working folder asks a
+    once-only card that says the delete is permanent; Arslan's own data and critical paths stay refused."""
+    from server.services import outside_delete
+    # design B: Arslan lists and deletes the entries itself; stand-ins here, so nothing under the real /tmp is touched
+    plan = outside_delete.Plan("rm", True, False, False, (outside_delete.Entry("/tmp/turn-old", (), (0, 0), True),))
+    monkeypatch.setattr(outside_delete, "resolve", lambda line, cwd, writable: plan)
+    monkeypatch.setattr(outside_delete, "carry_out", lambda p: {"ok": True, "exit_code": 0, "stdout": "", "stderr": ""})
     turn = Turn()
     command = {"command": "rm -r /tmp/turn-old", "outside_sandbox": True, "why": "it is outside"}
     await run_turn(turn, monkeypatch, turn_db, [call("run_command", command), Reply("Done.")], **_command(turn))
-    assert turn.cards == [] and turn.ran == []
+    [(kind, args, frame)] = turn.cards
+    assert kind == "command" and frame["once"] is True and frame["outside_delete"] is True
 
 
 # A tool's own limit, on a clock that doesn't move, with 100 seconds of the turn left.
