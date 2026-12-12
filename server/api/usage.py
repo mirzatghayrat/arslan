@@ -118,7 +118,7 @@ def run_activity(runs: list[tuple], items: list[tuple], since: datetime, now: da
                 if model:
                     per = models.setdefault(index, {})
                     per[model] = per.get(model, 0) + total
-                usd = item_usd(model, tin, tout, est, provider)
+                usd = item_cost(item)
                 if usd is not None:
                     bins[index].usd = round((bins[index].usd or 0.0) + usd, 6)
     for index, per in models.items():
@@ -129,14 +129,36 @@ def run_activity(runs: list[tuple], items: list[tuple], since: datetime, now: da
 
 
 def item_usd(model: str | None, tokens_in: int | None, tokens_out: int | None,
-             estimated: bool, provider: str | None = None) -> float | None:
+             estimated: bool, provider: str | None = None, *, stored: float | None = None) -> float | None:
     """USD for one run/ledger item, or None when it can't be known honestly.
     Estimated tokens are NEVER priced — even for a known-price model, and even when
     the sticky-estimated bucket left real-looking token fields behind. provider
-    gates the local $0 table (review I1: hosted deepseek-r1 is paid, not free)."""
+    gates the local $0 table (review I1: hosted deepseek-r1 is paid, not free).
+    #1299: `stored` is the row's own price by cache tier (`Run.usd`, `UsageLedger.usd`, migration 0107), used when
+    there is one; otherwise (a row from before) tokens_in and tokens_out are priced as before, which for Anthropic
+    leaves out cache reads and writes."""
     if estimated:
         return None
+    if stored is not None:
+        return stored
     return prices.usd(model, tokens_in, tokens_out, provider=provider)
+
+
+class UsageItem(tuple):
+    """#1299: one usage item, (scope, provider, model, tokens_in, tokens_out, estimated, tokens_total, ts) as before,
+    carrying its stored price (`usd`) beside the tuple so every reader's unpacking stays as it is."""
+    usd: float | None = None
+
+    def __new__(cls, fields, usd: float | None = None):
+        item = super().__new__(cls, fields)
+        item.usd = usd
+        return item
+
+
+def item_cost(item) -> float | None:
+    """#1299: `item_usd` for one usage item, its stored price first."""
+    _scope, provider, model, tin, tout, est, _total, _ts = item
+    return item_usd(model, tin, tout, est, provider, stored=getattr(item, "usd", None))
 
 
 # Run.kind → usage scope. live and scheduled are ALWAYS included (Task-2 review I2:
@@ -159,11 +181,11 @@ async def fetch_usage_items(
     # ids ("evolution-replay"), so per-conversation queries never see them.
     kinds = ("live", "host", "scheduled", "replay") if include_replay else ("live", "host", "scheduled")
     run_q = select(Run.kind, Run.provider, Run.model, Run.tokens_in, Run.tokens_out,
-                   Run.tokens_estimated, Run.task_tokens, Run.created_at
+                   Run.tokens_estimated, Run.task_tokens, Run.created_at, Run.usd
                    ).where(Run.kind.in_(kinds))
     led_q = select(UsageLedger.scope, UsageLedger.provider, UsageLedger.model,
                    UsageLedger.tokens_in, UsageLedger.tokens_out,
-                   UsageLedger.tokens_estimated, UsageLedger.tokens_total, UsageLedger.ts)
+                   UsageLedger.tokens_estimated, UsageLedger.tokens_total, UsageLedger.ts, UsageLedger.usd)
     if conversation_id is not None:
         run_q = run_q.where(Run.conversation_id == conversation_id)
         led_q = led_q.where(UsageLedger.conversation_id == conversation_id)
@@ -176,11 +198,11 @@ async def fetch_usage_items(
     async with db_session.AsyncSessionLocal() as db:
         runs = (await db.execute(run_q)).all()
         ledger = (await db.execute(led_q)).all()
-    items = [(_KIND_SCOPES.get(kind, kind),
-              provider, model, tin, tout, bool(est), task_tokens or 0, ts)
-             for (kind, provider, model, tin, tout, est, task_tokens, ts) in runs]
-    items += [(scope, provider, model, tin, tout, bool(est), total or 0, ts)
-              for (scope, provider, model, tin, tout, est, total, ts) in ledger]
+    items = [UsageItem((_KIND_SCOPES.get(kind, kind),
+                        provider, model, tin, tout, bool(est), task_tokens or 0, ts), usd)
+             for (kind, provider, model, tin, tout, est, task_tokens, ts, usd) in runs]
+    items += [UsageItem((scope, provider, model, tin, tout, bool(est), total or 0, ts), usd)
+              for (scope, provider, model, tin, tout, est, total, ts, usd) in ledger]
     return items
 
 
@@ -199,12 +221,13 @@ async def usage_summary(
 
     groups: dict[tuple, dict] = {}
     daily: dict[str, int] = {}
-    for scope, provider, model, tin, tout, est, total, ts in items:
+    for item in items:
+        scope, provider, model, tin, tout, est, total, ts = item
         g = groups.setdefault((provider, model, scope),
                               {"tokens_total": 0, "usd": None, "estimated_any": False})
         g["tokens_total"] += total
         g["estimated_any"] = g["estimated_any"] or est
-        usd = item_usd(model, tin, tout, est, provider)
+        usd = item_cost(item)
         if usd is not None:
             g["usd"] = (g["usd"] or 0.0) + usd
         if ts is not None:

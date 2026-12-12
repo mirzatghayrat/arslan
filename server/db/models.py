@@ -388,11 +388,16 @@ class Run(Base):
     model = Column(String(80), nullable=True)         # model the spawn actually used
     provider = Column(String(40), nullable=True)      # openai|anthropic|gemini|zhipu…
     # The provider's input figure as reported (usually NULL: spawn streams). Anthropic's input_tokens leaves out cache
-    # reads and writes, so this is not the whole input; it is what the usage pages price (`item_usd`), unchanged.
+    # reads and writes, so this is not the whole input. The usage pages price it only for a run with no `usd` (one
+    # from before migration 0107, `item_usd`).
     tokens_in = Column(Integer, nullable=True)
     # beta.4 (item 11, migration 0107): the whole input, cache reads and writes included (usage_sink's `input_total`,
     # as the composer's ring counts it). What the run's replay and export show as its input; NULL before 0107.
     input_total = Column(Integer, nullable=True)
+    # #1299 (migration 0107): the run's dollars, each response priced by cache tier and summed per (model, provider),
+    # as the chat footer sums them (`usage_sink.priced`). NULL when unknown (an estimate, an unpriced model) or from
+    # before 0107; the usage pages then price tokens_in and tokens_out as before.
+    usd = Column(Float, nullable=True)
     tokens_out = Column(Integer, nullable=True)       # real provider output tokens
     tokens_estimated = Column(Boolean, nullable=False, default=False)  # true → task_tokens is an estimate
     # T11: this run's input carried image blocks ⇒ it can never be replayed
@@ -652,6 +657,9 @@ class UsageLedger(Base):
     tokens_out = Column(Integer, nullable=True)
     tokens_total = Column(Integer, nullable=False, default=0)  # real sum or honest estimate
     tokens_estimated = Column(Boolean, nullable=False, default=False)
+    # #1299 (migration 0107): the row's dollars by cache tier (its bucket's, as `Run.usd`); tokens_in above is the
+    # provider's figure, which for Anthropic leaves out the cache. NULL: unknown, or a row from before 0107.
+    usd = Column(Float, nullable=True)
 
 
 class ScheduledTask(Base):

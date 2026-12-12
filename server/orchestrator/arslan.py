@@ -516,15 +516,9 @@ def _frame_usd(buckets: list[dict]) -> float | None:
     model/provider has no known price (a partial sum would understate cost).
     K4a: a bucket's dollars are the sum of its responses' prices by cache tier
     (prices.usd_for_usage, reported with each response); input and output alone
-    understated Anthropic's cache and overstated DeepSeek's hits."""
-    if not buckets:
-        return None
-    total = 0.0
-    for b in buckets:
-        if b["estimated"] or b.get("usd") is None:
-            return None
-        total += b["usd"]
-    return total
+    understated Anthropic's cache and overstated DeepSeek's hits. #1299: one rule with a run's and a ledger
+    row's stored price (`usage_sink.priced`)."""
+    return usage_sink.priced(buckets)
 
 
 def _frame_models(buckets: list[dict]) -> list[dict]:

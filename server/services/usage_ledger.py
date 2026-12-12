@@ -73,9 +73,11 @@ def _build_rows(scope_name: str, conversation_id: str | None,
         # Review I1 alignment: the bucket's STICKY estimated flag is the truth —
         # a same-bucket estimate-then-real sequence leaves real-looking fields but
         # stays estimated. Fall back to the old None check if the flag is absent.
+        estimated = bool(b.get("estimated", tin is None))
+        # #1299: the bucket's dollars by cache tier (`usage_sink.priced`, one bucket); tokens_in leaves the cache out
         rows.append(UsageLedger(**common, model=b["model"], provider=b["provider"],
                                 tokens_in=tin, tokens_out=tout, tokens_total=total,
-                                tokens_estimated=bool(b.get("estimated", tin is None))))
+                                tokens_estimated=estimated, usd=usage_sink.priced([b])))
     return rows
 
 

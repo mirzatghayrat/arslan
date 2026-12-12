@@ -111,6 +111,20 @@ async def test_scope_writes_one_row_per_bucket(memdb):
     assert (b.tokens_in, b.tokens_out, b.tokens_total) == (10, 5, 15)
 
 
+async def test_scope_keeps_each_buckets_price_by_cache_tier(memdb):
+    """beta.4 (#1299 follow-up): a ledger row keeps its bucket's dollars (each response priced by cache tier), as
+    the chat footer sums them; its tokens_in is Anthropic's, cache left out. An estimated bucket keeps none."""
+    async with usage_ledger.scope("answer", "c1"):
+        usage_sink.report_detail(tokens_in=232, tokens_out=900, model="claude-x", provider="anthropic", usd=0.5,
+                                 input_total=2_100_232, cache_read=2_000_000, cache_write=100_000)
+        usage_sink.report_detail(tokens_in=232, tokens_out=900, model="claude-x", provider="anthropic", usd=0.25)
+        usage_sink.report_detail(tokens_in=None, tokens_out=None, model="gpt-y", provider="openai")
+        usage_sink.report(3000)
+    by_model = {r.model: r for r in await _rows(memdb)}
+    assert by_model["claude-x"].usd == pytest.approx(0.75)
+    assert by_model["gpt-y"].usd is None
+
+
 async def test_scope_single_blind_bucket_gets_estimated_total(memdb):
     """Stream-estimate path: the adapter reports the estimate ONLY via report()
     while detail gets a both-None bucket — the row must carry the estimate."""
