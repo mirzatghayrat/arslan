@@ -8,10 +8,11 @@ Two ways in, as Claude Code's Bash tool (https://code.claude.com/docs/en/tools-r
 A task is the same `terminal_exec.run` the foreground command was: the same gate decision, sandbox profile, proxy
 token and temp folder, all ended by that call's own cleanup when the process ends. Nothing in a repository is put back
 when it ends (#1266 row 12, #1267): a change the user makes to a repository's settings or hooks while it runs stays.
-What Arslan's check of its result says (`terminal_exec.explain`: HR-1's note when git couldn't change a protected file,
-which also makes the conversation's next `git add` or `commit` ask first) is in its end note, as it is beside a
-foreground command's output. Nothing is re-judged and nothing is widened by running longer. What this adds is bookkeeping: an id, a bounded log on disk, a life limit, a stop,
-the list the user sees, and what happens when it ends.
+When Arslan's check of its result (`terminal_exec.explain`) finds git couldn't change a protected file, HR-1's note,
+which also makes the conversation's next `git add` or `commit` ask first, is in its end note (`git_told`), as it is
+beside a foreground command's output. Nothing is re-judged and nothing is widened by running longer. What this adds
+is bookkeeping: an id, a bounded log on disk, a life limit, a stop, the list the user sees, and what happens when it
+ends.
 
 Life (Claude Code's numbers): a task a chat turn started or moved has no time limit; it runs until it ends, the user or
 the model stops it, its conversation is deleted, or Arslan quits. One started or moved where nobody sent the turn (a
@@ -203,7 +204,7 @@ class Task:
     life_s: int | None = None        # from the background start or the move; None: no limit
     group: int | None = None
     mode: str | None = None          # its sandbox, as terminal_exec reports it
-    note: str | None = None          # what Arslan's checks of its result said (`terminal_exec.explain`): in the end note
+    note: str | None = None          # HR-1's git note on its result (`git_told`): in the end note
     group_started: float | None = None
     cursor: int = 0
     future: asyncio.Future | None = field(default=None, repr=False)
@@ -426,7 +427,7 @@ async def _ended(task: Task) -> None:
     else:
         result = future.result() or {}
         task.exit_code = result.get("exit_code")
-        task.note = result.get("note") or None   # #1267 review 10: e.g. HR-1's git note, told as in the foreground
+        task.note = git_told(result)     # #1267 review 10: HR-1's git note, told as beside a foreground command
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
     task.log.close()
@@ -462,6 +463,17 @@ def how_it_ended(task: Task) -> str:
     if task.state == "failed":
         return f"it couldn't run on (after {ran})"
     return f"it ended with exit code {task.exit_code} after {ran}"
+
+
+def git_told(result: dict) -> str | None:
+    """HR-1's git note, when Arslan's check of the result (`terminal_exec.explain`) wrote one: the one git check that
+    runs when a background command ends (it also makes the conversation's next `git add` or `commit` ask first), so its
+    end note says it (#1267 review 10). Only that note, a fixed text: the result's other notes are written for a call
+    that returns (#1252's held-output note), and some name files or hosts unframed (#1267 review 11)."""
+    from server.services import command_sandbox
+    note = result.get("note") or ""
+    return next((told for told in (command_sandbox.git_note(git_config=True), command_sandbox.git_note())
+                 if told in note), None)
 
 
 def ended_note(task: Task) -> str:
