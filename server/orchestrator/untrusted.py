@@ -150,6 +150,11 @@ _LEADERS = frozenset({"sudo", "env", "command", "exec", "time", "nohup", "nice",
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _SEPARATORS = ";&|()\n"
 _SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+#: A script that runs a shell or an interpreter may run what it printed or wrote (`echo '...' | bash`, a heredoc
+#: written to t.py then `python3 t.py`): then no word is skipped as text only.
+_RUNS_TEXT = re.compile(r"(?:^|[\s|;&(`])(?:\S*/)?(?:ba|z|da|k)?sh(?=[\s;&|)`]|$)|(?:^|[\s|;&(`])(?:\S*/)?"
+                        r"(?:python[\d.]*|node|deno|bun|perl|ruby|php|osascript|source|eval|xargs)(?=[\s;&|)`]|$)"
+                        r"|(?:^|[;&|(]\s*)\.\s+\S")                  # `. ./env.sh`, not `grep x .`
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
 
 
@@ -225,10 +230,12 @@ def _head(words: list[str]) -> str:
     return ""
 
 
-def _runs(words: list[str]) -> list[str]:
+def _runs(words: list[str], skip_text: bool = True) -> list[str]:
     """The words of a simple command that may run or name what runs: all, except a text-only command's arguments and
     a `git commit` message."""
     head = _head(words)
+    if not skip_text:
+        return words
     if head in _TEXT_ONLY:
         return words[:words.index(next(w for w in words if w.rsplit("/", 1)[-1].lower() == head)) + 1]
     if head == "git" and "commit" in words:
@@ -244,29 +251,29 @@ def _runs(words: list[str]) -> list[str]:
     return words
 
 
-def _what_runs(command: str, depth: int = 0) -> tuple[list[list[str]], list[str], list[str]]:
+def _what_runs(command: str, depth: int = 0, skip_text: bool = True) -> tuple[list[list[str]], list[str], list[str]]:
     """The simple commands that may run in a command, in every nesting read (a quoted argument, `$(...)`, backticks),
     the text of them for the text rules, and the texts that didn't parse (read by main's rule)."""
-    text = _written_heredocs_out(command)
+    text = _written_heredocs_out(command) if skip_text else command
     commands, texts = [], []
     parsed = _simple_commands(text)
     if parsed is None:          # unparsable (an unbalanced quote, `$'...'`): main's text rule, on the whole text
         return [], [text], [text]
     unparsed = []
     for words in parsed:
-        words = _runs(words)
+        words = _runs(words, skip_text)
         commands.append(words)
         texts.append(" ".join(words))
         if depth < 4:
             for word in words:
                 if any(c in word for c in " \t\n;&|"):     # a quoted argument: `bash -c '...'`, `ssh host '...'`
-                    inner, inner_texts, inner_unparsed = _what_runs(word, depth + 1)
+                    inner, inner_texts, inner_unparsed = _what_runs(word, depth + 1, skip_text)
                     commands += inner
                     texts += inner_texts
                     unparsed += inner_unparsed
     if depth < 4:
         for match in _SUBSTITUTION.finditer(text):           # what runs in $(...) or backticks, even inside quotes
-            inner, inner_texts, inner_unparsed = _what_runs(match.group(1) or match.group(2) or "", depth + 1)
+            inner, inner_texts, inner_unparsed = _what_runs(match.group(1) or match.group(2) or "", depth + 1, skip_text)
             commands += inner
             texts += inner_texts
             unparsed += inner_unparsed
@@ -310,6 +317,8 @@ def _program_routes(words: list[str]) -> bool:
             return True
         if program in _NETCAT_VALUED and any(_loopback(a.strip("[]")) for a in _netcat_targets(program, args)):
             return True
+        if program in ("nc", "netcat") and any(a.startswith("-") and not a.startswith("--") and "x" in a for a in args):
+            return True                                  # nc -x: its proxy, whatever the value
         if program in _DB_CLIENTS and any(_loopback(h) for h in _db_hosts(args)):
             return True
     for match in _PROXY_SHORT.finditer(" ".join(words)):
@@ -319,9 +328,32 @@ def _program_routes(words: list[str]) -> bool:
     return False
 
 
+#: #1304 audit round 3: main's rule (#1299 as merged), kept unchanged as the floor: whatever it frames as web stays
+#: web, so the new reading only adds (in doubt, web); its skipping of text-only words can never undo a main positive.
+_MAIN_LOCAL_ROUTE = re.compile(
+    r"\b(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0)\b|\[?::1\]?(?![\w:])|\bsocks[45]h?://"
+    r"|\b(?:all|https?)_proxy\s*="
+    r"|\bssh\b[^|;&\n]*\s-[A-Za-z]*[DLR]"
+    r"|\bkubectl\b[^|;&\n]*\bport-forward\b", re.I)
+_MAIN_PROXY_FLAG = re.compile(r"(?:^|\s)(?:-x|--proxy|--preproxy|--socks[45]h?|--proxy1\.0)(?=[\s=]|$)")
+
+
+def _main_local_route(command: str) -> bool:
+    return bool(_MAIN_LOCAL_ROUTE.search(command) or _MAIN_PROXY_FLAG.search(command))
+
+
 def _names_a_local_route(command: str) -> bool:
+    """Main's rule (`_main_local_route`) or the #1304 reading of what runs (`_new_local_route`)."""
+    return _main_local_route(command) or _new_local_route(command)
+
+
+def _new_local_route(command: str) -> bool:
     from server.services import net_policy
-    commands, texts, unparsed = _what_runs(command)
+    command = command.replace("\\\n", " ")             # a backslash-newline continues the command
+    skip_text = not _RUNS_TEXT.search(command)
+    commands, texts, unparsed = _what_runs(command, skip_text=skip_text)
+    if not skip_text:
+        texts.append(command)                            # the text as written, quotes kept (a socket call's '0')
     if any(_NETWORK_COMMAND.search(text) for text in unparsed):
         return True
     if any(_program_routes(words) for words in commands):

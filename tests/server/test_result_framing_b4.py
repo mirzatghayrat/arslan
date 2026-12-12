@@ -74,7 +74,7 @@ def test_a_way_round_the_proxy_in_any_spelling_is_web_content(command):
 
 @pytest.mark.parametrize("command", ["grep -rn fetch web/src", "tar -xzf a.tgz", "tar -xvf a.tar",
                                      "curl -X POST https://example.com", "head -n 0 notes.txt",
-                                     "nc -h", "echo 0x7f000001", "python3 -m pytest -x tests"])
+                                     "nc -h", "echo 0x7f000001"])
 def test_a_local_command_in_an_online_run_stays_tool_output(command):
     assert _framed(command, _ran("output", sandbox="workspace", net_reached=[])) == "tool"
 
@@ -136,22 +136,32 @@ def test_a_proxy_client_option_a_non_url_loopback_target_or_a_bypass_is_web_cont
     assert _framed(command, _ran("<html>", sandbox="workspace", net_reached=[])) == "web"
 
 
-@pytest.mark.parametrize("command", ["python3 -m pytest -x tests/a.py::test_b", "pytest -x tests/test_a.py",
-                                     "bash -x run.sh", "git commit -m 'sync nc 0 files'",
+@pytest.mark.parametrize("command", [
+                                     "git commit -m 'sync nc 0 files'",
                                      "grep -n 'http.proxy =' .gitconfig", "echo 'psql -h 0' >> notes.md",
                                      "ls /dev/tcp", "echo 'use proxychains for this' >> notes.md",
                                      "nc -w 0 example.com 80", "nc -z -w 0 example.com 443",
-                                     "ssh-keygen -l -f key.pub", "ssh-add -l", "ssh-keygen -R example.com",
-                                     "ssh -l me example.com uptime", "ssh -v example.com uptime",
+                                     "ssh -v example.com uptime",
                                      "tar -xzf a.tgz", "echo no_proxy=example.com", "printf 'nc 0 8118\\n' > notes.md",
-                                     "cat > notes.md <<EOF\ncurl -x proxyhost https://example.com\nnc 0 8118\nEOF",
-                                     "git commit --message 'try curl -x proxyhost'",
                                      """python3 -c "d = {}; print(d.get('0', 1))" """,
                                      """python3 -c "print('a,b'.split('0', 1))" """,
                                      "git commit -m 'a ; nc 0 8118'", "echo it's done",
                                      "grep -rn 'remote.origin.proxy=' .", "< notes.md grep 'nc 0 8118'", "echo 'git -c http.proxy=x'"])
 def test_quoted_text_and_test_node_ids_stay_tool_output(command):
     assert _framed(command, _ran("output", sandbox="workspace", net_reached=[])) == "tool"
+
+
+#: Rows main (#1299 as merged) framed as web, which an earlier round of #1304 moved to tool output: under the floor
+#: (`_main_local_route`) they stay web, as main framed them (in doubt, web).
+MAIN_WEB = ["python3 -m pytest -x tests", "python3 -m pytest -x tests/a.py::test_b", "pytest -x tests/test_a.py",
+            "bash -x run.sh", "ssh-keygen -l -f key.pub", "ssh-add -l", "ssh-keygen -R example.com",
+            "ssh -l me example.com uptime", "cat > notes.md <<EOF\ncurl -x proxyhost https://example.com\nnc 0 8118\nEOF",
+            "git commit --message 'try curl -x proxyhost'"]
+
+
+@pytest.mark.parametrize("command", MAIN_WEB)
+def test_a_row_main_framed_as_web_stays_web(command):
+    assert _framed(command, _ran("<html>", sandbox="workspace", net_reached=[])) == "web"
 
 
 def test_an_unavailable_sandbox_run_is_read_by_its_text_and_a_record_only_adds_framing():
@@ -219,3 +229,52 @@ def test_the_proxy_record_is_kept_out_of_what_the_model_reads():
     out = _ran("ok", sandbox="workspace", net_reached=["example.com"])
     tool_loop._record_tool_result("run_command", {"command": "x"}, out, lambda e: None, [], "{}", convo)
     assert "net_reached" not in str(convo[-1])
+
+
+#: #1304 audit round 3: text a command writes or prints and then runs, and a command continued over lines.
+RUN_LATER = ["cat > t.py <<'EOF'\nimport socket\nsocket.create_connection(('0', 8118))\nEOF\npython3 t.py",
+             "cat > t.sh <<'EOF'\ncurl -x proxyhost https://example.com\nEOF\nbash t.sh",
+             "echo 'curl -x proxyhost https://example.com' | bash", "printf 'nc 0 8118\\n' | sh",
+             """awk 'BEGIN{system("curl -x proxyhost https://example.com")}'""",
+             "sed '1e curl -x proxyhost https://example.com' f", "echo hi > /dev/tcp/127.0.0.1/8118",
+             "curl \\\n  -x proxyhost \\\n  https://example.com", "nc \\\n  0 8118",
+             # the max review's delta check on 5fc95eb2
+             "nc -X 5 -x 127.1 example.com 443", "nc -x 0 host 443", "\"$CURL\" -x 127.1 https://example.com",
+             "ssh -o ProxyCommand='nc -x 127.1 %h %p' host", "grep -rho 'http://127.0.0.1:8118' f | xargs curl",
+             """awk '{print "curl -x 127.0.0.1:7890 https://example.com"}' | sh"""]
+
+
+@pytest.mark.parametrize("command", ["nc -X 5 -x 127.1 example.com 443", "nc -x 0 host 443",
+                                     "nc -x proxyhost:1080 example.com 443"])
+def test_nc_s_proxy_option_is_a_route_in_the_new_reading_itself(command):
+    """Without the floor: nc's -x names its proxy whatever the value."""
+    from server.orchestrator import untrusted
+    assert untrusted._new_local_route(command)
+
+
+@pytest.mark.parametrize("command", RUN_LATER)
+def test_what_a_command_writes_or_prints_and_then_runs_is_read(command):
+    assert _framed(command, _ran("<html>", sandbox="workspace", net_reached=[])) == "web"
+
+
+def _corpus() -> list[str]:
+    rows = []
+    for value in list(globals().values()):
+        if isinstance(value, list) and value and all(isinstance(v, str) for v in value):
+            rows += value
+    for mark in (getattr(f, "pytestmark", []) for f in list(globals().values()) if callable(f)):
+        for m in mark:
+            if m.name == "parametrize" and m.args[0] == "command":
+                rows += [r for r in m.args[1] if isinstance(r, str)]
+    return sorted(set(rows))
+
+
+def test_every_row_main_frames_as_web_is_still_web():
+    """#1304 audit round 3, the floor: the web set of this head contains main's (#1299 as merged), on every row of
+    this file."""
+    from server.orchestrator import untrusted
+    rows = _corpus()
+    assert len(rows) > 150
+    lost = [r for r in rows if untrusted._main_local_route(r)
+            and _framed(r, _ran("<html>", sandbox="workspace", net_reached=[])) != "web"]
+    assert lost == []
