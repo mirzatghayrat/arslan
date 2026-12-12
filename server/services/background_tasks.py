@@ -6,10 +6,11 @@ Two ways in, as Claude Code's Bash tool (https://code.claude.com/docs/en/tools-r
   unless it starts with `sleep`), and the call returns what it printed so far.
 
 A task is the same `terminal_exec.run` the foreground command was: the same gate decision, sandbox profile, proxy
-token and temp folder, all ended by that call's own cleanup when the process ends. No git check runs when it ends, and
-nothing in a repository is put back (#1266 row 12, #1267): a change the user makes to a repository's settings or hooks
-while it runs stays. Nothing is re-judged and
-nothing is widened by running longer. What this adds is bookkeeping: an id, a bounded log on disk, a life limit, a stop,
+token and temp folder, all ended by that call's own cleanup when the process ends. Nothing in a repository is put back
+when it ends (#1266 row 12, #1267): a change the user makes to a repository's settings or hooks while it runs stays.
+What Arslan's check of its result says (`terminal_exec.explain`: HR-1's note when git couldn't change a protected file,
+which also makes the conversation's next `git add` or `commit` ask first) is in its end note, as it is beside a
+foreground command's output. Nothing is re-judged and nothing is widened by running longer. What this adds is bookkeeping: an id, a bounded log on disk, a life limit, a stop,
 the list the user sees, and what happens when it ends.
 
 Life (Claude Code's numbers): a task a chat turn started or moved has no time limit; it runs until it ends, the user or
@@ -202,6 +203,7 @@ class Task:
     life_s: int | None = None        # from the background start or the move; None: no limit
     group: int | None = None
     mode: str | None = None          # its sandbox, as terminal_exec reports it
+    note: str | None = None          # what Arslan's checks of its result said (`terminal_exec.explain`): in the end note
     group_started: float | None = None
     cursor: int = 0
     future: asyncio.Future | None = field(default=None, repr=False)
@@ -318,8 +320,9 @@ def kept_from_background() -> str | None:
     """Why a command of this call may not outlive it (named in the module's docstring), or None."""
     from server.services import terminal_exec
     if terminal_exec.GIT_CONFIG.get():
-        return ("under the git_config permission a command can't keep running: the permission to change the "
-                "repository's settings is for this one call, and nothing it starts may run on after it")
+        return ("under the git_config permission a command can't keep running: the permission holds for this "
+                "conversation, but each command's lift of the repository's settings is for its one call, and nothing "
+                "it starts may run on after it")
     if terminal_exec.UNREAD.get():
         return "Arslan can't read this command, so nothing it starts may outlive the call"
     if terminal_exec.OPEN_ONCE.get() is not None:
@@ -423,6 +426,7 @@ async def _ended(task: Task) -> None:
     else:
         result = future.result() or {}
         task.exit_code = result.get("exit_code")
+        task.note = result.get("note") or None   # #1267 review 10: e.g. HR-1's git note, told as in the foreground
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
     task.log.close()
@@ -463,7 +467,8 @@ def how_it_ended(task: Task) -> str:
 def ended_note(task: Task) -> str:
     where = (f"Its whole output is in {task.log.path} (read it with read_file)." if task.log.path is not None
              else "Its output wasn't saved to a file.")
-    return f"Background command {task.id} (`{task.summary}`): {how_it_ended(task)}. {where}"
+    said = f" {task.note}" if task.note else ""
+    return f"Background command {task.id} (`{task.summary}`): {how_it_ended(task)}.{said} {where}"
 
 
 def _duration(seconds: float) -> str:

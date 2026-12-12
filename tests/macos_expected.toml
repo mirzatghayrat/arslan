@@ -376,6 +376,13 @@ markers = 6
 cases = 30
 xfail = 0
 
+# #1267 (the audit's property (a) after #1271): a git refusal in a background command, run or moved there, is in its end
+# note, which needs seatbelt to refuse the protected file.
+["server/test_background_git_1267.py"]
+markers = 1
+cases = 2
+xfail = 0
+
 # L6 (#1266): the crash record and its boot sweep read process start times from libproc.
 ["server/test_background_tasks_1266.py"]
 markers = 2
