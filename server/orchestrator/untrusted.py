@@ -99,18 +99,59 @@ def _command_online(args: dict | None, result: dict | None) -> bool:
 
 
 #: #1299 (choice B): what in a command's text names a way to the network round Arslan's proxy. Case-insensitive: a
-#: loopback address, a proxy URL scheme, a proxy variable assignment, an ssh tunnel, a kubectl port-forward.
+#: loopback address as usually written, a proxy URL scheme, a proxy variable assignment, a git proxy setting
+#: (`-c http.proxy=…`, `https.<url>.proxy=…`), an ssh tunnel, a kubectl port-forward. Other spellings of a loopback
+#: target are read as hosts (`_loopback_named`).
 _LOCAL_ROUTE = re.compile(
-    r"\b(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0)\b|\[?::1\]?(?![\w:])|\bsocks[45]h?://"
+    r"\b(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0)\b|\[?::1\]?(?![\w:])|\bsocks[45]a?h?://"
     r"|\b(?:all|https?)_proxy\s*="
+    r"|\bhttps?(?:\.\S*?)?\.proxy\s*="
     r"|\bssh\b[^|;&\n]*\s-[A-Za-z]*[DLR]"
     r"|\bkubectl\b[^|;&\n]*\bport-forward\b", re.I)
-#: Proxy flags, case-sensitive (curl's -X is the request method, not -x the proxy).
-_PROXY_FLAG = re.compile(r"(?:^|\s)(?:-x|--proxy|--preproxy|--socks[45]h?|--proxy1\.0)(?=[\s=]|$)")
+#: Proxy options, case-sensitive (curl's -X is the request method, not -x the proxy). Long ones: curl's --proxy,
+#: --preproxy, --proxy1.0 and --socks4/4a/5/5h (and -hostname), npm's and pip's --proxy, --https-proxy, --http-proxy.
+_PROXY_FLAG = re.compile(r"(?:^|\s)--(?:(?:https?-|pre)?proxy(?:1\.0)?|socks(?:4a?|5h?)(?:-hostname)?)(?=[\s=]|$)")
+#: The short -x, alone or ending a joined cluster (`-sx`), with its value apart or attached (`-x127.0.0.1:7890`,
+#: `-xlocalhost:7890`). Only with a value that reads as a proxy (a host:port or URL, or a variable), so `tar -xzf`,
+#: `pytest -x tests` and `bash -x run.sh` stay local.
+_PROXY_SHORT = re.compile(r"(?:^|\s)-[A-Za-z]*x(?:\s+)?(?:\$\S+|[^\s-]\S*:\S*)")
+#: netcat and its kin, whose target is a bare host (`nc 0 8118`, `nc 127.1 8118`), not a URL.
+_NETCAT = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:nc|ncat|netcat|telnet|socat)\s+([^;&|\n]*)")
+
+
+def _loopback(host: str | None) -> bool:
+    """A host on this Mac: a loopback or unspecified address in any spelling `net_policy.normalize` reads (0, 127.1,
+    2130706433, 0x7f000001, [0:0:0:0:0:0:0:1]), or localhost and a name under it."""
+    import ipaddress
+
+    from server.services import net_policy
+    name = net_policy.normalize(host) if host else None
+    if name is None:
+        return False
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
+
+
+def _loopback_named(command: str) -> bool:
+    """beta.4 follow-up to #1299: a loopback target the command names in any spelling: a host as outside content's
+    hosts are read (`net_policy.hosts_in`: URLs, bare addresses), or a netcat-style command's bare target."""
+    from server.services import net_policy
+    if any(_loopback(host) for host in net_policy.hosts_in(command)):
+        return True
+    for match in _NETCAT.finditer(command):
+        if any(_loopback(word.strip("'\"[]")) for word in match.group(1).split() if not word.startswith("-")):
+            return True
+    return False
 
 
 def _names_a_local_route(command: str) -> bool:
-    return bool(_LOCAL_ROUTE.search(command) or _PROXY_FLAG.search(command))
+    return bool(_LOCAL_ROUTE.search(command) or _PROXY_FLAG.search(command) or _PROXY_SHORT.search(command)
+                or _loopback_named(command))
 
 
 def _reached_sites(result: dict | None) -> bool:

@@ -52,6 +52,33 @@ def test_an_online_sandbox_run_with_an_empty_record_and_no_named_route_is_tool_o
     assert _framed(command, _ran("output", sandbox="workspace", net_reached=[])) == "tool"
 
 
+SPELLED_ROUTES = ["curl http://0:3000/feed", "curl http://127.1:3000", "curl http://2130706433:3000",
+                  "curl http://0x7f000001:3000", "curl http://[0:0:0:0:0:0:0:1]:8000", "nc 0 8118", "nc 127.1 8118",
+                  "ncat -v 0x7f.1 8118", """node -e "fetch('http://0:3000').then(r => r.text())" """,
+                  "curl -sx 0:1080 https://example.com", "curl -sx127.0.0.1:1080 https://example.com",
+                  "curl --socks5-hostname 0:1080 https://example.com", "curl --socks4a 127.1:1080 https://example.com",
+                  "git -c http.proxy=http://127.1:7890 clone https://example.com/r.git",
+                  "git -c https.proxy=socks5h://0:1080 fetch", "git -c http.proxy=$PROXY clone https://example.com/r.git",
+                  "curl -x127.0.0.1:7890 https://example.com", "curl -xlocalhost:7890 https://example.com",
+                  "npm --https-proxy=$P install", "npm --proxy=http://0:8080 ci", "pip install --proxy $P x",
+                  "curl http://app.localhost:3000/"]
+
+
+@pytest.mark.parametrize("command", SPELLED_ROUTES)
+def test_a_way_round_the_proxy_in_any_spelling_is_web_content(command):
+    """beta.4 follow-up to #1299: a loopback target in any spelling (as `net_policy.hosts_in` and `normalize` read
+    it), a bare netcat target, a proxy flag with its value attached or in a joined short-flag cluster, a git proxy
+    setting, a package manager's proxy option."""
+    assert _framed(command, _ran("<html>", sandbox="workspace", net_reached=[])) == "web"
+
+
+@pytest.mark.parametrize("command", ["grep -rn fetch web/src", "tar -xzf a.tgz", "tar -xvf a.tar",
+                                     "curl -X POST https://example.com", "head -n 0 notes.txt",
+                                     "nc -h", "echo 0x7f000001", "python3 -m pytest -x tests"])
+def test_a_local_command_in_an_online_run_stays_tool_output(command):
+    assert _framed(command, _ran("output", sandbox="workspace", net_reached=[])) == "tool"
+
+
 def test_an_unavailable_sandbox_run_is_read_by_its_text_and_a_record_only_adds_framing():
     """#1299 review: a run whose sandbox was unavailable ran unconfined, so its empty record proves nothing."""
     assert _framed("curl -s https://example.com", _ran("<html>", sandbox="unavailable", net_reached=[])) == "web"
