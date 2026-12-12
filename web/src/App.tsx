@@ -293,8 +293,8 @@ export default function App() {
       type: 'user_message',
       content: text,
       ...(attached?.context ? { attached_context: attached.context, attached_names: attached.names } : {}),
-      // Real image blocks, not text. They participate in THIS turn only
-      // (decision ③A) — history keeps a "[图片:name]" placeholder.
+      // Real image blocks, not text. D4 (v0.1.66 beta.4): the server saves them with the conversation
+      // and sends the newest ones again on later turns; the transcript shows the file's name.
       ...(attached?.images?.length ? { images: attached.images } : {}),
       // SIDE-2 follow-up (PR 952): a quote brought back from this side chat is in it.
       ...sideChatField(opts),

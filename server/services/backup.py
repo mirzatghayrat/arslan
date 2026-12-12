@@ -23,6 +23,10 @@ MAX_FILE = 512 * 1024 * 1024
 MAX_TOTAL = 2 * 1024 * 1024 * 1024
 MAX_FILES = 10_000
 ASSET_DIRS = ("artifacts", "spawns", "skill_scripts", "uploads")
+#: D4 (v0.1.66 beta.4): the pictures pasted into chats (server/services/pasted_images.py). Left out of the upgrade
+#: backup (migrations never touch them) and, when they would pass this backup's limits, out of a regular one with a
+#: note, so a large picture folder never stops a backup, or the app's start after an upgrade.
+OPTIONAL_DIRS = ("uploads",)
 
 
 def _digest(data: bytes) -> str:
@@ -82,8 +86,10 @@ def _restore_language_hint(staged: Path) -> None:
 
 
 def create(data_dir: Path, destination: Path, *, db_path: Path | None = None,
-           spawns_dir: Path | None = None) -> dict:
-    """Caller must stop the app; archive contains private data but not the key."""
+           spawns_dir: Path | None = None, include_uploads: bool = True) -> dict:
+    """Caller must stop the app; archive contains private data but not the key.
+    `include_uploads`: False for the upgrade backup (`OPTIONAL_DIRS`). The result's `skipped` names a folder left out
+    because it would pass the limits, with the reason, and so does the manifest's `excluded`."""
     data_dir, destination = data_dir.resolve(), destination.absolute()
     source_db = (db_path or data_dir / "arslan.db").resolve()
     if not source_db.is_file():
@@ -94,6 +100,7 @@ def create(data_dir: Path, destination: Path, *, db_path: Path | None = None,
                 "restore_requires": "original ARSLAN_SECRET_KEY; app stopped",
                 "excluded": ["sandbox_env", "shell_workspace", "shell_ca", "access tokens", "external secret"]}
     total = 0
+    skipped: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="arslan-backup-") as tmp:
         snapshot = Path(tmp) / "arslan.db"
         with closing(sqlite3.connect(f"{source_db.as_uri()}?mode=ro", uri=True)) as src:
@@ -118,17 +125,37 @@ def create(data_dir: Path, destination: Path, *, db_path: Path | None = None,
 
             add("arslan.db", snapshot)
             for directory in ASSET_DIRS:
+                optional = directory in OPTIONAL_DIRS
+                if optional and not include_uploads:
+                    manifest["excluded"].append(directory)
+                    continue
                 root = Path(spawns_dir) if directory == "spawns" and spawns_dir else data_dir / directory
                 if root.is_symlink():
+                    if optional:
+                        skipped.append({"folder": directory, "reason": "it is a link"})
+                        continue
                     raise ValueError("backup asset directory is a symlink")
                 if not root.exists():
                     continue
                 root = root.resolve()
+                files = []
                 for path in root.rglob("*"):
                     if path.is_symlink():
+                        if optional:
+                            continue        # never followed, never fatal: a picture folder is never a link
                         raise ValueError("backup refuses symlink assets")
                     if path.is_file():
-                        add(f"{directory}/{path.relative_to(root).as_posix()}", path)
+                        files.append(path)
+                if optional:
+                    sizes = [p.stat().st_size for p in files]
+                    if (len(manifest["files"]) + len(files) > MAX_FILES or total + sum(sizes) > MAX_TOTAL
+                            or any(size > MAX_FILE for size in sizes)):
+                        skipped.append({"folder": directory, "reason": "over the backup's size or file-count limit",
+                                        "files": len(files), "bytes": sum(sizes)})
+                        continue
+                for path in files:
+                    add(f"{directory}/{path.relative_to(root).as_posix()}", path)
+            manifest["excluded"] += [f"{skip['folder']} ({skip['reason']})" for skip in skipped]
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, sort_keys=True))
         # Exclusive create: never replace a previous backup even after a race.
         with destination.open("xb") as output, archive.open("rb") as source:
@@ -136,7 +163,8 @@ def create(data_dir: Path, destination: Path, *, db_path: Path | None = None,
             shutil.copyfileobj(source, output)
             output.flush()
             os.fsync(output.fileno())
-    return {"files": len(manifest["files"]), "bytes": total, "secret_included": False}
+    return {"files": len(manifest["files"]), "bytes": total, "secret_included": False,
+            **({"skipped": skipped} if skipped else {})}
 
 
 def restore(archive: Path | BinaryIO, destination: Path, *, deletion_manifest: bytes | None = None,

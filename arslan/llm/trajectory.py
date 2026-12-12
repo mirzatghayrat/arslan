@@ -129,8 +129,24 @@ def keep_latest_images(messages: list[dict], keep: int = IMAGES_KEPT) -> int:
     return dropped
 
 
+def _content_images(message: dict) -> int:
+    """Pictures in a message's own content: a pasted one, this turn's or one sent again from an earlier turn (D4)."""
+    content = message.get("content")
+    return sum(1 for b in content if isinstance(b, dict) and b.get("type") == "image") \
+        if isinstance(content, list) else 0
+
+
 def image_count(messages: list[dict]) -> int:
-    return sum(len(m.get("_images") or ()) for m in messages)
+    return sum(len(m.get("_images") or ()) + _content_images(m) for m in messages)
+
+
+def _without_image_data(message: dict) -> dict:
+    """For measuring (`to_legacy(images=False)`): each picture in the content as a short stub, never its base64, which
+    would count a pasted screenshot as a megabyte of text and push the rest of the history out."""
+    if not _content_images(message):
+        return message
+    return {**message, "content": [{"type": "text", "text": "[image]"} if isinstance(b, dict) and b.get("type") == "image"
+                                   else b for b in message["content"]]}
 
 
 def is_call_group_start(message: dict) -> bool:
@@ -245,8 +261,8 @@ def to_legacy(messages: list[dict], *, images: bool = True) -> list[dict]:
                     {"tool": head["name"], "args": {}})})
                 out.append({"role": "user", "content": _with_images(_legacy_result(head), head, images)})
             else:
-                out.append({k: v for k, v in head.items() if not k.startswith("_")
-                            and not (k == "tool_calls" and not v)})
+                out.append({k: v for k, v in (head if images else _without_image_data(head)).items()
+                            if not k.startswith("_") and not (k == "tool_calls" and not v)})
             continue
         results = group[1:]
         continuation = head.get("_continuation") or {}
