@@ -164,6 +164,15 @@ markers = 1
 cases = 1
 xfail = 0
 
+# 0.1.66-beta.3 #1266, listening in the sandbox: an http.server serves on loopback, in and out of the sandbox, and every
+# TCP/UDP bind works online but a Unix-socket bind doesn't (2 bases x 2); offline refuses every bind (1); the cost, a
+# wildcard or LAN bind reached at this Mac's LAN address (1); a listener's process still can't connect to a public
+# address directly (2), nor to Arslan's ports or a system proxy's (2); through run_command, out only through the proxy (1).
+["server/sbx/test_listening_1266.py"]
+markers = 8
+cases = 13
+xfail = 0
+
 # 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy
 # refuses it (1 case); the CONTROL with `net_policy.owns` forced lets the same token through (1 case).
 ["server/sbx/test_procargs_token_1214.py"]
@@ -199,9 +208,10 @@ cases = 9
 xfail = 0
 
 # SBX-2: 75 kernel assertions and 222 measurement rows (297 collected); -17 when the any-declared mode was deleted.
+# 0.1.66 #1266: the listener gate became listening (online) plus `test_offline_refuses_every_bind` (+1).
 ["server/sbx/test_sbx2_kernel.py"]
-markers = 10
-cases = 58
+markers = 11
+cases = 59
 xfail = 0
 
 # SBX-2 port follow-ups: one compile check for each of proxy and port-22.
@@ -211,9 +221,10 @@ cases = 2
 xfail = 0
 
 # SBX-3p: 58 commands denial cases (63; +12 in #654; then SBX-6 retired the any-declared mode), real since SBX-3a.
+# 0.1.66 #1266: + offline still refuses every bind under the commands preset (1 case).
 ["server/sbx/test_sbx3_commands.py"]
-markers = 14
-cases = 58
+markers = 15
+cases = 59
 xfail = 0
 
 # Step 5: six ran, including five strict xfails for probe-confirmed unavailable controls:
@@ -405,6 +416,12 @@ xfail = 0
 ["server/test_cache_areas_1190.py"]
 markers = 9
 cases = 9
+xfail = 0
+
+# v0.1.66 (#1264): a command that chmods its own cache area to 000 doesn't stop the next one, under real seatbelt.
+["server/test_cache_mode_1264.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.

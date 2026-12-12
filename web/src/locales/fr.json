@@ -1535,7 +1535,7 @@
     "askForNow": "Demander à chaque étape (pour l’instant)",
     "fallbackBanner": "Demande à chaque étape pour l’instant : {{reason}} Revient tout seul à « Demander seulement si risqué ».",
     "reasonSandboxOff": "le bac à sable ne tourne pas.",
-    "reasonNoCheckpoint": "Arslan ne peut pas enregistrer de point de restauration de ce dossier (trop de fichiers ou trop volumineux), les modifications ne pourraient donc pas être annulées.",
+    "undoOffBanner": "Les modifications dans ce dossier ne peuvent pas être annulées : Arslan ne peut pas en enregistrer de point de contrôle (trop de fichiers ou trop volumineux, un autre disque, ou peu d’espace libre). Les étapes s’exécutent toujours selon votre mode.",
     "reasonHomeFolder": "le dossier de travail est tout votre dossier personnel.",
     "start": "Démarrer",
     "startsIn": "Démarre en {{mode}}",

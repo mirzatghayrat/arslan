@@ -22,8 +22,7 @@ macos = pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-o
 #: The base's rules that no parameter changes, in its order.
 FIXED = ["(version 1)", "(deny default)", "(allow process-exec process-fork)", "(allow signal (target same-sandbox))",
          "(allow process-info* (target self))", "(allow sysctl-read)", "(allow user-preference-read)",
-         "(allow pseudo-tty)", "(deny network-bind network-inbound)", "(deny appleevent-send)",
-         "(deny user-preference-write)"]
+         "(allow pseudo-tty)", "(deny appleevent-send)", "(deny user-preference-write)"]
 
 
 def _block(text: str) -> list[str]:
@@ -58,7 +57,7 @@ def test_the_base_block_is_byte_identical_in_every_preset(home):
 
 
 _PARAMETERISED = ("(allow file-read* file-write-data ", "(allow file-ioctl ", "(allow mach-lookup ",
-                  "(allow network-outbound ", "(deny network")
+                  "(allow network-outbound ", "(allow network-bind ", "(deny network")   # #1266: binds by mode
 
 
 def test_the_bases_parameterised_lines_match_too(home):
@@ -147,7 +146,7 @@ def test_mcp_closes_the_protected_paths_after_its_grants_and_reopens_its_own_fol
     # SBX-5's CAP6b and cache write denials follow it, last.
     assert f'(allow file-read* file-write* file-map-executable (subpath "{root.resolve()}"))' in lines[protected:]
     assert '(allow network-outbound (remote tcp "localhost:41000"))' in text            # declared: the proxy (SBX-6)
-    assert '(deny network-outbound (remote tcp "localhost:8741"))' in text and '"*:*"' not in text
+    assert '(deny network-outbound (remote tcp "localhost:8741"))' in text and 'remote tcp "*:*"' not in text
     off = capability_sandbox.profile(root=root, folders=[], network=False, read=[])
     assert "(deny network*)" in off and '"*:*"' not in off
 
