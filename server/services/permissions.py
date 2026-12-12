@@ -1015,7 +1015,9 @@ def _full_access_runs(req: Request) -> bool:
         # design A (audit P1; the coordinator's decision of 2026-12-12): a line that deletes or removes files is the
         # mode's to answer only when it is one plain delete whose every target is inside the working folder, by
         # identity (`_placed_inside`); any other keeps its card, in the sandbox too, as on main
-        if _removes_files(detail, rules) and not _placed_inside(detail, CARD_WORK_FOLDER.get()):
+        named = rules | (set(req.target[len("rules:"):].split("|")) if isinstance(req.target, str)
+                         and req.target.startswith("rules:") else set())     # the card's own rule list, too
+        if _removes_files(detail, named) and not _placed_inside(detail, CARD_WORK_FOLDER.get()):
             return False
     except Exception:  # noqa: BLE001 — fails closed: a reading that breaks asks
         return False

@@ -158,11 +158,12 @@ async def test_a_go_rule_shows_no_card_only_where_the_run_is_confined(gate, comm
 
 
 def test_full_access_answers_a_go_rule_outside():
-    """#1266 row 4 (the user's decision of 2026-12-12): Full access answers a command's layer ② rules, outside too."""
-    for rules in (["force-kill"], ["delete-outside"]):
+    """#1266 row 4 (the user's decision of 2026-12-12): Full access answers a command's layer ② rules, outside too,
+    except a delete it can't place inside the working folder (design A), which keeps its card."""
+    for rules, answered in ((["force-kill"], True), (["delete-outside"], False)):
         request = permissions.Request(kind="outside", target="*", title="t", detail="kill -9 4242",
                                       frame={"rules": rules})
-        assert permissions._widened(request, "full_access"), rules
+        assert permissions._widened(request, "full_access") is answered, rules
 
 
 async def test_a_go_rule_with_another_rule_keeps_the_card(gate):
