@@ -90,6 +90,18 @@ class ArslanMessage(Base):
     # sub-session's brief, the commander's words in the user's role (sub_sessions.BRIEF_SOURCE). SIDE-2: "side_back" for
     # a side chat's reply brought back carrying outside content (side_chats.BACK_SOURCE).
     source = Column(String(20), nullable=True)
+    # T1 (0108): on an answer, what its turn's tool calls returned, as the model was shown it (turn_tools.results,
+    # JSON, capped per result and per turn). The history replays it while the conversation fits; compaction drops it
+    # for the turns it folds (memory.maybe_compact). NULL: no calls, a row from before 0108, or folded.
+    tool_results = Column(Text, nullable=True)
+    # T1b (0108): on an answer, its turn's messages as the provider got them (server/orchestrator/turn_replay.py, JSON),
+    # replayed byte for byte to the same endpoint and model; dropped with tool_results when compaction folds the turn.
+    native_turn = Column(Text, nullable=True)
+    # T1b (0108): that turn's receipt alone (turn_replay.turn_receipt: ids, versions, hashes; no text), which a deleted
+    # memory or practice is matched against (turn_replay.forget) without reading the stored messages.
+    # Set together with native_turn, only through turn_replay.stored_columns (memory.add_message's Core insert skips
+    # ORM hooks); every other write clears both.
+    native_receipt = Column(Text, nullable=True)
 
 
 class ArslanSummary(Base):

@@ -49,6 +49,9 @@ class TurnRequest:
     # job sets both (`arslan.background_body`, L7-3), and `tool_batch` reads its K9b box by the steer key.
     goal: GoalSpec | None = None
     steer_key: str | None = None     # a goal job's own K9b key (its job id), so chat messages never land in it
+    # T1b (turn_replay): what this chat turn's context carried from the stores (ids, versions, hashes), stored with the
+    # turn for its native replay and checked against by the earlier turns sent natively; None: none are.
+    turn_receipt: dict | None = None
 
 
 @dataclass(slots=True)
@@ -60,6 +63,9 @@ class TurnState:
     `own_folder`, `ws_root`, `offline_note` and `can_save` come from the table the turn opened with, and a table read
     again mid-turn doesn't change them."""
     tool_trace: list[dict] = field(default_factory=list)
+    # T1b (turn_replay): the model's own answer as the trajectory keeps it (its continuation), for the next turns'
+    # native replay; None where there is none.
+    final_reply: dict | None = None
     recalled_lessons: list[dict] = field(default_factory=list)
     ws_root: Any = None
     started: float = 0.0
