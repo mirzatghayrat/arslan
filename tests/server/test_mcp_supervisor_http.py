@@ -148,7 +148,10 @@ REDIRECTS = [
     # (case, status, Location, the address the line names)
     ("307-elsewhere", 307, "https://u:pw@other.example.test/mcp?k=v#f", "https://other.example.test/mcp"),
     ("302-post-same-origin", 302, "/v2/mcp", "https://mcp.example.test/v2/mcp"),
-    ("308-downgrade", 308, "http://mcp.example.test/mcp/", "https://mcp.example.test/mcp/"),
+    ("308-downgrade", 308, "http://mcp.example.test/mcp/",
+     "https://mcp.example.test/mcp/ (it pointed to http://mcp.example.test/mcp/, plain HTTP)"),
+    ("307-scheme-no-host", 307, "http:/v3", "https://mcp.example.test/v3 (it pointed to "
+     "http://mcp.example.test/v3, plain HTTP)"),
 ]
 
 
@@ -166,14 +169,22 @@ async def test_a_redirect_the_sdk_does_not_follow_names_the_address_to_use(
     first, _, below = row.last_error.partition("\n")
     assert (result.state, row.state) == ("parked", "parked"), row.last_error
     assert first == (f"the MCP URL redirects to another address (HTTP {code}), which Arslan does not "
-                     "follow — set the URL to the one below")
-    assert below.split("\n")[0].startswith(f"use: {use}")
+                     "follow — use the address in Capabilities")
+    assert below.split("\n")[0] == f"use: {use}"
     assert sm.safe_reason(row.last_error) == first and "example.test" not in first
     assert "k=v" not in row.last_error and "pw" not in row.last_error and session.manager.cached(1) is None
 
 
-async def test_a_redirect_with_no_address_is_still_named_by_its_status(sup, monkeypatch):
+NO_OTHER_ADDRESS = [
+    ("no-location", _answer(307)),
+    ("loop", _redirect(307, URL)),                         # cut off at max_redirects: the URL already set
+    ("not-http", _redirect(307, "ftp://files.example.test/mcp")),
+]
+
+
+@pytest.mark.parametrize("case, handler", NO_OTHER_ADDRESS, ids=[c[0] for c in NO_OTHER_ADDRESS])
+async def test_a_redirect_with_no_other_address_to_give_is_still_named_by_its_status(sup, monkeypatch, case, handler):
     await _seed(sup.maker, 1, transport="http", url=URL, command="")
-    _serve(monkeypatch, _answer(307))
+    _serve(monkeypatch, handler)
     result = await sup.restart(1)
-    assert result.state == "failed" and result.last_error.startswith("the MCP URL answered HTTP 307")
+    assert result.state == "failed" and result.last_error.split("\n")[0] == "the MCP URL answered HTTP 307"

@@ -195,18 +195,24 @@ def _missing_line(err: BaseException, server: dict) -> str:
     return f"command `{name}` not found — install it, or give its full path"
 
 
-def _redirect_line(response: httpx.Response) -> str:
-    """The line for a redirect the SDK left unfollowed, and below it the address to use instead:
-    where it points, without userinfo, query or fragment (as the SDK names it), and its https form
-    when it points from https to plain http (the SDK never downgrades; a TLS-terminating proxy
-    in front of the server usually causes that)."""
+def _redirect_line(response: httpx.Response) -> str | None:
+    """The line for a redirect the SDK left unfollowed, and below it the address to use instead, or
+    None when there is no other address to give (it points back where it came from, or somewhere
+    that isn't http(s)). The address is the one the SDK names (`redirect_location`): where httpx
+    would go next, without userinfo, query or fragment; in its https form when it points from https
+    to plain http (the SDK never downgrades; a TLS-terminating proxy in front of the server usually
+    causes that)."""
     sent = response.request.url
-    to = sent.join(response.headers["Location"]).copy_with(userinfo=b"", query=None, fragment=None)
-    line = (f"{REDIRECT_PREFIX} (HTTP {response.status_code}), which Arslan does not follow — set the "
-            "URL to the one below")                     # within `safe_reason`'s 120 characters
-    if sent.scheme == "https" and to.scheme == "http":
-        return f"{line}\nuse: {to.copy_with(scheme='https')} (it pointed to {to}, plain HTTP)"
-    return f"{line}\nuse: {to}"
+    nxt = response.next_request.url if response.next_request is not None else sent.join(response.headers["Location"])
+    to = nxt.copy_with(userinfo=b"", query=None, fragment=None)
+    if to.scheme not in ("http", "https") or not to.host:
+        return None
+    use = to.copy_with(scheme="https") if sent.scheme == "https" and to.scheme == "http" else to
+    if use == sent.copy_with(userinfo=b"", query=None, fragment=None):
+        return None                       # a loop cut off at `max_redirects`: no other address to give
+    line = (f"{REDIRECT_PREFIX} (HTTP {response.status_code}), which Arslan does not follow — use the "
+            "address in Capabilities")             # within `safe_reason`'s 120 characters
+    return f"{line}\nuse: {use}" + (f" (it pointed to {to}, plain HTTP)" if use != to else "")
 
 
 def classify(exc: BaseException, *, server: dict, non_json: int, budget_s: float) -> tuple[str, str]:
@@ -243,8 +249,10 @@ def classify(exc: BaseException, *, server: dict, non_json: int, budget_s: float
         return "parked", (f"the URL did not answer as an MCP endpoint (HTTP {code}) — check the "
                           "path, often /mcp")
     # 3a a redirect the SDK did not follow: retrying gets the same answer, so it waits for the URL to change
-    if http and status is not None and status.response.has_redirect_location:
-        return "parked", _redirect_line(status.response)
+    redirect = _redirect_line(status.response) if http and status is not None and \
+        status.response.has_redirect_location else None
+    if redirect is not None:
+        return "parked", redirect
     # 3b any other HTTP answer: a server error retries like an unreachable URL; the rest name it
     if http and status is not None:
         code = status.response.status_code
