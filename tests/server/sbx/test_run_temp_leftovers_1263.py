@@ -328,7 +328,12 @@ open(pidfile, "w").write(str(child.pid))
 
 @pytest.mark.macos
 @macos
-async def test_a_shell_loop_a_server_started_in_its_own_session_keeps_the_folder_by_its_working_folder(work):
+async def test_a_shell_loop_a_server_started_in_its_own_session_keeps_the_folder_by_its_working_folder(
+        work, monkeypatch):
+    """The property holds on every macOS: kept while the loop lives, removed once it's gone. Which identity finds it
+    is the runner's: this Mac hides `/bin/sh`'s environment, CI's macOS runner (run 48930519287) reads it, so the loop
+    is found by its TMPDIR there. The second half hides the environment on every runner, so the working folder alone
+    is what keeps it."""
     folder, leftover = work
     (folder / "spawner.py").write_text(SPAWNER)
     one = leftover("sh-loop")
@@ -337,7 +342,14 @@ async def test_a_shell_loop_a_server_started_in_its_own_session_keeps_the_folder
                folder, 6320)
     path = run_temp.folder(6320)
     pid = int(one.pidfile.read_text())
-    assert leftover_processes._tmpdir(pid) is None and run_temp._held(path) is False      # neither of the others
+    assert run_temp._held(path) is False                # Python's subprocess passed no hold on
+    seen = run_temp._Uses().why(path) or ""
+    if leftover_processes._tmpdir(pid) is None:
+        assert seen.endswith(", working folder)"), seen
+    else:                                               # this runner reads the shell's environment
+        assert seen.endswith(", TMPDIR)"), f"gives {seen!r}, before the working folder"
+    monkeypatch.setattr(leftover_processes, "_tmpdir", lambda _pid: None)     # as where macOS hides it
+    assert (run_temp._Uses().why(path) or "").endswith(", working folder)")   # the loop or its `sleep`
     run_temp.finish(6320)
     assert path.is_dir(), "removed under a live shell loop working in it"
     await _writes_on(one)
