@@ -203,3 +203,43 @@ async def test_tools_are_serialized_and_the_cached_system_prefix_survives():
     assert resp.content == "ok"
     assert [t["name"] for t in captured["payload"]["tools"]] == ["web_search"]
     assert captured["payload"]["system"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+# A pasted picture on Claude's native request path (bug: the user's image was translated twice and the
+# second pass raised KeyError('mime_type'), so the request never left Arslan and the picture was lost).
+
+def _native_user_turn_with_image(p):
+    from arslan.llm import trajectory
+    req = trajectory.request([{"type": "text", "text": "what is this"},
+                              {"type": "image", "mime_type": "image/png", "data": "AAAA"}])
+    return p.build_trajectory_messages("S", [req])
+
+
+def test_native_request_with_a_user_image_builds_one_anthropic_image_block():
+    p = AnthropicProvider(model="claude-mythos-5-2", api_key="k")
+    payload = p._payload(_native_user_turn_with_image(p), 0.7, None)
+    images = [{k: b[k] for k in ("type", "source")} for m in payload["messages"] if isinstance(m["content"], list)
+              for b in m["content"] if b.get("type") == "image"]       # the tail breakpoint may add cache_control
+    assert images == [{"type": "image",
+                       "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}]
+
+
+async def test_native_request_with_a_user_image_reaches_the_wire():
+    captured: dict = {}
+    p = AnthropicProvider(model="claude-mythos-5-2", api_key="k",
+                          transport=httpx.MockTransport(_capture_handler(captured)))
+    await p.chat(_native_user_turn_with_image(p))
+    sent = [b for m in captured["payload"]["messages"] if isinstance(m["content"], list)
+            for b in m["content"] if b.get("type") == "image"]
+    assert sent and sent[0]["source"]["media_type"] == "image/png"
+
+
+def test_native_synthetic_tool_result_with_images_builds_its_image_block():
+    from arslan.llm import trajectory
+    p = AnthropicProvider(model="claude-mythos-5-2", api_key="k")
+    syn = trajectory.tool_result("c1", "web_search", "r", synthetic=True,
+                                 images=[{"mime_type": "image/jpeg", "data": "B"}])
+    payload = p._payload(p.build_trajectory_messages("S", [trajectory.request("hi"), syn]), 0.7, None)
+    images = [{k: b[k] for k in ("type", "source")} for m in payload["messages"] if isinstance(m["content"], list)
+              for b in m["content"] if b.get("type") == "image"]
+    assert images == [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "B"}}]

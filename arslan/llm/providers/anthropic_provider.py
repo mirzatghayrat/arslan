@@ -135,7 +135,10 @@ def _translate(content: Any) -> Any:
         return content
     out: list[dict[str, Any]] = []
     for b in content:
-        if isinstance(b, dict) and b.get("type") == "image":
+        # A block already in Anthropic's shape (it has `source`) passes through: a native request's messages
+        # are translated by build_trajectory_messages and then again by _split_system, and a second pass over
+        # a translated picture raised KeyError('mime_type'), so a pasted picture never left Arslan.
+        if isinstance(b, dict) and b.get("type") == "image" and "source" not in b:
             out.append({
                 "type": "image",
                 "source": {
