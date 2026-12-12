@@ -95,7 +95,8 @@ dependencies = [
     # — true of OUR code, false of the dependency graph.
     # >=13.0: the 5 critical and 23 high Dependabot alerts open on 12.3.0 (v0.1.64 DEP1).
     "pillow>=13.0",
-    "mcp>=1.0",
+    # >=1.30.0: the first 1.x patched for GHSA-qx49-fqc8-xw99 (high) and four more (v0.1.66 A13).
+    "mcp>=1.30.0",
     # RUNTIME, macOS only: the OCR fallback (tier 2) reads text with the
     # system's own Vision framework. pyobjc is BINDINGS — the recogniser is
     # part of macOS, so nothing is downloaded and nothing is borrowed from the
