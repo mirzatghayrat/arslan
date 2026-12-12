@@ -129,33 +129,37 @@ HOME_STARTUP_FILES: tuple[str, ...] = (
 HOME_STARTUP_FOLDERS: tuple[str, ...] = (".config/git", ".config/fish", ".ssh")
 
 
-def home_startup_filters(home: Path) -> tuple[str, ...]:
-    """The SBPL filters a sandboxed command's profile denies writes and hard links over for HOME_STARTUP_FILES (each
-    file by literal) and HOME_STARTUP_FOLDERS (each with everything in it) under `home`: by the name the shell reads
-    and, when that differs, by its real path (a dotfiles manager's link: the file it points to is what gets read), and
-    every folder between home and a held folder by literal (~/.config), so none is moved aside and a fresh one put in.
-    A hard link made before the command is not held (its other name is an ordinary file), as for HOME_NAMES."""
+def home_startup_filters(home: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(held, anchored): the SBPL filters a sandboxed command's profile holds for HOME_STARTUP_FILES (each file by
+    literal) and HOME_STARTUP_FOLDERS (each with everything in it) under `home`. `held` is denied writes and hard links:
+    each by the name the shell reads and, when that differs, by its real path (a dotfiles manager's link: the file it
+    points to is what gets read). `anchored` is denied only removal and renaming (`file-write-unlink`): every folder
+    between home and a held name (~/.config), and the folders above a link's real path, so none is moved aside and a
+    fresh one put in, while a command may still make ~/.config, or a folder in it, that isn't there yet (round 2 of
+    the max review of #1303: `mkdir -p ~/.config/foo` was refused). A hard link made before the command is not held
+    (its other name is an ordinary file), as for HOME_NAMES."""
     from server.services.sandbox_profile import literal, subpath
     home = Path(os.path.abspath(home))
-    out: list[str] = []
+    held: list[str] = []
+    anchored: list[str] = []
 
-    def add(rule: str) -> None:
-        if rule not in out:
-            out.append(rule)
-    for names, held in ((HOME_STARTUP_FILES, literal), (HOME_STARTUP_FOLDERS, subpath)):
+    def add(rules: list[str], rule: str) -> None:
+        if rule not in rules and rule not in held:
+            rules.append(rule)
+    for names, hold in ((HOME_STARTUP_FILES, literal), (HOME_STARTUP_FOLDERS, subpath)):
         for name in names:
             path = home / name
             resolved = Path(os.path.realpath(path))
             for spelling in dict.fromkeys((path, resolved)):
-                add(held(spelling))
+                add(held, hold(spelling))
             for above in path.parents:
                 if home in above.parents:
-                    add(literal(above))
+                    add(anchored, literal(above))
             if resolved != path:            # the linked file's folders, so the file isn't moved aside either
                 for above in resolved.parents:
                     if above != above.parent:
-                        add(literal(above))
-    return tuple(out)
+                        add(anchored, literal(above))
+    return tuple(held), tuple(a for a in anchored if a not in held)
 
 
 def home_filters(home: Path) -> tuple[str, ...]:

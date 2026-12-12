@@ -125,3 +125,22 @@ async def test_a_socket_in_tmp_can_be_removed_but_not_connected_to(tmp_path):
     finally:
         server.close()
         path.unlink(missing_ok=True)
+
+
+@pytest.mark.macos
+@pytest.mark.sbx_mac
+@macos
+async def test_a_missing_config_folder_can_be_made_but_not_moved_aside(tmp_path, monkeypatch):
+    """Round 2 of the max review of #1303: with no ~/.config yet, `mkdir -p ~/.config/foo` works (CONTROL), but
+    ~/.config can't be renamed aside once there, and ~/.config/git/config is still held. A throwaway home."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    steps = ("mkdir -p .config/foo; echo K=$?; mkdir -p .config/git; echo G=$?; echo x > .config/git/config; "
+             "echo C=$?; mv .config zz-config-x; echo M=$?; rmdir .config/foo; echo R=$?")
+    with execution_context.bind_run(36):
+        result = await terminal_exec.run(steps, cwd=home, sandbox=True)
+    out = result["stdout"]
+    assert result["sandbox"] == "workspace" and "K=0" in out and "R=0" in out, result
+    assert (home / ".config").is_dir() and not (home / "zz-config-x").exists() and "M=0" not in out, result
+    assert "C=0" not in out and not (home / ".config" / "git" / "config").exists(), result

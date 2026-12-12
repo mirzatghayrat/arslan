@@ -22,8 +22,8 @@ xfail = 0
 # v0.1.66-beta.4 D3: a sandboxed command writes /tmp and /var/tmp, so a here-document works from a folder it can't write;
 # plan mode's read-only profile keeps /tmp closed and reports the here-document as failed. Seatbelt is macOS-only.
 ["server/sbx/test_cmdenv_seatbelt.py"]
-markers = 5
-cases = 6
+markers = 6
+cases = 7
 xfail = 0
 
 # v0.1.66 (the user's decision of 2026-12-02): a run let out of the sandbox with no click reaches no other terminal

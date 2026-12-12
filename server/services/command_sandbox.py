@@ -841,7 +841,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.deny("file-write*", *run_later.home_filters(Path.home()))      # LaunchAgents and login items, always
     # v0.1.66-beta.4 (the max review of #1303, P3): shell startup files and git's, fish's and ssh's per-user config,
     # always, the work folder at home included, as Claude Code's sandbox-runtime does; no hard link to one either.
-    after.deny("file-write* file-link", *run_later.home_startup_filters(Path.home()))
+    startup, anchored = run_later.home_startup_filters(Path.home())
+    after.deny("file-write* file-link", *startup)
+    if anchored:                            # ~/.config: made freely, never moved aside (`home_startup_filters`)
+        after.deny("file-write-unlink", *anchored)
     if git_config_ok:
         # HR-1b delta 2: no hard link to or from a config (`file-link` refuses both, measured), no flags or ACL on one.
         after.deny("file-link file-write-flags file-write-acl", *run_later.git_config_filters())

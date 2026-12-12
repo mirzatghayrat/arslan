@@ -131,7 +131,9 @@ def home_text() -> str:
 def startup_text() -> str:
     """v0.1.66-beta.4: the shell startup and git config files at the current home (`run_later.home_startup_filters`):
     the line after `home_text` in the commands profile only."""
-    return "(deny file-write* file-link " + " ".join(run_later.home_startup_filters(Path.home())) + ")\n"
+    held, anchored = run_later.home_startup_filters(Path.home())
+    return ("(deny file-write* file-link " + " ".join(held) + ")\n"
+            + ("(deny file-write-unlink " + " ".join(anchored) + ")\n" if anchored else ""))
 
 
 def _by_regex(path: str) -> bool:
