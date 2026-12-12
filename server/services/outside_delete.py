@@ -129,6 +129,16 @@ def resolve(line: str, cwd: Path, writable) -> Plan:
         name = path.name             # `plan` refuses a path ending in `.`, `..` or `/`; `/` itself is critical
         real_folder = Path(os.path.realpath(path.parent))
         names = [name]
+        # #1268 round 3, F2: `realpath` resolves `..` after a name the kernel can't go through (`missing/..`,
+        # `file/..`, a folder that can't be searched, a loop of links); the kernel refuses such a path, so rm deletes
+        # nothing there and the card lists nothing
+        try:
+            if _ident(os.stat(path.parent)) != _ident(os.stat(real_folder)):
+                missing.append(target)
+                continue
+        except OSError:
+            missing.append(target)
+            continue
         try:
             chain = _chain(real_folder)
         except FileNotFoundError:

@@ -70,6 +70,8 @@ def plan(command: str) -> Plan | None:
             flags |= letters
         else:
             targets.append(word)
+            options = False               # macOS rm (BSD getopt) stops at the first path: `rm dir "-rf"` removes no
+            #                               folder, and a `-rf` after it is a path (#1268 round 3, F1)
     if not targets or any(not _literal_target(t) for t in targets):
         return None
     if verb == "unlink" and len(targets) != 1:
@@ -1601,8 +1603,8 @@ def refusal(found: Reach) -> dict:
     if alone and len(alone) + len(unfollowed) == len(found.critical):
         return {"ok": False, "executed": False,
                 "error": "Not run: outside the working folder Arslan asks only for a delete on its own line, one `rm`, "
-                         "`rmdir`, `unlink` or `trash` with its paths written out (a `cd <path> &&` before it at most; "
-                         f"not `find`, and no other command beside it): {shown(alone + unfollowed)}. Nothing was "
+                         "`rmdir` or `unlink` with its paths written out (no `cd`, glob or `find`, and no other command "
+                         f"beside it): {shown(alone + unfollowed)}. Nothing was "
                          "deleted.",
                 "note": "Run the delete on its own, naming each path (list them first if you need to)."}
     if unfollowed and len(unfollowed) == len(found.critical):

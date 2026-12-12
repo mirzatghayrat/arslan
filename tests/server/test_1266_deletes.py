@@ -1059,3 +1059,35 @@ async def test_b_review_2_rm_d_removes_an_empty_folder_and_keeps_a_full_one(monk
     (outside / "full" / "f").write_text("x")
     result, asked = await _check(monkeypatch, work, f"rm -d {outside}/empty {outside}/full")
     assert len(asked) == 1 and not (outside / "empty").exists() and (outside / "full" / "f").exists(), result
+
+
+@pytest.mark.parametrize("after", ['"-rf"', "'-r'", "-R", '"-"r', "-d"])
+async def test_b_review_3_f1_a_flag_after_a_path_is_a_path_as_macos_rm_reads_it(monkeypatch, tree, after):
+    """#1268 round 3, F1: macOS `rm` stops reading options at the first path, so `rm <dir> "-rf"` removes no folder.
+    The card reads the line the same way: it never takes a flag written after a path."""
+    work, outside = tree
+    (outside / "dir").mkdir()
+    (outside / "dir" / "f").write_text("x")
+    from server.services import delete_to_trash as dt
+    read = dt.plan(f"rm {outside}/dir {after}")
+    assert read is not None and not read.recursive and not read.empty_dirs and len(read.targets) == 2
+    await _check(monkeypatch, work, f"rm {outside}/dir {after}")
+    assert (outside / "dir" / "f").read_text() == "x"
+
+
+@pytest.mark.parametrize("through", ["missing/..", "file/..", "locked/.."])
+async def test_b_review_3_f2_a_dotdot_after_a_name_the_kernel_cant_go_through_lists_nothing(monkeypatch, tree, through):
+    """#1268 round 3, F2: the kernel refuses `missing/..`, `file/..` and a folder it can't search, so rm deletes
+    nothing there; the card lists nothing either (`realpath` alone would have listed the folder beside it)."""
+    work, outside = tree
+    (outside / "dir4").mkdir()
+    (outside / "dir4" / "f").write_text("x")
+    (outside / "file").write_text("x")
+    (outside / "locked").mkdir()
+    (outside / "locked").chmod(0)
+    try:
+        assert od.resolve(f"rm -rf {outside}/{through}/dir4", work, [work]).entries == ()
+        await _check(monkeypatch, work, f"rm -rf {outside}/{through}/dir4")
+        assert (outside / "dir4" / "f").read_text() == "x"
+    finally:
+        (outside / "locked").chmod(0o755)
