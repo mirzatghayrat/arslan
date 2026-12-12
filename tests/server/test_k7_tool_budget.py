@@ -19,7 +19,10 @@ from tests.server.tool_json import rendered_tool_json_chars
 # the old text). For review to confirm.
 # v0.1.66 (7): web_search's `num_results` (integer, 1-10) adds 16 net, with no description, and the audit asked that
 # the "1-2 broad searches" sentence point at it (+34): measured 12,720. For review to confirm.
-BUDGET = 12_720
+# L6 (#1266): background commands, as Claude Code's: run_command's `run_in_background` (no description: its sentence in
+# run_command's words says when, 104) and the resident `process` tool (list, read, stop; resident for attach_file's
+# reason, since a background command's output and stop must not take two hops): measured 13,244. For review to confirm.
+BUDGET = 13_244
 
 
 async def test_the_fixture_is_the_size_the_card_describes(mac_with_mcp):  # noqa: F811
