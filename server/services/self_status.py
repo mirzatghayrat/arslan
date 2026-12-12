@@ -16,12 +16,13 @@ from server.services import permissions, phone_bridge, release_notes, settings_s
 FAILURES = 5
 NOTES_MAX = 600
 #: Where Arslan's own code and plans are: the public repository's main branch. A copy on this Mac may be old or
-#: someone's work in progress, so it is never the answer to "what is planned" or "how does this work".
+#: someone's work in progress, so it is not the default answer to "what is planned" or "how does this work"; beta.4
+#: (toolcall): a local folder or repository the user points at comes first (run 879 fetched GitHub four times instead).
 SOURCE = {
     "repository": "https://github.com/mirzatghayrat/arslan",
     "branch": "main",
     "plans": "docs/plans/ on main (the newest numbered folder is the version being planned)",
-    "note": "Read these on GitHub, not a folder on this Mac.",
+    "note": "GitHub main, unless the user points at a local folder or repository: then read that.",
 }
 #: S5a: the conversation's mode in effect (`permissions.mode_for`).
 APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands too: read-only and offline)",

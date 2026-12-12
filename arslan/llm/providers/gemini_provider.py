@@ -168,7 +168,7 @@ class GeminiProvider(BaseLLMProvider):
                 if m.get("_images"):
                     turns.append(("user", [{"type": "text", "text": f"Screenshot from {m['name']}"}, *m["_images"]]))
             elif role == "tool":
-                text = f"Automatic pre-search (not requested by you) — RESULT for {m['name']}:\n{m['content']}"
+                text = f"Result for {m['name']}, run by the host (not requested by you):\n{m['content']}"
                 turns.append(("user", [{"type": "text", "text": text}, *(m.get("_images") or [])]))
             elif m.get("_status"):
                 turns.append(("user", [{"type": "text", "text": m["content"]}]))
