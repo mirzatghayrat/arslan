@@ -54,7 +54,7 @@ def test_a_declared_server_gets_the_proxy_port_and_loopback_minus_arslans_ports(
     for port in (7891, 8741):
         assert f'(deny network-outbound (remote tcp "localhost:{port}"))' in text, port
     assert '(deny network-outbound (remote tcp "localhost:41000"))' not in text
-    assert '"*:*"' not in text and "mDNSResponder" not in text and "trustd" not in text   # no other host, no DNS
+    assert 'remote tcp "*:*"' not in text and "mDNSResponder" not in text and "trustd" not in text   # no other host
     assert "(deny network*)" not in text
 
 

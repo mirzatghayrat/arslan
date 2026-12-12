@@ -710,14 +710,18 @@ MODES = ("plan", "ask", "ask_risky", "full_access")
 class Mode:
     mode: str               # what applies now
     chosen: str             # the conversation's mode (or the default) before a fallback
-    #: Why "ask_risky" runs as "ask" (the user's decision, 2026-11-14): sandbox_off | home_folder | no_checkpoint.
+    #: Why "ask_risky" runs as "ask" (the user's decision, 2026-11-14): sandbox_off | home_folder. #1266 row 3 (the
+    #: user's decision of 2026-12-12): no undo is no longer a fallback; it is `undo_off`.
     fallback: str = ""
+    #: #1266 row 3: undo can't save this run's working folder (over the file or size cap, another volume, low disk, or
+    #: the save failed), so its changes can't be undone. Nothing asks more for it: one notice says so (the mode strip).
+    undo_off: bool = False
 
 
 #: Conversations whose last save-checking read (`mode_for(check_save=True)` in a run: a write's `decide`, the command
 #: gate) found no checkpoint could be saved (#893 review 3, from S5a-2's ca36de82). A read that doesn't save one (the
-#: mode API, the phone's details, the status, the ledger) shows it until a later save-checking read saves one. In
-#: memory only: after a restart the next write learns it again. Only this reason: the other two are read live.
+#: mode API, the phone's details, the status, the ledger) shows it (`undo_off`, #1266 row 3) until a later
+#: save-checking read saves one. In memory only: after a restart the next write learns it again.
 _NO_CHECKPOINT: set[str] = set()
 
 
@@ -730,17 +734,17 @@ async def mode_for(conversation_id: str | None, *, check_save: bool = False) -> 
     be saved for undo (`checkpoints.save_blocked`, which saves it first, as the run's first change would)."""
     from server.services import execution_context
     chosen = await _chosen(conversation_id)
-    if chosen != "ask_risky":
+    if chosen not in ("ask_risky", "full_access"):
         return Mode(chosen, chosen)
-    reason = await _fallback(check_save)
-    if conversation_id and check_save and execution_context.current_run_id() is not None:
-        if reason == "no_checkpoint":
-            _NO_CHECKPOINT.add(conversation_id)
-        elif not reason:
-            _NO_CHECKPOINT.discard(conversation_id)
-    elif not reason and conversation_id in _NO_CHECKPOINT:
-        reason = "no_checkpoint"
-    return Mode("ask" if reason else chosen, chosen, reason)
+    # #1266 row 3: whether undo holds is read in both modes that run steps unasked, and changes nothing they ask. Not
+    # while a fallback holds (the window says "Asking every step for now"), so no folder is saved for a card.
+    reason = await _fallback(check_save) if chosen == "ask_risky" else ""
+    if conversation_id and check_save and not reason and execution_context.current_run_id() is not None:
+        undo_off = await _undo_off()
+        (_NO_CHECKPOINT.add if undo_off else _NO_CHECKPOINT.discard)(conversation_id)
+    else:
+        undo_off = conversation_id in _NO_CHECKPOINT
+    return Mode("ask" if reason else chosen, chosen, reason, undo_off=undo_off)
 
 
 async def _chosen(conversation_id: str | None) -> str:
@@ -787,25 +791,34 @@ async def _chosen(conversation_id: str | None) -> str:
     return mode
 
 
-async def _fallback(check_save: bool) -> str:
+async def _undo_off() -> bool:
+    """#1266 row 3: whether this run's change in its working folder would have no undo (`checkpoints.save_blocked`,
+    which saves it first, as the run's first change would). A check that fails counts as no undo: the notice shows,
+    and nothing asks more for it."""
+    from server.orchestrator import command_gate
+    from server.services import checkpoints, execution_context
+    try:
+        return await checkpoints.save_blocked(execution_context.current_run_id(), await command_gate.run_folder())
+    except Exception:  # noqa: BLE001 — unknown is shown as no undo; it never widens or narrows a mode
+        logger.warning("permission mode: the undo check failed", exc_info=True)
+        return True
+
+
+async def _fallback(check_save: bool = False) -> str:
     """Why "Ask only when risky" can't hold here, or "" (the user's decision, 2026-11-14, one test each). A check that
     fails is its fallback (#893 review 2): the sandbox setting is read here, not through `command_gate._sandbox_enabled`,
-    which reads an unreadable setting as on."""
+    which reads an unreadable setting as on. #1266 row 3 (the user's decision of 2026-12-12): undo that can't save the
+    folder is no longer one (`_undo_off`, a notice); `check_save` is kept for callers and reads nothing now."""
     from server.orchestrator import command_gate
-    from server.services import checkpoints, command_sandbox, execution_context, settings_service
+    from server.services import command_sandbox, settings_service
 
     async def sandbox_on() -> bool:
         async with db_session.AsyncSessionLocal() as db:
             on = await settings_service.terminal_sandbox_enabled(db)
         return on and command_sandbox.available()
 
-    async def save_blocked() -> bool:
-        return await checkpoints.save_blocked(execution_context.current_run_id(), await command_gate.run_folder())
     for check, holds, reason in ((sandbox_on, False, "sandbox_off"),
-                                 (command_gate._work_folder_holds_home, True, "home_folder"),
-                                 (save_blocked if check_save else None, True, "no_checkpoint")):
-        if check is None:
-            continue
+                                 (command_gate._work_folder_holds_home, True, "home_folder")):
         try:
             if bool(await check()) is holds:
                 return reason

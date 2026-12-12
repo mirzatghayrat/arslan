@@ -118,11 +118,11 @@ def test_online_is_the_proxy_port_and_loopback_minus_arslans_ports(home):
                                             system_proxies=["http://127.0.0.1:7890"])
     assert '(allow network-outbound (remote tcp "localhost:41000"))' in text
     assert '(allow network-outbound (remote tcp "localhost:*"))' in text
-    assert '"*:*"' not in text and "mDNSResponder" not in text            # no DNS, no other host
+    assert 'remote tcp "*:*"' not in text and "mDNSResponder" not in text   # no DNS, no other host
     for port in (7890, 8741, 52000):
         assert f'(deny network-outbound (remote tcp "localhost:{port}"))' in text
     assert '(deny network-outbound (remote tcp "localhost:41000"))' not in text
-    assert "(deny network-bind network-inbound)" in text                  # D1 stands
+    assert '(allow network-bind network-inbound (local ip "*:*"))' in text   # #1266 replaces D1: it may listen
 
 
 def test_online_with_no_proxy_or_unknown_ports_is_offline(home, monkeypatch):

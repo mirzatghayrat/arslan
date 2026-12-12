@@ -2,7 +2,7 @@
 
 macOS seatbelt. Since SBX-3 a command runs on SBX-2's default-deny base (`sandbox_profile.default_deny_profile`):
 it may write only to the working folder, its run's temp and the tool caches; it reaches only the listed system
-services, sockets and devices; it can't listen (the user's D1, 2026-11-01); and it can neither read nor write
+services, sockets and devices; online it may listen (#1266, as Claude Code; offline it can't); and it can neither read nor write
 the user's credentials, other apps' data and Arslan's own data and keys. Reading elsewhere and running programs
 stay open. Online, outbound TCP goes to any host with DNS until SBX-6's proxy (the user's D2); offline, no network.
 The pre-SBX-3 allow-default text (`profile()`) and SBX-2's harness baseline built from it are gone (v0.1.64).
@@ -657,7 +657,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      closed_again: Sequence[Path] = ()) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
-    devices and IPC names, no listening (the user's D1, 2026-11-01), and writes only to the writable roots.
+    devices and IPC names, listening only online (#1266), and writes only to the writable roots.
 
     Network (SBX-6, the user's N-a): offline is NONE; online is PROXY, TCP only to `proxy_port` (the running
     `sandbox_proxy`) and to loopback for dev servers, with no DNS inside. Loopback excludes every port Arslan

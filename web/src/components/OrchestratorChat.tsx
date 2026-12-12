@@ -11,6 +11,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import JobCard, { JobResultLabel } from './JobCard';
 import { GoalChip, GoalDraftingChip } from './GoalCard';
+import { BackgroundProcesses } from './BackgroundProcesses';
 import RememberedLine from './RememberedLine';
 import CapabilityResultLine from './capabilities/CapabilityResultLine';
 import PlanProposalCard from './projects/PlanProposalCard';
@@ -1007,6 +1008,7 @@ export default function OrchestratorChat({
             >
               <GoalChip />
               <GoalDraftingChip />
+              <BackgroundProcesses conversationId={conversationId ?? 'main'} />
               <AttachChips attachments={attachments} onRemove={attach.removeAt} />
               <ComposerInput
                 id="chat-message-input"
