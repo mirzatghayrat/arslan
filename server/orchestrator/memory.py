@@ -3,9 +3,8 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from arslan.context_budget import clip as clip_context, estimate_tokens
 
@@ -15,12 +14,12 @@ from server.services.memory_history import eligible_messages
 
 logger = logging.getLogger(__name__)
 
-# K2: the latest user turns are kept as they were (while they fit in half the budget); older
-# turns' tool summaries are masked first, which is free; compaction runs once past three quarters.
+# K2: the latest user turns are kept as they were (while they fit in half the budget); compaction runs once past
+# three quarters. T1 (2026-12-12): nothing is masked before that any more. The older turns' tool details used to be
+# replaced by a placeholder from the fifth turn back, which also changed the history's start on every turn (a prompt
+# cache miss from there on); Claude Code keeps them until it nears the window, and so does the history now.
 KEEP_TURNS = 4
 COMPACT_AT = 0.75
-TOOLS_MASK = "[tool details of an earlier turn omitted]"
-_TOOLS_BLOCK = re.compile(r"\s*<turn_tools>.*?</turn_tools>", re.S)
 
 _FACTS_TOKEN_BUDGET = 600  # facts 块 token 预算(estimate_tokens 计)
 
@@ -52,9 +51,15 @@ def _kept_start(msgs) -> int:  # noqa: ANN001
     return 0
 
 
-def _masked(content: str) -> str:
-    """An earlier turn's text with its tool summary replaced by a placeholder."""
-    return _TOOLS_BLOCK.sub("\n\n" + TOOLS_MASK, content) if "<turn_tools>" in content else content
+def _replayed(m, calls: list[dict] | None = None) -> str:  # noqa: ANN001
+    """A message as the history replays it. T1: an answer whose turn's tool results are stored (turn_tools.results)
+    is its reply and those results (`calls`: turn_tools.parsed's, some bodies dropped; all by default); any other
+    message is its stored context copy, `content`."""
+    from server.orchestrator import turn_tools
+    stored = getattr(m, "tool_results", None)
+    if m.role == "user" or not stored or not m.display_content or turn_tools.parsed(stored) is None:
+        return m.content
+    return f"{m.display_content}\n\n{turn_tools.render(stored, calls)}"
 
 
 async def turn_budget(conversation_id: str | None, *, has_images: bool = False) -> int:
@@ -75,8 +80,8 @@ async def turn_budget(conversation_id: str | None, *, has_images: bool = False) 
             from server.orchestrator import tool_loop
             adapter = await tool_loop._adapter_for_turn(has_images=has_images, conversation_id=conversation_id)
             window, source, server_trims = _window_of(adapter)
-            # v0.1.66 (7): the raises only where the provider clears old tool results itself (limits_for's comment).
-            budget = context_window.history_budget(window, server_trims=server_trims)
+            # T1: the history budget is the same for every provider (context_window.history_budget).
+            budget = context_window.history_budget(window)
         except Exception:  # noqa: BLE001 — the budget is never a reason for a turn to fail
             window, source, budget = None, "unresolved", context_window.FLOOR
     # v0.1.66 (7): the turn's other limits by the same window (today's when it is unknown or fixed). The tool loop sets
@@ -140,6 +145,7 @@ async def add_message(
     job_outcome: str | None = None,
     source: str | None = None,
     run_id: int | None = None,
+    tool_results: str | None = None,
 ) -> int:
     """Append an arslan_messages row; return its id. `run_id` on a user message: one sent while that run
     was working, which it read mid-turn (K9b); the turn's own first message has none.
@@ -155,7 +161,7 @@ async def add_message(
     from server.db.companion_models import ConversationContext
     from server.services import sub_sessions
     row = {"conversation_id": conversation_id, "role": role, "content": content, "display_content": display_content,
-           "job_outcome": job_outcome, "source": source, "run_id": run_id}
+           "job_outcome": job_outcome, "source": source, "run_id": run_id, "tool_results": tool_results}
     column = ArslanMessage.__table__.c
     tombstone = select(ConversationContext.id).where(ConversationContext.id == conversation_id,
                                                      ConversationContext.kind == sub_sessions.DELETED)
@@ -199,14 +205,19 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
             .order_by(ArslanMessage.id)
         )
         msgs = [*(side.messages if side is not None else ()), *rows.scalars().all()]
-    kept = _kept_start(msgs)
+    from server.orchestrator import turn_tools
     history = []
+    carried: list[tuple[int, list[dict]]] = []
     for index, m in enumerate(msgs):
-        text = m.content if index >= kept else _masked(m.content)
         if m.role == "user":
-            history.append({"role": "user", "content": text})
-        else:  # arslan's own turns pass through verbatim (0103 turned the old `spawn_summary` rows into these)
-            history.append({"role": "assistant", "content": text})
+            history.append({"role": "user", "content": m.content})
+            continue
+        # arslan's own turns pass through verbatim (0103 turned the old `spawn_summary` rows into these), with their
+        # tool results (T1) where they are stored
+        calls = turn_tools.parsed(getattr(m, "tool_results", None)) if m.display_content else None
+        if calls is not None:
+            carried.append((index, calls))
+        history.append({"role": "assistant", "content": _replayed(m, calls)})
     # Compaction is model-backed and may fail. Prompt admission is deterministic
     # regardless: keep a bounded summary and the newest turns without deleting
     # ANY source messages. This is an estimate, not an exact vendor-token bound.
@@ -214,6 +225,20 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
     original_summary = summ.summary if summ else ""
     summary = clip_context(original_summary, max(1, budget // 2))
     remaining = budget - estimate_tokens(summary)
+    # T1: over the budget, the oldest turns' tool results go first, oldest call first (their outcome lines stay); only
+    # then, as before, the oldest messages. Compaction after the turn (maybe_compact) usually comes first, at 75%.
+    over = sum(estimate_tokens(message["content"]) for message in history) - remaining
+    full_history = list(history)
+    for index, calls in carried:
+        if over <= 0:
+            break
+        for row in calls:
+            if over <= 0:
+                break
+            if row.get("body"):
+                over -= estimate_tokens(row["body"])
+                row["body"] = None
+        history[index] = {**history[index], "content": _replayed(msgs[index], calls)}
     bounded = []
     used = []
     for source, message in reversed(list(zip(msgs, history))):
@@ -225,7 +250,7 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
         if remaining <= 0 or content != message["content"]:
             break
     bounded.reverse()
-    truncated = summary != original_summary or bounded != history
+    truncated = summary != original_summary or bounded != full_history
     from server.services import task_service
     runtime = task_service.current()
     if runtime is not None:
@@ -268,17 +293,19 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
 
         budget = max(1, budget if budget is not None else _token_budget())
         kept = _kept_start(msgs)
-        total_tokens = sum(estimate_tokens(m.content if i >= kept else _masked(m.content))
-                           for i, m in enumerate(msgs))
-        if total_tokens <= budget * COMPACT_AT or len(msgs) < 2:
+        # T1: measured as the history replays them, tool results included.
+        sizes = [estimate_tokens(_replayed(m)) for m in msgs]
+        if sum(sizes) <= budget * COMPACT_AT or len(msgs) < 2:
             return
-        while kept < len(msgs) - 1 and sum(estimate_tokens(m.content) for m in msgs[kept:]) > budget // 2:
+        while kept < len(msgs) - 1 and sum(sizes[kept:]) > budget // 2:
             kept += 1
         if kept == 0:
             return
         to_fold = msgs[:kept]
         new_cutoff = to_fold[-1].id
         prior = summ.summary if summ else ""
+        # Folded by their outcome lines (`content`), not their results (T1): the summary stays short, and outside
+        # content in a result never ends up in it unmarked.
         body = "\n".join(f"{m.role}: {m.content}" for m in to_fold)
         summary_cap = _summary_token_cap()     # unchanged by K2; assembly clips the summary to budget // 2
         # Sync-or-awaitable, the same shape router.py uses. This seam has always
@@ -316,10 +343,16 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         folded = select(ArslanMessage.id).where(ArslanMessage.conversation_id == conversation_id,
                                                 ArslanMessage.id == new_cutoff)
         async with db_session.AsyncSessionLocal() as db:
-            await db.execute(insert(ArslanSummary).from_select(
+            written = await db.execute(insert(ArslanSummary).from_select(
                 ["conversation_id", "summary", "up_to_message_id"],
                 select(literal(conversation_id), literal(new_summary), literal(new_cutoff))
                 .where(memory_snapshot_guard.unchanged(snapshot_token), ~exists(newer), exists(folded))))
+            if written.rowcount:
+                # T1: the folded turns' stored tool results are no longer replayed: dropped, which bounds what the
+                # database keeps of them to the turns not yet folded.
+                await db.execute(update(ArslanMessage).where(
+                    ArslanMessage.conversation_id == conversation_id, ArslanMessage.id <= new_cutoff,
+                    ArslanMessage.tool_results.is_not(None)).values(tool_results=None))
             await db.commit()
     except Exception:  # noqa: BLE001 - degrade gracefully, keep full thread
         logger.warning("compaction failed for %s; keeping full thread", conversation_id, exc_info=True)
