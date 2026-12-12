@@ -112,8 +112,9 @@ async def test_the_checkpoint_says_what_was_saved_and_what_was_not(client, ws):
 
 
 async def test_the_box_names_every_path_on_asking_and_an_unticked_path_stays(client, ws, monkeypatch):
-    """v0.1.66: past SHOWN, `?full=1` names every path (the box's "and N more"); `keep` leaves the unticked ones, and
-    a request with none (an older client) puts back everything its box counted."""
+    """v0.1.66: past SHOWN, `?full=1` names every path (the box's "and N more"). D1: a request with no selection (an
+    older client, the iPhone) puts back only what the turn certainly wrote; `add` takes the ticked others, `keep`
+    leaves an unticked certain one."""
     monkeypatch.setattr(checkpoints, "SHOWN", 1)
     run_id = await _seed(client)
     await checkpoints.ensure(run_id, [ws], written=ws / "notes.md")
@@ -126,12 +127,15 @@ async def test_the_box_names_every_path_on_asking_and_an_unticked_path_stays(cli
     assert len(short["listed"]["changed"]) == 1 and short["counts"]["changed"] == 2
     assert [row["path"] for row in full["listed"]["changed"]] == ["a.txt", "b.txt"]
     resp = await client.post(f"/api/v1/runs/{run_id}/checkpoint/restore",
-                             json={"what": "files", "keep": [{"folder": str(ws), "path": "b.txt"}]})
+                             json={"what": "files", "keep": [{"folder": str(ws), "path": "notes.md"}],
+                                   "add": [{"folder": str(ws), "path": "a.txt"}]})
     run = resp.json()["runs"][0]
-    assert run["left"] == ["b.txt"] and (ws / "b.txt").exists() and not (ws / "a.txt").exists()
-    assert set(run["trash"]) == {"notes.md", "a.txt"}
+    assert sorted(run["left"]) == ["b.txt", "notes.md"] and (ws / "b.txt").exists() and not (ws / "a.txt").exists()
+    assert set(run["trash"]) == {"a.txt"} and (ws / "notes.md").read_text() == "after"
     resp = await client.post(f"/api/v1/runs/{run_id}/checkpoint/restore", json={"what": "files"})
-    assert resp.status_code == 200 and not (ws / "b.txt").exists()
+    run = resp.json()["runs"][0]
+    assert resp.status_code == 200 and run["left"] == ["b.txt"] and (ws / "b.txt").exists()
+    assert (ws / "notes.md").read_text() != "after"
 
 
 async def test_no_checkpoint_and_a_copy_older_than_its_run(client, ws):
@@ -175,3 +179,15 @@ async def test_the_copy_must_be_younger_than_the_run_for_a_restore_too(client, w
     await _run(run_id, ws, "after")
     resp = await client.post(f"/api/v1/runs/{run_id}/checkpoint/restore", json={"what": "files"})
     assert resp.status_code == 404 and (ws / "notes.md").read_text() == "after"
+
+
+async def test_a_folder_row_that_isnt_this_runs_is_a_400(client, ws):
+    """#1298 review: `dir/` must be one of this run's collapsed new-folder rows; any other prefix is refused whole."""
+    run_id = await _seed(client)
+    await checkpoints.ensure(run_id, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("after")
+    await checkpoints.finish(run_id)
+    resp = await client.post(f"/api/v1/runs/{run_id}/checkpoint/restore",
+                             json={"what": "files", "add": [{"folder": str(ws), "path": "src/"}]})
+    assert resp.status_code == 400 and resp.json()["detail"]["code"] == "not_listed"
+    assert (ws / "notes.md").read_text() == "after"
