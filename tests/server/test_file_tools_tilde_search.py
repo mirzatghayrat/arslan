@@ -240,7 +240,8 @@ async def test_rg_is_told_the_walks_skips_in_single_arguments(env, tmp_path, mon
     monkeypatch.setattr(file_tools, "_rg_binary", lambda: fake)
     await file_tools.SearchFilesExecutor().execute({"query": "-e x", "glob": "*.md"})
     args = (tmp_path / "rg-args").read_text().splitlines()
-    assert "--regexp=-e x" in args and "--glob=*.md" in args and "--null" in args and "--follow" in args
+    assert "--regexp=-e x" in args and "--glob=*.md" in args and "--null" in args
+    assert "--follow" not in args and "-L" not in args          # never through a link out of the readable folders
     assert {"--glob=!.*/", "--glob=!node_modules", "--glob=!/Other App/", "--glob=!/own/"} <= set(args), args
     assert args[-2:] == ["--", str(env / "ws")]
 
@@ -254,7 +255,6 @@ async def test_real_rg_finds_what_the_walk_finds(env, monkeypatch):
     (env / "ws/.hidden/b.py").write_text("needle hidden\n")
     (env / "ws/.dotfile").write_text("needle dotfile\n")
     (env / "ws/b.txt").write_text("needle b\n")
-    (env / "ws/linked.txt").symlink_to(env / "ws/b.txt")
     (env / "ws/z").mkdir()
     (env / "ws/z/c.txt").write_text("needle c\n")
     walk = await file_tools.SearchFilesExecutor().execute({"query": "needle", "path": "~/ws"})

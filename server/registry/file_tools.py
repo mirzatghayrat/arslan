@@ -20,6 +20,7 @@ import os
 import hashlib
 import secrets
 import stat
+import functools
 import re
 import subprocess
 import threading
@@ -673,6 +674,7 @@ def _glob_patterns(glob: str) -> list[str]:
     return out
 
 
+@functools.lru_cache(maxsize=256)
 def _glob_regex(pat: str) -> re.Pattern:
     """A glob as ripgrep (gitignore) reads it: `*` and `?` stop at `/`, `**/` is any number of folders (none too),
     `/**` everything below, `[...]` a class."""
@@ -778,9 +780,14 @@ def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, sk
     way, the glob) and then judged and read by `_search_file`, so ripgrep finds no more than the walk could; it is told
     the same skips only to be fast. If ripgrep fails (exit status other than 0 or 1) before the deadline, the walk
     finishes the folder (#1297 review: an error must not read as "no match"). Run outside the commands sandbox, as
-    Arslan's own reads are (this module is the boundary for them, module docstring)."""
+    Arslan's own reads are (this module is the boundary for them, module docstring).
+
+    No `--follow` (#1297 review 2): it would let ripgrep read through a link to a folder outside the readable folders
+    (`/`, ~/Library/Containers) before `_rg_admitted` dropped the names, and a loop or dangling link would make the
+    walk fallback the normal case. So ripgrep skips links to files, which the walk reads (and judges by their target):
+    with ripgrep, a match only in a file reached through a link is not found."""
     cmd = [rg, "--files-with-matches", "--null", "--fixed-strings", "--text", "--hidden", "--no-ignore",
-           "--follow", "--no-messages", "--no-config", "--sort=path", f"--max-filesize={MAX_SEARCH_FILE_BYTES}",
+           "--no-messages", "--no-config", "--sort=path", f"--max-filesize={MAX_SEARCH_FILE_BYTES}",
            "--glob=!.*/"]
     cmd += [f"--glob=!{_glob_escape(d)}" for d in sorted(_SKIP_DIRS)]
     for folder in sorted(set(skipped) | {Path(f) for f in own}):
@@ -827,7 +834,7 @@ def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, sk
 
 def _rg_admitted(path: Path, top: Path, patterns, skipped, own) -> Path | None:
     """`path` from ripgrep, if the walk would have reached it: under `top`, through no skipped, dot-, closed or linked
-    folder (`--follow` is for links to files: the walk follows those), matching the glob."""
+    folder, matching the glob."""
     try:
         rel = path.relative_to(top)
     except ValueError:
