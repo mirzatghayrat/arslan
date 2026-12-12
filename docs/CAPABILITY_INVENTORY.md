@@ -1,6 +1,6 @@
 # Generated capability inventory
 
-Desktop configuration version: `0.1.66-beta.2`.
+Desktop configuration version: `0.1.66-beta.3`.
 
 Generated in the release PR; between two releases it may not match the code.
 
@@ -71,6 +71,7 @@ enrolment executor deliberately refuses execution; the UI owns enrolment.
 | `mac_list_shortcuts` | [server/registry/hands_tools.py](../server/registry/hands_tools.py) |
 | `mac_run_shortcut` | [server/registry/hands_tools.py](../server/registry/hands_tools.py) |
 | `my_status` | [server/registry/executors.py](../server/registry/executors.py) |
+| `process` | [server/registry/executors.py](../server/registry/executors.py) |
 | `progress_report` | [server/registry/executors.py](../server/registry/executors.py) |
 | `run_command` | [server/registry/executors.py](../server/registry/executors.py) |
 | `scan_local_network` | [server/registry/lan_tools.py](../server/registry/lan_tools.py) |
@@ -118,7 +119,7 @@ trust decisions; see THIRD_PARTY_NOTICES.md and docs/RELIABILITY.md.
 
 | Source | SHA-256 |
 | --- | --- |
-| `server/registry/executors.py` | `ed77ebf947875f443ca5cb0869a33af743388d698802e4eee96290600b6573bc` |
+| `server/registry/executors.py` | `2ff46907719f686f074bd3b2cd1347cbeae7c500c061451f08eff9437d286280` |
 | `server/registry/file_tools.py` | `879b40caa59eee6868ab4bd2b0576021881dd183c25bed97eca1569b81ce7c0b` |
 | `server/registry/hands_tools.py` | `2faf2fcc5a9a693c0d97fb31a13fc7579ed060908115a321574c18b7cb9bc478` |
 | `server/registry/lan_tools.py` | `34778593e80f8276d545f4ab569803a208a290d5fe4e8d52402f7a876b6f63b1` |
