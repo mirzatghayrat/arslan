@@ -49,7 +49,8 @@ _EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "
                "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif", "image/bmp": ".bmp",
                "image/tiff": ".tiff", "image/avif": ".avif"}
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
-_FILE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}-[\w.() -]{1,80}")
+#: How `save` names a file. No parentheses, which the line's id leaves out (`_LINE`): the two must agree.
+_FILE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}-[\w. -]{1,80}")
 #: name, path (shown), mime, size, id. The name is greedy so a name holding ", saved at " still parses.
 _LINE = re.compile(r"\[图片:(?P<name>.*), saved at (?P<path>/.*) \((?P<mime>image/[A-Za-z0-9.+-]+), "
                    r"(?P<size>[^(),\n]*), id (?P<id>[A-Za-z0-9_-]{1,100}/[^/()\n]{1,120})\)\]")
@@ -143,7 +144,7 @@ def save(conversation_id: str, images: list[dict] | None) -> list[dict | None]:
                 out.append(None)
                 continue
         name = _one_line(img.get("name"))
-        stem = re.sub(r"[^\w.() -]", "_", Path(name).stem)[:60].strip(". ") or "image"
+        stem = re.sub(r"[^\w. -]", "_", Path(name).stem)[:60].strip(". ") or "image"
         try:
             where = folder(conversation_id)
             where.mkdir(mode=0o700, parents=True, exist_ok=True)

@@ -334,7 +334,10 @@ async def handle_user_message(
                                                         if framed or context_text != stored_text else {}),
                                                      source=side_chats.BACK_SOURCE if back else source)
     except BaseException:
-        pasted_images.discard(saved)        # never stored (the conversation was deleted meanwhile): nothing names them
+        # Never stored (the conversation was deleted meanwhile): nothing names them. A cancel can also arrive after the
+        # row was committed; then the message names them and they stay.
+        if saved and not await _stored_naming(conversation_id, saved):
+            pasted_images.discard(saved)
         raise
     if images:      # where each one was saved, so the text read off a refused one is kept beside it
         images = [{**img, "saved_path": got["path"]} if got else img for img, got in zip(images, saved)]
@@ -632,6 +635,22 @@ async def _read_images_locally(images: list[dict]) -> str | None:
         if text.strip():
             parts.append(f"{ocr_fallback.ocr_source(img.get('name') or 'image')}\n{text}")
     return "\n\n".join(parts) if parts else None
+
+
+async def _stored_naming(conversation_id: str, saved: list) -> bool:
+    """D4: whether a stored message of the conversation names one of these saved pictures (by its id). True when it
+    can't be told: keeping a picture nothing names is harmless, deleting one a message names is not."""
+    ids = [got["id"] for got in saved if got]
+    if not ids:
+        return False
+    from server.db.models import ArslanMessage
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            return await db.scalar(select(ArslanMessage.id).where(
+                ArslanMessage.conversation_id == conversation_id,
+                ArslanMessage.content.contains(f"id {ids[0]})]")).limit(1)) is not None
+    except Exception:  # noqa: BLE001
+        return True
 
 
 async def _picture_model(conversation_id: str) -> str:

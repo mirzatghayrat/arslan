@@ -491,7 +491,7 @@ def test_upgrade_backup_asks_for_no_pictures(monkeypatch, data_dir):
     from server.services import backup, upgrade_backup
     asked = {}
     monkeypatch.setattr(backup, "create", lambda *a, **k: asked.update(k) or {})
-    monkeypatch.setattr(upgrade_backup, "check_space", lambda db: None)
+    monkeypatch.setattr(upgrade_backup, "check_space", lambda db, **k: None)
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "arslan.db").write_bytes(b"")
     with pytest.raises(RuntimeError):     # the fake made no archive to digest; what it was asked is the point
@@ -531,3 +531,87 @@ async def test_this_turns_own_picture_refused_in_unknown_words_is_read_as_text(m
     later = _wire(monkeypatch, protocol, refusal=(status, body))
     await _turn("chat-own", "and now?")
     assert later and not any(_pictures(b) for b in later)
+
+
+
+# ── round-2 max review of #1300 ────────────────────────────────────────────────────────────────────────────────────
+
+def _profile_with_pictures(data_dir: Path) -> Path:
+    """A data folder whose pictures are far larger than its database (a 400 MB sparse file: no real disk used), with a
+    link among them."""
+    import sqlite3
+    data_dir.mkdir(parents=True, exist_ok=True)
+    sqlite3.connect(data_dir / "arslan.db").close()
+    where = data_dir / "uploads" / "chat-big"
+    where.mkdir(parents=True)
+    with open(where / "20260101-000000-abcdef12-big.png", "wb") as handle:
+        handle.truncate(400 * 1024 * 1024)
+    (where / "20260101-000000-abcdef13-link.png").symlink_to(data_dir / "arslan.db")
+    return data_dir / "arslan.db"
+
+
+def _free(monkeypatch, nbytes: int):
+    from collections import namedtuple
+
+    from server.services import upgrade_backup
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(upgrade_backup.shutil, "disk_usage", lambda p: usage(10**12, 0, nbytes))
+
+
+def test_the_upgrade_backup_needs_no_room_for_the_pictures(data_dir, monkeypatch):
+    """Round 2 P2: the upgrade archive leaves the pictures out, so its space check counts none of them and a link
+    among them is no refusal: lots of pictures and little free space never stop an upgrade."""
+    from server.services import upgrade_backup
+    database = _profile_with_pictures(data_dir)
+    _free(monkeypatch, 200 * 1024 * 1024)
+    archive = upgrade_backup.create(database, "0090", "0091")
+    assert archive.is_file()
+    with pytest.raises(OSError):           # the twin: a regular backup takes the pictures, and needs the room
+        upgrade_backup.check_space(database)
+
+
+def test_a_regular_backup_counts_no_picture_folder_it_would_skip(data_dir, monkeypatch):
+    from server.services import backup, upgrade_backup
+    database = _profile_with_pictures(data_dir)
+    _free(monkeypatch, 200 * 1024 * 1024)
+    monkeypatch.setattr(backup, "MAX_TOTAL", 100 * 1024 * 1024)       # the folder is past the limits: skipped
+    upgrade_backup.check_space(database)
+
+
+async def test_a_picture_named_with_parentheses_is_sent_again(maker, monkeypatch, data_dir):  # noqa: F811
+    """Round 2 P3a: the saved file's name and the line's id agree."""
+    sent = _wire(monkeypatch, "anthropic")
+    await _turn("chat-paren", "look", [picture(RED, "Screenshot (1).png")])
+    await _turn("chat-paren", "and?")
+    assert _pictures(sent[-1]) == [RED]
+
+
+async def test_a_cancel_after_the_message_was_stored_keeps_its_pictures(maker, monkeypatch, data_dir):  # noqa: F811
+    """Round 2 P3b: the message names them; only a message never stored loses its pictures."""
+    from server.orchestrator import memory
+    real = memory.add_message
+
+    async def stored_then_cancelled(*a, **k):
+        await real(*a, **k)
+        raise RuntimeError("cut short after the commit")      # as a cancel arriving then (the turn's wrapper
+        # turns a CancelledError into its own outcome, so a plain error stands for it here)
+    monkeypatch.setattr(memory, "add_message", stored_then_cancelled)
+    with pytest.raises(RuntimeError):
+        await arslan.handle_user_message("chat-cancel", "look", lambda e: None, images=[picture(RED)])
+    assert list((data_dir / "uploads" / "chat-cancel").glob("*.png"))
+
+
+async def test_read_file_outside_the_pictures_never_looks_up_the_conversation(maker, monkeypatch, data_dir,  # noqa: F811
+                                                                             tmp_path):
+    """Round 2 P3c: the conversation's folders are looked up only for a path under uploads/."""
+    calls = []
+    real = pasted_images.conversation_folders
+
+    async def counted(cid):
+        calls.append(cid)
+        return await real(cid)
+    monkeypatch.setattr(pasted_images, "conversation_folders", counted)
+    await _read_in("chat-x", tmp_path / "elsewhere.txt")
+    assert calls == []
+    await _read_in("chat-x", data_dir / "uploads" / "chat-x" / "20260101-000000-abcdef12-x.png")
+    assert calls == ["chat-x"]
