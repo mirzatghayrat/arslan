@@ -990,3 +990,11 @@ async def test_an_openai_compatible_endpoint_replays_turn_one_natively_and_anoth
     await arslan.handle_user_message("compat", "anything else?", lambda event: None)
     opening = json.dumps(sent[other]["messages"], ensure_ascii=False)
     assert '"tool_calls"' not in opening and "pier nine" in opening and untrusted.DELIM_OPEN in opening
+
+
+def test_a_command_the_proxy_saw_reach_a_site_is_kept_as_outside():
+    """#1299: a site the proxy recorded makes a command's output outside content whatever its text; the kept row and
+    the turn's value say so, and the replay is framed."""
+    stored = turn_tools.results([{"tool": "run_command", "args": {"command": "make"}, "result": {
+        "ok": True, "net_reached": ["pkg.example.test"]}, "sent": untrusted.wrap_tool_output("built")}])
+    assert turn_tools.parsed(stored)[0]["outside"] is True and json.loads(stored)["outside"] is True

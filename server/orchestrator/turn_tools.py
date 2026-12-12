@@ -217,7 +217,7 @@ def results(tool_trace: list[dict] | None, *, outside: bool = False) -> str | No
     def external(call) -> bool:
         result = call.get("result") if isinstance(call.get("result"), dict) else {}
         args = call.get("args") if isinstance(call.get("args"), dict) else {}
-        return result.get("external") is True or counts_as_external(str(call.get("tool") or "?"), args)
+        return result.get("external") is True or counts_as_external(str(call.get("tool") or "?"), args, result)
     # over every call of the turn, not only the lines kept (max review of #1302, P1-3)
     outside = outside or any(external(call) for call in calls)
     rows: list[dict] = []
