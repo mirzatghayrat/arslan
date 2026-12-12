@@ -174,7 +174,8 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     if web_feedback is not None:
         result, raw_payload = web_feedback
     else:
-        feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran")}    # `ran`: run_command's own window
+        # `ran`: run_command's own window; `net_reached`: its proxy's record, for the framing below (beta.4 item 7)
+        feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran", "net_reached")}
         raw_payload = json.dumps(feedback, ensure_ascii=False)
         from server.orchestrator import context_window
         limits = context_window.current()                  # v0.1.66 (7): by the turn's model, never below 8,000
@@ -202,7 +203,7 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
                       ok=bool(result.get("ok")), error=result.get("error"), ms=None)
     from server.orchestrator import untrusted as _untrusted
     framed = (raw_payload if result.get("external") is False else wrap_external(raw_payload)
-              if _untrusted.from_the_web(tool_key, args) else _untrusted.wrap_tool_output(raw_payload))
+              if _untrusted.from_the_web(tool_key, args, result) else _untrusted.wrap_tool_output(raw_payload))
     # S64-0c: a failure counts once the call reached the outside (an MCP server's error, a network command's
     # output on a non-zero exit); only a result that says it never left (`executed: False`) does not.
     reached = result.get("executed") is not False

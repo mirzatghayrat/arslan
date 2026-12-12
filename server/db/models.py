@@ -387,7 +387,12 @@ class Run(Base):
     # --- detailed replay (P2), all nullable for backward compat ---
     model = Column(String(80), nullable=True)         # model the spawn actually used
     provider = Column(String(40), nullable=True)      # openai|anthropic|gemini|zhipu…
-    tokens_in = Column(Integer, nullable=True)        # real provider input tokens (usually NULL: spawn streams)
+    # The provider's input figure as reported (usually NULL: spawn streams). Anthropic's input_tokens leaves out cache
+    # reads and writes, so this is not the whole input; it is what the usage pages price (`item_usd`), unchanged.
+    tokens_in = Column(Integer, nullable=True)
+    # beta.4 (item 11, migration 0107): the whole input, cache reads and writes included (usage_sink's `input_total`,
+    # as the composer's ring counts it). What the run's replay and export show as its input; NULL before 0107.
+    input_total = Column(Integer, nullable=True)
     tokens_out = Column(Integer, nullable=True)       # real provider output tokens
     tokens_estimated = Column(Boolean, nullable=False, default=False)  # true → task_tokens is an estimate
     # T11: this run's input carried image blocks ⇒ it can never be replayed

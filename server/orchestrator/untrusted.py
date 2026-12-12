@@ -58,15 +58,36 @@ def wrap_tool_output(text: str) -> str:
 _WEB_TOOLS = ("web_search", "web_extract", "find_capability")
 
 
-def from_the_web(tool_key: str, args: dict | None) -> bool:
+def from_the_web(tool_key: str, args: dict | None, result: dict | None = None) -> bool:
     """A result read from the network (web search and pages, the browser, MCP servers, a command that
-    reaches the network): framed as web content. Everything else a tool returns is
-    tool output."""
+    reached the network): framed as web content. Everything else a tool returns is tool output, and so is
+    a command that never ran (`executed: False`: a refusal, a card's no): its text is Arslan's own (beta.4
+    item 7). Not an MCP or browser refusal: one can quote the server's own words (an odd tool name, #498),
+    so those stay framed as outside content."""
+    if tool_key == "run_command" and result is not None and result.get("executed") is False:
+        return False
     if tool_key in _WEB_TOOLS or tool_key.startswith(("browser_", "mcp_")):
         return True
     if tool_key == "process":       # L6 review: a background command's output, framed as its run_command's was
         return _background_read_online(args)
-    return tool_key == "run_command" and bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
+    return tool_key == "run_command" and _command_online(args, result)
+
+
+def _command_online(args: dict | None, result: dict | None) -> bool:
+    """beta.4 (item 7): whether a command's output came from the network. In the workspace sandbox the command's
+    only way out is Arslan's proxy (TCP to it and to loopback, no DNS: `command_sandbox`), so the proxy's record
+    decides (`net_reached`, `terminal_exec.run`), and an offline sandboxed run reached nothing. A command run
+    outside the sandbox has no such record: its text is read for the network (`_NETWORK_COMMAND`), which can
+    frame a local `grep fetch` as web content. Kept there on purpose, as the conservative side: nothing else
+    says what an unconfined command reached, and output wrongly framed as tool output is the risk that
+    matters (the model taking a page's words as a tool's). A result with no record (one moved to the
+    background, one the sandbox didn't start) is read the same way."""
+    if result is not None:
+        if isinstance(result.get("net_reached"), list):
+            return bool(result["net_reached"])
+        if result.get("sandbox") == "workspace" and (result.get("offline") or result.get("fell_offline")):
+            return False
+    return bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
 
 
 def _background_read_online(args: dict | None) -> bool:

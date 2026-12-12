@@ -75,3 +75,17 @@ async def test_outer_cancel_is_not_swallowed(execution_db):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert not run_registry.active_for("outer-cancel")
+
+
+async def test_a_host_run_keeps_its_whole_input_cache_included(execution_db):
+    """beta.4 (item 11): Anthropic's input_tokens leaves out cache reads and writes (run-914: 232 for 46 steps). The
+    run keeps the provider's figure in `tokens_in` (priced as before) and the whole input in `input_total`."""
+    async def body(emit):
+        usage_sink.report_detail(tokens_in=232, tokens_out=900, model="claude-x", provider="anthropic",
+                                 input_total=48_232, cache_read=46_000, cache_write=2_000)
+        return "answer"
+
+    await host_run.execute("host-cache", "question", lambda e: None, body)
+    async with execution_db() as db:
+        run = (await db.execute(select(Run))).scalar_one()
+    assert (run.tokens_in, run.input_total, run.tokens_out) == (232, 48_232, 900)
