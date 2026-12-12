@@ -12,6 +12,7 @@ Every rule card, the workspace write and the schedule are decided by `permission
 from __future__ import annotations
 
 import contextlib
+import re
 import dataclasses
 import uuid
 
@@ -182,9 +183,13 @@ class Confirmations:
         # leads with the code's reading of it, as on the card that leaves the sandbox.
         unsandboxed = outside or let_out or (ask_all and not rules
                                              and await approvals.runs_unsandboxed(self.conversation_id))
+        # #1266 row 6; someone to ask: this card's own surface (a job's), else the turn's
+        remember = await _remembered(self.conversation_id, shell, rules, cwd, network=network, run_later=run_later,
+                                     delete=delete, unsandboxed=unsandboxed, lang=lang,
+                                     attended=(self.asker or permissions.current_asker()) is not None)
         request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
-                                             delete_mode=delete, run_later=run_later)
+                                             delete_mode=delete, run_later=run_later, remember=remember)
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
         # S2a-3 step 4b: the card keeps this folder while it waits (`approvals.open_card`), so the island reads it from
@@ -196,6 +201,274 @@ class Confirmations:
         finally:
             approvals.CARD_FOLDER.reset(token)
         return decision.allowed
+
+
+#: #1266 row 6: rules whose card never offers "Always": a delete outside the work folder is permanent and its targets
+#: are read anew each time; `outside-reach` is how a card names launchctl, `at` and `batch` (which only the user's own
+#: click starts); a command Arslan can't read can't be shown whole (what it downloads or decodes changes under the same
+#: text). Review 1 (MED-2), launchctl's own risk class: `login-items` (crontab, login items) and `open-app` (LaunchServices
+#: runs a `.command` file or an app outside every profile) start code later or elsewhere that no floor holds, and the
+#: same text runs whatever the file it names holds by then.
+#: Review 5 (the coordinator's decision of 2026-12-12): `git-push` too. A remembered push was answered from what git's
+#: readers showed of the outgoing commits, and a sandboxed command can make those readers see other commits than the
+#: push sends (a `.git/info/grafts` line, which `--no-replace-objects` doesn't turn off, or a rewritten loose object
+#: file, which git doesn't re-hash), so a new CI workflow could leave with no card. A push keeps its once-only card,
+#: as on main, until the commands profile makes `.git/objects`, `info/grafts`, `shallow` and the commit-graph
+#: read-only (the follow-up linked from #1266).
+NEVER_REMEMBERED = frozenset({"delete-outside", "outside-reach", "unreadable", "login-items", "open-app", "git-push",
+                              # the audit of e55fe98e8 (P2, the coordinator's decision of 2026-12-12): every rule Full
+                              # access still asks for (`permissions._FULL_ACCESS_ASKS`). Their text pins the command,
+                              # not what it hands on: what a protected file gets is what the source file holds by then,
+                              # and an AppleScript or a Shortcut does what it says by then
+                              "apple-events", "shortcuts", "protected-write"})
+#: The audit's P3-1: what pushes a branch as `git push` does, under another program's verb (`gh pr create` pushes the
+#: branch first), never remembered for git push's reason (review 5): (program, subcommand words) read on every command.
+_PUSHES = frozenset({("gh", ("pr", "create")), ("gh", ("pr", "new")), ("gh", ("repo", "sync")),
+                     ("gh", ("repo", "create")),                # `--push` pushes the folder's branch
+                     ("glab", ("mr", "create")), ("glab", ("mr", "new"))})
+
+
+def _pushes(shell: str) -> bool:
+    """Whether a command of the line pushes a branch under another verb (`_PUSHES`: its two words in order, anything
+    between them; and any `gt`, Graphite's `submit`, `ss`, `sync`…, `NEVER_REMEMBERED_PROGRAMS`). Errs toward a card
+    (`gh pr list --search create` counts). Fails closed."""
+    from server.services import terminal_policy
+    try:
+        for words in terminal_policy._command_words(shell):
+            if not words:
+                continue
+            program, rest = words[0].rsplit("/", 1)[-1].lower(), [w.lower() for w in words[1:]]
+            # the second word anywhere after the first: gh and glab take options between them (`gh pr -R o/r create`)
+            if any(p == program and a in rest and b in rest[rest.index(a) + 1:] for p, (a, b) in _PUSHES):
+                return True
+        return False
+    except Exception:  # noqa: BLE001
+        return True
+
+#: #1266 row 6, review 2 (redesign): programs that hand what they're given to something that runs it later or
+#: elsewhere (LaunchServices, atrun, cron, launchd, Apple Events, Shortcuts), read on every command of the line, never
+#: from the card's rules (`ask_rules` names `outside-reach` only when no other rule matched: `npm publish; open x`).
+NEVER_REMEMBERED_PROGRAMS = frozenset({"open", "at", "batch", "crontab", "launchctl", "osascript", "shortcuts",
+                                       "automator",
+                                       "jj", "hub", "sl",   # review 6 (A1): front-ends that push a git repository
+                                       "gt"})               # the audit of e55fe98e8 (P3-1): Graphite's CLI
+
+#: #1266 row 6, review 7 (R2, the coordinator's decision of 2026-12-12: an allowlist by shape, as #1268's plain lines).
+#: Name lists missed spellings two rounds running (`GIT`, which macOS runs as git; `g\\it`, `"g"it`; `XDG_CONFIG_HOME`
+#: set by `for` or `read`; a never-list program inside `git rebase -x`). So a line is rememberable only in a shape
+#: where the text says what runs (`_plain_shape`), and the classes "Always" never covers are matched anywhere in its
+#: words (`_names_never`), whatever runs them.
+#:
+#: A line's characters outside quotes (`_PLAIN_WORD`) and inside them (`_PLAIN_QUOTED`): no `$`, backslash or backtick
+#: (nothing expands, so quotes removed are the words bash runs), no globs, braces, parentheses or `#`, no control or
+#: format character. Operators: `&&`, `||`, `|`, `;`. Redirections: only `2>/dev/null`, `>/dev/null`, `2>&1`.
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9_./:=,@%+~-]")
+_PLAIN_QUOTED = re.compile(r"[A-Za-z0-9_./:=,@%+~\- ]")
+
+
+def _plain_char(c: str, quoted: bool) -> bool:
+    """One character of a plain line: `_PLAIN_WORD` (or `_PLAIN_QUOTED` inside quotes), or a letter or digit of
+    another script (`笔记.txt`), never a format, control, space or combining character of one."""
+    import unicodedata
+    if ord(c) > 0x7F:
+        return unicodedata.category(c)[0] in "LN"
+    return bool((_PLAIN_QUOTED if quoted else _PLAIN_WORD).fullmatch(c))
+_PLAIN_DISCARDS = frozenset({"2>/dev/null", ">/dev/null", "2>&1"})
+#: A command's program: a plain lowercase name, never a path (a file the sandbox can rewrite) or an assignment.
+_PLAIN_PROGRAM = re.compile(r"[a-z0-9][a-z0-9._+-]*")
+#: Programs that change what the rest of the line, or a later command, reads (the environment, the folder, the shell's
+#: own state) or run other text as a command: never a remembered line's program.
+_NOT_PLAIN_PROGRAMS = frozenset({
+    "export", "unset", "read", "readarray", "mapfile", "declare", "typeset", "local", "readonly", "set", "shopt",
+    "alias", "unalias", "hash", "enable", "function", "for", "while", "until", "if", "case", "select", "eval", "exec",
+    "command", "builtin", "source", ".", "env", "cd", "pushd", "popd", "trap", "ulimit", "umask", "getopts", "let",
+    "sudo", "doas", "su", "xargs", "parallel", "nohup", "time", "nice", "timeout", "watch", "caffeinate", "script",
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"})
+#: Git, and the programs `NEVER_REMEMBERED_PROGRAMS` names, as words anywhere in the line, raw or with its quotes
+#: removed, any letter case: what runs them (a wrapper, `find -exec`, `uv run`, `git rebase -x`) doesn't matter.
+#: Git (the coordinator's addition 1): its config, aliases and hooks can be steered by a file a sandboxed command may
+#: write (`XDG_CONFIG_HOME`, a repository's or submodule's config, `core.fsmonitor`), which no reading of the line rules
+#: out, so no line that names git gets "Always" (`.git` and `github.com` aren't git: a word of its own only).
+_NEVER_WORDS = re.compile(r"(?i)(?<![A-Za-z0-9_.-])(?:git(?:-[a-z0-9-]+)?|%s)(?![A-Za-z0-9_-])"
+                          % "|".join(sorted(NEVER_REMEMBERED_PROGRAMS)))
+
+
+def _plain_words(shell: str) -> list[list[tuple[str, bool]]] | None:
+    """`shell` as commands of (word with its quotes removed, quoted?) in `_plain_shape`'s grammar, or None."""
+    commands: list[list[tuple[str, bool]]] = [[]]
+    word, quoted, quote, i = None, False, "", 0
+    while i < len(shell):
+        c = shell[i]
+        if quote:
+            if c == quote:
+                quote = ""
+            elif not _plain_char(c, True) and not (quote == '"' and c == "'") and not (quote == "'" and c == '"'):
+                return None
+            else:
+                word += c
+            i += 1
+            continue
+        if c in "'\"":
+            quote, quoted, word = c, True, word if word is not None else ""
+        elif c == " ":
+            if word is not None:
+                commands[-1].append((word, quoted))
+            word, quoted = None, False
+        elif c in "&|;":
+            two = shell[i:i + 2]
+            if word is not None:
+                commands[-1].append((word, quoted))
+            word, quoted = None, False
+            if two in ("&&", "||"):
+                i += 1
+            elif c == "&":
+                return None                               # a command left running in the background
+            if not commands[-1]:
+                return None
+            commands.append([])
+        elif c == ">":
+            rest = (word or "") + shell[i:].split(" ", 1)[0]
+            if quoted or rest not in _PLAIN_DISCARDS:
+                return None
+            i += len(rest) - len(word or "")
+            word, quoted = None, False
+            continue
+        elif _plain_char(c, False):
+            word = (word or "") + c
+        else:
+            return None
+        i += 1
+    if quote:
+        return None
+    if word is not None:
+        commands[-1].append((word, quoted))
+    return commands if all(commands) else None
+
+
+def _plain_shape(shell: str) -> bool:
+    """R2: whether the line is in the shape a remembered line must have. Each command's program is a plain name
+    (`_PLAIN_PROGRAM`, unquoted, not in `_NOT_PLAIN_PROGRAMS`), and the reader finds the same commands with the same
+    programs, exactly (letter case included): what the text names is what runs, through no shell state of its own."""
+    from server.services import terminal_policy
+    commands = _plain_words(shell)
+    if not commands:
+        return False
+    for words in commands:
+        program, quoted = words[0]
+        if quoted or not _PLAIN_PROGRAM.fullmatch(program) or program in _NOT_PLAIN_PROGRAMS:
+            return False
+    try:
+        read = [words for words in terminal_policy._command_words(shell) if words]
+    except Exception:  # noqa: BLE001 — fails closed
+        return False
+    return [w[0] for w in read] == [words[0][0] for words in commands]
+
+
+def _unquoted(shell: str) -> str:
+    """The line with its quotes removed (exact in `_plain_shape`'s grammar, where nothing expands)."""
+    return shell.replace("'", "").replace('"', "")
+
+
+def _names_never(shell: str) -> bool:
+    """R2: git, or a `NEVER_REMEMBERED_PROGRAMS` name, as a word anywhere in the line, raw or unquoted."""
+    return bool(_NEVER_WORDS.search(shell) or _NEVER_WORDS.search(_unquoted(shell)))
+
+
+#: #1266 row 6, review 6 (A2, the coordinator's decision of 2026-12-12): money is one of "Always"'s nevers, and a
+#: command can move it (`curl -d … https://api.stripe.com/v1/payouts`, `stripe payouts create`), which Arslan reads as
+#: an upload or nothing. Best effort: a line naming a payment provider's API host or CLI from this fixed list is
+#: never remembered; an unlisted provider, or a url the line doesn't spell (a variable, a file), isn't caught.
+_PAYMENT_HOSTS = re.compile(
+    r"(?i)(?<![a-z0-9-])(?:[a-z0-9-]+\.)*(?:stripe\.com|paypal\.com|braintreegateway\.com|squareup\.com|"
+    r"squareupsandbox\.com|adyen\.com|adyenpayments\.com|transferwise\.com|wise\.com|coinbase\.com|plaid\.com|"
+    r"checkout\.com|razorpay\.com|mollie\.com|klarna\.com|paddle\.com|lemonsqueezy\.com|gocardless\.com|"
+    r"revolut\.com|mercury\.com|dwolla\.com|authorize\.net|worldpay\.com|payoneer\.com|venmo\.com|"
+    r"cash\.app|alipay\.com|wechatpay\.com|binance\.com|kraken\.com)(?![a-z0-9-])")
+#: (not `square` or `wise`, common words: their API hosts are listed above)
+PAYMENT_PROGRAMS = ("stripe", "paypal", "braintree", "coinbase", "plaid", "razorpay")
+#: A CLI's name as a word of its own, a path's last name too (`/usr/local/bin/stripe`): the reader drops a program
+#: written as a path, so the text is read (`echo stripe` counts too: best effort errs toward a card).
+_PAYMENT_PROGRAM = re.compile(r"""(?i)(?:^|[\s;&|(`'"/])(?:%s)(?=[\s;&|)`'"]|$)""" % "|".join(PAYMENT_PROGRAMS))
+
+
+def _names_payment(shell: str) -> bool:
+    """Review 6 (A2): whether the line names a payment provider's API host (`_PAYMENT_HOSTS`) or CLI. Review 7: read
+    raw, with its quotes removed (`api.str''ipe.com`), and percent-decoded twice (`api%2Estripe.com`), which is how
+    curl reaches the host."""
+    from urllib.parse import unquote
+    text = _unquoted(shell)
+    for spelling in (shell, text, unquote(text), unquote(unquote(text))):
+        if _PAYMENT_HOSTS.search(spelling) or _PAYMENT_PROGRAM.search(spelling):
+            return True
+    return False
+
+
+def _hands_off(shell: str) -> bool:
+    from server.services import terminal_policy
+    try:
+        return any(words and words[0].rsplit("/", 1)[-1].lower() in NEVER_REMEMBERED_PROGRAMS
+                   for words in terminal_policy._command_words(shell))
+    except Exception:  # noqa: BLE001 — fails closed: a reading that breaks offers nothing
+        return True
+
+
+async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, network: bool, run_later, delete: str,
+                      unsandboxed: bool, lang: str, attended: bool) -> tuple[str, str]:
+    """#1266 row 6 (the user's decision of 2026-12-12, as Claude Code's "Yes, and don't ask again" for a command,
+    remembered per project): (key, label) when this command card may offer "Always allow in this project"
+    (`approvals.command_rule`); (key, "") when a rule the user made for it may answer it but the card offers none (a
+    conversation that read outside content, or a card that also asks for the network after it); else ("", ""). Never:
+      - with nobody to ask, or for a sub-session's card (shown in its commander's window, the command written from a
+        brief the model wrote: the widest scope with the least context, as a site's "Always", #1103);
+      - with no work folder known (no project to key it to);
+      - offered in a conversation that has read outside content (this turn's mark, or `net_policy.outside_seen`), or
+        on a card that also asks for the network after it (`network`). Review 2 (redesign, an allow shape): outside
+        content can steer what a command sends where, and judging each host word missed spellings three times (an
+        address, an underscore, a quote spliced in), so a rule is only made where no outside content was read. Its
+        record is the same in-memory one NET-a judges sites by (a restart forgets it, as it forgets which sites were
+        seen). A rule made elsewhere still answers there: the user approved that exact text in this project;
+      - for a line the reader refuses (`terminal_policy.reading(...).refused`), even when a named rule matched;
+      - for a line not in the plain shape (`_plain_shape`, review 7, R2: no `$`, backslash, backtick, glob or
+        assignment, each program a plain lowercase name the reader reads the same, no builtin, wrapper or shell);
+      - for a line naming git at all, or `jj`, `hub`, `sl`, `gt` (`_names_never`, review 7: git's config can be steered
+        by a file a sandboxed command may write; a `git push` was never remembered, review 5), nor a push under another
+        program's verb (`_pushes`: `gh pr create`, `gh repo create`/`sync`, `glab mr create`; the audit's P3-1);
+      - for a delete the gate couldn't place inside the work folder (`delete`), or a rule in `NEVER_REMEMBERED`;
+        nor for a write into a file that runs later, whose card stays one click per write (HR-3): the request
+        drops the key there (`approvals._command_request`);
+      - for a line with `open`, `at`, `batch`, crontab, launchctl, osascript, Shortcuts or Automator in any command of it
+        (`_hands_off`, sandbox or not), for anything naming launchctl, or an approved plain osascript or Shortcut that
+        runs bare (its card is this
+        once: a Shortcut can't be inspected);
+      - nor for money: the `money` card is once only (`permissions._ONCE_ONLY`), and a line naming a payment API host
+        or CLI (`_names_payment`, review 6: best effort, an unlisted provider or an indirect url isn't caught).
+    Remote commands and the card that leaves the sandbox are other kinds and don't reach here."""
+    import os
+    from server.orchestrator import untrusted
+    from server.services import approvals, net_policy, task_service, terminal_policy
+    if (cwd is None or delete or not attended
+            or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
+            or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell) or _hands_off(shell)
+            or not _plain_shape(shell) or _names_never(shell) or _names_payment(shell) or _pushes(shell)):
+        return "", ""
+    # what outside content may have steered offers no "Always"; a rule the user made elsewhere for this exact command
+    # in this project still answers it, as Claude Code's does (the key pins the text, rules and folder)
+    # review 3 (P3): the in-memory record is gone after a restart; what the history keeps is read too (skill_forge's
+    # reader: a `<turn_tools>` line, a job's result, a summary folding outside content in)
+    offer = not (network or untrusted.external_seen() or net_policy.outside_seen(conversation_id))
+    if offer:
+        from server.services import skill_forge
+        try:
+            offer = not await skill_forge._conversation_read_outside(conversation_id)
+        except Exception:  # noqa: BLE001 — review 4 (P3): unreadable history offers no "Always"; the card still shows
+            offer = False
+    try:
+        if terminal_policy.reading(shell).refused:
+            return "", ""
+        key, label = approvals.command_rule(os.path.realpath(cwd), rules, shell, unsandboxed, lang)
+        return key, label if offer else ""
+    except Exception:  # noqa: BLE001 — unreadable: this time only, as before
+        return "", ""
 
 
 #: HR-2b: what the push card says when the outgoing files couldn't be read (the card still shows: fails closed).

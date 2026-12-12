@@ -25,6 +25,7 @@ sandbox and another machine too (S4a).
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -503,7 +504,7 @@ async def runs_unsandboxed(conversation_id: str | None = None) -> bool:
 
 def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_all: bool = False,
                      network: bool = False, unsandboxed: bool = False, lang: str | None = None, why: str = "", delete_mode: str = "",
-                     run_later=()):
+                     run_later=(), remember: tuple[str, str] = ("", "")):
     """A command card as a permission request, by the command's layer (S2a-2):
 
     - layer ② or `unreadable` (it matched rules): this time only; nothing is remembered and no stored
@@ -532,10 +533,21 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
     none). Then the card is this time only, whatever else it would offer: no "In this conversation", no "Always", and
     no stored grant or rule answers it (`once_only`), so only a click on this command's own card lets the write
     happen; and it never joins an identical waiting ask (`never_joined`), so one click runs one command. Its title
-    names the file (`card_purpose.phrase`)."""
+    names the file (`card_purpose.phrase`).
+
+    `remember` (#1266 row 6, the user's decision of 2026-12-12, as Claude Code's "don't ask again" for a command):
+    (key, label) from `command_rule` when `Confirmations.command` found this card may offer "Always" in this project;
+    (key, "") when a rule stored under the key may answer it but the card offers none (a conversation that read
+    outside content); else ("", ""). With a label the card also offers "Always" (a Mac window only: `permissions._WINDOW_ALWAYS_ONLY`), which
+    stores the key, and a rule under that key answers the same command, matching the same rules, in the same project
+    (`permissions._find_standing`). A layer ② card is then no longer this time only, but still offers no "In this
+    conversation"."""
     from server.services import card_purpose, permissions, task_service
     net = " It will use the network, this time." if network else ""
     later = {"once_only": True, "conversation_ok": False, "never_joined": True} if run_later else {}
+    key, label = remember
+    # a key with no label: a stored rule may answer, but the card offers no "Always" (`command_confirm._remembered`)
+    always = {"rule_target": key, **({"always_label": label} if label else {})} if key and not later else {}
 
     def plain(old: str, **where) -> str:
         # #689 review 2: a card that also asks for the network says so in its title.
@@ -565,26 +577,50 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
             where = (" It runs as you, outside the sandbox; Arslan cannot see what the Shortcut does."
                      if "shortcuts" in rules else " It runs outside the sandbox, this once.")
         elif unsandboxed:
-            where = " It runs outside the sandbox, this once."
+            # #1266 row 6 review (LOW-2): this card may offer "Always", so it no longer says "this once"
+            where = " It runs outside the sandbox."
         old = f"Run `{shell[:80]}`?{where}{net}"
         return permissions.Request(kind="command", target="rules:" + "|".join(rules),
                                    title=plain(old, shortcut_as_you=bool(bare) and "shortcuts" in rules, outside=bool(bare),
                                                unsandboxed=unsandboxed),
                                    model_title=old if lang else "", detail=shell,
-                                   conversation_ok=False, once_only=True, never_joined=bool(run_later),
-                                   frame=marked(unsandboxed))
+                                   conversation_ok=False, once_only=not always, never_joined=bool(run_later),
+                                   frame=marked(unsandboxed), **always)
     if ask_all:
         old = f"Run `{shell[:80]}`?{net}"
         return permissions.Request(kind="command", target="text:" + shell, title=plain(old, unsandboxed=unsandboxed),
                                    model_title=old if lang else "",
                                    detail=shell,
-                                   frame=marked(unsandboxed), **later)
+                                   frame=marked(unsandboxed), **later, **always)
     # Marked on the card (a key the web and the phone ignore), so the island never approves a command
     # that would run with no sandbox around it: `rm notes.txt` there is a real delete.
     return permissions.Request(kind="command", target="unsandboxed:*",
                                title=plain(f"Run `{shell[:80]}` outside the sandbox?{net}", unsandboxed=True),
                                model_title=f"Run `{shell[:80]}` outside the sandbox?{net}" if lang else "", detail=shell,
-                               frame=marked(True), **later)
+                               frame=marked(True), **later, **always)
+
+
+#: #1266 row 6: the longest command a card offers "Always" for. Its label must show everything the rule allows (as
+#: Claude Code offers "don't ask again" only where its prompt can), on the card and in Settings › Remembered answers.
+REMEMBER_MAX = 300
+
+
+def command_rule(project: str, rules, shell: str, outside: bool, lang: str = "en") -> tuple[str, str]:
+    """#1266 row 6: (key, label) of "Always allow this command in this project", or ("", "") where the command can't be
+    shown whole in one line (longer than `REMEMBER_MAX`, a line break, a control or invisible character, more than
+    one space in a row: what `untrusted.clean_name` would change). The key is `cmd:` and JSON of the project (the work
+    folder's real path), where it runs ("outside" with no sandbox around it, else "sandbox"), the layer ② rules it
+    matched (sorted) and the exact text: the same command elsewhere, matching other rules, or running where it didn't,
+    asks again. The label names the command and the project, each in a bidi isolate."""
+    from server.orchestrator import untrusted
+    from server.services import card_purpose
+    if not project or not shell or untrusted.clean_name(shell, REMEMBER_MAX) != shell:     # cut past REMEMBER_MAX
+        return "", ""
+    parts = [project, "outside" if outside else "sandbox", sorted(rules), shell]
+    key = "cmd:" + json.dumps(parts, ensure_ascii=False)
+    shown = untrusted.clean_name(project, 200)
+    return key, card_purpose._say(lang, "card", "cmdAlways", {"command": f"\u2068{shell}\u2069",
+                                                              "project": f"\u2068{shown}\u2069"})
 
 
 def _paused_clock():

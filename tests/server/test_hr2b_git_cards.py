@@ -93,9 +93,14 @@ async def _push_card(monkeypatch, folder: Path | None, command: str = "git push"
     monkeypatch.setattr(command_gate, "run_folder", run_folder)
     monkeypatch.setattr(settings_service, "default_permission_mode", AsyncMock(return_value="ask_risky"))
     asker = _Asker()
-    with permissions.asking_with(asker):
-        assert await command_confirm.Confirmations("c1").command(command, []) is True
+    turn = untrusted.track_turn("c1")                       # a clean turn, as the tool loop starts one
+    try:
+        with permissions.asking_with(asker):
+            assert await command_confirm.Confirmations("c1").command(command, []) is True
+    finally:
+        untrusted.end_turn(turn)
     [frame] = asker.frames
+    # #1266 row 6, review 5: a push never offers "Always" (`command_confirm.NEVER_REMEMBERED`): this time only
     assert frame["type"] == "propose_run_command" and frame["rules"] == ["git-push"] and frame["options"] == ["once"]
     return frame
 

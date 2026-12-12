@@ -68,6 +68,17 @@ class _Recording(_ToolThenAnswerAdapter):
         return await super().chat(system, user, history=history, tools=tools, temperature=temperature)
 
 
+async def _in_a_clean_turn(ask, *args):
+    """A job's card as its own turn asks it: the tool loop starts every turn with `untrusted.track_turn`, clean unless
+    outside content was carried in (#1266 row 6 offers "Always" only there, so the window's card and the job's join)."""
+    from server.orchestrator import untrusted
+    turn = untrusted.track_turn(None)
+    try:
+        return await ask(*args)
+    finally:
+        untrusted.end_turn(turn)
+
+
 def _record_model(monkeypatch, command: str, argv: list[str]) -> _Recording:
     adapter = _Recording(command, argv)
     monkeypatch.setattr(tool_loop_mod, "_get_adapter", lambda: adapter)
@@ -98,7 +109,8 @@ def test_a_rule_card_offers_scopes_and_this_conversation_holds_on_a_new_socket(a
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "clean the build"})
         card = _collect_until(ws, "propose_run_command")[-1]
-        assert card["options"] == ["once", "conversation"]          # layer ③ is never "always"
+        # #1266 row 6: a command's card, the one with no sandbox around it too, offers "Always" in this project
+        assert card["options"] == ["once", "conversation", "always"]
         assert card["title"].startswith("No sandbox · ")              # SMART-8 (#689 review 5): no sandbox around it
         ws.send_json({"type": "confirm_run_command", "call_id": card["call_id"], "scope": "conversation"})
         _collect_until(ws, "stream_end")
@@ -261,7 +273,7 @@ def test_a_window_ask_identical_to_a_jobs_card_joins_it_and_one_answer_serves_bo
     job = approvals.JobConfirmations("conv-m", job_id="job-m")
     with app_client.websocket_connect("/ws/arslan/conv-m") as ws:
         ws.receive_json()
-        asked = app_client.portal.start_task_soon(job.command, "rm -rf build", [])
+        asked = app_client.portal.start_task_soon(_in_a_clean_turn, job.command, "rm -rf build", [])
         job_card = _collect_until(ws, "propose_run_command")[-1]
         assert job_card.get("background") is True                    # the job's card, on every window
         ws.send_json({"type": "user_message", "content": "clean the build"})
@@ -290,7 +302,7 @@ def test_a_typed_message_leaves_a_card_a_job_shares_open_for_the_job(app_client,
         ws.receive_json(), other.receive_json()
         ws.send_json({"type": "user_message", "content": "clean the build"})
         card = _collect_until(ws, "propose_run_command")[-1]       # the window's own, private card
-        asked = app_client.portal.start_task_soon(job.command, "rm -rf build", [])
+        asked = app_client.portal.start_task_soon(_in_a_clean_turn, job.command, "rm -rf build", [])
         _until(lambda: _waiters(card["call_id"]) == 2)                # the job joined it
         ws.send_json({"type": "user_message", "content": "keep build, clean dist instead"})
         first = _collect_until(ws, "stream_end")
@@ -323,7 +335,7 @@ def test_a_window_card_a_job_joined_expires_for_both_at_the_time_it_showed(app_c
         ws.send_json({"type": "user_message", "content": "clean the build"})
         card = _collect_until(ws, "propose_run_command")[-1]
         monkeypatch.setattr(approvals, "TIMEOUT_S", 30)               # a fresh wait would be longer
-        asked = app_client.portal.start_task_soon(job.command, "rm -rf build", [])
+        asked = app_client.portal.start_task_soon(_in_a_clean_turn, job.command, "rm -rf build", [])
         _until(lambda: _waiters(card["call_id"]) == 2)
         frames = _collect_until(ws, "stream_end")                     # the card expires
         assert "NOT a refusal" in str([f for f in frames if f.get("type") == "tool_result"])
@@ -350,7 +362,7 @@ def test_a_window_ask_that_joins_a_jobs_card_waits_only_what_is_left_of_it(app_c
     with app_client.websocket_connect("/ws/arslan/conv-j") as ws:
         ws.receive_json()
         started = time.monotonic()
-        asked = app_client.portal.start_task_soon(job.command, "rm -rf build", [])
+        asked = app_client.portal.start_task_soon(_in_a_clean_turn, job.command, "rm -rf build", [])
         job_card = _collect_until(ws, "propose_run_command")[-1]
         monkeypatch.setattr(approvals, "TIMEOUT_S", 120)              # a fresh wait would be longer
         ws.send_json({"type": "user_message", "content": "clean the build"})
@@ -653,7 +665,7 @@ def test_a_window_ask_that_joins_a_card_on_screen_shares_it_and_nothing_is_judge
     job = approvals.JobConfirmations("conv-jj", job_id="job-jj")
     with app_client.websocket_connect("/ws/arslan/conv-jj") as ws:
         ws.receive_json()
-        asked = app_client.portal.start_task_soon(job.command, "rm -rf build", [])
+        asked = app_client.portal.start_task_soon(_in_a_clean_turn, job.command, "rm -rf build", [])
         job_card = _collect_until(ws, "propose_run_command")[-1]
         ws.send_json({"type": "user_message", "content": "clean the build"})
         _until(lambda: _waiters(job_card["call_id"]) == 2, seconds=30)

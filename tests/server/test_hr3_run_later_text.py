@@ -337,10 +337,11 @@ async def test_a_remembered_or_conversation_answer_never_lifts_it(execution_db, 
     assert len(frames) == 1 and frames[0]["options"] == ["once"]
     assert "Writes a file that runs later: .git/hooks/pre-commit" in frames[0]["title"]
     assert len(runs) == 1
-    # An ordinary command is still answered by the same stored answer, with no card, as before.
+    # An ordinary command is still answered by the same stored grant, with no card, as before. #1266 row 6: a stray
+    # `unsandboxed:*` rule answers nothing (a command rule is a `cmd:` key: test_1266_always_allow).
     if stored != "ask-all-text-grant":
         runs, frames, _ = await _dispatch(monkeypatch, {"command": "ls"})
-        assert (len(frames), len(runs)) == (0, 1)
+        assert (len(frames), len(runs)) == ((0, 1) if stored == "conversation-grant" else (1, 1))
 
 
 async def test_a_yes_that_is_not_the_users_click_lets_nothing_run(execution_db, gate, monkeypatch):
