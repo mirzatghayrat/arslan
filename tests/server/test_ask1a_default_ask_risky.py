@@ -314,6 +314,9 @@ async def test_by_default_a_relative_delete_outside_the_folder_is_refused_or_ask
     work.mkdir()
     async with execution_db() as session:
         await settings_service.update_settings(session, {"workspace_dir": str(work)})
-    assert await _run(monkeypatch, "cd .. && rm zz-file") == (["cd .. && rm zz-file"], [])
+    # review 2 of design B (B-narrow): a `cd` before a delete outside is refused, as on main; the path written out asks
+    assert await _run(monkeypatch, "cd .. && rm zz-file") == ([], [])
+    (tmp_path / "zz-file").write_text("x")          # design B: a card lists only what is there
+    assert await _run(monkeypatch, f"rm {tmp_path}/zz-file") == ([f"rm {tmp_path}/zz-file"], [])
     assert await _run(monkeypatch, 'cd .. && rm "$ZZ_FILE"') == (['cd .. && rm "$ZZ_FILE"'], [])
     assert await _run(monkeypatch, "rm zz-file") == ([], ["rm zz-file"])

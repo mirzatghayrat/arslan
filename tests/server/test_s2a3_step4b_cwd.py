@@ -84,9 +84,15 @@ async def test_a_change_of_folder_out_of_the_working_folder_asks_delete_outside(
                                                                                  monkeypatch):
     work, elsewhere = folders
     _work_folder(monkeypatch, work)
-    # #1266 row 2: a name the words resolve outside asks its once-only card, which says the delete is permanent.
-    command = f"cd {elsewhere} && rm {STAND_IN}"
+    # #1266 row 2: a name the words resolve outside after a change of folder is refused (review 2 of design B,
+    # B-narrow: only a line `delete_to_trash.plan` reads gets the card), as on main; written out, it asks its once-only
+    # card, which says the delete is permanent.
     (elsewhere / STAND_IN).write_text("x")          # design B: a card lists only what is there
+    command = f"cd {elsewhere} && rm {STAND_IN}"
+    result = await _check(command, command_confirm.Confirmations("c1").command)
+    assert isinstance(result, dict) and result.get("executed") is False and shown == [], result
+    assert (elsewhere / STAND_IN).exists()
+    command = f"rm {elsewhere}/{STAND_IN}"
     result = await _check(command, command_confirm.Confirmations("c1").command)
     assert isinstance(result, dict) and result["ok"] is False, result        # a card, answered no: not a run
     (request, _island), = shown

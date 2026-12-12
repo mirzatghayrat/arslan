@@ -820,18 +820,45 @@ async def test_b_a_link_inside_the_folder_is_removed_never_followed(monkeypatch,
     assert result["ok"] is True and not (outside / "victim").exists() and (keep / "precious").read_text() == "x"
 
 
-async def test_b_a_glob_is_listed_at_the_card_and_only_those_entries_go(monkeypatch, tree):
+async def test_b_review_2_a_glob_or_a_cd_outside_is_refused_with_no_card(monkeypatch, tree):
+    """Review 2 of design B (B-narrow): only the line `delete_to_trash.plan` reads gets the card; a glob, a `cd`, a
+    backslash or a redirect outside the working folder is refused, as main refused it, and nothing is deleted."""
     work, outside = tree
-    for n in ("g1", "g2", ".g3"):
+    for n in ("g1", "g2"):
         (outside / n).write_text("x")
+    for line in (f"rm -f {outside}/g*", f"cd {outside} && rm -f g1", f"rm -f {outside}/g\\1",
+                 f"rm -f {outside}/g1 2>/dev/null", f"rm -rf {outside}/victim/"):
+        result, asked = await _check(monkeypatch, work, line)
+        assert asked == [] and result["executed"] is False, (line, result)
+        assert (outside / "g1").exists() and (outside / "g2").exists() and (outside / "victim").exists(), line
+    for line in (f"rm -f {outside}/g*", f"cd {outside} && rm -f g1", f"rm -f {outside}/g1 2>/dev/null"):
+        with pytest.raises(od.Refused, match="written out"):
+            od.resolve(line, work, [work])
 
-    def later():
-        (outside / "g4").write_text("x")
-    result, asked = await _check(monkeypatch, work, f"rm -f {outside}/g*", during=later)
-    assert result["ok"] is True, result
-    assert "2 items" in asked[0]["consequence"] and "g1" in asked[0]["consequence"]
-    assert not (outside / "g1").exists() and not (outside / "g2").exists()
-    assert (outside / ".g3").exists() and (outside / "g4").exists()
+
+def test_b_review_2_b1_an_escaped_space_before_a_discard_is_refused(tree):
+    """B1: bash reads `My\\ 2>/dev/null Passport/*` as `My 2`, a redirect and `Passport/*`; the card read the volume.
+    No such line is read now: the backslash, the redirect and the glob each refuse it."""
+    work, outside = tree
+    (outside / "My Passport").mkdir()
+    (outside / "My Passport" / "Backups").mkdir()
+    with pytest.raises(od.Refused):
+        od.resolve(f"rm -rf {outside}/My\\ 2>/dev/null Passport/*", work, [work])
+    with pytest.raises(od.Refused):
+        od.resolve(f"rm -rf {outside}/My\\ Passport/Backups", work, [work])
+
+
+def test_b_review_2_b2_a_cd_through_a_link_is_refused(tree, tmp_path):
+    """B2: bash's `cd lnk/..` is logical; the card's reading was physical. No `cd` is read now."""
+    work, outside = tree
+    (tmp_path / "vol" / "Photos").mkdir(parents=True)
+    (tmp_path / "vol" / "notes.txt").write_text("x")
+    (outside / "lnk").symlink_to(tmp_path / "vol" / "Photos")
+    with pytest.raises(od.Refused):
+        od.resolve(f"cd {outside}/lnk/.. && rm -rf *", work, [work])
+    with pytest.raises(od.Refused):
+        od.resolve(f"cd {outside}/lnk/.. && rm -rf notes.txt", work, [work])
+    assert (tmp_path / "vol" / "notes.txt").exists()
 
 
 async def test_b_nothing_there_asks_no_card(monkeypatch, tree):
@@ -890,7 +917,7 @@ def test_b_the_card_line_counts_and_cuts(tree):
     work, outside = tree
     for k in range(13):
         (outside / f"n{k:02d}").write_text("x")
-    plan = od.resolve(f"rm -f {outside}/n*", work, [work])
+    plan = od.resolve("rm -f " + " ".join(f"{outside}/n{k:02d}" for k in range(13)), work, [work])
     line = od.card_line(plan)
     assert "13 items" in line and "and 3 more" in line and "n00" in line and "n12" not in line
 
@@ -929,13 +956,12 @@ async def test_b_another_file_of_the_same_name_is_refused(monkeypatch, tree):
     assert result["ok"] is False and (outside / "f").read_text() == "new"
 
 
-def test_b_a_glob_skips_hidden_names_as_bash_does_and_tilde_is_home(tree, home):
+def test_b_tilde_is_home_and_a_quoted_space_is_one_path(tree, home):
     work, outside = tree
-    (outside / ".g3").write_text("x")
-    (outside / "g3").write_text("x")
-    assert od.resolve(f"rm -f {outside}/*3", work, [work]).listed == (str(Path(os.path.realpath(outside)) / "g3"),)
     (home / "elsewhere").mkdir()
     assert od.resolve("rm -rf ~/elsewhere", work, [work]).listed == (str(Path(os.path.realpath(home)) / "elsewhere"),)
+    (outside / "a b").write_text("x")
+    assert od.resolve(f'rm -f "{outside}/a b"', work, [work]).listed == (str(Path(os.path.realpath(outside)) / "a b"),)
 
 
 async def test_b_the_card_arslan_carries_out_is_this_time_only_and_says_what_goes(tmp_path, monkeypatch):
@@ -977,14 +1003,14 @@ def test_b_review_1_f1_an_entry_on_another_volume_is_refused(tree, monkeypatch):
             od.resolve(line, work, [work])
 
 
-def test_b_review_1_f1_a_critical_path_reached_by_a_glob_is_refused(tree, home):
+def test_b_review_1_f1_a_critical_path_written_out_is_refused(tree, home):
     work, outside = tree
     data = Path("/System/Volumes/Data")
     if not (data / "Applications").is_dir():
         pytest.skip("no Data volume here")
-    # a folder directly in the Data volume's root, by a glob: only the critical check refuses it (read, never deleted)
+    # a folder directly in the Data volume's root, by its path: only the critical check refuses it (read, never deleted)
     with pytest.raises(od.Refused, match="critical"):
-        od.resolve("rm -rf /System/Volumes/Data/Applicat*", work, [work])
+        od.resolve("rm -rf /System/Volumes/Data/Applications", work, [work])
 
 
 @pytest.mark.parametrize("line", ['rm -rf "{outside}/My 2>/dev/null Disk"', "rm -rf '{outside}/My >/dev/null Disk'",
@@ -1012,3 +1038,24 @@ def test_b_review_1_a_folder_stopped_partway_says_so(tree, monkeypatch):
     monkeypatch.setattr(od, "_empty", deep)
     result = od.carry_out(plan)
     assert result["ok"] is False and "stopped partway" in result["stdout"]
+
+
+def test_b_review_2_a_path_is_read_as_the_kernel_reaches_it(tree, tmp_path):
+    """Its folder by real path (a link on the way followed, `..` after it), then its own name, not followed."""
+    work, outside = tree
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "f").write_text("x")
+    (outside / "lnk").symlink_to(tmp_path / "other")
+    (outside / "sub").mkdir()
+    real = Path(os.path.realpath(tmp_path))
+    assert od.resolve(f"rm -f {outside}/lnk/f", work, [work]).listed == (str(real / "other" / "f"),)
+    assert od.resolve(f"rm -f {outside}/sub/../lnk", work, [work]).listed == (str(real / "outdir" / "lnk"),)
+
+
+async def test_b_review_2_rm_d_removes_an_empty_folder_and_keeps_a_full_one(monkeypatch, tree):
+    work, outside = tree
+    (outside / "empty").mkdir()
+    (outside / "full").mkdir()
+    (outside / "full" / "f").write_text("x")
+    result, asked = await _check(monkeypatch, work, f"rm -d {outside}/empty {outside}/full")
+    assert len(asked) == 1 and not (outside / "empty").exists() and (outside / "full" / "f").exists(), result

@@ -1,11 +1,12 @@
 """#1266 row 2, design B (the coordinator's decision of 2026-12-12): a delete outside the working folder that asks its
 once-only card is carried out by Arslan itself, never by the shell's `rm`.
 
-When the card is shown (`resolve`), the plain delete line (`delete_to_trash.plain_delete_line`: one `rm`, `rmdir` or
-`unlink`, a `cd <path> &&` before it at most) is resolved to absolute entries: each operand's folder by its real
-path, a glob in its last name listed then. Each entry is recorded with the identity (device, inode) of every folder
-from `/` down to it and of the entry itself. The card lists the entries, with a count, and says the delete is
-permanent. An entry on a path into, or through, the working folder or another folder a sandboxed command can write is
+When the card is shown (`resolve`), the delete line is read by `delete_to_trash.plan` only (review 2, B-narrow: one
+`rm`, `rmdir` or `unlink`, literal paths, nothing else on the line: no `cd`, glob, backslash or redirect, so the gate,
+bash and the card read the same paths). Each path is one entry: its folder by its real path, then its own name, not
+followed. Each entry is recorded with the identity (device, inode) of every folder from `/` down to it and of the entry
+itself. The card lists the entries, with a count, and says the delete is permanent. The entry is refused if it is a
+critical path or another volume's root, by identity. An entry on a path into, or through, the working folder or another folder a sandboxed command can write is
 refused there, by identity, as is one that holds such a folder.
 
 On the click (`carry_out`), each entry is reached from `/` one folder at a time, opened with no link followed
@@ -16,7 +17,6 @@ now, another folder or file now) refuses that entry, which the step reports. A f
 from __future__ import annotations
 
 import errno
-import fnmatch
 import os
 import stat
 from dataclasses import dataclass
@@ -68,38 +68,6 @@ def _ident(st: os.stat_result) -> tuple:
     return (st.st_dev, st.st_ino)
 
 
-def _words(line: str):
-    from server.services import delete_to_trash as dt
-    plain = dt.without_discards(line)
-    words = dt._plain_words(plain) if plain is not None else None
-    if not words:
-        raise Refused("it isn't one plain delete")
-    return words
-
-
-def _text(word) -> str:
-    return "".join(c for c, _ in word)
-
-
-def _expand(word, base: Path) -> tuple[Path, str, bool, bool]:
-    """(the folder the operand names its last name in, as written; that last name; whether the name holds an
-    unquoted glob; whether a `/` follows it)."""
-    if word[0] == ("~", False):
-        word = [(c, True) for c in os.path.expanduser("~")] + list(word[1:])
-    text = _text(word)
-    trailing = len(text) > 1 and text.endswith("/")
-    while len(word) > 1 and word[-1][0] == "/":
-        word = word[:-1]
-    text = _text(word)
-    cut = text.rfind("/")
-    name_chars = word[cut + 1:]
-    name = text[cut + 1:]
-    folder = (Path(text[:cut] or "/") if cut >= 0 else Path("."))
-    folder = folder if folder.is_absolute() else base / folder
-    globbed = any(c in "*?" and not quoted for c, quoted in name_chars)
-    return folder, name, globbed, trailing
-
-
 def _chain(path: Path) -> tuple:
     """The identity of each folder from `/` down to `path` (a real path), each read without following a link."""
     here = Path("/")
@@ -137,64 +105,34 @@ def resolve(line: str, cwd: Path, writable) -> Plan:
     """The entries the card lists for this plain delete, or `Refused` (see the module's text). `writable`: every
     folder a sandboxed command of this run can write (the working folder, the run's temp and cache folders)."""
     from server.services import delete_to_trash as dt
-    words = _words(line)
-    texts = [_text(w) for w in words]
-    bare = [all(not q for _, q in w) for w in words]
+    # review 2 of design B (the coordinator's decision of 2026-12-12, B-narrow): only the line `delete_to_trash.plan`
+    # reads (one `rm`, `rmdir` or `unlink`, flags from `-rRfdv`, literal paths and nothing else: no `cd`, glob,
+    # backslash, variable, redirect or `;`), the reader design A and the Full access Trash path use. Each path then
+    # names one entry, read as the kernel reads the path; any other line is refused, as main refused it.
+    read = dt.plan(line)
+    if read is None or read.verb not in _FLAGS:
+        raise Refused("it isn't one plain `rm`, `rmdir` or `unlink` with its paths written out")
+    program = read.verb
+    flags = {"r"} if read.recursive else set()
+    flags |= {"f"} if read.force else set()
+    flags |= {"d"} if read.empty_dirs else set()
     base = Path(os.path.realpath(cwd))
-    if texts[0] == "cd" and bare[0]:
-        if len(words) < 4 or texts[2] != "&&" or not dt._plain_operand(words[1], glob=False):
-            raise Refused("it isn't one plain delete")
-        folder, name, _, _ = _expand(words[1], base)
-        base = Path(os.path.realpath(folder / name if name else folder))
-        words, texts, bare = words[3:], texts[3:], bare[3:]
-    if not words or not bare[0] or texts[0] not in _FLAGS or "&&" in texts:
-        raise Refused("it isn't one plain `rm`, `rmdir` or `unlink`")
-    program, allowed, flags, k = texts[0], _FLAGS[texts[0]], set(), 1
-    while k < len(words) and texts[k].startswith("-") and bare[k] and texts[k] != "-":
-        if texts[k] == "--":
-            k += 1
-            break
-        letters = set(texts[k][1:])
-        if not letters or not letters <= allowed:
-            raise Refused(f"`{program}` with `{texts[k]}` isn't read here")
-        flags |= letters
-        k += 1
-    operands = words[k:]
-    if not operands or not all(dt._plain_operand(w, glob=True) for w in operands):
-        raise Refused("an operand isn't written out plainly")
-    if program == "unlink" and len(operands) != 1:
-        raise Refused("`unlink` takes one path")
     places = [p for p in writable if p is not None]
     writable_ids = {i for i in map(_safe_id, places) if i is not None}
     holds_writable: set = set()
     for p in places:
         holds_writable |= _ancestor_ids(p)
     entries, missing, refused, seen = [], [], [], set()
-    for word in operands:
-        folder, name, globbed, trailing = _expand(word, base)
-        if name in ("", ".", ".."):
-            raise Refused("an operand ends in `.` or `..`", [_text(word)])
-        real_folder = Path(os.path.realpath(folder))
-        if trailing:
-            # `x/` reaches through a link at `x`: the entry is where it leads, as the kernel reaches it
-            whole = Path(os.path.realpath(real_folder / name))
-            real_folder, names = whole.parent, [whole.name]
-        elif globbed:
-            try:
-                listing = sorted(os.listdir(real_folder))
-            except OSError:
-                listing = []
-            names = [n for n in listing if fnmatch.fnmatchcase(n, name)
-                     and (name.startswith(".") or not n.startswith("."))]
-            if not names:
-                missing.append(_text(word))
-                continue
-        else:
-            names = [name]
+    for target in read.targets:
+        path = Path(os.path.expanduser(target)) if target.startswith("~") else Path(target)
+        path = path if path.is_absolute() else base / path
+        name = path.name             # `plan` refuses a path ending in `.`, `..` or `/`; `/` itself is critical
+        real_folder = Path(os.path.realpath(path.parent))
+        names = [name]
         try:
             chain = _chain(real_folder)
         except FileNotFoundError:
-            missing.append(_text(word))
+            missing.append(target)
             continue
         except OSError as exc:
             raise Refused(f"its folder can't be read ({exc.strerror})", [str(real_folder)]) from None
