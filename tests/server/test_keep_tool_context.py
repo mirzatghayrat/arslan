@@ -601,14 +601,11 @@ async def test_deleting_a_memory_erases_the_turns_that_carried_it_at_rest(receip
     other = dict(world["receipt"], memory={"instance": None, "items": []}, summary=None)
     results = json.dumps({"v": 1, "calls": [{"line": "- read_file: ok", "tool": "read_file", "body": "page",
                                              "outside": False}], "more": 0, "outside": False})
-    async with world["db"]() as db:
-        held = ArslanMessage(conversation_id="world", role="arslan", content="a",
-                             native_turn=_native_row(world["receipt"], "Prefers window seats on ferries"))
-        kept = ArslanMessage(conversation_id="world", role="arslan", content="b", native_turn=_native_row(other, "x"))
-        noted = ArslanMessage(conversation_id="world", role="arslan", content="c", tool_results=results)
-        db.add_all([held, kept, noted])
-        await db.commit()
-        rows = (held.id, kept.id, noted.id)
+    # written as a real answer is (memory.add_message's Core insert, delta check of #1302)
+    rows = (await memory.add_message("world", "arslan", "a",
+                                     native_turn=_native_row(world["receipt"], "Prefers window seats on ferries")),
+            await memory.add_message("world", "arslan", "b", native_turn=_native_row(other, "x")),
+            await memory.add_message("world", "arslan", "c", tool_results=results))
     async with repository() as repo:
         await repo.delete_entry(entry["id"], entry["version"], MemoryActor(origin="user"))
     async with world["db"]() as db:
@@ -783,16 +780,13 @@ async def test_undoing_the_turn_that_taught_a_memory_erases_the_turns_that_carri
         taught = await repo.create(MemoryWrite(content="Takes the early ferry", scope=MemoryScope(kind="global")),
                                    MemoryActor(origin="user", conversation_id="world", source_message_id=77))
     receipt = dict(world["receipt"], memory={"instance": None, "items": [[taught["id"], taught["version"], "h"]]})
-    async with world["db"]() as db:
-        held = ArslanMessage(conversation_id="world", role="arslan", content="a",
-                             native_turn=_native_row(receipt, "Takes the early ferry"))
-        db.add(held)
-        await db.commit()
-        row = held.id
+    row = await memory.add_message("world", "arslan", "a", native_turn=_native_row(receipt, "Takes the early ferry"))
+    kept = await memory.add_message("world", "arslan", "b", native_turn=_native_row(world["receipt"], "x"))
     async with repository() as repo:
         assert await repo.forget_turns("world", {77}, set()) == 1
     async with world["db"]() as db:
         assert (await db.get(ArslanMessage, row)).native_turn is None
+        assert (await db.get(ArslanMessage, kept)).native_turn is not None
 
 
 async def test_a_backup_restore_erases_every_kept_turn(execution_db):
@@ -847,6 +841,7 @@ async def test_redacting_one_run_clears_what_its_answer_kept_and_the_next_turn_g
         answer = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "redact-one",
                                                                ArslanMessage.role == "arslan"))).scalars().one()
         assert (answer.native_turn if native else answer.tool_results) is not None
+        assert (answer.native_receipt is not None) is native         # a real turn's row has its receipt
         if answer.run_id is None:                    # run_recorder sets it at finalize
             run = Run(conversation_id="redact-one", user_message="when is the first ferry?")
             db.add(run)
@@ -911,31 +906,32 @@ async def test_deleting_a_practice_erases_the_turns_that_carried_it_at_rest(rece
     from server.api import lessons as lessons_api
     world = receipt_world
     other = dict(world["receipt"], lessons=[])
-    async with world["db"]() as db:
-        held = ArslanMessage(conversation_id="world", role="arslan", content="a",
-                             native_turn=_native_row(world["receipt"], "give the pier"))
-        kept = ArslanMessage(conversation_id="world", role="arslan", content="b", native_turn=_native_row(other, "x"))
-        db.add_all([held, kept])
-        await db.commit()
-        rows = (held.id, kept.id)
+    rows = (await memory.add_message("world", "arslan", "a", native_turn=_native_row(world["receipt"], "give the pier")),
+            await memory.add_message("world", "arslan", "b", native_turn=_native_row(other, "x")))
     await lessons_api.delete_lesson(world["ids"]["lesson"])
     async with world["db"]() as db:
         held, kept = [await db.get(ArslanMessage, row) for row in rows]
     assert (held.native_turn, held.native_receipt) == (None, None) and kept.native_turn is not None
 
 
-async def test_an_unreadable_kept_turn_goes_on_any_delete(receipt_world):
-    """What a kept turn this version can't read might hold is unknown, so a delete erases it."""
+async def test_a_kept_turn_without_a_readable_receipt_goes_on_any_delete(receipt_world):
+    """What a kept turn this version can't read, or one written without its receipt, might hold is unknown, so a delete
+    erases it; one whose receipt doesn't name what was deleted stays."""
     from server.orchestrator import turn_replay
+    unreadable = await memory.add_message("world", "arslan", "a", native_turn='{"v": 99}')
+    good = await memory.add_message("world", "arslan", "b", native_turn=_native_row(receipt_world["receipt"], "x"))
     async with receipt_world["db"]() as db:
-        odd = ArslanMessage(conversation_id="world", role="arslan", content="a", native_turn='{"v": 99}')
-        db.add(odd)
+        bare = ArslanMessage(conversation_id="world", role="arslan", content="c",
+                             native_turn=_native_row(receipt_world["receipt"], "y"))      # no receipt column
+        db.add(bare)
         await db.commit()
-        assert odd.native_receipt == "unreadable"
+        assert (await db.get(ArslanMessage, unreadable)).native_receipt == "unreadable"
         await turn_replay.forget(db, lessons=[12345])
         await db.commit()
-        await db.refresh(odd)
-    assert odd.native_turn is None
+        rows = [await db.get(ArslanMessage, row) for row in (unreadable, bare.id, good)]
+        for row in rows:
+            await db.refresh(row)
+    assert [row.native_turn is None for row in rows] == [True, True, False]
 
 
 def _compatible(monkeypatch, sent, replies, model="deepseek-chat"):

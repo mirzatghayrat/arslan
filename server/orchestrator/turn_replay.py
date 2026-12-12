@@ -370,6 +370,12 @@ def marks(history, adapter) -> tuple[bool, bool, str]:
 
 # ── erase at rest ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+def stored_columns(native_turn: str | None) -> dict:
+    """The only way a row gets a native turn: with its receipt (`native_receipt`), which `forget` matches deletes
+    against. Every other write clears both."""
+    return {"native_turn": native_turn, "native_receipt": receipt_of(native_turn)}
+
+
 def receipt_of(stored: str | None) -> str | None:
     """A stored native turn's receipt alone (arslan_messages.native_receipt), None for none. One this version can't
     read gets an unreadable mark, which `forget` erases on any delete: what it might hold is unknown."""
@@ -382,8 +388,9 @@ def receipt_of(stored: str | None) -> str | None:
 async def forget(db, *, entries=(), summaries=(), lessons=()) -> None:
     """A deleted memory entry or practice (or a summary cleared because it may hold a deleted memory): the stored
     messages of every turn whose receipt holds it go. Reads the receipts only (arslan_messages.native_receipt, a few
-    hundred bytes a turn), never the stored messages: one pass over the kept turns' receipts, those with none skipped
-    by the index-free `IS NOT NULL` test, so a delete costs about one small JSON parse per kept turn.
+    hundred bytes a turn), never the stored messages: one pass over the rows, those with no native turn skipped by the
+    `IS NOT NULL` test, so a delete costs about one small JSON parse per kept turn. A kept turn without a readable
+    receipt (written some other way than `stored_columns`) is erased on any delete: what it holds is unknown.
     Tool results kept as text never hold memory: the tools that return it keep no row at all (turn_tools.results)."""
     from sqlalchemy import text
     entries, summaries, lessons = sorted(set(entries)), sorted(set(summaries)), sorted(set(lessons))
@@ -399,8 +406,9 @@ async def forget(db, *, entries=(), summaries=(), lessons=()) -> None:
     if not held:
         return
     await db.execute(text(
-        "UPDATE arslan_messages SET native_turn = NULL, native_receipt = NULL WHERE native_receipt IS NOT NULL "
-        "AND (CASE WHEN json_valid(native_receipt) THEN (" + " OR ".join(held) + ") ELSE 1 END)"),
+        "UPDATE arslan_messages SET native_turn = NULL, native_receipt = NULL WHERE native_turn IS NOT NULL "
+        "AND (CASE WHEN native_receipt IS NOT NULL AND json_valid(native_receipt) THEN (" + " OR ".join(held)
+        + ") ELSE 1 END)"),
         {"entries": json.dumps(entries), "summaries": json.dumps(summaries), "lessons": json.dumps(lessons)})
 
 

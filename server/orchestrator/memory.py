@@ -160,10 +160,11 @@ async def add_message(
     from sqlalchemy import exists, insert, literal
 
     from server.db.companion_models import ConversationContext
+    from server.orchestrator import turn_replay
     from server.services import sub_sessions
     row = {"conversation_id": conversation_id, "role": role, "content": content, "display_content": display_content,
            "job_outcome": job_outcome, "source": source, "run_id": run_id, "tool_results": tool_results,
-           "native_turn": native_turn}       # native_receipt follows it (ArslanMessage._keep_receipt)
+           **turn_replay.stored_columns(native_turn)}         # native_turn with its receipt, never one alone
     column = ArslanMessage.__table__.c
     tombstone = select(ConversationContext.id).where(ConversationContext.id == conversation_id,
                                                      ConversationContext.kind == sub_sessions.DELETED)

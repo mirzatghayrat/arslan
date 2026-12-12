@@ -99,14 +99,9 @@ class ArslanMessage(Base):
     native_turn = Column(Text, nullable=True)
     # T1b (0108): that turn's receipt alone (turn_replay.turn_receipt: ids, versions, hashes; no text), which a deleted
     # memory or practice is matched against (turn_replay.forget) without reading the stored messages.
+    # Set together with native_turn, only through turn_replay.stored_columns (memory.add_message's Core insert skips
+    # ORM hooks); every other write clears both.
     native_receipt = Column(Text, nullable=True)
-
-    @validates("native_turn")
-    def _keep_receipt(self, _key, value):
-        """native_receipt always follows native_turn, however a row is built (bulk UPDATEs set both)."""
-        from server.orchestrator.turn_replay import receipt_of
-        self.native_receipt = receipt_of(value)
-        return value
 
 
 class ArslanSummary(Base):
