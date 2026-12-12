@@ -223,7 +223,7 @@ const ja: Messages = {
   pausedContinue: '続ける',
   pausedMeNote: '「自分でやる」＝作業は待ちます。手で終えたら「続ける」を押してください。',
   thumbAlt: '作業中のウィンドウ',
-  ask: { run_command: 'コマンドを実行', workspace_write: 'フォルダに書き込む', workspace_write_no_undo: '元に戻せないファイルを置き換える', schedule: '定期タスクを作る', browser_site: 'ウェブサイトで操作', desktop_app: 'アプリを見て操作', desktop_risky: '削除・送信・支払いになりうる操作', mac_shortcut: 'ショートカットを実行', mac_script: 'AppleScript を実行', desktop_takeover: '画面を引き継ぐ', other: '確認が必要です' },
+  ask: { run_command: 'コマンドを実行', workspace_write: 'フォルダに書き込む', workspace_write_no_undo: '「元に戻す」で戻せないファイルを置き換える', schedule: '定期タスクを作る', browser_site: 'ウェブサイトで操作', desktop_app: 'アプリを見て操作', desktop_risky: '削除・送信・支払いになりうる操作', mac_shortcut: 'ショートカットを実行', mac_script: 'AppleScript を実行', desktop_takeover: '画面を引き継ぐ', other: '確認が必要です' },
   step: {
     desktop_apps: '開いているアプリを一覧', desktop_look: '{{t}} を見る', desktop_click: '{{t}} をクリック', desktop_type: '{{t}} に入力', desktop_select: '{{t}} で選択', desktop_scroll: '{{t}} をスクロール', desktop_press: '{{t}} を押す',
     desktop_menu: 'メニューで {{t}} を選ぶ', desktop_batch: '{{t}} で複数の操作', desktop_open: '{{t}} を開く', desktop_takeover: '画面を引き継ぐ', desktop_access: '{{t}} の利用を確認',
@@ -298,7 +298,7 @@ const es: Messages = {
   pausedContinue: 'Continuar',
   pausedMeNote: '«Lo hago yo»: el trabajo espera; termínalo a mano y pulsa Continuar.',
   thumbAlt: 'La ventana en la que trabaja',
-  ask: { run_command: 'Ejecutar un comando', workspace_write: 'Escribir en tu carpeta', workspace_write_no_undo: 'Reemplazar un archivo que deshacer no recupera', schedule: 'Crear una tarea programada', browser_site: 'Actuar en un sitio web', desktop_app: 'Mirar y actuar en una app', desktop_risky: 'Un paso que puede borrar, enviar o pagar', mac_shortcut: 'Ejecutar un Atajo', mac_script: 'Ejecutar un AppleScript', desktop_takeover: 'Tomar la pantalla', other: 'Necesita tu visto bueno' },
+  ask: { run_command: 'Ejecutar un comando', workspace_write: 'Escribir en tu carpeta', workspace_write_no_undo: 'Reemplazar un archivo que «Deshacer» no recupera', schedule: 'Crear una tarea programada', browser_site: 'Actuar en un sitio web', desktop_app: 'Mirar y actuar en una app', desktop_risky: 'Un paso que puede borrar, enviar o pagar', mac_shortcut: 'Ejecutar un Atajo', mac_script: 'Ejecutar un AppleScript', desktop_takeover: 'Tomar la pantalla', other: 'Necesita tu visto bueno' },
   step: {
     desktop_apps: 'Listar las apps abiertas', desktop_look: 'Ver {{t}}', desktop_click: 'Clic en {{t}}', desktop_type: 'Escribir en {{t}}', desktop_select: 'Elegir en {{t}}', desktop_scroll: 'Desplazar {{t}}', desktop_press: 'Pulsar {{t}}',
     desktop_menu: 'Elegir {{t}} en el menú', desktop_batch: 'Varios pasos en {{t}}', desktop_open: 'Abrir {{t}}', desktop_takeover: 'Tomar la pantalla', desktop_access: 'Pedir usar {{t}}',
@@ -373,7 +373,7 @@ const de: Messages = {
   pausedContinue: 'Weiter',
   pausedMeNote: '„Ich mach das“: Die Arbeit wartet – erledige es von Hand und drücke dann „Weiter“.',
   thumbAlt: 'Das Fenster, in dem es arbeitet',
-  ask: { run_command: 'Einen Befehl ausführen', workspace_write: 'In deinen Ordner schreiben', workspace_write_no_undo: 'Eine Datei ersetzen, die Rückgängig nicht zurückholt', schedule: 'Geplante Aufgabe anlegen', browser_site: 'Auf einer Website handeln', desktop_app: 'Eine App ansehen und darin handeln', desktop_risky: 'Ein Schritt, der löschen, senden oder bezahlen kann', mac_shortcut: 'Kurzbefehl ausführen', mac_script: 'AppleScript ausführen', desktop_takeover: 'Bildschirm übernehmen', other: 'Braucht dein OK' },
+  ask: { run_command: 'Einen Befehl ausführen', workspace_write: 'In deinen Ordner schreiben', workspace_write_no_undo: 'Eine Datei ersetzen, die „Rückgängig“ nicht zurückholt', schedule: 'Geplante Aufgabe anlegen', browser_site: 'Auf einer Website handeln', desktop_app: 'Eine App ansehen und darin handeln', desktop_risky: 'Ein Schritt, der löschen, senden oder bezahlen kann', mac_shortcut: 'Kurzbefehl ausführen', mac_script: 'AppleScript ausführen', desktop_takeover: 'Bildschirm übernehmen', other: 'Braucht dein OK' },
   step: {
     desktop_apps: 'Offene Apps auflisten', desktop_look: '{{t}} ansehen', desktop_click: '{{t}} klicken', desktop_type: 'In {{t}} tippen', desktop_select: 'In {{t}} auswählen', desktop_scroll: '{{t}} scrollen', desktop_press: '{{t}} drücken',
     desktop_menu: '{{t}} im Menü wählen', desktop_batch: 'Mehrere Schritte in {{t}}', desktop_open: '{{t}} öffnen', desktop_takeover: 'Bildschirm übernehmen', desktop_access: 'Fragen, ob es {{t}} nutzen darf',
@@ -448,7 +448,7 @@ const fr: Messages = {
   pausedContinue: 'Continuer',
   pausedMeNote: '« Je m’en charge » : le travail attend ; terminez à la main puis « Continuer ».',
   thumbAlt: 'La fenêtre où il travaille',
-  ask: { run_command: 'Lancer une commande', workspace_write: 'Écrire dans votre dossier', workspace_write_no_undo: 'Remplacer un fichier qu’annuler ne restaurera pas', schedule: 'Créer une tâche planifiée', browser_site: 'Agir sur un site web', desktop_app: 'Regarder et agir dans une app', desktop_risky: 'Une étape qui peut supprimer, envoyer ou payer', mac_shortcut: 'Lancer un Raccourci', mac_script: 'Lancer un AppleScript', desktop_takeover: 'Prendre l’écran en main', other: 'Il faut votre accord' },
+  ask: { run_command: 'Lancer une commande', workspace_write: 'Écrire dans votre dossier', workspace_write_no_undo: 'Remplacer un fichier que l’annulation ne pourra pas restaurer', schedule: 'Créer une tâche planifiée', browser_site: 'Agir sur un site web', desktop_app: 'Regarder et agir dans une app', desktop_risky: 'Une étape qui peut supprimer, envoyer ou payer', mac_shortcut: 'Lancer un Raccourci', mac_script: 'Lancer un AppleScript', desktop_takeover: 'Prendre l’écran en main', other: 'Il faut votre accord' },
   step: {
     desktop_apps: 'Lister les apps ouvertes', desktop_look: 'Regarder {{t}}', desktop_click: 'Cliquer {{t}}', desktop_type: 'Écrire dans {{t}}', desktop_select: 'Choisir dans {{t}}', desktop_scroll: 'Faire défiler {{t}}', desktop_press: 'Appuyer sur {{t}}',
     desktop_menu: 'Choisir {{t}} dans le menu', desktop_batch: 'Plusieurs étapes dans {{t}}', desktop_open: 'Ouvrir {{t}}', desktop_takeover: 'Prendre l’écran en main', desktop_access: 'Demander à utiliser {{t}}',

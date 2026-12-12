@@ -43,10 +43,10 @@ describe('a write undo can’t put back', () => {
       expect(w.noUndoLabel && w.noUndoBody && w.action.replace, lang).toBeTruthy();
       expect(w.noUndoLabel, lang).not.toBe(w.label);
     }
-    // the strip no longer says only "as your mode says": an overwrite asks now, in every mode
-    const ASKS = { en: 'replacing a file asks you first', zh: '覆盖文件前会先问你', ja: 'ファイルを置き換える前には確認します',
-                   es: 'reemplazar un archivo te lo pregunta antes', de: 'das Ersetzen einer Datei fragt dich vorher',
-                   fr: 'remplacer un fichier vous est d’abord demandé' } as const;
+    // only the file tools ask, and not in Arslan's own folder (#1292 review): the strip says no more than that
+    const ASKS = { en: 'file tools ask before writing over a file outside its own folder', zh: '文件工具覆盖文件前会先问你',
+                   ja: 'ファイルツールがファイルを上書きする前に確認します', es: 'herramientas de archivos de Arslan te preguntan',
+                   de: 'Arslans Dateiwerkzeuge', fr: 'outils de fichiers d’Arslan vous demandent'  } as const;
     for (const [lang, m] of Object.entries(LOCALES)) {
       expect((m as typeof en).modes.undoOffBanner, lang).toContain(ASKS[lang as keyof typeof ASKS]);
     }
