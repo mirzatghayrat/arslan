@@ -86,6 +86,7 @@ async def test_a_change_of_folder_out_of_the_working_folder_asks_delete_outside(
     _work_folder(monkeypatch, work)
     # #1266 row 2: a name the words resolve outside asks its once-only card, which says the delete is permanent.
     command = f"cd {elsewhere} && rm {STAND_IN}"
+    (elsewhere / STAND_IN).write_text("x")          # design B: a card lists only what is there
     result = await _check(command, command_confirm.Confirmations("c1").command)
     assert isinstance(result, dict) and result["ok"] is False, result        # a card, answered no: not a run
     (request, _island), = shown

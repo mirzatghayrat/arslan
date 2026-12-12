@@ -113,6 +113,11 @@ async def test_after_outside_content_a_command_in_the_sandbox_reaches_its_call_o
 async def test_a_delete_outside_the_working_folder_asks_its_once_only_card(monkeypatch, turn_db):
     """#1266 row 2 (the user's decision of 2026-12-12; v0.1.66 refused it): a delete outside the working folder asks a
     once-only card that says the delete is permanent; Arslan's own data and critical paths stay refused."""
+    from server.services import outside_delete
+    # design B: Arslan lists and deletes the entries itself; stand-ins here, so nothing under the real /tmp is touched
+    plan = outside_delete.Plan("rm", True, False, False, (outside_delete.Entry("/tmp/turn-old", (), (0, 0), True),))
+    monkeypatch.setattr(outside_delete, "resolve", lambda line, cwd, writable: plan)
+    monkeypatch.setattr(outside_delete, "carry_out", lambda p: {"ok": True, "exit_code": 0, "stdout": "", "stderr": ""})
     turn = Turn()
     command = {"command": "rm -r /tmp/turn-old", "outside_sandbox": True, "why": "it is outside"}
     await run_turn(turn, monkeypatch, turn_db, [call("run_command", command), Reply("Done.")], **_command(turn))

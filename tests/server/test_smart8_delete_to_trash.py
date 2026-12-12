@@ -183,23 +183,28 @@ async def _run(monkeypatch, args, *, sandbox_on, available=True, exec_=None, cli
 
 
 
-async def test_with_no_sandbox_a_delete_outside_asks_its_card_once(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=False, click=True)
+def _stub_outside_delete(monkeypatch) -> list:
+    """#1266 row 2, design B: Arslan deletes the card's entries itself; here `resolve` and `carry_out` are stand-ins,
+    so nothing under the real /tmp is read or deleted (test_1266_deletes.py covers them on a scratch tree)."""
+    from server.services import outside_delete
+    done: list = []
+    plan = outside_delete.Plan("rm", True, False, False, (outside_delete.Entry("/tmp/smart8-old", (), (0, 0), True),))
+    monkeypatch.setattr(outside_delete, "resolve", lambda line, cwd, writable: plan)
+
+    def carry_out(p):
+        done.append(p.listed)
+        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": ""}
+    monkeypatch.setattr(outside_delete, "carry_out", carry_out)
+    return done
+
+
+@pytest.mark.parametrize("args,sandbox_on", [({}, False), ({"outside_sandbox": True, "why": "w"}, True), ({}, True)])
+async def test_a_delete_outside_asks_one_card_and_arslan_deletes_it_itself(monkeypatch, args, sandbox_on):
+    done = _stub_outside_delete(monkeypatch)
+    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old", **args}, sandbox_on=sandbox_on, click=True)
     assert [kw.get("outside_delete") for kw in asked] == [True] and asked[0]["delete"] == "permanent"
-    assert ex.ran == [True]
-
-
-async def test_through_the_outside_card_too(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old", "outside_sandbox": True, "why": "w"},
-                           sandbox_on=True, click=True)
-    assert [kw.get("outside_delete") for kw in asked] == [True] and asked[0]["delete"] == "permanent"
-    assert ex.ran == [True]
-
-
-async def test_in_the_sandbox_a_delete_outside_asks_the_card_that_leaves_it(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=True, click=True)
-    assert asked == [{"sandbox": "outside", "why": "", "once": True, "outside_delete": True, "delete": "permanent"}]
-    assert ex.ran == [True]
+    assert asked[0]["once"] is True and "sandbox" not in asked[0]
+    assert ex.ran == [] and done == [("/tmp/smart8-old",)]          # the shell never ran it
 
 
 @pytest.mark.parametrize("command", ["ls | xargs rm", 'rm -rf "$D"', 'for f in *.tmp; do rm "$f"; done'])

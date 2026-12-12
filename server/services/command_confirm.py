@@ -79,7 +79,8 @@ class Confirmations:
     async def command(self, command: str, argv: list, *, remote_host: str | None = None,
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
-                      run_later=(), once: bool = False, let_out: bool = False, outside_delete: bool = False) -> bool:
+                      run_later=(), once: bool = False, let_out: bool = False, outside_delete: bool = False,
+                      consequence: str = "") -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -90,7 +91,9 @@ class Confirmations:
         (`approvals._command_request`). `once` (S1-R1): the gate routed a rule to the card that leaves the sandbox, so
         it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant).
         `outside_delete` (#1266 row 2): the gate resolved a target outside the working folder, so the card names
-        `delete-outside` whatever the text's own reading found: once only, never automatic, and permanent on its face."""
+        `delete-outside` whatever the text's own reading found: once only, never automatic, and permanent on its face.
+        `consequence` (#1266 row 2, design B): the card's lead line, the entries Arslan will delete itself
+        (`outside_delete.card_line`); with `once`, the command's own card is this time only too."""
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
@@ -124,6 +127,7 @@ class Confirmations:
                    if {"publish", "secret-write"} & set(rules) and not remote_host else "")
         # a LaunchAgent's indirect writer (`brew services start`): what keeps starting at every login leads the card
         outcome = outcome or (card_purpose.launch_agent(run_later, lang) if run_later and not remote_host else "")
+        outcome = consequence or outcome
         net = " It will use the network, this time." if network else ""      # the model's own text keeps the command
         from server.services import delete_to_trash
         deletes = delete_to_trash.card_note(delete)       # SMART-8: how allow deletes, in the model's English text
@@ -189,6 +193,8 @@ class Confirmations:
         request = approvals._command_request(shell, rules, frame, ask_all=ask_all, network=network,
                                              unsandboxed=unsandboxed, lang=lang, why=why,
                                              delete_mode=delete, run_later=run_later)
+        if consequence:
+            request = dataclasses.replace(request, model_title=f"{request.title_for_model} {consequence}")
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
         # S2a-3 step 4b: the card keeps this folder while it waits (`approvals.open_card`), so the island reads it from

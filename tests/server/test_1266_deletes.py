@@ -2,9 +2,10 @@
 
 Row 1: a delete written as an absolute path into the working folder takes exactly the rules a relative one takes, so
 it shows no card where the relative one shows none (undo covers both).
-Row 2: a delete outside the working folder is no longer refused: it asks a once-only card that says the delete is
-permanent, and on the user's click runs outside the sandbox. Arslan's own data and Claude Code's critical paths (the
-root folder, a folder directly in it, a volume, home, the working folder and the folders above it) stay refused.
+Row 2: a delete outside the working folder is no longer refused: it asks a once-only card that lists the entries and
+says the delete is permanent, and on the user's click Arslan deletes those entries itself (design B, the coordinator's
+decision of 2026-12-12: `outside_delete`), never the shell's `rm`. Arslan's own data and Claude Code's critical paths
+(the root folder, a folder directly in it, a volume, home, the working folder and the folders above it) stay refused.
 """
 import os
 from pathlib import Path
@@ -95,7 +96,8 @@ def test_the_anchor_does_not_leak_past_the_reading(tree):
 
 # ── the gate: which card, if any, and where it runs ─────────────────────────────────────────────────────────────────
 
-async def _check(monkeypatch, work, command, *, sandbox_on=True, available=True, click=True, nobody=False, **args):
+async def _check(monkeypatch, work, command, *, sandbox_on=True, available=True, click=True, nobody=False,
+                 during=None, **args):
     async def sandbox():
         return sandbox_on
 
@@ -116,6 +118,8 @@ async def _check(monkeypatch, work, command, *, sandbox_on=True, available=True,
 
     async def cards(command, argv, **kw):
         asked.append(kw)
+        if during is not None:
+            during()                 # what changes while the card waits, before the click
         if click:
             permissions.LAST_DECISION.set(permissions.Decision(True, "user", "once"))
         return click
@@ -139,13 +143,20 @@ async def test_row_1_an_absolute_delete_inside_gets_what_the_relative_one_gets(m
         assert ab_asked == [] and not ab.run_outside                          # no card in the sandbox
 
 
-async def test_row_2_in_the_sandbox_a_delete_outside_asks_one_permanent_card_and_runs_outside(monkeypatch, tree):
+def _carried_out(result) -> bool:
+    return isinstance(result, dict) and result["executed"] is True and "_carried_out" not in result
+
+
+async def test_row_2_in_the_sandbox_a_delete_outside_asks_one_permanent_card_and_arslan_deletes_it(monkeypatch, tree):
     work, outside = tree
-    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim")
-    assert isinstance(plan, command_gate.CommandPlan), plan
-    assert plan.run_outside and plan.deletes_outside
-    assert asked == [{"sandbox": "outside", "why": "", "once": True, "outside_delete": True, "delete": "permanent"}]
-    assert (outside / "victim").exists()                                     # the gate deletes nothing itself
+    (outside / "victim" / "f").write_text("x")
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim")
+    assert _carried_out(result) and result["ok"] is True, result
+    assert len(asked) == 1 and asked[0]["once"] is True and asked[0]["outside_delete"] is True
+    assert asked[0]["delete"] == "permanent" and "sandbox" not in asked[0]
+    real = Path(os.path.realpath(outside)) / "victim"
+    assert str(real) in asked[0]["consequence"] and "permanently" in asked[0]["consequence"]
+    assert not (outside / "victim").exists() and result["deleted"] == [str(real)]
 
 
 async def test_row_2_a_no_runs_nothing(monkeypatch, tree):
@@ -157,9 +168,9 @@ async def test_row_2_a_no_runs_nothing(monkeypatch, tree):
 @pytest.mark.parametrize("sandbox_on,available", [(False, True), (True, False)])
 async def test_row_2_with_no_sandbox_the_command_card_asks_it_once(monkeypatch, tree, sandbox_on, available):
     work, outside = tree
-    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", sandbox_on=sandbox_on,
-                               available=available)
-    assert isinstance(plan, command_gate.CommandPlan), plan
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", sandbox_on=sandbox_on,
+                                 available=available)
+    assert _carried_out(result) and not (outside / "victim").exists(), result
     assert len(asked) == 1 and asked[0]["outside_delete"] is True and asked[0]["delete"] == "permanent"
 
 
@@ -228,8 +239,9 @@ async def test_a_find_under_home_is_refused_and_one_elsewhere_asks(monkeypatch, 
     monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [tmp_path / "zz-arslan-data"])
     refused, asked = await _check(monkeypatch, work, f"find {home} -name zz -delete")
     assert isinstance(refused, dict) and refused["ok"] is False and asked == []
-    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/zz")
-    assert isinstance(plan, command_gate.CommandPlan), plan
+    (outside / "zz").mkdir()
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/zz")
+    assert _carried_out(result), result
     assert len(asked) == 1 and asked[0]["outside_delete"] is True
     refused, asked = await _check(monkeypatch, work, f"find {outside} -name zz -delete")    # review 5: not alone
     assert isinstance(refused, dict) and "on its own line" in refused["error"] and asked == []
@@ -322,10 +334,10 @@ async def test_review_1_a_variable_or_escape_in_the_last_name_keeps_its_card(mon
 
 async def test_review_3_the_outside_sandbox_delete_card_is_once_only(monkeypatch, tree):
     work, outside = tree
-    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", outside_sandbox=True, why="clean up")
-    assert isinstance(plan, command_gate.CommandPlan), plan
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", outside_sandbox=True, why="clean up")
+    assert _carried_out(result), result
     assert len(asked) == 1 and asked[0]["once"] is True and asked[0]["outside_delete"] is True
-    assert asked[0]["sandbox"] == "outside"
+    assert "sandbox" not in asked[0] and asked[0]["why"] == "clean up"     # design B: nothing leaves the sandbox
 
 
 def test_the_refusal_names_only_what_is_critical():
@@ -358,9 +370,9 @@ async def test_the_card_names_delete_outside_once_only_whatever_the_text_reads(t
 async def test_row_2_outside_the_sandbox_a_delete_only_reach_places_outside_still_asks(monkeypatch, tree, sandbox_on,
                                                                                       available):
     work, outside = tree
-    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", sandbox_on=sandbox_on,
-                               available=available)
-    assert isinstance(plan, command_gate.CommandPlan), plan
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", sandbox_on=sandbox_on,
+                                 available=available)
+    assert _carried_out(result), result
     assert [kw.get("outside_delete") for kw in asked] == [True]
     # review 5: inside a substitution it is not alone on its line (`echo` beside it): refused, as on main
     refused, asked = await _check(monkeypatch, work, f"echo $(rm -rf {outside}/victim)", sandbox_on=sandbox_on,
@@ -401,8 +413,8 @@ async def test_row_2_a_delete_reach_places_outside_asks_even_when_the_text_reads
     async def grant(conversation_id, command):
         return object()              # this conversation may run its commands outside the sandbox (S4a)
     monkeypatch.setattr(command_gate, "_outside_grant", grant)
-    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim")
-    assert isinstance(plan, command_gate.CommandPlan), plan
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim")
+    assert _carried_out(result), result
     assert [kw.get("outside_delete") for kw in asked] == [True]
 
 
@@ -735,3 +747,209 @@ def test_review_7_b3_a_link_deleted_itself_or_a_path_outside_keeps_the_card(tree
     (work / "l").symlink_to(out)
     found = dt.reach(command.format(out=out), work)
     assert not found.critical, (command, found)
+
+
+# ── design B: Arslan deletes the card's entries itself ───────────────────────────────────────────────────────────────
+
+from server.services import outside_delete as od  # noqa: E402
+
+
+async def test_b_a_no_deletes_nothing_and_a_yes_by_anyone_but_the_user_deletes_nothing(monkeypatch, tree):
+    work, outside = tree
+    refused, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", click=False)
+    assert refused["executed"] is False and (outside / "victim").exists() and len(asked) == 1
+
+    async def by_mode(command, argv, **kw):
+        permissions.LAST_DECISION.set(permissions.Decision(True, "mode"))
+        return True
+    from server.orchestrator.turn_state import ToolTurn as _T
+    result = await command_gate.check("run_command", {"command": f"rm -rf {outside}/victim"}, _T(
+        resolve_tools=None, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[], confirm_command=by_mode,
+        conversation_id="c1266"))
+    assert result["executed"] is False and (outside / "victim").exists()
+
+
+def _swap_for_link(path: Path, to: Path):
+    def swap():
+        path.rename(path.with_name(path.name + ".moved"))
+        path.symlink_to(to)
+    return swap
+
+
+async def test_b_a_link_put_in_place_of_the_entry_is_refused_and_its_target_kept(monkeypatch, tree, tmp_path):
+    work, outside = tree
+    keep = tmp_path / "keep"
+    keep.mkdir()
+    (keep / "precious").write_text("x")
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim",
+                                 during=_swap_for_link(outside / "victim", keep))
+    assert result["executed"] is True and result["ok"] is False and "changed since the card" in result["stdout"]
+    assert (keep / "precious").exists() and (outside / "victim").is_symlink()
+
+
+async def test_b_a_link_put_in_place_of_a_folder_on_the_path_is_refused(monkeypatch, tree, tmp_path):
+    work, outside = tree
+    other = tmp_path / "other"
+    (other / "victim").mkdir(parents=True)
+    (other / "victim" / "precious").write_text("x")
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", during=_swap_for_link(outside, other))
+    assert result["ok"] is False and "a folder on its path changed" in result["stdout"]
+    assert (other / "victim" / "precious").exists()
+
+
+async def test_b_another_folder_of_the_same_name_is_refused(monkeypatch, tree):
+    work, outside = tree
+
+    def replace():
+        (outside / "victim").rename(outside / "victim.old")
+        (outside / "victim").mkdir()
+        (outside / "victim" / "new").write_text("x")
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", during=replace)
+    assert result["ok"] is False and (outside / "victim" / "new").exists() and (outside / "victim.old").exists()
+
+
+async def test_b_a_link_inside_the_folder_is_removed_never_followed(monkeypatch, tree, tmp_path):
+    work, outside = tree
+    keep = tmp_path / "keep"
+    keep.mkdir()
+    (keep / "precious").write_text("x")
+    (outside / "victim" / "lnk").symlink_to(keep)
+    (outside / "victim" / "deep").mkdir()
+    (outside / "victim" / "deep" / "lnk2").symlink_to(keep / "precious")
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim")
+    assert result["ok"] is True and not (outside / "victim").exists() and (keep / "precious").read_text() == "x"
+
+
+async def test_b_a_glob_is_listed_at_the_card_and_only_those_entries_go(monkeypatch, tree):
+    work, outside = tree
+    for n in ("g1", "g2", ".g3"):
+        (outside / n).write_text("x")
+
+    def later():
+        (outside / "g4").write_text("x")
+    result, asked = await _check(monkeypatch, work, f"rm -f {outside}/g*", during=later)
+    assert result["ok"] is True, result
+    assert "2 items" in asked[0]["consequence"] and "g1" in asked[0]["consequence"]
+    assert not (outside / "g1").exists() and not (outside / "g2").exists()
+    assert (outside / ".g3").exists() and (outside / "g4").exists()
+
+
+async def test_b_nothing_there_asks_no_card(monkeypatch, tree):
+    work, outside = tree
+    result, asked = await _check(monkeypatch, work, f"rm -f {outside}/nothing-here")
+    assert asked == [] and result["ok"] is True and result["executed"] is True
+    result, asked = await _check(monkeypatch, work, f"rm {outside}/nothing-here")
+    assert asked == [] and result["ok"] is False and "no such file" in result["stdout"]
+
+
+@pytest.mark.parametrize("line", ["rm -ri {outside}/victim", "rm -P {outside}/victim", "trash {outside}/victim",
+                                  "unlink {outside}/victim {outside}/x"])
+async def test_b_forms_it_doesnt_carry_out_are_refused(monkeypatch, tree, line):
+    work, outside = tree
+    result, asked = await _check(monkeypatch, work, line.format(outside=outside))
+    assert result["executed"] is False and asked == [] and (outside / "victim").exists(), result
+
+
+async def test_b_rm_without_r_keeps_a_folder_and_rmdir_keeps_a_full_one(monkeypatch, tree):
+    work, outside = tree
+    (outside / "victim" / "f").write_text("x")
+    result, _ = await _check(monkeypatch, work, f"rm {outside}/victim")
+    assert result["ok"] is False and "it is a folder" in result["stdout"] and (outside / "victim").exists()
+    result, _ = await _check(monkeypatch, work, f"rmdir {outside}/victim")
+    assert result["ok"] is False and (outside / "victim" / "f").exists()
+    (outside / "victim" / "f").unlink()
+    result, _ = await _check(monkeypatch, work, f"rmdir {outside}/victim")
+    assert result["ok"] is True and not (outside / "victim").exists()
+
+
+def test_b_resolve_refuses_a_path_into_or_holding_a_writable_folder(tree, tmp_path):
+    work, outside = tree
+    scratch = outside / "victim" / "run-temp"
+    scratch.mkdir()
+    with pytest.raises(od.Refused):
+        od.resolve(f"rm -rf {outside}/victim", work, [work, scratch])          # holds the run's temp folder
+    assert od.resolve(f"rm -rf {scratch}/x", work, [work, scratch]).entries == ()     # nothing there yet
+    (scratch / "x").write_text("x")
+    with pytest.raises(od.Refused):
+        od.resolve(f"rm -rf {scratch}/x", work, [work, scratch])
+    plan = od.resolve(f"rm -rf {outside}/victim", work, [work])
+    assert plan.listed == (str(Path(os.path.realpath(outside)) / "victim"),)
+
+
+def test_b_resolve_by_identity_another_spelling_of_the_working_folder(tree):
+    work, outside = tree
+    (work / "f").write_text("x")
+    upper = str(work).replace("/proj", "/PROJ")
+    if not os.path.exists(upper):
+        pytest.skip("a case-sensitive volume")
+    with pytest.raises(od.Refused):
+        od.resolve(f"rm -f {upper}/f", work, [work])
+
+
+def test_b_the_card_line_counts_and_cuts(tree):
+    work, outside = tree
+    for k in range(13):
+        (outside / f"n{k:02d}").write_text("x")
+    plan = od.resolve(f"rm -f {outside}/n*", work, [work])
+    line = od.card_line(plan)
+    assert "13 items" in line and "and 3 more" in line and "n00" in line and "n12" not in line
+
+
+async def test_b_the_same_entry_under_another_folder_of_that_name_is_refused(monkeypatch, tree):
+    """The card listed a path: the entry reached through another folder now standing at that path is not it."""
+    work, outside = tree
+
+    def move():
+        outside.rename(outside.with_name("outdir.old"))
+        outside.mkdir()
+        (outside.with_name("outdir.old") / "victim").rename(outside / "victim")
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", during=move)
+    assert result["ok"] is False and "a folder on its path changed" in result["stdout"] and (outside / "victim").exists()
+
+
+async def test_b_a_link_on_the_path_is_refused_even_to_the_same_folder(monkeypatch, tree):
+    work, outside = tree
+    real = outside.with_name("outdir.real")
+
+    def relink():
+        outside.rename(real)
+        outside.symlink_to(real)
+    result, asked = await _check(monkeypatch, work, f"rm -rf {outside}/victim", during=relink)
+    assert result["ok"] is False and (real / "victim").exists()
+
+
+async def test_b_another_file_of_the_same_name_is_refused(monkeypatch, tree):
+    work, outside = tree
+    (outside / "f").write_text("old")
+
+    def replace():
+        (outside / "f").rename(outside / "f.old")
+        (outside / "f").write_text("new")
+    result, asked = await _check(monkeypatch, work, f"rm {outside}/f", during=replace)
+    assert result["ok"] is False and (outside / "f").read_text() == "new"
+
+
+def test_b_a_glob_skips_hidden_names_as_bash_does_and_tilde_is_home(tree, home):
+    work, outside = tree
+    (outside / ".g3").write_text("x")
+    (outside / "g3").write_text("x")
+    assert od.resolve(f"rm -f {outside}/*3", work, [work]).listed == (str(Path(os.path.realpath(outside)) / "g3"),)
+    (home / "elsewhere").mkdir()
+    assert od.resolve("rm -rf ~/elsewhere", work, [work]).listed == (str(Path(os.path.realpath(home)) / "elsewhere"),)
+
+
+async def test_b_the_card_arslan_carries_out_is_this_time_only_and_says_what_goes(tmp_path, monkeypatch):
+    from server.services import command_confirm
+    from tests.server.test_workspace_tool_gate import _wire
+    await _wire(tmp_path, monkeypatch, workspace=str(tmp_path))
+    seen = []
+
+    async def decide(request, context):
+        seen.append(request)
+        return permissions.Decision(allowed=False, by="user")
+    monkeypatch.setattr(permissions, "decide", decide)
+    await command_confirm.Confirmations("c1").command("rm x", [], delete="permanent", outside_delete=True, once=True,
+                                                      consequence="Deletes /o/x permanently.")
+    (request,) = seen
+    assert request.once_only and request.conversation_ok is False
+    assert "Deletes /o/x permanently." in request.title_for_model
