@@ -8,9 +8,11 @@ TERMINAL = (
     Tool("run_command",
          lambda offer: (
              "Run a shell command on the user's Mac (bash 3.2: no recursive **, |&, &>>, declare -A or ${a[-1]}; "
-             "Arslan's working folder, the user's PATH incl. Homebrew). Use it for anything a command-line tool does: files, conversions "
-             "(pandoc, ffmpeg), scripts (python3, node, swift), Apple data (Reminders/Calendar via "
-             "a Swift script using EventKit, or osascript), git, curl for reading. "
+             "Arslan's working folder, the user's PATH incl. Homebrew). Use it for what needs a command: build, test, "
+             "git, conversions (pandoc, ffmpeg), scripts (python3, node, swift), Apple data (Reminders/Calendar via "
+             "a Swift script using EventKit, or osascript). For files use read_file, list_dir, search_files, edit_file "
+             "and write_file, and web_extract for a page: not cat, head, tail, grep, find, ls, curl or echo/heredoc "
+             "redirects. "
              # 0.1.63 K7: the time limits (F1), outside_sandbox and the network rule (S2a-1) are said by
              # the parameter table (below, from terminal_exec's constants), not again here.
              "Commands run in a sandbox: they can read files and use the network, but write only inside "

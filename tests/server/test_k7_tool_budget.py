@@ -22,7 +22,11 @@ from tests.server.tool_json import rendered_tool_json_chars
 # L6 (#1266): background commands, as Claude Code's: run_command's `run_in_background` (no description: its sentence in
 # run_command's words says when, 104) and the resident `process` tool (list, read, stop; resident for attach_file's
 # reason, since a background command's output and stop must not take two hops): measured 13,244. For review to confirm.
-BUDGET = 13_244
+# beta.4 (toolcall): my_status, whats_new, background_status and stop_background_work resident (Claude Code keeps its core
+# tools loaded; find_tools found a tool in 15 of 45 real calls), their descriptions shortened; run_command's opening
+# names the file tools (+~150); remember's enums cut to what its executor takes: measured 14,765 (13,176 before). For
+# review to confirm.
+BUDGET = 14_765
 
 
 async def test_the_fixture_is_the_size_the_card_describes(mac_with_mcp):  # noqa: F811

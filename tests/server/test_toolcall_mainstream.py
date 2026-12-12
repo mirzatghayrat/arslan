@@ -1,0 +1,190 @@
+"""Tool calling as Claude Code does it (beta.4 lane "toolcall"; investigation of real runs, 2026-12-12).
+
+- **The file and web tools, not the shell, for file and page work**: run_command's description and the prompt's
+  terminal line send reads, searches and edits to read_file / list_dir / search_files / edit_file / write_file and
+  pages to web_extract; run_command is for what only a command does (build, test, git, conversions, scripts).
+  Measured: 51% of real-run calls were run_command, about a third of them cat/ls/find/grep/heredoc/curl.
+- **Do what was asked**: a question is answered, not acted on (8 user rebukes, e.g. runs 717, 754, 879).
+- **Independent calls in one reply**: the prompt asks for it; reads in one reply already run together (K9a).
+- **No two hops for the agent's own state and its background jobs**: my_status, whats_new, background_status and
+  stop_background_work are resident (find_tools found a tool in 15 of 45 calls).
+- **Gates that refused valid work**: the tool-argument credential screen flags secret-looking values, not a label
+  word followed by prose (run 878: two write_file calls refused, then 28 heredoc appends); remember's parameter table
+  offers only what its executor accepts (run 914 step 45).
+- **Rules that sent the agent the long way**: a local folder the user names wins over GitHub (run 879); no re-reading
+  a file just written (runs 878, 914).
+- **The dead pre-search is gone** (`force_tools` was never set).
+"""
+import dataclasses
+import re
+
+import pytest
+
+from arslan.companion import content_policy
+from server.orchestrator import answer_rules, arslan, parallel_reads, turn_state
+from server.registry import tool_defs
+from tests.server.k7_mcp_fixture import mac_with_mcp  # noqa: F401 — the fixture
+
+FILE_TOOLS = ("read_file", "list_dir", "search_files", "edit_file", "write_file")
+
+
+def _run_command_description() -> str:
+    from server.registry import tool
+    [run_command] = [t for t in tool_defs.TOOLS if t.name == "run_command"]
+    offer = tool.Offer(in_task=False, in_job=False, can_ask=True, browser=True, mac=True, hands=False,
+                       scheduled=False, skills="", in_project=False, default_read=True, workspace=True,
+                       own_folder=True, lan=False, ssh=False, enrolled=False, folders_open=True,
+                       nobody_to_ask=False, fire=False, shell=True, bottom_layer=False)
+    return run_command.description(offer)
+
+
+# ── 1. the shell vs the file and web tools ──────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("text", [_run_command_description(), answer_rules.WORK_TERMINAL],
+                         ids=["run_command", "WORK_TERMINAL"])
+def test_file_and_page_work_goes_to_the_dedicated_tools_not_the_shell(text):
+    for name in FILE_TOOLS + ("web_extract",):
+        assert name in text, name
+    for shell_word in ("cat", "grep", "find", "ls", "heredoc"):
+        assert re.search(rf"\b{shell_word}\b", text), shell_word          # named as what not to do
+    for still_shell in ("build", "test", "git", "scripts"):
+        assert still_shell in text, still_shell
+    assert "curl for reading" not in text and "general-purpose hand" not in text
+
+
+# ── 2. answer a question, don't act on it ───────────────────────────────────────────────────────────────────────────
+
+def test_the_prompt_says_do_what_was_asked_and_answer_questions_before_acting():
+    prefix = arslan._ANSWER_STABLE_PREFIX
+    assert "Do what has been asked; nothing more, nothing less." in prefix
+    assert "If the user asks a question, answer it" in prefix
+    assert "don't start changing things unless they ask" in prefix
+    # the act-now bullet acts on what was asked, not on whatever "needs doing"
+    assert "when something needs doing, call the tool now" not in prefix
+    assert "Act in this reply: when you're asked to do something, call the tool now" in prefix
+
+
+# ── 3. independent calls together ───────────────────────────────────────────────────────────────────────────────────
+
+def test_the_prompt_asks_for_independent_calls_in_one_reply():
+    assert "independent" in answer_rules.WORK_PARALLEL and "in one reply" in answer_rules.WORK_PARALLEL
+    assert answer_rules.WORK_PARALLEL in arslan._ANSWER_STABLE_PREFIX
+
+
+async def test_two_reads_of_one_reply_run_together_and_a_command_stays_alone():
+    batch = await parallel_reads.plan([("read_file", {"path": "a.md"}), ("search_files", {"query": "x"})])
+    assert batch is not None and batch.launchable(0)
+    # run_command's gate decides cards and where it runs inside the gate (mode, network, folder): it stays serial
+    assert await parallel_reads.plan([("run_command", {"command": "ls"}), ("read_file", {"path": "a.md"})]) is None
+    assert "run_command" not in parallel_reads.READS
+
+
+# ── 4. no two hops for the agent's own state and its background jobs ───────────────────────────────────────────────
+
+async def test_status_and_background_job_tools_are_in_every_request(mac_with_mcp):  # noqa: F811
+    shown = {t["key"] for t in await arslan._arslan_tools()}
+    assert {"my_status", "whats_new", "background_status", "stop_background_work",
+            "start_background_work", "find_tools", "use_tool"} <= shown
+    # find_tools stays for MCP and rare tools
+    reachable = {t["key"] for t in await arslan._callable_tools()}
+    assert {"schedule_task", "render_chart", "browser_open", "mcp_2__create_issue"} <= reachable - shown
+
+
+def test_the_self_line_calls_my_status_directly():
+    assert "use_tool" not in answer_rules.WORK_SELF_FROM_LIVE_SOURCES
+    assert "use_tool" not in answer_rules.VERSION_LINE
+    assert "my_status" in answer_rules.WORK_SELF_FROM_LIVE_SOURCES
+
+
+# ── 5a. the credential screen on tool arguments ─────────────────────────────────────────────────────────────────────
+
+# Values made up and joined at run time, so a secret scanner never sees a key next to a value.
+_KEY = "".join(("sk-", "proj-", "A1b2C3d4E5f6G7h8J9k0"))
+_GH = "".join(("ghp_", "A1b2C3d4E5f6G7h8J9k0L1m2"))
+_PROSE = "## 安全\n密钥：存放在系统钥匙串里，不写进任何文件。"
+
+
+@pytest.mark.parametrize("text", [
+    "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n",
+    f"OPENAI_API_KEY={_KEY}",
+    f"token {_GH}",
+    "Authorization: Bearer abcdefghijklmnop1234",
+    "password: hunter22",
+    'db_password = "Pa55w0rd!"',
+    "Cookie: session=abcdef123456",
+    "密码：hunter22",
+    "验证码：\n12345678",
+    "密钥：AbC123xyz789",
+], ids=range(10))
+def test_a_real_secret_in_tool_arguments_is_still_refused(text):
+    assert content_policy.contains_secret_data({"path": "notes.md", "content": text})
+    assert content_policy.contains_credential(text)          # the memory screen is unchanged
+
+
+@pytest.mark.parametrize("text", [
+    _PROSE,                                                         # run 878's kind of prose
+    "密码：请到设置页面填写",
+    "Password: Required",
+    "api key: required for the hosted plan",
+    "password = getpass.getpass()",
+    'api_key = os.environ["OPENAI_API_KEY"]',
+    "password: ${DB_PASSWORD}",
+    "API key: <your key here>",
+    "password = user_password",
+    "access_token: PropTypes.string",
+], ids=range(10))
+def test_prose_and_code_that_only_name_a_secret_pass_the_tool_screen(text):
+    assert not content_policy.contains_secret_data({"path": "notes.md", "content": text})
+
+
+def test_the_task_journal_takes_the_prose_the_tool_screen_lets_through():
+    from server.services.task_repository import TaskError, encoded_action
+    assert "钥匙串" in encoded_action("write_file", {"path": "notes.md", "content": _PROSE})
+    with pytest.raises(TaskError):
+        encoded_action("write_file", {"path": "notes.md", "content": "password: hunter22"})
+
+
+@pytest.mark.parametrize("content, runs", [(_PROSE, True), ("password: hunter22", False)])
+async def test_the_tool_loop_runs_prose_and_refuses_a_secret(monkeypatch, content, runs):
+    from server.orchestrator import tool_loop
+    from server.orchestrator.turn_state import ToolTurn
+    seen = []
+
+    class Executor:
+        async def execute(self, args):
+            seen.append(args)
+            return {"ok": True}
+
+    async def resolve(_key):
+        return Executor()
+
+    async def tools():
+        return [{"key": "fixture", "description": "a tool"}]
+    monkeypatch.setattr(tool_loop, "resolve_executor", resolve)
+    result = await tool_loop._run_tool("fixture", {"path": "notes.md", "content": content}, "", ToolTurn(
+        resolve_tools=tools, emit=lambda event: None, tool_timeout_s=2, tool_trace=[], convo=[]))
+    assert (result.get("code") == "credentials_not_tool_data") is (not runs)
+    assert bool(seen) is runs
+
+
+# ── 6. rules that sent the agent the long way ───────────────────────────────────────────────────────────────────────
+
+def test_a_local_folder_the_user_names_wins_over_github():
+    line = answer_rules.WORK_SELF_FROM_LIVE_SOURCES
+    assert "never from a folder on this Mac" not in line
+    assert "folder or repository on this Mac" in line and "github.com/mirzatghayrat/arslan" in line
+
+
+def test_check_after_change_runs_it_and_does_not_reread_a_fresh_write():
+    line = answer_rules.WORK_CHECK_AFTER_CHANGE
+    assert "read back what you wrote" not in line
+    assert "don't re-read a file you just wrote or edited successfully" in line
+    assert "run what can be run" in line and "say plainly what you did not verify" in line
+
+
+# ── 7. the dead pre-search ──────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_pre_search_switch_is_gone():
+    assert "force_tools" not in {f.name for f in dataclasses.fields(turn_state.TurnRequest)}
+    with pytest.raises(ImportError):
+        from server.services import tool_intent  # noqa: F401

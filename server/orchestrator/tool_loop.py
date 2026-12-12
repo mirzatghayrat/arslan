@@ -21,7 +21,7 @@ from server.orchestrator.turn_state import (  # noqa: F401
     TOOL_TIMEOUT_S, ResolveTools, StepMode, StepReply, ToolTurn, TurnRequest, TurnState)
 from server.orchestrator.untrusted import GUARD_NOTE, wrap_external
 from server.registry import tool_defs
-from server.registry.executors import EXECUTORS, resolve_executor
+from server.registry.executors import EXECUTORS, resolve_executor  # noqa: F401 — tests patch tool_loop.EXECUTORS
 from server.services import card_purpose
 from server.services.llm_factory import build_adapter
 
@@ -548,8 +548,9 @@ async def _admit(tool_key, args, assistant_content, budget, turn: ToolTurn) -> d
     await save("tool_admitted")
     # Screen before emitting argument previews or recording traces. The durable
     # task journal also screens, but that later boundary cannot protect UI/logs.
-    from arslan.companion.content_policy import contains_credential_data
-    if contains_credential_data(args):
+    # beta.4: values that look like secrets, not a label followed by prose or code (content_policy.contains_secret).
+    from arslan.companion.content_policy import contains_secret_data
+    if contains_secret_data(args):
         result = {"ok": False, "external": False, "code": "credentials_not_tool_data",
                   "error": "Credentials cannot be passed as ordinary tool arguments. Use an approved connection."}
         safe_call = json.dumps({"tool": tool_key, "args": {}}, ensure_ascii=False)
@@ -1100,28 +1101,6 @@ def _tool_turn(request: TurnRequest, state: TurnState) -> ToolTurn:
                     turn_adapter=state.adapter, resolve_callable=state.resolve_callable)
 
 
-async def _presearch(request: TurnRequest, state: TurnState) -> None:
-    """A turn with `force_tools` may search first, through `_run_tool` as any call does. What it records is the
-    first request's newest feedback (`state.pending_feedback`)."""
-    user_content, force_tools, conversation_id = request.user_content, request.force_tools, request.conversation_id
-    wired_keys, policy, convo = state.wired_keys, state.policy, state.convo
-    unseen_start = len(convo)
-    # Deterministic pre-search uses the same admission and progress boundaries.
-    if force_tools and "web_search" in wired_keys and "web_search" in EXECUTORS:
-        from server.services import tool_intent
-        try:
-            intent = await tool_intent.classify(user_content, sorted(wired_keys), conversation_id=conversation_id)
-        except Exception:  # noqa: BLE001
-            intent = None
-        if intent is not None and intent.needs and intent.tool == "web_search":
-            q = (intent.query or user_content)[:400]
-            result = await _run_tool("web_search", {"query": q},
-                                     json.dumps({"tool": "web_search", "args": {"query": q}}, ensure_ascii=False),
-                                     _tool_turn(request, state))
-            policy.observe("web_search", {"query": q}, result)
-    state.pending_feedback = len(convo) - unseen_start
-
-
 def _step_mode(request: TurnRequest, state: TurnState, step: int) -> StepMode:
     """LOOP1 c3: what this step may do. The budget's checks come first, then finish mode (sticky once entered), then
     whether the step is forced to text. A step that stops records its reason, and the turn keeps it."""
@@ -1405,14 +1384,13 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
     Production calls use the shared task budget, with no fixed eight-round cap.
     max_tool_calls is an optional explicit compatibility ceiling, never a default.
 
-    LOOP1 c3: the turn opens (`_open_turn`, `_presearch`), then each step runs its phases (`_step_mode`,
+    LOOP1 c3: the turn opens (`_open_turn`), then each step runs its phases (`_step_mode`,
     `_step_notes`, `_fit_history`, `_request`) and either its tool batch (`tool_batch.run_batch`) or its answer
     (`turn_answer.finish`).
     """
     opened = await _open_turn(request, state)
     if opened is not None:
         return opened
-    await _presearch(request, state)
     from server.orchestrator import tool_batch      # tool_batch imports this module
     state.offline_note = _OFFLINE_NOTE if "run_command" in state.wired_keys else ""
     state.can_save = bool(WRAP_UP_TOOLS & state.wired_keys)
