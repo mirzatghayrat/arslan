@@ -204,6 +204,11 @@ this into `docs/releases/v0.1.66.md`.
   change yourself while a command runs stays as you left it. Under the "Let git update this repository's settings"
   card, the settings a command sets now stay as it set them, and the card says so; a config with a second name (a
   hard link) still keeps git from updating it (#1266, #1196, #1241).
+  One case 0.1.66-beta.2 fixed is back, as in Claude Code: a sandboxed command can add a line to a repository's
+  `.git/objects/info/alternates` that points into its run's temp folder. After your own `git gc`, the repository then
+  relies on objects in that folder, and once Arslan removes the folder the repository is broken; Undo can't restore it
+  (#1243). Before you run `git gc` in a repository Arslan has run commands in, check that
+  `.git/objects/info/alternates` doesn't exist or holds only lines you added.
 
 ### Known issues
 
