@@ -707,6 +707,9 @@ class Run:
     root: int | None = None                 # its process, once started (`bind`): the token works for its run only
     started: asyncio.Event = field(default_factory=asyncio.Event)       # set with `root`
     connections: set = field(default_factory=set)          # the proxy's connections of it (their tasks): `end_run`
+    #: beta.4 (item 7): the sites the proxy opened a connection to for it, as `normalize` writes them. In the workspace
+    #: sandbox the proxy is the only way out, so this is what the command reached (`untrusted.from_the_web`).
+    reached: set[str] = field(default_factory=set)
 
 
 _runs: dict[str, Run] = {}
@@ -744,6 +747,11 @@ def end_run(run: Run | None) -> None:
         _runs.pop(run.token, None)
         for connection in list(run.connections):
             connection.cancel()
+
+
+def note_reached(run: Run, host: str) -> None:
+    """beta.4 (item 7): the proxy opened a connection to `host` for `run` (`Run.reached`)."""
+    run.reached.add(normalize(host) or host.lower())
 
 
 def run_for(token: str | None) -> Run | None:

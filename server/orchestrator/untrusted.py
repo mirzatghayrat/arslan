@@ -58,15 +58,65 @@ def wrap_tool_output(text: str) -> str:
 _WEB_TOOLS = ("web_search", "web_extract", "find_capability")
 
 
-def from_the_web(tool_key: str, args: dict | None) -> bool:
+def from_the_web(tool_key: str, args: dict | None, result: dict | None = None) -> bool:
     """A result read from the network (web search and pages, the browser, MCP servers, a command that
-    reaches the network): framed as web content. Everything else a tool returns is
-    tool output."""
+    reached the network): framed as web content. Everything else a tool returns is tool output, and so is
+    a command that never ran (`executed: False`: a refusal, a card's no): its text is Arslan's own (beta.4
+    item 7). Not an MCP or browser refusal: one can quote the server's own words (an odd tool name, #498),
+    so those stay framed as outside content."""
+    if tool_key == "run_command" and result is not None and result.get("executed") is False:
+        return False
     if tool_key in _WEB_TOOLS or tool_key.startswith(("browser_", "mcp_")):
         return True
     if tool_key == "process":       # L6 review: a background command's output, framed as its run_command's was
         return _background_read_online(args)
-    return tool_key == "run_command" and bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
+    return tool_key == "run_command" and _command_online(args, result)
+
+
+def _command_online(args: dict | None, result: dict | None) -> bool:
+    """beta.4 (item 7; #1299, the user's choice B on 2026-12-12): whether a command's output came from the network.
+    - a site Arslan's proxy opened for it (`net_reached`): web content, whatever its text, in any sandbox mode;
+    - a run in the workspace sandbox whose profile was offline (`offline`, `fell_offline`): tool output. The offline
+      profile denies all network, loopback included (`command_sandbox`);
+    - an online run in the workspace sandbox with an empty record: web content only when its text names a way round
+      the proxy (`_LOCAL_ROUTE`: a loopback address, a proxy flag, URL or variable, an ssh tunnel, a port-forward).
+      The proxy is not the only way out: loopback is open (local proxies, dev servers, local databases or Docker) and
+      a command may listen for inbound connections (#1269). A way round it the text doesn't name (a script that opens
+      127.0.0.1 itself, `source env.sh && curl …` where env.sh sets a local proxy) is framed as tool output: the
+      accepted residual, listed in the release notes' Known issues;
+    - a run whose sandbox was unavailable (unconfined, though it carried a proxy token), or one outside it: its text
+      is read for the network (`_NETWORK_COMMAND`), as before."""
+    command = str((args or {}).get("command") or "")
+    if result is not None:
+        if _reached_sites(result):
+            return True
+        if result.get("sandbox") == "workspace":
+            if result.get("offline") or result.get("fell_offline"):
+                return False
+            if isinstance(result.get("net_reached"), list):       # online, with the proxy's (empty) record
+                return _names_a_local_route(command)
+    return bool(_NETWORK_COMMAND.search(command))
+
+
+#: #1299 (choice B): what in a command's text names a way to the network round Arslan's proxy. Case-insensitive: a
+#: loopback address, a proxy URL scheme, a proxy variable assignment, an ssh tunnel, a kubectl port-forward.
+_LOCAL_ROUTE = re.compile(
+    r"\b(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0)\b|\[?::1\]?(?![\w:])|\bsocks[45]h?://"
+    r"|\b(?:all|https?)_proxy\s*="
+    r"|\bssh\b[^|;&\n]*\s-[A-Za-z]*[DLR]"
+    r"|\bkubectl\b[^|;&\n]*\bport-forward\b", re.I)
+#: Proxy flags, case-sensitive (curl's -X is the request method, not -x the proxy).
+_PROXY_FLAG = re.compile(r"(?:^|\s)(?:-x|--proxy|--preproxy|--socks[45]h?|--proxy1\.0)(?=[\s=]|$)")
+
+
+def _names_a_local_route(command: str) -> bool:
+    return bool(_LOCAL_ROUTE.search(command) or _PROXY_FLAG.search(command))
+
+
+def _reached_sites(result: dict | None) -> bool:
+    """#1299: the proxy recorded at least one site this command reached (positive evidence, whatever the sandbox)."""
+    reached = (result or {}).get("net_reached")
+    return isinstance(reached, list) and bool(reached)
 
 
 def _background_read_online(args: dict | None) -> bool:
@@ -100,11 +150,12 @@ _NETWORK_COMMAND = re.compile(
     r"|requests|urllib\d?|httpx|aiohttp|fetch)\b|https?://", re.I)
 
 
-def counts_as_external(tool_key: str, args: dict | None) -> bool:
+def counts_as_external(tool_key: str, args: dict | None, result: dict | None = None) -> bool:
     if tool_key in _OUTSIDE_TOOLS or tool_key.startswith(("browser_", "mcp_")):
         return True
     if tool_key == "run_command":
-        return bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
+        # #1299 audit P3: a site the proxy recorded raises the mark whatever the command's text; never lowers it
+        return _reached_sites(result) or bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
     if tool_key == "process":       # L6 (#1266): a background command's output, judged as its `run_command` was
         return _background_read_online(args)
     return False
