@@ -120,13 +120,14 @@ def test_continuation_is_only_echoed_to_the_endpoint_that_produced_it():
     assert "reasoning_content" not in pro.build_trajectory_messages("S", msgs)[2]
 
 
-def test_host_run_presearch_is_user_context_not_a_fabricated_call():
+def test_a_host_run_result_is_user_context_not_a_fabricated_call():
     p = OpenAIProvider(model="deepseek-v4-flash", api_key="k", base_url=BASE)
     wire = p.build_trajectory_messages("S", [
         {"role": "user", "content": "t"},
         tj.tool_result(None, "web_search", "found", synthetic=True, legacy_call="{}")])
     assert [m["role"] for m in wire] == ["system", "user", "user"]
     assert "not requested by you" in wire[2]["content"] and "found" in wire[2]["content"]
+    assert "pre-search" not in wire[2]["content"]            # beta.4: the pre-search is gone; the label is neutral
 
 
 @pytest.mark.asyncio

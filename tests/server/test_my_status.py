@@ -130,13 +130,16 @@ async def test_no_bridge_says_not_connected(client):
     assert reach == {"iphone_bridge": "not connected", "phones": [], "ssh_hosts": []}
 
 
-async def test_its_own_source_is_github_main_never_a_local_folder(client):
+async def test_its_own_source_is_github_main_unless_the_user_points_at_a_local_folder(client):
     source = (await self_status.snapshot())["source"]
     assert source["repository"] == "https://github.com/mirzatghayrat/arslan"
     assert source["branch"] == "main"
     assert source["plans"].startswith("docs/plans/")
     text = json.dumps(source)
     assert "/Users/" not in text and "~/" not in text
+    # beta.4 (toolcall): the note no longer forbids a local folder; one the user points at comes first
+    assert "not a folder on this Mac" not in source["note"]
+    assert "unless the user points at a local folder or repository" in source["note"]
 
 
 async def test_my_status_is_a_tool_arslan_can_call(client):

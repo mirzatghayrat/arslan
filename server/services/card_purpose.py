@@ -830,7 +830,7 @@ def args_summary(args, limit: int = 200) -> str:
     can't be complete (an MCP tool's own keys, a nested argument, a file's content), and scrubbing a value that runs
     by a url heuristic let whoever wrote it pick the host the record showed. Not covered: credentials in a tool's
     arguments the credential screen doesn't recognise (a url's userinfo) show as typed, as before v0.1.66. On
-    `tool_loop`'s path `contains_credential_data` refuses a call with a recognised secret before its event is emitted;
+    `tool_loop`'s path `contains_secret_data` refuses a call with a recognised secret before its event is emitted;
     `tool_batch`'s four sites emit before `_admit` and have no such check, so there any credential shows. Follow-up: over every value of a record, it never names a host the
     command doesn't contact, and credentials in it are hidden."""
     return json.dumps(args, ensure_ascii=False)[:limit]
