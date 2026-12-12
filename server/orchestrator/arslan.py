@@ -649,7 +649,7 @@ async def _stored_naming(conversation_id: str, saved: list) -> bool:
             return await db.scalar(select(ArslanMessage.id).where(
                 ArslanMessage.conversation_id == conversation_id,
                 ArslanMessage.content.contains(f"id {ids[0]})]")).limit(1)) is not None
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — can't tell (database busy or gone): keep the pictures, deleting is the worse error
         return True
 
 
