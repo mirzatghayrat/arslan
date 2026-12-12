@@ -79,6 +79,35 @@ def test_a_local_command_in_an_online_run_stays_tool_output(command):
     assert _framed(command, _ran("output", sandbox="workspace", net_reached=[])) == "tool"
 
 
+PROXY_CLIENT_ROWS = ['curl -x "$P" https://example.com', 'curl -x "${PROXY}" https://example.com',
+                     'curl -U u:p -x "$P" https://example.com', "curl -x proxyhost https://example.com",
+                     'curl -sSLx "$P" https://example.com', "curl -x 'http://proxy' https://example.com",
+                     "wget -x proxyhost https://example.com", "/usr/bin/curl -xs https://example.com",
+                     'FOO=1 curl -sx "$P" https://example.com']
+NON_URL_LOOPBACK = ["cat < /dev/tcp/127.1/8118", "exec 3<>/dev/tcp/0/3000", "socat - TCP:0:3000",
+                    "socat - TCP4:127.1:3000", "socat - tcp6:[::1]:3000", "psql -h 0 -U me db", "psql --host 127.1 db",
+                    "mysql --host=0x7f000001 db", "mysql -h127.1 db", "redis-cli -h 0 ping", "mongosh --host 0",
+                    """python3 -c "import socket; socket.create_connection(('0', 3000))" """,
+                    """node -e "require('net').connect(3000, '0')" """]
+BYPASS = ["curl --noproxy '*' https://example.com", "NO_PROXY=example.com curl https://example.com",
+          "no_proxy='*' pip download x"]
+
+
+@pytest.mark.parametrize("command", PROXY_CLIENT_ROWS + NON_URL_LOOPBACK + BYPASS)
+def test_a_proxy_client_option_a_non_url_loopback_target_or_a_bypass_is_web_content(command):
+    """#1304 audit: every -x value main framed for a proxy client (quoted variables, bare hosts); loopback in
+    /dev/tcp, socat, database clients' -h/--host and socket calls; a proxy bypass."""
+    assert _framed(command, _ran("<html>", sandbox="workspace", net_reached=[])) == "web"
+
+
+@pytest.mark.parametrize("command", ["python3 -m pytest -x tests/a.py::test_b", "pytest -x tests/test_a.py",
+                                     "bash -x run.sh", "git commit -m 'sync nc 0 files'",
+                                     "grep -n 'http.proxy =' .gitconfig", "echo 'psql -h 0' >> notes.md",
+                                     "ls /dev/tcp"])
+def test_quoted_text_and_test_node_ids_stay_tool_output(command):
+    assert _framed(command, _ran("output", sandbox="workspace", net_reached=[])) == "tool"
+
+
 def test_an_unavailable_sandbox_run_is_read_by_its_text_and_a_record_only_adds_framing():
     """#1299 review: a run whose sandbox was unavailable ran unconfined, so its empty record proves nothing."""
     assert _framed("curl -s https://example.com", _ran("<html>", sandbox="unavailable", net_reached=[])) == "web"

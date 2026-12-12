@@ -231,6 +231,10 @@ this into `docs/releases/v0.1.66.md`.
   ordinary command output, not marked as web content.
 - A program that ignores the proxy settings Arslan gives a command, and reaches a forwarder on this Mac by a name
   rather than an address, isn't marked as web content either.
+- Proxy settings a tool keeps in its own configuration aren't recognised either: npm's and pip's config variables,
+  Java's `-Dhttp.proxyHost`, a `git config http.proxy` set in an earlier command, ssh's ProxyJump or ProxyCommand, a
+  curl config file read with `-K`, and curl's `--connect-to` or `--resolve`. What such a command fetches comes back
+  to the model as ordinary command output (#1304).
 - The check that keeps a password out of what a tool is asked to do lets through a password written like a variable
   name with a digit in it (`$HUNTER22`), because it can't tell it from a real variable such as `$AWS_KEY2`.
 - A command the model runs, in the sandbox, offline or online, can read the start-up environment and command-line

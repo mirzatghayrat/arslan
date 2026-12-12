@@ -98,25 +98,38 @@ def _command_online(args: dict | None, result: dict | None) -> bool:
     return bool(_NETWORK_COMMAND.search(command))
 
 
-#: #1299 (choice B): what in a command's text names a way to the network round Arslan's proxy. Case-insensitive: a
-#: loopback address as usually written, a proxy URL scheme, a proxy variable assignment, a git proxy setting
-#: (`-c http.proxy=…`, `https.<url>.proxy=…`), an ssh tunnel, a kubectl port-forward. Other spellings of a loopback
-#: target are read as hosts (`_loopback_named`).
+#: #1299 (choice B): what in a command's text names a way to the network round Arslan's proxy, read anywhere in the
+#: text. Case-insensitive: a loopback address as usually written, a proxy URL scheme, a proxy or proxy-bypass variable
+#: assignment (`ALL_PROXY=`, `HTTPS_PROXY=`, `NO_PROXY=`), `/dev/tcp` and socat addresses, a socket call with a
+#: quoted host, an ssh tunnel, a kubectl port-forward. What a program's own options name is read per command
+#: (`_command_routes`); other spellings of a loopback target are read as hosts (`_loopback_named`).
 _LOCAL_ROUTE = re.compile(
     r"\b(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0)\b|\[?::1\]?(?![\w:])|\bsocks[45]a?h?://"
-    r"|\b(?:all|https?)_proxy\s*="
-    r"|\bhttps?(?:\.\S*?)?\.proxy\s*="
+    r"|\b(?:all|https?|no)_proxy\s*="
     r"|\bssh\b[^|;&\n]*\s-[A-Za-z]*[DLR]"
     r"|\bkubectl\b[^|;&\n]*\bport-forward\b", re.I)
+#: #1304 audit: loopback targets written as no URL: `/dev/tcp/<host>/<port>`, socat's `TCP:<host>:<port>` (TCP4, TCP6,
+#: UDP, -CONNECT), and a socket call with a quoted host (`create_connection(('0', 3000))`, `connect(3000, '0')`).
+_ADDRESS_FORMS = (re.compile(r"/dev/(?:tcp|udp)/([^/\s]+)/"),
+                  re.compile(r"\b(?:tcp|udp)[46]?(?:-connect)?:(\[[^\]]+\]|[^:\s,]+):", re.I),
+                  re.compile(r"\(\s*['\"]([^'\"]+)['\"]\s*,\s*\d+\s*\)"),
+                  re.compile(r"\bconnect\w*\(\s*\d+\s*,\s*['\"]([^'\"]+)['\"]"))
 #: Proxy options, case-sensitive (curl's -X is the request method, not -x the proxy). Long ones: curl's --proxy,
-#: --preproxy, --proxy1.0 and --socks4/4a/5/5h (and -hostname), npm's and pip's --proxy, --https-proxy, --http-proxy.
-_PROXY_FLAG = re.compile(r"(?:^|\s)--(?:(?:https?-|pre)?proxy(?:1\.0)?|socks(?:4a?|5h?)(?:-hostname)?)(?=[\s=]|$)")
-#: The short -x, alone or ending a joined cluster (`-sx`), with its value apart or attached (`-x127.0.0.1:7890`,
-#: `-xlocalhost:7890`). Only with a value that reads as a proxy (a host:port or URL, or a variable), so `tar -xzf`,
-#: `pytest -x tests` and `bash -x run.sh` stay local.
-_PROXY_SHORT = re.compile(r"(?:^|\s)-[A-Za-z]*x(?:\s+)?(?:\$\S+|[^\s-]\S*:\S*)")
-#: netcat and its kin, whose target is a bare host (`nc 0 8118`, `nc 127.1 8118`), not a URL.
-_NETCAT = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:nc|ncat|netcat|telnet|socat)\s+([^;&|\n]*)")
+#: --preproxy, --proxy1.0, --socks4/4a/5/5h (and -hostname) and --noproxy (a bypass); npm's and pip's --proxy,
+#: --https-proxy, --http-proxy.
+_PROXY_FLAG = re.compile(r"(?:^|\s)--(?:(?:https?-|pre|no)?proxy(?:1\.0)?|socks(?:4a?|5h?)(?:-hostname)?)(?=[\s=]|$)")
+#: The programs whose -x is the proxy: any short option with an x in it counts, whatever its value (`-x "$P"`,
+#: `-x proxyhost`, `-sSLx "$P"`), as main read it.
+_PROXY_CLIENTS = frozenset({"curl", "wget"})
+#: For any other program, -x alone or ending a joined cluster counts only with a value that reads as a proxy (a
+#: host:port or URL, or a variable), and never a test node id (`tests/a.py::test_b`) or a Python file, so `tar -xzf`,
+#: `pytest -x tests/a.py::test_b` and `bash -x run.sh` stay local.
+_PROXY_SHORT = re.compile(r"-[A-Za-z]*x\s*(\$\S+|[^\s-]\S*:\S*)")
+#: netcat and its kin, whose target is a bare host (`nc 0 8118`); database clients, whose -h / --host names one.
+_NETCATS = frozenset({"nc", "ncat", "netcat", "telnet", "socat"})
+_DB_CLIENTS = frozenset({"psql", "pg_dump", "redis-cli", "mysql", "mysqldump", "mongosh", "mongo"})
+_WRAPPERS = frozenset({"sudo", "env", "command", "exec", "time", "nohup", "nice"})
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def _loopback(host: str | None) -> bool:
@@ -137,20 +150,77 @@ def _loopback(host: str | None) -> bool:
     return address.is_loopback or address.is_unspecified
 
 
-def _loopback_named(command: str) -> bool:
-    """beta.4 follow-up to #1299: a loopback target the command names in any spelling: a host as outside content's
-    hosts are read (`net_policy.hosts_in`: URLs, bare addresses), or a netcat-style command's bare target."""
-    from server.services import net_policy
-    if any(_loopback(host) for host in net_policy.hosts_in(command)):
-        return True
-    for match in _NETCAT.finditer(command):
-        if any(_loopback(word.strip("'\"[]")) for word in match.group(1).split() if not word.startswith("-")):
+def _commands(command: str) -> list[list[str]]:
+    """The simple commands of a shell line, each as its words with quotes undone, split at ; & | and parentheses.
+    Text inside a quoted argument stays one word of its command, so `git commit -m 'sync nc 0 files'` is git's."""
+    import shlex
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>")
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:                  # an unclosed quote: read word by word
+        tokens = command.split()
+    out, current = [], []
+    for token in tokens:
+        if token and set(token) <= set(";&|()<>"):
+            if current:
+                out.append(current)
+            current = []
+        else:
+            current.append(token)
+    if current:
+        out.append(current)
+    return out
+
+
+def _program(words: list[str]) -> tuple[str, list[str]]:
+    """A simple command's program (its file name) and the words after it, past assignments and wrappers."""
+    index = 0
+    while index < len(words) and (_ASSIGNMENT.match(words[index]) or words[index] in _WRAPPERS):
+        index += 1
+    if index >= len(words):
+        return "", []
+    return words[index].rsplit("/", 1)[-1], words[index + 1:]
+
+
+def _command_routes(command: str) -> bool:
+    """#1304: what a program's own words name, read only where it is the program (not inside a quoted argument)."""
+    for words in _commands(command):
+        program, args = _program(words)
+        if program in _PROXY_CLIENTS and any(a.startswith("-") and not a.startswith("--") and "x" in a for a in args):
             return True
+        if program in _NETCATS and any(_loopback(a.strip("[]")) for a in args if not a.startswith("-")):
+            return True
+        if program in _DB_CLIENTS:
+            for k, arg in enumerate(args):
+                value = (args[k + 1] if arg in ("-h", "--host") and k + 1 < len(args) else
+                         arg.split("=", 1)[1] if arg.startswith("--host=") else
+                         arg[2:] if arg.startswith("-h") and len(arg) > 2 else None)
+                if value is not None and _loopback(value):
+                    return True
+        if program == "git" and any(words[k] == "-c" and re.match(r"(?i)https?(?:\..*)?\.proxy=", words[k + 1])
+                                    for k in range(len(words) - 1)):
+            return True
+        if program not in _PROXY_CLIENTS:
+            for match in _PROXY_SHORT.finditer(" ".join(args)):
+                value = match.group(1)
+                if match.start() == 0 or " ".join(args)[match.start() - 1] == " ":
+                    if "::" not in value and not re.search(r"\.py(?:\b|$)", value):
+                        return True
     return False
 
 
+def _loopback_named(command: str) -> bool:
+    """beta.4 follow-up to #1299: a loopback target the command names in any spelling: a host as outside content's
+    hosts are read (`net_policy.hosts_in`: URLs, bare addresses), or one in a no-URL address form."""
+    from server.services import net_policy
+    if any(_loopback(host) for host in net_policy.hosts_in(command)):
+        return True
+    return any(_loopback(m.group(1).strip("[]")) for form in _ADDRESS_FORMS for m in form.finditer(command))
+
+
 def _names_a_local_route(command: str) -> bool:
-    return bool(_LOCAL_ROUTE.search(command) or _PROXY_FLAG.search(command) or _PROXY_SHORT.search(command)
+    return bool(_LOCAL_ROUTE.search(command) or _PROXY_FLAG.search(command) or _command_routes(command)
                 or _loopback_named(command))
 
 
