@@ -5,9 +5,6 @@
 # monthly sync (ARSLAN-FORK.md in the fork), then the contract check and the smoke.
 REPOSITORY=https://github.com/mirzatghayrat/agent-desktop.git
 BRANCH=arslan/main-9d7ba42
-# 2026-12-11: serde, serde_core and serde_derive 1.0.229 were yanked; COMMIT re-vendors 1.0.230 (Cargo.lock and vendor/
-# only) on top of BRANCH (which has the 2026-12-07 serde_json 1.0.157 re-vendor). It sits on the fork's branch
-# arslan/serde-1.0.230 (mirzatghayrat/agent-desktop#3) until that is merged into BRANCH; drop this note then.
 COMMIT=9f7273a2fdec3a23c97d60755c865a5d96c0bec5
 UPSTREAM=lahfir/agent-desktop
 UPSTREAM_TAG=none (main after v0.9.4; spec 2026-10-08-0157 §15 A8)
