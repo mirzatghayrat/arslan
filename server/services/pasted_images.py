@@ -6,7 +6,7 @@ Each picture of a user turn is saved under the conversation's folder in the app'
 read back (`references`), so a restore into another data folder still finds it. Later turns send the newest `KEPT`
 pictures of the conversation (and of the chat a side chat branched from) to the model as images again; older ones
 stay their line, and read_file can open any of them (`read_root`). Deleting the conversation deletes its folder
-(`delete`); a folder whose conversation is gone is removed at startup (`sweep`). The upgrade backup leaves `uploads/`
+(`delete`); a deleted conversation's folder left behind is removed at startup (`sweep`). The upgrade backup leaves `uploads/`
 out (migrations never touch it); a regular backup skips it with a note when it would pass the backup's limits.
 
 A model that refuses pictures gets what this Mac's text recognition read off them instead. That text is kept beside
@@ -285,21 +285,24 @@ def delete(conversation_id: str) -> None:
 
 
 async def sweep() -> int:
-    """At startup: remove the folders of conversations that no longer have a message (deleted while the folder could
-    not be removed, or a turn cut short before its message was stored). Returns how many went."""
+    """At startup: remove the folders of deleted conversations (a tombstoned context row, `sub_sessions.tombstone`)
+    whose pictures could not be removed when they were deleted. Only those: a conversation with no message left (every
+    turn undone) still exists and keeps its pictures. Returns how many went."""
     base = root()
     if not base.is_dir():
         return 0
-    from sqlalchemy import distinct, select
+    from sqlalchemy import select
 
     from server.db import session as db_session
-    from server.db.models import ArslanMessage
+    from server.db.companion_models import ConversationContext
+    from server.services import sub_sessions
     async with db_session.AsyncSessionLocal() as db:
-        ids = (await db.execute(select(distinct(ArslanMessage.conversation_id)))).scalars().all()
-    live = {folder_name(cid) for cid in ids}
+        ids = (await db.execute(select(ConversationContext.id)
+                                .where(ConversationContext.kind == sub_sessions.DELETED))).scalars().all()
+    deleted = {folder_name(cid) for cid in ids}
     gone = 0
     for entry in base.iterdir():
-        if entry.name in live:
+        if entry.name not in deleted:
             continue
         if entry.is_symlink() or entry.is_file():
             entry.unlink(missing_ok=True)

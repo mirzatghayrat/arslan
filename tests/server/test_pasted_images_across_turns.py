@@ -356,14 +356,23 @@ async def test_a_message_never_stored_leaves_no_picture(maker, monkeypatch, data
     assert not list((data_dir / "uploads").rglob("*.png"))
 
 
-async def test_startup_removes_the_pictures_of_gone_conversations_only(maker, monkeypatch, data_dir):  # noqa: F811
+async def test_startup_removes_the_pictures_of_deleted_conversations_only(maker, monkeypatch, data_dir):  # noqa: F811
+    """A deleted conversation (its tombstone) whose folder was left behind loses it at startup. A conversation with
+    every turn undone, so no message left, still exists: its pictures stay (removing them would delete user data)."""
+    from server.services import sub_sessions
     _wire(monkeypatch, "anthropic")
     await _turn("chat-live", "look", [picture(RED)])
-    ghost = data_dir / "uploads" / "chat-ghost"
-    ghost.mkdir()
-    (ghost / "20260101-000000-abcdef12-x.png").write_bytes(base64.b64decode(RED))
+    for name in ("chat-ghost", "chat-undone"):
+        where = data_dir / "uploads" / name
+        where.mkdir()
+        (where / "20260101-000000-abcdef12-x.png").write_bytes(base64.b64decode(RED))
+    async with db_session.AsyncSessionLocal() as db:
+        await sub_sessions.tombstone(db, ["chat-ghost"])
+        await db.commit()
     assert await pasted_images.sweep() == 1
-    assert not ghost.exists() and list((data_dir / "uploads" / "chat-live").glob("*.png"))
+    assert not (data_dir / "uploads" / "chat-ghost").exists()
+    assert list((data_dir / "uploads" / "chat-undone").glob("*.png")), "a conversation with no message lost its pictures"
+    assert list((data_dir / "uploads" / "chat-live").glob("*.png"))
 
 
 async def test_a_restore_into_another_data_folder_still_finds_the_pictures(maker, monkeypatch, data_dir,  # noqa: F811
