@@ -886,6 +886,12 @@ _DELETE_WORD = re.compile(r"""(?:^|[\s;&|(`'"/])(?:rm|rmdir|unlink|trash|srm)(?=
 _FIND_DELETES = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir)(?=\s|$)")
 
 
+#: #1266 row 4, review 8 (R2): the working folder of the command a card is deciding, set by `command_confirm` around
+#: both the command card and the card that leaves the sandbox (`approvals.CARD_FOLDER`, which also keys the card's
+#: de-duplication, was set around the first only, so the second judged deletes with no folder).
+CARD_WORK_FOLDER: ContextVar = ContextVar("card_work_folder", default=None)
+
+
 def _critical_delete(detail: str, cwd) -> bool:
     """#1266 row 4, audit P1 (the coordinator's decision of 2026-12-12, as Claude Code's bypassPermissions keeps a
     prompt for `rm`/`rmdir` of a critical path and for "dangerous rm operation not ruled out"): whether a delete in
@@ -906,17 +912,21 @@ def _critical_delete(detail: str, cwd) -> bool:
         words = tp._command_words(detail)
     except Exception:  # noqa: BLE001 — fails closed
         return True
-    deletes = [w for w in words if w and w[0].rsplit("/", 1)[-1] in _DELETERS]
+    def deleter_at(w) -> int | None:
+        """Where in a command its deleter is: its program, or a word a launcher runs (`xcrun rm`, `env -i rm`, `nice
+        rm`: review 8, R3); its operands are judged after it either way."""
+        return next((k for k, x in enumerate(w) if x.rsplit("/", 1)[-1] in _DELETERS), None)
+    deletes = [w for w in words if w and deleter_at(w) is not None]
     finds = [w for w in words if w and w[0].rsplit("/", 1)[-1] == "find"
              and any(_FIND_DELETES.search(x) for x in w[1:])]
-    wrapped = sum(1 for w in words if w and len(w) > 1 and any(x.rsplit("/", 1)[-1] in _DELETERS for x in w[1:])
-                  and w[0].rsplit("/", 1)[-1] not in _DELETERS)
-    if len(_DELETE_WORD.findall(detail)) > len(deletes) + wrapped or (
+    if len(_DELETE_WORD.findall(detail)) > len(deletes) or (
             _FIND_DELETES.search(detail) and re.search(r"(?:^|[\s;&|(`'\"/])find(?=\s)", detail) and not finds):
         return True                                       # a delete the reader doesn't count: what it reaches is unknown
     if any(w[0].rsplit("/", 1)[-1] in ("xargs", "parallel") and any(x.rsplit("/", 1)[-1] in _DELETERS for x in w[1:])
            for w in words if w):
         return True                                       # targets read from input: what it reaches is unknown
+    if (deletes or finds) and any(w and w[0].rsplit("/", 1)[-1] in ("ln", "link") for w in words):
+        return True       # review 8 (R4): a link made on the line (`ln -s ~ d && rm -rf d/`) isn't there to read yet
 
     def critical(path: str) -> bool:
         path = posixpath.normpath(path)
@@ -968,36 +978,63 @@ def _critical_delete(detail: str, cwd) -> bool:
                 return True
         return False
 
+    # Every folder a `cd` or `pushd` in the line may leave, in any order (review 8, R5: in a loop a later `cd` runs
+    # before an earlier delete), to a fixed point; None for one it can't place (`cd "$HOME/.."`, `cd -`, `popd`).
     folders: list = [work]
-    for w in words:
-        name = w[0].rsplit("/", 1)[-1] if w else ""
-        if name in ("cd", "pushd"):
+    changes = [w for w in words if w and w[0].rsplit("/", 1)[-1] in ("cd", "pushd", "popd")]
+    for _ in range(len(changes) + 1):
+        grown = list(folders)
+        for w in changes:
             args = [x for x in w[1:] if not x.startswith("-")]
-            if not args:
-                folders.append(home)
-            elif "$" in args[0] or "`" in args[0] or args[0] == "-":
-                folders.append(None)
+            if w[0].rsplit("/", 1)[-1] == "popd" or (args and ("$" in args[0] or "`" in args[0])) or "-" in w[1:2]:
+                found = [None]
+            elif not args:
+                found = [home]
             else:
-                folders.extend({posixpath.normpath(p) if p is not None else None
-                                for p in (place(args[0], f) for f in list(folders))})
-            continue
+                found = [posixpath.normpath(p) if p is not None else None for p in (place(args[0], f) for f in folders)]
+            grown.extend(f for f in found if f not in grown)
+        if grown == folders:
+            break
+        folders = grown
+    # Review 8 (R1, R2): a relative name from a folder that can't be told (a `cd` it can't place, or no working
+    # folder known) isn't ruled out.
+    unknown = None in folders
+
+    def relative(text: str) -> bool:
+        return not text.startswith(("/", "~"))
+
+    for w in words:
         if w in deletes:
             operands, ended = [], False
-            for x in w[1:]:
+            for x in w[deleter_at(w) + 1:]:
                 if not ended and x == "--":
                     ended = True
                 elif ended or not x.startswith("-") or x == "-":
                     operands.append(x)
-            if not operands or any(reaches(x, folders, contents_ok=True) for x in operands):
+            if not operands or any((unknown and relative(x)) or reaches(x, folders, contents_ok=True)
+                                   for x in operands):
                 return True
-        elif w in finds:
-            starts = []
-            for x in w[1:]:
+        if w in finds:                                    # `find … -exec rm` is both: each is judged
+            starts, k = [], 1
+            while k < len(w):                             # review 8 (item 2): its options before the starts
+                x = w[k]
+                if x == "--":
+                    k += 1
+                    break
+                if x == "-f" and k + 1 < len(w):
+                    starts.append(w[k + 1])
+                    k += 2
+                    continue
+                if re.fullmatch(r"-[HLPEXdsx]+", x):
+                    k += 1
+                    continue
+                break
+            for x in w[k:]:
                 if x.startswith("-") or x in ("(", "!", ")"):
                     break
                 starts.append(x)
             for x in starts or ["."]:
-                if "$" in x or "`" in x:
+                if "$" in x or "`" in x or (unknown and relative(x)):
                     return True
                 for here in folders:
                     where = place(x, here)
@@ -1076,8 +1113,7 @@ def _full_access_runs(req: Request) -> bool:
             return False
         # audit P1: a delete that may remove the root, a top folder, home or the working folder keeps its card, in
         # the sandbox too, as Claude Code's bypassPermissions keeps a prompt for it (`_critical_delete`)
-        from server.services import approvals
-        if _critical_delete(detail, approvals.CARD_FOLDER.get()):
+        if _critical_delete(detail, CARD_WORK_FOLDER.get()):
             return False
     except Exception:  # noqa: BLE001 — fails closed: a reading that breaks asks
         return False

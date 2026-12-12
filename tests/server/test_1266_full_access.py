@@ -270,7 +270,21 @@ _CRITICAL_DELETES = ['rm -rf "$DIR"/*', 'rm -rf "$1"/*', 'rm -rf "$(pwd)"', "rm 
                      "(cd a/b); rm -rf ../../..", "rm -rf $HOME", "rm -rf ~zz-user", "find ~zz-user -delete",
                      "find . -name zz -exec rm {} +", "rm -rf /Volumes/Zz", "rm -rf ../..",
                      "(cd sub/deep); rm -rf ..",       # the subshell's cd doesn't last: `..` is above the work folder
-                     "rm -rf --"]                      # no target it can read
+                     "rm -rf --",                      # no target it can read
+                     # review 8: a `cd` it can't place, then a relative name (R1)
+                     'cd "$HOME/.." && rm -rf home', 'cd "$HOME" && rm -rf code', "cd $HOME; rm -rf code/proj",
+                     'cd "$(dirname "$PWD")" && rm -rf proj', 'cd "$PWD/.." && find proj -delete', "cd - && rm -rf x",
+                     "pushd ${HOME} && rm -rf code", "popd; rm -rf x",
+                     # a launcher's delete (R3)
+                     "xcrun rm -rf ..", "env -i rm -rf ~/code", "env -- rm -rf ~/code", "nice rm -rf ~",
+                     # a link made on the line (R4)
+                     "ln -s ~ d && rm -rf d/", "ln -s .. up && cd up && rm -rf proj", "ln -s / d && find d/ -delete",
+                     # a `cd` after the delete, in a loop (R5)
+                     "for i in 1 2; do rm -rf proj; cd ..; done",
+                     # find's options before its starts (item 2)
+                     "find -- ~ -delete", "find -x -- / -delete", "find -d -- ~ -delete", "find -- .. -delete",
+                     "find -f ~ -delete", "find -L ~ -exec rm -rf '{}' +", "find -- ~/code -delete",
+                     "find -xd ~ -delete"]
 
 
 def _policy(detail: str, kind: str) -> Request:
@@ -283,45 +297,44 @@ def _policy(detail: str, kind: str) -> Request:
 @pytest.mark.parametrize("kind", ["command", "outside"])
 @pytest.mark.parametrize("detail", _CRITICAL_DELETES)
 def test_audit_p1_full_access_never_answers_a_critical_delete(tmp_path, monkeypatch, detail, kind):
-    from server.services import approvals
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     work = tmp_path / "home" / "code" / "proj"
     work.mkdir(parents=True)
-    token = approvals.CARD_FOLDER.set(work)
+    token = permissions.CARD_WORK_FOLDER.set(work)
     try:
         assert permissions._widened(_policy(detail, kind), "full_access") is False, detail
     finally:
-        approvals.CARD_FOLDER.reset(token)
+        permissions.CARD_WORK_FOLDER.reset(token)
 
 
 def test_audit_p1_a_parent_of_the_working_folder_is_critical(tmp_path, monkeypatch):
-    from server.services import approvals
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     work = tmp_path / "home" / "code" / "proj"
     work.mkdir(parents=True)
-    token = approvals.CARD_FOLDER.set(work)
+    token = permissions.CARD_WORK_FOLDER.set(work)
     try:
         assert permissions._widened(_policy(f"rm -rf {tmp_path}/home/code", "command"), "full_access") is False
         assert permissions._widened(_policy(f"rm -rf {work}", "command"), "full_access") is False
     finally:
-        approvals.CARD_FOLDER.reset(token)
+        permissions.CARD_WORK_FOLDER.reset(token)
 
 
 @pytest.mark.parametrize("detail", ["rm -rf ~/Documents", "rm -rf build", "rm -rf ./*", "rm -rf *",
                                     'find . -name "*.pyc" -delete', "git rm zz.txt", "rm -rf ../sibling",
-                                    "cd sub && rm -rf *", "rm -rf /tmp/zz-x"])
+                                    "cd sub && rm -rf *", "rm -rf /tmp/zz-x",
+                                    "nice rm -rf build", 'find -- . -name "*.pyc" -delete', "find -x . -name zz -delete",
+                                    "cd sub; rm -rf out; cd ..; rm -rf build"])
 @pytest.mark.parametrize("kind", ["command", "outside"])
 def test_audit_p1_a_named_folder_elsewhere_still_runs(tmp_path, monkeypatch, detail, kind):
     """As Claude Code's bypassPermissions: `rm -rf ~/Documents` isn't a critical path (SECURITY.md names it)."""
-    from server.services import approvals
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     work = tmp_path / "home" / "code" / "proj"
     work.mkdir(parents=True)
-    token = approvals.CARD_FOLDER.set(work)
+    token = permissions.CARD_WORK_FOLDER.set(work)
     try:
         assert permissions._widened(_policy(detail, kind), "full_access") is True, detail
     finally:
-        approvals.CARD_FOLDER.reset(token)
+        permissions.CARD_WORK_FOLDER.reset(token)
 
 
 @pytest.mark.parametrize("detail", ['rm -rf "$DIR"/*', "rm -rf ..", "find ~ -delete"])
@@ -338,3 +351,27 @@ def test_audit_p3_a_forbidden_line_is_never_the_modes_to_answer(monkeypatch):
     monkeypatch.setattr(terminal_policy, "assess", lambda *_a, **_k: _Forbid())
     assert permissions._widened(_command("ls", []), "full_access") is False
     assert permissions._widened(_outside("ls"), "full_access") is False
+
+
+@pytest.mark.parametrize("detail", ["ls && cd .. && rm -rf proj", "cd .. || true; rm -rf proj",
+                                    "if true; then cd ..; fi; rm -rf proj", "ls && cd ~ && rm -rf code",
+                                    "rm -rf {work}", "find {work}/.. -delete"])
+async def test_review_8_the_card_that_leaves_the_sandbox_judges_deletes_from_the_working_folder(
+        monkeypatch, tmp_path, detail):
+    """R2: `command_confirm` decided the outside card with no folder set, so a relative name was skipped; nothing in
+    this test sets the folder: the card path does (`permissions.CARD_WORK_FOLDER`)."""
+    from server.orchestrator import command_gate
+    from server.services import command_confirm
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    work = tmp_path / "home" / "code" / "proj"
+    work.mkdir(parents=True)
+
+    async def run_folder():
+        return work
+    monkeypatch.setattr(command_gate, "run_folder", run_folder)
+    await _set(CONV, "full_access")
+    asker = Asker()
+    with permissions.asking_with(asker):
+        await command_confirm.Confirmations(CONV).command(detail.format(work=work), [], sandbox="outside")
+    assert asker.frames, detail
+    assert permissions.CARD_WORK_FOLDER.get() is None                    # reset after the card
