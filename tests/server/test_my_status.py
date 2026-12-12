@@ -124,6 +124,35 @@ async def test_a_scheduled_run_and_a_sub_session_are_told_they_never_leave(clien
             self_status.OUTSIDE["sub_session"]
 
 
+@pytest.mark.parametrize("how", ["switched off", "seatbelt can't start"])
+async def test_a_scheduled_run_with_no_sandbox_runs_no_command_and_says_so(client, monkeypatch, how):
+    """The cloud audit of #1303: with the switch off or no seatbelt, a scheduled task's fire runs no command at all (the
+    gate refuses it, nobody can be asked: checked here), so my_status says never, not "always" as for a chat."""
+    from server.db.companion_models import ConversationContext
+    from server.orchestrator import command_gate
+    from server.orchestrator.turn_state import ToolTurn
+    from server.services import command_sandbox, settings_service
+
+    async def off(db=None):
+        return False
+    monkeypatch.setattr(command_sandbox, "available", lambda: how == "switched off")
+    if how == "switched off":
+        monkeypatch.setattr(settings_service, "terminal_sandbox_enabled", off)
+        monkeypatch.setattr(command_gate, "_sandbox_enabled", off)
+    async with client.db_maker() as db:
+        db.add(ConversationContext(id="c-fire", permission_mode="full_access"))
+        await db.commit()
+    with command_gate.scheduled_fire("c-fire"):
+        said = (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"]
+        refused = await command_gate.check("run_command", {"command": "ls"},
+                                           ToolTurn(resolve_tools=None, emit=lambda e: None, tool_timeout_s=20.0,
+                                                    tool_trace=[], convo=[], conversation_id="c-fire"))
+    assert said == self_status.OUTSIDE["scheduled_no_sandbox"] and isinstance(refused, dict), refused
+    assert refused.get("ok") is False, refused
+    outside = (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"]     # a chat: always
+    assert outside == self_status.OUTSIDE["off" if how == "switched off" else "unavailable"]
+
+
 async def test_reach_is_the_paired_phones_and_the_ssh_hosts(client, monkeypatch):
     monkeypatch.setattr(phone_bridge.hub, "socket", object())
     monkeypatch.setattr(phone_bridge.hub, "devices", [

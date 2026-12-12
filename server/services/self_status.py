@@ -39,22 +39,25 @@ OUTSIDE = {"asks": "asks each time: only a command the model runs with outside_s
            "sub_session": "never: a sub-session's commands run only in the sandbox; say in your report what the "
                           "commander should run",
            "scheduled": "never in this scheduled task's run: leaving the sandbox needs the user's click and nobody "
-                        "can be asked here, so such a command is refused"}
+                        "can be asked here, so such a command is refused",
+           "scheduled_no_sandbox": "never in this scheduled task's run: with the sandbox off or unable to start, a "
+                                   "command would run outside it and nobody can be asked, so no command runs at all"}
 
 
 def _outside(sandbox_on: bool, mode: str, *, sub_session: bool = False, scheduled: bool = False) -> str:
     """`OUTSIDE`'s answer for the sandbox switch and the conversation's mode (`permissions.mode_for`), as the command
     gate decides it: a sub-session's command never leaves (SUB5c, the switch doesn't apply to it), and in a scheduled
-    task's fire the outside card has nobody to click it, in every mode (`command_gate._outside_card`)."""
+    task's fire the outside card has nobody to click it, in every mode (`command_gate._outside_card`), and with no
+    sandbox the gate refuses every command there (ASK1-b), so nothing runs outside it either."""
     from server.services import command_sandbox
     if sub_session:
         return OUTSIDE["sub_session"]
+    if scheduled:
+        return OUTSIDE["scheduled" if sandbox_on and command_sandbox.available() else "scheduled_no_sandbox"]
     if not sandbox_on:
         return OUTSIDE["off"]
     if not command_sandbox.available():
         return OUTSIDE["unavailable"]
-    if scheduled:
-        return OUTSIDE["scheduled"]
     return OUTSIDE[mode] if mode in ("full_access", "plan") else OUTSIDE["asks"]
 
 
