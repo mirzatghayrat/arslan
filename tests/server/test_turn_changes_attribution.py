@@ -196,8 +196,9 @@ async def test_a_move_with_a_certain_half_is_certain_whole(ws):
 
 
 async def test_git_is_one_tick(ws):
-    """`.git` is listed once, "changed" (never certain): left by default while a ticked file goes back; ticked, the
-    repository goes back whole."""
+    """`.git` is listed once and is never certain (`_groups` keeps the repository out of the promotion, even when a
+    file tool wrote inside it): left by default while a ticked file goes back; only an explicit tick takes the
+    repository back, whole."""
     _git(ws, "init", "-q")
     _git(ws, "add", "notes.md")
     _git(ws, "commit", "-qm", "base")

@@ -45,21 +45,22 @@ type Row = { key: string; unit: "repository" | "move" | "unsorted" | "tree" | nu
 /** The box's ticks: one per path, one per change of several paths (`unit`): "a → b" for a move, `.git` for the
  *  repository, every path for a folder that couldn't be sorted; a large folder made during the turn (a fresh clone) is
  *  one row, `dir/` with how many files (the server's `count`). */
-export function groupRows(listed: Listed[]): Row[] {
+export function groupRows(listed: Listed[], group = ""): Row[] {
   const rows: Row[] = [];
   const units = new Map<string, Row>();
   for (const p of listed) {
     if (p.count != null) {
-      rows.push({ key: `${p.folder}\u0000${p.path}`, unit: "tree", paths: [p], text: p.path });
+      // #1298 review: a new folder can have a certain row and a changed row with the same `dir/`: the key has the group.
+      rows.push({ key: `${group}\u0000${p.folder}\u0000${p.path}`, unit: "tree", paths: [p], text: p.path });
       continue;
     }
     if (!p.unit) {
-      rows.push({ key: `${p.folder}\u0000${p.path}`, unit: null, paths: [p], text: p.path });
+      rows.push({ key: `${group}\u0000${p.folder}\u0000${p.path}`, unit: null, paths: [p], text: p.path });
       continue;
     }
     let row = units.get(p.unit);
     if (!row) {
-      row = { key: `unit\u0000${p.unit}`, unit: p.unit_kind ?? "move", paths: [], text: "" };
+      row = { key: `${group}\u0000unit\u0000${p.unit}`, unit: p.unit_kind ?? "move", paths: [], text: "" };
       units.set(p.unit, row);
       rows.push(row);
     }
@@ -133,8 +134,8 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const [fullList, setFullList] = useState<RunCheckpoint["listed"]>(undefined);
   const shown = files && !info.legacy ? fullList ?? info.listed : undefined;
   const more = () => { void api.runCheckpoint(runId, true).then((all) => setFullList(all.listed)).catch(() => {}); };
-  const certainRows = groupRows(shown?.certain ?? []);
-  const changedRows = groupRows(shown?.changed ?? []);
+  const certainRows = groupRows(shown?.certain ?? [], "certain");
+  const changedRows = groupRows(shown?.changed ?? [], "changed");
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set());
   const flip = (k: string) => setFlipped((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
   const pairs = (rows: Row[]) => rows.filter((row) => flipped.has(row.key))
@@ -142,6 +143,17 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   // Nothing would go back: every certain row unticked (and none past the listed ones), no other row ticked.
   const nothingTicked = !!shown && pairs(changedRows).length === 0
     && (info.counts?.certain ?? 0) <= shown.certain.length && certainRows.every((row) => flipped.has(row.key));
+  // The "Files:" line follows the ticks: the server's counts are the default (the certain paths), each flipped row moves
+  // its own paths in or out (a large new folder its `count` new files, the repository one changed item).
+  const tally = { changed: info.changed ?? 0, created: info.created ?? 0 };
+  for (const [rows, sign] of [[certainRows, -1], [changedRows, 1]] as const) {
+    for (const row of rows.filter((r) => flipped.has(r.key))) {
+      for (const p of row.paths) {
+        if (p.count != null) tally.created += sign * p.count;
+        else tally[p.kind === "made" ? "created" : "changed"] += sign;
+      }
+    }
+  }
   const conversation = info.conversation;
   const why = (code: string | null | undefined) => (code && KNOWN.has(code) ? t(`process.undoWhy_${code}`) : null);
   const undo = async (what: "files" | "conversation" | "both") => {
@@ -196,7 +208,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
           <p className={line} data-testid="undo-phone">{t("process.undoPhone")}</p>
         </> : <p className={line} data-testid="undo-why">{why(info.reason)}</p>}
         {files ? <>
-          <p className={line}>{t("process.undoFiles", { changed: info.changed ?? 0, created: info.created ?? 0 })}</p>
+          <p className={line} data-testid="undo-files-line">{t("process.undoFiles", tally)}</p>
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}
           <p className={line} data-testid="undo-replaced-trash">{t("process.undoReplacedTrash")}</p>
           {info.legacy && <p className={line} data-testid="undo-legacy">{t("process.undoLegacy")}</p>}

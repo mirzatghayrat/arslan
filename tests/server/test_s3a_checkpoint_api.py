@@ -179,3 +179,15 @@ async def test_the_copy_must_be_younger_than_the_run_for_a_restore_too(client, w
     await _run(run_id, ws, "after")
     resp = await client.post(f"/api/v1/runs/{run_id}/checkpoint/restore", json={"what": "files"})
     assert resp.status_code == 404 and (ws / "notes.md").read_text() == "after"
+
+
+async def test_a_folder_row_that_isnt_this_runs_is_a_400(client, ws):
+    """#1298 review: `dir/` must be one of this run's collapsed new-folder rows; any other prefix is refused whole."""
+    run_id = await _seed(client)
+    await checkpoints.ensure(run_id, [ws], written=ws / "notes.md")
+    (ws / "notes.md").write_text("after")
+    await checkpoints.finish(run_id)
+    resp = await client.post(f"/api/v1/runs/{run_id}/checkpoint/restore",
+                             json={"what": "files", "add": [{"folder": str(ws), "path": "src/"}]})
+    assert resp.status_code == 400 and resp.json()["detail"]["code"] == "not_listed"
+    assert (ws / "notes.md").read_text() == "after"

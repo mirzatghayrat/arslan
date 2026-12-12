@@ -129,11 +129,19 @@ TREE_MIN = 50
 
 
 def _groups(entry: dict) -> dict[str, str]:
-    """Each finished path's group (CERTAIN's comment); a unit's members all in one group, certain when any is."""
+    """Each finished path's group (CERTAIN's comment).
+    - A move is certain whole when any half is: one tick never splits it, and the default undo of a certain write must
+      not leave half a change. Safe because a move is paired by content (`_moves`: the target's bytes now are the gone
+      path's saved bytes, never empty): undoing the whole move loses only a name or a place, never content, and the
+      version it replaces still goes to the Trash.
+    - `.git` is never certain, not even when a file tool wrote inside it: the repository goes back whole, so it is
+      always the user's explicit tick (Claude Code never rewinds a repository either)."""
     by = entry.get("by") or {}
-    out = {rel: group(by.get(rel)) for rel in entry.get("finished") or {}}
+    out = {rel: "changed" if _in_git(rel) else group(by.get(rel)) for rel in entry.get("finished") or {}}
     for unit in entry.get("units") or ():
-        members = [rel for rel in _unit_paths(unit) if rel in out]
+        if _unit_kind(unit) == "repository":
+            continue
+        members = [rel for rel in _unit_paths(unit) if rel in out and not _in_git(rel)]
         if any(out[rel] == "certain" for rel in members):
             out.update(dict.fromkeys(members, "certain"))
     return out
@@ -1177,7 +1185,8 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
 
 class Refused(Exception):
     """`code`: none (nothing saved), already (put back before), running (`runs` are changing the
-    folder now), not_finished (`runs` ended without `finish`: how they left the folder is unknown)."""
+    folder now), not_finished (`runs` ended without `finish`: how they left the folder is unknown), not_listed (a `dir/`
+    that is not one of this run's folder rows, `_rows_to_paths`)."""
 
     def __init__(self, code: str, runs: list[int] | None = None) -> None:
         super().__init__(code)
@@ -1196,7 +1205,8 @@ async def restore_files(run_id: int, keep: list[tuple[str, str]] | None = None,
     them first, newest first. Path by path, only what is still as its run left it. Raises Refused.
     D1 (2026-12-12): by default only what the run certainly wrote (CERTAIN's comment); `keep` are the (folder, path)
     pairs of those the user unticked, `add` the other paths the user ticked (`.git` for the repository, `dir/` for a
-    large new folder's row), each taking its whole unit; `every` takes everything that changed. A caller with no
+    large new folder's row: only this run's, in that group, else Refused("not_listed")), each taking its whole unit;
+    `every` takes everything that changed. A caller with no
     selection (an older client, the iPhone, a script) gets the default. Later runs go back by the same default, plus
     the paths in `add`. A run recorded before v0.1.66 (`_legacy`, no labels) always goes back whole. The version a
     put-back replaces goes to the Trash first."""
@@ -1236,18 +1246,43 @@ def _restore_sync(run_id: int, keep: list[tuple[str, str]] | None = None, add: l
                   every: bool = False) -> dict:
     with _restoring:
         chain = _chain(run_id)
-        # Later runs: their own default (D1), plus what the user ticked here; what the user unticked here is this
-        # run's only (a later run's own write is undone first so this run's can go back, as before).
+        data = chain[-1][1]
+        keep, add = _rows_to_paths(data, keep or [], "certain"), _rows_to_paths(data, add or [], "changed")
+        # Later runs: their own default (D1), plus the exact paths the user ticked here; what the user unticked here is
+        # this run's only: a later run's own write to it is undone first, so the path ends as this turn left it (the
+        # box says so: `undoLaterRuns`).
         return {"run_id": run_id, "later": [rid for rid, _ in chain[:-1]],
                 "runs": [_restore_run(rid, d, keep if rid == run_id else [], add, every) for rid, d in chain]}
+
+
+def _rows_to_paths(data: dict, pairs: list[tuple[str, str]], name: str) -> list[tuple[str, str]]:
+    """The (folder, path) pairs with each `dir/` (a large new folder's row, `_trees`) replaced by the exact paths of that
+    row of this run in that group (`keep` names certain rows, `add` changed ones). A `dir/` that is not such a row (any
+    other prefix an API client sends, a folder that existed before, a row of the other group) is refused: Refused
+    ("not_listed") before anything changes. A legacy run has no rows."""
+    done = set(data.get("restored_paths", []))
+    out = []
+    for folder, rel in pairs:
+        if not (isinstance(rel, str) and rel.endswith("/")):
+            out.append((folder, rel))
+            continue
+        entry = _entry(data, Path(folder)) if not _legacy(data) and isinstance(folder, str) else None
+        found = []
+        if entry is not None and entry.get("skipped") is None:
+            trees = _trees(entry, _groups(entry), done)
+            found = sorted(path for path, (top, group_name, _) in trees.items() if top == rel and group_name == name)
+        if not found:
+            raise Refused("not_listed")
+        out.extend((folder, path) for path in found)
+    return out
 
 
 def _selected(data: dict, entry: dict, keep: list[tuple[str, str]], add: list[tuple[str, str]] | None = None,
               every: bool = False) -> set[str] | None:
     """The paths of this folder to put back; None for all of them (everything selected, or a run from before v0.1.66).
     D1: the certain ones (`_groups`), or all with `every`; minus the `keep` pairs among them, plus the `add` pairs among
-    the rest. A pair names a path, `.git` (the repository) or `dir/` (a large new folder's row); a unit (a move, `.git`)
-    goes whole either way."""
+    the rest. A pair names an exact path or `.git` (the repository; `dir/` rows are exact paths by now,
+    `_rows_to_paths`); a unit (a move, `.git`) goes whole either way."""
     finished = entry.get("finished") or {}
     if _legacy(data):
         return None
@@ -1256,8 +1291,7 @@ def _selected(data: dict, entry: dict, keep: list[tuple[str, str]], add: list[tu
 
     def named(pairs, among: set[str]) -> set[str]:
         names = {rel for folder, rel in pairs or () if folder == entry["path"] and isinstance(rel, str) and rel}
-        hit = {rel for rel in among if rel in names or _in_git(rel) and ".git" in names
-               or any(name.endswith("/") and rel.startswith(name) for name in names)}
+        hit = {rel for rel in among if rel in names or _in_git(rel) and ".git" in names}
         for unit in entry.get("units") or ():
             if hit & set(_unit_paths(unit)):
                 hit |= set(_unit_paths(unit)) & among

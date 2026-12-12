@@ -94,6 +94,41 @@ describe("the undo box", () => {
       [{ folder: "/w", path: "clone/" }]));
   });
 
+  it("a new folder with a certain row and a changed row: each row is its own tick (#1298 review)", async () => {
+    undoTurn.mockResolvedValue({});
+    const both: RunCheckpoint = { ...BOX, counts: { certain: 1, changed: 1 }, listed: {
+      certain: [{ folder: "/w", path: "clone/", kind: "made", by: "named", count: 60 }],
+      changed: [{ folder: "/w", path: "clone/", kind: "made", by: "changed", count: 70 }] } };
+    render(<UndoTurnSheet runId={7} info={both} onClose={() => {}} />);
+    const [mine] = screen.getByTestId("undo-list-certain").querySelectorAll("input");
+    const [other] = screen.getByTestId("undo-list-changed").querySelectorAll("input");
+    fireEvent.click(mine);                                           // untick the turn's own files: the other row stays
+    expect([mine.checked, other.checked]).toEqual([false, false]);
+    fireEvent.click(mine);
+    fireEvent.click(other);                                          // tick the other program's files: the turn's stay
+    expect([mine.checked, other.checked]).toEqual([true, true]);
+    fireEvent.click(screen.getByTestId("undo-files"));
+    await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "files", undefined, [],
+      [{ folder: "/w", path: "clone/" }]));
+  });
+
+  it("the Files line counts what the current ticks put back, not the default", () => {
+    render(<UndoTurnSheet runId={7} info={{ ...BOX, changed: 0, created: 1 }} onClose={() => {}} />);
+    const line = () => screen.getByTestId("undo-files-line").textContent;
+    expect(line()).toBe('process.undoFiles:{"changed":0,"created":1}');
+    const ticks = screen.getAllByTestId("undo-tick");
+    fireEvent.click(ticks[0]);                                       // the report (made): unticked
+    fireEvent.click(ticks[1]);                                       // history.csv (edited): ticked
+    fireEvent.click(ticks[2]);                                       // sync.log (edited): ticked
+    expect(line()).toBe('process.undoFiles:{"changed":2,"created":0}');
+    cleanup();
+    const cloned: RunCheckpoint = { ...BOX, changed: 0, created: 1, counts: { certain: 1, changed: 1 },
+      listed: { certain: BOX.listed!.certain, changed: [{ folder: "/w", path: "clone/", kind: "made", by: "changed", count: 3220 }] } };
+    render(<UndoTurnSheet runId={7} info={cloned} onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("undo-tick")[1]);
+    expect(line()).toBe('process.undoFiles:{"changed":0,"created":3221}');
+  });
+
   it("a move and .git are one tick each, and ticking one takes all of it", async () => {
     undoTurn.mockResolvedValue({});
     const moved: RunCheckpoint = { ...BOX, counts: { certain: 0, changed: 2 }, listed: { certain: [], changed: [

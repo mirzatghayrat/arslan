@@ -981,7 +981,7 @@ async def _with_history(undone: dict) -> dict:
 
 
 def _refused(exc) -> HTTPException:
-    return HTTPException(404 if exc.code == "none" else 409,
+    return HTTPException(404 if exc.code == "none" else 400 if exc.code == "not_listed" else 409,
                          detail={"code": exc.code, "runs": getattr(exc, "runs", [])})
 
 

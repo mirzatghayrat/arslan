@@ -119,3 +119,101 @@ async def test_every_puts_back_everything_that_changed(ws):
     await _turn(12, ws, wrote={"a.txt": "a"}, outside={"b.txt": "b by another program"})
     run = (await checkpoints.restore_files(12, every=True))["runs"][0]
     assert (ws / "b.txt").read_text() == "b before" and not (ws / "a.txt").exists() and run["left"] == []
+
+
+# ── #1298 high review ────────────────────────────────────────────────────────────────────────────────────────────────
+
+async def _clone_turn(run_id, ws, folder, *, also=None):
+    """A turn whose file tool writes `notes.md` while another program fills `folder` with six new files."""
+    await _turn(run_id, ws, wrote={"notes.md": f"by turn {run_id}"},
+                outside={**{f"{folder}/f{i}": "x" for i in range(6)}, **(also or {})})
+
+
+async def test_a_folder_row_never_reaches_a_move_into_that_folder(ws, monkeypatch):
+    """(a) A move from outside into the new folder is its own (unticked) move row; ticking the folder's row leaves it."""
+    monkeypatch.setattr(checkpoints, "TREE_MIN", 5)
+    (ws / "old.cfg").write_text("a config moved by another program")
+    await checkpoints.ensure(20, [ws])
+    for i in range(6):
+        (ws / "clone" / "src").mkdir(parents=True, exist_ok=True)
+        (ws / "clone" / "src" / f"f{i}").write_text("x")
+    (ws / "old.cfg").rename(ws / "clone" / "moved.cfg")
+    await checkpoints.finish(20)
+    assert {"kind": "move", "paths": ["clone/moved.cfg", "old.cfg"]} in checkpoints.manifest(20)["roots"][0]["units"]
+    run = (await checkpoints.restore_files(20, add=[(str(ws), "clone/")]))["runs"][0]
+    assert (ws / "clone" / "moved.cfg").exists() and not (ws / "old.cfg").exists()
+    assert sorted(run["left"]) == ["clone/moved.cfg", "old.cfg"] and len(run["trashed"]) == 6
+
+
+async def test_a_folder_row_reaches_only_its_own_files_in_a_later_run(ws, monkeypatch):
+    """(b) Ticking turn 21's folder row never trashes a file another program made in that folder during turn 22,
+    which turn 21's box never showed."""
+    monkeypatch.setattr(checkpoints, "TREE_MIN", 5)
+    await _clone_turn(21, ws, "clone")
+    await _turn(22, ws, wrote={"other.md": "by turn 22"}, outside={"clone/late.txt": "another program's"})
+    await checkpoints.restore_files(21, add=[(str(ws), "clone/")])
+    assert (ws / "clone" / "late.txt").read_text() == "another program's"
+    assert not (ws / "clone" / "f0").exists()
+
+
+@pytest.mark.parametrize("row", ["src/", "clone/", "/"])
+async def test_a_folder_row_that_isnt_one_of_this_runs_rows_is_refused(ws, monkeypatch, row):
+    """(c) A `dir/` that isn't a folder row of this run in that group (any prefix an API client sends; `clone/` here is
+    a changed row, so `keep` can't name it) is refused, and nothing changes."""
+    monkeypatch.setattr(checkpoints, "TREE_MIN", 5)
+    (ws / "src").mkdir()
+    (ws / "src" / "main.py").write_text("before")
+    await _clone_turn(23, ws, "clone", also={"src/main.py": "another program's"})
+    with pytest.raises(checkpoints.Refused) as caught:
+        await checkpoints.restore_files(23, keep=[(str(ws), row)])
+    assert caught.value.code == "not_listed"
+    assert (ws / "src" / "main.py").read_text() == "another program's" and (ws / "notes.md").read_text() == "by turn 23"
+    assert checkpoints.manifest(23).get("restore") is None
+    if row != "clone/":
+        with pytest.raises(checkpoints.Refused):
+            await checkpoints.restore_files(23, add=[(str(ws), row)])
+
+
+async def test_a_move_with_one_certain_half_goes_back_whole_losing_only_a_name_never_content(ws):
+    """write_file makes `b.txt` with the old content of `a.txt`, which another program deleted: one move, certain
+    because one half is (the promotion in `_groups`); the default undo trashes `b.txt` and brings `a.txt` back."""
+    (ws / "a.txt").write_text("the old content")
+    await checkpoints.ensure(24, [ws], written=ws / "b.txt")
+    (ws / "b.txt").write_text("the old content")
+    (ws / "a.txt").unlink()
+    await checkpoints.finish(24)
+    entry = checkpoints.manifest(24)["roots"][0]
+    assert entry["by"] == {"a.txt": "changed", "b.txt": "wrote"}
+    assert entry["units"] == [{"kind": "move", "paths": ["a.txt", "b.txt"]}]
+    assert [r["path"] for r in checkpoints.summary(24, 0)["listed"]["certain"]] == ["a.txt", "b.txt"]
+    run = (await checkpoints.restore_files(24))["runs"][0]
+    assert (ws / "a.txt").read_text() == "the old content" and not (ws / "b.txt").exists()
+    assert run["left"] == []
+
+
+async def test_git_is_never_certain_even_when_a_file_tool_wrote_inside_it(ws):
+    """`.git` goes back only when ticked: a file tool's write inside it doesn't make the repository certain."""
+    import subprocess
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True, capture_output=True)
+    await checkpoints.ensure(25, [ws], written=ws / ".git" / "description")
+    (ws / ".git" / "description").write_text("the turn's")
+    await checkpoints.finish(25)
+    assert checkpoints.manifest(25)["roots"][0]["by"][".git/description"] == "wrote"
+    box = checkpoints.summary(25, 0)
+    assert box["listed"]["certain"] == [] and [r["path"] for r in box["listed"]["changed"]] == [".git"]
+    run = (await checkpoints.restore_files(25))["runs"][0]
+    assert run["git"] is None and ".git" in run["left"]
+    assert (ws / ".git" / "description").read_text() == "the turn's"
+
+
+async def test_add_of_a_folder_that_existed_before_selects_nothing(ws):
+    """(d) `d/` names only this run's collapsed new-folder rows: on a folder that was there before, `add` is refused
+    and nothing goes back, not even the turn's own write."""
+    (ws / "d").mkdir()
+    (ws / "d" / "x.txt").write_text("before")
+    await _turn(26, ws, wrote={"notes.md": "by turn 26"}, outside={"d/x.txt": "another program's", "d/y.txt": "new"})
+    with pytest.raises(checkpoints.Refused) as caught:
+        await checkpoints.restore_files(26, add=[(str(ws), "d/")])
+    assert caught.value.code == "not_listed"
+    assert (ws / "d" / "x.txt").read_text() == "another program's" and (ws / "d" / "y.txt").exists()
+    assert (ws / "notes.md").read_text() == "by turn 26"
