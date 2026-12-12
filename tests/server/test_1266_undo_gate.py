@@ -257,3 +257,33 @@ async def test_b_write_file_through_a_missing_folder_and_back(monkeypatch, tmp_p
     with execution_context.bind_run(_RUN):
         asked, frames, result = await _write(monkeypatch, "write_file", {"path": "missing/../a", "content": "x"})
     assert (tmp_path / "work" / "a").read_text() == "a" and len(frames) == 1, (result, frames)
+
+
+@pytest.mark.parametrize("own", [False, True])
+@pytest.mark.parametrize("name", [".envrc", ".vscode/settings.json"])
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_a_a_write_into_a_file_that_runs_later_hears_before_its_card(monkeypatch, tmp_path, windows, chosen,
+                                                                           name, own):
+    """Review round 2, (a): the run-later card returns before the folder's card; the windows hear first there too."""
+    await _set(CONV, chosen)
+    _over_the_cap(monkeypatch)
+    target = tmp_path / "work" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("ORIGINAL")
+    with execution_context.bind_run(_RUN):
+        await _write(monkeypatch, "write_file", {"path": name, "content": "NEW"}, windows, own=own)
+    assert windows.events[:1] == [("frame", True)], windows.events
+
+
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_b_with_no_save_a_path_that_cant_be_checked_asks_the_card(monkeypatch, tmp_path, chosen):
+    """Review round 2, P3-1: the existence check raising, with the save skipped, is a card no mode answers."""
+    await _set(CONV, chosen)
+    _over_the_cap(monkeypatch)
+
+    async def broken(tool_key, args):
+        raise RuntimeError("cannot check")
+    monkeypatch.setattr(tool_gates, "_writes_over_something", broken)
+    with execution_context.bind_run(_RUN):
+        paths, frames, result = await _write(monkeypatch, "write_file", {"path": "a", "content": "x"})
+    assert len(frames) == 1 and frames[0].get("once_only", True) and (tmp_path / "work" / "a").read_text() != "x"

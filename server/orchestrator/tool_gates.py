@@ -87,8 +87,13 @@ async def _undo_covers_writes(conversation_id: str | None, tool_key: str, args: 
             blocked = await checkpoints.save_blocked(execution_context.current_run_id(), root)
         except Exception:  # noqa: BLE001 — a save that can't be checked counts as not saved (the notice says so too)
             blocked = True
-        if blocked and await _writes_over_something(tool_key, args):
-            return NO_UNDO
+        if blocked:
+            try:
+                over = await _writes_over_something(tool_key, args)
+            except Exception:  # noqa: BLE001 — round 2, P3-1: with no save, a path it can't check counts as one
+                over = True    # that exists, so the card no mode answers is asked, never the mode's yes
+            if over:
+                return NO_UNDO
     except Exception:  # noqa: BLE001 — fails closed: the write asks its card
         return ASK
     await permissions.record_standing(
@@ -350,6 +355,9 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
         # call; closed: no card, no write.
         return {"ok": False, "error": f"cannot check {args.get('path')}: {exc}"}
     if held is not None:
+        # #1285 review round 2: the run-later card stands in for the folder's card, so the windows hear that undo is
+        # off before it too (the run's first change may be this write)
+        await _note_undo(conversation_id)
         title = None
         if isinstance(held, workspace_paths.CredentialFile):
             # #1131: a credential or settings file, as `protected-write` asks for a command: the same once-only card
