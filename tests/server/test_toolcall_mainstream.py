@@ -200,7 +200,11 @@ _PROSE = "## 安全\n密钥：存放在系统钥匙串里，不写进任何文�
     "密码：小明123456",
     "password: letmein!",
     "password: qwerty!",
-], ids=range(29))
+    # a call or index shape passes only with no digit inside the brackets
+    "password: Summer(2024)",
+    "password: Abc[123]",
+    "password: pw(9981)",
+], ids=range(32))
 def test_a_real_secret_in_tool_arguments_is_still_refused(text):
     assert content_policy.contains_secret_data({"path": "notes.md", "content": text})
     assert content_policy.contains_credential(text)          # the memory screen is unchanged
@@ -228,7 +232,8 @@ def test_a_real_secret_in_tool_arguments_is_still_refused(text):
     "密钥：用于签名请求…",
     "(password: required)",
     "密码：请到设置页面填写！然后保存",
-], ids=range(20))
+    "password = get_secret(name)",
+], ids=range(21))
 def test_prose_and_code_that_only_name_a_secret_pass_the_tool_screen(text):
     assert not content_policy.contains_secret_data({"path": "notes.md", "content": text})
 

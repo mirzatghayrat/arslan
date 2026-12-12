@@ -30,11 +30,12 @@ def contains_credential(content: str) -> bool:
 
 
 #: The whole value is a variable, placeholder, mask or call shape, not a value: `$NAME`, `${…}`, `$(…)`, `%NAME%`,
-#: `<words>`, `****`, `name(…)` or `name[…]` with nothing after the closing bracket. The capture stops at a space or a
+#: `<words>`, `****`, `name(…)` or `name[…]` with no digit inside and nothing after the closing bracket (`Summer(2024)`
+#: and `pw(9981)` look like passwords and are refused, as main refused them). The capture stops at a space or a
 #: quote, so `<your key here>` arrives as `<your` and `os.environ["KEY"]` as `os.environ[`: an opening bracket with
 #: nothing digit-holding after it is the same shape.
 _NOT_A_VALUE = re.compile(r"\$[A-Za-z_]\w*|\$\{[^}]*\}?|\$\([^)]*\)?|%[A-Za-z_]\w*%|<[^\d<>]*>?|[*xX•.\-_#]+"
-                          r"|[A-Za-z_][\w.]*(?:\([^()]*\)|\[[^\[\]]*\]|[(\[][^\d()\[\]]*)")
+                          r"|[A-Za-z_][\w.]*(?:\([^()\d]*\)|\[[^\[\]\d]*\]|[(\[][^\d()\[\]]*)")
 _WORD_JOINERS = "_-.'"
 _SENTENCE = ",;:!?()"
 _CLOSERS = {")": "(", "]": "[", "}": "{", ">": "<"}
