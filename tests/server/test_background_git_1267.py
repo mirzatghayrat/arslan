@@ -13,7 +13,7 @@ import subprocess
 import pytest
 
 from server.services import background_tasks
-from tests.server.test_background_tasks_1266 import CONV, _ended, _run, wired  # noqa: F401 — `wired` is a fixture
+from tests.server.test_background_tasks_1266 import _ended, _run, wired  # noqa: F401, F811 — `wired` is a fixture
 
 HOOK = "#!/bin/sh\necho zz-user-hook\n"
 SLOW = "python3 -c \"import time\nprint('started', flush=True)\ntime.sleep({s})\""
@@ -36,7 +36,7 @@ def _users_change(ws, home):
 
 
 @pytest.mark.parametrize("ending", ["exits", "moved_then_exits", "user_stop", "model_stop", "app_quit"])
-async def test_the_users_git_changes_while_a_background_command_runs_stay_when_it_ends(wired, ending, tmp_path):
+async def test_the_users_git_changes_while_a_background_command_runs_stay_when_it_ends(wired, ending, tmp_path):  # noqa: F811
     ws, home = wired["ws"], tmp_path / "git-home"
     home.mkdir()
     _git(ws, "init", "-q", home=home)
