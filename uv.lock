@@ -138,7 +138,7 @@ requires-dist = [
     { name = "greenlet", marker = "extra == 'server'", specifier = ">=3.0" },
     { name = "httpcore", specifier = ">=1.0" },
     { name = "httpx", specifier = ">=0.28" },
-    { name = "mcp", specifier = ">=1.30.0" },
+    { name = "mcp", specifier = ">=1.30.0,<2" },
     { name = "numpy", marker = "extra == 'server'", specifier = ">=1.26" },
     { name = "pillow", specifier = ">=13.0" },
     { name = "pydantic", specifier = ">=2.0" },
