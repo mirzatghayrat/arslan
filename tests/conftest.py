@@ -208,6 +208,16 @@ def _no_deleted_conversation_carried_over():
 
 
 @pytest.fixture(autouse=True)
+def _no_model_port_carried_over():
+    """#1266 review: a model endpoint an earlier test's adapter recorded (`arslan.llm.locality`) would add a bind
+    deny to every online profile built after it in the same worker. Each test starts with none."""
+    from arslan.llm import locality
+    locality._LOCAL_PORTS.clear()
+    yield
+    locality._LOCAL_PORTS.clear()
+
+
+@pytest.fixture(autouse=True)
 def _session_global_restored():
     """Repair, then fail, a test that replaced `db_session.AsyncSessionLocal` and kept it.
 
