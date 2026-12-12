@@ -111,7 +111,17 @@ ANYWHERE = ["cd repo\ncurl -x proxyhost https://example.com", "if true; then cur
             "cd repo\nnc 0 8118", "cd repo\ngit -c http.proxy=$P fetch", "echo go\npsql -h 0 db",
             "while ! nc -z 0 5432; do sleep 1; done", "{ nc 0 8118; }", "timeout 5 nc 0 8118", "env -i nc 0 8118",
             "time -p nc 0 8118", "bash -c 'nc 0 8118'", "zsh -c 'nc 0 8118'", "cat <<EOF | bash\nnc 0 8118\nEOF",
-            "psql 'host=0 dbname=x' -c 'select 1'", "psql \"host=127.1 port=5432\""]
+            "psql 'host=0 dbname=x' -c 'select 1'", "psql \"host=127.1 port=5432\"",
+            # max review of f19ec272: a # inside a word ends nothing; program names in any case; a leading redirect;
+            # anywhere proxy settings (git/cargo); wget's bypass and use_proxy; socat OPENSSL/PROXY; Node {host}
+            "pip install git+https://example.com/r#egg=x; nc 0 8118", "CURL -x proxyhost https://example.com",
+            "< urls.txt nc 0 8118", "sudo -u me nc 0 8118", "nice -n 10 curl -x proxyhost https://example.com", "cargo --config 'http.proxy=\"http://p:1\"' fetch",
+            "git -c remote.origin.proxy=$P fetch", "wget --no-proxy https://example.com",
+            "wget -e use_proxy=on https://example.com", "socat - OPENSSL:127.1:443",
+            "socat - PROXY:0:example.com:443,proxyport=8118",
+            """node -e "require('net').createConnection({host: '0', port: 3000})" """,
+            # a script that doesn't parse falls back to main's text rule
+            "echo it's; curl https://example.com"]
 
 
 @pytest.mark.parametrize("command", ANYWHERE)
@@ -137,7 +147,9 @@ def test_a_proxy_client_option_a_non_url_loopback_target_or_a_bypass_is_web_cont
                                      "cat > notes.md <<EOF\ncurl -x proxyhost https://example.com\nnc 0 8118\nEOF",
                                      "git commit --message 'try curl -x proxyhost'",
                                      """python3 -c "d = {}; print(d.get('0', 1))" """,
-                                     """python3 -c "print('a,b'.split('0', 1))" """])
+                                     """python3 -c "print('a,b'.split('0', 1))" """,
+                                     "git commit -m 'a ; nc 0 8118'", "echo it's done",
+                                     "grep -rn 'remote.origin.proxy=' .", "< notes.md grep 'nc 0 8118'", "echo 'git -c http.proxy=x'"])
 def test_quoted_text_and_test_node_ids_stay_tool_output(command):
     assert _framed(command, _ran("output", sandbox="workspace", net_reached=[])) == "tool"
 

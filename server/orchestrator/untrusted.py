@@ -100,25 +100,28 @@ def _command_online(args: dict | None, result: dict | None) -> bool:
 
 #: #1299 (choice B): what a command names as a way to the network round Arslan's proxy. Read in the text of what
 #: runs (`_what_runs`), case-insensitive: a loopback address as usually written, a proxy URL scheme, a proxy or
-#: proxy-bypass variable assignment (`ALL_PROXY=`, `HTTPS_PROXY=`, `NO_PROXY=`), an ssh tunnel (ssh's own -D/-L/-R,
+#: proxy-bypass variable assignment (`ALL_PROXY=`, `HTTPS_PROXY=`, `NO_PROXY=`, wget's `-e use_proxy=`), a git or
+#: cargo proxy setting (`git -c http.proxy=`, `git -c remote.origin.proxy=`, `cargo --config 'http.proxy=...'`), an ssh tunnel (ssh's own -D/-L/-R,
 #: case-sensitive: `ssh -l` is the user, `ssh-keygen -l` lists), a kubectl port-forward. Program options are read
 #: wherever the program runs (`_program_routes`); other spellings of a loopback target are read as hosts.
 _LOCAL_ROUTE = re.compile(
     r"\b(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0)\b|\[?::1\]?(?![\w:])|\bsocks[45]a?h?://"
-    r"|\b(?:all|https?|no)_proxy\s*="
+    r"|\b(?:all|https?|no)_proxy\s*=|\buse_proxy\s*="
+    r"|\b(?:https?|remote)(?:\.\S*?)?\.proxy\s*="
     r"|\bssh(?![\w-])[^|;&\n]*\s-[A-Za-z]*(?-i:[DLR])"
     r"|\bkubectl\b[^|;&\n]*\bport-forward\b", re.I)
 #: #1304 audit: loopback targets written as no URL: `/dev/tcp/<host>/<port>`, socat's `TCP:<host>:<port>` (TCP4, TCP6,
-#: UDP, -CONNECT), and a socket call with a quoted host: Python's `connect(('0', 3000))`/`create_connection(...)`,
+#: UDP, OPENSSL, PROXY, -CONNECT), Node's `{host: '0'}` option, and a socket call with a quoted host: Python's `connect(('0', 3000))`/`create_connection(...)`,
 #: Node's `connect(3000, '0')`/`createConnection(...)` (named calls only: `d.get('0', 1)` is no socket).
 _ADDRESS_FORMS = (re.compile(r"/dev/(?:tcp|udp)/([^/\s]+)/"),
-                  re.compile(r"\b(?:tcp|udp)[46]?(?:-connect)?:(\[[^\]]+\]|[^:\s,]+):", re.I),
+                  re.compile(r"\b(?:(?:tcp|udp)[46]?|openssl|proxy)(?:-connect)?:(\[[^\]]+\]|[^:\s,]+):", re.I),
+                  re.compile(r"\bhost\s*:\s*['\"]([^'\"]+)['\"]"),
                   re.compile(r"\b(?:connect|connect_ex|create_connection)\(\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*\d+"),
                   re.compile(r"\b(?:connect|createConnection)\(\s*\d+\s*,\s*['\"]([^'\"]+)['\"]"))
 #: Proxy options, case-sensitive (curl's -X is the request method, not -x the proxy). Long ones: curl's --proxy,
-#: --preproxy, --proxy1.0, --socks4/4a/5/5h (and -hostname) and --noproxy (a bypass); npm's and pip's --proxy,
+#: --preproxy, --proxy1.0, --socks4/4a/5/5h (and -hostname) and --noproxy (a bypass); wget's --no-proxy; npm's and pip's --proxy,
 #: --https-proxy, --http-proxy.
-_PROXY_FLAG = re.compile(r"(?:^|\s)--(?:(?:https?-|pre|no)?proxy(?:1\.0)?|socks(?:4a?|5h?)(?:-hostname)?)(?=[\s=]|$)")
+_PROXY_FLAG = re.compile(r"(?:^|\s)--(?:(?:https?-|pre|no-?)?proxy(?:1\.0)?|socks(?:4a?|5h?)(?:-hostname)?)(?=[\s=]|$)")
 #: #1304 max review: wrappers that send the program they run through a proxy (their config names it), and aria2c's
 #: proxy options.
 _PROXY_WRAPPERS = frozenset({"proxychains", "proxychains4", "torsocks"})
@@ -190,6 +193,7 @@ def _simple_commands(text: str) -> list[list[str]] | None:
     import shlex
     lexer = shlex.shlex(text, posix=True, punctuation_chars=_SEPARATORS)
     lexer.whitespace = " \t\r"
+    lexer.commenters = ""                  # a # inside a word (`#egg=x`) ends nothing
     lexer.whitespace_split = True
     try:
         tokens = list(lexer)
@@ -210,9 +214,14 @@ def _simple_commands(text: str) -> list[list[str]] | None:
 
 def _head(words: list[str]) -> str:
     """The program a simple command starts, past assignments, shell keywords and plain wrappers."""
+    skip = False
     for word in words:
-        if not (_ASSIGNMENT.match(word) or word in _LEADERS or word.startswith("-")):
-            return word.rsplit("/", 1)[-1]
+        if skip:
+            skip = False
+        elif word in ("<", ">", ">>", "<<<", "2>"):        # `< req cmd`: a redirect and its target
+            skip = True
+        elif not (_ASSIGNMENT.match(word) or word in _LEADERS or word.startswith("-") or word.isdigit()):
+            return word.rsplit("/", 1)[-1].lower()
     return ""
 
 
@@ -221,7 +230,7 @@ def _runs(words: list[str]) -> list[str]:
     a `git commit` message."""
     head = _head(words)
     if head in _TEXT_ONLY:
-        return words[:words.index(next(w for w in words if w.rsplit("/", 1)[-1] == head)) + 1]
+        return words[:words.index(next(w for w in words if w.rsplit("/", 1)[-1].lower() == head)) + 1]
     if head == "git" and "commit" in words:
         kept, skip = [], False
         for word in words:
@@ -235,14 +244,15 @@ def _runs(words: list[str]) -> list[str]:
     return words
 
 
-def _what_runs(command: str, depth: int = 0) -> tuple[list[list[str]], list[str]]:
+def _what_runs(command: str, depth: int = 0) -> tuple[list[list[str]], list[str], list[str]]:
     """The simple commands that may run in a command, in every nesting read (a quoted argument, `$(...)`, backticks),
-    and the text of them for the text rules."""
+    the text of them for the text rules, and the texts that didn't parse (read by main's rule)."""
     text = _written_heredocs_out(command)
     commands, texts = [], []
     parsed = _simple_commands(text)
-    if parsed is None:                                       # unparsable: every word may run
-        parsed = [line.split() for line in re.split(r"[;&|()\n]+", text)]
+    if parsed is None:          # unparsable (an unbalanced quote, `$'...'`): main's text rule, on the whole text
+        return [], [text], [text]
+    unparsed = []
     for words in parsed:
         words = _runs(words)
         commands.append(words)
@@ -250,15 +260,17 @@ def _what_runs(command: str, depth: int = 0) -> tuple[list[list[str]], list[str]
         if depth < 4:
             for word in words:
                 if any(c in word for c in " \t\n;&|"):     # a quoted argument: `bash -c '...'`, `ssh host '...'`
-                    inner, inner_texts = _what_runs(word, depth + 1)
+                    inner, inner_texts, inner_unparsed = _what_runs(word, depth + 1)
                     commands += inner
                     texts += inner_texts
+                    unparsed += inner_unparsed
     if depth < 4:
         for match in _SUBSTITUTION.finditer(text):           # what runs in $(...) or backticks, even inside quotes
-            inner, inner_texts = _what_runs(match.group(1) or match.group(2) or "", depth + 1)
+            inner, inner_texts, inner_unparsed = _what_runs(match.group(1) or match.group(2) or "", depth + 1)
             commands += inner
             texts += inner_texts
-    return commands, texts
+            unparsed += inner_unparsed
+    return commands, texts, unparsed
 
 
 def _netcat_targets(program: str, args: list[str]) -> list[str]:
@@ -291,7 +303,7 @@ def _program_routes(words: list[str]) -> bool:
     """#1304: what a program's own options name, read wherever the program is a word of a simple command (behind
     `timeout 5`, `xargs`, `uv run`, `docker exec c`, after `if` or `!`)."""
     for k, word in enumerate(words):
-        program, args = word.rsplit("/", 1)[-1], words[k + 1:]
+        program, args = word.rsplit("/", 1)[-1].lower(), words[k + 1:]
         if program in _PROXY_CLIENTS and any(a.startswith("-") and not a.startswith("--") and "x" in a for a in args):
             return True
         if program in _PROXY_WRAPPERS or (program == "aria2c" and any(_ARIA2_PROXY.match(a) for a in args)):
@@ -299,9 +311,6 @@ def _program_routes(words: list[str]) -> bool:
         if program in _NETCAT_VALUED and any(_loopback(a.strip("[]")) for a in _netcat_targets(program, args)):
             return True
         if program in _DB_CLIENTS and any(_loopback(h) for h in _db_hosts(args)):
-            return True
-        if program == "git" and any(args[n] == "-c" and re.match(r"(?i)https?(?:\..*)?\.proxy=", args[n + 1])
-                                    for n in range(len(args) - 1)):
             return True
     for match in _PROXY_SHORT.finditer(" ".join(words)):
         value = match.group(1)
@@ -312,7 +321,9 @@ def _program_routes(words: list[str]) -> bool:
 
 def _names_a_local_route(command: str) -> bool:
     from server.services import net_policy
-    commands, texts = _what_runs(command)
+    commands, texts, unparsed = _what_runs(command)
+    if any(_NETWORK_COMMAND.search(text) for text in unparsed):
+        return True
     if any(_program_routes(words) for words in commands):
         return True
     text = "\n".join(texts)
