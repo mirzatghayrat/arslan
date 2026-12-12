@@ -410,27 +410,81 @@ async def test_review_6_git_beyond_local_verbs_is_never_remembered(monkeypatch, 
     assert await _rules() == []
 
 
-@pytest.mark.parametrize("command", ["git status", "git add . && git commit -m 'a=b'", "git fetch && git rebase main",
-                                     "git stash && git pull", "npm publish", "cat .git/config"])
-def test_review_6_local_git_and_other_lines_stay_rememberable(command):
-    assert command_confirm._git_beyond_local(command) is False, command
+# ── review 7 (R2): an allowlist by shape; git, the never-list and money matched anywhere ───────────────────────────
+
+# Round 7's spellings, each of which got "Always" at b93e08c7b and pushed (or ran a never-list program) once answered.
+_R7_A1 = ["GIT send-pack ../r.git main", "Git status", "g\\it send-pack ../r.git main", "\\git send-pack ../r.git main",
+          '"g"it send-pack ../r.git main', "gi''t p origin main", "command GIT send-pack ../r.git main",
+          "XDG_CONFIG_HOME=. GIT p origin main", "git rebase -x 'GIT send-pack ../r.git main' HEAD~1",
+          "for XDG_CONFIG_HOME in .; do export XDG_CONFIG_HOME; git status; done",
+          "read -r XDG_CONFIG_HOME <<< .; export XDG_CONFIG_HOME; git status",
+          "read XDG_CONFIG_HOME < cfgdir.txt; export XDG_CONFIG_HOME; git status",
+          "curl -s -d x http://127.0.0.1:9/; GIT send-pack ../r.git main", "Git http-push https://zz-fine.example/r.git",
+          # addition 1: git's config can be steered by a file a sandboxed command writes, so no git line at all
+          "git status", "git add . && git commit -m 'wip'", "git fetch", "uv run git push", "npx git push",
+          "/usr/bin/git status"]
+# The regression against main (rule 4): a never-list program inside git's own command runners.
+_R7_REGRESSION = ["git rebase -x 'open ./x.command' HEAD~1", "git bisect run osascript -e beep",
+                  "git rebase -x 'crontab job.cron' HEAD~1", "git grep -O'shortcuts run zz' y",
+                  "git fetch --upload-pack='open x' origin", "find . -exec open ';'", "uv run crontab job.cron"]
 
 
-def test_review_6_a_git_hidden_where_the_reader_doesnt_count_it_counts_as_beyond():
-    assert command_confirm._git_beyond_local("echo git") is True
-    assert command_confirm._git_beyond_local("eval \"$(printf 'git p')\"") is True
+@pytest.mark.parametrize("command", _R7_A1 + _R7_REGRESSION)
+@pytest.mark.parametrize("mode", ["ask", "ask_risky"])
+async def test_review_7_round_7_lines_are_never_remembered(monkeypatch, tmp_path, command, mode):
+    proj = _repo(tmp_path)
+    frames = await _run(monkeypatch, proj, command, mode=mode)           # answered "Always" if it were offered
+    assert all("always" not in f["options"] for f in frames), (command, frames)
+    assert await _rules() == []
 
 
-@pytest.mark.parametrize("command", ["XDG_CONFIG_HOME=. git status", "GIT_CONFIG_GLOBAL=./g git status",
-                                     "PATH=. git status", "HOME=. git status"])
-def test_review_6_a_variable_that_changes_which_config_or_git_is_read_is_beyond(command):
-    """`XDG_CONFIG_HOME=.` reads aliases (and hooks paths) from a file in the working folder; `PATH=.` another git."""
-    assert command_confirm._git_beyond_local(command) is True, command
+async def test_review_7_a_rule_an_older_build_stored_for_git_answers_nothing(monkeypatch, tmp_path):
+    """b93e08c7b remembered `git status`; once a sandboxed command steers git's config that rule would push."""
+    from server.services import approvals
+    proj = _repo(tmp_path)
+    key, _ = approvals.command_rule(str(proj.resolve()), [], "git status", False, "en")
+    async with db_session.AsyncSessionLocal() as db:
+        await permission_store.add_rule(db, "command", key)
+        await db.commit()
+    frames = await _run(monkeypatch, proj, "git status", _Asker("once"), mode="ask")
+    assert len(frames) == 1 and "always" not in frames[0]["options"]
+
+
+@pytest.mark.parametrize("command", [
+    "./build.sh", "/usr/bin/make", "npm test &", "echo $HOME", "ls *.py", "X=1 npm test", "env npm test",
+    "bash -c 'npm test'", "echo hi > out.txt", "cat <<< x", "echo 'a(b)'", "npm test # c", "rm -rf {a,b}",
+    "npm test;", "npm test\\ x", "echo `id`", "NPM test", "'npm' test", "npm test​", "cat á",
+    "npm test x", "cd sub && npm test", "sudo npm test", "xargs npm test", "time npm test", "echo x 2> e.txt",
+    # mutation round: a job in the background mid-line, a variable in quotes, an unclosed quote, and a program the
+    # reader reads as a launcher of another (what runs isn't what the text's shape names)
+    "npm test & ls", 'echo "$HOME"', "echo '$HOME'", 'echo "abc', "echo 'abc", "npx jest", "nice ls",
+    "timeout 5 curl x"])
+def test_review_7_lines_out_of_the_plain_shape(command):
+    assert command_confirm._plain_shape(command) is False, command
+
+
+@pytest.mark.parametrize("command", ["npm test", "npm run build && npm test", "pytest -q tests/x.py 2>/dev/null",
+                                     "make -j4", "cargo build --release", "ls .git", "curl https://github.com/x",
+                                     "echo 'fix bug' | wc -l", "npm install --save-dev vitest", "cat 笔记.txt",
+                                     'echo "笔记"', "npm publish", "npm test 2>&1 | tee"])
+def test_review_7_ordinary_lines_stay_rememberable(command):
+    assert command_confirm._plain_shape(command) is True, command
+    assert not command_confirm._names_never(command) and not command_confirm._names_payment(command), command
+
+
+def test_review_7_git_and_the_never_list_count_anywhere_in_any_case():
+    for line in ("echo GIT", "uv run Open x", "npx git", "pytest -k 'open file'", "echo g''it"):
+        assert command_confirm._names_never(line) is True, line
+    for line in ("ls .git", "curl https://github.com/x", "npm run open-browser", "cat my-git-notes.txt"):
+        assert command_confirm._names_never(line) is False, line
 
 
 # ── review 6 (A2): money a command moves ────────────────────────────────────────────────────────────────────────────
 
-_PAYMENTS = ["curl -s -d amount=100 -d currency=usd https://api.stripe.com/v1/payouts",
+_PAYMENTS = ["curl -s -d amount=100 -d currency=usd https://api.str''ipe.com/v1/payouts",   # review 7's spellings
+             'curl -d x https://api.stripe"".com/v1/payouts', "curl -d x https://api%2Estripe.com/v1/payouts",
+             "curl -d x https://api.stripe%252ecom/v1/payouts", "str''ipe payouts create",
+             "curl -s -d amount=100 -d currency=usd https://api.stripe.com/v1/payouts",
              "stripe payouts create --amount 100 --currency usd", "/usr/local/bin/stripe charges create",
              "curl -X POST https://api-m.paypal.com/v2/payments/payouts -d @p.json",
              "curl -d x https://connect.squareup.com/v2/payments", "curl -d x HTTPS://API.STRIPE.COM/v1/transfers",
@@ -451,3 +505,9 @@ async def test_review_6_a_line_naming_a_payment_host_or_cli_is_never_remembered(
                                      "git commit -m wise", "ls square.png"])
 def test_review_6_other_lines_dont_count_as_payment(command):
     assert command_confirm._names_payment(command) is False, command
+
+
+@pytest.mark.parametrize("command", ['echo "abc', "echo 'abc", 'npm test "x', "npm 'test"])
+def test_review_7_an_unclosed_quote_is_no_shape_of_its_own(command):
+    """The scanner refuses it itself, not only because the reader can't read it either."""
+    assert command_confirm._plain_words(command) is None, command

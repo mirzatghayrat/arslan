@@ -224,19 +224,125 @@ NEVER_REMEMBERED_PROGRAMS = frozenset({"open", "at", "batch", "crontab", "launch
                                        "automator",
                                        "jj", "hub", "sl"})  # review 6 (A1): front-ends that push a git repository
 
-#: #1266 row 6, review 6 (A1, an allowlist): the git commands a remembered line may run, each local or bringing in
-#: only. A push hides behind names the `git-push` rule doesn't read (`send-pack`, `http-push`, an alias such as
-#: `git p` that config, `-c alias.p=push` or `XDG_CONFIG_HOME=.` defines, a `git-*` program), so a line that runs
-#: git is remembered only when each git command in it is `git <verb>` with a verb from here, no option before it
-#: and none of `_ASSIGNMENT`'s variables set on the line (a builtin's name can't be an alias: git ignores one).
-LOCAL_GIT_VERBS = frozenset({"status", "diff", "log", "show", "add", "commit", "restore", "switch", "checkout",
-                             "branch", "stash", "reset", "rm", "mv", "tag", "init", "blame", "grep", "fetch", "pull",
-                             "merge", "rebase", "cherry-pick", "revert", "rev-parse", "ls-files", "describe",
-                             "shortlog", "clean", "bisect", "worktree", "clone", "version", "help"})
-_GIT_WORD = re.compile(r"""(?:^|[\s;&|(`'"])(?:[^\s;&|(`'"]*/)?git(?=[\s;&|)`'"]|$)""")
-_GIT_PROGRAM = re.compile(r"""(?:^|[\s;&|(`'"/])git-[A-Za-z]""")
-#: The variables that change which config, aliases or git a command reads (`XDG_CONFIG_HOME=. git p`, `PATH=. git`)
-_ASSIGNMENT = re.compile(r"""(?:^|[\s;&|(`'"])(?:GIT_[A-Za-z0-9_]*|XDG_CONFIG_HOME|HOME|PATH|PREFIX)=""")
+#: #1266 row 6, review 7 (R2, the coordinator's decision of 2026-12-12: an allowlist by shape, as #1268's plain lines).
+#: Name lists missed spellings two rounds running (`GIT`, which macOS runs as git; `g\\it`, `"g"it`; `XDG_CONFIG_HOME`
+#: set by `for` or `read`; a never-list program inside `git rebase -x`). So a line is rememberable only in a shape
+#: where the text says what runs (`_plain_shape`), and the classes "Always" never covers are matched anywhere in its
+#: words (`_names_never`), whatever runs them.
+#:
+#: A line's characters outside quotes (`_PLAIN_WORD`) and inside them (`_PLAIN_QUOTED`): no `$`, backslash or backtick
+#: (nothing expands, so quotes removed are the words bash runs), no globs, braces, parentheses or `#`, no control or
+#: format character. Operators: `&&`, `||`, `|`, `;`. Redirections: only `2>/dev/null`, `>/dev/null`, `2>&1`.
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9_./:=,@%+~-]")
+_PLAIN_QUOTED = re.compile(r"[A-Za-z0-9_./:=,@%+~\- ]")
+
+
+def _plain_char(c: str, quoted: bool) -> bool:
+    """One character of a plain line: `_PLAIN_WORD` (or `_PLAIN_QUOTED` inside quotes), or a letter or digit of
+    another script (`笔记.txt`), never a format, control, space or combining character of one."""
+    import unicodedata
+    if ord(c) > 0x7F:
+        return unicodedata.category(c)[0] in "LN"
+    return bool((_PLAIN_QUOTED if quoted else _PLAIN_WORD).fullmatch(c))
+_PLAIN_DISCARDS = frozenset({"2>/dev/null", ">/dev/null", "2>&1"})
+#: A command's program: a plain lowercase name, never a path (a file the sandbox can rewrite) or an assignment.
+_PLAIN_PROGRAM = re.compile(r"[a-z0-9][a-z0-9._+-]*")
+#: Programs that change what the rest of the line, or a later command, reads (the environment, the folder, the shell's
+#: own state) or run other text as a command: never a remembered line's program.
+_NOT_PLAIN_PROGRAMS = frozenset({
+    "export", "unset", "read", "readarray", "mapfile", "declare", "typeset", "local", "readonly", "set", "shopt",
+    "alias", "unalias", "hash", "enable", "function", "for", "while", "until", "if", "case", "select", "eval", "exec",
+    "command", "builtin", "source", ".", "env", "cd", "pushd", "popd", "trap", "ulimit", "umask", "getopts", "let",
+    "sudo", "doas", "su", "xargs", "parallel", "nohup", "time", "nice", "timeout", "watch", "caffeinate", "script",
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"})
+#: Git, and the programs `NEVER_REMEMBERED_PROGRAMS` names, as words anywhere in the line, raw or with its quotes
+#: removed, any letter case: what runs them (a wrapper, `find -exec`, `uv run`, `git rebase -x`) doesn't matter.
+#: Git (the coordinator's addition 1): its config, aliases and hooks can be steered by a file a sandboxed command may
+#: write (`XDG_CONFIG_HOME`, a repository's or submodule's config, `core.fsmonitor`), which no reading of the line rules
+#: out, so no line that names git gets "Always" (`.git` and `github.com` aren't git: a word of its own only).
+_NEVER_WORDS = re.compile(r"(?i)(?<![A-Za-z0-9_.-])(?:git(?:-[a-z0-9-]+)?|%s)(?![A-Za-z0-9_-])"
+                          % "|".join(sorted(NEVER_REMEMBERED_PROGRAMS)))
+
+
+def _plain_words(shell: str) -> list[list[tuple[str, bool]]] | None:
+    """`shell` as commands of (word with its quotes removed, quoted?) in `_plain_shape`'s grammar, or None."""
+    commands: list[list[tuple[str, bool]]] = [[]]
+    word, quoted, quote, i = None, False, "", 0
+    while i < len(shell):
+        c = shell[i]
+        if quote:
+            if c == quote:
+                quote = ""
+            elif not _plain_char(c, True) and not (quote == '"' and c == "'") and not (quote == "'" and c == '"'):
+                return None
+            else:
+                word += c
+            i += 1
+            continue
+        if c in "'\"":
+            quote, quoted, word = c, True, word if word is not None else ""
+        elif c == " ":
+            if word is not None:
+                commands[-1].append((word, quoted))
+            word, quoted = None, False
+        elif c in "&|;":
+            two = shell[i:i + 2]
+            if word is not None:
+                commands[-1].append((word, quoted))
+            word, quoted = None, False
+            if two in ("&&", "||"):
+                i += 1
+            elif c == "&":
+                return None                               # a command left running in the background
+            if not commands[-1]:
+                return None
+            commands.append([])
+        elif c == ">":
+            rest = (word or "") + shell[i:].split(" ", 1)[0]
+            if quoted or rest not in _PLAIN_DISCARDS:
+                return None
+            i += len(rest) - len(word or "")
+            word, quoted = None, False
+            continue
+        elif _plain_char(c, False):
+            word = (word or "") + c
+        else:
+            return None
+        i += 1
+    if quote:
+        return None
+    if word is not None:
+        commands[-1].append((word, quoted))
+    return commands if all(commands) else None
+
+
+def _plain_shape(shell: str) -> bool:
+    """R2: whether the line is in the shape a remembered line must have. Each command's program is a plain name
+    (`_PLAIN_PROGRAM`, unquoted, not in `_NOT_PLAIN_PROGRAMS`), and the reader finds the same commands with the same
+    programs, exactly (letter case included): what the text names is what runs, through no shell state of its own."""
+    from server.services import terminal_policy
+    commands = _plain_words(shell)
+    if not commands:
+        return False
+    for words in commands:
+        program, quoted = words[0]
+        if quoted or not _PLAIN_PROGRAM.fullmatch(program) or program in _NOT_PLAIN_PROGRAMS:
+            return False
+    try:
+        read = [words for words in terminal_policy._command_words(shell) if words]
+    except Exception:  # noqa: BLE001 — fails closed
+        return False
+    return [w[0] for w in read] == [words[0][0] for words in commands]
+
+
+def _unquoted(shell: str) -> str:
+    """The line with its quotes removed (exact in `_plain_shape`'s grammar, where nothing expands)."""
+    return shell.replace("'", "").replace('"', "")
+
+
+def _names_never(shell: str) -> bool:
+    """R2: git, or a `NEVER_REMEMBERED_PROGRAMS` name, as a word anywhere in the line, raw or unquoted."""
+    return bool(_NEVER_WORDS.search(shell) or _NEVER_WORDS.search(_unquoted(shell)))
 
 
 #: #1266 row 6, review 6 (A2, the coordinator's decision of 2026-12-12): money is one of "Always"'s nevers, and a
@@ -257,25 +363,15 @@ _PAYMENT_PROGRAM = re.compile(r"""(?i)(?:^|[\s;&|(`'"/])(?:%s)(?=[\s;&|)`'"]|$)"
 
 
 def _names_payment(shell: str) -> bool:
-    """Review 6 (A2): whether the line names a payment provider's API host (`_PAYMENT_HOSTS`) or CLI."""
-    return bool(_PAYMENT_HOSTS.search(shell) or _PAYMENT_PROGRAM.search(shell))
-
-
-def _git_beyond_local(shell: str) -> bool:
-    """Review 6 (A1): True when the line may run git other than as `LOCAL_GIT_VERBS` allow, or can't be told."""
-    from server.services import terminal_policy
-    if _GIT_PROGRAM.search(shell):
-        return True
-    mentions = len(_GIT_WORD.findall(shell))
-    if not mentions:
-        return False
-    try:
-        gits = [words for words in terminal_policy._command_words(shell)
-                if words and words[0].rsplit("/", 1)[-1] == "git"]
-    except Exception:  # noqa: BLE001 — fails closed
-        return True
-    return (len(gits) != mentions or bool(_ASSIGNMENT.search(shell))
-            or any(len(words) < 2 or words[1] not in LOCAL_GIT_VERBS for words in gits))
+    """Review 6 (A2): whether the line names a payment provider's API host (`_PAYMENT_HOSTS`) or CLI. Review 7: read
+    raw, with its quotes removed (`api.str''ipe.com`), and percent-decoded twice (`api%2Estripe.com`), which is how
+    curl reaches the host."""
+    from urllib.parse import unquote
+    text = _unquoted(shell)
+    for spelling in (shell, text, unquote(text), unquote(unquote(text))):
+        if _PAYMENT_HOSTS.search(spelling) or _PAYMENT_PROGRAM.search(spelling):
+            return True
+    return False
 
 
 def _hands_off(shell: str) -> bool:
@@ -303,9 +399,10 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
         record is the same in-memory one NET-a judges sites by (a restart forgets it, as it forgets which sites were
         seen). A rule made elsewhere still answers there: the user approved that exact text in this project;
       - for a line the reader refuses (`terminal_policy.reading(...).refused`), even when a named rule matched;
-      - for a `git push` (`NEVER_REMEMBERED`, review 5): what it sends can't be checked from inside this Mac; nor
-        for a line running git beyond `LOCAL_GIT_VERBS` (`_git_beyond_local`, review 6: `send-pack`, an alias, `-c`,
-        `git-*`), or `jj`, `hub`, `sl`;
+      - for a line not in the plain shape (`_plain_shape`, review 7, R2: no `$`, backslash, backtick, glob or
+        assignment, each program a plain lowercase name the reader reads the same, no builtin, wrapper or shell);
+      - for a line naming git at all, or `jj`, `hub`, `sl` (`_names_never`, review 7: git's config can be steered by a
+        file a sandboxed command may write; a `git push` was never remembered, review 5);
       - for a delete the gate couldn't place inside the work folder (`delete`), or a rule in `NEVER_REMEMBERED`;
         nor for a write into a file that runs later, whose card stays one click per write (HR-3): the request
         drops the key there (`approvals._command_request`);
@@ -322,7 +419,7 @@ async def _remembered(conversation_id: str | None, shell: str, rules, cwd, *, ne
     if (cwd is None or delete or not attended
             or net_policy._in_sub_session() or set(rules) & NEVER_REMEMBERED
             or re.search("launchctl", shell, re.I) or task_service.unwrapped_once(shell) or _hands_off(shell)
-            or _git_beyond_local(shell) or _names_payment(shell)):
+            or not _plain_shape(shell) or _names_never(shell) or _names_payment(shell)):
         return "", ""
     # what outside content may have steered offers no "Always"; a rule the user made elsewhere for this exact command
     # in this project still answers it, as Claude Code's does (the key pins the text, rules and folder)
