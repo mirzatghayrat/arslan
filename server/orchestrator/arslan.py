@@ -1170,10 +1170,12 @@ async def _skill_index(limit: int = 80) -> str:
 # fix): on demand it took find_tools then use_tool, and a model stopped after the first hop with the file unsent.
 # With Hands on, the whole desktop family is resident: a Hands task is one long turn (Q1).
 # C3b's demotions (browser back/click/type/select/press, propose_capability) are here.
+# L6 (#1266): `process` goes with run_command, resident for the same reason as attach_file: a background command's
+# output and stop must not take two hops.
 RESIDENT = frozenset({
     "web_search", "web_extract", "read_file", "list_dir", "search_files", "write_file", "edit_file",
     "run_command", "update_plan", "ask_user_choice", "start_background_work", "recall", "remember",
-    "read_skill", "list_my_capabilities", "attach_file"})
+    "read_skill", "list_my_capabilities", "attach_file", "process"})
 
 
 def _resident(key: str) -> bool:

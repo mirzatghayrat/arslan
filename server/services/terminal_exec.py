@@ -99,6 +99,31 @@ MAX_BUFFER_BYTES = 8 * 1024 * 1024
 # After a time limit kills the process group, how long to wait for the output still in the
 # pipes. A child that left the group can hold a pipe open forever; never wait on it unbounded.
 DRAIN_AFTER_KILL_S = 5.0
+# #1252 (#1266, L6): once the shell has exited, how long its output may still take to arrive. Something the command
+# started in the background (`cmd &`, `a && b &`) keeps the pipes open; the call returns after this instead of waiting
+# for that process to end (it waited to the time limit), and that process's later output is read and dropped, so it
+# never blocks or dies on a full or closed pipe.
+PIPE_GRACE_S = 1.0
+GROUP_CHECK_S = 2.0          # L6 review: how often a background task's wait for its output sees whether its group is left
+#: L6 review: the call's time limit, for a command kept past its call (`background_tasks`): what a foreground command
+#: left holding its output is stopped when that limit would have stopped the command (as before #1252's fix).
+HELD_LIMIT_S: contextvars.ContextVar[int | None] = contextvars.ContextVar("terminal_held_limit", default=None)
+#: L6 review: set by the tool loop for a goal's own check (`goal_checks`): it ends in its call, never moved.
+HOST_CHECK: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_host_check", default=False)
+#: L6 review: the groups whose leftovers hold a returned call's output, each stopped at its call's limit
+#: (`_end_held_at`), or at once by `end_held` (Arslan quits, the conversation is deleted).
+_held: dict = {}
+#: #1252: what the model reads when it returned that way. #1208's note (`_tell_left`) says which processes were left.
+HELD_OUTPUT_NOTE = ("Something this command started in the background still holds its output, so the call returned "
+                    "when the shell ended and what that process prints from now on isn't shown. It is stopped when "
+                    "this call's time limit would have stopped the command. To keep a server or watcher running and "
+                    "read its output, use run_in_background.")
+# L6 (#1266): set by `background_tasks` only, never by the model, for a command it may keep running: where its output
+# also goes as it comes (`background_tasks.Log`), and who is told its process group once it has started.
+OUTPUT_LOG: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_output_log", default=None)
+ON_SPAWN: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_on_spawn", default=None)
+#: #1252: the reads left draining a pipe that outlived its command (`_execute`), held so they aren't collected.
+_draining: set = set()
 
 
 def clip(text: str, limit: int = MAX_OUTPUT_CHARS) -> tuple[str, bool]:
@@ -147,8 +172,11 @@ class _Capped:
         self.tail: collections.deque[bytes] = collections.deque()
         self.tail_len = 0
         self.dropped = 0
+        self.closed = False         # #1252: its command returned; what a leftover process still prints is dropped
 
     def add(self, chunk: bytes) -> None:
+        if self.closed:
+            return
         room = self.half - len(self.head)
         if room > 0:
             self.head += chunk[:room]
@@ -173,12 +201,91 @@ class _Capped:
         return bytes(self.head) + gap + b"".join(self.tail)
 
 
-async def _pump(stream: asyncio.StreamReader, into: _Capped) -> None:
+async def _pump(stream: asyncio.StreamReader, into: _Capped, log=None) -> None:
     while chunk := await stream.read(65536):
         into.add(chunk)
+        if log is not None and not into.closed:     # L6: a command Arslan may keep running (`background_tasks.Log`)
+            log.write(chunk)
+
+
+async def _exited(proc) -> int | None:
+    """#1252: the process's own exit. On Python 3.11 `proc.wait()` also waits until every pipe is closed, which a
+    process the command left running keeps open; the protocol hears the exit itself (`process_exited`, called as the
+    child is reaped). A process object without that protocol (a test's) is waited for as before."""
+    protocol = getattr(proc, "_protocol", None)
+    if proc.returncode is not None or not hasattr(protocol, "process_exited"):
+        return await proc.wait()
+    done = asyncio.get_running_loop().create_future()
+    heard = protocol.process_exited
+
+    def exited():
+        heard()
+        if not done.done():
+            done.set_result(None)
+    protocol.process_exited = exited
+    if proc.returncode is not None:     # reaped meanwhile
+        return proc.returncode
+    await done
+    return proc.returncode
+
+
+def _keep_draining(pending, *buffers: _Capped) -> None:
+    """#1252: the reads of a pipe a leftover process holds go on, into nothing, until that process closes it."""
+    for buffer in buffers:
+        buffer.closed = True
+    for task in pending:
+        _draining.add(task)
+        task.add_done_callback(_draining.discard)
+
+
+async def _end_held_at(proc, pending, delay: float) -> None:
+    """L6 review: the call's leftovers that hold its output are stopped at its time limit, as the limit stopped them
+    before #1252's fix (the group is Arslan's own: its pipes still open means a process of it may be left)."""
+    try:
+        _, pending = await asyncio.wait(pending, timeout=max(0.0, delay))
+    except asyncio.CancelledError:
+        # L6 review: cancelled when Arslan quits after `end_held` ran (a call that returned during the shutdown)
+        # (the loop's teardown may cancel its reads first, so whether they are done says nothing here)
+        if _group_alive(proc.pid):
+            _kill_group(proc)
+        raise
+    if pending and _group_alive(proc.pid):
+        _kill_group(proc)
+
+
+def _hold(proc, pending, delay: float | None) -> None:
+    if delay is None:
+        return
+    ender = asyncio.ensure_future(_end_held_at(proc, set(pending), delay))
+    _held[ender] = (proc, CONVERSATION.get())
+    ender.add_done_callback(lambda done: _held.pop(done, None))
+
+
+def end_held(conversation_id: str | None = None) -> None:
+    """Arslan quits (every conversation) or a conversation is deleted: what its calls left holding output stops now."""
+    for ender, (proc, whose) in list(_held.items()):
+        if conversation_id is None or whose == conversation_id:
+            if _group_alive(proc.pid):
+                _kill_group(proc)
+            ender.cancel()
+
+
+def _pid_taken(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def _kill_group(proc) -> None:
+    if getattr(proc, "returncode", None) is not None and _pid_taken(proc.pid):
+        # L6 review: the shell was reaped, so a live process with its pid is another's: the number was reused, and
+        # so may be the group's (a group outlives its leader only while a process of it is left, which keeps the
+        # number from being given out again)
+        return
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -605,28 +712,50 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     except root_pin.Swapped as exc:
         return _swapped(cwd, mode, exc)
     began = time.time()          # #1194: what it starts carries its marker and starts from here on (`_tell_left`)
-    held = run_temp.hold(temp_key)       # #1263: inherited by all it starts; its run's folder stays while one holds it
+    hold_fd = run_temp.hold(temp_key)       # #1263: inherited by all it starts; its run's folder stays while one holds it
     try:
         proc = await asyncio.create_subprocess_exec(
             *prefix, *SHELL, "-c", command, cwd=str(cwd), env=env,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             start_new_session=True,      # its own process group, so a timeout can stop children too
-            pass_fds=() if held is None else (held,))
+            pass_fds=() if hold_fd is None else (hold_fd,))
     finally:
-        if held is not None:
-            os.close(held)
+        if hold_fd is not None:
+            os.close(hold_fd)
     # NET-a, Codex round 1 F1: its proxy token works only for this process's run (its session, and what descends from it)
     net_policy.bind(net_run, proc.pid)
     command_sandbox.release_pins(profile)
     run_temp.started(temp_key, proc.pid, command)  # §1a: the run's folder stays while this group has a process left
+    if (spawned := ON_SPAWN.get()) is not None:     # L6: its group, for the task list and a stop
+        spawned(proc.pid, mode)
     # 0.1.62 F1: output is read while the command runs (it used to be read in one go at the
     # end), so a time limit keeps what was already printed instead of losing it with the read.
     out_buf, err_buf = _Capped(), _Capped()
-    tasks = [asyncio.ensure_future(proc.wait()), asyncio.ensure_future(_pump(proc.stdout, out_buf)),
-             asyncio.ensure_future(_pump(proc.stderr, err_buf))]
-    timed_out = False
+    log = OUTPUT_LOG.get()
+    tasks = [asyncio.ensure_future(_exited(proc)), asyncio.ensure_future(_pump(proc.stdout, out_buf, log)),
+             asyncio.ensure_future(_pump(proc.stderr, err_buf, log))]
+    timed_out = held = False
+    pending: set = set()
     try:
-        _, pending = await asyncio.wait(tasks, timeout=timeout_s)
+        # #1252: the shell's own exit ends the wait (`timeout_s` None: no limit, a background task's), then its output
+        # gets PIPE_GRACE_S to arrive; a pipe still open after that is held by something the command left running
+        done, _ = await asyncio.wait(tasks[:1], timeout=timeout_s)
+        if done:
+            _, pending = await asyncio.wait(tasks[1:], timeout=PIPE_GRACE_S)
+            if pending and not _group_alive(proc.pid):
+                # L6 review: no process of its group is left, so a slow loop, not a leftover, kept the output back
+                _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
+            if pending and log is not None and getattr(log, "path", None) is not None:
+                # L6 review: a background task's command ends when its output does (a server it started with `&`
+                # keeps it running, listed and stoppable), within the task's own limit. Only while a process of its
+                # group is left: one that moved to a session of its own isn't Arslan's to stop, and once the group is
+                # empty its number may be given out again (round 2), so the output is let go as a foreground call's.
+                end_at = None if timeout_s is None else began + timeout_s
+                while pending and _group_alive(proc.pid) and (end_at is None or time.time() < end_at):
+                    step = GROUP_CHECK_S if end_at is None else min(GROUP_CHECK_S, max(0.0, end_at - time.time()))
+                    _, pending = await asyncio.wait(pending, timeout=step)
+                if pending and end_at is not None and time.time() >= end_at and _group_alive(proc.pid):
+                    done = set()
     except asyncio.CancelledError:
         # The job or turn was stopped (from the phone or the window): the command stops with it,
         # children included, instead of running on where nobody sees it.
@@ -635,11 +764,19 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         if git_config_ok or end_group:
             await asyncio.shield(_end_group(proc))       # HR-1b: before the put-back (`_guarded`); #1188
         raise
-    if pending:
+    if not done:
         timed_out = True
         _kill_group(proc)
-        _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
+        _, pending = await asyncio.wait(tasks, timeout=DRAIN_AFTER_KILL_S)
         await _cancel(pending)
+        pending = set()
+    ends_group = git_config_ok or end_group or UNREAD.get() or HOST_CHECK.get()
+    if pending and not ends_group:
+        held = True                 # #1252: told below; stopped at the call's limit (#1208 names what was left)
+        _keep_draining(pending, out_buf, err_buf)
+        limit = HELD_LIMIT_S.get() or timeout_s
+        _hold(proc, pending, None if limit is None else began + limit - time.time())
+        pending = set()
     left_running = await _end_group(proc) if git_config_ok else False      # HR-1b: before the put-back
     unread_left = False
     if UNREAD.get() and not git_config_ok:
@@ -647,9 +784,16 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         # port Arslan opened after it started. One that moves to a group or session of its own (`set -m`, setpgid,
         # setsid) escapes this.
         unread_left = await _end_group(proc)
+    if HOST_CHECK.get() and not (git_config_ok or UNREAD.get() or end_group):
+        # L6 review: a goal's check leaves nothing running in its group, which could change what is verified next
+        # (before #1252's fix the call waited, and its time limit ended it, before the host verified)
+        await _end_group(proc)
     # #1188: a verify run leaves nothing running in its group, which could keep writing its area while it is removed.
     # One that moves to a group or session of its own escapes this; it keeps the run's profile (its area, offline).
     private_left = await _end_group(proc) if end_group and not git_config_ok else False
+    if pending:     # the group was ended above, so its pipes close; one held from outside the group is let go
+        _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
+        await _cancel(pending)
     full_out = out_buf.data().decode("utf-8", errors="replace")
     full_err = err_buf.data().decode("utf-8", errors="replace")
     stdout, cut_out = clip(fold_repeats(full_out))
@@ -686,6 +830,9 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["ended_left_running"] = True
     if unread_left and not timed_out:       # #1149 round 2: told what was ended
         result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
+    if held:
+        result["output_held"] = True
+        result["note"] = f"{result.get('note') or ''} {HELD_OUTPUT_NOTE}".strip()
     await _tell_left(result, proc.pid, env.get("ARSLAN_COMMAND_ID"), began)
     return result
 

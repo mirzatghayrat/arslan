@@ -36,6 +36,7 @@ NO_STORED_TEXT = {
     # This conversation's own jobs and sub-sessions (its own tree), or settings and task names, never message text.
     "background_status": "own tree", "task_progress": "own tree", "start_background_work": "own tree",
     "stop_background_work": "own tree", "start_sub_session": "own tree", "my_status": "settings",
+    "process": "own tree (this conversation's background commands' output, from disk)",
     "list_my_tasks": "task names", "schedule_task": "task names", "cancel_task": "task names",
     # The tools the loop answers itself, and the unlisted ones (round 2: the guard walked only EXECUTORS).
     "ask_user_choice": "the user's answer", "update_plan": "this turn's plan", "escalate": "this turn, a stronger model",
