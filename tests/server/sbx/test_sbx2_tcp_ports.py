@@ -39,6 +39,7 @@ def test_tcp_port_denies_follow_the_complete_allow_list(mode):
         assert [line for _, line in allows] == [
             '(allow network-outbound (remote tcp "localhost:*"))',
             f'(allow network-outbound (remote tcp "{destination}"))',
+            '(allow network-bind network-inbound (local ip "*:*"))',      # #1266: local, so no destination
         ], "complete network allow list changed"
         denies = [(i, line) for i, line in enumerate(lines)
                   if re.match(r"\(deny\s+network-outbound\s+\(remote\s+tcp\b", line)]
@@ -46,7 +47,8 @@ def test_tcp_port_denies_follow_the_complete_allow_list(mode):
             f'(deny network-outbound (remote tcp "localhost:{port}"))'
             for port in sorted(set(ports))
         ], "requested TCP port deny missing or changed"
-        assert all(i > allows[-1][0] for i, _ in denies), "TCP denies must follow all network allows"
+        outbound = [i for i, line in allows if "network-outbound" in line]
+        assert all(i > outbound[-1] for i, _ in denies), "TCP denies must follow all outbound allows"
 
 
 # Keep the review's modifier-first grants executable, not just in PR evidence.
@@ -128,9 +130,11 @@ def test_complete_network_and_mach_allow_lists(mode):
     expected_network = {
         NetworkMode.NONE: [],
         NetworkMode.PROXY: ['(allow network-outbound (remote tcp "localhost:*"))',
-                            f'(allow network-outbound (remote tcp "localhost:{PROXY_PORT}"))'],
+                            f'(allow network-outbound (remote tcp "localhost:{PROXY_PORT}"))',
+                            '(allow network-bind network-inbound (local ip "*:*"))'],
         NetworkMode.PORT_22: ['(allow network-outbound (remote tcp "localhost:*"))',
-                              '(allow network-outbound (remote tcp "*:22"))'],
+                              '(allow network-outbound (remote tcp "*:22"))',
+                              '(allow network-bind network-inbound (local ip "*:*"))'],
     }
     expected_mach = ['(allow mach-lookup (global-name "com.apple.FSEvents"))']
     assert network == expected_network[mode], "complete network allow list changed"
