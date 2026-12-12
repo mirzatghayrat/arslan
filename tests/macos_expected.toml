@@ -397,6 +397,12 @@ markers = 6
 cases = 30
 xfail = 0
 
+# L6 (#1266): the crash record and its boot sweep read process start times from libproc.
+["server/test_background_tasks_1266.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # v0.1.66 (#1156): no profile Arslan builds reaches a browser's control socket in its launch folder (connect, also
 # through a link, link, rename or unlink it, rename a folder above it, plant a link), one case per kind of profile, on
 # seatbelt.

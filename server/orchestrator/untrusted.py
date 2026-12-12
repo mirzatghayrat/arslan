@@ -64,7 +64,19 @@ def from_the_web(tool_key: str, args: dict | None) -> bool:
     tool output."""
     if tool_key in _WEB_TOOLS or tool_key.startswith(("browser_", "mcp_")):
         return True
+    if tool_key == "process":       # L6 review: a background command's output, framed as its run_command's was
+        return _background_read_online(args)
     return tool_key == "run_command" and bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
+
+
+def _background_read_online(args: dict | None) -> bool:
+    """L6 (#1266): `process` read of a command that reaches the network (or one that can't be found) is outside
+    content, as that command's own output is."""
+    if str((args or {}).get("action") or "") != "read":
+        return False
+    from server.services import background_tasks
+    task = background_tasks.get(str((args or {}).get("id") or ""))
+    return task is None or bool(_NETWORK_COMMAND.search(task.command))
 
 
 # ── 0.1.52: did this turn read outside content? ─────────────────────────────────
@@ -93,6 +105,8 @@ def counts_as_external(tool_key: str, args: dict | None) -> bool:
         return True
     if tool_key == "run_command":
         return bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
+    if tool_key == "process":       # L6 (#1266): a background command's output, judged as its `run_command` was
+        return _background_read_online(args)
     return False
 
 
