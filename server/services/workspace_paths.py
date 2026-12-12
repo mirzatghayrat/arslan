@@ -152,10 +152,21 @@ def _refuse_app_data(path: Path, user_path, ok: Path | None, folders=None) -> No
             raise AppData(user_path, path, app, folder)
 
 
+def _home_expanded(raw: str) -> Path:
+    """beta.4: a leading `~` or `~/` is the home folder, as for reads (`resolve_for_read`) and as every read result
+    prints paths; it was joined to the working folder as a folder named `~`. The result is judged by the same
+    containment check as any absolute path. `~user` is left as a name (not something the model writes here)."""
+    if raw == "~" or raw.startswith("~/"):
+        return _home() / raw[2:].lstrip("/")          # `~//etc/x` is ~/etc/x, as expanduser reads it
+    return Path(raw)
+
+
 def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
              run_later_ok: Path | None = None, walk_root: Path | None = None,
              app_data_ok: Path | None = None) -> Path:
-    raw = Path(user_path.strip())
+    if for_write and user_path.strip() in ("~", "~/"):
+        raise PathEscape(f"not a file name: {user_path}")        # the home folder itself, before any other check
+    raw = _home_expanded(user_path.strip())
     candidate = raw if raw.is_absolute() else (root / raw)
     if for_write and candidate.name in ("", ".", ".."):
         # 0.1.63 S3a (⓪Plan's review): `x/..` names a folder, never a file to write (`root/".build/.."` is

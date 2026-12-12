@@ -72,7 +72,7 @@ async def _undo_covers_writes(conversation_id: str | None, tool_key: str, args: 
     audit P2 on #1270 (b)), a write over something that exists isn't covered: NO_UNDO, a card the mode doesn't answer
     (`permissions.NO_UNDO_WRITE`), in both modes, until per-file undo covers it (#1284, as Claude Code's checkpoints
     keep each file its edit tools change). A new file is covered (undo would only remove it). Whether it exists is read
-    on the path the tool itself writes (`file_tools._pinned`: no `~`, whitespace and `missing/..` as it reads them)."""
+    on the path the tool itself writes (`file_tools._pinned`: a leading `~` as the home folder, whitespace and `missing/..` as it reads them)."""
     from server.services import background_jobs, checkpoints, execution_context, permissions
     if not attended or permissions.current_asker() is None:
         return ASK

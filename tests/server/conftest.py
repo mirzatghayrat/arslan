@@ -543,3 +543,11 @@ def worker_scope(expert_id: str):
         with pc.bind(pc.worker_context(parent, expert_id)) as child:
             yield child
     return _scope()
+
+
+@pytest.fixture(autouse=True)
+def _search_files_walks_without_ripgrep(monkeypatch):
+    """search_files uses ripgrep when the machine has it (`file_tools._rg_binary`). Pinned to the walk here so a
+    search's result doesn't depend on the runner; a test of the ripgrep path sets `_rg_binary` itself."""
+    from server.registry import file_tools
+    monkeypatch.setattr(file_tools, "_rg_binary", lambda: None)
