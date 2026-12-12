@@ -1,12 +1,10 @@
 """H1-c (docs/plans/2026-11-11-harness-plan.md §5 H1 step 4 and 5): two plain contradictions.
 
 (1) edit_file's errors named `old`, but the schema's parameter is `old_string` (a plain bug fix, no switch).
-(2) The system prompt said "call my_status" / "whats_new", but neither is in the tool table (K7: on demand). Switch
-    `status_route_in_prompt`: ON (default) the prompt says to call them with use_tool; OFF the old words, byte for byte.
-    beta.4 (toolcall): both are resident, so ON calls them directly and says what to do where they aren't offered (a
-    sub-session, a quick question); the version line is the old one again.
-The switch: DELETE-BY: v0.1.67, once the bench shows no regression (v0.1.66: no H1-c bench result, switch off vs
-on, is recorded yet).
+(2) The system prompt said "call my_status" / "whats_new", but neither is in the tool table (K7: on demand). H1-c
+    routed them through use_tool behind the `status_route_in_prompt` switch. beta.4 (toolcall): both are resident, so
+    the prompt calls them directly and the switch is gone; the version line is the one place that says what to do
+    where my_status isn't offered (a sub-session, a quick question).
 """
 import inspect
 import re
@@ -57,22 +55,19 @@ OLD_SELF = ("\n- Questions about yourself (your version, model, sandbox, approva
             "code are answered from GitHub: https://github.com/mirzatghayrat/arslan, branch main, and the newest "
             "folder under docs/plans there; never from a folder on this Mac. If something you find is older than "
             "your own version, say so and check again.")
-OLD_VERSION_TAIL = ("state, call my_status and answer from what it returns, and whats_new for what changed; never answer "
-                    "them from this line or from memory. Only when my_status isn't offered, say this line's version.")
 
 
-def test_status_route_on_tells_the_model_to_call_my_status_directly():
+def test_the_prompt_calls_my_status_directly():
     prefix = str(arslan._build_answer_system())
     assert prefix == arslan._ANSWER_STABLE_PREFIX
-    assert OLD_SELF not in prefix and OLD_VERSION_TAIL in prefix          # beta.4: resident, so called directly
-    assert SELF_ROUTE in prefix and "use_tool" not in prefix
+    assert OLD_SELF not in prefix and VERSION_CALL in prefix and NOT_OFFERED in prefix
+    assert "use_tool" not in prefix
 
 
-SELF_ROUTE = ("answered from my_status and whats_new, never from memory; where they aren't offered, say you can't look "
-              "it up here.")
-#: The OFF version line's head, as a literal (not the LEGACY constant), so a change to the constant is seen.
-OLD_VERSION_HEAD = ("When asked which version you are, your model or your state, call my_status and answer from what "
-                    "it returns, and whats_new for what changed;")
+#: The version line calls my_status, and is the one place that says what to do where it isn't offered.
+VERSION_CALL = ("When asked which version you are, your model or your state, call my_status and answer from what "
+                "it returns, and whats_new for what changed;")
+NOT_OFFERED = "Only when my_status isn't offered, say this line's version and that you can't look up the rest here."
 
 
 # -- ON: each context's real prompt says "call it; where it isn't offered, say so" --------------------------------------
@@ -91,7 +86,10 @@ def _capture(monkeypatch) -> dict:
 
 
 def _says_call_or_say_so(system: str) -> None:
-    assert SELF_ROUTE in system and OLD_VERSION_TAIL in system
+    """One instruction for where my_status isn't offered: the version line's. The self line adds no second one (the
+    max review of #1301: "say you can't look it up" there contradicted "say this line's version")."""
+    assert VERSION_CALL in system and system.count("isn't offered") == 1 and NOT_OFFERED in system
+    assert "can't look it up here" not in system
     assert 'call each with use_tool' not in system and "as it isn't in your tool list" not in system
 
 
@@ -148,17 +146,6 @@ async def test_quick_question_prompt_carries_the_wording_but_the_question_has_no
     assert seen["shown"] == arslan.QUICK_TOOLS and "use_tool" not in seen["shown"]
 
 
-def test_status_route_off_is_the_old_prompt_byte_for_byte():
-    prefix = str(arslan._build_answer_system(status_route=False))
-    assert OLD_SELF in prefix and OLD_VERSION_TAIL in prefix
-    assert OLD_VERSION_HEAD in prefix and "use_tool" not in prefix
-    assert prefix == answer_rules.LEGACY_ANSWER_STABLE_PREFIX
-    # the two prefixes differ only where the two pieces differ
-    new = arslan._ANSWER_STABLE_PREFIX
-    assert new.replace(answer_rules.WORK_SELF_FROM_LIVE_SOURCES, OLD_SELF).replace(
-        answer_rules.VERSION_LINE, answer_rules.LEGACY_VERSION_LINE) == prefix
-
-
 def test_the_prompts_route_matches_the_tool_table():
     """beta.4 (toolcall): both tools are resident, so the prompt calls them directly, with no use_tool route."""
     assert "my_status" in arslan.RESIDENT and "whats_new" in arslan.RESIDENT
@@ -167,32 +154,8 @@ def test_the_prompts_route_matches_the_tool_table():
     assert "attach_file" not in arslan._ANSWER_STABLE_PREFIX and "attach_file" in arslan.RESIDENT
 
 
-async def test_the_turn_reads_the_switch_and_defaults_on(execution_db):
-    assert await arslan._status_route_named() is True
-    async with execution_db() as db:
-        await settings_service._set_raw(db, "status_route_in_prompt", "false")
-        await db.commit()
-    assert await arslan._status_route_named() is False
-
-
-# -- the switch -----------------------------------------------------------------------------------------------------------
-
-async def test_the_switch_defaults_on_and_only_an_explicit_false_turns_it_off(monkeypatch):
-    key, reader = "status_route_in_prompt", settings_service.status_route_in_prompt
-    stored: dict = {}
-
-    async def raw(_db, name):
-        return stored.get(name)
-    monkeypatch.setattr(settings_service, "_get_raw", raw)
-    assert key in settings_service._PLAIN_KEYS
-    assert await reader(object()) is True
-    for value, expected in (("false", False), ("False", False), ("true", True), ("", True)):
-        stored[key] = value
-        assert await reader(object()) is expected, value
-
-
-async def test_the_switch_round_trips_through_settings(client):
-    r = await client.put("/api/v1/settings", json={"status_route_in_prompt": "false"})
-    assert r.status_code == 200, r.text
-    got = (await client.get("/api/v1/settings")).json()
-    assert got["status_route_in_prompt"] == "false"
+async def test_the_switch_is_gone(client):
+    """beta.4 (toolcall): nothing reads `status_route_in_prompt`; the settings API no longer takes or returns it."""
+    assert "status_route_in_prompt" not in settings_service._PLAIN_KEYS
+    assert not hasattr(settings_service, "status_route_in_prompt")
+    assert "status_route_in_prompt" not in (await client.get("/api/v1/settings")).json()

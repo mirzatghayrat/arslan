@@ -30,19 +30,24 @@ def contains_credential(content: str) -> bool:
 
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+#: Code, not a value: a call or an index on a name (`getpass.getpass()`, `os.environ[`, `Optional[str]`).
+_CALL_OR_INDEX = re.compile(r"[A-Za-z_][\w.]*[(\[]")
+_ASCII_RUN = re.compile(r"[!-~]*")
 _SECRET_SYMBOL = re.compile(r"[!@#^&*+=/~?|]")
 
 
 def _secret_value(value: str) -> bool:
     """Whether the text after a credential label looks like the secret itself rather than prose or code that names it.
-    Not secret-looking: anything with a non-ASCII letter (a sentence in the user's language), a placeholder or template
-    (`<your key>`, `${DB_PASSWORD}`), a call or an index (`getpass()`, `os.environ[`), a mask (`****`), an identifier
-    without a digit (`user_password`, `PropTypes.string`, `Required`). Secret-looking: one with a digit or a symbol
-    (`hunter22`, `session=…`), or one long run of letters (20 or more)."""
-    value = value.rstrip(".,;:!?")
-    if not value.isascii() or value[:1] in "$%<{[(" or any(c in value for c in "()[]{}<>"):
+    Only the leading run of printable ASCII is judged (a secret is ASCII; text in the user's language right after it,
+    "hunter22" followed by "keep it safe", is not part of it), without closing punctuation or brackets.
+    Not secret-looking: nothing ASCII at all (a sentence in the user's language), a placeholder or template
+    (`<your key>`, `${DB_PASSWORD}`), a call or an index on a name (`getpass()`, `os.environ[`), a mask (`****`), an
+    identifier without a digit (`user_password`, `PropTypes.string`, `Required`). Secret-looking: one with a digit or a
+    symbol (`hunter22`, `P@ss(w0rd)9`, `session=…`), or one long run of letters (20 or more)."""
+    value = _ASCII_RUN.match(value).group(0).rstrip(".,;:!?)]}>")
+    if len(value) < 4 or value[:1] in "$%<{[(" or _CALL_OR_INDEX.match(value):
         return False
-    if set(value) <= set("*xX.-_#…"):
+    if set(value) <= set("*xX.-_#"):
         return False
     if _IDENTIFIER.fullmatch(value) and not any(c.isdigit() for c in value):
         return len(value) >= 20 and "." not in value and "_" not in value
@@ -56,7 +61,8 @@ def contains_secret(content: str) -> bool:
     heredoc appends.
     Claude Code has no screen on what Write writes; this one stays for values that look like real secrets, so they
     never reach the window, the trace or the task record. A plain dictionary word after a label ("password: sunshine")
-    passes here, the accepted gap; `contains_credential` (memory) still holds it."""
+    passes here, as with mainstream agents (the user accepted it, 2026-12-12, with values holding a digit refused);
+    `contains_credential` (memory) still holds it."""
     normalized = unicodedata.normalize("NFKC", content)
     if any(pattern.search(normalized) for pattern in _SECRET_SHAPES):
         return True

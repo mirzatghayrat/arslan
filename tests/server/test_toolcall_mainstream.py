@@ -52,6 +52,70 @@ def test_file_and_page_work_goes_to_the_dedicated_tools_not_the_shell(text):
     assert "curl for reading" not in text and "general-purpose hand" not in text
 
 
+_BANNED_FOR_FILES = {"cat", "head", "tail", "grep", "find", "ls", "sed", "awk"}
+
+
+def _descriptions(value):
+    """Every description string in a parameter table, at any depth."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "description" and isinstance(item, str):
+                yield item
+            else:
+                yield from _descriptions(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _descriptions(item)
+
+
+def test_no_example_in_a_tool_description_uses_a_banned_file_command():
+    """The max review of #1301: run_command's own example was `ls -la ~/Downloads | head -20`, the very thing its
+    description now tells the model not to do. Every quoted `e.g.` example of every tool is checked, each command of
+    a pipeline or a list by its first word."""
+    from server.registry import tool
+    offer = tool.Offer(in_task=True, in_job=False, can_ask=True, browser=True, mac=True, hands=True, scheduled=False,
+                       skills="- s", in_project=False, default_read=True, workspace=True, own_folder=True, lan=True,
+                       ssh=True, enrolled=True, folders_open=True, nobody_to_ask=False, fire=False, shell=True,
+                       bottom_layer=False)
+    examples = []
+    for t in tool_defs.TOOLS:
+        texts = [t.description(offer) if callable(t.description) else t.description, *_descriptions(t.schema)]
+        for text in texts:
+            examples += [(t.name, found) for found in re.findall(r'e\.g\.,? "([^"]+)"', text)]
+    assert ("run_command", "git log --oneline -5") in examples          # the check reads the example it is about
+    for name, example in examples:
+        for command in re.split(r"\|\|?|&&|;", example):
+            words = command.split()
+            assert not words or words[0] not in _BANNED_FOR_FILES, (name, example)
+
+
+async def test_the_file_tools_the_rule_names_are_in_every_request_and_reach_the_folders_it_names(mac_with_mcp):  # noqa: F811
+    """What the terminal rule sends file work to is shown in every request, and the folders it says those tools reach
+    are the ones the read gate allows (workspace_paths.GREEN_SUBDIRS, plus the working folder)."""
+    from server.services.workspace_paths import GREEN_SUBDIRS
+    shown = {t["key"] for t in await arslan._arslan_tools()}
+    named = {name for name in re.findall(r"[a-z_]+", answer_rules.WORK_TERMINAL) if name in tool_defs.SCHEMAS}
+    assert set(FILE_TOOLS) | {"web_extract", "run_command"} <= named <= shown
+    assert GREEN_SUBDIRS                                     # the folders, not whether this machine has them
+    for name in GREEN_SUBDIRS:
+        assert name in answer_rules.WORK_TERMINAL and name in _run_command_description(), name
+    assert "glob" in tool_defs.SCHEMAS["search_files"]["properties"] and "(path, glob)" in answer_rules.WORK_TERMINAL
+
+
+def test_the_shell_stays_for_files_outside_the_file_tools_and_for_downloads():
+    for text in (_run_command_description(), answer_rules.WORK_TERMINAL):
+        assert "find files by name" in text or "finding files by name" in text
+        assert "outside those folders" in text or "files elsewhere" in text
+        assert "downloads" in text and "APIs" in text
+
+
+def test_only_a_deliverable_the_user_asked_for_goes_to_a_file():
+    rule = answer_rules.OUTPUT_LONG_TO_FILE
+    assert "anything longer than about a screen" not in arslan._ANSWER_STABLE_PREFIX
+    assert rule.startswith("\n- A file, report or document the user asked for goes into a file")
+    assert "Anything else is answered in the chat." in rule
+
+
 # ── 2. answer a question, don't act on it ───────────────────────────────────────────────────────────────────────────
 
 def test_the_prompt_says_do_what_was_asked_and_answer_questions_before_acting():
@@ -115,7 +179,13 @@ _PROSE = "## 安全\n密钥：存放在系统钥匙串里，不写进任何文�
     "密码：hunter22",
     "验证码：\n12345678",
     "密钥：AbC123xyz789",
-], ids=range(10))
+    # max review of #1301: a digit-holding value inside brackets, with a bracket in it, or followed by CJK text
+    "(password: hunter22)",
+    "[password: hunter22]",
+    "password: P@ss(w0rd)9",
+    "密码：hunter22请妥善保管",
+    "WiFi密码：Tp886612请勿外传",
+], ids=range(15))
 def test_a_real_secret_in_tool_arguments_is_still_refused(text):
     assert content_policy.contains_secret_data({"path": "notes.md", "content": text})
     assert content_policy.contains_credential(text)          # the memory screen is unchanged
@@ -132,7 +202,8 @@ def test_a_real_secret_in_tool_arguments_is_still_refused(text):
     "API key: <your key here>",
     "password = user_password",
     "access_token: PropTypes.string",
-], ids=range(10))
+    "password: Optional[str] = None",
+], ids=range(11))
 def test_prose_and_code_that_only_name_a_secret_pass_the_tool_screen(text):
     assert not content_policy.contains_secret_data({"path": "notes.md", "content": text})
 
@@ -172,7 +243,8 @@ async def test_the_tool_loop_runs_prose_and_refuses_a_secret(monkeypatch, conten
 def test_a_local_folder_the_user_names_wins_over_github():
     line = answer_rules.WORK_SELF_FROM_LIVE_SOURCES
     assert "never from a folder on this Mac" not in line
-    assert "folder or repository on this Mac" in line and "github.com/mirzatghayrat/arslan" in line
+    assert "a local folder or repo the user points at comes first, else GitHub" in line
+    assert "github.com/mirzatghayrat/arslan" in line
 
 
 def test_check_after_change_runs_it_and_does_not_reread_a_fresh_write():

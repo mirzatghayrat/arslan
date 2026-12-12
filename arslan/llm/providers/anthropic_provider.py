@@ -321,7 +321,7 @@ class AnthropicProvider(BaseLLMProvider):
                 else:
                     turns.append(("assistant", m.get("content") or ""))
             elif role == "tool" and m.get("_synthetic"):
-                text = f"Automatic pre-search (not requested by you) — RESULT for {m['name']}:\n{m['content']}"
+                text = f"Result for {m['name']}, run by the host (not requested by you):\n{m['content']}"
                 turns.append(("user", [{"type": "text", "text": text}, *_translate(m.get("_images") or [])]))
             elif role == "tool":
                 turns.append(("user", [{"type": "tool_result", "tool_use_id": m["tool_call_id"],
