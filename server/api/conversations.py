@@ -1,6 +1,7 @@
 """Conversation-scoped recap — runs + growth events merged into one timeline."""
 from __future__ import annotations
 
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -292,6 +293,10 @@ async def delete_conversation(
     # Not removed: left a tombstone, which refuses the id from then on, also after a restart (`subs.tombstone`).
     deleted[ConversationContext.__tablename__] = await subs.tombstone(db, ids)
     await db.commit()
+    # D4: the pictures pasted into it, saved with it (server/services/pasted_images.py), go with its messages.
+    from server.services import pasted_images
+    for gone in ids:
+        await asyncio.to_thread(pasted_images.delete, gone)
     return {"ok": True, "deleted": deleted, **({"kept": kept} if kept else {})}
 
 

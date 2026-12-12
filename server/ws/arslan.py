@@ -697,9 +697,8 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
 
             content = data.get("content", "")
             phone_turn["on"] = message_source(data) == "phone"
-            # Images ride in the frame itself (base64), not through /extract:
-            # decision ③A means they are needed for exactly one turn, so there
-            # is nothing to store and nothing to fetch back.
+            # Images ride in the frame itself (base64), not through /extract. D4 (v0.1.66 beta.4): the turn saves
+            # them with the conversation (server/services/pasted_images.py) and later turns send them again.
             images = data.get("images") or []
             attached = (data.get("attached_context") or "").strip()
 

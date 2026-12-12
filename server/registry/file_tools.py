@@ -460,13 +460,14 @@ class ReadFileExecutor:
     async def execute(self, args: dict) -> dict:
         approved = _take_app_data()            # first: an early return leaves no click for a later call (SBX-5b)
         roots, ws = await _read_ctx()
-        # Saved long tool outputs (0.1.49 S9) are always readable, never listable.
-        from server.services import tool_outputs
-        roots = [*roots, tool_outputs.outputs_dir()]
+        # Saved long tool outputs (0.1.49 S9) are always readable, never listable. So are the pictures pasted into a
+        # chat (D4, v0.1.66 beta.4): a stored message names where each was saved, for the model to open again.
+        from server.services import pasted_images, tool_outputs
+        allowed = pasted_images.read_root(args.get("path", "")) or tool_outputs.outputs_dir()
+        roots = [*roots, allowed]
         try:
-            # #1131: Arslan's own data is refused, but for the saved outputs read_file pages
-            path = resolve_for_read(args.get("path", ""), roots, base=ws, app_data_ok=approved,
-                                    allowed=tool_outputs.outputs_dir())
+            # #1131: Arslan's own data is refused, but for the saved outputs read_file pages and the pasted pictures
+            path = resolve_for_read(args.get("path", ""), roots, base=ws, app_data_ok=approved, allowed=allowed)
         except workspace_paths.AppData as exc:
             return _app_data_refusal(exc)
         except (PathEscape, SecretFile) as exc:
@@ -480,7 +481,7 @@ class ReadFileExecutor:
             # every read after the check goes through that one open file: the sniff, the size (its fstat), the image
             # and the text. Nothing re-opens or stats the path.
             with workspace_paths.open_checked(path, args.get("path", ""), roots,
-                                              allowed=tool_outputs.outputs_dir()) as (handle, info):
+                                              allowed=allowed) as (handle, info):
                 head = handle.read(_SNIFF_BYTES)
                 kind = _sniff(head)
                 if kind in _IMAGE_KINDS:
