@@ -55,7 +55,7 @@ def _vary(monkeypatch, *, facts: str, now: str):
     from server.services import personal_context
 
     async def assemble(query="", **kwargs):
-        return SimpleNamespace(text=facts)
+        return SimpleNamespace(text=facts, receipt=SimpleNamespace(used=()))
 
     async def record(result):
         return None
@@ -96,7 +96,14 @@ async def test_system_and_tools_are_the_same_bytes_from_turn_to_turn(maker, monk
     assert one.endswith("Which book should I read next after this one?") and two.endswith("下一本读什么好?")
 
 
-async def test_the_turn_context_is_never_saved_or_replayed(maker, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("native", [True, False])
+async def test_the_turn_context_is_never_saved_and_goes_back_only_as_sent(maker, monkeypatch, native):  # noqa: F811
+    """The user's row keeps the user's words. T1b (turn_replay): to the endpoint and model that ran it, with the
+    memory and knowledge stores unchanged, the first turn goes back natively, its request (turn context included)
+    byte for byte as it was sent, as Claude Code resends earlier turns; anywhere else as text, which never carries it."""
+    from server.orchestrator import turn_replay
+    if not native:
+        monkeypatch.setattr(turn_replay, "_provider_target", lambda adapter: None)
     sent = _claude(monkeypatch)
     _vary(monkeypatch, facts="Known facts: likes tea", now="\n\nCurrent date: 2026-10-20 08:00 UTC (Tuesday).")
     await arslan.handle_user_message("main", "first question", lambda e: None)
@@ -106,11 +113,16 @@ async def test_the_turn_context_is_never_saved_or_replayed(maker, monkeypatch): 
         rows = (await db.execute(select(ArslanMessage).order_by(ArslanMessage.id))).scalars().all()
     assert [(r.role, r.content) for r in rows if r.role == "user"] == [("user", "first question"),
                                                                         ("user", "second question")]
-    # The second turn's history carries the first request as the user wrote it.
     history_texts = [m["content"] if isinstance(m["content"], str) else m["content"][0]["text"]
                      for m in sent[1]["messages"][:-1]]
-    assert history_texts[0] == "first question"
-    assert all(OPEN not in text for text in history_texts)
+    if native:
+        def unmarked(message):
+            return [{k: v for k, v in block.items() if k != "cache_control"} for block in message["content"]]
+        assert unmarked(sent[1]["messages"][0]) == unmarked(sent[0]["messages"][0])
+        assert history_texts[0].startswith(OPEN) and history_texts[0].endswith("first question")
+    else:       # the second turn's history carries the first request as the user wrote it
+        assert history_texts[0] == "first question"
+        assert all(OPEN not in text for text in history_texts)
 
 
 def test_the_context_block_says_what_it_is_and_keeps_todays_order(monkeypatch):

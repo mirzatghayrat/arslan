@@ -1,5 +1,5 @@
-"""Compaction runs once at about three quarters of the history budget, keeps the latest turns as
-they were, and masks older turns' tool details before it summarizes anything (K2)."""
+"""Compaction runs once at about three quarters of the history budget and keeps the latest turns as
+they were (K2); older turns' tool details stay until then (T1)."""
 import asyncio
 
 import pytest
@@ -127,12 +127,13 @@ async def test_a_conversation_deleted_while_it_is_summarized_gets_no_summary_bac
     assert await _summaries(execution_db) == []
 
 
-async def test_older_turns_tool_details_are_masked_and_the_latest_kept(execution_db):
+async def test_older_turns_tool_details_are_kept_while_they_fit(execution_db):
+    """T1 (2026-12-12): no turn's tool details are masked while the history fits its budget (they were from the fifth
+    turn back, K2), so the history's start doesn't change from one turn to the next."""
     await _seed("cm", 6, tools=True)
     history = (await memory.assemble_working_context("cm", budget=50_000))["history"]
     replies = [m["content"] for m in history if m["role"] == "assistant"]
-    assert all(turn_tools.OPEN not in r and memory.TOOLS_MASK in r for r in replies[:2])
-    assert all(turn_tools.OPEN in r for r in replies[2:])
+    assert len(replies) == 6 and all(turn_tools.OPEN in r and "dir" in r for r in replies)
 
 
 async def test_compaction_asks_for_the_conversations_own_model(execution_db, monkeypatch):
