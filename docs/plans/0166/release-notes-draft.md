@@ -227,16 +227,16 @@ this into `docs/releases/v0.1.66.md`.
   opens 127.0.0.1 itself, or `source env.sh && curl …` where env.sh sets a local proxy) is shown to the model as
   ordinary command output, not marked as web content (#1299).
 - Data a command receives on a port it listens on (what `nc -l` prints, the request log of `python -m http.server`),
-  and local services a tool reaches by default (`redis-cli`, `psql` with no host given), also come back to the model as
+  and local services a tool reaches by default (`redis-cli` or `mongosh` with no host given), also come back to the model as
   ordinary command output, not marked as web content.
-- A program that ignores the proxy settings Arslan gives a command, and reaches a forwarder on this Mac by a name
+- A program that ignores the proxy settings Arslan gives a command, and reaches a local proxy on this Mac by a name
   rather than an address, isn't marked as web content either.
 - Proxy settings a tool keeps in its own configuration aren't recognised either: npm's and pip's config variables,
   Java's `-Dhttp.proxyHost`, a `git config http.proxy` set in an earlier command, ssh's ProxyJump or ProxyCommand, a
   curl config file read with `-K`, and curl's `--connect-to` or `--resolve`. What such a command fetches comes back
   to the model as ordinary command output (#1304).
-- The check that keeps a password out of what a tool is asked to do lets through a password written like a variable
-  name with a digit in it (`$HUNTER22`), because it can't tell it from a real variable such as `$AWS_KEY2`.
+- The check that keeps a password out of what a tool is asked to do lets through a password written as an all-caps
+  variable name with a digit (`$HUNTER22`), because it can't tell it from a real variable such as `$AWS_KEY2` (#1301).
 - A command the model runs, in the sandbox, offline or online, can read the start-up environment and command-line
   arguments of most other programs running as you, and so any key passed that way: a key you gave an MCP server in
   its settings, or one you exported in a terminal (every program started from that terminal has it). It can put what

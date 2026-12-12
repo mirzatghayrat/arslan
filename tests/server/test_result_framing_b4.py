@@ -91,9 +91,35 @@ NON_URL_LOOPBACK = ["cat < /dev/tcp/127.1/8118", "exec 3<>/dev/tcp/0/3000", "soc
                     """node -e "require('net').connect(3000, '0')" """]
 BYPASS = ["curl --noproxy '*' https://example.com", "NO_PROXY=example.com curl https://example.com",
           "no_proxy='*' pip download x"]
+#: #1304 max review: proxy wrappers in command position, aria2c's proxy option, and nc's target past option values.
+WRAPPED = ["proxychains curl https://example.com", "proxychains4 -q wget https://example.com",
+           "torsocks curl https://example.com", "cd x && proxychains4 python3 fetch.py",
+           "aria2c --all-proxy=http://p:8080 https://example.com/f", "nc -w 1 0 8118", "nc -w 5 -v 127.1 8118"]
 
 
-@pytest.mark.parametrize("command", PROXY_CLIENT_ROWS + NON_URL_LOOPBACK + BYPASS)
+#: #1304 audit @f19ec272: a program rule holds wherever the program runs in a script: a later line, after a shell
+#: keyword, behind a wrapper, inside `bash -c`, `ssh host '...'`, `$(...)` or backticks.
+ANYWHERE = ["cd repo\ncurl -x proxyhost https://example.com", "if true; then curl -x proxyhost https://example.com; fi",
+            "for u in a b; do curl -x proxyhost https://example.com/$u; done",
+            "while true; do curl -sSLx \"$P\" https://example.com; done", "! curl -x proxyhost https://example.com",
+            "timeout 5 curl -x proxyhost https://example.com", "echo https://example.com | xargs curl -x proxyhost",
+            "sudo -E curl -x proxyhost https://example.com", "caffeinate -i curl -x proxyhost https://example.com",
+            "uv run curl -x proxyhost https://example.com", "docker exec c curl -x proxyhost https://example.com",
+            "watch -n1 curl -x proxyhost https://example.com", "bash -c 'curl -x proxyhost https://example.com'",
+            "sh -c \"curl -x proxyhost https://example.com\"", "ssh box 'curl -x proxyhost https://example.com'",
+            "echo `curl -x proxyhost https://example.com`", "echo \"$(curl -x proxyhost https://example.com)\"",
+            "cd repo\nnc 0 8118", "cd repo\ngit -c http.proxy=$P fetch", "echo go\npsql -h 0 db",
+            "while ! nc -z 0 5432; do sleep 1; done", "{ nc 0 8118; }", "timeout 5 nc 0 8118", "env -i nc 0 8118",
+            "time -p nc 0 8118", "bash -c 'nc 0 8118'", "zsh -c 'nc 0 8118'", "cat <<EOF | bash\nnc 0 8118\nEOF",
+            "psql 'host=0 dbname=x' -c 'select 1'", "psql \"host=127.1 port=5432\""]
+
+
+@pytest.mark.parametrize("command", ANYWHERE)
+def test_a_program_rule_holds_wherever_the_program_runs_in_the_script(command):
+    assert _framed(command, _ran("<html>", sandbox="workspace", net_reached=[])) == "web"
+
+
+@pytest.mark.parametrize("command", PROXY_CLIENT_ROWS + NON_URL_LOOPBACK + BYPASS + WRAPPED)
 def test_a_proxy_client_option_a_non_url_loopback_target_or_a_bypass_is_web_content(command):
     """#1304 audit: every -x value main framed for a proxy client (quoted variables, bare hosts); loopback in
     /dev/tcp, socat, database clients' -h/--host and socket calls; a proxy bypass."""
@@ -103,7 +129,15 @@ def test_a_proxy_client_option_a_non_url_loopback_target_or_a_bypass_is_web_cont
 @pytest.mark.parametrize("command", ["python3 -m pytest -x tests/a.py::test_b", "pytest -x tests/test_a.py",
                                      "bash -x run.sh", "git commit -m 'sync nc 0 files'",
                                      "grep -n 'http.proxy =' .gitconfig", "echo 'psql -h 0' >> notes.md",
-                                     "ls /dev/tcp"])
+                                     "ls /dev/tcp", "echo 'use proxychains for this' >> notes.md",
+                                     "nc -w 0 example.com 80", "nc -z -w 0 example.com 443",
+                                     "ssh-keygen -l -f key.pub", "ssh-add -l", "ssh-keygen -R example.com",
+                                     "ssh -l me example.com uptime", "ssh -v example.com uptime",
+                                     "tar -xzf a.tgz", "echo no_proxy=example.com", "printf 'nc 0 8118\\n' > notes.md",
+                                     "cat > notes.md <<EOF\ncurl -x proxyhost https://example.com\nnc 0 8118\nEOF",
+                                     "git commit --message 'try curl -x proxyhost'",
+                                     """python3 -c "d = {}; print(d.get('0', 1))" """,
+                                     """python3 -c "print('a,b'.split('0', 1))" """])
 def test_quoted_text_and_test_node_ids_stay_tool_output(command):
     assert _framed(command, _ran("output", sandbox="workspace", net_reached=[])) == "tool"
 

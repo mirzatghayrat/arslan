@@ -98,38 +98,56 @@ def _command_online(args: dict | None, result: dict | None) -> bool:
     return bool(_NETWORK_COMMAND.search(command))
 
 
-#: #1299 (choice B): what in a command's text names a way to the network round Arslan's proxy, read anywhere in the
-#: text. Case-insensitive: a loopback address as usually written, a proxy URL scheme, a proxy or proxy-bypass variable
-#: assignment (`ALL_PROXY=`, `HTTPS_PROXY=`, `NO_PROXY=`), `/dev/tcp` and socat addresses, a socket call with a
-#: quoted host, an ssh tunnel, a kubectl port-forward. What a program's own options name is read per command
-#: (`_command_routes`); other spellings of a loopback target are read as hosts (`_loopback_named`).
+#: #1299 (choice B): what a command names as a way to the network round Arslan's proxy. Read in the text of what
+#: runs (`_what_runs`), case-insensitive: a loopback address as usually written, a proxy URL scheme, a proxy or
+#: proxy-bypass variable assignment (`ALL_PROXY=`, `HTTPS_PROXY=`, `NO_PROXY=`), an ssh tunnel (ssh's own -D/-L/-R,
+#: case-sensitive: `ssh -l` is the user, `ssh-keygen -l` lists), a kubectl port-forward. Program options are read
+#: wherever the program runs (`_program_routes`); other spellings of a loopback target are read as hosts.
 _LOCAL_ROUTE = re.compile(
     r"\b(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0)\b|\[?::1\]?(?![\w:])|\bsocks[45]a?h?://"
     r"|\b(?:all|https?|no)_proxy\s*="
-    r"|\bssh\b[^|;&\n]*\s-[A-Za-z]*[DLR]"
+    r"|\bssh(?![\w-])[^|;&\n]*\s-[A-Za-z]*(?-i:[DLR])"
     r"|\bkubectl\b[^|;&\n]*\bport-forward\b", re.I)
 #: #1304 audit: loopback targets written as no URL: `/dev/tcp/<host>/<port>`, socat's `TCP:<host>:<port>` (TCP4, TCP6,
-#: UDP, -CONNECT), and a socket call with a quoted host (`create_connection(('0', 3000))`, `connect(3000, '0')`).
+#: UDP, -CONNECT), and a socket call with a quoted host: Python's `connect(('0', 3000))`/`create_connection(...)`,
+#: Node's `connect(3000, '0')`/`createConnection(...)` (named calls only: `d.get('0', 1)` is no socket).
 _ADDRESS_FORMS = (re.compile(r"/dev/(?:tcp|udp)/([^/\s]+)/"),
                   re.compile(r"\b(?:tcp|udp)[46]?(?:-connect)?:(\[[^\]]+\]|[^:\s,]+):", re.I),
-                  re.compile(r"\(\s*['\"]([^'\"]+)['\"]\s*,\s*\d+\s*\)"),
-                  re.compile(r"\bconnect\w*\(\s*\d+\s*,\s*['\"]([^'\"]+)['\"]"))
+                  re.compile(r"\b(?:connect|connect_ex|create_connection)\(\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*\d+"),
+                  re.compile(r"\b(?:connect|createConnection)\(\s*\d+\s*,\s*['\"]([^'\"]+)['\"]"))
 #: Proxy options, case-sensitive (curl's -X is the request method, not -x the proxy). Long ones: curl's --proxy,
 #: --preproxy, --proxy1.0, --socks4/4a/5/5h (and -hostname) and --noproxy (a bypass); npm's and pip's --proxy,
 #: --https-proxy, --http-proxy.
 _PROXY_FLAG = re.compile(r"(?:^|\s)--(?:(?:https?-|pre|no)?proxy(?:1\.0)?|socks(?:4a?|5h?)(?:-hostname)?)(?=[\s=]|$)")
+#: #1304 max review: wrappers that send the program they run through a proxy (their config names it), and aria2c's
+#: proxy options.
+_PROXY_WRAPPERS = frozenset({"proxychains", "proxychains4", "torsocks"})
+_ARIA2_PROXY = re.compile(r"--(?:all|https?|ftp)-proxy(?:=|$)")
 #: The programs whose -x is the proxy: any short option with an x in it counts, whatever its value (`-x "$P"`,
 #: `-x proxyhost`, `-sSLx "$P"`), as main read it.
 _PROXY_CLIENTS = frozenset({"curl", "wget"})
 #: For any other program, -x alone or ending a joined cluster counts only with a value that reads as a proxy (a
 #: host:port or URL, or a variable), and never a test node id (`tests/a.py::test_b`) or a Python file, so `tar -xzf`,
 #: `pytest -x tests/a.py::test_b` and `bash -x run.sh` stay local.
-_PROXY_SHORT = re.compile(r"-[A-Za-z]*x\s*(\$\S+|[^\s-]\S*:\S*)")
-#: netcat and its kin, whose target is a bare host (`nc 0 8118`); database clients, whose -h / --host names one.
-_NETCATS = frozenset({"nc", "ncat", "netcat", "telnet", "socat"})
-_DB_CLIENTS = frozenset({"psql", "pg_dump", "redis-cli", "mysql", "mysqldump", "mongosh", "mongo"})
-_WRAPPERS = frozenset({"sudo", "env", "command", "exec", "time", "nohup", "nice"})
+_PROXY_SHORT = re.compile(r"(?:^|\s)-[A-Za-z]*x\s*(\$\S+|[^\s-]\S*:\S*)")
+#: netcat and its kin, whose target is a bare host (`nc 0 8118`), and the options of theirs that take a value
+#: (`nc -w 0 host 80`: 0 is the timeout, not the target); database clients, whose -h / --host / conninfo
+#: `host=` names one.
+_NETCAT_VALUED = {"nc": "iIMmOPpqsTVwXx", "ncat": "cdeimopsw", "netcat": "iIMmOPpqsTVwXx", "telnet": "beln",
+                  "socat": ""}
+_DB_CLIENTS = frozenset({"psql", "pg_dump", "pg_isready", "redis-cli", "mysql", "mysqldump", "mongosh", "mongo"})
+_CONNINFO_HOST = re.compile(r"(?:^|\s)host=(\S+)")
+#: #1304 audit @f19ec272: the only words not read as commands are those of a command that just prints or matches
+#: text: echo's and printf's words, a grep/rg/sed/awk pattern, a `git commit -m` message, and a heredoc body `cat` or
+#: `tee` writes to a file. Anything else that might run (a later line, after a keyword, behind any wrapper, inside a
+#: quoted argument such as `bash -c '...'` or `ssh host '...'`, in `$(...)` or backticks) is read: in doubt, web.
+_TEXT_ONLY = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk"})
+_LEADERS = frozenset({"sudo", "env", "command", "exec", "time", "nohup", "nice", "then", "do", "else", "elif", "if",
+                      "while", "until", "!", "{", "}"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+_SEPARATORS = ";&|()\n"
+_SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
 
 
 def _loopback(host: str | None) -> bool:
@@ -150,19 +168,36 @@ def _loopback(host: str | None) -> bool:
     return address.is_loopback or address.is_unspecified
 
 
-def _commands(command: str) -> list[list[str]]:
-    """The simple commands of a shell line, each as its words with quotes undone, split at ; & | and parentheses.
-    Text inside a quoted argument stays one word of its command, so `git commit -m 'sync nc 0 files'` is git's."""
+def _written_heredocs_out(text: str) -> str:
+    """The text without the bodies of heredocs `cat` or `tee` writes to a file (`cat > f <<EOF`); a heredoc fed to
+    anything else (`cat <<EOF | bash`, `bash <<EOF`) is kept, as what runs."""
+    lines, out, end = text.split("\n"), [], None
+    for line in lines:
+        if end is not None:
+            if line.strip() == end:
+                end = None
+            continue
+        out.append(line)
+        match = _HEREDOC.search(line)
+        if match and re.match(r"\s*(?:cat|tee)\b[^|]*$", line):
+            end = match.group(2)
+    return "\n".join(out)
+
+
+def _simple_commands(text: str) -> list[list[str]] | None:
+    """A shell text's simple commands, each as its words with quotes undone, split at newlines and ; & | ( ).
+    None when it doesn't parse (an unclosed quote)."""
     import shlex
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>")
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=_SEPARATORS)
+    lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     try:
         tokens = list(lexer)
-    except ValueError:                  # an unclosed quote: read word by word
-        tokens = command.split()
+    except ValueError:
+        return None
     out, current = [], []
     for token in tokens:
-        if token and set(token) <= set(";&|()<>"):
+        if token and set(token) <= set(_SEPARATORS):
             if current:
                 out.append(current)
             current = []
@@ -173,55 +208,119 @@ def _commands(command: str) -> list[list[str]]:
     return out
 
 
-def _program(words: list[str]) -> tuple[str, list[str]]:
-    """A simple command's program (its file name) and the words after it, past assignments and wrappers."""
-    index = 0
-    while index < len(words) and (_ASSIGNMENT.match(words[index]) or words[index] in _WRAPPERS):
-        index += 1
-    if index >= len(words):
-        return "", []
-    return words[index].rsplit("/", 1)[-1], words[index + 1:]
+def _head(words: list[str]) -> str:
+    """The program a simple command starts, past assignments, shell keywords and plain wrappers."""
+    for word in words:
+        if not (_ASSIGNMENT.match(word) or word in _LEADERS or word.startswith("-")):
+            return word.rsplit("/", 1)[-1]
+    return ""
 
 
-def _command_routes(command: str) -> bool:
-    """#1304: what a program's own words name, read only where it is the program (not inside a quoted argument)."""
-    for words in _commands(command):
-        program, args = _program(words)
+def _runs(words: list[str]) -> list[str]:
+    """The words of a simple command that may run or name what runs: all, except a text-only command's arguments and
+    a `git commit` message."""
+    head = _head(words)
+    if head in _TEXT_ONLY:
+        return words[:words.index(next(w for w in words if w.rsplit("/", 1)[-1] == head)) + 1]
+    if head == "git" and "commit" in words:
+        kept, skip = [], False
+        for word in words:
+            if skip:
+                skip = False
+            elif word in ("-m", "--message"):
+                skip = True
+            elif not (word.startswith("--message=") or (word.startswith("-m") and len(word) > 2)):
+                kept.append(word)
+        return kept
+    return words
+
+
+def _what_runs(command: str, depth: int = 0) -> tuple[list[list[str]], list[str]]:
+    """The simple commands that may run in a command, in every nesting read (a quoted argument, `$(...)`, backticks),
+    and the text of them for the text rules."""
+    text = _written_heredocs_out(command)
+    commands, texts = [], []
+    parsed = _simple_commands(text)
+    if parsed is None:                                       # unparsable: every word may run
+        parsed = [line.split() for line in re.split(r"[;&|()\n]+", text)]
+    for words in parsed:
+        words = _runs(words)
+        commands.append(words)
+        texts.append(" ".join(words))
+        if depth < 4:
+            for word in words:
+                if any(c in word for c in " \t\n;&|"):     # a quoted argument: `bash -c '...'`, `ssh host '...'`
+                    inner, inner_texts = _what_runs(word, depth + 1)
+                    commands += inner
+                    texts += inner_texts
+    if depth < 4:
+        for match in _SUBSTITUTION.finditer(text):           # what runs in $(...) or backticks, even inside quotes
+            inner, inner_texts = _what_runs(match.group(1) or match.group(2) or "", depth + 1)
+            commands += inner
+            texts += inner_texts
+    return commands, texts
+
+
+def _netcat_targets(program: str, args: list[str]) -> list[str]:
+    """A netcat-family command's non-option words, past the values its options take."""
+    valued, out, skip = _NETCAT_VALUED[program], [], False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg.startswith("-") and len(arg) > 1:
+            skip = not arg.startswith("--") and arg[-1] in valued
+        else:
+            out.append(arg)
+    return out
+
+
+def _db_hosts(args: list[str]) -> list[str]:
+    hosts = []
+    for k, arg in enumerate(args):
+        if arg in ("-h", "--host") and k + 1 < len(args):
+            hosts.append(args[k + 1])
+        elif arg.startswith("--host="):
+            hosts.append(arg.split("=", 1)[1])
+        elif arg.startswith("-h") and len(arg) > 2 and not arg.startswith("--"):
+            hosts.append(arg[2:])
+        hosts += _CONNINFO_HOST.findall(arg)                   # psql 'host=0 dbname=x'
+    return hosts
+
+
+def _program_routes(words: list[str]) -> bool:
+    """#1304: what a program's own options name, read wherever the program is a word of a simple command (behind
+    `timeout 5`, `xargs`, `uv run`, `docker exec c`, after `if` or `!`)."""
+    for k, word in enumerate(words):
+        program, args = word.rsplit("/", 1)[-1], words[k + 1:]
         if program in _PROXY_CLIENTS and any(a.startswith("-") and not a.startswith("--") and "x" in a for a in args):
             return True
-        if program in _NETCATS and any(_loopback(a.strip("[]")) for a in args if not a.startswith("-")):
+        if program in _PROXY_WRAPPERS or (program == "aria2c" and any(_ARIA2_PROXY.match(a) for a in args)):
             return True
-        if program in _DB_CLIENTS:
-            for k, arg in enumerate(args):
-                value = (args[k + 1] if arg in ("-h", "--host") and k + 1 < len(args) else
-                         arg.split("=", 1)[1] if arg.startswith("--host=") else
-                         arg[2:] if arg.startswith("-h") and len(arg) > 2 else None)
-                if value is not None and _loopback(value):
-                    return True
-        if program == "git" and any(words[k] == "-c" and re.match(r"(?i)https?(?:\..*)?\.proxy=", words[k + 1])
-                                    for k in range(len(words) - 1)):
+        if program in _NETCAT_VALUED and any(_loopback(a.strip("[]")) for a in _netcat_targets(program, args)):
             return True
-        if program not in _PROXY_CLIENTS:
-            for match in _PROXY_SHORT.finditer(" ".join(args)):
-                value = match.group(1)
-                if match.start() == 0 or " ".join(args)[match.start() - 1] == " ":
-                    if "::" not in value and not re.search(r"\.py(?:\b|$)", value):
-                        return True
+        if program in _DB_CLIENTS and any(_loopback(h) for h in _db_hosts(args)):
+            return True
+        if program == "git" and any(args[n] == "-c" and re.match(r"(?i)https?(?:\..*)?\.proxy=", args[n + 1])
+                                    for n in range(len(args) - 1)):
+            return True
+    for match in _PROXY_SHORT.finditer(" ".join(words)):
+        value = match.group(1)
+        if "::" not in value and not re.search(r"\.py(?:\b|$)", value):
+            return True
     return False
 
 
-def _loopback_named(command: str) -> bool:
-    """beta.4 follow-up to #1299: a loopback target the command names in any spelling: a host as outside content's
-    hosts are read (`net_policy.hosts_in`: URLs, bare addresses), or one in a no-URL address form."""
-    from server.services import net_policy
-    if any(_loopback(host) for host in net_policy.hosts_in(command)):
-        return True
-    return any(_loopback(m.group(1).strip("[]")) for form in _ADDRESS_FORMS for m in form.finditer(command))
-
-
 def _names_a_local_route(command: str) -> bool:
-    return bool(_LOCAL_ROUTE.search(command) or _PROXY_FLAG.search(command) or _command_routes(command)
-                or _loopback_named(command))
+    from server.services import net_policy
+    commands, texts = _what_runs(command)
+    if any(_program_routes(words) for words in commands):
+        return True
+    text = "\n".join(texts)
+    if _LOCAL_ROUTE.search(text) or _PROXY_FLAG.search(text):
+        return True
+    if any(_loopback(host) for host in net_policy.hosts_in(text)):
+        return True
+    return any(_loopback(m.group(1).strip("[]")) for form in _ADDRESS_FORMS for m in form.finditer(text))
 
 
 def _reached_sites(result: dict | None) -> bool:
