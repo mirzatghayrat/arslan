@@ -6,8 +6,10 @@ into a file that runs later or a line it can't read, outside the sandbox (HR-3's
 Hands' sending, sites, shortcuts...)."""
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -355,6 +357,17 @@ _KEEPS_ITS_CARD = [
     "gtar -cf a.tar --remove-f ../sib",
     # the coordinator's review of d6062e03d: Homebrew coreutils' names for the listed programs
     "grm -rf ../sib", "grmdir ../sib/x", "gunlink ../sib/x", "gshred -u ../sib/x",
+    # the delta review of c2a882728 (B1, B2): a removing option or git subcommand this shell spells, on a line main
+    # cards for another rule (braces doubled for `_spell`'s str.format)
+    "git push origin main; O=hard; git reset --$O", "O=hard; git -C ../sib reset --$O; git push origin main",
+    "git push origin main; git reset --$(echo hard)", "npm publish && F=f; git checkout -$F main",
+    "git push origin main; D=--; git checkout HEAD $D .", "git push origin main; O=discard-changes; git switch --$O main",
+    "git push origin main; X=move; git worktree re$X ../sib",
+    "git push origin main; O=recursive-unlink; gtar -cf x.tar --$O ../sib", "git push origin main; S=cle; git ${{S}}an -fdx",
+    "git push origin main; S=rest; git ${{S}}ore .", "git push origin main; git -C ../sib reset --h?rd",
+    "git push origin main; git checkout -[f] main", "git push origin main; tar -cf x.tar --[r]emove-files ../sib",
+    "git push origin main; git --$X reset", "git push origin main; git -C ../sib stash -[u]",
+    "git push origin main; D=--; git -C ../sib checkout HEAD $D .",
 ]
 
 
@@ -559,6 +572,30 @@ def test_a_line_main_answers_under_full_access_is_answered_here_too(tmp_path, mo
         for shape, main_answers in zip(("in", "out", "outside"), answered):
             req = _shape(detail, shape)
             if main_answers and req is not None:
+                assert permissions._widened(req, "full_access") is True, (shape, detail)
+    finally:
+        permissions.CARD_WORK_FOLDER.reset(token)
+
+
+_EVERYDAY = json.loads((Path(__file__).parent / "fixtures" / "full_access_everyday_1272.json").read_text("utf-8"))
+
+
+@pytest.mark.parametrize("detail, shapes", _EVERYDAY)
+def test_an_everyday_line_main_answers_is_still_answered_after_the_spelled_option_check(tmp_path, monkeypatch, detail,
+                                                                                          shapes):
+    """The delta review of c2a882728: 394 of its 563 everyday lines (globs, braces, `$VAR`, `$(…)`, quotes, pipes;
+    git, gh, npm, docker, kubectl, curl, brew, make, python…) that main (e5701b1d7) and c2a882728 both answer under
+    Full access, in the sandbox or on the card that leaves it, measured with the review's harness. The spelled-option
+    check (`_spelled_removing`) takes none of them back."""
+    work = _tree(tmp_path, monkeypatch)
+    token = permissions.CARD_WORK_FOLDER.set(work)
+    try:
+        assert not permissions._spelled_removing(detail)
+        assert not permissions._spelled_removing('git -C "$DIR" log') and not permissions._spelled_removing(
+            "git -c core.pager=$PAGER log")     # a value of git's own option is no subcommand
+        for shape in shapes:
+            req = _shape(detail, shape)
+            if req is not None:
                 assert permissions._widened(req, "full_access") is True, (shape, detail)
     finally:
         permissions.CARD_WORK_FOLDER.reset(token)

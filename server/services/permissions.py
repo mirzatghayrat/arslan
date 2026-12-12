@@ -914,13 +914,57 @@ _EXPANDS = re.compile(r"[$`]")
 CARD_WORK_FOLDER: ContextVar = ContextVar("card_work_folder", default=None)
 
 
+#: Review 3 of design A (#1272, the coordinator's decision of 2026-12-12, after the delta review of c2a882728): a
+#: removing option or git subcommand this shell spells from `$`, a backquote, a glob or a brace (`--$O`, `--h?rd`,
+#: `-[f]`, `git ${S}an`, `git checkout HEAD $D .`) is read as one. Only these programs' option names, git's
+#: subcommand slot, and the words after a git subcommand that can overwrite or remove, so a line main answers with
+#: such characters elsewhere (`ls *.py`, `kill -9 $(lsof -ti:3000)`) is answered here too.
+_SPELLS = re.compile(r"[$`*?\[\]{}]")
+_SPELLED_PROGRAMS = frozenset({"git", "tar", "gtar", "bsdtar", "rsync"})
+_GIT_OVERWRITERS = frozenset({"checkout", "switch", "reset", "restore", "stash", "clean", "worktree", "rm"})
+_GIT_OPTIONS_WITH_A_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+
+
+def _spelled_removing(detail: str) -> bool:
+    """Whether a git, tar or rsync command on the line has a spelled option name, a spelled git subcommand, or a
+    spelled word after a git subcommand that can overwrite or remove (see `_SPELLS`)."""
+    from server.services import terminal_policy as tp
+    try:
+        commands = tp._command_words(detail)
+    except Exception:  # noqa: BLE001 — a line the reader refuses is the unreadable rules' to judge
+        return False
+    for words in commands:
+        if not words or words[0].rsplit("/", 1)[-1].lower() not in _SPELLED_PROGRAMS:
+            continue
+        program, args, sub = words[0].rsplit("/", 1)[-1].lower(), list(words[1:]), None
+        if program == "git":
+            i = 0
+            while i < len(args) and args[i].startswith("-"):
+                i += 2 if args[i] in _GIT_OPTIONS_WITH_A_VALUE else 1
+            if any(a.startswith("-") and _SPELLS.search(a.split("=", 1)[0]) for a in args[:i]):
+                return True
+            if i < len(args):
+                sub = args[i]
+                if _SPELLS.search(sub):
+                    return True
+                args = args[i + 1:]
+        for word in args:
+            if word.startswith("-") and _SPELLS.search(word.split("=", 1)[0]):
+                return True
+            if sub is not None and sub.lower() in _GIT_OVERWRITERS and _SPELLS.search(word):
+                return True
+    return False
+
+
 def _removes_files(detail: str, rules) -> bool:
     """Whether the line may delete or remove files (design A): a word of `_REMOVES`, a removing long option, a
     checkout or switch that overwrites changes, or a delete rule. Read with quotes taken out (`R""M` is `rm` to bash);
-    a line the policy can't read that holds a `$` or a backquote counts too, as it may spell any program."""
+    a line the policy can't read that holds a `$` or a backquote counts too, as it may spell any program, and so
+    does a removing option or git subcommand spelled from `$`, a backquote, a glob or a brace (`_spelled_removing`)."""
     plain = re.sub(r"\$(?=['\"])|[\"'\\]", "", detail)
     options = (o.lower() for o in _LONG_OPTION.findall(plain))
     return bool(_REMOVES.search(plain) or rules & _DELETE_RULES or (_EXPANDS.search(detail) and _unreadable(detail))
+                or _spelled_removing(detail)
                 or (_CHECKOUT.search(plain) and _OVERWRITES.search(plain))
                 or any(o.startswith((*_REMOVING_OPTIONS, _RECURSIVE_UNLINK)) or (len(o) >= 2 and any(n.startswith(o) for n in _REMOVING_OPTIONS))
                        for o in options))
