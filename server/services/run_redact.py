@@ -1,15 +1,22 @@
 """Privacy retention for run debug detail. Clears ONLY the SENSITIVE + BULKY fields
 (system_prompt, injected_kb, injected_kb_sources, per-step args_full/result_raw) while
 keeping stats (scores, timings, summaries). Never deletes a run row. Shared by the boot
-sweep and the manual redact endpoints. Idempotent."""
+sweep and the manual redact endpoints. Idempotent.
+
+T1/T1b: an answer's copies kept for later turns (arslan_messages.tool_results: what its calls returned;
+native_turn: its turn as the model got it, turn context included) are run detail too: the sweep and
+"redact all" clear them as they clear a run's steps. The history then replays those turns by their
+outcome lines (arslan_messages.content), as before T1."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from server.db import session as db_session
-from server.db.models import Run, RunStep
+from server.db.models import ArslanMessage, Run, RunStep
+
+_KEPT_FOR_LATER = {"tool_results": None, "native_turn": None}
 
 _BULKY_STEP_KEYS = ("args_full", "result_raw")
 
@@ -45,6 +52,7 @@ async def redact_all() -> int:
             run.injected_kb_sources = None
         steps = (await db.execute(select(RunStep))).scalars().all()
         _scrub_steps(list(steps))
+        await db.execute(update(ArslanMessage).values(**_KEPT_FOR_LATER))
         await db.commit()
         return len(runs)
 
@@ -67,5 +75,6 @@ async def sweep(retention_days: int) -> int:
         if ids:
             steps = (await db.execute(select(RunStep).where(RunStep.run_id.in_(ids)))).scalars().all()
             _scrub_steps(list(steps))
+        await db.execute(update(ArslanMessage).where(ArslanMessage.timestamp < cutoff).values(**_KEPT_FOR_LATER))
         await db.commit()
         return len(runs)

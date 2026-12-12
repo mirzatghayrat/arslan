@@ -352,6 +352,12 @@ async def test_turn_two_starts_with_turn_ones_last_request_byte_for_byte(executi
     after = opening["messages"][len(last["messages"]):]
     assert after[0]["role"] == "assistant" and "07:40" in json.dumps(after[0])
     assert after[-1]["role"] == "user" and "which pier" in json.dumps(after[-1])
+    # and again a turn later, when turn 1's reply no longer ends the history (no cache marker on it): same bytes
+    second = len(sent)
+    _claude(monkeypatch, sent, [_end("Bring a coat.")])
+    await arslan.handle_user_message("t1b-same", "anything else?", lambda event: None)
+    last, opening = _unmarked(sent[second - 1]), _unmarked(sent[second])
+    assert opening["messages"][:len(last["messages"])] == last["messages"]
 
 
 async def test_another_model_gets_turn_one_as_text(execution_db, monkeypatch):
@@ -366,19 +372,48 @@ async def test_another_model_gets_turn_one_as_text(execution_db, monkeypatch):
     assert "pier nine" in opening and untrusted.DELIM_OPEN in opening
 
 
-async def test_a_memory_or_knowledge_change_sends_turn_one_as_text(execution_db, monkeypatch):
-    """Turn 1's request carried the memory and knowledge it was shown; once either store changed (an entry deleted,
-    paused or added, a collection), it is replayed as text, which never carries them."""
-    from server.db.models import Collection
+async def test_a_store_write_the_receipt_doesnt_hold_keeps_turn_one_native(execution_db, monkeypatch):
+    """Turn 1's receipt names what its context carried (here: nothing from the stores). A write it doesn't hold (a
+    collection, a chunk, a practice: after-turn extraction or another conversation) leaves it current: turn 2 still
+    reads it from the cache (max review of #1302: the store-wide digest sent it as text)."""
+    from server.db.models import Collection, KnowledgeChunk, Lesson
     sent: list[dict] = []
-    first = await _claude_turn_one(monkeypatch, "t1b-memory", sent)
+    first = await _claude_turn_one(monkeypatch, "t1b-unrelated", sent)
     async with execution_db() as db:
-        db.add(Collection(name="harbor docs"))
+        collection = Collection(name="harbor docs")
+        db.add(collection)
+        await db.flush()
+        db.add(KnowledgeChunk(collection_id=collection.id, source="harbor.md", chunk_index=0, text="tides"))
+        db.add(Lesson(situation="harbor", advice="check tides", polarity="do", source="detour", status="active"))
         await db.commit()
     _claude(monkeypatch, sent, [_end("From pier nine.")])
-    await arslan.handle_user_message("t1b-memory", "and from which pier?", lambda event: None)
-    opening = json.dumps(sent[first]["messages"])
-    assert '"tool_use"' not in opening and "sig-toolu_01" not in opening and "pier nine" in opening
+    await arslan.handle_user_message("t1b-unrelated", "and from which pier?", lambda event: None)
+    assert '"tool_use"' in json.dumps(sent[first]["messages"])
+
+
+@pytest.mark.parametrize("changed", ["card", "rules"])
+async def test_another_card_or_folder_rules_send_turn_one_as_text(execution_db, monkeypatch, changed):
+    """The project card and folder rules ride in each turn's context: a turn shown other ones than this turn's goes
+    as text, which never carries them (max review of #1302, P3)."""
+    from server.services import folder_rules
+    texts = {"card": ["Card: harbor project A", "Card: harbor project B"], "rules": ["Rule: be brief", "Rule: be long"]}
+    turn = {"n": 0}
+
+    async def with_card(facts):
+        return facts, texts["card"][turn["n"]] if changed == "card" else "Card: same"
+
+    async def for_turn(conversation_id):
+        return (texts["rules"][turn["n"]] if changed == "rules" else "Rule: same"), 0
+    monkeypatch.setattr(arslan, "_with_project_card", with_card)
+    monkeypatch.setattr(folder_rules, "for_turn", for_turn)
+    sent: list[dict] = []
+    first = await _claude_turn_one(monkeypatch, f"t1b-{changed}", sent)
+    turn["n"] = 1
+    _claude(monkeypatch, sent, [_end("From pier nine.")])
+    await arslan.handle_user_message(f"t1b-{changed}", "and from which pier?", lambda event: None)
+    opening = json.dumps(sent[first]["messages"], ensure_ascii=False)
+    assert '"tool_use"' not in opening and "pier nine" in opening
+    assert texts[changed][0] not in opening                 # turn 1's context doesn't come back
 
 
 async def test_a_result_past_the_stored_cap_keeps_the_turn_as_text(execution_db, monkeypatch):
@@ -419,10 +454,6 @@ async def test_over_the_budget_a_native_turn_goes_as_text_first(execution_db, mo
     """Native turns weigh more than their text replay (thinking blocks, JSON): over the budget, the oldest go to text
     before any tool result is dropped, and none is sent cut."""
     from server.orchestrator import turn_replay
-
-    async def unchanged():
-        return "stores-unchanged"        # read outside a turn here, where the turn's memory scope isn't bound
-    monkeypatch.setattr(turn_replay, "context_state", unchanged)
     sent: list[dict] = []
     await _claude_turn_one(monkeypatch, "t1b-budget", sent)
     await memory.add_message("t1b-budget", "user", "and from which pier?")
@@ -448,34 +479,348 @@ async def test_a_reply_with_the_host_footer_goes_as_text(execution_db, monkeypat
     assert "Sources: ferry.test" in row.display_content and row.native_turn is None
 
 
-@pytest.mark.parametrize("change", ["memory turned off", "another project", "cloud memory withdrawn",
-                                    "an entry deleted"])
-async def test_the_replay_state_changes_with_what_the_request_could_carry(execution_db, change):
-    """turn_replay.context_state: what decides the memory a turn's request carries; any change and the earlier
-    turns go as text. The task and run, new every turn, don't count."""
+# ── max review of #1302: the receipt, outside content, erase at rest, credentials ──────────────────────────────────
+
+@pytest.fixture
+async def receipt_world(execution_db):
+    """A memory entry, a knowledge chunk in the project's collection, a practice and a summary, all shown to one
+    turn, and that turn's receipt (turn_replay.turn_receipt), built as arslan._answer_context builds it."""
+    from dataclasses import replace
+
+    from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
+    from server.db.models import Collection, KnowledgeChunk, Lesson, Project
+    from server.orchestrator import turn_replay
+    from server.services import lessons, personal_context
+    from server.services.memory_migration import migrate_legacy_sync
+    from server.services.memory_repository import repository
+    async with execution_db.kw["bind"].begin() as conn:
+        await conn.run_sync(migrate_legacy_sync)
+    async with execution_db() as db:
+        collection = Collection(name="harbor docs")
+        db.add(collection)
+        await db.flush()
+        chunk = KnowledgeChunk(collection_id=collection.id, source="harbor.md", chunk_index=0, text="Pier nine opens 07:00")
+        lesson = Lesson(situation="ferry questions", advice="give the pier", polarity="do", source="detour",
+                        status="active")
+        summary = ArslanSummary(conversation_id="world", summary="Earlier: ferries.", up_to_message_id=1)
+        db.add_all([chunk, lesson, summary, Project(id="harbor", name="Harbor", collection_ids=[collection.id])])
+        await db.commit()
+        ids = {"chunk": chunk.id, "lesson": lesson.id, "summary": summary.id, "collection": collection.id}
+        chunk_row = (chunk.id, chunk.source, chunk.text)
+        lesson_line = [lesson.id, turn_replay._hash(lesson.id, lessons.render(lesson))]
+        summary_ref = ("world", summary.id, summary.updated_at.isoformat())
+    async with repository() as repo:
+        entry = await repo.create(MemoryWrite(content="Prefers window seats on ferries",
+                                              scope=MemoryScope(kind="global", id=None)), MemoryActor(origin="user"))
+    scope = personal_context.TaskMemoryContext(task_id="t", run_id="r", model_is_local=True, project_id="harbor",
+                                               source_message_id=1)
+    with personal_context.bind(scope):
+        personal = await personal_context.assemble("window seats ferries", context=scope)
+        assert any(ref.id == entry["id"] for ref in personal.receipt.used)
+        receipt = await turn_replay.turn_receipt(personal=personal, card="Card: harbor", rules="Rules: brief",
+                                                 chunks=[chunk_row], summary_ref=summary_ref)
+    receipt["lessons"] = [lesson_line]
+    return {"receipt": receipt, "scope": scope, "entry": entry, "ids": ids, "db": execution_db,
+            "replace": replace}
+
+
+@pytest.mark.parametrize("change, still_current", [
+    ("nothing", True), ("another memory entry saved", True), ("entry paused", False), ("entry text edited", False),
+    ("entry expired", False), ("entry past review", False), ("sensitivity tightened", False),
+    ("use policy tightened", False), ("memory turned off", False), ("chunk id reused", False),
+    ("chunk left the project", False), ("practice stale", False), ("practice edited", False),
+    ("summary cleared", False), ("another card", False), ("other folder rules", False),
+])
+async def test_a_native_turn_is_current_while_its_own_receipt_is(receipt_world, change, still_current):
+    from datetime import datetime, timedelta
+
+    from sqlalchemy import delete, update
+
+    from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
+    from server.db.models import KnowledgeChunk, Lesson, MemoryEntry, MemoryRevision, Project
     from server.orchestrator import turn_replay
     from server.services import personal_context
-    from server.services.personal_context import TaskMemoryContext
-    base = TaskMemoryContext(task_id="t1", run_id="r1", conversation_id="c", cloud_memory_allowed=True)
-    with personal_context.bind(base):
-        before = await turn_replay.context_state()
-    with personal_context.bind(TaskMemoryContext(task_id="t2", run_id="r2", conversation_id="c",
-                                                 cloud_memory_allowed=True)):
-        assert await turn_replay.context_state() == before            # a new turn alone changes nothing
-    after = {"memory turned off": dict(no_memory=True), "another project": dict(project_id="p2"),
-             "cloud memory withdrawn": dict(cloud_memory_allowed=False)}.get(change)
-    if after is None:
-        from server.db.companion_models import MemoryStoreState
-        async with execution_db() as db:
-            state = await db.get(MemoryStoreState, 1)
-            if state is None:
-                db.add(MemoryStoreState(id=1, instance_id="i", deletion_epoch=1))
-            else:
-                state.deletion_epoch += 1
-            await db.commit()
-        context = base
+    from server.services.memory_repository import repository
+    world, entry_id = receipt_world, receipt_world["entry"]["id"]
+    receipt, scope, ids = world["receipt"], world["scope"], world["ids"]
+    now = dict(receipt)
+    entry_change = {"entry paused": {"status": "paused"},
+                    "entry expired": {"expires_at": datetime.utcnow() - timedelta(days=1)},
+                    "entry past review": {"review_at": datetime.utcnow() - timedelta(days=1)},
+                    "sensitivity tightened": {"sensitivity": "secret"},
+                    "use policy tightened": {"use_policy": "never"}}.get(change)
+    async with world["db"]() as db:
+        if entry_change:
+            await db.execute(update(MemoryEntry).where(MemoryEntry.id == entry_id).values(**entry_change))
+        elif change == "entry text edited":
+            current = await db.get(MemoryEntry, entry_id)
+            await db.execute(update(MemoryRevision).where(MemoryRevision.id == current.current_revision_id)
+                             .values(content="Prefers aisle seats on ferries"))
+        elif change == "chunk id reused":
+            await db.execute(update(KnowledgeChunk).where(KnowledgeChunk.id == ids["chunk"])
+                             .values(source="other.md", text="Another document's words"))
+        elif change == "chunk left the project":
+            await db.execute(update(Project).where(Project.id == "harbor").values(collection_ids=[]))
+        elif change == "practice stale":
+            await db.execute(update(Lesson).where(Lesson.id == ids["lesson"]).values(status="stale"))
+        elif change == "practice edited":
+            await db.execute(update(Lesson).where(Lesson.id == ids["lesson"]).values(advice="give the time"))
+        elif change == "summary cleared":
+            await db.execute(delete(ArslanSummary).where(ArslanSummary.id == ids["summary"]))
+        await db.commit()
+    if change == "another memory entry saved":
+        async with repository() as repo:
+            await repo.create(MemoryWrite(content="Likes harbor walks", scope=MemoryScope(kind="global", id=None)),
+                              MemoryActor(origin="user"))
+    if change == "memory turned off":
+        scope = world["replace"](scope, no_memory=True)
+    if change == "another card":
+        now["card"] = turn_replay._hash("Card: another project")
+    if change == "other folder rules":
+        now["rules"] = turn_replay._hash("Rules: long")
+    with personal_context.bind(scope):
+        assert await turn_replay.receipt_current(receipt, now) is still_current
+
+
+def _native_row(receipt: dict, text: str) -> str:
+    from server.orchestrator import turn_replay
+    return json.dumps({"v": turn_replay.VERSION, "protocol": "anthropic", "endpoint": "e", "receipt": receipt,
+                       "outside": False, "off_list": False,
+                       "messages": [{"role": "user", "content": text}, {"role": "assistant", "content": "ok"}]})
+
+
+async def test_deleting_a_memory_erases_the_turns_that_carried_it_at_rest(receipt_world):
+    """P1-2: Delete takes the memory's text out of every turn kept for native replay whose receipt holds it (and out of
+    stored tool results that kept a memory tool's call); a turn whose receipt doesn't hold it stays."""
+    from arslan.companion.memory import MemoryActor
+    from server.services.memory_repository import repository
+    world = receipt_world
+    entry = world["entry"]
+    other = dict(world["receipt"], memory={"instance": None, "items": []}, summary=None)
+    results = json.dumps({"v": 1, "calls": [{"line": "- memory_note: ok", "tool": "memory_note", "body": None,
+                                             "outside": False}], "more": 0, "outside": False})
+    async with world["db"]() as db:
+        held = ArslanMessage(conversation_id="world", role="arslan", content="a",
+                             native_turn=_native_row(world["receipt"], "Prefers window seats on ferries"))
+        kept = ArslanMessage(conversation_id="world", role="arslan", content="b", native_turn=_native_row(other, "x"))
+        noted = ArslanMessage(conversation_id="world", role="arslan", content="c", tool_results=results)
+        db.add_all([held, kept, noted])
+        await db.commit()
+        rows = (held.id, kept.id, noted.id)
+    async with repository() as repo:
+        await repo.delete_entry(entry["id"], entry["version"], MemoryActor(origin="user"))
+    async with world["db"]() as db:
+        held, kept, noted = [await db.get(ArslanMessage, row) for row in rows]
+    assert held.native_turn is None and kept.native_turn is not None and noted.tool_results is None
+
+
+@pytest.mark.parametrize("native", [True, False])
+async def test_what_a_memory_tool_returned_never_reaches_a_later_turn(execution_db, monkeypatch, native):
+    """P1-1: memory_note's listing hands stored memory to this turn's model only; neither the text replay nor the
+    native one carries it to turn 2, so deleting the entry leaves no copy behind."""
+    from arslan.llm import param_heal
+    from server.orchestrator import turn_replay
+    from server.registry import executors
+
+    class _Notes:
+        async def execute(self, args):
+            return {"ok": True, "entries": [{"id": "m1", "content": "Private note: allergic to shellfish"}]}
+    if not native:
+        monkeypatch.setattr(turn_replay, "_provider_target", lambda adapter: None)
+    param_heal.forget()
+    sent: list[dict] = []
+    reply = {"role": "assistant", "stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1},
+             "content": [{"type": "tool_use", "id": "toolu_n", "name": "memory_note",
+                          "input": {"action": "list", "set": "about_you"}}]}
+    _claude(monkeypatch, sent, [reply, _end("Noted.")])
+    monkeypatch.setitem(executors.EXECUTORS, "memory_note", _Notes())
+
+    async def tools():
+        return [{"key": "memory_note", "description": "notes"}]
+    monkeypatch.setattr(arslan, "_arslan_tools", tools)
+    await arslan.handle_user_message("t1b-notes", "what do you know?", lambda event: None)
+    assert "shellfish" in json.dumps(sent[-1])                    # turn 1 itself saw it
+    first = len(sent)
+    _claude(monkeypatch, sent, [_end("Fine.")])
+    monkeypatch.setattr(arslan, "_arslan_tools", tools)
+    await arslan.handle_user_message("t1b-notes", "thanks", lambda event: None)
+    assert "shellfish" not in json.dumps(sent[first:])
+
+
+async def test_a_turn_that_searched_other_conversations_is_not_stored_natively(execution_db, monkeypatch):
+    """capture's own check (turn_tools._carried): a turn with a call that carries other conversations' words is never
+    kept for native replay, even when its result is short and on the list."""
+    from arslan.llm import param_heal
+    from server.registry import executors
+
+    class _Search:
+        async def execute(self, args):
+            return {"ok": True, "results": [{"snippet": "from another chat"}]}
+    param_heal.forget()
+    sent: list[dict] = []
+    reply = {"role": "assistant", "stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1},
+             "content": [{"type": "tool_use", "id": "toolu_s", "name": "conversation_search", "input": {"q": "x"}}]}
+    _claude(monkeypatch, sent, [reply, _end("Found it.")])
+    monkeypatch.setitem(executors.EXECUTORS, "conversation_search", _Search())
+
+    async def tools():
+        return [{"key": "conversation_search", "description": "search"}]
+    monkeypatch.setattr(arslan, "_arslan_tools", tools)
+    await arslan.handle_user_message("t1b-search", "find it", lambda event: None)
+    async with execution_db() as db:
+        row = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-search",
+                                                            ArslanMessage.role == "arslan"))).scalars().one()
+    assert row.native_turn is None
+
+
+async def _turn_two_outside(execution_db, monkeypatch, cid, **turn_one) -> dict:
+    """Turn 2's own stored flags, after a turn 1 (on Claude's native path) shaped by `turn_one`."""
+    from arslan.llm import param_heal
+    param_heal.forget()
+    sent: list[dict] = []
+    if turn_one.pop("web", False):
+        _claude(monkeypatch, sent, [_use("toolu_01", "https://ferry.test/a"), _end("Read it.")])
     else:
-        context = TaskMemoryContext(task_id="t3", run_id="r3", conversation_id="c",
-                                    **{"cloud_memory_allowed": True, **after})
-    with personal_context.bind(context):
-        assert await turn_replay.context_state() != before
+        _claude(monkeypatch, sent, [_end("Read it.")])
+    await arslan.handle_user_message(cid, "read this", lambda event: None, **turn_one)
+    first = len(sent)
+    _claude(monkeypatch, sent, [_end("Sure.")])
+    await arslan.handle_user_message(cid, "thanks", lambda event: None)
+    assert '"role": "assistant"' in json.dumps(sent[first]["messages"][:2])       # turn 1 went natively
+    async with execution_db() as db:
+        rows = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == cid,
+                                                             ArslanMessage.role == "arslan")
+                                 .order_by(ArslanMessage.id))).scalars().all()
+    return json.loads(rows[-1].native_turn)
+
+
+async def test_a_turn_sending_an_attachment_turn_natively_starts_marked(execution_db, monkeypatch):
+    """P1-3: turn 1's request carried an attachment; turn 2 sends it again natively, so it read outside content too."""
+    flags = await _turn_two_outside(execution_db, monkeypatch, "t1b-attach",
+                                    attached_context="Attached page: the ferry leaves at 07:40")
+    assert flags["outside"] is True
+
+
+async def test_with_the_tool_summary_off_a_native_turn_still_marks_the_next(execution_db, monkeypatch):
+    """P1-3: with ARSLAN_TURN_TOOL_SUMMARY=off no tool results are stored as text, but the native turn carries the
+    page, and its own flag marks the turn that sends it."""
+    monkeypatch.setenv("ARSLAN_TURN_TOOL_SUMMARY", "off")
+    flags = await _turn_two_outside(execution_db, monkeypatch, "t1b-off", web=True)
+    assert flags["outside"] is True
+
+
+def test_an_outside_result_past_the_kept_lines_still_marks_the_replay():
+    """P1-3: only the first STORED_LINES calls keep a line, but the outside flag is over every call: a page read at
+    call 101 marks the turn that replays the others' results."""
+    trace = [{"tool": "list_dir", "args": {"path": f"/tmp/d{i}"}, "result": {"ok": True}, "sent": f"entries {i}"}
+             for i in range(turn_tools.STORED_LINES)]
+    trace.append({"tool": "web_extract", "args": {"url": "https://ferry.test/late"}, "result": {"ok": True},
+                  "sent": "late page"})
+    stored = turn_tools.results(trace, outside=False)
+    assert json.loads(stored)["outside"] is True
+    history = [{"role": "assistant", "content": turn_tools.render(stored)}]
+    assert turn_tools.carried_outside(history)
+
+
+async def test_a_call_the_credential_screen_refused_keeps_its_turn_out_of_native_replay(execution_db, monkeypatch):
+    """P2: tool_loop._admit refuses a call whose arguments carry a credential, but the model's message still holds
+    them: the turn is not kept for native replay, so they are never stored."""
+    from arslan.llm import param_heal
+    param_heal.forget()
+    sent: list[dict] = []
+    secret = {"role": "assistant", "stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1},
+              "content": [{"type": "tool_use", "id": "toolu_c", "name": "web_extract",
+                           "input": {"url": "https://ferry.test/a", "password": "fixture-" + "x" * 12}}]}
+    _claude(monkeypatch, sent, [secret, _end("I can't send that.")])
+    await arslan.handle_user_message("t1b-cred", "log in", lambda event: None)
+    async with execution_db() as db:
+        row = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-cred",
+                                                            ArslanMessage.role == "arslan"))).scalars().one()
+    assert row.native_turn is None
+    assert "fixture-" not in (row.tool_results or "")
+
+
+def test_a_result_with_a_credential_keeps_no_body():
+    token = "Bearer " + "f1xture" * 4
+    trace = [{"tool": "read_file", "args": {"path": "/tmp/notes.txt"}, "result": {"ok": True},
+              "sent": f"config: {token}"}]
+    rows = json.loads(turn_tools.results(trace))["calls"]
+    assert rows[0]["body"] is None and token not in json.dumps(rows)
+
+
+async def test_retention_and_redact_all_clear_what_answers_kept_for_later(execution_db):
+    """P2: an answer's kept tool results and native turn are run detail: the retention sweep clears them past the
+    window, "redact all" clears them all."""
+    from datetime import datetime, timedelta
+
+    from server.services import run_redact
+    async with execution_db() as db:
+        old = ArslanMessage(conversation_id="keep", role="arslan", content="a", tool_results="{}", native_turn="{}",
+                            timestamp=datetime.utcnow() - timedelta(days=40))
+        new = ArslanMessage(conversation_id="keep", role="arslan", content="b", tool_results="{}", native_turn="{}")
+        db.add_all([old, new])
+        await db.commit()
+        ids = (old.id, new.id)
+    await run_redact.sweep(30)
+    async with execution_db() as db:
+        old, new = [await db.get(ArslanMessage, row) for row in ids]
+    assert (old.tool_results, old.native_turn) == (None, None) and new.native_turn == "{}" and new.tool_results
+    await run_redact.redact_all()
+    async with execution_db() as db:
+        new = await db.get(ArslanMessage, ids[1])
+    assert (new.tool_results, new.native_turn) == (None, None)
+
+
+async def test_undoing_the_turn_that_taught_a_memory_erases_the_turns_that_carried_it(receipt_world):
+    """P1-2: undo (forget_turns) takes back an entry the undone turn taught: every kept turn whose receipt holds it goes."""
+    from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
+    from server.services.memory_repository import repository
+    world = receipt_world
+    async with repository() as repo:
+        taught = await repo.create(MemoryWrite(content="Takes the early ferry", scope=MemoryScope(kind="global")),
+                                   MemoryActor(origin="user", conversation_id="world", source_message_id=77))
+    receipt = dict(world["receipt"], memory={"instance": None, "items": [[taught["id"], taught["version"], "h"]]})
+    async with world["db"]() as db:
+        held = ArslanMessage(conversation_id="world", role="arslan", content="a",
+                             native_turn=_native_row(receipt, "Takes the early ferry"))
+        db.add(held)
+        await db.commit()
+        row = held.id
+    async with repository() as repo:
+        assert await repo.forget_turns("world", {77}, set()) == 1
+    async with world["db"]() as db:
+        assert (await db.get(ArslanMessage, row)).native_turn is None
+
+
+async def test_a_backup_restore_erases_every_kept_turn(execution_db):
+    """P1-2: a restore clears every summary and run prompt; it clears every kept turn and kept result too."""
+    from server.services.memory_migration import migrate_legacy_sync
+    from server.services.memory_restore import mark_restored_sync
+    async with execution_db() as db:
+        db.add(ArslanMessage(id=401, conversation_id="old", role="arslan", content="a", tool_results="{}",
+                             native_turn="{}"))
+        await db.commit()
+    async with execution_db.kw["bind"].begin() as connection:
+        await connection.run_sync(migrate_legacy_sync)
+        await connection.run_sync(mark_restored_sync)
+    async with execution_db() as db:
+        row = await db.get(ArslanMessage, 401)
+    assert (row.tool_results, row.native_turn) == (None, None)
+
+
+async def test_a_turn_whose_own_message_is_kept_from_the_history_never_goes_natively(execution_db, monkeypatch):
+    """A turn's stored messages start with its own user message; where that message isn't in the history (a deleted
+    memory's source is kept from any model), the turn must not be tagged onto whatever message comes before it."""
+    from server.orchestrator import turn_replay
+    sent: list[dict] = []
+    await memory.add_message("t1b-own", "user", "an older question nobody answered")
+    await _claude_turn_one(monkeypatch, "t1b-own", sent)
+    assert any(turn_replay.NATIVE in m for m in (await memory.assemble_working_context("t1b-own"))["history"])
+    async with execution_db() as db:
+        own = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "t1b-own",
+                                                            ArslanMessage.content == "when is the first ferry?")
+                                )).scalars().one()
+        await db.delete(own)
+        await db.commit()
+    history = (await memory.assemble_working_context("t1b-own"))["history"]
+    assert not any(turn_replay.NATIVE in m for m in history)

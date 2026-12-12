@@ -866,14 +866,14 @@ async def run_native(**kwargs) -> dict:
     this_run = param_heal.Run()
     this_turn = param_heal.TURN.set(this_run)
     try:
-        from server.orchestrator import turn_replay
-        state.context_state = await turn_replay.context_state()
         result = await _run_native(request, state)
         if isinstance(result, dict):
             result["external_seen"] = _untrusted.external_seen()
             # T1b: the turn's native messages for the next turns' replay (None where it can't be replayed)
-            result["native_turn"] = (turn_replay.capture(state, state.final_reply)
-                                     if result.get("final") and not result.get("escalation") else None)
+            from server.orchestrator import turn_replay
+            result["native_turn"] = (await turn_replay.capture(
+                request, state, outside=result["external_seen"], known_local=_untrusted.known_local())
+                if result.get("final") and not result.get("escalation") else None)
             _learn_after(request, state, result)
         return result
     except BudgetExceeded as stopped:
@@ -1059,8 +1059,17 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     # handled call. It is rendered per request (_render_request); compaction
     # evicts whole call groups.
     current_request = trajectory.request(user_content)
-    # T1b: earlier turns natively where this model ran them, else as text (turn_replay)
+    # T1b: earlier turns natively where this model ran them and their receipt is current, else as text (turn_replay);
+    # a turn sent natively carries what it took in, so this one starts marked as that one ended
     from server.orchestrator import turn_replay
+    history = await turn_replay.current(history, request.turn_receipt)
+    outside, off_list, outside_text = turn_replay.marks(history, a)
+    if outside or off_list:
+        from server.orchestrator import untrusted as _untrusted
+        if outside:
+            _untrusted.mark_external(outside_text)
+        if off_list:
+            _untrusted.mark_off_the_list()
     convo: list[dict] = turn_replay.expand(history, a) + [current_request]
     # 0.1.52 S5: practices learned before that match this request ride in the status
     # block (never the system prompt). Host turns only; recall applies memory's permissions.

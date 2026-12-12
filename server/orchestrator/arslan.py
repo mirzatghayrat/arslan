@@ -965,6 +965,7 @@ class _AnswerContext:
     stored_history: tuple = ()
     picture_model: str = ""     # D4: the model this turn's pictures go to, a refusal remembered by (`_picture_model`)
     earlier_text: str | None = None     # D4: a picture of an earlier turn went in (outside content), and its text
+    receipt: dict | None = None     # T1b: turn_replay.turn_receipt
 
 
 #: The dispatch sent an error frame instead of a reply: the turn ends with nothing stored.
@@ -979,6 +980,7 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
         conversation_id, budget=await memory.turn_budget(conversation_id, has_images=bool(images)))
     from server.services import personal_context
     traced = False
+    personal = None
     if personal_context.current() is not None:
         personal = await personal_context.assemble(user_message)
         facts = personal.text
@@ -990,9 +992,12 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
     # K3: the knowledge found for this request, like everything else per turn, goes in the turn's
     # reference block, never the system prompt.
     kb_block = ""
+    chunks = None
     try:
         from server.services import knowledge as _knowledge
+        _knowledge.RETURNED.set(None)
         _kb = await _knowledge.retrieve_scoped(user_message, spawn_id=None, used_ref=conversation_id)
+        chunks = _knowledge.RETURNED.get()
         kb_block = _knowledge.knowledge_block(_kb)
     except Exception as exc:  # noqa: BLE001 — retrieval is never fatal
         logger.warning("arslan kb retrieve failed (non-fatal): %s", exc)
@@ -1016,9 +1021,16 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
     history, resent, earlier = _history_pictures(stored, budget, folders,
                                                  as_text=pasted_images.refused(conversation_id, picture_model))
     ctx = {**ctx, "history": [*history, *current]}
+    # T1b: what this context carried from the stores, for the native replay of this turn and the earlier ones
+    from server.orchestrator import turn_replay
+    # Knowledge in the block that can't be named by chunk (a retrieval that didn't say): no receipt, so no replay.
+    receipt = None if kb_block and chunks is None else await turn_replay.turn_receipt(
+        personal=personal, card=card, rules=rules, chunks=chunks if kb_block else (),
+        summary_ref=ctx.get("summary_ref"))
     return _AnswerContext(ctx=ctx, system=system, context=context, llm_user=llm_user, kb_block=kb_block, card=card,
                           traced=traced, rule_files=rule_files, rules=rules, resent=tuple(resent),
-                          stored_history=tuple(stored), picture_model=picture_model, earlier_text=earlier)
+                          stored_history=tuple(stored), picture_model=picture_model, earlier_text=earlier,
+                          receipt=receipt)
 
 
 async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventSink, turn: _AnswerContext, *,
@@ -1069,6 +1081,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             system=system,
             user_content=user_content,
             history=ctx["history"][:-1] if history is None else history,
+            turn_receipt=turn.receipt,
             emit=emit,
             on_chunk=lambda c: emit({"type": "stream_chunk", "content": c}),
             resolve_tools=_side_tools if side else _quick_tools if narrow else _arslan_tools,
@@ -1235,8 +1248,9 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
             tool_results=turn_tools.results(result.get("tool_trace"), outside=result.get("external_seen") is True),
             native_turn=result.get("native_turn"))     # T1b: the same turn as the model saw it (turn_replay)
     else:
+        native = result.get("native_turn") if full else None
         msg_id = await memory.add_message(conversation_id, "arslan", full,
-                                          native_turn=result.get("native_turn") if full else None)
+                                          **({"native_turn": native} if native else {}))
     # S3-M3 Task 5 seam choice: the answer turn's usage rides the stream_end the body
     # ALREADY emits (one frame shape for dispatch + answer, no extra answer_usage frame).
     # _handle_answer_body runs inside the host Run's usage_sink.collecting()

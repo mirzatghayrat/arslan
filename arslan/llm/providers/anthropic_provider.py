@@ -324,7 +324,11 @@ class AnthropicProvider(BaseLLMProvider):
                         {"type": "tool_use", "id": c["id"], "name": c["name"], "input": _tool_input(c)}
                         for c in calls]]))
                 else:
-                    turns.append(("assistant", m.get("content") or ""))
+                    # T1b: always one text block, as breakpoint ② renders the history's last reply, so a reply sent
+                    # with the marker in one turn is the same bytes, unmarked, in the next (turn_replay)
+                    text = m.get("content") or ""
+                    turns.append(("assistant", [{"type": "text", "text": text}] if isinstance(text, str) and text
+                                  else text))
             elif role == "tool" and m.get("_synthetic"):
                 text = f"Automatic pre-search (not requested by you) — RESULT for {m['name']}:\n{m['content']}"
                 turns.append(("user", [{"type": "text", "text": text}, *_translate(m.get("_images") or [])]))

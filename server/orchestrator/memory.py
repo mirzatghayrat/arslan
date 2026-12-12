@@ -229,7 +229,7 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
     remaining = budget - estimate_tokens(summary)
     # T1b: the turns that may go natively, byte for byte, to the model that ran them (turn_replay): answer index ->
     # (the turn's first message, its stored messages, what they weigh past its text replay).
-    natives = await _natives(msgs, history)
+    natives = _natives(msgs, history)
     # T1: over the budget, the oldest turns go to their text replay first (T1b), then lose their tool results, oldest
     # call first (their outcome lines stay); only then, as before, the oldest messages. Compaction after the turn
     # (maybe_compact) usually comes first, at 75%.
@@ -285,28 +285,30 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
         for owner in dict.fromkeys([conversation_id, *(m.conversation_id for m in used), *(c for c, _ in summaries)]):
             runtime.register_history(owner, [m.id for m in used if m.conversation_id == owner],
                                      [ref for c, ref in summaries if c == owner])
-    return {"summary": summary, "history": bounded, "truncated": truncated,
+    # T1b: the summary this turn's context carries, as its receipt names it (turn_replay.turn_receipt)
+    summary_ref = (summ.conversation_id, summ.id, summ.updated_at.isoformat() if summ.updated_at else None) \
+        if summ and summary else None
+    return {"summary": summary, "history": bounded, "truncated": truncated, "summary_ref": summary_ref,
             "budget_mode": "estimated_text_tokens"}
 
 
-async def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
-    """T1b: each answer whose turn may be replayed natively (turn_replay.parsed: stored, and the memory and knowledge
-    stores as they were then): answer index -> (its turn's first message, the stored messages, their estimated tokens
-    past the text replay of that turn's messages). A turn's messages are its user message, the messages sent while it
-    ran (K9b, `run_id` set) and the answer; any other message among them and it goes as text."""
+def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
+    """T1b: each answer whose turn may be replayed natively (turn_replay.parsed: stored; whether its receipt is current
+    is checked when the turn opens, turn_replay.current): answer index -> (its turn's first message, the stored
+    messages, their estimated tokens past the text replay of that turn's messages). A turn's messages are its user
+    message (the one its receipt names) and the messages sent while it ran (K9b, `run_id` set) and the answer; any
+    other message among them, or its own one not in the history (a deleted memory's source, kept from any model), and
+    it goes as text."""
     from server.orchestrator import turn_replay
-    if not any(getattr(m, "native_turn", None) for m in msgs):
-        return {}
-    state = await turn_replay.context_state()
     out: dict[int, tuple[int, dict, int]] = {}
     for index, m in enumerate(msgs):
-        native = turn_replay.parsed(getattr(m, "native_turn", None), state) if m.role != "user" else None
+        native = turn_replay.parsed(getattr(m, "native_turn", None)) if m.role != "user" else None
         if native is None:
             continue
         start = index - 1
         while start >= 0 and msgs[start].role == "user" and getattr(msgs[start], "run_id", None) is not None:
             start -= 1
-        if start < 0 or msgs[start].role != "user":
+        if start < 0 or msgs[start].role != "user" or msgs[start].id != native["receipt"].get("user_message_id"):
             continue
         text = sum(estimate_tokens(history[i]["content"]) for i in range(start, index + 1))
         out[index] = (start, native, max(0, turn_replay.size(native) - text))
