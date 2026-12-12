@@ -20,6 +20,10 @@ import os
 import hashlib
 import secrets
 import stat
+import subprocess
+import threading
+import time
+import fnmatch
 
 import logging
 from contextvars import ContextVar
@@ -43,11 +47,12 @@ MAX_READ_CHARS = 40_000        # one file into context, tail-truncated
 MAX_ENTRIES = 400              # directory listing
 MAX_MATCHES = 60               # search hits
 MAX_SEARCH_FILE_BYTES = 2_000_000
-# The green ring spans real user folders — Documents can be gigabytes. Unlike the
-# old single-workspace search (small dir), this MUST be bounded or it hangs. A file
-# budget caps the walk; the skip-list prunes traversal bombs that are never what a
-# person means by "search my documents".
-MAX_SEARCH_FILES = 4000
+# The green ring spans real user folders — Documents can be gigabytes, so a search MUST be bounded or it hangs.
+# beta.4: by a budget per call (time, and bytes of text read), no longer by one file count shared by every folder;
+# a search that spends it says where it stopped (`complete: false`). The skip-list prunes traversal bombs that are
+# never what a person means by "search my documents".
+SEARCH_SECONDS = 10.0
+MAX_SEARCH_BYTES = 200_000_000
 _SKIP_DIRS = frozenset({
     "node_modules", ".git", ".hg", ".svn", "__pycache__", ".venv", "venv",
     "site-packages", "Library", ".Trash", ".cache", "DerivedData", ".npm",
@@ -610,66 +615,219 @@ class ListDirExecutor:
 
 
 class SearchFilesExecutor:
-    """Plain-substring search across every readable folder's text files."""
+    """Plain-substring search, as Claude Code's Grep: in `path` (a folder or a file), else in the conversation's
+    working folder first and then the other readable folders; `glob` keeps the file names that match.
+
+    beta.4: the working folder used to come last, after Desktop, Documents and Downloads, under one global cap of
+    4000 files, so a big ~/Documents used the cap up and a string that is in the working folder came back as no match
+    with only `truncated: true`. Now each call has a time and size budget (`SEARCH_SECONDS`, `MAX_SEARCH_BYTES`), and
+    a search that stopped early says `complete: false` and where it stopped, so no match is never read as absence.
+
+    ripgrep, when installed, only lists candidate files faster (`_rg_candidates`); every file is still judged and read
+    here exactly as the walk's are (`_search_file`), so the read rules are the same whichever lists them."""
     key = "search_files"
 
     async def execute(self, args: dict) -> dict:
         query = (args.get("query") or "").strip()
         if not query:
             return {"ok": False, "error": "query is required"}
-        roots, _ws = await _read_ctx()
+        glob = args.get("glob")
+        glob = glob.strip() if isinstance(glob, str) and glob.strip() else None
+        roots, base = await _read_ctx()
         if not roots:
             return {"ok": False,
                     "error": "nothing is readable — default read is off and no "
                              "workspace is set"}
-        matches: list[dict] = []
-        truncated = False
-        scanned = 0
-        # SBX-5b: other apps' listed private data is never searched (no card: a search names no one folder). Read once.
+        # SBX-5b: other apps' listed private data is never searched (no card: a search is not a click on one folder).
         from server.services import command_sandbox
         app_data = command_sandbox.app_data_folders()
-        skipped = {folder for _, folder in app_data}
         own = command_sandbox.arslan_protected()             # #1131: nor Arslan's own data; each file is checked too
-        for root in roots:
-            if truncated:
+        raw = args.get("path")
+        if isinstance(raw, str) and raw.strip():
+            try:
+                tops = [resolve_for_read(raw, roots, base=base, app_data=app_data)]
+            except (PathEscape, SecretFile) as exc:          # AppData is a PathEscape
+                return _refusal(exc)
+            if not tops[0].exists():
+                return {"ok": False, "error": f"not found: {_home_rel(tops[0])}"}
+        else:
+            # The working folder first (where "the code" or "the project" is), then the rest of what is readable.
+            tops = ([base] if base is not None and any(workspace_paths._contained(base, r) for r in roots) else [])
+            tops += [r for r in roots if r not in tops]
+        result = await asyncio.to_thread(_search, query, glob, tops, roots, app_data, own)
+        return {"ok": True, "query": query, **({"glob": glob} if glob else {}), **result}
+
+
+def _glob_patterns(glob: str) -> list[str]:
+    """`*.{py,ts}` → `*.py`, `*.ts` (one level of braces, as people write them); several may be given with spaces."""
+    out: list[str] = []
+    for part in glob.split():
+        head, sep, rest = part.partition("{")
+        body, sep2, tail = rest.partition("}")
+        if sep and sep2:
+            out += [head + alt + tail for alt in body.split(",")]
+        else:
+            out.append(part)
+    return out
+
+
+def _glob_ok(patterns: list[str] | None, rel: str) -> bool:
+    """ripgrep's rule: a pattern with no `/` matches the file name anywhere; one with `/` the path from the top."""
+    if not patterns:
+        return True
+    name = rel.rsplit("/", 1)[-1]
+    for pat in patterns:
+        if "/" in pat:
+            if fnmatch.fnmatchcase(rel, pat.removeprefix("**/")) or fnmatch.fnmatchcase(rel, pat):
+                return True
+        elif fnmatch.fnmatchcase(name, pat):
+            return True
+    return False
+
+
+def _rg_binary() -> str | None:
+    """ripgrep, when the Mac has it (Homebrew's or on PATH); None: the walk."""
+    import shutil
+    return shutil.which("rg") or next((p for p in ("/opt/homebrew/bin/rg", "/usr/local/bin/rg")
+                                       if os.access(p, os.X_OK)), None)
+
+
+def _skipped_dir(name: str) -> bool:
+    """The folders no search walks: traversal bombs, build and dependency folders, and every dot-folder."""
+    return name in _SKIP_DIRS or name.startswith(".")
+
+
+def _walk_candidates(top: Path, patterns, deadline: float, skip_tops, skipped, own):
+    """Every file under `top` the search may read, in a fixed order (folders and names sorted), or None once out of
+    time. A link to a folder is not followed (os.walk's default); a link to a file is judged by `_search_file`."""
+    for dirpath, dirnames, filenames in os.walk(top):
+        if time.monotonic() > deadline:
+            yield None
+            return
+        here = Path(dirpath)
+        dirnames[:] = sorted(d for d in dirnames
+                             if not _skipped_dir(d) and here / d not in skipped and here / d not in skip_tops
+                             and not workspace_paths.is_arslan_data(here / d, own))
+        for name in sorted(filenames):
+            path = here / name
+            if _glob_ok(patterns, path.relative_to(top).as_posix()):
+                yield path
+
+
+def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, skip_tops, skipped, own):
+    """ripgrep's list of files under `top` that hold `query`, in path order, or None once out of time. Names only:
+    nothing ripgrep read is shown. Each name is held to the walk's rules here (a skipped or dot-folder on the way, a
+    folder searched already, the glob) and then judged and read by `_search_file`, so ripgrep finds no more than the
+    walk could; it is told the same skips only to be fast. Run outside the commands sandbox, as Arslan's own reads
+    are (this module is the boundary for them, module docstring)."""
+    cmd = [rg, "--files-with-matches", "--fixed-strings", "--text", "--hidden", "--no-ignore", "--no-messages",
+           "--no-config", "--sort", "path", "--max-filesize", str(MAX_SEARCH_FILE_BYTES)]
+    for d in sorted(_SKIP_DIRS):
+        cmd += ["--glob", f"!{d}"]
+    for pat in patterns or ():
+        cmd += ["--glob", pat]
+    cmd += ["--regexp", query, "--", str(top)]
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            env={"PATH": os.environ.get("PATH", ""), "LC_ALL": "C"})
+    timer = threading.Timer(max(0.0, deadline - time.monotonic()), proc.kill)
+    timer.start()
+    try:
+        for line in proc.stdout:
+            if time.monotonic() > deadline:
+                yield None
+                return
+            path = Path(os.fsdecode(line.rstrip(b"\n")))
+            try:
+                rel = path.relative_to(top)
+            except ValueError:
+                continue
+            folders = [top.joinpath(*rel.parts[:i]) for i in range(1, len(rel.parts))]
+            if any(_skipped_dir(f.name) or f in skipped or f in skip_tops or workspace_paths.is_arslan_data(f, own)
+                   for f in folders):
+                continue
+            if _glob_ok(patterns, rel.as_posix()):
+                yield path
+        if time.monotonic() > deadline:      # ripgrep was stopped by the timer: its list is not whole
+            yield None
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.stdout.close()
+        proc.wait()
+
+
+def _search_file(path: Path, query: str, roots, app_data) -> tuple[list[tuple[int, str]], int] | None:
+    """(the matching lines, bytes read) of one file, or None when it isn't to be read: a credential-shaped name, not a
+    plain file, too big, or refused by the read rules. The boundary re-check: a file reached through a link still has
+    to resolve inside a read root, and its text is read from the judged descriptor (#1131: no race to a swap)."""
+    if is_secret_name(path.name):
+        return None
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_SEARCH_FILE_BYTES:
+            return None
+        checked = resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape
+        text = workspace_paths.read_checked(checked, str(path), roots)
+    except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
+        return None
+    return [(i, line) for i, line in enumerate(text.splitlines(), start=1) if query in line], len(text)
+
+
+def _search(query: str, glob: str | None, tops: list[Path], roots, app_data, own) -> dict:
+    """The search itself, off the event loop: `tops` in order, each file once, until done, `MAX_MATCHES` matches, or
+    the budget (`SEARCH_SECONDS`, `MAX_SEARCH_BYTES`) is spent."""
+    patterns = _glob_patterns(glob) if glob else None
+    skipped = {folder for _, folder in app_data}
+    deadline = time.monotonic() + SEARCH_SECONDS
+    rg = _rg_binary()
+    matches: list[dict] = []
+    files = read = 0
+    stopped: str | None = None                   # why it stopped early: "matches" or "budget"
+    where: Path | None = None
+    done: list[Path] = []
+    for top in tops:
+        where = top
+        if any(workspace_paths._contained(top, d) for d in done):
+            continue                             # inside a folder searched already (the working folder in Documents)
+        if not top.is_dir():                     # `path` named one file (resolved: never a link)
+            candidates = iter([top] if _glob_ok(patterns, top.name) else [])
+        elif rg:
+            candidates = _rg_candidates(rg, query, top, patterns, deadline, set(done), skipped, own)
+        else:
+            candidates = _walk_candidates(top, patterns, deadline, set(done), skipped, own)
+        for path in candidates:
+            if path is None or read >= MAX_SEARCH_BYTES or time.monotonic() > deadline:
+                stopped = "budget"
                 break
-            for dirpath, dirnames, filenames in os.walk(root):
-                # Prune in place: traversal bombs and dot-dirs never get walked,
-                # and a symlinked subdir out of the ring is not followed (os.walk
-                # does not follow symlinks by default — kept that way).
-                dirnames[:] = [d for d in dirnames
-                               if d not in _SKIP_DIRS and not d.startswith(".") and Path(dirpath, d) not in skipped
-                               and not workspace_paths.is_arslan_data(Path(dirpath, d), own)]
-                for name in sorted(filenames):
-                    if scanned >= MAX_SEARCH_FILES:
-                        truncated = True
-                        break
-                    if is_secret_name(name):
-                        continue
-                    path = Path(dirpath) / name
-                    scanned += 1
-                    try:
-                        if not path.is_file() or path.stat().st_size > MAX_SEARCH_FILE_BYTES:
-                            continue
-                        # The boundary re-check: a file reached through a symlink
-                        # still has to resolve inside a read root. Redundant with the
-                        # name skip on purpose (each has its own mutation).
-                        checked = resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape
-                        text = workspace_paths.read_checked(checked, str(path), roots)     # #1131: no race to a swap
-                    except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
-                        continue
-                    for i, line in enumerate(text.splitlines(), start=1):
-                        if query in line:
-                            matches.append({"path": _home_rel(path), "line": i,
-                                            "text": line.strip()[:_SNIPPET_CHARS]})
-                            if len(matches) >= MAX_MATCHES:
-                                truncated = True
-                                break
-                    if truncated:
-                        break
-                if truncated:
+            found = _search_file(path, query, roots, app_data)
+            if found is None:
+                continue
+            lines, size = found
+            files += 1
+            read += size
+            for i, line in lines:
+                if len(matches) >= MAX_MATCHES:
+                    stopped = "matches"
                     break
-        return {"ok": True, "query": query, "matches": matches, "truncated": truncated}
+                matches.append({"path": _home_rel(path), "line": i, "text": line.strip()[:_SNIPPET_CHARS]})
+            if stopped:
+                break
+        if hasattr(candidates, "close"):
+            candidates.close()                   # stops ripgrep now, not when it is collected
+        if stopped:
+            break
+        done.append(top)
+    out = {"searched": [_home_rel(t) for t in tops], "matches": matches, "files_searched": files,
+           "complete": stopped is None, "truncated": stopped is not None}
+    if stopped == "matches":
+        out["note"] = (f"showing the first {MAX_MATCHES} matches; there are more. Pass a narrower path or a glob "
+                       "to see the rest.")
+    elif stopped == "budget":
+        left = [_home_rel(t) for t in tops if t not in done and t != where]
+        out["note"] = (f"stopped after {files} files under {_home_rel(where)} (this call's time/size budget)"
+                       + (f"; not searched: {', '.join(left)}" if left else "")
+                       + ". No match here is not evidence of absence; pass a narrower path or a glob.")
+    return out
 
 
 class WriteFileExecutor:

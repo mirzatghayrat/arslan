@@ -48,14 +48,14 @@ FILES = (
 
          traits=Traits(effect="read", parallel=True, outside=False, saves=False)),
     Tool("search_files",
-         "Find a literal string across the readable folders' text "
-         "files (Desktop, Documents, Downloads, workspace). "
-         "Returns path + line + the matching line; bounded, "
-         "so a huge folder returns truncated=true rather than hanging.",
+         "Find a literal string in text files: in `path`, else the working folder, then Desktop, "
+         "Documents, Downloads. complete=false: it stopped early (see note); no match then is not absence.",
          {
              "type": "object",
-             "properties": {"query": {"type": "string", "minLength": 1,
-                                      "description": "Literal text to find in the readable folders' text files."}},
+             "properties": {
+                 "query": {"type": "string", "minLength": 1, "description": "Literal text."},
+                 "path": {"type": "string", "description": "Folder or file: absolute, ~/ or relative."},
+                 "glob": {"type": "string", "description": "File name filter, e.g. *.py"}},
              "required": ["query"],
              "additionalProperties": False,
          },
@@ -65,29 +65,28 @@ FILES = (
     # except Arslan's own folder, which needs no grant (0.1.48). The text
     # says which, because "you will be asked" made models hedge or refuse.
     Tool("write_file",
-         lambda offer: ("Create or overwrite a WORKSPACE file. "
-                        "Missing folders in the path are created. Only the workspace, "
+         lambda offer: ("Create or overwrite a WORKSPACE file (absolute, ~/ or relative path). "
+                        "Missing folders are created. Only the workspace, "
                         "not Desktop/Documents. " + (
                             "The workspace is your own folder: saving there needs no "
                             "permission — just write the file." if offer.own_folder else
                             "Depending on the mode, the user may be asked first.")),
          {"type": "object", "properties": {
              "path": {"type": "string", "minLength": 1,
-                      "description": "Destination file path within the configured workspace; "
-                                     "missing folders are created."},
+                      "description": "File path in the workspace."},
              "content": {"type": "string", "description": "Complete UTF-8 text to write."}},
              "required": ["path", "content"], "additionalProperties": False},
          offered=lambda offer: offer.workspace, gate=tool_gates.file_arguments_then_write,
          traits=Traits(effect="local_write", parallel=False, outside=False, saves=True)),
     Tool("edit_file",
          "Replace a UNIQUE occurrence of `old_string` with `new_string` in a "
-         "WORKSPACE file. Read the file "
+         "WORKSPACE file (absolute, ~/ or relative path). Read the file "
          "first. An ambiguous `old_string` is refused with its match count — "
          "give a longer snippet instead.",
          {
              "type": "object",
              "properties": {
-                 "path": {"type": "string", "minLength": 1, "description": "File path within the configured workspace."},
+                 "path": {"type": "string", "minLength": 1, "description": "File path in the workspace."},
                  "old_string": {"type": "string", "minLength": 1,
                                 "description": "The exact text to replace; it must appear exactly once in the file."},
                  "new_string": {"type": "string", "description": "The text to put in its place."},

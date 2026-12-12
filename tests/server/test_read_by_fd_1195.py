@@ -832,11 +832,17 @@ OPENERS = {
         "held: names from the judged folder's descriptor",
     ('server/registry/file_tools.py', 'ReadFileExecutor.execute', '.is_file'):
         'metadata of the path before the judged open, which decides; nothing of it is shown',
-    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.is_file'):
+    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.exists'):
+        "whether the judged `path` is there, for a readable 'not found' (metadata only)",
+    ('server/registry/file_tools.py', '_rg_candidates', 'subprocess.Popen'):
+        "NOT HELD: ripgrep lists candidate file names only (nothing it read is shown); each goes through _search_file",
+    ('server/registry/file_tools.py', '_search', '.is_dir'):
+        "whether the judged `path` is one file or a folder to walk (metadata only)",
+    ('server/registry/file_tools.py', '_search_file', '.is_file'):
         "a file's kind and size before read_checked, which judges the descriptor",
-    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.stat'):
+    ('server/registry/file_tools.py', '_search_file', '.stat'):
         "a file's kind and size before read_checked, which judges the descriptor",
-    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', 'os.walk'):
+    ('server/registry/file_tools.py', '_walk_candidates', 'os.walk'):
         "names walked by path, but every file's text goes through read_checked (judged on its descriptor); a match shows only a judged file's own lines",
     ('server/registry/file_tools.py', '_image_payload', 'Image.open'):
         'the bytes read_file already read from the judged descriptor',
