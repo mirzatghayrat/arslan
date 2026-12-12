@@ -3,7 +3,9 @@ finished command's output (`terminal_exec.explain`, `command_sandbox`'s patterns
 it refused outright, and the tool's own description. The kernel's side (/tmp and /var/tmp writable, the trust agent and
 dirhelper open) is measured on macOS: tests/server/sbx/test_cmdenv_seatbelt.py and test_sbx_service_allowlist.py.
 
-- A: bash's "cannot create temp file for here document" is a sandbox stop and a failed step, even at exit 0.
+- A: bash's own "cannot create temp file for here document" line is a sandbox stop when the run failed; at exit 0 the
+  run stays a success with the note only, and a line that merely quotes it (grep's `file:3:`) is not it. /tmp is opened
+  only on run_command's path: verify's run (#1188) and a plugin's hook keep the profile they had.
 - B: Apple's curl (exit 60) and Python's certificate failures read as a failed certificate check; only
   Security.framework's own wordings offer the trust service's card (the switch that can't help curl or Python).
 - C: every 403 the proxy answers reads as its refusal (`UNREAD_REFUSED` was missing), and a destination it refused
@@ -29,12 +31,33 @@ def _explain(result: dict, **kw) -> dict:
 
 # ── A: a here-document bash couldn't write ───────────────────────────────────
 
-@pytest.mark.parametrize("exit_code", [0, 1])
-def test_a_here_document_bash_couldnt_write_is_a_failed_step_whatever_the_exit_code(exit_code):
-    result = _explain({"ok": exit_code == 0, "exit_code": exit_code, "stderr": HEREDOC_LINE, "sandbox": "workspace"})
+def test_a_here_document_bash_couldnt_write_in_a_failed_run_is_a_sandbox_stop():
+    result = _explain({"ok": False, "exit_code": 1, "error": "exit 1", "stderr": HEREDOC_LINE, "sandbox": "workspace"})
     assert result["ok"] is False and result["sandbox_denied"] is True, result
-    assert result["error"].startswith("the sandbox stopped this command")
+    assert result["error"] == "the sandbox stopped this command (exit 1)"
     assert "$TMPDIR" in result["note"] and "printf" in result["note"]
+
+
+def test_at_exit_0_the_run_stays_a_success_and_only_the_note_says_it():
+    """The cloud audit of #1303: the line at exit 0 may be quoted, not bash's; the run is not turned into a failure."""
+    result = _explain({"ok": True, "exit_code": 0, "stderr": HEREDOC_LINE, "sandbox": "workspace"})
+    assert result["ok"] is True and "sandbox_denied" not in result and "error" not in result, result
+    assert "here-document" in result["note"] and "$TMPDIR" in result["note"] and "ignore this" in result["note"]
+
+
+@pytest.mark.parametrize("stderr", ["build.log:3: /bin/bash: cannot create temp file for here document: denied\n",
+                                    "the docs say: cannot create temp file for here-document means /tmp is full\n"])
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_a_line_that_only_quotes_bashs_is_not_it(stderr, exit_code):
+    result = _explain({"ok": exit_code == 0, "exit_code": exit_code, "stderr": stderr, "sandbox": "workspace"})
+    assert not command_sandbox.heredoc_refused(result) and "here-document (<<)" not in str(result.get("note"))
+    assert result["ok"] is (exit_code == 0) and "sandbox_denied" not in result, result
+
+
+@pytest.mark.parametrize("stderr", ["/bin/bash: line 3: cannot create temp file for here document: Permission denied\n",
+                                    "sh: cannot create temp file for here-document: Read-only file system\n"])
+def test_bashs_own_line_with_its_name_and_line_number_is_it(stderr):
+    assert command_sandbox.heredoc_refused({"sandbox": "workspace", "stderr": "warning: x\n" + stderr})
 
 
 @pytest.mark.parametrize("stderr", ["bash: cannot create temp file for here-document: No space left on device\n"])
@@ -166,3 +189,66 @@ def test_the_tool_description_names_what_a_command_may_write():
     schema = tool.schema.get("parameters", tool.schema)
     outside = schema["properties"]["outside_sandbox"]["description"]
     assert "This call only; may ask the user." in outside and "The user is asked." not in outside
+
+
+# ── A: /tmp is opened for run_command's commands only (the max review of #1303, P1) ─────────
+
+def _writes_shared_tmp(text: str) -> bool:
+    import re
+    places = {Path(path) for line in text.splitlines() if line.startswith("(allow ") and "file-write" in line
+              for path in re.findall(r'\((?:subpath|literal) "([^"]+)"\)', line)}
+    shared = {Path(r.path) for r in command_sandbox.shared_tmp()}
+    return bool(places & shared)
+
+
+def test_the_profile_opens_tmp_only_when_asked_and_never_for_a_verify_run(tmp_path):
+    (tmp_path / "w").mkdir()
+    (tmp_path / "t").mkdir()
+    plain = command_sandbox.commands_profile(tmp_path / "w", temp=tmp_path / "t", offline=True)
+    shared = command_sandbox.commands_profile(tmp_path / "w", temp=tmp_path / "t", offline=True, shared_tmp=True)
+    plan = command_sandbox.commands_profile(tmp_path / "w", temp=tmp_path / "t", offline=True, shared_tmp=True,
+                                            read_only=True)
+    assert not _writes_shared_tmp(plain) and _writes_shared_tmp(shared) and not _writes_shared_tmp(plan)
+    with pytest.raises(ValueError):
+        command_sandbox.commands_profile(tmp_path / "w", temp=tmp_path / "t", cache=tmp_path / "t", offline=True,
+                                         private=tmp_path, shared_tmp=True)
+
+
+class _Built(Exception):
+    pass
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_the_wrapper_opens_tmp_for_run_command_and_not_for_verify(tmp_path, monkeypatch, private):
+    """terminal_exec's one path into the profile: run_command (no `private`) gets /tmp, verify's run (#1188) doesn't."""
+    seen = {}
+
+    def build(*args, **kw):
+        seen.update(kw)
+        raise _Built
+
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    monkeypatch.setattr(command_sandbox, "commands_profile", build)
+    (tmp_path / "w").mkdir()
+    (tmp_path / "t").mkdir()
+    with pytest.raises(_Built):
+        command_sandbox.wrapper(tmp_path / "w", temp=tmp_path / "t", offline=True,
+                                private=tmp_path if private else None)
+    assert seen["shared_tmp"] is (not private)
+
+
+def test_a_plugin_hooks_profile_doesnt_open_tmp(tmp_path, monkeypatch):
+    from server.services import plugin_hook_runner
+    real, texts = command_sandbox.commands_profile, []
+
+    def build(*args, **kw):
+        kw.pop("plugin_read", None)          # the plugin folder's own checks aren't what this measures
+        texts.append(real(*args, **kw))
+        raise _Built
+
+    monkeypatch.setattr(command_sandbox, "commands_profile", build)
+    (tmp_path / "t").mkdir()
+    (tmp_path / "w").mkdir()
+    with pytest.raises(_Built):
+        plugin_hook_runner._prefix(tmp_path / "t", tmp_path / "w", tmp_path / "plugin", [])
+    assert texts and not _writes_shared_tmp(texts[0])

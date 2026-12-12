@@ -35,16 +35,26 @@ OUTSIDE = {"asks": "asks each time: only a command the model runs with outside_s
                           "a time; a command a rule asks about still asks",
            "plan": "never: in plan mode commands run in the sandbox, read-only and offline",
            "off": "always: the command sandbox is switched off",
-           "unavailable": "always: the sandbox can't start on this Mac"}
+           "unavailable": "always: the sandbox can't start on this Mac",
+           "sub_session": "never: a sub-session's commands run only in the sandbox; say in your report what the "
+                          "commander should run",
+           "scheduled": "never in this scheduled task's run: leaving the sandbox needs the user's click and nobody "
+                        "can be asked here, so such a command is refused"}
 
 
-def _outside(sandbox_on: bool, mode: str) -> str:
-    """`OUTSIDE`'s answer for the sandbox switch and the conversation's mode (`permissions.mode_for`)."""
+def _outside(sandbox_on: bool, mode: str, *, sub_session: bool = False, scheduled: bool = False) -> str:
+    """`OUTSIDE`'s answer for the sandbox switch and the conversation's mode (`permissions.mode_for`), as the command
+    gate decides it: a sub-session's command never leaves (SUB5c, the switch doesn't apply to it), and in a scheduled
+    task's fire the outside card has nobody to click it, in every mode (`command_gate._outside_card`)."""
     from server.services import command_sandbox
+    if sub_session:
+        return OUTSIDE["sub_session"]
     if not sandbox_on:
         return OUTSIDE["off"]
     if not command_sandbox.available():
         return OUTSIDE["unavailable"]
+    if scheduled:
+        return OUTSIDE["scheduled"]
     return OUTSIDE[mode] if mode in ("full_access", "plan") else OUTSIDE["asks"]
 
 
@@ -90,6 +100,7 @@ async def _failures(db) -> list[dict]:
 
 
 async def snapshot(conversation_id: str | None = None) -> dict:
+    from server.orchestrator import command_gate
     async with db_session.AsyncSessionLocal() as db:
         models = {"chat": await _model(db), "quick_ask": "same as chat"}
         if conversation_id:
@@ -101,7 +112,8 @@ async def snapshot(conversation_id: str | None = None) -> dict:
         safety = {
             "command_sandbox": "on" if sandbox_on else "off",
             # v0.1.66-beta.4 (D2): the switch alone said "on" while a conversation's grant ran every command outside it
-            "commands_outside_sandbox": _outside(sandbox_on, mode),
+            "commands_outside_sandbox": _outside(sandbox_on, mode, sub_session=settings_service.run_sub_folder() != (),
+                                                 scheduled=command_gate.fire_runs_commands(conversation_id)),
             "approvals": APPROVALS[mode],
             "local_network_scan": "on" if await settings_service.lan_discovery_enabled(db) else "off",
         }

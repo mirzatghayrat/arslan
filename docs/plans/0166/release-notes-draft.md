@@ -210,6 +210,25 @@ this into `docs/releases/v0.1.66.md`.
   (#1243). Before you run `git gc` in a repository Arslan has run commands in, check that
   `.git/objects/info/alternates` doesn't exist or holds only lines you added.
 
+### v0.1.66-beta.4: commands and the sandbox (#1303)
+
+- Commands in the sandbox can write `/tmp` and `/var/tmp` again, as in Codex, so here-documents (`python3 - <<'PY'`)
+  work from any folder. What that costs: a sandboxed command can permanently delete any file in `/tmp` or `/var/tmp`,
+  another program's included, through the ordinary delete card, and can leave or replace files there that a program
+  outside the sandbox reads later. A socket there can be removed but not connected to. `verify`, plugin hooks and Plan
+  keep those folders closed.
+- No sandboxed command can change your shell startup files (`~/.zshrc`, `~/.bashrc`, `~/.profile` and the like), your
+  git config (`~/.gitconfig`, `~/.config/git`), fish's config or `~/.ssh`, even when the working folder is your home,
+  as in Claude Code.
+- Leaving the sandbox is per call, as in Claude Code: the card to run a command outside the sandbox no longer offers
+  "In this conversation". Answers given before are kept but no longer used. `my_status` says when commands can leave
+  the sandbox (never in a scheduled task's run or a sub-session).
+- Under "Full access", a command Arslan can't read runs with no card, in the sandbox, even when the working folder is
+  your home: what it can write there is what any command can (your shell startup and git config files are held, as
+  above). If Arslan can't tell which folder that is, it still asks.
+- HTTPS from Apple's `curl` and Python works in the sandbox, and a site the sandbox refused is named in the result,
+  with the reason.
+
 ### Known issues
 
 - A command that reaches a site through a local proxy without naming it in the command (for example a script that

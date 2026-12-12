@@ -93,7 +93,7 @@ _DEVICES = (Root("/dev/null", DEVICE, "literal"), Root("/dev/zero", DEVICE, "lit
 
 
 def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None = None,
-                   allowed: Sequence[Path] = ()) -> list[Root]:
+                   allowed: Sequence[Path] = (), shared: bool = False) -> list[Root]:
     """Where a command in `workspace` may write, tagged (§1b). Temp is the run's own folder (`run_temp`, §1a),
     in scope like the work folder; no longer the shared per-user /var/folders/… parent (with the cache C).
     v0.1.66-beta.4 (the user's decision D3, 2026-12-12): /private/tmp and /private/var/tmp are writable again, tagged
@@ -102,8 +102,10 @@ def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None
     browsers' folders are in the server's temp area, which every profile closes), and it broke what hardcodes /tmp:
     bash 3.2 writes every here-document (`python3 - <<'PY'`) to /tmp, /var/tmp or the current folder and ignores
     $TMPDIR, so one run from a folder it can't write failed while the line still exited 0. What it costs: a command can
-    leave or replace files in /tmp that a program outside the sandbox reads later (SECURITY.md). Plan mode's read-only
-    commands don't get them (`commands_profile(read_only=True)`). SBX-5 (§1c): the user's shared caches are read-only now
+    leave or replace files in /tmp that a program outside the sandbox reads later (SECURITY.md). Only a run_command
+    command gets them (`shared`, set by `wrapper` when the run is not verify's): verify's run keeps to its own area
+    (#1188: what it leaves in /tmp would outlive it and be read by the user's tools), a plugin's hook to its temp
+    folder, and plan mode's read-only commands write only their run's temp (`commands_profile(read_only=True)`). SBX-5 (§1c): the user's shared caches are read-only now
     (`shared_caches`); the one cache a command writes is Arslan's own for its work folder (`run_temp.cache_area`, or `cache`),
     which its tools are pointed at (`CACHE_ENV`). S4b-0: `allowed` (`commands_profile`) are tagged ALLOWED."""
     from server.services import run_temp
@@ -114,7 +116,7 @@ def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None
     own = run_temp.cache_area(workspace, temp) if cache is None else _real(cache)
     scope = [_real(workspace), *([_real(temp)] if temp is not None else [])]
     return [*(Root(str(p), IN_SCOPE) for p in scope), Root(str(own), SHARED_CACHE),
-            *(Root(str(_real(p)), ALLOWED) for p in allowed), *shared_tmp(), *_DEVICES]
+            *(Root(str(_real(p)), ALLOWED) for p in allowed), *(shared_tmp() if shared else ()), *_DEVICES]
 
 
 #: D3 (v0.1.66-beta.4): the system's shared scratch folders, as a command spells them.
@@ -671,7 +673,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      git_config_ok: bool = False, walk_root: Path | None = None,
                      open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
                      unread: bool = False, decided: dict | None = None, private: Path | None = None,
-                     closed_again: Sequence[Path] = ()) -> str:
+                     closed_again: Sequence[Path] = (), shared_tmp: bool = False) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, listening only online (#1266), and writes only to the writable roots.
@@ -730,6 +732,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     base's devices: the work folder, the allowed folders and the commands cache are read, never written. Everything else is as above, so it
     denies more, never less; the caller makes it offline.
 
+    D3 (v0.1.66-beta.4): `shared_tmp`, /tmp and /var/tmp writable (`shared_tmp()`), only for a run_command command
+    (`wrapper`, when `private` is None). Off by default, so verify's run (#1188), a plugin's hook and every other caller
+    keep the profile they had; with `private` it raises ValueError. `read_only` drops it as it drops every other root.
+
     #1188, #1190: every command is closed out of the per-user temp folder's roots (`close_private`), last: verify's
     root, the server's temp, and the runs' root but for `temp`, its own run's folder. `private`, a
     verify run's own area there: its profile leaves that area as the rest of this profile has it (#1190: flags and ACLs
@@ -742,7 +748,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if private is not None and not all(p is not None and _inside(_real(p), [_real(private)])
                                        for p in (workspace, temp, cache)):
         raise ValueError(f"a verify run's work folder, temp and cache must be in its own area: {private}")
-    roots = writable_roots(workspace, temp, cache, allowed)
+    if shared_tmp and private is not None:      # #1188: verify's run never writes the shared scratch
+        raise ValueError("a verify run's profile doesn't open /tmp")
+    roots = writable_roots(workspace, temp, cache, allowed, shared=shared_tmp)
     # #1190 (PR 2): its folder's area by its own name, never resolved (`sandbox_profile._own_cache_area`)
     from server.services import run_temp
     own_cache = cache if cache is not None else run_temp.cache_area(workspace, temp)
@@ -831,6 +839,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                                             walk_roots=[*walk, *allowed], closed=closed):
         after.deny("file-write*", *filters)
     after.deny("file-write*", *run_later.home_filters(Path.home()))      # LaunchAgents and login items, always
+    # v0.1.66-beta.4 (the max review of #1303, P3): shell startup files and git's, fish's and ssh's per-user config,
+    # always, the work folder at home included, as Claude Code's sandbox-runtime does; no hard link to one either.
+    after.deny("file-write* file-link", *run_later.home_startup_filters(Path.home()))
     if git_config_ok:
         # HR-1b delta 2: no hard link to or from a config (`file-link` refuses both, measured), no flags or ACL on one.
         after.deny("file-link file-write-flags file-write-acl", *run_later.git_config_filters())
@@ -1013,6 +1024,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
                                     open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
                                     unread=unread, decided=decided, private=private, closed_again=closed_again,
+                                    shared_tmp=private is None,          # D3: run_command's commands only
                                     cache=pins[2 if temp is not None else 1].path
                                     if private is not None and cache.exists() else None)
     except BaseException:
@@ -1249,20 +1261,22 @@ def available() -> bool:
 def stopped_by_sandbox(result: dict) -> bool:
     """A sandboxed run that failed with EPERM, with a certificate check the closed trust service failed
     (`trust_check_failed`), or on the local proxy's refusal (`proxy_refused`); or one whose here-document bash couldn't
-    write (`heredoc_refused`), whatever its exit code. Heuristic on purpose (Codex does the same): a false positive only
-    adds a note the model can ignore."""
-    if heredoc_refused(result):
-        return True
+    write (`heredoc_refused`). Only a run that failed (exit code not 0): a here-document's line at exit 0 gets its note
+    from `terminal_exec.explain` and stays a success (the cloud audit of #1303: the line may only be quoted). Heuristic
+    on purpose (Codex does the same): a false positive only adds a note the model can ignore."""
     if result.get("sandbox") != "workspace" or result.get("ok") or result.get("exit_code") in (0, None):
         return False
     return (bool(_DENIED.search(f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
-            or trust_check_failed(result) or proxy_refused(result))
+            or trust_check_failed(result) or proxy_refused(result) or heredoc_refused(result))
 
 
 #: D3 (v0.1.66-beta.4): bash's line when it can't write a here-document's temp file (3.2: "here document", 5.x:
 #: "here-document"). bash 3.2 ignores $TMPDIR for them (`terminal_exec._run`), and the command goes on without the
-#: document's text, so the line can still exit 0: `explain` makes such a run a failed one.
-_HEREDOC_REFUSED = re.compile(r"cannot create temp file for here[- ]document", re.I)
+#: document's text, so the line can still exit 0: then `explain` adds the note and the run stays a success (its output
+#: may only quote the line); a failed run is a sandbox stop. bash's own line starts a line of stderr, after the shell's
+#: name and "line N:" if any, so a line that quotes it after other text (grep's `file:3:`, a log) is not it.
+_HEREDOC_REFUSED = re.compile(r"^(?:[^\s:]*sh: )?(?:line \d+: )?cannot create temp file for here[- ]document",
+                              re.I | re.M)
 HEREDOC_NOTE = (" bash writes a here-document (<<) to a temp file in /tmp, /var/tmp or the current folder, never in "
                 "$TMPDIR, and none of those could be written here, so the command ran without the document's text. "
                 "Pass the text another way: printf '%s\\n' '...' | python3 -, or write it to a file in $TMPDIR with "
@@ -1270,7 +1284,8 @@ HEREDOC_NOTE = (" bash writes a here-document (<<) to a temp file in /tmp, /var/
 
 
 def heredoc_refused(result: dict) -> bool:
-    """D3: a sandboxed run whose stderr shows bash couldn't write a here-document's temp file, whatever its exit code."""
+    """D3: a sandboxed run whose stderr has bash's own line that it couldn't write a here-document's temp file, at any
+    exit code (`stopped_by_sandbox` counts it only for a failed run)."""
     return result.get("sandbox") == "workspace" and bool(_HEREDOC_REFUSED.search(str(result.get("stderr") or "")))
 
 

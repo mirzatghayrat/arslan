@@ -829,15 +829,10 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                           "command. A command may read only the copies saved in this conversation.")
     elif command_sandbox.stopped_by_sandbox(result):
         result["sandbox_denied"] = True
-        if command_sandbox.heredoc_refused(result):
-            # D3 (v0.1.66-beta.4): bash went on without the here-document's text, and the line's exit code is its last
-            # command's, often 0: the step failed all the same, so it isn't reported as a success.
-            result["ok"] = False
         # What a failed step shows the user, with no card now (the calibration of 2026-11-07), and what the model reads.
         # A time limit keeps its own text (M2 counts it).
         if not timed_out:
-            result["error"] = ("the sandbox stopped this command ("
-                               + (result.get("error") or "a here-document couldn't be written") + ")")
+            result["error"] = f"the sandbox stopped this command ({result.get('error')})"
         # SBX-7: the denial's code (`eperm`, or `proxy` for the local proxy's refusal with no EPERM beside it) goes to
         # the run step's `ref` through run_trace, never onto this result: the model and every other payload read the
         # result. A failed certificate check is neither, so it alone records no code.
@@ -866,6 +861,12 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                               "messages, passwords or contacts. Only if the user's request needs it, run the same "
                               f"command again with app_data_once: \"{folder}\" and a why; the user is asked to let it "
                               "read that folder once, read-only.").strip()
+    elif result["ok"] and command_sandbox.heredoc_refused(result):
+        # D3 (v0.1.66-beta.4): bash went on without the here-document's text and the line's exit code is its last
+        # command's. At exit 0 the line may also only be quoted (the cloud audit of #1303), so the run stays a success
+        # and only the note says what may have happened.
+        result["note"] = ("bash's line on stderr says it couldn't write a here-document's temp file:"
+                          + command_sandbox.HEREDOC_NOTE + " If the command did what you needed, ignore this.")
     elif result["ok"] and command_sandbox.proxy_refused(result):
         # A client that printed the proxy's refusal and exited 0 (curl without -f on plain http): still a denial,
         # but not a failed step.

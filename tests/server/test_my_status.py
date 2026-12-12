@@ -99,6 +99,31 @@ async def test_leaving_the_sandbox_is_said_per_call_whatever_a_conversation_stor
     assert (await self_status.snapshot())["safety"]["commands_outside_sandbox"] == self_status.OUTSIDE["unavailable"]
 
 
+@pytest.mark.parametrize("mode", ["ask_risky", "full_access"])
+async def test_a_scheduled_run_and_a_sub_session_are_told_they_never_leave(client, monkeypatch, mode):
+    """The max review of #1303 (P3): in a scheduled task's fire the outside card has nobody to click it, in every mode,
+    so the gate refuses such a command (checked here too); a sub-session's commands never leave, whatever the switch."""
+    from server.db.companion_models import ConversationContext
+    from server.orchestrator import command_gate
+    from server.orchestrator.turn_state import ToolTurn
+    from server.services import command_sandbox, personal_context as pc
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    async with client.db_maker() as db:
+        db.add(ConversationContext(id="c-fire", permission_mode=mode))
+        await db.commit()
+    with command_gate.scheduled_fire("c-fire"):
+        said = (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"]
+        refused = await command_gate.check("run_command", {"command": "ls", "outside_sandbox": True, "why": "x"},
+                                           ToolTurn(resolve_tools=None, emit=lambda e: None, tool_timeout_s=20.0,
+                                                    tool_trace=[], convo=[], conversation_id="c-fire"))
+    assert said == self_status.OUTSIDE["scheduled"] and isinstance(refused, dict) and not refused.get("ok"), refused
+    assert (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"] != said     # not in a fire
+    ctx = pc.TaskMemoryContext(task_id="t", run_id="r", conversation_id="c-fire", sub_folder=("kid",))
+    with pc.bind(ctx):
+        assert (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"] == \
+            self_status.OUTSIDE["sub_session"]
+
+
 async def test_reach_is_the_paired_phones_and_the_ssh_hosts(client, monkeypatch):
     monkeypatch.setattr(phone_bridge.hub, "socket", object())
     monkeypatch.setattr(phone_bridge.hub, "devices", [

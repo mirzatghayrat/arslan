@@ -16,6 +16,8 @@ from tests.server.test_s5a_permission_modes import _set
 CONV = "c-t3"
 #: Its one rule is `unreadable` (a command hidden in an option's value), and it writes nothing that runs later.
 UNREAD = "tar -xf a.tar --to-command=true"
+#: The product's own reading of where the working folder is, before the fixture stands in for it.
+_REAL_WHERE = command_gate._where_the_work_folder_is
 
 
 class _Exec:
@@ -40,9 +42,13 @@ def _fresh(execution_db, monkeypatch):
 
     async def holds_home():          # the condition that showed the card: the working folder is home or holds it
         return True
+
+    async def at_home():             # and it is known to: home itself (an unknown folder is `test_..._unknown_...`)
+        return "home"
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
     monkeypatch.setattr(command_gate, "_sandbox_enabled", on)
     monkeypatch.setattr(command_gate, "_work_folder_holds_home", holds_home)
+    monkeypatch.setattr(command_gate, "_where_the_work_folder_is", at_home)
     yield
     command_sandbox._reset_for_tests()
 
@@ -103,3 +109,30 @@ async def test_under_full_access_with_no_sandbox_it_still_asks(monkeypatch):
     monkeypatch.setattr(command_sandbox, "available", lambda: False)
     result, runs, cards = await _run(monkeypatch, {"command": UNREAD}, "full_access")
     assert len(cards) == 1 and runs == [], (result, cards)
+
+
+async def test_under_full_access_a_working_folder_that_cant_be_told_still_asks(monkeypatch):
+    """The cloud audit of #1303: T3 lifts the card for a working folder known to be home or to hold it, never for one
+    that can't be told (no folder, or one that can't be read), which may be anything: that branch stays fail-closed."""
+    async def unknown():
+        return None
+    monkeypatch.setattr(command_gate, "_where_the_work_folder_is", unknown)
+    result, runs, cards = await _run(monkeypatch, {"command": UNREAD}, "full_access")
+    assert len(cards) == 1 and runs == [], (result, cards)
+
+
+async def test_no_working_folder_or_an_unreadable_one_cant_be_told(monkeypatch, tmp_path):
+    """`_where_the_work_folder_is` itself: None for no folder and for one it can't read, as `_work_folder_holds_home`
+    counts both as home."""
+    from pathlib import Path
+    monkeypatch.setattr(command_gate, "_where_the_work_folder_is", _REAL_WHERE)      # the fixture's stand-in out
+    answers = {"none": None, "broken": RuntimeError("unreadable"), "home": Path.home(), "elsewhere": tmp_path}
+    for name, answer in answers.items():
+        async def folder(db, answer=answer):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        monkeypatch.setattr(command_gate, "_folder_for_run", folder)
+        expected = name if name in ("home", "elsewhere") else None
+        assert await command_gate._where_the_work_folder_is() == expected, name
+

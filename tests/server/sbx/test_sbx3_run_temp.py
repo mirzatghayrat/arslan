@@ -201,7 +201,7 @@ def test_the_commands_profile_writes_the_runs_folder_not_the_shared_temp(tmp_pat
     temp = run_temp.folder(3)
     roots = command_sandbox.writable_roots(tmp_path, temp=temp)
     assert [r.path for r in roots if r.tag == "in_scope"] == [str(tmp_path.resolve()), str(temp)]
-    text = command_sandbox.commands_profile(tmp_path, temp=temp)
+    text = command_sandbox.commands_profile(tmp_path, temp=temp, shared_tmp=True)     # run_command's (`wrapper`)
     writes = next(line for line in text.splitlines() if line.startswith("(allow file-write* (subpath"))
     assert f'(subpath "{temp}")' in writes
     user = command_sandbox._real(tempfile.gettempdir())
@@ -209,8 +209,10 @@ def test_the_commands_profile_writes_the_runs_folder_not_the_shared_temp(tmp_pat
     # D3 (v0.1.66-beta.4): /tmp and /var/tmp by their real paths, in the commands profile but not plan mode's
     shared = [f'(subpath "{command_sandbox._real(Path(p))}")' for p in ("/tmp", "/var/tmp")]
     assert all(s in writes for s in shared)
-    plan = command_sandbox.commands_profile(tmp_path, temp=temp, read_only=True)
-    assert not any(s in line for line in plan.splitlines() if line.startswith("(allow file-write") for s in shared)
+    plan = command_sandbox.commands_profile(tmp_path, temp=temp, read_only=True, shared_tmp=True)
+    other = command_sandbox.commands_profile(tmp_path, temp=temp)       # verify's, a hook's: not asked for (P1, #1303)
+    for closed in (plan, other):
+        assert not any(s in line for line in closed.splitlines() if line.startswith("(allow file-write") for s in shared)
 
 
 # ── what should run does run (macOS) ─────────────────────────────────────────

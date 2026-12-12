@@ -183,7 +183,9 @@ async def _outside_grant(conversation_id: str | None, command: str):
     v0.1.66-beta.4 (the user's decision D2): always None. "outside" is once only now, so `standing` finds no grant for
     it, a stored one included (ignored where it is read, not deleted), and leaving the sandbox is per call, as in Claude
     Code: the call's own card (`_outside_card`), or under Full access the mode's yes for that call. What follows a
-    found grant here (`by_grant`, read again at execute in `tool_execute`) no longer runs."""
+    found grant here (`by_grant`, read again at execute in `tool_execute`) no longer runs; the stored rows stay retired
+    even if "outside" leaves `_ONCE_ONLY` (`permission_store.RETIRED_KINDS`). Remove that path in 0.1.67 with the
+    follow-up PR, with tests/server/pre_d2.py."""
     from server.services import background_jobs, permissions
     return await permissions.standing(_outside_request(command), permissions.Context(
         conversation_id, job_id=background_jobs._inside_job.get()))
@@ -314,18 +316,25 @@ async def _work_folder_holds_home() -> bool:
     """S2a-3 step 3 (⓪Plan's ruling 7): whether the working folder is the home folder or holds it, read on every
     call. There the sandbox may write all of home, so an unread command asks instead of running with no card. Compared
     case-insensitively (the default macOS disk ignores case). No folder, or one that cannot be read, counts as yes."""
+    return await _where_the_work_folder_is() != "elsewhere"
+
+
+async def _where_the_work_folder_is() -> str | None:
+    """"home" (the working folder is home or holds it), "elsewhere", or None when it can't be told (no folder, or one
+    that can't be read). T3 lifts the card only for "home" under Full access: unknown still asks (the cloud audit of
+    #1303 kept that branch fail-closed: an unknown folder may be anything, `/` included)."""
     from pathlib import Path
     from server.db import session as db_session
     try:
         async with db_session.AsyncSessionLocal() as db:
             folder = await _folder_for_run(db)     # SUB5c: where this run's commands write
         if folder is None:
-            return True
+            return None
         home = [part.casefold() for part in Path.home().resolve().parts]
         work = [part.casefold() for part in Path(folder).resolve().parts]
-        return home[:len(work)] == work
+        return "home" if home[:len(work)] == work else "elsewhere"
     except Exception:  # noqa: BLE001 — fails closed: unknown means it may hold home, so the command asks
-        return True
+        return None
 
 
 async def run_folder():
@@ -385,7 +394,8 @@ async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: b
     sandbox with no card, writing all of home as this one would; the card only made Full access ask what it trusts
     (29 such cards in the user's data). Everything else here still holds under Full access: in the sandbox, the
     network as for any unread command (judged by destination, or offline), `network: true` where sites can't be judged
-    keeps its card, and a named rule beside `unreadable`, leaving the sandbox, or no sandbox still asks."""
+    keeps its card, a named rule beside `unreadable`, leaving the sandbox, or no sandbox still asks, and so does a
+    working folder that can't be told (`_where_the_work_folder_is`)."""
     from server.services import terminal_policy
     # Hidden option commands intentionally share this shortcut: the sandbox kernel bounds their offline run.
     # v0.1.66 (the audit): where it can go online, `network: true` takes the same path (the flag never makes it worse);
@@ -393,7 +403,15 @@ async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: b
     return (verdict.level == "ask" and terminal_policy.ask_rules(command, cwd=cwd) == {terminal_policy.UNREADABLE}
             and confined and outside_grant is None
             and (online or args.get("network") is not True or not can_ask)
-            and not await _asks_for_everything() and (await _full_access() or not await _work_folder_holds_home()))
+            and not await _asks_for_everything() and await _no_card_for_where_it_writes())
+
+
+async def _no_card_for_where_it_writes() -> bool:
+    """`_runs_offline_unread`'s folder condition: a working folder that doesn't hold home; under Full access (T3) one
+    that does too, but never one that can't be told, which asks in every mode."""
+    if not await _work_folder_holds_home():
+        return True
+    return await _full_access() and await _where_the_work_folder_is() == "home"
 
 
 def _git_config_request(why: str = ""):
@@ -835,7 +853,8 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
         from server.services import execution_context, run_temp
         run_id = execution_context.current_run_id()
         # What counts as inside besides the working folder: the run's own temp folder, the commands cache and, since D3
-        # (v0.1.66-beta.4), /tmp and /var/tmp for a command that runs in the sandbox, which lets it write there
+        # (v0.1.66-beta.4), /tmp and /var/tmp for a command that surely runs in the sandbox (`_stays_in_the_sandbox`),
+        # which lets it write there
         # (`command_sandbox.shared_tmp`): `rm /tmp/x` there runs as `echo > /tmp/x` does instead of being refused as
         # outside. Outside the sandbox (or asking to leave it) they stay outside, as before D3: that is no new strictness,
         # only D3's widening kept to where D3 widened. Not yet
@@ -846,7 +865,7 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
         # lasting one), never another folder's
         run_folder_path = run_temp.folder(run_id) if run_id is not None else None
         own_cache = run_temp.cache_area(Path(d.cwd), run_folder_path) if d.cwd is not None else None
-        shared = command_sandbox.shared_tmp() if d.confined and not d.wants_out and d.outside_grant is None else []
+        shared = command_sandbox.shared_tmp() if _stays_in_the_sandbox(d, command) else []
         scratch = (own_cache, run_folder_path, *(Path(r.path) for r in shared))
         # #1207 round 3: off the event loop (each target is a few stats; a long line holds up to a few thousand)
         found = await asyncio.to_thread(delete_to_trash.reach, command, Path(d.cwd) if d.cwd is not None else None,
@@ -871,6 +890,19 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
                                   and await net_policy.judging())
     d.net_kw = {"network": True} if d.net_due else {}
     return None
+
+
+def _stays_in_the_sandbox(d: _Draft, command: str) -> bool:
+    """Whether this command will run in the sandbox whatever its card answers, as `_card` decides: it can start there,
+    doesn't ask to leave, no grant lets it out, no S1-R1 router rule sends it to the outside card (`defaults write`,
+    a launchctl verb that acts…), and it isn't an Apple Events or Shortcuts call a click runs bare (U11). Only then are
+    /tmp and /var/tmp scratch for a delete (D3): the max review of #1303 (P2) found `defaults write … && rm -rf /tmp/x/`
+    let out by its routed card with the delete counted as inside, where a link swapped in before it runs could take
+    it to the home folder."""
+    from server.services import task_service, terminal_policy
+    return (d.confined and not d.wants_out and d.outside_grant is None
+            and not _routers(command, terminal_policy.ask_rules(command, cwd=d.cwd))
+            and not task_service.unwrapped_once(command))
 
 
 async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | None) -> dict | None:

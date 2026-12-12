@@ -128,6 +128,12 @@ def home_text() -> str:
     return "(deny file-write* " + " ".join(run_later.home_filters(Path.home())) + ")\n"
 
 
+def startup_text() -> str:
+    """v0.1.66-beta.4: the shell startup and git config files at the current home (`run_later.home_startup_filters`):
+    the line after `home_text` in the commands profile only."""
+    return "(deny file-write* file-link " + " ".join(run_later.home_startup_filters(Path.home())) + ")\n"
+
+
 def _by_regex(path: str) -> bool:
     # The SBPL text is POSIX extended syntax that Python's re reads the same way (classes, groups, ?, *, anchors).
     return (any(re.fullmatch(r, path) and not (r in SAMPLE_REGEXES and re.fullmatch(SAMPLE_REGEXES[r], path))

@@ -114,6 +114,50 @@ HOME_NAMES: tuple[str, ...] = ("Library/LaunchAgents", "Library/StartupItems",
 SYSTEM_NAMES: tuple[str, ...] = ("/Library/LaunchAgents", "/Library/LaunchDaemons")
 
 
+#: v0.1.66-beta.4 (the max review of #1303, P3): the files under the home folder that the shell and git run or read
+#: on their own (shell startup files, git's global config) and the per-user config folders of git, fish and ssh. Held
+#: from every sandboxed command (`home_startup_filters`), whatever its work folder, home included, as Claude Code's
+#: sandbox-runtime holds its DANGEROUS_FILES (`.gitconfig .gitmodules .bashrc .bash_profile .zshrc .zprofile .profile
+#: .ripgreprc .mcp.json`; it at the cwd and below, these where the shell and git read them). The other shells' startup
+#: files and `.claude.json` are added from `terminal_policy._HOME_RUN_LATER`, the reader's list of the same names.
+#: The concrete risk: a line appended to ~/.zshrc or an alias in ~/.gitconfig runs later, outside the sandbox, in the
+#: user's own terminal. With /tmp writable (D3) nothing else changed here; this is the hold under it.
+HOME_STARTUP_FILES: tuple[str, ...] = (
+    ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout",
+    ".profile", ".kshrc", ".cshrc", ".tcshrc", ".login", ".logout", ".gitconfig", ".gitmodules", ".ripgreprc",
+    ".mcp.json", ".claude.json")
+HOME_STARTUP_FOLDERS: tuple[str, ...] = (".config/git", ".config/fish", ".ssh")
+
+
+def home_startup_filters(home: Path) -> tuple[str, ...]:
+    """The SBPL filters a sandboxed command's profile denies writes and hard links over for HOME_STARTUP_FILES (each
+    file by literal) and HOME_STARTUP_FOLDERS (each with everything in it) under `home`: by the name the shell reads
+    and, when that differs, by its real path (a dotfiles manager's link: the file it points to is what gets read), and
+    every folder between home and a held folder by literal (~/.config), so none is moved aside and a fresh one put in.
+    A hard link made before the command is not held (its other name is an ordinary file), as for HOME_NAMES."""
+    from server.services.sandbox_profile import literal, subpath
+    home = Path(os.path.abspath(home))
+    out: list[str] = []
+
+    def add(rule: str) -> None:
+        if rule not in out:
+            out.append(rule)
+    for names, held in ((HOME_STARTUP_FILES, literal), (HOME_STARTUP_FOLDERS, subpath)):
+        for name in names:
+            path = home / name
+            resolved = Path(os.path.realpath(path))
+            for spelling in dict.fromkeys((path, resolved)):
+                add(held(spelling))
+            for above in path.parents:
+                if home in above.parents:
+                    add(literal(above))
+            if resolved != path:            # the linked file's folders, so the file isn't moved aside either
+                for above in resolved.parents:
+                    if above != above.parent:
+                        add(literal(above))
+    return tuple(out)
+
+
 def home_filters(home: Path) -> tuple[str, ...]:
     """The SBPL filters a profile denies `file-write*` over for HOME_NAMES under `home` and SYSTEM_NAMES: each folder
     and everything in it by its literal path and, when that differs, by its real path (a link elsewhere is held where

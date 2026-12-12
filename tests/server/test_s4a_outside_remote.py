@@ -173,6 +173,29 @@ async def test_a_stored_grant_no_longer_lets_the_next_command_out(execution_db, 
     assert await _rows() == []
 
 
+async def test_a_stored_grant_stays_dead_even_if_outside_is_no_longer_once_only(execution_db, monkeypatch):
+    """The cloud audit of #1303: D2's grants stay retired on their own (`permission_store.RETIRED_KINDS`), not only
+    because "outside" is once only. A later version that lets "outside" be answered for a conversation again (as
+    before D2: out of `_ONCE_ONLY`, into `_ALWAYS_ASKS` and the live targets) still never reads the old rows, nor lists
+    them; they stay in the database (nothing is deleted)."""
+    await _give_outside_grant("c1")
+    monkeypatch.setattr(permissions, "_ONCE_ONLY", permissions._ONCE_ONLY - {"outside"})
+    monkeypatch.setattr(permissions, "_ALWAYS_ASKS", frozenset({"outside"}))
+    monkeypatch.setitem(permissions._LIVE_GRANT_TARGETS, "outside", lambda t: t == "*")
+    asker = _Asker()
+    ex = _Exec()
+    with permissions.asking_with(asker):
+        r = await _dispatch(monkeypatch, {"command": "ls"}, executor=ex,
+                            cards=command_confirm.Confirmations("c1").command, cid="c1")
+        assert await permissions.standing(permissions.Request(kind="outside", target="*", title="t"),
+                                          permissions.Context("c1")) is None
+    assert ex.outside == [False] and "ran_outside_sandbox" not in r and asker.frames == []
+    async with db_session.AsyncSessionLocal() as db:
+        assert await permission_store.list_conversation_grants(db) == []
+        kept = (await db.execute(select(PermissionGrant).where(PermissionGrant.kind == "outside"))).scalars().all()
+    assert [(g.conversation_id, g.target) for g in kept] == [("c1", "*")]
+
+
 async def test_the_grant_is_one_conversations(execution_db, monkeypatch):
     await _give_outside_grant("c1")
     ex = _Exec()
@@ -469,7 +492,8 @@ async def test_review_2_a_grant_taken_back_while_a_card_waits_lets_nothing_out(e
 
     async def take_back_then_yes(command, argv, **kw):
         async with db_session.AsyncSessionLocal() as db:
-            [grant] = await permission_store.list_conversation_grants(db, "outside")
+            [grant] = (await db.execute(select(PermissionGrant).where(          # retired: never listed (D2)
+                PermissionGrant.kind == "outside"))).scalars().all()
             await permission_store.delete_conversation_grant(db, grant.id)
             await db.commit()
         return True
@@ -489,7 +513,8 @@ async def test_review_2_after_falling_back_into_the_sandbox_a_stop_goes_back_to_
         answers.append(kw.get("sandbox"))
         if kw.get("sandbox") is None:
             async with db_session.AsyncSessionLocal() as db:
-                [grant] = await permission_store.list_conversation_grants(db, "outside")
+                [grant] = (await db.execute(select(PermissionGrant).where(          # retired: never listed (D2)
+                PermissionGrant.kind == "outside"))).scalars().all()
                 await permission_store.delete_conversation_grant(db, grant.id)
                 await db.commit()
         return True
@@ -509,7 +534,8 @@ async def test_review_2_with_no_sandbox_to_fall_back_to_a_taken_back_grant_runs_
 
     async def taken_back_meanwhile(*a, **kw):
         async with db_session.AsyncSessionLocal() as db:
-            [grant] = await permission_store.list_conversation_grants(db, "outside")
+            [grant] = (await db.execute(select(PermissionGrant).where(          # retired: never listed (D2)
+                PermissionGrant.kind == "outside"))).scalars().all()
             await permission_store.delete_conversation_grant(db, grant.id)
             await db.commit()
         return await real(*a, **kw)
@@ -719,7 +745,8 @@ async def test_followup_b_a_fall_back_into_the_sandbox_tells_the_model(execution
 
     async def take_back_then_yes(command, argv, **kw):
         async with db_session.AsyncSessionLocal() as db:
-            [grant] = await permission_store.list_conversation_grants(db, "outside")
+            [grant] = (await db.execute(select(PermissionGrant).where(          # retired: never listed (D2)
+                PermissionGrant.kind == "outside"))).scalars().all()
             await permission_store.delete_conversation_grant(db, grant.id)
             await db.commit()
         return True
