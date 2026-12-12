@@ -185,10 +185,10 @@ def test_the_tool_description_names_what_a_command_may_write():
     [tool] = [t for t in terminal_tool.TERMINAL if t.name == "run_command"]
     offer = Offer(**{**{f.name: False for f in fields(Offer)}, "skills": ""})
     text = tool.description(offer) if callable(tool.description) else tool.description
-    assert "write only inside the working folder, $TMPDIR, /tmp, /var/tmp and its cache," in text
+    assert "write only in the working folder, $TMPDIR, /tmp, /var/tmp and its cache," in text
     schema = tool.schema.get("parameters", tool.schema)
     outside = schema["properties"]["outside_sandbox"]["description"]
-    assert "This call only; may ask the user." in outside and "The user is asked." not in outside
+    assert "per call, may ask the user." in outside and "The user is asked." not in outside
 
 
 # ── A: /tmp is opened for run_command's commands only (the max review of #1303, P1) ─────────
