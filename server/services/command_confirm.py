@@ -59,9 +59,14 @@ class Confirmations:
             approvals.LAST_OUTCOME.set(None)
             return False                           # nothing to grant access to
         # Decided with that session closed: decide opens its own, and a card may wait 30 minutes.
+        # #1266, audit P2 on #1270 (b): a write over a file undo can't put back (`tool_gates.NO_UNDO`) is asked this
+        # time only, which neither the mode, a grant nor a rule answers (`hard_rules.never_auto`), and says so.
+        no_undo = permissions.NO_UNDO_WRITE.get()
+        title = (f"Let Arslan replace {path} in {root.name}? Undo can't put it back." if no_undo
+                 else f"Let Arslan write in {root.name}?")
         with self._surface():
             decision = await permissions.decide(permissions.Request(
-                kind="workspace_write", target=str(root), title=f"Let Arslan write in {root.name}?",
+                kind="workspace_write", target=str(root), title=title, once_only=no_undo,
                 detail=path, frame=protocol.propose_workspace_write(uuid.uuid4().hex, str(root), action, path)),
                 self._context())
         return decision.allowed
@@ -164,6 +169,13 @@ class Confirmations:
         else:
             request = None
         if request is not None:
+            if sandbox == "outside":
+                # #1266, audit P2 on #1270 (a): a command let out of the sandbox changes the folder too; the save is
+                # read before its card (Full access answers it unseen), so the windows hear that undo is off first.
+                try:
+                    await permissions.mode_for(self.conversation_id, check_save=True)
+                except Exception:  # noqa: BLE001 — a notice never stops the card
+                    pass
             with self._surface():
                 return (await permissions.decide(request, self._context())).allowed
         from server.orchestrator.command_gate import _asks_for_everything

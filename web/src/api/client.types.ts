@@ -883,6 +883,8 @@ export type ArslanServerMessage =
   | { type: "memory_proposed"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number;
       proposal_id?: number | null; reason?: string | null; waits_because?: string | null }
   | { type: "plan_proposed"; project_id: string; proposal_id: string; diff: import("./projects").PlanDiffLine[]; reason: string; cleared: number }
+  // #1266 (audit P2 on #1270): undo can't save this conversation's folder (or can again), learnt mid-turn before the change.
+  | { type: "permission_mode_changed"; undo_off: boolean }
   | { type: "lesson_learned"; lesson: { id: number; text: string; status: string; not_in_effect?: string | null } }
   // source "phone": the paired iPhone's message, shown live in a window open on its conversation.
   | { type: "message"; message_id: number; content: string; role: string; job_id?: string; outcome?: JobOutcome | null;
