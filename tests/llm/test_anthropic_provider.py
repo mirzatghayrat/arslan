@@ -243,3 +243,20 @@ def test_native_synthetic_tool_result_with_images_builds_its_image_block():
     images = [{k: b[k] for k in ("type", "source")} for m in payload["messages"] if isinstance(m["content"], list)
               for b in m["content"] if b.get("type") == "image"]
     assert images == [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "B"}}]
+
+
+async def test_adapter_chat_trajectory_sends_a_pasted_image_to_claude():
+    """The real entry point (AdapterLLM.chat_trajectory, what run_native calls) with a user turn shaped as
+    server/orchestrator/arslan.py build_user_blocks makes it: the picture reaches the wire."""
+    from arslan.llm import trajectory
+    captured: dict = {}
+    adapter = LLMAdapter("anthropic", "claude-mythos-5-2", api_key="k")
+    adapter._provider = AnthropicProvider(model="claude-mythos-5-2", api_key="k",
+                                          transport=httpx.MockTransport(_capture_handler(captured)))
+    adapter._provider.streams_tool_calls = lambda: False      # the capture handler answers whole, not as a stream
+    turn = trajectory.request([{"type": "text", "text": "what is this"},
+                               {"type": "image", "mime_type": "image/png", "data": "AAAA"}])
+    await adapter.chat_trajectory("S", [turn])
+    sent = [b for m in captured["payload"]["messages"] if isinstance(m["content"], list)
+            for b in m["content"] if b.get("type") == "image"]
+    assert [b["source"] for b in sent] == [{"type": "base64", "media_type": "image/png", "data": "AAAA"}]
