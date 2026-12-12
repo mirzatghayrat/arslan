@@ -29,29 +29,44 @@ def contains_credential(content: str) -> bool:
     return any(pattern.search(normalized) for pattern in _SECRET_PATTERNS)
 
 
-_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
-#: Code, not a value: a call or an index on a name (`getpass.getpass()`, `os.environ[`, `Optional[str]`).
-_CALL_OR_INDEX = re.compile(r"[A-Za-z_][\w.]*[(\[]")
-_ASCII_RUN = re.compile(r"[!-~]*")
-_SECRET_SYMBOL = re.compile(r"[!@#^&*+=/~?|]")
+#: The whole value is a variable, placeholder, mask or call shape, not a value: `$NAME`, `${…}`, `$(…)`, `%NAME%`,
+#: `<words>`, `****`, `name(…)` or `name[…]` with nothing after the closing bracket. The capture stops at a space or a
+#: quote, so `<your key here>` arrives as `<your` and `os.environ["KEY"]` as `os.environ[`: an opening bracket with
+#: nothing digit-holding after it is the same shape.
+_NOT_A_VALUE = re.compile(r"\$[A-Za-z_]\w*|\$\{[^}]*\}?|\$\([^)]*\)?|%[A-Za-z_]\w*%|<[^\d<>]*>?|[*xX•.\-_#]+"
+                          r"|[A-Za-z_][\w.]*(?:\([^()]*\)|\[[^\[\]]*\]|[(\[][^\d()\[\]]*)")
+_WORD_JOINERS = "_-.'"
+_SENTENCE = ",;:!?()"
+_CLOSERS = {")": "(", "]": "[", "}": "{", ">": "<"}
+
+
+def _trimmed(value: str) -> str:
+    """The value without what closes the sentence around it: trailing `.,;:` and a closing bracket the value never
+    opened (`(password: required)`). A final `!` stays: in `letmein!` it is part of the secret."""
+    while value and (value[-1] in ".,;:" or (value[-1] in _CLOSERS and _CLOSERS[value[-1]] not in value[:-1])):
+        value = value[:-1]
+    return value
 
 
 def _secret_value(value: str) -> bool:
     """Whether the text after a credential label looks like the secret itself rather than prose or code that names it.
-    Only the leading run of printable ASCII is judged (a secret is ASCII; text in the user's language right after it,
-    "hunter22" followed by "keep it safe", is not part of it), without closing punctuation or brackets.
-    Not secret-looking: nothing ASCII at all (a sentence in the user's language), a placeholder or template
-    (`<your key>`, `${DB_PASSWORD}`), a call or an index on a name (`getpass()`, `os.environ[`), a mask (`****`), an
-    identifier without a digit (`user_password`, `PropTypes.string`, `Required`). Secret-looking: one with a digit or a
-    symbol (`hunter22`, `P@ss(w0rd)9`, `session=…`), or one long run of letters (20 or more)."""
-    value = _ASCII_RUN.match(value).group(0).rstrip(".,;:!?)]}>")
-    if len(value) < 4 or value[:1] in "$%<{[(" or _CALL_OR_INDEX.match(value):
+    The user's rule (2026-12-12): a value holding a digit or a symbol is refused, whatever it starts with or is wrapped
+    in (`(Tp886612)`, `$tr0ngP@ss1`, `小明123456`, `letmein!`), unless the whole value is a variable, placeholder,
+    mask or call shape (`_NOT_A_VALUE`). A plain word passes (`sunshine`, `Required`, `user_password`,
+    `PropTypes.string`, a sentence in the user's language), as with mainstream agents; one long ASCII run (20 or more)
+    is refused as a key."""
+    value = _trimmed(value)
+    if len(value) < 4 or _NOT_A_VALUE.fullmatch(value):
         return False
-    if set(value) <= set("*xX.-_#"):
-        return False
-    if _IDENTIFIER.fullmatch(value) and not any(c.isdigit() for c in value):
-        return len(value) >= 20 and "." not in value and "_" not in value
-    return any(c.isdigit() for c in value) or bool(_SECRET_SYMBOL.search(value)) or len(value) >= 20
+    if any(c.isdigit() for c in value):
+        return True
+    # NFKC turns a sentence's full-width `，！？（）` into ASCII: in text in the user's language they are punctuation.
+    joiners = _WORD_JOINERS + (_SENTENCE if any(not c.isascii() and c.isalpha() for c in value) else "")
+    if any(c.isascii() and not c.isalnum() and c not in joiners for c in value):
+        return True
+    # One long ASCII run (20 or more, `synthetic-private-value`) reads as a key; a dotted name or a snake_case
+    # identifier of that length is code.
+    return value.isascii() and len(value) >= 20 and "." not in value and "_" not in value
 
 
 def contains_secret(content: str) -> bool:
@@ -61,7 +76,8 @@ def contains_secret(content: str) -> bool:
     heredoc appends.
     Claude Code has no screen on what Write writes; this one stays for values that look like real secrets, so they
     never reach the window, the trace or the task record. A plain dictionary word after a label ("password: sunshine")
-    passes here, as with mainstream agents (the user accepted it, 2026-12-12, with values holding a digit refused);
+    passes here, as with mainstream agents (the user accepted it, 2026-12-12, with values holding a digit or a
+    symbol refused);
     `contains_credential` (memory) still holds it."""
     normalized = unicodedata.normalize("NFKC", content)
     if any(pattern.search(normalized) for pattern in _SECRET_SHAPES):

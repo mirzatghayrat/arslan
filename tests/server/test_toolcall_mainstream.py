@@ -185,7 +185,22 @@ _PROSE = "## 安全\n密钥：存放在系统钥匙串里，不写进任何文�
     "password: P@ss(w0rd)9",
     "密码：hunter22请妥善保管",
     "WiFi密码：Tp886612请勿外传",
-], ids=range(15))
+    # cloud audit of #1301: a digit or a symbol is refused whatever the value starts with or is wrapped in
+    "password: $tr0ngP@ss1",
+    "password: %Tp886612",
+    "password: (Tp886612)",
+    "password: [Tp886612]",
+    "password: {Tp886612}",
+    "password: <Tp886612>",
+    "密码：（Tp886612）",
+    "密码：【Tp886612】",
+    "password: Summer(2024)!",
+    "password: Pass(w0rd)9",
+    "password: Abc[123]x",
+    "密码：小明123456",
+    "password: letmein!",
+    "password: qwerty!",
+], ids=range(29))
 def test_a_real_secret_in_tool_arguments_is_still_refused(text):
     assert content_policy.contains_secret_data({"path": "notes.md", "content": text})
     assert content_policy.contains_credential(text)          # the memory screen is unchanged
@@ -203,7 +218,17 @@ def test_a_real_secret_in_tool_arguments_is_still_refused(text):
     "password = user_password",
     "access_token: PropTypes.string",
     "password: Optional[str] = None",
-], ids=range(11))
+    # the user's accepted gap (2026-12-12): a plain word passes, as do variable, placeholder, mask and call shapes
+    "password: sunshine",
+    "password: MyDogRex",
+    "password: <your password>",
+    "password: ****",
+    'password = os.environ["DB_PASSWORD"]',
+    "password is required",
+    "密钥：用于签名请求…",
+    "(password: required)",
+    "密码：请到设置页面填写！然后保存",
+], ids=range(20))
 def test_prose_and_code_that_only_name_a_secret_pass_the_tool_screen(text):
     assert not content_policy.contains_secret_data({"path": "notes.md", "content": text})
 
