@@ -2,13 +2,13 @@
 <p>Arslan 的技术栈围绕桌面交付与个人 Agent 的职责划分。下面的精确版本来自 <strong>v0.1.65 的锁文件</strong>，代表该源码的依赖解析结果；不是要求用户机器安装的工具版本，也不是项目的发行版本。</p>
 <div class="table-wrap"><table><thead><tr><th>层次</th><th>实际技术</th><th>承担的工作与选型意义</th></tr></thead><tbody>
 <tr><th>界面</th><td>React 19.2.7<br>TypeScript 5.8.3<br>Vite 6.4.5</td><td>组件化聊天、任务卡、审批卡、设置与记忆页面；类型约束帮助维护跨页面状态和事件协议；Vite 负责开发与构建。</td></tr>
-<tr><th>界面状态与样式</th><td>Zustand 5.0.14<br>Tailwind CSS 4.3.1<br>i18next 26.7.2</td><td>共享 UI 状态、样式组织和六语言资源。ECharts 渲染聊天中由 render_chart 工具生成的图表及运行对比图，D3 用于记忆关系图；这些不是后端推理框架。</td></tr>
+<tr><th>界面状态与样式</th><td>Zustand 5.0.14<br>Tailwind CSS 4.3.1<br>i18next 26.3.1</td><td>共享 UI 状态、样式组织和六语言资源。ECharts 渲染聊天中由 render_chart 工具生成的图表及运行对比图，D3 用于记忆关系图；这些不是后端推理框架。</td></tr>
 <tr><th>桌面宿主</th><td>Tauri 2.12.5 / Rust<br>系统 WebView / objc2</td><td>负责窗口、托盘、启动、退出、状态岛、更新及 macOS API。Rust 工程声明最低版本 1.77.2、edition 2021，不应当成实际构建器版本。</td></tr>
 <tr><th>本地服务</th><td>Python ≥ 3.11<br>FastAPI 0.141.1<br>Uvicorn 0.51.0</td><td>接口、WebSocket、Agent 循环、异步 I/O、工具执行和调度。选择 Python 方便复用模型与文档处理生态。</td></tr>
 <tr><th>数据模型</th><td>Pydantic 2.13.4<br>SQLAlchemy 2.0.51<br>aiosqlite 0.22.1 / SQLite</td><td>输入与任务契约校验、异步数据库访问、本地持久化。SQLite 降低个人桌面产品的部署成本，但不是多租户分布式数据平台。</td></tr>
 <tr><th>检索与记忆</th><td>SQLite FTS5<br>Embedding / cosine / RRF<br>可选 fastembed 0.9.1</td><td>全文和语义检索互补；没有 embedding 路径时仍可用关键词检索。个人记忆另有范围、敏感性和使用权限。</td></tr>
 <tr><th>模型传输</th><td>httpx 0.28.1<br>OpenAI-compatible / Anthropic / Gemini 适配器</td><td>统一模型调用接口，保留各家工具调用、推理延续和使用量语义。自 0.1.63 起，OpenAI-compatible 提供商、Claude 和 Gemini 的回答会随模型书写而流式显示；提供商不再接受的参数会被去掉，并按模型记住。模型能力仍受具体模型与端点限制。</td></tr>
-<tr><th>扩展</th><td>MCP Python SDK 1.30.0<br>SKILL.md</td><td>MCP 提供工具协议，Skill 提供操作方法，两者不是同一个概念。已启用的 MCP 服务在后台启动，各有一个模型与“能力”页面都读取的状态；自 0.1.63 起，MCP 工具和很少用到的工具按需查找，而不是随每次请求一起发送。</td></tr>
+<tr><th>扩展</th><td>MCP Python SDK 1.28.1<br>SKILL.md</td><td>MCP 提供工具协议，Skill 提供操作方法，两者不是同一个概念。已启用的 MCP 服务在后台启动，各有一个模型与“能力”页面都读取的状态；自 0.1.63 起，MCP 工具和很少用到的工具按需查找，而不是随每次请求一起发送。</td></tr>
 <tr><th>附件与本地 OCR</th><td>pypdf / pypdfium2<br>python-docx / python-pptx / Pillow<br>macOS Vision + PyObjC</td><td>读取文档内容和图片文字。OCR 是识字，不等于理解图表或保证整篇文档被完整读取；要披露部分读取和语言限制。</td></tr>
 <tr><th>原生 Mac 应用</th><td>Arslan Hands（Rust helper）<br>agent-desktop（v0.9.4 + 上游 4 个提交，固定的 fork）<br>Accessibility / Unix socket</td><td>读取辅助功能树，自 0.1.60 起还可以读取它正在操作的那一个窗口的画面，并按规则执行动作。agent-desktop 是 Apache-2.0 依赖；fork 带有 Arslan 的一处修改，随附的 NOTICE 写明了这一点。</td></tr>
 <tr><th>跨设备</th><td>Mac Swift Bridge（本仓库）<br>CloudKit / CryptoKit / Keychain<br>iPhone 端 SwiftUI 位于独立的 iOS 工程，不在本仓库</td><td>Mac 与 iPhone 的密文消息、审批和结果同步；移动端的工程进展与正式上架状态分别陈述。</td></tr>
