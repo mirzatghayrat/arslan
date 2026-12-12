@@ -19,8 +19,12 @@ import re
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlsplit
 
-_URL = re.compile(r"https?://[^\s\"'<>()\[\]{}，。、；“”‘’|\\]+", re.I)   # \\: JSON-escaped quotes
-_TRAIL = ".,;:!?)]}>'\""
+# beta.4 (item 8): CJK symbols and punctuation (U+3000-U+303F: ideographic comma and full stop, corner and lenticular
+# brackets) and the full-width and half-width forms (U+FF00-U+FFEF: full-width parens, comma, colon) end a link, as
+# the few marks named before already did. \\: JSON-escaped quotes.
+_CJK_PUNCT = "\u3000-\u303f\uff00-\uffef"
+_URL = re.compile(rf"https?://[^\s\"'<>()\[\]{{}}，。、；“”‘’|\\{_CJK_PUNCT}]+", re.I)
+_TRAIL = ".,;:!?)]}>'\"" + "".join(map(chr, [*range(0x3000, 0x3040), *range(0xFF00, 0xFFF0)]))
 TEXT_SUFFIXES = {".csv", ".tsv", ".md", ".markdown", ".txt", ".json", ".html"}
 _NOT_EVIDENCE = {"write_file", "edit_file", "update_plan"}
 MIN_LINKS = 3                     # fewer link occurrences than this is not a table of links

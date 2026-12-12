@@ -129,23 +129,23 @@ async def recall(args, caller):
     if ctx is None:
         return {"ok": True, "hits": [], "reason": "memory_context_unavailable"}
     query = str(args.get("query") or "")
-    result = await pc.assemble(query, context=ctx)
+    # beta.4 (item 9): the core sets the turn's block already shows aren't handed back
+    result = await pc.assemble(query, context=ctx, leave_out=pc.in_view(ctx))
     # v0.1.65: assemble ranks every kind of entry together (facts, learnings, the user's notes), so `kind` only
     # chooses memory, material, or both (none given). `note` was offered and returned nothing; an unlisted kind
     # (a model copying remember's `preference`, say) reads memory too: the enum isn't checked (_schema_problem).
-    hits = [{"kind": "memory", "content": result.text,
-             "references": [ref.model_dump(mode="json") for ref in result.receipt.used]}] if (
-                 result.text and args.get("kind") != "material") else []
+    # beta.4 (item 9): each entry is named once, as `[id vN]` in the text. The receipt (`used`) is stored by
+    # `pc.record` for deletion and the Memory evidence view; the model's copy carried it twice more.
+    hits = [{"kind": "memory", "content": result.text}] if (result.text and args.get("kind") != "material") else []
     if hits:
         with pc.bind(ctx):
-            await pc.record(result)
+            await pc.record(result, block=False)
     if query and args.get("kind") in {None, "material"}:
         from server.services import knowledge
         with pc.bind(ctx):
             materials = await knowledge.retrieve_scoped(query, spawn_id=caller.spawn_id, record_usage=False)
         hits.extend({"kind": "material", "content": content, "source": source} for source, content in materials)
-    return {"ok": True, "hits": hits,
-            "receipt": result.receipt.model_dump(mode="json")}
+    return {"ok": True, "hits": hits}
 
 
 # How the memory block shows an entry, `[<id> vN]`; remember's description points the model at it (#1117). Exactly that,
