@@ -157,7 +157,7 @@ def _home_expanded(raw: str) -> Path:
     prints paths; it was joined to the working folder as a folder named `~`. The result is judged by the same
     containment check as any absolute path. `~user` is left as a name (not something the model writes here)."""
     if raw == "~" or raw.startswith("~/"):
-        return _home().joinpath(raw[2:]) if len(raw) > 2 else _home()
+        return _home() / raw[2:].lstrip("/")          # `~//etc/x` is ~/etc/x, as expanduser reads it
     return Path(raw)
 
 

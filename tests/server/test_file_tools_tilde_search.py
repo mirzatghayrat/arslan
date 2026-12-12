@@ -35,7 +35,6 @@ async def env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setattr(workspace_paths, "_home", lambda: home)
-    monkeypatch.setattr(file_tools, "_rg_binary", lambda: None, raising=False)   # the walk, unless a test gives rg
     ws = home / "ws"
     ws.mkdir()
     (ws / "notes.md").write_text("hello world\n")
@@ -80,6 +79,12 @@ def test_a_sub_session_folder_takes_tilde_as_home_not_as_a_folder_in_it(env):
         workspace_paths.resolve_in_workspace("~/ws/a.md", kid, for_write=True, make_parents=True)
 
 
+def test_tilde_with_doubled_slashes_is_still_home_as_expanduser_reads_it(env):
+    ws = env / "ws"
+    assert workspace_paths.resolve_in_workspace("~//ws/a.md", ws, for_write=True, make_parents=True) == ws / "a.md"
+    assert Path("~//ws/a.md").expanduser() == ws / "a.md"
+
+
 def test_only_a_leading_tilde_is_home(env):
     """`a~/b` and `~other/b` are ordinary relative names (`~user` expansion is not taken: no one types it here)."""
     ws = env / "ws"
@@ -101,7 +106,6 @@ async def test_search_finds_the_working_folder_however_big_documents_is(env, mon
     _fill_documents(env)
     (env / "ws/deep").mkdir()
     (env / "ws/deep/code.py").write_text("x = 1\nNEEDLE_42 = 2\n")
-    monkeypatch.setattr(file_tools, "MAX_SEARCH_FILES", 5, raising=False)   # the old global cap, small
     monkeypatch.setattr(file_tools, "MAX_SEARCH_BYTES", 2_000, raising=False)  # Documents can't be read whole
     out = await file_tools.SearchFilesExecutor().execute({"query": "NEEDLE_42"})
     assert out["ok"] is True, out
@@ -189,10 +193,11 @@ async def test_a_working_folder_inside_documents_is_searched_alone(env, monkeypa
 
 # ── ripgrep, when installed: a candidate lister only; every file is still judged and read by Arslan ──────────────
 
-def _fake_rg(tmp_path, lines):
+def _fake_rg(tmp_path, lines, status=0):
+    """A stand-in ripgrep: records its arguments (one per line), prints `lines` NUL-separated, exits `status`."""
     script = tmp_path / "rg"
-    body = "\n".join(f"echo '{line}'" for line in lines)
-    script.write_text(f"#!/bin/sh\n{body}\n")
+    body = "\n".join(f"printf '%s\\0' '{line}'" for line in lines)
+    script.write_text(f'#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "{tmp_path}/rg-args"\n{body}\nexit {status}\n')
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return str(script)
 
@@ -214,6 +219,32 @@ async def test_rg_candidates_are_judged_like_the_walk(env, tmp_path, monkeypatch
     assert out["complete"] is True
 
 
+async def test_a_failing_rg_falls_back_to_the_walk(env, tmp_path, monkeypatch):
+    """#1297 review: ripgrep exiting 2 (an error) gave no match and complete: true. Now the walk finishes the folder."""
+    (env / "ws/a.txt").write_text("needle a\n")
+    (env / "ws/b.txt").write_text("needle b\n")
+    fake = _fake_rg(tmp_path, [env / "ws/a.txt"], status=2)
+    monkeypatch.setattr(file_tools, "_rg_binary", lambda: fake)
+    out = await file_tools.SearchFilesExecutor().execute({"query": "needle"})
+    assert [m["path"] for m in out["matches"]] == ["~/ws/a.txt", "~/ws/b.txt"], out
+    assert out["complete"] is True
+
+
+async def test_rg_is_told_the_walks_skips_in_single_arguments(env, tmp_path, monkeypatch):
+    from server.services import command_sandbox
+    (env / "ws/Other App").mkdir()
+    (env / "ws/own").mkdir()
+    monkeypatch.setattr(command_sandbox, "app_data_folders", lambda: [("Other", env / "ws/Other App")])
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [env / "ws/own"])
+    fake = _fake_rg(tmp_path, [])
+    monkeypatch.setattr(file_tools, "_rg_binary", lambda: fake)
+    await file_tools.SearchFilesExecutor().execute({"query": "-e x", "glob": "*.md"})
+    args = (tmp_path / "rg-args").read_text().splitlines()
+    assert "--regexp=-e x" in args and "--glob=*.md" in args and "--null" in args and "--follow" in args
+    assert {"--glob=!.*/", "--glob=!node_modules", "--glob=!/Other App/", "--glob=!/own/"} <= set(args), args
+    assert args[-2:] == ["--", str(env / "ws")]
+
+
 @pytest.mark.skipif(not __import__("shutil").which("rg"), reason="ripgrep is not installed here")
 async def test_real_rg_finds_what_the_walk_finds(env, monkeypatch):
     import shutil
@@ -222,7 +253,43 @@ async def test_real_rg_finds_what_the_walk_finds(env, monkeypatch):
     (env / "ws/.hidden").mkdir()
     (env / "ws/.hidden/b.py").write_text("needle hidden\n")
     (env / "ws/.dotfile").write_text("needle dotfile\n")
+    (env / "ws/b.txt").write_text("needle b\n")
+    (env / "ws/linked.txt").symlink_to(env / "ws/b.txt")
+    (env / "ws/z").mkdir()
+    (env / "ws/z/c.txt").write_text("needle c\n")
     walk = await file_tools.SearchFilesExecutor().execute({"query": "needle", "path": "~/ws"})
     monkeypatch.setattr(file_tools, "_rg_binary", lambda: shutil.which("rg"))
     rg = await file_tools.SearchFilesExecutor().execute({"query": "needle", "path": "~/ws"})
-    assert sorted(m["path"] for m in rg["matches"]) == sorted(m["path"] for m in walk["matches"]), (rg, walk)
+    assert rg["matches"] == walk["matches"], (rg, walk)                   # the same, in the same order
+
+
+async def test_the_walk_goes_in_ripgreps_path_order(env):
+    """Files and folders of a folder together, sorted by name, depth first (`rg --sort=path`)."""
+    for rel in ("a.txt", "b/c.txt", "c.txt", "b/a/d.txt"):
+        (env / "ws" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (env / "ws" / rel).write_text("needle\n")
+    out = await file_tools.SearchFilesExecutor().execute({"query": "needle"})
+    assert [m["path"] for m in out["matches"]] == ["~/ws/a.txt", "~/ws/b/a/d.txt", "~/ws/b/c.txt", "~/ws/c.txt"]
+
+
+async def test_a_double_star_glob_matches_no_folder_too(env):
+    for rel in ("a/x.txt", "a/b/y.txt", "c/z.txt", "a/x.md"):
+        (env / "ws" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (env / "ws" / rel).write_text("needle\n")
+    out = await file_tools.SearchFilesExecutor().execute({"query": "needle", "glob": "a/**/*.txt"})
+    assert [m["path"] for m in out["matches"]] == ["~/ws/a/b/y.txt", "~/ws/a/x.txt"], out
+
+
+async def test_no_time_left_is_an_incomplete_search(env, monkeypatch):
+    monkeypatch.setattr(file_tools, "SEARCH_SECONDS", 0)
+    out = await file_tools.SearchFilesExecutor().execute({"query": "hello"})
+    assert out["complete"] is False and "not evidence of absence" in out["note"], out
+
+
+async def test_the_size_budget_counts_bytes_not_characters(env, monkeypatch):
+    for name in ("a.txt", "b.txt"):
+        (env / "ws" / name).write_text("\u00e9" * 150)              # 150 characters, 300 bytes
+    (env / "ws/c.txt").write_text("needle\n")
+    monkeypatch.setattr(file_tools, "MAX_SEARCH_BYTES", 500)
+    out = await file_tools.SearchFilesExecutor().execute({"query": "needle"})
+    assert out["matches"] == [] and out["complete"] is False, out

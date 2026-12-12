@@ -842,7 +842,9 @@ OPENERS = {
         "a file's kind and size before read_checked, which judges the descriptor",
     ('server/registry/file_tools.py', '_search_file', '.stat'):
         "a file's kind and size before read_checked, which judges the descriptor",
-    ('server/registry/file_tools.py', '_walk_candidates', 'os.walk'):
+    ('server/registry/file_tools.py', '_walk_candidates', '.is_dir'):
+        "an entry's kind from scandir, no link followed (metadata only)",
+    ('server/registry/file_tools.py', '_walk_candidates', 'os.scandir'):
         "names walked by path, but every file's text goes through read_checked (judged on its descriptor); a match shows only a judged file's own lines",
     ('server/registry/file_tools.py', '_image_payload', 'Image.open'):
         'the bytes read_file already read from the judged descriptor',

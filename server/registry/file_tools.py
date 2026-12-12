@@ -20,10 +20,10 @@ import os
 import hashlib
 import secrets
 import stat
+import re
 import subprocess
 import threading
 import time
-import fnmatch
 
 import logging
 from contextvars import ContextVar
@@ -647,16 +647,16 @@ class SearchFilesExecutor:
         raw = args.get("path")
         if isinstance(raw, str) and raw.strip():
             try:
-                tops = [resolve_for_read(raw, roots, base=base, app_data=app_data)]
+                top = resolve_for_read(raw, roots, base=base, app_data=app_data)
             except (PathEscape, SecretFile) as exc:          # AppData is a PathEscape
                 return _refusal(exc)
-            if not tops[0].exists():
-                return {"ok": False, "error": f"not found: {_home_rel(tops[0])}"}
+            if not top.exists():
+                return {"ok": False, "error": f"not found: {_home_rel(top)}"}
         elif base is not None:
-            tops = [base]                                    # the working folder only, as Claude Code's Grep
+            top = base                                       # the working folder only, as Claude Code's Grep
         else:
             return {"ok": False, "error": "there is no working folder to search; pass path (e.g. ~/Documents)"}
-        result = await asyncio.to_thread(_search, query, glob, tops, roots, app_data, own)
+        result = await asyncio.to_thread(_search, query, glob, top, roots, app_data, own)
         return {"ok": True, "query": query, **({"glob": glob} if glob else {}), **result}
 
 
@@ -673,16 +673,47 @@ def _glob_patterns(glob: str) -> list[str]:
     return out
 
 
+def _glob_regex(pat: str) -> re.Pattern:
+    """A glob as ripgrep (gitignore) reads it: `*` and `?` stop at `/`, `**/` is any number of folders (none too),
+    `/**` everything below, `[...]` a class."""
+    out, i = [], 0
+    while i < len(pat):
+        if pat.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pat.startswith("/**", i) and i + 3 == len(pat):
+            out.append("(?:/.*)?")
+            i += 3
+        elif pat.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pat[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pat[i] == "?":
+            out.append("[^/]")
+            i += 1
+        elif pat[i] == "[" and (end := pat.find("]", i + 2)) != -1:
+            body = pat[i + 1:end]
+            out.append("[" + ("^" + body[1:] if body[:1] in "!^" and body else body).replace("\\", "\\\\") + "]")
+            i = end + 1
+        else:
+            out.append(re.escape(pat[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z", re.DOTALL)
+
+
 def _glob_ok(patterns: list[str] | None, rel: str) -> bool:
-    """ripgrep's rule: a pattern with no `/` matches the file name anywhere; one with `/` the path from the top."""
+    """ripgrep's rule: a pattern with no `/` matches the file name anywhere; one with `/` the path from the top
+    (a leading `/` or `**/` included)."""
     if not patterns:
         return True
     name = rel.rsplit("/", 1)[-1]
     for pat in patterns:
         if "/" in pat:
-            if fnmatch.fnmatchcase(rel, pat.removeprefix("**/")) or fnmatch.fnmatchcase(rel, pat):
+            if _glob_regex(pat.lstrip("/")).match(rel):
                 return True
-        elif fnmatch.fnmatchcase(name, pat):
+        elif _glob_regex(pat).match(name):
             return True
     return False
 
@@ -699,64 +730,113 @@ def _skipped_dir(name: str) -> bool:
     return name in _SKIP_DIRS or name.startswith(".")
 
 
-def _walk_candidates(top: Path, patterns, deadline: float, skip_tops, skipped, own):
-    """Every file under `top` the search may read, in a fixed order (folders and names sorted), or None once out of
-    time. A link to a folder is not followed (os.walk's default); a link to a file is judged by `_search_file`."""
-    for dirpath, dirnames, filenames in os.walk(top):
+def _closed_folder(path: Path, skipped, own) -> bool:
+    """Another app's listed private data (SBX-5b) or Arslan's own (#1131): never walked."""
+    return path in skipped or workspace_paths.is_arslan_data(path, own)
+
+
+def _walk_candidates(top: Path, patterns, deadline: float, skipped, own):
+    """Every file under `top` the search may read, in ripgrep's `--sort path` order (each folder's entries, files and
+    folders together, sorted by name, depth first), or None once out of time. A link to a folder is not followed; a
+    link to a file is yielded and judged by `_search_file` (its target must be in a readable folder)."""
+    stack = [top]
+    while stack:
         if time.monotonic() > deadline:
             yield None
             return
-        here = Path(dirpath)
-        dirnames[:] = sorted(d for d in dirnames
-                             if not _skipped_dir(d) and here / d not in skipped and here / d not in skip_tops
-                             and not workspace_paths.is_arslan_data(here / d, own))
-        for name in sorted(filenames):
-            path = here / name
-            if _glob_ok(patterns, path.relative_to(top).as_posix()):
-                yield path
+        folder = stack.pop()
+        if isinstance(folder, tuple):                  # a file, queued in order among its folder's entries
+            yield folder[0]
+            continue
+        try:
+            with os.scandir(folder) as found:
+                entries = sorted(found, key=lambda e: os.fsencode(e.name))
+        except OSError:
+            continue
+        queued = []
+        for entry in entries:
+            path = Path(entry.path)
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_dir:
+                if not _skipped_dir(entry.name) and not _closed_folder(path, skipped, own):
+                    queued.append(path)
+            elif _glob_ok(patterns, path.relative_to(top).as_posix()):
+                queued.append((path,))
+        stack.extend(reversed(queued))
 
 
-def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, skip_tops, skipped, own):
+def _glob_escape(text: str) -> str:
+    return re.sub(r"([\\*?\[\]{}!])", r"\\\1", text)
+
+
+def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, skipped, own):
     """ripgrep's list of files under `top` that hold `query`, in path order, or None once out of time. Names only:
-    nothing ripgrep read is shown. Each name is held to the walk's rules here (a skipped or dot-folder on the way, a
-    folder searched already, the glob) and then judged and read by `_search_file`, so ripgrep finds no more than the
-    walk could; it is told the same skips only to be fast. Run outside the commands sandbox, as Arslan's own reads
-    are (this module is the boundary for them, module docstring)."""
-    cmd = [rg, "--files-with-matches", "--fixed-strings", "--text", "--hidden", "--no-ignore", "--no-messages",
-           "--no-config", "--sort", "path", "--max-filesize", str(MAX_SEARCH_FILE_BYTES)]
-    for d in sorted(_SKIP_DIRS):
-        cmd += ["--glob", f"!{d}"]
-    for pat in patterns or ():
-        cmd += ["--glob", pat]
-    cmd += ["--regexp", query, "--", str(top)]
+    nothing ripgrep read is shown. Each name is held to the walk's rules here (a skipped, dot- or linked folder on the
+    way, the glob) and then judged and read by `_search_file`, so ripgrep finds no more than the walk could; it is told
+    the same skips only to be fast. If ripgrep fails (exit status other than 0 or 1) before the deadline, the walk
+    finishes the folder (#1297 review: an error must not read as "no match"). Run outside the commands sandbox, as
+    Arslan's own reads are (this module is the boundary for them, module docstring)."""
+    cmd = [rg, "--files-with-matches", "--null", "--fixed-strings", "--text", "--hidden", "--no-ignore",
+           "--follow", "--no-messages", "--no-config", "--sort=path", f"--max-filesize={MAX_SEARCH_FILE_BYTES}",
+           "--glob=!.*/"]
+    cmd += [f"--glob=!{_glob_escape(d)}" for d in sorted(_SKIP_DIRS)]
+    for folder in sorted(set(skipped) | {Path(f) for f in own}):
+        try:
+            rel = Path(folder).relative_to(top)
+        except ValueError:
+            continue
+        if rel.parts:
+            cmd.append(f"--glob=!/{_glob_escape(rel.as_posix())}/")
+    cmd += [f"--glob={pat}" for pat in patterns or ()]
+    cmd += [f"--regexp={query}", "--", str(top)]
+    seen: set[Path] = set()
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             env={"PATH": os.environ.get("PATH", ""), "LC_ALL": "C"})
     timer = threading.Timer(max(0.0, deadline - time.monotonic()), proc.kill)
     timer.start()
     try:
-        for line in proc.stdout:
-            if time.monotonic() > deadline:
-                yield None
-                return
-            path = Path(os.fsdecode(line.rstrip(b"\n")))
-            try:
-                rel = path.relative_to(top)
-            except ValueError:
-                continue
-            folders = [top.joinpath(*rel.parts[:i]) for i in range(1, len(rel.parts))]
-            if any(_skipped_dir(f.name) or f in skipped or f in skip_tops or workspace_paths.is_arslan_data(f, own)
-                   for f in folders):
-                continue
-            if _glob_ok(patterns, rel.as_posix()):
-                yield path
-        if time.monotonic() > deadline:      # ripgrep was stopped by the timer: its list is not whole
-            yield None
+        buf = b""
+        while chunk := proc.stdout.read1(65536):
+            *names, buf = (buf + chunk).split(b"\0")
+            for name in names:
+                if time.monotonic() > deadline:
+                    yield None
+                    return
+                path = _rg_admitted(Path(os.fsdecode(name)), top, patterns, skipped, own)
+                if path is not None:
+                    seen.add(path)
+                    yield path
+        failed = proc.wait() not in (0, 1)
     finally:
         timer.cancel()
         if proc.poll() is None:
             proc.kill()
         proc.stdout.close()
         proc.wait()
+    if time.monotonic() > deadline:          # ripgrep was stopped by the timer: its list is not whole
+        yield None
+    elif failed:
+        logger.info("search_files: ripgrep failed under %s; walking it instead", top)
+        for path in _walk_candidates(top, patterns, deadline, skipped, own):
+            if path is None or path not in seen:
+                yield path
+
+
+def _rg_admitted(path: Path, top: Path, patterns, skipped, own) -> Path | None:
+    """`path` from ripgrep, if the walk would have reached it: under `top`, through no skipped, dot-, closed or linked
+    folder (`--follow` is for links to files: the walk follows those), matching the glob."""
+    try:
+        rel = path.relative_to(top)
+    except ValueError:
+        return None
+    for i in range(1, len(rel.parts)):
+        folder = top.joinpath(*rel.parts[:i])
+        if _skipped_dir(folder.name) or folder.is_symlink() or _closed_folder(folder, skipped, own):
+            return None
+    return path if _glob_ok(patterns, rel.as_posix()) else None
 
 
 def _search_file(path: Path, query: str, roots, app_data) -> tuple[list[tuple[int, str]], int] | None:
@@ -766,18 +846,18 @@ def _search_file(path: Path, query: str, roots, app_data) -> tuple[list[tuple[in
     if is_secret_name(path.name):
         return None
     try:
-        if not path.is_file() or path.stat().st_size > MAX_SEARCH_FILE_BYTES:
+        if not path.is_file() or (size := path.stat().st_size) > MAX_SEARCH_FILE_BYTES:
             return None
         checked = resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape
         text = workspace_paths.read_checked(checked, str(path), roots)
     except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
         return None
-    return [(i, line) for i, line in enumerate(text.splitlines(), start=1) if query in line], len(text)
+    return [(i, line) for i, line in enumerate(text.splitlines(), start=1) if query in line], size
 
 
-def _search(query: str, glob: str | None, tops: list[Path], roots, app_data, own) -> dict:
-    """The search itself, off the event loop: `tops` in order, each file once, until done, `MAX_MATCHES` matches, or
-    the budget (`SEARCH_SECONDS`, `MAX_SEARCH_BYTES`) is spent."""
+def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> dict:
+    """The search itself, off the event loop: each file under `top` once, until done, `MAX_MATCHES` matches, or the
+    budget (`SEARCH_SECONDS`, `MAX_SEARCH_BYTES` of file bytes) is spent."""
     patterns = _glob_patterns(glob) if glob else None
     skipped = {folder for _, folder in app_data}
     deadline = time.monotonic() + SEARCH_SECONDS
@@ -785,18 +865,13 @@ def _search(query: str, glob: str | None, tops: list[Path], roots, app_data, own
     matches: list[dict] = []
     files = read = 0
     stopped: str | None = None                   # why it stopped early: "matches" or "budget"
-    where: Path | None = None
-    done: list[Path] = []
-    for top in tops:
-        where = top
-        if any(workspace_paths._contained(top, d) for d in done):
-            continue                             # inside a folder searched already (the working folder in Documents)
-        if not top.is_dir():                     # `path` named one file (resolved: never a link)
-            candidates = iter([top] if _glob_ok(patterns, top.name) else [])
-        elif rg:
-            candidates = _rg_candidates(rg, query, top, patterns, deadline, set(done), skipped, own)
-        else:
-            candidates = _walk_candidates(top, patterns, deadline, set(done), skipped, own)
+    if not top.is_dir():                         # `path` named one file (resolved: never a link)
+        candidates = iter([top] if _glob_ok(patterns, top.name) else [])
+    elif rg:
+        candidates = _rg_candidates(rg, query, top, patterns, deadline, skipped, own)
+    else:
+        candidates = _walk_candidates(top, patterns, deadline, skipped, own)
+    try:
         for path in candidates:
             if path is None or read >= MAX_SEARCH_BYTES or time.monotonic() > deadline:
                 stopped = "budget"
@@ -814,23 +889,20 @@ def _search(query: str, glob: str | None, tops: list[Path], roots, app_data, own
                 matches.append({"path": _home_rel(path), "line": i, "text": line.strip()[:_SNIPPET_CHARS]})
             if stopped:
                 break
+    finally:
         if hasattr(candidates, "close"):
             candidates.close()                   # stops ripgrep now, not when it is collected
-        if stopped:
-            break
-        done.append(top)
-    out = {"searched": [_home_rel(t) for t in tops], "matches": matches, "files_searched": files,
+    where = _home_rel(top)
+    out = {"searched": [where], "matches": matches, "files_searched": files,
            "complete": stopped is None, "truncated": stopped is not None}
     if stopped == "matches":
         out["note"] = (f"showing the first {MAX_MATCHES} matches; there are more. Pass a narrower path or a glob "
                        "to see the rest.")
     elif stopped == "budget":
-        left = [_home_rel(t) for t in tops if t not in done and t != where]
-        out["note"] = (f"stopped after {files} files under {_home_rel(where)} (this call's time/size budget)"
-                       + (f"; not searched: {', '.join(left)}" if left else "")
-                       + ". No match here is not evidence of absence; pass a narrower path or a glob.")
+        out["note"] = (f"stopped after {files} files under {where} (this call's time/size budget). No match here is "
+                       "not evidence of absence; pass a narrower path or a glob.")
     elif not matches:
-        out["note"] = (f"searched only {', '.join(out['searched'])}; pass path to search elsewhere.")
+        out["note"] = f"searched only {where}; pass path to search elsewhere."
     return out
 
 
