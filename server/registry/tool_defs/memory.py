@@ -16,13 +16,15 @@ MEMORY = (
          traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
     Tool("remember",
          # #1117: the one note that a write may wait (the answer says only "recorded"), within main's length (K7).
-         "Keep a fact/learning/note (may wait in To sort). target_id: [<id> vN]. Pasted list: import_memories.",
+         # beta.4 (toolcall): the table offers only what memory_tools_v2.remember accepts (run 914 step 45 sent
+         # kind "note" with supersede and was refused); deleting or marking stale is the user's, in Memory.
+         "Keep a fact/learning/preference (may wait in To sort). target_id: [<id> vN]. Pasted list: import_memories.",
          {"type": "object",
           "properties": {
               "kind": {"type": "string",
-                       "enum": ["fact", "learning", "note", "preference"]},
+                       "enum": ["fact", "learning", "preference"]},
               "action": {"type": "string",
-                         "enum": ["append", "supersede", "mark_stale", "delete"]},
+                         "enum": ["append", "supersede"]},
               "content": {"type": "string"},
               "target_id": {"type": "string"},
               "sensitive": _SENSITIVE_FLAG,

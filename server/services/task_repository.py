@@ -16,7 +16,7 @@ from pydantic import Field, model_serializer
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from arslan.companion.content_policy import contains_credential_data
+from arslan.companion.content_policy import contains_credential_data, contains_secret_data
 from arslan.companion.action_policy import ACCOUNT_ACTION_EFFECTS
 from arslan.companion.contracts import (
     CheckResult, Contract, Identifier, ResourceRef, TaskSpec, TaskState,
@@ -63,9 +63,9 @@ def encoded_action(tool_key: str, arguments: dict) -> str:
                              ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError, RecursionError) as exc:
         raise TaskError("task_action_arguments_not_journalable") from exc
-    # D6: secrets are screened on the raw values (contains_credential_data), never on `encoded`, where a
-    # newline is a literal `\\n`; the size is the encoded length.
-    if len(encoded) > 262144 or contains_credential_data(arguments):
+    # D6: secrets are screened on the raw values, never on `encoded`, where a newline is a literal `\\n`; the size is the
+    # encoded length. beta.4: the tool loop's own screen (contains_secret_data), so a call it runs is journaled.
+    if len(encoded) > 262144 or contains_secret_data(arguments):
         raise TaskError("task_action_arguments_not_journalable")
     return encoded
 

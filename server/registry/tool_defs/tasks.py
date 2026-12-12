@@ -110,10 +110,9 @@ TASKS = (
          offered=_can_start_a_job,
          traits=Traits(effect="local_write", parallel=False, outside=False, saves=False)),
     Tool("background_status",
-         "Read the real state of this conversation's background jobs (running, step, outcome, which "
-         "budget limit ended it). Call it FIRST whenever the user asks about work you started — "
-         "\"how is it going\", \"is it done\", \"why did it stop\" — and answer from it; "
-         "never guess progress, and never use task_progress for this.",
+         # beta.4 (toolcall): resident, so as short as K7 asks.
+         "The real state of this conversation's background jobs (running, step, outcome, the limit that ended "
+         "one). Call it first when the user asks about work you started; never guess progress.",
          {"type": "object", "properties": {}, "additionalProperties": False},
          offered=_can_start_a_job,
          # Outside content per result (`external` on the result: tool_loop._record_tool_result), not by name.

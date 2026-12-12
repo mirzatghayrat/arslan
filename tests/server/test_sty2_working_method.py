@@ -42,11 +42,12 @@ def test_three_points_extend_k5s_lines_and_one_is_new():
     text = arslan._CAPABILITY_SELF
     assert RAW in _bullet_with(text, "Read before you change: look at a file or the current state before editing it")
     assert CITE in _bullet_with(text, "cite only sources you actually read in this turn")
-    check = _bullet_with(text, "Check after you change: read back what you wrote, or run it, before you say it is done")
+    check = _bullet_with(text, "Check after you change, when it matters: run what can be run")
     assert RUN in check and EVIDENCE in check
     assert _bullet_with(text, DEEPER).startswith("Before a task of several steps")
     assert _bullet_with(text, "Questions about yourself")     # SMART-2's self-state line (#677), merged in from main
-    assert len(_bullets(text)) == 15            # K5 and STY's 13 lines, I3's intent line, and SMART-2's line
+    # K5 and STY's 13 lines, I3's intent line, SMART-2's line, and beta.4's "do what was asked" and parallel calls
+    assert len(_bullets(text)) == 17
 
 
 def test_extras_are_suggested_at_the_end_not_built():

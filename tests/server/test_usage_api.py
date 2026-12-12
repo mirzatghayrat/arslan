@@ -306,9 +306,10 @@ async def test_usage_summary_not_covered_footnote(client):
     # fact_classify LEFT it in 0.1.63 (C2a-2): the v1 classifier was deleted.
     # optimizer LEFT it in C7b-1, compare_judge and synthetic_corpus in C7b-2: deleted.
     # mcp_suggest and skill_suggest LEFT it in v0.1.64 CAP1a: deleted with the discovery centre.
-    for gone in ("optimizer", "compare_judge", "synthetic_corpus", "mcp_suggest", "skill_suggest"):
+    # tool_intent LEFT it in beta.4 (toolcall): deleted with the pre-search, which no caller switched on.
+    for gone in ("optimizer", "compare_judge", "synthetic_corpus", "mcp_suggest", "skill_suggest", "tool_intent"):
         assert gone not in nc
-    assert len(nc) == 3
+    assert len(nc) == 2
 
 
 # ---------------------------------------------------------------------------

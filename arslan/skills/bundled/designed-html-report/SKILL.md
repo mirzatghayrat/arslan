@@ -1,18 +1,18 @@
 ---
 name: designed-html-report
-description: Designed report — for reports, briefs, research, proposals and other long deliverables, produce by default a single-file HTML document with a complete design system (rounded-card layout, sticky navigation, semantic callouts, editable text) instead of a wall of Markdown.
-version: 0.3.0
+description: Designed report — when the user explicitly asks for a report, a page or a document (a brief, a proposal, a write-up to save or send), produce a single-file HTML document with a complete design system (rounded-card layout, sticky navigation, semantic callouts, editable text) instead of a wall of Markdown.
+version: 0.3.1
 authors:
   - Arslan
 ---
 
 ## Trigger
 
-Activate when the user asks for a report, brief, research write-up, proposal, analysis, retrospective or insight report, or any long deliverable that will clearly be saved, forwarded or printed: produce a **complete single-file HTML document**, not a wall of Markdown.
+Activate only when the user explicitly asks for a report, a page or a document — "make me an HTML report of …", a brief, a proposal, a retrospective, a write-up to save, forward or print: produce a **complete single-file HTML document**, not a wall of Markdown.
 
 **How to output it (this matters):** the whole reply is the HTML document itself — it starts with `<!DOCTYPE html>` and ends with `</html>`, with **no explanatory text before it and no ```html code fence around it**. The client renders a preview / copy / download card only when the whole message starts with `<!DOCTYPE html>`; a fence or one extra sentence at the start breaks that and turns the reply back into a wall of code. (The fenced skeleton below is a reference for you; do not fence the real reply.)
 
-Everyday questions, short replies and chat stay plain text — do not over-trigger.
+Everyday questions, short replies and chat stay plain text — do not over-trigger. Asking for an analysis or an explanation is not asking for a report: "analyze this log", "explain this screenshot", "explain in detail what this says" — answer in the chat, however long, unless the user asks for a report, page or document.
 
 ## Decision Rules
 

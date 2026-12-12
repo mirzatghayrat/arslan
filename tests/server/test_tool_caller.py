@@ -220,8 +220,8 @@ async def test_dispatch_tool_resets_even_when_executor_raises():
 
 
 # ---------------------------------------------------------------------------
-# End-to-end: run_native threads caller into BOTH _dispatch_tool call sites
-# (the force_tools pre-run path AND the model-driven tool-call loop).
+# End-to-end: run_native threads caller into the model-driven tool-call loop
+# (beta.4: the force_tools pre-run path, never set by any caller, is gone).
 # ---------------------------------------------------------------------------
 
 class _LLMResp:
@@ -274,45 +274,4 @@ async def test_run_native_threads_caller_through_model_driven_dispatch(monkeypat
     assert r["final"] == "final answer"
     assert seen == [caller]
     # no residual after the whole run_native call returns.
-    assert tool_caller.current_caller() is None
-
-
-@pytest.mark.asyncio
-async def test_run_native_threads_caller_through_force_tools_prerun_dispatch(monkeypatch):
-    """Covers the OTHER _dispatch_tool call site inside run_native: the force_tools
-    deterministic pre-run path (spawn_loop always passes force_tools=True)."""
-    from server.orchestrator import tool_loop
-    from server.registry import executors
-    from server.services import tool_intent
-
-    seen = []
-
-    class _Stub:
-        async def execute(self, args):
-            seen.append(tool_caller.current_caller())
-            return {"ok": True, "summary": "ok"}
-    monkeypatch.setitem(executors.EXECUTORS, "web_search", _Stub())
-
-    class _Intent:
-        needs = True
-        tool = "web_search"
-        query = "forced query"
-
-    async def _classify(*a, **kw):
-        return _Intent()
-    monkeypatch.setattr(tool_intent, "classify", _classify)
-
-    adapter = _NativeAdapter([_LLMResp(content="final answer", tool_calls=[])])
-    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: adapter)
-
-    async def _resolve():
-        return [{"key": "web_search", "description": "search"}]
-
-    caller = ToolCaller(actor="spawn", spawn_id=3, conversation_id="c2")
-    r = await tool_loop.run_native(
-        system="s", user_content="do the thing", history=[], emit=lambda e: None,
-        on_chunk=lambda c: None, resolve_tools=_resolve, force_tools=True, caller=caller)
-
-    assert r["final"] == "final answer"
-    assert seen == [caller]
     assert tool_caller.current_caller() is None

@@ -62,6 +62,17 @@ async def test_worker_cannot_reuse_host_confirmation(active_memory):
         assert await repo.list_entries() == []
 
 
+async def test_every_kind_and_action_remember_offers_is_one_its_executor_takes(active_memory):
+    """beta.4 (toolcall): run 914 step 45 sent what the table offered (kind "note", supersede) and was refused as
+    unsupported. Each pair the table offers now reaches the write rules (a supersede then asks for its target)."""
+    from server.registry import tool_defs
+    props = tool_defs.SCHEMAS["remember"]["properties"]
+    for kind in props["kind"]["enum"]:
+        for action in props["action"]["enum"]:
+            result = await execute({"kind": kind, "action": action, "content": f"Use {kind} {action} replies"})
+            assert result.get("code") not in {"unsupported_memory_action", "user_confirmation_required"}, (kind, action)
+
+
 @pytest.mark.parametrize("action", ["delete", "mark_stale"])
 async def test_destructive_memory_tools_require_user_review(active_memory, action):
     result = await execute({"kind": "fact", "action": action, "target_id": 1})
