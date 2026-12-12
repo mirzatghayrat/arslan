@@ -221,10 +221,9 @@ async def _changes(db: AsyncSession, conversation_id: str) -> dict | None:
 
 
 async def _spent(conversation_id: str) -> float | None:
-    from server.api.usage import fetch_usage_items, item_usd
+    from server.api.usage import fetch_usage_items, item_cost
     total = None
-    for _scope, provider, model, tokens_in, tokens_out, estimated, _tokens, _ts in await fetch_usage_items(
-            conversation_id=conversation_id):
-        if (usd := item_usd(model, tokens_in, tokens_out, estimated, provider)) is not None:
+    for item in await fetch_usage_items(conversation_id=conversation_id):
+        if (usd := item_cost(item)) is not None:        # #1299: the row's own price by cache tier first
             total = (total or 0.0) + usd
     return None if total is None else round(total, 4)

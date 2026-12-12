@@ -122,7 +122,7 @@ def _line(call: dict) -> str:
     result = call.get("result") if isinstance(call.get("result"), dict) else {}
     key = _key_arg(tool, args)
     head = f"- {_shown(tool)}" + (f" {key}" if key else "")
-    if result.get("external") is True or counts_as_external(tool, args):
+    if result.get("external") is True or counts_as_external(tool, args, result):
         if result.get("ok", True):
             return head + ": external content, source only"
         # An external tool's error text can carry the outside's words: its code only.

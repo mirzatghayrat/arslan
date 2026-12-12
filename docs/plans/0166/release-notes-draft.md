@@ -212,6 +212,9 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Known issues
 
+- A command that reaches a site through a local proxy without naming it in the command (for example a script that
+  opens 127.0.0.1 itself, or `source env.sh && curl …` where env.sh sets a local proxy) is shown to the model as
+  ordinary command output, not marked as web content (#1299).
 - A command the model runs, in the sandbox, offline or online, can read the start-up environment and command-line
   arguments of most other programs running as you, and so any key passed that way: a key you gave an MCP server in
   its settings, or one you exported in a terminal (every program started from that terminal has it). It can put what
