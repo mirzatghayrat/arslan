@@ -40,14 +40,19 @@ function failedPaths(files: { runs?: Failed[] } | undefined, inTrash: (name: str
 }
 
 type Listed = NonNullable<RunCheckpoint["listed"]>["changed"][number];
-type Row = { key: string; unit: "repository" | "move" | "unsorted" | null; paths: Listed[]; text: string };
+type Row = { key: string; unit: "repository" | "move" | "unsorted" | "tree" | null; paths: Listed[]; text: string };
 
 /** The box's ticks: one per path, one per change of several paths (`unit`): "a → b" for a move, `.git` for the
- *  repository, every path for a folder that couldn't be sorted. */
+ *  repository, every path for a folder that couldn't be sorted; a large folder made during the turn (a fresh clone) is
+ *  one row, `dir/` with how many files (the server's `count`). */
 export function groupRows(listed: Listed[]): Row[] {
   const rows: Row[] = [];
   const units = new Map<string, Row>();
   for (const p of listed) {
+    if (p.count != null) {
+      rows.push({ key: `${p.folder}\u0000${p.path}`, unit: "tree", paths: [p], text: p.path });
+      continue;
+    }
     if (!p.unit) {
       rows.push({ key: `${p.folder}\u0000${p.path}`, unit: null, paths: [p], text: p.path });
       continue;
@@ -72,9 +77,10 @@ export function groupRows(listed: Listed[]): Row[] {
  *  paths of each group (`listed`); the rest are counted as "N more" (`counts`). */
 const OPEN_ROWS = 8;
 
-/** One group of the box, every row ticked until the user unticks it (v0.1.66: undo puts back everything). */
-function TickList({ group, rows, count, shown, unticked, flip, more }: {
-  group: "certain" | "changed"; rows: Row[]; count: number; shown: number; unticked: ReadonlySet<string>;
+/** One group of the box. D1 (2026-12-12, like Claude Code): what the turn certainly wrote is ticked, what else changed
+ *  while it ran is unticked (not undone); `flipped` are the rows the user changed from that default. */
+function TickList({ group, rows, count, shown, flipped, flip, more }: {
+  group: "certain" | "changed"; rows: Row[]; count: number; shown: number; flipped: ReadonlySet<string>;
   flip: (key: string) => void; more: () => void;
 }) {
   const { t } = useTranslation();
@@ -82,10 +88,11 @@ function TickList({ group, rows, count, shown, unticked, flip, more }: {
   const list = <ul className="max-h-40 overflow-y-auto rounded-md border border-border px-2 py-1" data-testid={`undo-list-${group}`}>
     {rows.map((row) => <li key={row.key}>
       <label className="flex min-w-0 items-center gap-2 py-0.5 text-[12.5px]">
-        <input type="checkbox" checked={!unticked.has(row.key)} onChange={() => flip(row.key)} data-testid="undo-tick"
-          data-unit={row.unit ?? undefined} />
+        <input type="checkbox" checked={(group === "certain") !== flipped.has(row.key)} onChange={() => flip(row.key)}
+          data-testid="undo-tick" data-unit={row.unit ?? undefined} />
         <span className="shrink-0 text-[11px] text-muted-foreground">
-          {t(row.unit === "repository" ? "process.undoRepository" : row.unit === "move" ? "process.undoMove"
+          {row.unit === "tree" ? t("process.undoTree", { count: row.paths[0].count })
+            : t(row.unit === "repository" ? "process.undoRepository" : row.unit === "move" ? "process.undoMove"
             : row.unit === "unsorted" ? "process.undoUnsorted" : `workbench.${row.paths[0].kind}`)}</span>
         <span className="min-w-0 truncate" title={isolate(row.text)}>{isolate(row.text)}</span>
       </label></li>)}
@@ -119,23 +126,30 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const [busy, setBusy] = useState(false);
   const [notBack, setNotBack] = useState<string[] | null>(null);
   const files = info.exists && !info.restored_at && !info.running;
-  // v0.1.66: everything that changed while the turn ran goes back, every row ticked; the user can untick any. A change
-  // of several paths (a move, `.git`) is one tick, so a tick never splits it (server: units).
+  // D1 (2026-12-12): what the turn certainly wrote goes back, ticked; what else changed while it ran is listed unticked
+  // and stays unless ticked. A change of several paths (a move, `.git`, a large new folder) is one tick, so a tick never
+  // splits it (server: units). The server takes the default plus these flips (`keep`, `add`), so a row past the 200
+  // listed keeps its default.
   const [fullList, setFullList] = useState<RunCheckpoint["listed"]>(undefined);
   const shown = files && !info.legacy ? fullList ?? info.listed : undefined;
   const more = () => { void api.runCheckpoint(runId, true).then((all) => setFullList(all.listed)).catch(() => {}); };
   const certainRows = groupRows(shown?.certain ?? []);
   const changedRows = groupRows(shown?.changed ?? []);
-  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
-  const flip = (k: string) => setUnticked((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
+  const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set());
+  const flip = (k: string) => setFlipped((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
+  const pairs = (rows: Row[]) => rows.filter((row) => flipped.has(row.key))
+    .flatMap((row) => row.paths.map(({ folder, path }) => ({ folder, path })));
+  // Nothing would go back: every certain row unticked (and none past the listed ones), no other row ticked.
+  const nothingTicked = !!shown && pairs(changedRows).length === 0
+    && (info.counts?.certain ?? 0) <= shown.certain.length && certainRows.every((row) => flipped.has(row.key));
   const conversation = info.conversation;
   const why = (code: string | null | undefined) => (code && KNOWN.has(code) ? t(`process.undoWhy_${code}`) : null);
   const undo = async (what: "files" | "conversation" | "both") => {
     setBusy(true);
     try {
-      const keep = what === "conversation" ? [] : [...certainRows, ...changedRows].filter((row) => unticked.has(row.key))
-        .flatMap((row) => row.paths.map(({ folder, path }) => ({ folder, path })));
-      const out = await api.undoTurn(runId, what, info.last_message_id, keep);
+      const keep = what === "conversation" ? [] : pairs(certainRows);
+      const add = what === "conversation" ? [] : pairs(changedRows);
+      const out = await api.undoTurn(runId, what, info.last_message_id, keep, add);
       if (out.conversation) {
         window.dispatchEvent(new CustomEvent<TurnUndoneDetail>(TURN_UNDONE_EVENT, { detail: out.conversation }));
       }
@@ -189,9 +203,9 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
           {info.partly && <p className={line} data-testid="undo-partly">{t("process.undoPartly")}</p>}
           {shown && <>
             <TickList group="certain" rows={certainRows} count={info.counts?.certain ?? 0} shown={shown.certain.length}
-              unticked={unticked} flip={flip} more={more} />
+              flipped={flipped} flip={flip} more={more} />
             <TickList group="changed" rows={changedRows} count={info.counts?.changed ?? 0} shown={shown.changed.length}
-              unticked={unticked} flip={flip} more={more} />
+              flipped={flipped} flip={flip} more={more} />
           </>}
           {(info.excluded?.length ?? 0) > 0 && <p className={line}>{t("process.undoExcluded", { names: info.excluded!.join(", ") })}</p>}
           {(info.skipped?.length ?? 0) > 0 && (
@@ -202,7 +216,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
           {t("process.undoFilesFailed", { paths: notBack.join(", ") })}</p>}
         <div className="mt-1.5 flex flex-wrap gap-2">
           <Button tone="secondary" grow={1} onClick={onClose} disabled={busy} data-testid="undo-cancel">{t("kit.cancel")}</Button>
-          {files && <Button tone="destructive" grow={1} disabled={busy} onClick={() => undo("files")}
+          {files && <Button tone="destructive" grow={1} disabled={busy || nothingTicked} onClick={() => undo("files")}
             data-testid="undo-files">{t("process.undoFilesBtn")}</Button>}
           {conversation && !files && <Button tone="destructive" grow={1} disabled={busy} onClick={() => undo("conversation")}
             data-testid="undo-conversation">{t("process.undoConvBtn")}</Button>}

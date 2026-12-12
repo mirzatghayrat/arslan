@@ -1,8 +1,9 @@
 /**
- * v0.1.66 (the user's decision of 2026-12-02): "Undo this turn" puts back everything that changed while the turn ran.
- * The box names both groups before the click: what the turn certainly wrote, and what else changed in the work folder
- * while it ran, every row ticked. The user can untick any; a move or `.git` is one tick. The versions an undo replaces
- * go to the Trash, and the box says so. A turn recorded before v0.1.66 lists nothing to untick. Synthetic paths only.
+ * D1 (the user's decision of 2026-12-12, like Claude Code): "Undo this turn" puts back by default only what the turn
+ * certainly wrote. The box names both groups before the click: what the turn certainly wrote (ticked), and what else
+ * changed in the work folder while it ran (unticked, not undone). The user can flip any; a move, `.git` or a large new
+ * folder is one tick. The versions an undo replaces go to the Trash, and the box says so. A turn recorded before
+ * v0.1.66 lists nothing to tick. Synthetic paths only.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,35 +37,64 @@ const BOX: RunCheckpoint = {
 };
 
 describe("the undo box", () => {
-  it("names both groups before the click, every row ticked, and says the replaced versions go to the Trash", () => {
+  it("names both groups before the click, only the turn's own writes ticked, and says replaced versions go to the Trash", () => {
     render(<UndoTurnSheet runId={7} info={BOX} onClose={() => {}} />);
     expect(screen.getByTestId("undo-group-certain").textContent).toContain('process.undoGroup_certain:{"count":1}');
     expect(screen.getByTestId("undo-group-changed").textContent).toContain('process.undoGroup_changed:{"count":3}');
     expect(screen.getByTestId("undo-list-changed").textContent).toContain("sub/sync.log");
     expect(screen.getByTestId("undo-changed-note").textContent).toBe("process.undoChangedNote");
     expect(screen.getByTestId("undo-replaced-trash").textContent).toBe("process.undoReplacedTrash");
-    expect(screen.getAllByTestId("undo-tick").every((box) => (box as HTMLInputElement).checked)).toBe(true);
+    const ticked = (group: string) => [...screen.getByTestId(`undo-list-${group}`).querySelectorAll("input")]
+      .map((box) => box.checked);
+    expect(ticked("certain")).toEqual([true]);
+    expect(ticked("changed")).toEqual([false, false, false]);
   });
 
-  it("with nothing unticked, sends nothing to keep: everything goes back", async () => {
+  it("with nothing flipped, sends no selection: only what the turn certainly wrote goes back", async () => {
     undoTurn.mockResolvedValue({});
     render(<UndoTurnSheet runId={7} info={BOX} onClose={() => {}} />);
     fireEvent.click(screen.getByTestId("undo-files"));
-    await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "files", undefined, []));
+    await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "files", undefined, [], []));
   });
 
-  it("sends what the user unticked, in either group", async () => {
+  it("sends an unticked own write as keep and a ticked other change as add", async () => {
     undoTurn.mockResolvedValue({});
     render(<UndoTurnSheet runId={7} info={BOX} onClose={() => {}} />);
     const ticks = screen.getAllByTestId("undo-tick");
-    fireEvent.click(ticks[0]);                                       // the report
-    fireEvent.click(ticks[2]);                                       // sub/sync.log
+    fireEvent.click(ticks[0]);                                       // the report: unticked
+    fireEvent.click(ticks[2]);                                       // sub/sync.log: ticked
+    expect((ticks[2] as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByTestId("undo-files"));
     await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "files", undefined,
-      [{ folder: "/w", path: "Reports/weekly.md" }, { folder: "/w", path: "sub/sync.log" }]));
+      [{ folder: "/w", path: "Reports/weekly.md" }], [{ folder: "/w", path: "sub/sync.log" }]));
   });
 
-  it("a move and .git are one tick each, and unticking one keeps all of it", async () => {
+  it("with nothing ticked, undoing the files alone can't be pressed", () => {
+    render(<UndoTurnSheet runId={7} info={BOX} onClose={() => {}} />);
+    const button = screen.getByTestId("undo-files") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    fireEvent.click(screen.getAllByTestId("undo-tick")[0]);          // the only own write, unticked
+    expect(button.disabled).toBe(true);
+    fireEvent.click(screen.getAllByTestId("undo-tick")[1]);          // another change ticked
+    expect(button.disabled).toBe(false);
+  });
+
+  it("a large new folder is one row with a count, unticked; ticked, it is sent as that folder", async () => {
+    undoTurn.mockResolvedValue({});
+    const cloned: RunCheckpoint = { ...BOX, counts: { certain: 1, changed: 1 }, listed: { certain: BOX.listed!.certain,
+      changed: [{ folder: "/w", path: "clone/", kind: "made", by: "changed", count: 3220 }] } };
+    render(<UndoTurnSheet runId={7} info={cloned} onClose={() => {}} />);
+    const [row] = screen.getByTestId("undo-list-changed").querySelectorAll("input");
+    expect(row.checked).toBe(false);
+    expect(row.closest("label")!.textContent).toContain('process.undoTree:{"count":3220}');
+    expect(row.closest("label")!.textContent).toContain("clone/");
+    fireEvent.click(row);
+    fireEvent.click(screen.getByTestId("undo-files"));
+    await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "files", undefined, [],
+      [{ folder: "/w", path: "clone/" }]));
+  });
+
+  it("a move and .git are one tick each, and ticking one takes all of it", async () => {
     undoTurn.mockResolvedValue({});
     const moved: RunCheckpoint = { ...BOX, counts: { certain: 0, changed: 2 }, listed: { certain: [], changed: [
       { folder: "/w", path: "draft.txt", kind: "deleted", by: "changed", unit: "0:0", unit_kind: "move" },
@@ -73,9 +103,10 @@ describe("the undo box", () => {
     const [box] = screen.getAllByTestId("undo-tick");
     expect(screen.getAllByTestId("undo-tick")).toHaveLength(1);
     expect(box.closest("label")!.textContent).toContain("draft.txt → final.txt");
+    expect((box as HTMLInputElement).checked).toBe(false);
     fireEvent.click(box);
     fireEvent.click(screen.getByTestId("undo-files"));
-    await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "files", undefined,
+    await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "files", undefined, [],
       [{ folder: "/w", path: "draft.txt" }, { folder: "/w", path: "final.txt" }]));
     cleanup();
     render(<UndoTurnSheet runId={7} info={BOX} onClose={() => {}} />);
@@ -97,7 +128,7 @@ describe("the undo box", () => {
     await waitFor(() => expect(screen.getAllByTestId("undo-tick")).toHaveLength(230));
     expect(runCheckpoint).toHaveBeenCalledWith(7, true);
     expect(screen.queryByTestId("undo-more-changed")).toBeNull();
-    expect(screen.getAllByTestId("undo-tick").every((box) => (box as HTMLInputElement).checked)).toBe(true);
+    expect(screen.getAllByTestId("undo-tick").some((box) => (box as HTMLInputElement).checked)).toBe(false);
   });
 
   it("says, after the undo, how many replaced versions are now in the Trash", async () => {
@@ -194,10 +225,12 @@ describe("the changes lists' pieces", () => {
     const w = (workbenchMessages as Record<string, Record<string, string>>)[lang];
     for (const key of ["undoLegacy", "undoReplacedTrash", "undoPartly", "undoInTrash", "undoUnconfirmed", "undoNoTrash",
       "undoRepository", "undoMove",
-      "undoUnsorted", "undoGroup_certain", "undoGroup_changed", "undoChangedNote", "undoShowAll", "undoMore", "undoDoneTrash"]) {
+      "undoUnsorted", "undoGroup_certain", "undoGroup_changed", "undoChangedNote", "undoShowAll", "undoMore", "undoDoneTrash",
+      "undoTree_other"]) {
       expect(p[key]).toBeTruthy();
     }
     expect(p.undoGroup_changed).toContain("{{count}}");
+    expect(p.undoTree_other).toContain("{{count}}");
     for (const key of ["by_wrote", "by_named", "by_changed", "certainH", "changedH", "changedNote", "legacyNote"]) {
       expect(w[key]).toBeTruthy();
     }
