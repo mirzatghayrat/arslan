@@ -284,6 +284,7 @@ def default_deny_profile(
     own_run: Path | None = None,
     own_server: Iterable[Path] = (),
     own_cache: Path | None = None,
+    bind_closed: Iterable[int] | None = None,
 ) -> str:
     """SBX-2's candidate preset; no product entry point uses it yet.
 
@@ -300,9 +301,17 @@ def default_deny_profile(
     online modes allow outbound localhost connections. Proxy and port-22 exclude
     supplied Arslan listener ports.
     Port-22 also rejects excluding port 22: its non-localhost allow covers that port.
-    All modes deny binds/listens: Seatbelt's localhost bind filter also permits
-    wildcard binds. Restoring dev servers requires a
-    card decision before SBX-3 wiring. Offline also denies Unix sockets.
+    Online modes may listen (#1266, v0.1.66-beta.3, the user's mainstream-first decision of 2026-12-12): a TCP or
+    UDP bind, and connections in, on any local address, as sandbox-runtime's `allowLocalBinding` writes it
+    (`(local ip "*:*")`). Seatbelt can't hold a bind to loopback: its `localhost` filter admits `0.0.0.0`, `::`
+    and this Mac's LAN address too (measured on macOS 27.2.1), so a server a command starts may be reachable
+    from the LAN. Outbound is unchanged: written by remote end, so a listener grants no way out. A Unix-socket
+    bind stays refused (`ip` is no Unix socket). Offline denies binds as before, with every other network call.
+    #1266 review: macOS lets a listener take a port another program holds (SO_REUSEADDR on a specific address over a
+    wildcard holder; `::1` beside a holder on `127.0.0.1` only, which a client naming `localhost` tries first), so
+    binds are refused, on every address and with any option, on the ports Arslan itself talks to there:
+    `denied_ports` (its own and the system proxies'), the proxy's, and `bind_closed` (default: the loopback model
+    endpoints it has seen, `arslan.llm.locality.local_ports`). Every other port stays open to a bind.
 
     ``terminals=False`` (B5, plan mode's read-only commands; v0.1.66, every
     sandboxed command): no terminal but the ptys it opens itself. `/dev/ttysN`
@@ -380,8 +389,24 @@ def default_deny_profile(
             rules.allow("network-outbound", remote_tcp("*", 22))
         for port in sorted(set(denied_ports)):
             rules.deny("network-outbound", remote_tcp("localhost", port))
+    if network == NetworkMode.NONE:
+        rules.deny("network-bind network-inbound")
+    else:
+        # #1266: listening, as sandbox-runtime (after its PR #316) writes it. `*:*` rather than `localhost:*`: the two
+        # admit the same binds here (wildcard and LAN binds included, measured), and `*:*` also matches an IPv4-mapped
+        # bind on a dual-stack socket. It is a local operation, so it adds no destination to the outbound rules above.
+        rules.allow("network-bind network-inbound", '(local ip "*:*")')
+        if bind_closed is None:
+            from arslan.llm.locality import local_ports
+            bind_closed = local_ports()
+        closed_ports = {*denied_ports, *((proxy_port,) if proxy_port is not None else ()), *bind_closed}
+        for port in sorted(closed_ports):
+            if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+                raise ValueError("ports must be integers from 1 to 65535")
+            # #1266 review: the deny comes after the allow, so it wins (measured: refused on 127.0.0.1, ::1, 0.0.0.0
+            # and ::, with SO_REUSEADDR too, while another port still binds).
+            rules.deny("network-bind", f'(local ip "*:{port}")')
     # Explicit denials document boundaries that must survive future additions.
-    rules.deny("network-bind network-inbound")
     rules.deny("appleevent-send")
     rules.deny("user-preference-write")
     if not terminals:

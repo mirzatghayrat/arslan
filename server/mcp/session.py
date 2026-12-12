@@ -339,6 +339,8 @@ class MCPSessionManager:
                     if await oauth_flow.has_tokens(server["id"])
                     else None
                 )
+                from arslan.llm.locality import note_local_endpoint
+                note_local_endpoint(server["url"])      # #1266 review: on this Mac, no sandbox may take its port
                 streams = await stack.enter_async_context(
                     streamablehttp_client(server["url"], headers=server.get("env") or {}, auth=auth)
                 )
@@ -462,6 +464,8 @@ class MCPSessionManager:
 
         stack = AsyncExitStack()
         try:
+            from arslan.llm.locality import note_local_endpoint
+            note_local_endpoint(server["url"])          # #1266 review: as in `_connect`
             streams = await stack.enter_async_context(
                 streamablehttp_client(server["url"], headers=server.get("env") or {}, auth=provider)
             )
