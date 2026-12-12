@@ -883,10 +883,17 @@ def _hands_off(detail: str) -> bool:
 #: #1266 row 4, design A (the coordinator's decision of 2026-12-12, after two max rounds failed a reader that told a
 #: critical delete from another): the words that make a line one that deletes or removes files, read case-blind with
 #: quotes and backslashes taken out (`R""M`, `\\rm` are `rm` to bash on this disk): the deleters, `xargs` and
-#: `parallel` (targets read from input), `find`'s `-delete`/`-exec`/`-ok` actions, `git clean`, rsync's deleting options.
-_REMOVES = re.compile(r"(?<![\w.-])(?:rm|rmdir|unlink|trash|srm|shred|xargs|parallel|clean)(?![\w.-])"
+#: `parallel` (targets read from input), `find`'s `-delete`/`-exec`/`-ok` actions, `git clean` and `git restore`, any
+#: word starting `erase`, `delete` or `remove` (`git worktree remove`, `diskutil apfs deleteVolume`, `tmutil delete`),
+#: and any option starting `--del`, `--remove` or `--hard` (rsync and tar accept an option's prefix: `--remove-so`).
+_REMOVES = re.compile(r"(?<![\w.-])(?:rm|rmdir|unlink|trash|srm|shred|xargs|parallel|clean|restore)(?![\w.-])"
+                      r"|(?<![\w.-])(?:erase|delete|remove)"
                       r"|(?<![\w-])-(?:delete|exec|execdir|ok|okdir)(?![\w-])"
-                      r"|(?<![\w-])--(?:del|delete[\w-]*|remove-source-files)(?![\w-])", re.IGNORECASE)
+                      r"|(?<![\w-])--(?:del|remove|hard)[\w-]*", re.IGNORECASE)
+#: The program names `_REMOVES` reads, matched against a word written as a glob (review 1 of design A: `-X /bin/r?`,
+#: `.shell /bin/r? x`, `git rebase -x '/bin/r? x'`, where another program's shell expands it to `/bin/rm`).
+_REMOVER_NAMES = ("rm", "rmdir", "unlink", "trash", "srm", "shred", "xargs", "parallel", "clean", "restore", "erase",
+                  "delete", "remove")
 #: The policy's own rules for a delete.
 _DELETE_RULES = frozenset({"delete-outside"})
 #: Text that may make a word bash runs out of another (`$'\x72m'`, `$X`, `r${x}m`, `$(echo rm)`, a backquote).
@@ -900,10 +907,14 @@ CARD_WORK_FOLDER: ContextVar = ContextVar("card_work_folder", default=None)
 
 
 def _removes_files(detail: str, rules) -> bool:
-    """Whether the line may delete or remove files (design A): a word of `_REMOVES`, a delete rule, or a line the
-    reader can't read that holds an expansion, which can spell any program."""
+    """Whether the line may delete or remove files (design A): a word of `_REMOVES`, a word written as a glob that
+    could name one of its programs, a delete rule, or a line the reader can't read that holds an expansion, which can
+    spell any program."""
+    import fnmatch
     plain = re.sub(r"\$(?=['\"])|[\"'\\]", "", detail)
-    return bool(_REMOVES.search(plain) or rules & _DELETE_RULES or (_EXPANDS.search(detail) and _unreadable(detail)))
+    globbed = (w.rsplit("/", 1)[-1].lower() for w in re.split(r"[\s;&|()<>=`]+", plain) if any(c in w for c in "*?["))
+    return bool(_REMOVES.search(plain) or rules & _DELETE_RULES or (_EXPANDS.search(detail) and _unreadable(detail))
+                or any(fnmatch.fnmatchcase(name, pattern) for pattern in globbed for name in _REMOVER_NAMES))
 
 
 def _placed_inside(detail: str, cwd) -> bool:

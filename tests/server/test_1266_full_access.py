@@ -335,6 +335,13 @@ _KEEPS_ITS_CARD = [
     "\\rm -rf build", "/bin/rm -rf ~/Documents", "command rm -rf build", "rm -rf link/", "rm -rf link/x",
     "rm -rf {work}", "rm -rf {work}/", "rm -rf {work}/..", "rm -rf {work}/../proj", "rm -rf {upper}",
     "$'\\x72m' -rf build", "X=rm; $X -rf build", "r${{x}}m -rf build", "$(echo rm) -rf build", "eval 'rm -rf ~'",
+    # design A, review 1: option prefixes, a deleter spelled as a glob for another program's shell, other deleters
+    "rsync -a --remove-so ../sib/ ./got/", "rsync -a --remove-sent-files ../sib/ ./got/", "rsync -a --del ../a/ ../b/",
+    "fd -t f . ../sib -X /bin/r?", "sqlite3 :memory: '.shell /bin/r? ../sib/x'", "git rebase -x '/bin/r? ../sib/x' HEAD~1",
+    "git bisect run /bin/r[m] ../sib/x", "ssh -o ProxyCommand='/bin/r? ../sib/x' h", "pbpaste; fd . ../sib -X /bin/?m",
+    "git worktree remove --force ../sib", "pkill node; git worktree remove --force ../sib", "git -C ../sib reset --hard",
+    "git -C ../sib restore .", "diskutil apfs deleteVolume disk9s1", "diskutil eraseDisk APFS x disk9", "tmutil delete x",
+    "gtar -cf a.tar --remove-f ../sib",
 ]
 
 
@@ -405,7 +412,8 @@ def test_design_a_a_line_with_no_delete_is_answered_as_before(tmp_path, monkeypa
     work = _tree(tmp_path, monkeypatch)
     token = permissions.CARD_WORK_FOLDER.set(work)
     try:
-        for line in ("pkill node", "git push origin main", "npm run build", "make"):
+        for line in ("pkill node", "git push origin main", "npm run build", "make", "ls -la src", "git add -A",
+                     "cp a.txt b.txt", "grep -rn removal src"):
             assert permissions._widened(_command(line, ["force-kill"]), "full_access") is True, line
     finally:
         permissions.CARD_WORK_FOLDER.reset(token)
