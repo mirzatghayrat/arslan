@@ -19,6 +19,13 @@ markers = 3
 cases = 114
 xfail = 0
 
+# v0.1.66-beta.4 D3: a sandboxed command writes /tmp and /var/tmp, so a here-document works from a folder it can't write;
+# plan mode's read-only profile keeps /tmp closed and reports the here-document as failed. Seatbelt is macOS-only.
+["server/sbx/test_cmdenv_seatbelt.py"]
+markers = 3
+cases = 4
+xfail = 0
+
 # v0.1.66 (the user's decision of 2026-12-02): a run let out of the sandbox with no click reaches no other terminal
 # (read, write, stty: 3 cases, each with the clicked floor as the control), and a pty it opens is its own.
 # #1079 review: read, write, stty and revoke, refused by EPERM naming the terminal, on both no-click floors (8 cases);
@@ -344,10 +351,11 @@ markers = 1
 cases = 1
 xfail = 0
 
-# Measured DNS, FSEvents and trust service grants, each in all three modes (four until any-declared was deleted).
+# Measured DNS, FSEvents and trust service grants, each in all three modes (four until any-declared was deleted);
+# v0.1.66-beta.4: the trust evaluation agent (online only) and dirhelper (every mode).
 ["server/sbx/test_sbx_service_allowlist.py"]
-markers = 4
-cases = 12
+markers = 6
+cases = 18
 xfail = 0
 
 # v0.1.66: no sandboxed command reaches a terminal but its own. On a pty of the test's own: read, write and stty reach

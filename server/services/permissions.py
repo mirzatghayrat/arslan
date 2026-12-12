@@ -62,9 +62,15 @@ KINDS = frozenset({"command", "folder", "outside", "send", "destructive", "syste
 _STORED_ONLY: frozenset[str] = frozenset()
 
 #: Kinds a card answers for this one time only: never a grant, never a rule.
+#: v0.1.66-beta.4 (the user's decision D2, 2026-12-12): "outside" too, as in Claude Code, where each command that leaves
+#: the sandbox is asked for on its own (or, in its auto mode, allowed on its own). Its card offered "In this
+#: conversation" (S4a), after which every later command of the conversation, a background task's too, left the sandbox
+#: with no card. A grant stored before is ignored where it is read (`_find_standing` finds nothing for these kinds;
+#: `approvals.runs_unsandboxed`; `grant_is_live`, so the Remembered answers page no longer lists it); none is deleted.
 _ONCE_ONLY = frozenset({"money", "app_risky", "capability", "other_agent", "system", "opaque",
                         "remote", "takeover",
-                        "run_later", "git_refused", "app_data"})
+                        "run_later", "git_refused", "app_data",
+                        "outside"})
 #: Kinds whose first choice is "for this task": work in an app, or on a site, is many steps — and
 #: the island and the phone answer only the first choice (§A4).
 _TASK_FIRST = frozenset({"app", "shortcut", "site"})
@@ -75,8 +81,8 @@ _TASK_FIRST = frozenset({"app", "shortcut", "site"})
 #: (`always_from`) and the rule lookup (`_standing`) all follow it.
 # S2a-1: "network" (a command reaching the network after the turn read outside content) is asked this
 # time or for this conversation, never "Always": outside content can steer what it sends.
-# S4a: "outside" (every command of a conversation out of the sandbox) is this time or this conversation,
-# never "Always": no rule, however it was stored, lets every command out for good.
+# S4a: "outside" (a command out of the sandbox) is never "Always": no rule, however it was stored, lets every command
+# out for good. Since v0.1.66-beta.4 (D2) it is this time only (`_ONCE_ONLY`).
 # v0.1.66 (the restriction review's loosening 1, remembered sites): "network" left this set. NET-a's site card offers
 # "Always" for one listable host (`net_policy.request`), from a Mac window only (`_WINDOW_ALWAYS_ONLY`); the whole-network
 # card (`network:*`) still never does, since no request for it carries an `always_label`.
@@ -94,7 +100,9 @@ _WINDOW_ALWAYS_ONLY = frozenset({"network"})
 # S4a (⓪Plan review, fix 3 and follow-up C): kinds that `decide` and `decide_many` always ask with a card, even where a
 # stored grant would answer: the caller reads the grant itself (`standing`) and writes its row when its step runs (the
 # tool loop's outside grant). Keyed on the kind, so no caller can forget it. The card's own choices are unchanged.
-_ALWAYS_ASKS = frozenset({"outside"})
+# v0.1.66-beta.4 (D2): empty. "outside" was its one kind; it is once only now (`_ONCE_ONLY`), which no stored answer
+# answers either, so `hard_rules` places it there.
+_ALWAYS_ASKS: frozenset[str] = frozenset()
 # S4a (⓪Plan review, fix 5): kinds whose cards never join an identical ask (§A4's dedupe): each ask is its own
 # card, as before S4a. One click must not run the same remote command for two jobs.
 _NEVER_JOINED = frozenset({"outside", "remote",
@@ -114,7 +122,6 @@ if not _SCOPE_SETS <= KINDS:
 # answers" page never lists it as one that does (`grant_is_live`). An allowlist, by kind, of the targets read:
 _LIVE_GRANT_TARGETS = {
     "command": lambda t: t == "unsandboxed:*" or t.startswith("text:"),   # approvals._command_request; `rules:…` is once only since S2a-2
-    "outside": lambda t: t == "*",                                         # command_gate._outside_request
     # command_gate, inside the sandbox (`network:*`); NET-a's card, one site (`network:<host>`, net_policy.request)
     "network": lambda t: t.startswith("network:") and t != "network:",
     "git_config": lambda t: t == "*",                                      # command_gate._git_config_request (HR-1b)

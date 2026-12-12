@@ -476,41 +476,20 @@ async def _no_card_surface_is_used(frame):
     raise AssertionError(f"a card was shown: {frame}")
 
 
-async def test_a_stored_grant_lets_a_command_out_with_no_card_and_writes_its_row(monkeypatch):
+@pytest.mark.parametrize("command,cards", [("ls", []), ("git push origin main", ["command"])])
+async def test_a_stored_grant_lets_nothing_out_of_the_sandbox(command, cards, monkeypatch):
+    """v0.1.66-beta.4 (the user's decision D2, as in Claude Code): leaving the sandbox is per call. A conversation's
+    grant to run its commands outside, stored before (the outside card's old "In this conversation"), is ignored where
+    it is read: the command runs in the sandbox, with only the card it would take anyway, and no grant row. Before D2
+    `ls` ran outside with no card and wrote an ("outside", "grant") row."""
     monkeypatch.setattr(command_gate, "_outside_grant", REAL_OUTSIDE_GRANT)
     await _stored_grant()
-    env = _Env("run_command", {"command": "ls"}, monkeypatch)
+    env = _Env("run_command", {"command": command}, monkeypatch)
     with permissions.asking_with(_no_card_surface_is_used):
         result = await env.run()
-    assert result.get("ran_outside_sandbox") is True and "grant_note" not in result, result
-    assert env.cards == [] and env.ran == ["run_command"]
-    assert await _ledger() == [("outside", "grant", "allow", "ls")]
-
-
-@pytest.mark.parametrize("sandbox", [True, False], ids=["it runs in the sandbox", "with no sandbox it doesn't run"])
-async def test_a_grant_taken_back_while_its_card_waits_is_read_again(sandbox, monkeypatch):
-    """The grant is read before any card and again after the last one: taken back in between, the command doesn't
-    leave the sandbox, and where no sandbox can start it doesn't run. No grant row either way."""
-    monkeypatch.setattr(command_gate, "_outside_grant", REAL_OUTSIDE_GRANT)
-    monkeypatch.setattr(command_sandbox, "available", lambda: sandbox)
-    grant = await _stored_grant()
-    env = _Env("run_command", {"command": "git push origin main"}, monkeypatch)     # its own card, grant or not
-
-    async def take_it_back(*_args, **_own):
-        env.cards.append("command")
-        async with db_session.AsyncSessionLocal() as db:
-            await permission_store.delete_conversation_grant(db, grant)
-            await db.commit()
-        return True
-    env.confirm_command = take_it_back
-    with permissions.asking_with(_no_card_surface_is_used):
-        result = await env.run()
-    assert env.cards == ["command"] and "ran_outside_sandbox" not in result, result
-    if sandbox:
-        assert env.ran == ["run_command"] and result["grant_note"].endswith("it ran in the sandbox")
-    else:
-        assert env.ran == [] and result["error"].endswith("taken back while this one waited; it did not run")
-    assert await _ledger() == []
+    assert "ran_outside_sandbox" not in result and "grant_note" not in result, result
+    assert env.cards == cards and env.ran == ["run_command"]
+    assert all(row[1] != "grant" for row in await _ledger())
 
 
 @pytest.mark.parametrize("reads,answer", [("unreadable", "outside_sandbox needs a why"), ("off", "the executor ran")])

@@ -1,7 +1,7 @@
 """The sandbox run_command runs in (0.1.51 P3; SBX-3 v0.1.64).
 
 macOS seatbelt. Since SBX-3 a command runs on SBX-2's default-deny base (`sandbox_profile.default_deny_profile`):
-it may write only to the working folder, its run's temp and the tool caches; it reaches only the listed system
+it may write only to the working folder, its run's temp, /tmp and /var/tmp (D3, v0.1.66-beta.4) and the tool caches; it reaches only the listed system
 services, sockets and devices; online it may listen (#1266, as Claude Code; offline it can't); and it can neither read nor write
 the user's credentials, other apps' data and Arslan's own data and keys. Reading elsewhere and running programs
 stay open. Online, outbound TCP goes to any host with DNS until SBX-6's proxy (the user's D2); offline, no network.
@@ -25,8 +25,9 @@ holds; the closed folder stays closed through /System/Volumes/Data/… and throu
 its parent still shows its name. Before, the toggle closed only the file tools — a question from
 the iPhone made Arslan scan the real ~/Downloads with ls/find/python while it was off.
 
-Leaving the sandbox is always a click (see tool_loop): the model asks, or the user answered such a card
-"in this conversation", which is a stored grant (`outside` / `*`, S4a: `permissions`), not held here.
+Leaving the sandbox is per call (see tool_loop): the model asks with `outside_sandbox`, and the user clicks that
+call's card, or under Full access the mode lets that one call out. Since v0.1.66-beta.4 (D2) no answer lets the
+conversation's later commands out (`permissions._ONCE_ONLY`).
 """
 from __future__ import annotations
 
@@ -60,7 +61,9 @@ _DENIED = re.compile(r"operation not permitted|\bcode EPERM\b", re.I)
 # SBX-3 §1b: why a root is writable. The classifier (CLS) reads only IN_SCOPE: its "yes" covers effects inside
 # the sandbox's writable area, which is the work folder plus, with SBX-3's private TMPDIR, the run's own temp.
 # S4b-0: ALLOWED is one of the user's allowed folders (Settings); neither `in_scope` nor the classifier reads it.
+# v0.1.66-beta.4 (D3): SHARED_TMP is the system's shared scratch, /tmp and /var/tmp; neither reads it either.
 IN_SCOPE, SHARED_CACHE, DEVICE, ALLOWED = "in_scope", "shared_cache", "device", "allowed"
+SHARED_TMP = "shared_tmp"
 
 
 @dataclass(frozen=True)
@@ -92,10 +95,15 @@ _DEVICES = (Root("/dev/null", DEVICE, "literal"), Root("/dev/zero", DEVICE, "lit
 def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None = None,
                    allowed: Sequence[Path] = ()) -> list[Root]:
     """Where a command in `workspace` may write, tagged (§1b). Temp is the run's own folder (`run_temp`, §1a),
-    in scope like the work folder; no longer the shared per-user /var/folders/… parent (with the cache C),
-    /private/tmp or /private/var/tmp. A tool that needs one of those is stopped, and the model decides. SBX-M (#592) names none
-    to reopen: a hardcoded /tmp is a cost that stands (§1a), and the Darwin temp and cache rows fail on every
-    base, so they wait for a probe fix (Codex). SBX-5 (§1c): the user's shared caches are read-only now
+    in scope like the work folder; no longer the shared per-user /var/folders/… parent (with the cache C).
+    v0.1.66-beta.4 (the user's decision D3, 2026-12-12): /private/tmp and /private/var/tmp are writable again, tagged
+    SHARED_TMP, as Codex's workspace-write sandbox has them (its writable roots include /tmp and $TMPDIR). Closing them
+    named no concrete risk the default-deny base doesn't already hold (Arslan keeps nothing of its own there: the
+    browsers' folders are in the server's temp area, which every profile closes), and it broke what hardcodes /tmp:
+    bash 3.2 writes every here-document (`python3 - <<'PY'`) to /tmp, /var/tmp or the current folder and ignores
+    $TMPDIR, so one run from a folder it can't write failed while the line still exited 0. What it costs: a command can
+    leave or replace files in /tmp that a program outside the sandbox reads later (SECURITY.md). Plan mode's read-only
+    commands don't get them (`commands_profile(read_only=True)`). SBX-5 (§1c): the user's shared caches are read-only now
     (`shared_caches`); the one cache a command writes is Arslan's own for its work folder (`run_temp.cache_area`, or `cache`),
     which its tools are pointed at (`CACHE_ENV`). S4b-0: `allowed` (`commands_profile`) are tagged ALLOWED."""
     from server.services import run_temp
@@ -106,7 +114,16 @@ def writable_roots(workspace: Path, temp: Path | None = None, cache: Path | None
     own = run_temp.cache_area(workspace, temp) if cache is None else _real(cache)
     scope = [_real(workspace), *([_real(temp)] if temp is not None else [])]
     return [*(Root(str(p), IN_SCOPE) for p in scope), Root(str(own), SHARED_CACHE),
-            *(Root(str(_real(p)), ALLOWED) for p in allowed), *_DEVICES]
+            *(Root(str(_real(p)), ALLOWED) for p in allowed), *shared_tmp(), *_DEVICES]
+
+
+#: D3 (v0.1.66-beta.4): the system's shared scratch folders, as a command spells them.
+SHARED_TMP_FOLDERS = ("/tmp", "/var/tmp")
+
+
+def shared_tmp() -> list[Root]:
+    """/tmp and /var/tmp by their real paths (/private/...), tagged SHARED_TMP, with everything under them."""
+    return [Root(str(_real(Path(p))), SHARED_TMP, "subpath") for p in SHARED_TMP_FOLDERS]
 
 
 # SBX-5 §1c: the user's caches, read-only to the commands and MCP presets. A tampered package written there would
@@ -1231,20 +1248,40 @@ def available() -> bool:
 
 def stopped_by_sandbox(result: dict) -> bool:
     """A sandboxed run that failed with EPERM, with a certificate check the closed trust service failed
-    (`trust_check_failed`), or on the local proxy's refusal (`proxy_refused`). Heuristic on purpose (Codex does the
-    same): a false positive only adds a note the model can ignore."""
+    (`trust_check_failed`), or on the local proxy's refusal (`proxy_refused`); or one whose here-document bash couldn't
+    write (`heredoc_refused`), whatever its exit code. Heuristic on purpose (Codex does the same): a false positive only
+    adds a note the model can ignore."""
+    if heredoc_refused(result):
+        return True
     if result.get("sandbox") != "workspace" or result.get("ok") or result.get("exit_code") in (0, None):
         return False
     return (bool(_DENIED.search(f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
             or trust_check_failed(result) or proxy_refused(result))
 
 
+#: D3 (v0.1.66-beta.4): bash's line when it can't write a here-document's temp file (3.2: "here document", 5.x:
+#: "here-document"). bash 3.2 ignores $TMPDIR for them (`terminal_exec._run`), and the command goes on without the
+#: document's text, so the line can still exit 0: `explain` makes such a run a failed one.
+_HEREDOC_REFUSED = re.compile(r"cannot create temp file for here[- ]document", re.I)
+HEREDOC_NOTE = (" bash writes a here-document (<<) to a temp file in /tmp, /var/tmp or the current folder, never in "
+                "$TMPDIR, and none of those could be written here, so the command ran without the document's text. "
+                "Pass the text another way: printf '%s\\n' '...' | python3 -, or write it to a file in $TMPDIR with "
+                "printf and run that file.")
+
+
+def heredoc_refused(result: dict) -> bool:
+    """D3: a sandboxed run whose stderr shows bash couldn't write a here-document's temp file, whatever its exit code."""
+    return result.get("sandbox") == "workspace" and bool(_HEREDOC_REFUSED.search(str(result.get("stderr") or "")))
+
+
 #: SBX-6a (#668 ruling): the local proxy's refusal of a destination the sandbox keeps closed (`sandbox_proxy.DENIED`,
-#: and NET-a's `OUTSIDE_ONLY`). Python prints its reason, and curl without -f its body; curl and git print a refused
-#: CONNECT by its code only, which is enough because only those refusals are a 403 from the proxy. A plain-http refusal
-#: under curl -f reads like any server's 403 and is not counted.
+#: NET-a's `OUTSIDE_ONLY`, and `UNREAD_REFUSED`, which v0.1.66-beta.4 adds here). Python prints its reason, and curl
+#: without -f its body; curl and git print a refused CONNECT by its code only, which is enough because only those
+#: refusals are a 403 from the proxy. A plain-http refusal under curl -f reads like any server's 403 and is not counted
+#: (its run's note still names the host: `net_policy.Run.denied`).
 _PROXY_REFUSED = re.compile(r"Forbidden by Arslan's sandbox: (?:local or non-public destination|a site seen only in "
-                            r"outside content)|CONNECT tunnel failed, response 403\b|"
+                            r"outside content|a command Arslan couldn't read reaches only sites the user approved)"
+                            r"|CONNECT tunnel failed, response 403\b|"
                             r"Received HTTP code 403 from proxy after CONNECT")
 
 
@@ -1256,17 +1293,30 @@ def proxy_refused(result: dict) -> bool:
 
 
 #: SBX-6a: the certificate errors a tool prints when Security.framework can't reach the trust service (URLSession
-#: and Swift, Xcode's tools, Go on macOS). Their own CA bundles keep curl, Python and git working without it.
-_TRUST_FAILED = re.compile(r"NSURLErrorDomain[^\n]*-120[0-6]|NSURLErrorServerCertificate|kCFStreamErrorDomainSSL|"
-                           r"errSSL[A-Za-z]+|SecTrust[A-Za-z]*(?:Evaluate|failed)|x509: OSStatus -?\d+|"
-                           r"The certificate for this server is invalid", re.I)
+#: and Swift, Xcode's tools, Go on macOS), which only the user's setting opens (`_TRUST_SERVICE`).
+_TRUST_SERVICE_FAILED = re.compile(r"NSURLErrorDomain[^\n]*-120[0-6]|NSURLErrorServerCertificate|"
+                                   r"kCFStreamErrorDomainSSL|errSSL[A-Za-z]+|SecTrust[A-Za-z]*(?:Evaluate|failed)|"
+                                   r"x509: OSStatus -?\d+|The certificate for this server is invalid", re.I)
+#: v0.1.66-beta.4: and the ones Apple's /usr/bin/curl (exit 60) and the Command Line Tools' or Xcode's python3 print.
+#: SBX-6a assumed their own CA bundles; measured on beta.3, both check certificates through macOS's
+#: `com.apple.TrustEvaluationAgent`, closed then, so every HTTPS fetch of theirs failed here with no note.
+#: `sandbox_profile.SYSTEM_MACH_SERVICES` opens that agent online now; these still read as a possible cause.
+_TRUST_FAILED = re.compile(_TRUST_SERVICE_FAILED.pattern + r"|SSL certificate problem|CERTIFICATE_VERIFY_FAILED", re.I)
 
 
 def trust_check_failed(result: dict) -> bool:
-    """A sandboxed online run whose certificate check failed the way a closed trust service makes it fail."""
+    """A sandboxed online run whose certificate check failed, in any of the tools' wordings (`_TRUST_FAILED`)."""
     if result.get("sandbox") != "workspace" or result.get("ok") or result.get("offline"):
         return False
     return bool(_TRUST_FAILED.search(f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
+
+
+def trust_service_failed(result: dict) -> bool:
+    """`trust_check_failed` in Security.framework's own wordings only: the failures the user's setting can fix, so the
+    only ones its card is offered for (`trusted_devices.offer`). curl's and Python's go through the agent that is
+    open online already, so their failure is likely the site's certificate: no card for a switch that won't help."""
+    return trust_check_failed(result) and bool(
+        _TRUST_SERVICE_FAILED.search(f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
 
 
 #: HR-1 (#813 review 4): what may be a path in a line of git's, in any language. git translates its words (LANG,
@@ -1397,12 +1447,14 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
     """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
     note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`).
-    S1-R1 (run 766's note): `refused`, the run's output, names what the sandbox refused when it can: a write to /tmp
-    (and the run's own temp folder, `temp`, to write in instead), or a credential folder from `_SECRETS` (and the tool
-    whose sign-in it holds, `SECRET_TOOLS`)."""
+    S1-R1 (run 766's note): `refused`, the run's output, names what the sandbox refused when it can: a here-document
+    bash couldn't write (D3), or a credential folder from `_SECRETS` (and the tool whose sign-in it holds,
+    `SECRET_TOOLS`). `temp`, the run's own temp folder, is named where the command may write."""
     if read_only:
-        return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder, and "
+        return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder "
+                + (f"({temp}, $TMPDIR)" if temp else "($TMPDIR)") + ", not even /tmp, and "
                 "cannot read ~/.ssh, the keychain or Arslan's data." + _closed_line(closed)
+                + (HEREDOC_NOTE if _HEREDOC_REFUSED.search(str(refused or "")) else "")
                 + " Find a way that works inside it if there is one.")
     shut = _closed_line(closed)
     if proxy:
@@ -1410,7 +1462,8 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
                 "non-public destination (this Mac, the local network or a link-local address).")
     else:
         head = ("The sandbox stopped this command: commands may write only inside the working folder "
-                f"({workspace}), temp and cache folders, and cannot read ~/.ssh, the keychain or Arslan's data." + shut
+                f"({workspace}), this run's temp folder (" + (f"{temp}, $TMPDIR" if temp else "$TMPDIR") + "), /tmp, "
+                "/var/tmp and Arslan's commands cache, and cannot read ~/.ssh, the keychain or Arslan's data." + shut
                 # HR-1: for these, not outside_sandbox.
                 + " Commands also can't change files that make something run later (git hooks and config, "
                 "editor tasks, agent and package settings), even in the working folder: if that is what it "
@@ -1426,9 +1479,10 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
             head += (f" Here some of them link out of their folder ({names}), so they are held inside dependency "
                      "folders (node_modules) too in this run.")
     return (head + _what_was_refused(refused, temp)
-            + (" This looks like a certificate check through macOS's trust service, which the sandbox "
-                      "closes: the user can allow it in Settings (\"Allow system certificate checks in the "
-                      "sandbox\")." if trust else "")
+            + (" This looks like a failed certificate check. If the site's certificate is valid, the sandbox may be "
+               "why: it closes macOS's trust service (trustd), which Swift, URLSession, Xcode's tools and Go use, "
+               "unless the user allows it in Settings (\"Allow system certificate checks in the sandbox\")."
+               if trust else "")
             + " Find a way that works inside it if there is one."
             # #1072 review: another terminal refused (`terminal`, TERMINAL_NOTE follows): no offer to leave the sandbox
             + ("" if terminal else " If it really has to run outside, run it again with outside_sandbox: true and a "
@@ -1444,17 +1498,14 @@ SECRET_TOOLS = {".ssh": "ssh", ".aws": "aws", ".config/gcloud": "gcloud", ".kube
                 ".docker/config.json": "docker", ".netrc": "curl, git and others", ".npmrc": "npm", ".pypirc": "twine",
                 ".config/gh": "gh", ".git-credentials": "git", ".azure": "az", ".config/rclone": "rclone",
                 ".rclone.conf": "rclone", ".s3cfg": "s3cmd", ".boto": "gsutil", ".gsutil": "gsutil"}
-_TMP_REFUSED = re.compile(r"(?:^|[\s'\"(=])(?:/private)?/tmp(?:/|\b)")
 
 
 def _what_was_refused(refused: str, temp: str | None) -> str:
     """S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
-    of these."""
+    of these. Since D3 (v0.1.66-beta.4) /tmp is writable, so a write there is no longer named (it was S1-R1's first
+    case); a here-document bash couldn't write is (`HEREDOC_NOTE`)."""
     lines = [line for line in str(refused or "").splitlines() if _DENIED.search(line)]
-    said = ""
-    if any(_TMP_REFUSED.search(line) for line in lines):
-        said += (" /tmp is closed in the sandbox: this run's own temp folder is "
-                 + (f"{temp} ($TMPDIR)" if temp else "$TMPDIR") + "; write there, or make one with `mktemp -d`.")
+    said = HEREDOC_NOTE if _HEREDOC_REFUSED.search(str(refused or "")) else ""
     home = str(Path.home())
     for entry in _SECRETS:
         spellings = (f"{home}/{entry}", f"~/{entry}")

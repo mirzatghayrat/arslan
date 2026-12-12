@@ -73,7 +73,8 @@ def test_an_undeclared_server_stays_offline_even_with_a_proxy_running(tmp_path, 
 def test_the_trust_service_comes_only_with_the_setting_and_the_proxy(tmp_path, ports):
     assert _TRUST not in _profile(tmp_path, proxy_port=41000)                     # off by default
     on = _profile(tmp_path, proxy_port=41000, trust_service=True)
-    assert _TRUST in on and on.count("(allow mach-lookup") == 2                   # FSEvents (closed again) and it
+    # FSEvents (closed again), dirhelper, the trust evaluation agent (online, v0.1.66-beta.4) and it
+    assert _TRUST in on and on.count("(allow mach-lookup") == 4
     assert _TRUST not in _profile(tmp_path, trust_service=True)                   # offline: never
     ports["bound"] = None
     assert _TRUST not in _profile(tmp_path, proxy_port=41000, trust_service=True)

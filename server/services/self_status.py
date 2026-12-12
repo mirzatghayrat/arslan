@@ -28,6 +28,24 @@ APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands
              "ask": "every command asks",
              "ask_risky": "harmless commands run, the rest ask",
              "full_access": "full access: only money, sending, the network and the hard rules ask"}
+#: v0.1.66-beta.4 (D2): whether a command leaves the sandbox, said as it is: per call, never for a whole conversation.
+OUTSIDE = {"asks": "asks each time: only a command the model runs with outside_sandbox leaves it, after the user's "
+                   "click on that command's card",
+           "full_access": "Full access: runs outside unasked when the model asks for it (outside_sandbox), one call at "
+                          "a time; a command a rule asks about still asks",
+           "plan": "never: in plan mode commands run in the sandbox, read-only and offline",
+           "off": "always: the command sandbox is switched off",
+           "unavailable": "always: the sandbox can't start on this Mac"}
+
+
+def _outside(sandbox_on: bool, mode: str) -> str:
+    """`OUTSIDE`'s answer for the sandbox switch and the conversation's mode (`permissions.mode_for`)."""
+    from server.services import command_sandbox
+    if not sandbox_on:
+        return OUTSIDE["off"]
+    if not command_sandbox.available():
+        return OUTSIDE["unavailable"]
+    return OUTSIDE[mode] if mode in ("full_access", "plan") else OUTSIDE["asks"]
 
 
 def _at(moment) -> str:
@@ -78,9 +96,13 @@ async def snapshot(conversation_id: str | None = None) -> dict:
             picked = await db.get(ConversationModel, conversation_id)
             if picked is not None and (mine := await _model(db, picked.config_id, picked.model)) is not None:
                 models["this_conversation"] = mine
+        sandbox_on = await settings_service.terminal_sandbox_enabled(db)
+        mode = (await permissions.mode_for(conversation_id)).mode
         safety = {
-            "command_sandbox": "on" if await settings_service.terminal_sandbox_enabled(db) else "off",
-            "approvals": APPROVALS[(await permissions.mode_for(conversation_id)).mode],
+            "command_sandbox": "on" if sandbox_on else "off",
+            # v0.1.66-beta.4 (D2): the switch alone said "on" while a conversation's grant ran every command outside it
+            "commands_outside_sandbox": _outside(sandbox_on, mode),
+            "approvals": APPROVALS[mode],
             "local_network_scan": "on" if await settings_service.lan_discovery_enabled(db) else "off",
         }
         hosts = list((await db.execute(select(SshNode.name).order_by(SshNode.name))).scalars())

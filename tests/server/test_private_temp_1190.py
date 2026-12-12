@@ -237,12 +237,14 @@ def test_the_shell_that_reads_the_path_gets_the_per_user_temp_not_the_area(box):
 
 def test_hands_and_the_reader_s_browser_never_take_the_server_s_temp():
     """Hands starts through LaunchServices (`open`), which hands an app none of the caller's environment; the reader's
-    browser and the managed browser set their own TMPDIR (a folder of their own in /tmp, and their launch folder)."""
+    browser and the managed browser set their own TMPDIR (a folder of their own in the server's temp area, which every
+    profile closes: not /tmp, which sandboxed commands may write since D3, v0.1.66-beta.4; and their launch folder)."""
     hands = (SERVER / "services" / "hands_client.py").read_text()
     launch = hands[hands.index("async def _launch()"):hands.index("deadline = time.monotonic()")]
     assert '"/usr/bin/open", "-g", "-j", str(app)' in launch and "env=" not in launch
     reader = (SERVER / "services" / "browser_reader.py").read_text()
-    assert '"TMPDIR": self.temp.name' in reader and 'prefix="arslan-reader-", dir="/tmp"' in reader
+    assert '"TMPDIR": self.temp.name' in reader and 'prefix="arslan-reader-", dir=server_temp.area()' in reader
+    assert 'dir="/tmp"' not in reader
     browser = (SERVER / "services" / "managed_browser.py").read_text()
     assert '"TMPDIR": str(launch)' in browser
 

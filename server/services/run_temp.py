@@ -2,8 +2,9 @@
 
 Commands used to share the server process's temp folder, and the sandbox let them write the shared
 per-user /var/folders/… parent (with the user cache C), /private/tmp and /private/var/tmp. Now a run
-gets a 0700 folder of its own under the per-user T folder, and that folder is the only temp a
-sandboxed command may write. It sits outside every protected root, because the last rule wins and a
+gets a 0700 folder of its own under the per-user T folder, and that folder is the only per-user temp a
+sandboxed command may write (/tmp and /var/tmp are writable again since D3, v0.1.66-beta.4:
+`command_sandbox.shared_tmp`). It sits outside every protected root, because the last rule wins and a
 folder under Arslan's data would be denied. Every command of the run shares it.
 
 The folder goes when the run ends and nothing its commands started is left (`_in_use`). A command can leave a process

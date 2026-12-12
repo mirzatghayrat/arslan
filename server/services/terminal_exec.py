@@ -425,8 +425,10 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                hold_run_later: bool = False, git_config_ok: bool = False, walk_root: Path | None = None,
                open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False,
                read_only: bool = False, private: Path | None = None, closed_again: list[Path] = ()) -> dict:
-    # bash writes here-document temp files under TMPDIR and a nested zsh (`zsh -c`, a `#!/bin/zsh` script) under
-    # TMPPREFIX: where /tmp is not writable a `python3 - <<'PY'` save would fail (0.1.49 bench). Both stay in the run's folder.
+    # TMPDIR and a nested zsh's TMPPREFIX (`zsh -c`, a `#!/bin/zsh` script, which writes its here-documents there) stay
+    # in the run's folder. bash 3.2 (/bin/bash) ignores TMPDIR for its here-documents (measured under seatbelt,
+    # v0.1.66-beta.3): it tries /var/tmp, /tmp, /usr/tmp and then the current folder, which the commands profile lets
+    # it write since D3 (`command_sandbox.shared_tmp`); plan mode's doesn't, and `explain` says so.
     # Off the event loop: before the supervisor's prewarm, the first call reads the login shell (#674 review).
     env = child_environment({}, {"PATH": await asyncio.to_thread(merged_path), "TERM": "dumb", "NO_COLOR": "1",
                                  "HOMEBREW_NO_AUTO_UPDATE": "1", "TMPDIR": str(tmp),
@@ -671,7 +673,8 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     result = explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
                      hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
                      net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only,
-                     temp=env.get("TMPDIR"), net_closed=tuple(net_run.closed) if net_run is not None else ())
+                     temp=env.get("TMPDIR"), net_closed=tuple(net_run.closed) if net_run is not None else (),
+                     net_denied=tuple(net_run.denied) if net_run is not None else ())
     if private_left and not timed_out:
         result["ended_left_running"] = True
     if unread_left and not timed_out:       # #1149 round 2: told what was ended
@@ -789,7 +792,7 @@ def _went_offline(result: dict) -> bool:
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
             no_launchctl: bool = False, read_only: bool = False, temp: str | None = None,
-            net_closed: tuple[tuple[str, str], ...] = ()) -> dict:
+            net_closed: tuple[tuple[str, str], ...] = (), net_denied: tuple[tuple[str, str], ...] = ()) -> dict:
     """What the model reads beside a finished command's output: why the sandbox stopped it, if it did. Records the
     SBX-7 denial code through run_trace, never on the result, once per run. `hold`: the outside floor held the files
     that make something run later (HR-1). `git_config`: it ran under the git_config grant (HR-1b), so a refusal on the
@@ -800,10 +803,13 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     `read_only` (B5): a plan-mode command. When its output shows the sandbox refused something, or a network call
     with no network, the note adds that plan mode may be why. Any other failure (`grep` with no match) gets no such
     note, and every other note stays. `net_closed` (#1104 audit follow-up): the allowed sites whose connections the
-    proxy closed for what an unread command sent, by case; named after the refused ones, with no card."""
+    proxy closed for what an unread command sent, by case; named after the refused ones, with no card. `net_denied`
+    (v0.1.66-beta.4): the destinations the proxy refused outright (a local or non-public one, plain http behind fake-IP
+    DNS), by case; named first, with no card, whether or not the command printed the refusal."""
     from server.services import command_sandbox, net_policy
     net = " ".join(filter(None, (net_policy.refusal_note(net_refused, unread=UNREAD.get()) if net_refused else "",
                                  net_policy.closed_note(net_closed))))
+    denied = net_policy.denied_note(net_denied)
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds
     # them). A step that failed outright on the repository's own config or hooks (clone, init, remote add, a config
     # write) gets the stop note or the floor's instead: the git note is for a tree that may be partly updated, or a
@@ -823,10 +829,15 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                           "command. A command may read only the copies saved in this conversation.")
     elif command_sandbox.stopped_by_sandbox(result):
         result["sandbox_denied"] = True
+        if command_sandbox.heredoc_refused(result):
+            # D3 (v0.1.66-beta.4): bash went on without the here-document's text, and the line's exit code is its last
+            # command's, often 0: the step failed all the same, so it isn't reported as a success.
+            result["ok"] = False
         # What a failed step shows the user, with no card now (the calibration of 2026-11-07), and what the model reads.
         # A time limit keeps its own text (M2 counts it).
         if not timed_out:
-            result["error"] = f"the sandbox stopped this command ({result.get('error')})"
+            result["error"] = ("the sandbox stopped this command ("
+                               + (result.get("error") or "a here-document couldn't be written") + ")")
         # SBX-7: the denial's code (`eperm`, or `proxy` for the local proxy's refusal with no EPERM beside it) goes to
         # the run step's `ref` through run_trace, never onto this result: the model and every other payload read the
         # result. A failed certificate check is neither, so it alone records no code.
@@ -891,6 +902,13 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     if read_only and not timed_out and (command_sandbox.stopped_by_sandbox(result) or _went_offline(result)):
         from server.orchestrator import command_gate        # B5: added to the other notes, which stay
         result["note"] = f"{result.get('note') or ''} {command_gate.PLAN_RAN_NOTE}".strip()
+    if denied:
+        # v0.1.66-beta.4: which destination the proxy refused outright, and why. Beside the proxy's stop note when the
+        # output showed the refusal; otherwise (curl -s, exit 0, nothing printed) with the network note.
+        if command_sandbox.proxy_refused(result) and result.get("note"):
+            result["note"] = f"{result['note']} {denied}"
+        else:
+            net = f"{denied} {net}".strip()
     if net:
         if net_refused:
             result["net_refused"] = list(net_refused)

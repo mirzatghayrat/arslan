@@ -14,8 +14,8 @@ TERMINAL = (
              # 0.1.63 K7: the time limits (F1), outside_sandbox and the network rule (S2a-1) are said by
              # the parameter table (below, from terminal_exec's constants), not again here.
              "Commands run in a sandbox: they can read files and use the network, but write only inside "
-             "the working folder, temp and cache folders, and cannot read ~/.ssh, the keychain or "
-             "Arslan's own data. A command the sandbox stopped comes back to you: find another way, or "
+             "the working folder, $TMPDIR, /tmp, /var/tmp and its cache, and cannot read "
+             "~/.ssh, the keychain or Arslan's own data. A command the sandbox stopped comes back to you: find another way, or "
              "use outside_sandbox. In the working folder a delete or install runs with no card; such a "
              "delete is permanent. A few things (sudo, wiping disks, reading passwords) are never run — ask "
              "the user to do those. A long output is cut and the whole of it is saved: read a saved tool output with "
@@ -39,10 +39,12 @@ TERMINAL = (
                                        "maximum": terminal_exec.MAX_TIMEOUT_S,
                                        "description": "Stop after this many seconds (default "
                                                       f"{terminal_exec.DEFAULT_TIMEOUT_S})."},
+                         # v0.1.66-beta.4 (D2): per call, in every mode. "may": asked, except under Full access when no rule
+                         # applies; my_status (commands_outside_sandbox) says which holds now. K7: no room for more.
                          "outside_sandbox": {"type": "boolean",
                                              "description": "Only when the command must write outside "
                                                             "the working folder (moving files, installing "
-                                                            "software). The user is asked."},
+                                                            "software). This call only; may ask the user."},
                          # HR-1b: command_gate._git_config; git's note says when (GIT_CONFIG_HINT): no K7 room here.
                          "git_config": {"type": "boolean"},
                          # SBX-5b: command_gate._app_data; the sandbox's stop note says when and how (no K7 room).

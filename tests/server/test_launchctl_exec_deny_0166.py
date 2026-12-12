@@ -394,7 +394,10 @@ async def test_an_earlier_click_never_counts_for_a_yes_that_records_no_decision(
     assert await _ladder(wired, yes) == [(True, True, False)]
 
 
-async def test_no_carry_over_between_runs_and_a_stored_grant_holds_later(wired):
+async def test_no_carry_over_between_runs_and_a_stored_grant_holds_later(wired, monkeypatch):
+    # D2 (v0.1.66-beta.4): the outside card stores no grant now; the stored-grant path is kept tested (pre_d2.py)
+    from tests.server.pre_d2 import outside_grants_read_as_before_d2
+    outside_grants_read_as_before_d2(monkeypatch)
     await _set_mode("ask_risky")
     asker = _Asker(("mac", "conversation"))
     with permissions.asking_with(asker):

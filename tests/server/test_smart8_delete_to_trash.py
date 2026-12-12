@@ -194,7 +194,23 @@ async def test_through_the_outside_card_too(monkeypatch):
 
 
 async def test_in_the_sandbox_a_delete_outside_is_refused_in_one_step(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=True)
+    ex, asked = await _run(monkeypatch, {"command": "rm -r /opt/smart8-old"}, sandbox_on=True)
+    assert asked == [] and ex.ran == []
+
+
+@pytest.mark.parametrize("target", ["/tmp/smart8-old", "/var/tmp/smart8-old", "/private/tmp/smart8-old"])
+async def test_in_the_sandbox_a_delete_in_tmp_runs_as_a_write_there_would(monkeypatch, target):
+    """v0.1.66-beta.4 (D3): the sandbox lets a command write /tmp and /var/tmp, so a delete there is no longer refused
+    as outside the working folder when the command runs in the sandbox. Outside it (the setting off, or asking to
+    leave), the refusal stands as before."""
+    ex, asked = await _run(monkeypatch, {"command": f"rm -r {target}"}, sandbox_on=True)
+    assert ex.ran == [True]                 # through its card, as a delete in the working folder is
+    ex, asked = await _run(monkeypatch, {"command": f"rm -r {target}"}, sandbox_on=False)
+    assert asked == [] and ex.ran == []
+    ex, asked = await _run(monkeypatch, {"command": f"rm -r {target}"}, sandbox_on=True, available=False)
+    assert asked == [] and ex.ran == []
+    ex, asked = await _run(monkeypatch, {"command": f"rm -r {target}", "outside_sandbox": True, "why": "w"},
+                           sandbox_on=True)
     assert asked == [] and ex.ran == []
 
 
@@ -549,6 +565,8 @@ async def test_round_2_rows_through_the_gate(monkeypatch, _work_folder, tmp_path
     (tmp_path / "outdir" / "victim").mkdir(parents=True)
     (_work_folder / "link").symlink_to(tmp_path / "outdir")
     ex, asked = await _run(monkeypatch, {"command": command}, sandbox_on=sandbox_on, click=True)
+    if sandbox_on and expect == "refused" and "/tmp/zz-" in command:
+        expect = "runs"         # v0.1.66-beta.4 (D3): in the sandbox /tmp is writable, so a delete there is not outside
     if expect == "runs":
         assert ex.ran == [True], (command, asked)
     else:

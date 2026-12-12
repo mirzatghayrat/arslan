@@ -127,7 +127,7 @@ async def test_outside_the_sandbox_or_under_ask_all_the_card_comes_back(executio
     # Seatbelt starts here, as on a Mac: outside it the command is wrapped in the minimal profile.
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
     from server.services import permission_store, permissions
-    async with execution_db() as db:                         # this conversation runs outside (S4a: stored)
+    async with execution_db() as db:                         # S4a stored this before v0.1.66-beta.4 (D2)
         await permission_store.add_grant(db, "c2", "", "outside", "*", call_id="card-1")
         await db.commit()
 
@@ -135,16 +135,14 @@ async def test_outside_the_sandbox_or_under_ask_all_the_card_comes_back(executio
         return {"approved": True, "scope": "once", "note": "", "by": "mac"}  # (the network card, after outside content)
     with permissions.asking_with(surface):
         ex = await _dispatch(monkeypatch, T2_SCRIPT, cards, cid="c2")
-    # S2a-2: that grant is the user's yes for layer ③. Since S2a-3 step 3 this script is `unreadable` when the reader
-    # does not understand it, and under a grant an unreadable command gets its card (⓪Plan's ruling 2).
-    carded = 0 if terminal_policy.assess(T2_SCRIPT).level == "run" else 1
-    assert len(asked) == 1 + carded and ex.outside == [True]
+    # D2: that grant is no longer read, so the script runs in the sandbox as it would with none, with no card
+    assert len(asked) == 1 and ex.outside == [False]
 
     async def ask_all():
         return True
     monkeypatch.setattr(command_gate, "_asks_for_everything", ask_all)
     await _dispatch(monkeypatch, T2_SCRIPT, cards)
-    assert len(asked) == 2 + carded                          # the user chose to be asked for everything
+    assert len(asked) == 2                                   # the user chose to be asked for everything
 
 
 async def test_where_seatbelt_cannot_start_layer_three_asks_and_nobody_to_ask_refuses(monkeypatch):

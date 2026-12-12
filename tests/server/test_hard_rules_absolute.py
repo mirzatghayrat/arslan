@@ -35,6 +35,9 @@ async def loosest(request, execution_db, monkeypatch):
     async with execution_db() as db:
         await settings_service.update_settings(db, {k: v for k, v in chosen.items() if k != "outside_grant"})
         if chosen["outside_grant"]:
+            # D2 (v0.1.66-beta.4): no stored grant lets a command out now; the loosest path that was is kept tested
+            from tests.server.pre_d2 import outside_grants_read_as_before_d2
+            outside_grants_read_as_before_d2(monkeypatch)
             await permission_store.add_grant(db, CONV, "", "outside", "*", call_id="card-1")
             await db.commit()
     monkeypatch.setattr(command_sandbox, "available", lambda: True)

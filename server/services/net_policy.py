@@ -699,6 +699,11 @@ class Run:
     #: #1104 audit follow-up: (host, case) for each allowed site whose connection the proxy closed because of what it
     #: sent (`UNREAD_CLOSED`), for its note only: the site was allowed, so there is no card
     closed: list[tuple[str, str]] = field(default_factory=list)
+    #: v0.1.66-beta.4: (host, case) for each destination the proxy refused as closed whatever a grant says
+    #: (`sandbox_proxy.DENIED`, by `DENIED_WHY`'s case), for its note only: no card can open one. Before, such a
+    #: refusal reached the note only when the command printed the proxy's answer, and `curl -s` to a plain-http site
+    #: behind fake-IP DNS exited 0 with a 403 and nothing said.
+    denied: list[tuple[str, str]] = field(default_factory=list)
     granted: set[str] = field(default_factory=set)         # what a grant let through (one ledger row each)
     remembered: set[int] = field(default_factory=set)      # remembered sites' rules that let it through (one row each)
     #: the remembered sites as `start_run` read them, for every connection of this run (the #1103 audit: the proxy
@@ -860,6 +865,31 @@ def note_closed(run: Run, host: str, case: str) -> None:
     entry = (normalize(host) or host.lower(), case)
     if entry not in run.closed and len(run.closed) < _REFUSED_KEPT:
         run.closed.append(entry)
+
+
+#: v0.1.66-beta.4: why the proxy refused a destination outright (`note_denied`), by case.
+DENIED_WHY: dict[str, str] = {
+    "fake_ip": "this Mac's DNS answers it with a stand-in address (a proxy app's fake-IP mode), and through such an "
+               "address only https:// on port 443 is carried, since only TLS proves where it really went; use https://",
+    "local": "it is this Mac, the local network or a link-local address (by its name or by what it resolves to), "
+             "which the sandbox keeps closed",
+}
+
+
+def note_denied(run: Run | None, host: str, case: str) -> None:
+    """The proxy refused `run`'s connection to `host` outright (`sandbox_proxy.DENIED`) for `case` (`DENIED_WHY`): kept
+    once each, as `refused` is, for the run's note."""
+    if run is None:
+        return
+    entry = (normalize(host) or host.strip("[]").lower(), case)
+    if entry not in run.denied and len(run.denied) < _REFUSED_KEPT:
+        run.denied.append(entry)
+
+
+def denied_note(denied) -> str:
+    """What a run's result says for each (host, case) the proxy refused outright (`note_denied`)."""
+    return " ".join(f"{host} was refused by Arslan's sandbox proxy: {DENIED_WHY.get(case, DENIED_WHY['local'])}."
+                    for host, case in denied or ())
 
 
 def closed_note(closed) -> str:
