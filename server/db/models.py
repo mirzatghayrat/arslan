@@ -97,6 +97,16 @@ class ArslanMessage(Base):
     # T1b (0108): on an answer, its turn's messages as the provider got them (server/orchestrator/turn_replay.py, JSON),
     # replayed byte for byte to the same endpoint and model; dropped with tool_results when compaction folds the turn.
     native_turn = Column(Text, nullable=True)
+    # T1b (0108): that turn's receipt alone (turn_replay.turn_receipt: ids, versions, hashes; no text), which a deleted
+    # memory or practice is matched against (turn_replay.forget) without reading the stored messages.
+    native_receipt = Column(Text, nullable=True)
+
+    @validates("native_turn")
+    def _keep_receipt(self, _key, value):
+        """native_receipt always follows native_turn, however a row is built (bulk UPDATEs set both)."""
+        from server.orchestrator.turn_replay import receipt_of
+        self.native_receipt = receipt_of(value)
+        return value
 
 
 class ArslanSummary(Base):

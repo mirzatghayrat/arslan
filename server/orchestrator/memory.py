@@ -163,7 +163,7 @@ async def add_message(
     from server.services import sub_sessions
     row = {"conversation_id": conversation_id, "role": role, "content": content, "display_content": display_content,
            "job_outcome": job_outcome, "source": source, "run_id": run_id, "tool_results": tool_results,
-           "native_turn": native_turn}
+           "native_turn": native_turn}       # native_receipt follows it (ArslanMessage._keep_receipt)
     column = ArslanMessage.__table__.c
     tombstone = select(ConversationContext.id).where(ConversationContext.id == conversation_id,
                                                      ConversationContext.kind == sub_sessions.DELETED)
@@ -253,6 +253,9 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
                 row["body"] = None
                 natives.pop(index, None)
         history[index] = {**history[index], "content": _replayed(msgs[index], calls)}
+    for index, calls in carried:          # P2-B: an answer whose replay keeps a result off the allowlist
+        if turn_tools.keeps_off_list(calls):
+            history[index] = {**history[index], turn_tools.OFF_LIST: True}
     bounded = []
     used = []
     whole: set[int] = set()
@@ -268,7 +271,8 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
         if remaining <= 0 or content != message["content"]:
             break
     bounded.reverse()
-    truncated = summary != original_summary or [m for _, m in bounded] != full_history
+    truncated = summary != original_summary or [
+        {k: v for k, v in m.items() if k != turn_tools.OFF_LIST} for _, m in bounded] != full_history
     tagged = {}
     for index, (start, native, _extra) in natives.items():
         if all(i in whole for i in range(start, index + 1)):
@@ -407,7 +411,7 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
                 await db.execute(update(ArslanMessage).where(
                     ArslanMessage.conversation_id == conversation_id, ArslanMessage.id <= new_cutoff,
                     (ArslanMessage.tool_results.is_not(None)) | (ArslanMessage.native_turn.is_not(None))
-                ).values(tool_results=None, native_turn=None))
+                ).values(tool_results=None, native_turn=None, native_receipt=None))
             await db.commit()
     except Exception:  # noqa: BLE001 - degrade gracefully, keep full thread
         logger.warning("compaction failed for %s; keeping full thread", conversation_id, exc_info=True)

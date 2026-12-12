@@ -224,6 +224,8 @@ def results(tool_trace: list[dict] | None, *, outside: bool = False) -> str | No
     room = STORED_TURN_CHARS
     for call in reversed(calls[:STORED_LINES]):
         tool = str(call.get("tool") or "?")
+        if tool in NOT_CARRIED:
+            continue                # no row at all: nothing of what it returned, nor its arguments, is kept
         args = call.get("args") if isinstance(call.get("args"), dict) else {}
         result = call.get("result") if isinstance(call.get("result"), dict) else {}
         sent = call.get("sent")
@@ -272,6 +274,21 @@ def render(stored: str, calls: list[dict] | None = None) -> str:
     if value.get("outside"):
         lines.append(OUTSIDE)
     return "\n".join([OPEN, *lines, CLOSE])
+
+
+#: The tag `memory.assemble_working_context` puts on a replayed answer that carries a kept result of a call off
+#: INB2's allowlist (`untrusted.KNOWN_LOCAL_TOOLS`): a turn whose history holds one is off the list, as the turn that
+#: took it in was (cloud review of #1302, P2-B). Taken off before anything is sent (turn_replay.plain).
+OFF_LIST = "_off_list"
+
+
+def keeps_off_list(rows: list[dict] | None) -> bool:
+    from server.orchestrator.untrusted import KNOWN_LOCAL_TOOLS
+    return any(row.get("body") and row.get("tool") not in KNOWN_LOCAL_TOOLS for row in rows or ())
+
+
+def carried_off_list(history) -> bool:
+    return any(isinstance(item, dict) and item.get(OFF_LIST) for item in history or ())
 
 
 def carried_outside(history) -> list[str]:

@@ -64,7 +64,8 @@ def mark_restored_sync(connection) -> dict:
             connection.exec_driver_sql(f"UPDATE scheduled_tasks SET enabled=0{reason}")
     if "arslan_summaries" in tables:
         connection.exec_driver_sql("DELETE FROM arslan_summaries")
-    if "arslan_messages" in tables and {"native_turn", "tool_results"} <= set(_columns(connection, "arslan_messages")):
+    if "arslan_messages" in tables and {"native_turn", "native_receipt", "tool_results"} <= set(
+            _columns(connection, "arslan_messages")):
         # T1b: turns kept for native replay carry their memory; results kept for later turns, what tools returned
         from server.orchestrator.turn_replay import FORGET_ALL
         connection.exec_driver_sql(FORGET_ALL)

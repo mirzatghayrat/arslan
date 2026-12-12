@@ -5,7 +5,8 @@ sweep and the manual redact endpoints. Idempotent.
 
 T1/T1b: an answer's copies kept for later turns (arslan_messages.tool_results: what its calls returned;
 native_turn: its turn as the model got it, turn context included) are run detail too: the sweep and
-"redact all" clear them as they clear a run's steps. The history then replays those turns by their
+"redact all" clear them as they clear a run's steps, and redacting one run clears its answer's (the
+answer row carries the run's id, run_recorder sets it at finalize). The history then replays those turns by their
 outcome lines (arslan_messages.content), as before T1."""
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from sqlalchemy import select, update
 from server.db import session as db_session
 from server.db.models import ArslanMessage, Run, RunStep
 
-_KEPT_FOR_LATER = {"tool_results": None, "native_turn": None}
+_KEPT_FOR_LATER = {"tool_results": None, "native_turn": None, "native_receipt": None}
 
 _BULKY_STEP_KEYS = ("args_full", "result_raw")
 
@@ -39,6 +40,7 @@ async def redact_run(run_id: int) -> None:
         run.injected_kb_sources = None
         steps = (await db.execute(select(RunStep).where(RunStep.run_id == run_id))).scalars().all()
         _scrub_steps(list(steps))
+        await db.execute(update(ArslanMessage).where(ArslanMessage.run_id == run_id).values(**_KEPT_FOR_LATER))
         await db.commit()
 
 

@@ -193,7 +193,9 @@ def test_memory_and_screen_results_are_never_stored_and_a_long_one_is_cut_with_a
     ]
     stored = turn_tools.results(trace)
     assert "MEMORY-TEXT" not in stored and "SCREEN-TEXT" not in stored
-    body = turn_tools.parsed(stored)[2]["body"]
+    rows = turn_tools.parsed(stored)
+    assert "recall" not in [row["tool"] for row in rows]      # P3-2: a memory tool keeps no row at all
+    body = rows[-1]["body"]
     assert len(body) <= turn_tools.STORED_RESULT_CHARS + 200 and body.endswith(untrusted.TOOL_CLOSE)
     assert "TAIL-END" in body and "read_file path=big.txt again" in body
 
@@ -276,13 +278,13 @@ async def test_migration_0108_adds_the_columns_once(execution_db):
     def columns(c):
         return [r[1] for r in c.exec_driver_sql("PRAGMA table_info(arslan_messages)")]
     async with execution_db.kw["bind"].begin() as conn:
-        for column in ("tool_results", "native_turn"):         # a database from before 0108
+        for column in ("tool_results", "native_turn", "native_receipt"):      # a database from before 0108
             await conn.exec_driver_sql(f"ALTER TABLE arslan_messages DROP COLUMN {column}")
-        assert not {"tool_results", "native_turn"} & set(await conn.run_sync(columns))
+        assert not {"tool_results", "native_turn", "native_receipt"} & set(await conn.run_sync(columns))
         await conn.run_sync(upgrade_sync)
         await conn.run_sync(upgrade_sync)
         cols = await conn.run_sync(columns)
-    assert cols.count("tool_results") == 1 and cols.count("native_turn") == 1
+    assert [cols.count(c) for c in ("tool_results", "native_turn", "native_receipt")] == [1, 1, 1]
 
 
 # ── T1b: earlier turns natively, byte for byte, to the model that ran them ─────────────────────────────────────────
@@ -590,14 +592,14 @@ def _native_row(receipt: dict, text: str) -> str:
 
 
 async def test_deleting_a_memory_erases_the_turns_that_carried_it_at_rest(receipt_world):
-    """P1-2: Delete takes the memory's text out of every turn kept for native replay whose receipt holds it (and out of
-    stored tool results that kept a memory tool's call); a turn whose receipt doesn't hold it stays."""
+    """P1-2: Delete takes the memory's text out of every turn kept for native replay whose receipt holds it; a turn
+    whose receipt doesn't hold it stays, and so do kept tool results (no memory tool keeps a row, P3-2)."""
     from arslan.companion.memory import MemoryActor
     from server.services.memory_repository import repository
     world = receipt_world
     entry = world["entry"]
     other = dict(world["receipt"], memory={"instance": None, "items": []}, summary=None)
-    results = json.dumps({"v": 1, "calls": [{"line": "- memory_note: ok", "tool": "memory_note", "body": None,
+    results = json.dumps({"v": 1, "calls": [{"line": "- read_file: ok", "tool": "read_file", "body": "page",
                                              "outside": False}], "more": 0, "outside": False})
     async with world["db"]() as db:
         held = ArslanMessage(conversation_id="world", role="arslan", content="a",
@@ -611,7 +613,8 @@ async def test_deleting_a_memory_erases_the_turns_that_carried_it_at_rest(receip
         await repo.delete_entry(entry["id"], entry["version"], MemoryActor(origin="user"))
     async with world["db"]() as db:
         held, kept, noted = [await db.get(ArslanMessage, row) for row in rows]
-    assert held.native_turn is None and kept.native_turn is not None and noted.tool_results is None
+    assert (held.native_turn, held.native_receipt) == (None, None)
+    assert kept.native_turn is not None and noted.tool_results == results
 
 
 @pytest.mark.parametrize("native", [True, False])
@@ -824,3 +827,166 @@ async def test_a_turn_whose_own_message_is_kept_from_the_history_never_goes_nati
         await db.commit()
     history = (await memory.assemble_working_context("t1b-own"))["history"]
     assert not any(turn_replay.NATIVE in m for m in history)
+
+
+# ── cloud audit of #1302 ───────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("native", [True, False])
+async def test_redacting_one_run_clears_what_its_answer_kept_and_the_next_turn_goes_without(
+        execution_db, monkeypatch, native):
+    """P2-A: redacting a single run leaves no raw copy of its tool results at rest, and none reaches a later turn."""
+    from server.db.models import Run
+    from server.orchestrator import turn_replay
+    from server.services import run_redact
+    if not native:
+        monkeypatch.setattr(turn_replay, "_provider_target", lambda adapter: None)
+    sent: list[dict] = []
+    await _claude_turn_one(monkeypatch, "redact-one", sent)
+    assert "pier nine" in json.dumps(sent[-1])
+    async with execution_db() as db:
+        answer = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "redact-one",
+                                                               ArslanMessage.role == "arslan"))).scalars().one()
+        assert (answer.native_turn if native else answer.tool_results) is not None
+        if answer.run_id is None:                    # run_recorder sets it at finalize
+            run = Run(conversation_id="redact-one", user_message="when is the first ferry?")
+            db.add(run)
+            await db.flush()
+            answer.run_id = run.id
+        await db.commit()
+        run_id, row_id = answer.run_id, answer.id
+    await run_redact.redact_run(run_id)
+    async with execution_db() as db:
+        answer = await db.get(ArslanMessage, row_id)
+    assert (answer.tool_results, answer.native_turn, answer.native_receipt) == (None, None, None)
+    first = len(sent)
+    _claude(monkeypatch, sent, [_end("Sure.")])
+    await arslan.handle_user_message("redact-one", "thanks", lambda event: None)
+    assert "pier nine" not in json.dumps(sent[first:])
+
+
+@pytest.mark.parametrize("native", [True, False])
+async def test_a_turn_whose_history_replays_an_off_list_result_is_off_the_list(execution_db, monkeypatch, native):
+    """P2-B: list_dir is off INB2's allowlist; a turn whose history replays what it returned is off the list on both
+    paths, so an "about you" memory it writes waits for review instead of taking effect."""
+    from arslan.llm import param_heal
+    from server.orchestrator import turn_replay
+    from server.registry import executors
+    if not native:
+        monkeypatch.setattr(turn_replay, "_provider_target", lambda adapter: None)
+    seen: list[bool] = []
+    real = turn_replay.capture
+
+    async def watched(request, state, *, outside, known_local):
+        seen.append(known_local)
+        return await real(request, state, outside=outside, known_local=known_local)
+    monkeypatch.setattr(turn_replay, "capture", watched)
+    param_heal.forget()
+    sent: list[dict] = []
+    listing = {"role": "assistant", "stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1},
+               "content": [{"type": "tool_use", "id": "toolu_l", "name": "list_dir", "input": {"path": "harbor"}}]}
+    _claude(monkeypatch, sent, [listing, _end("Two files.")])
+    monkeypatch.setitem(executors.EXECUTORS, "list_dir", _Listing())
+
+    async def tools():
+        return [{"key": "list_dir", "description": "list"}]
+    monkeypatch.setattr(arslan, "_arslan_tools", tools)
+    await arslan.handle_user_message("off-list", "what is in harbor?", lambda event: None)
+    first = len(sent)
+    _claude(monkeypatch, sent, [_end("Sure.")])
+    monkeypatch.setattr(arslan, "_arslan_tools", tools)
+    await arslan.handle_user_message("off-list", "thanks", lambda event: None)
+    assert "harbor-notes.md" in json.dumps(sent[first:])          # turn 2 does carry the listing
+    assert seen == [False, False]                                  # turn 1 took it in; turn 2 replays it
+
+
+def test_a_listing_of_only_allowlisted_or_bodiless_calls_keeps_a_turn_on_the_list():
+    rows = [{"tool": "update_plan", "body": "plan"}, {"tool": "list_dir", "body": None}]
+    assert not turn_tools.keeps_off_list(rows)
+    assert turn_tools.keeps_off_list([*rows, {"tool": "list_dir", "body": "a.md"}])
+
+
+async def test_deleting_a_practice_erases_the_turns_that_carried_it_at_rest(receipt_world):
+    """P3-1: deleting a lesson takes it out of every turn kept for native replay whose receipt holds it (JUDGE1: no row
+    elsewhere still holds its words); a turn whose receipt doesn't hold it stays."""
+    from server.api import lessons as lessons_api
+    world = receipt_world
+    other = dict(world["receipt"], lessons=[])
+    async with world["db"]() as db:
+        held = ArslanMessage(conversation_id="world", role="arslan", content="a",
+                             native_turn=_native_row(world["receipt"], "give the pier"))
+        kept = ArslanMessage(conversation_id="world", role="arslan", content="b", native_turn=_native_row(other, "x"))
+        db.add_all([held, kept])
+        await db.commit()
+        rows = (held.id, kept.id)
+    await lessons_api.delete_lesson(world["ids"]["lesson"])
+    async with world["db"]() as db:
+        held, kept = [await db.get(ArslanMessage, row) for row in rows]
+    assert (held.native_turn, held.native_receipt) == (None, None) and kept.native_turn is not None
+
+
+async def test_an_unreadable_kept_turn_goes_on_any_delete(receipt_world):
+    """What a kept turn this version can't read might hold is unknown, so a delete erases it."""
+    from server.orchestrator import turn_replay
+    async with receipt_world["db"]() as db:
+        odd = ArslanMessage(conversation_id="world", role="arslan", content="a", native_turn='{"v": 99}')
+        db.add(odd)
+        await db.commit()
+        assert odd.native_receipt == "unreadable"
+        await turn_replay.forget(db, lessons=[12345])
+        await db.commit()
+        await db.refresh(odd)
+    assert odd.native_turn is None
+
+
+def _compatible(monkeypatch, sent, replies, model="deepseek-chat"):
+    """An OpenAI-compatible endpoint (DeepSeek's protocol) over a mock transport."""
+    import httpx
+
+    from arslan.llm.adapter import LLMAdapter
+    from arslan.llm.providers.openai_provider import OpenAIProvider
+    _claude(monkeypatch, sent, [])
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=replies.pop(0))
+    adapter = LLMAdapter("deepseek", model)
+    adapter._provider = OpenAIProvider(model, api_key="k", base_url="https://deepseek.test/v1",
+                                       transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: adapter)
+
+
+def _compatible_use(call_id, url):
+    return {"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+        "role": "assistant", "content": None, "tool_calls": [{"id": call_id, "type": "function", "function": {
+            "name": "web_extract", "arguments": json.dumps({"url": url})}}]}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+
+
+def _compatible_end(text):
+    return {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+
+
+async def test_an_openai_compatible_endpoint_replays_turn_one_natively_and_another_model_gets_text(
+        execution_db, monkeypatch):
+    """P3-4 (cost bar for non-Claude models): DeepSeek and OpenAI cache by byte-identical prefix too, so the same
+    endpoint and model get turn 1's messages as they went (up to the last result, which carried that step's status);
+    another model gets the text replay."""
+    from arslan.llm import param_heal
+    param_heal.forget()
+    sent: list[dict] = []
+    _compatible(monkeypatch, sent, [_compatible_use("call_1", "https://ferry.test/a"),
+                                    _compatible_use("call_2", "https://ferry.test/b"), _compatible_end("07:40.")])
+    await arslan.handle_user_message("compat", "when is the first ferry?", lambda event: None)
+    first = len(sent)
+    _compatible(monkeypatch, sent, [_compatible_end("Pier nine.")])
+    await arslan.handle_user_message("compat", "and from which pier?", lambda event: None)
+    last, opening = sent[first - 1]["messages"], sent[first]["messages"]
+    assert opening[:len(last) - 1] == last[:-1]                    # all of turn 1 but its last request's status
+    assert opening[len(last) - 1]["role"] == "tool" and opening[len(last) - 1]["tool_call_id"] == "call_2"
+    assert opening[len(last)]["content"] == "07:40." and "which pier" in json.dumps(opening[-1])
+    other = len(sent)
+    _compatible(monkeypatch, sent, [_compatible_end("Bring a coat.")], model="deepseek-reasoner")
+    await arslan.handle_user_message("compat", "anything else?", lambda event: None)
+    opening = json.dumps(sent[other]["messages"], ensure_ascii=False)
+    assert '"tool_calls"' not in opening and "pier nine" in opening and untrusted.DELIM_OPEN in opening

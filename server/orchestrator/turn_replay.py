@@ -28,8 +28,11 @@ never stored); one past the result caps (turn_tools.STORED_RESULT_CHARS a result
 copy must be exactly what was sent); one with a credential in a call or a result (the K2 credential screen); a reply
 the host added to (arslan.py).
 
-Only Claude on its native path, where the API clears old tool results itself (model_step._server_trims): nothing there
-edits a sent message later.
+Claude on its native path, where the API clears old tool results itself (model_step._server_trims), and an
+OpenAI-compatible endpoint on the native protocol (DeepSeek and OpenAI cache by byte-identical prefix too; measured at
+1.84x an append-only reference on text replay). There the step's status rides on the request's last message and is
+never stored (agent_status.attach), so the next turn's first request repeats the last request up to that message; and
+near the window the turn's own trimming (K4a) edits earlier messages, as compaction does.
 """
 from __future__ import annotations
 
@@ -54,14 +57,20 @@ def _hash(*parts) -> str:
 
 
 def _provider_target(adapter) -> tuple[str, str] | None:
-    """(protocol, endpoint fingerprint) of an adapter that replays natively, else None."""
+    """(protocol, endpoint fingerprint) of an adapter that replays natively, else None: Claude where the API clears
+    old tool results itself (model_step._server_trims), and an OpenAI-compatible endpoint (DeepSeek, OpenAI, Kimi...),
+    which caches by byte-identical prefix too, on the native protocol."""
     from arslan.llm.providers.anthropic_provider import AnthropicProvider
+    from arslan.llm.providers.openai_provider import OpenAIProvider
     from server.orchestrator.memory import _FreshTurn
     from server.orchestrator.model_step import _server_trims
     provider = getattr(adapter, "_provider", None)
-    if not isinstance(provider, AnthropicProvider) or not _server_trims(adapter, _FreshTurn()):
-        return None
-    return PROTOCOL, provider.endpoint_fingerprint()
+    if isinstance(provider, AnthropicProvider) and _server_trims(adapter, _FreshTurn()):
+        return PROTOCOL, provider.endpoint_fingerprint()
+    native = getattr(adapter, "native_trajectory", None)
+    if isinstance(provider, OpenAIProvider) and callable(native) and native():
+        return "openai", provider.endpoint_fingerprint()
+    return None
 
 
 # ── the receipt: what a turn's request carried from the stores ─────────────────────────────────────────────────────
@@ -310,7 +319,8 @@ def stored_size(stored: str | None) -> int:
 
 def plain(history) -> list[dict]:
     """The history with the native tags taken off (the text replay), for paths that never replay natively."""
-    return [{k: v for k, v in m.items() if k not in (NATIVE, TAIL)} if isinstance(m, dict) else m
+    from server.orchestrator.turn_tools import OFF_LIST
+    return [{k: v for k, v in m.items() if k not in (NATIVE, TAIL, OFF_LIST)} if isinstance(m, dict) else m
             for m in history or ()]
 
 
@@ -360,31 +370,38 @@ def marks(history, adapter) -> tuple[bool, bool, str]:
 
 # ── erase at rest ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-async def forget(db, *, entries=(), summaries=()) -> None:
-    """A deleted memory entry (or a summary cleared because it may hold one): the stored messages of every turn whose
-    receipt holds it go, and every stored tool results value that kept a call carrying memory or other conversations
-    (turn_tools.NOT_CARRIED; none is stored since T1b, this clears what an older value kept)."""
+def receipt_of(stored: str | None) -> str | None:
+    """A stored native turn's receipt alone (arslan_messages.native_receipt), None for none. One this version can't
+    read gets an unreadable mark, which `forget` erases on any delete: what it might hold is unknown."""
+    if not stored:
+        return None
+    value = parsed(stored)
+    return json.dumps(value["receipt"], ensure_ascii=False) if value is not None else "unreadable"
+
+
+async def forget(db, *, entries=(), summaries=(), lessons=()) -> None:
+    """A deleted memory entry or practice (or a summary cleared because it may hold a deleted memory): the stored
+    messages of every turn whose receipt holds it go. Reads the receipts only (arslan_messages.native_receipt, a few
+    hundred bytes a turn), never the stored messages: one pass over the kept turns' receipts, those with none skipped
+    by the index-free `IS NOT NULL` test, so a delete costs about one small JSON parse per kept turn.
+    Tool results kept as text never hold memory: the tools that return it keep no row at all (turn_tools.results)."""
     from sqlalchemy import text
-
-    from server.orchestrator import turn_tools
-    entries, summaries = sorted(set(entries)), sorted(set(summaries))
-    if entries or summaries:
-        held = []
-        if entries:
-            held.append("EXISTS (SELECT 1 FROM json_each(arslan_messages.native_turn, '$.receipt.memory.items') m "
-                        "WHERE json_extract(m.value, '$[0]') IN (SELECT value FROM json_each(:entries)))")
-        if summaries:
-            held.append("json_extract(arslan_messages.native_turn, '$.receipt.summary[1]') "
-                        "IN (SELECT value FROM json_each(:summaries))")
-        await db.execute(text(
-            "UPDATE arslan_messages SET native_turn = NULL WHERE native_turn IS NOT NULL "
-            "AND (CASE WHEN json_valid(native_turn) THEN (" + " OR ".join(held) + ") ELSE 1 END)"),
-            {"entries": json.dumps(entries), "summaries": json.dumps(summaries)})
+    entries, summaries, lessons = sorted(set(entries)), sorted(set(summaries)), sorted(set(lessons))
+    held = []
+    if entries:
+        held.append("EXISTS (SELECT 1 FROM json_each(native_receipt, '$.memory.items') m "
+                    "WHERE json_extract(m.value, '$[0]') IN (SELECT value FROM json_each(:entries)))")
+    if summaries:
+        held.append("json_extract(native_receipt, '$.summary[1]') IN (SELECT value FROM json_each(:summaries))")
+    if lessons:
+        held.append("EXISTS (SELECT 1 FROM json_each(native_receipt, '$.lessons') l "
+                    "WHERE json_extract(l.value, '$[0]') IN (SELECT value FROM json_each(:lessons)))")
+    if not held:
+        return
     await db.execute(text(
-        "UPDATE arslan_messages SET tool_results = NULL WHERE tool_results IS NOT NULL "
-        "AND (CASE WHEN json_valid(tool_results) THEN EXISTS (SELECT 1 FROM json_each(arslan_messages.tool_results, "
-        "'$.calls') c WHERE json_extract(c.value, '$.tool') IN (SELECT value FROM json_each(:tools))) ELSE 1 END)"),
-        {"tools": json.dumps(sorted(turn_tools.NOT_CARRIED))})
+        "UPDATE arslan_messages SET native_turn = NULL, native_receipt = NULL WHERE native_receipt IS NOT NULL "
+        "AND (CASE WHEN json_valid(native_receipt) THEN (" + " OR ".join(held) + ") ELSE 1 END)"),
+        {"entries": json.dumps(entries), "summaries": json.dumps(summaries), "lessons": json.dumps(lessons)})
 
 
-FORGET_ALL = "UPDATE arslan_messages SET native_turn = NULL, tool_results = NULL"
+FORGET_ALL = "UPDATE arslan_messages SET native_turn = NULL, native_receipt = NULL, tool_results = NULL"

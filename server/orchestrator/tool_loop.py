@@ -851,6 +851,8 @@ async def run_native(**kwargs) -> dict:
     from server.orchestrator import turn_tools
     # T1: an earlier turn's tool results replayed in the history that came from outside (turn_tools.CARRIED_OUTSIDE)
     framed = [*_untrusted.outside_history(request.history), *turn_tools.carried_outside(request.history)]
+    if turn_tools.carried_off_list(request.history):
+        _untrusted.mark_off_the_list()      # P2-B: the history replays a result of a call off INB2's allowlist
     if framed or _untrusted.context_from_outside(request.user_content):
         # S64-0b: a job's result framed as outside content, or a summary of one (NET-a: the framed texts' sites; a
         # summary's are recorded by the caller that has its text, `untrusted.outside_summary`, Codex round 1 F5)
