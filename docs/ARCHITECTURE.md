@@ -94,7 +94,7 @@ Stage by stage:
 2. **Router** (`server/orchestrator/router.py`) — one structured JSON decision: `answer` / `route` / `suggest_create` / `clarify` / `suggest_update`. The bias is **doer-first**: if Arslan can do it itself, it returns `answer`. Hallucinated `spawn_id`s are validated and, if bogus, downgraded to `answer`.
 3. **Answer path** (`arslan._handle_answer` → `tool_loop.run_native`) — Arslan runs a **native tool-calling loop** using built-in tools (`web_search`, `web_extract`, `render_chart`, shell, …), revealing the reply token-by-token, and returns the produced text for dual-track growth.
 4. **Route path** (`arslan._handle_route`) — only fires for **trusted + in-domain** work. A named/`@`-mentioned spawn is dispatched directly (`dispatch_routed`); pure inference stays **doer-first** (Arslan does it, only floating a `propose_invite` chip for a trusted spawn); a non-roster member triggers an invite card first.
-5. **Dispatch** (`dispatcher.dispatch` → `spawn_loop.run`) — injects the spawn's skill "technique block" + its wired tools, runs one `run_native` pass (`force_tools`), records a `Run`, and handles escalation.
+5. **Dispatch** (`dispatcher.dispatch` → `spawn_loop.run`) — injects the spawn's skill "technique block" + its wired tools, runs one `run_native` pass, records a `Run`, and handles escalation.
 6. **Reply** — `stream_start` → `stream_chunk`(s) → `stream_end`, plus decision cards (`propose_invite` / staffing / `suggest_create` / `suggest_update` / `run_command` confirm). Ignoring a card and sending a new message **implicitly dismisses it**.
 7. **Background distill** — when Arslan itself handled work that belongs to a spawn's domain, `distill_from_signals` distills it into that spawn's `memory_facts` (non-blocking, dual-track growth); meta-conclusions surface as `UserFact`s that feed routing.
 
@@ -131,7 +131,7 @@ graph LR
 
 - `router.py` — two-stage routing; a single structured JSON decision with a doer-first bias.
 - `tool_loop.py` — the **native tool-calling reliability kernel** (`run_native`). If the model returns `tool_calls`, they run (through the gate / confirm / `wrap_external`) and free-form `content` is treated as a *note, never the answer*; with no tool calls, `content` *is* the answer. It also enforces timeout+retry, a search-convergence cap (`_SEARCH_CAP`), a `_synthesize_from_findings` fallback, and a deferral-stub length gate (`_is_deferral_stub`). These exist to cure three failure modes: **narration-as-answer, data leakage, and empty-handedness.**
-- `spawn_loop.py` — a dispatched spawn shares the *same* `run_native` kernel (with `force_tools`).
+- `spawn_loop.py` — a dispatched spawn shares the *same* `run_native` kernel.
 - `dispatcher.py` — injects technique + wired tools, records the run, handles escalation.
 
 ## Capability layer

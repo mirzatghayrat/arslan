@@ -203,9 +203,9 @@
   "query: string required"
  ],
  "remember": [
-  "action: string required enum=append|supersede|mark_stale|delete",
+  "action: string required enum=append|supersede",
   "content: string required",
-  "kind: string required enum=fact|learning|note|preference",
+  "kind: string required enum=fact|learning|preference",
   "sensitive: boolean",
   "target_id: string"
  ],

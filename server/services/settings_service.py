@@ -53,10 +53,6 @@ _PLAIN_KEYS = (
                # macOS's certificate trust service ("true" | "false"; default off). Its switch is in Settings › What
                # Arslan can do › Terminal (SBX settings), written by PUT /settings only.
                "sandbox_system_certificates",
-               # H1-c: a plain contradiction fixed by default ("true" | "false"; only "false" brings the old behaviour
-               # back). No UI. DELETE-BY: v0.1.67, once the bench shows no regression (v0.1.66: no H1-c bench
-               # result is recorded yet).
-               "status_route_in_prompt",
                # SBX-6a (the user's decision, 2026-11-02): the LAN devices sandboxed commands may reach through the proxy,
                # a JSON list of {"host"?: name, "address": IP} (default empty: the LAN stays refused). Read here; written
                # only by trusted_devices (the Settings list and a card's answer), never by PUT /settings.
@@ -324,14 +320,6 @@ async def goal_mode(session: AsyncSession) -> bool:
     until G4 and G5 land and G1 has reliability data."""
     raw = await _get_raw(session, "goal_mode")
     return str(raw).strip().lower() == "true" if raw is not None else False
-
-
-async def status_route_in_prompt(session: AsyncSession) -> bool:
-    """H1-c: whether the system prompt says how to reach my_status and whats_new (through use_tool: neither is in the
-    tool table). Default ON; only an explicit 'false' brings the old wording back. DELETE-BY: v0.1.67, once the
-    bench shows no regression (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet)."""
-    raw = await _get_raw(session, "status_route_in_prompt")
-    return raw is None or str(raw).strip().lower() != "false"
 
 
 async def sandbox_system_certificates(session: AsyncSession) -> bool:

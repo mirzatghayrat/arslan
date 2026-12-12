@@ -335,7 +335,7 @@ async def test_run_native_loops_on_anthropic_instead_of_answering_at_step_zero(m
     class _Exec:
         """Dispatch goes through `resolve_executor(key)` -> object with
         `.execute(args)` (tool_loop.py:519,531). `EXECUTORS` itself is only
-        consulted by the force_tools pre-run, so patching that dict — my first
+        consulted by the force_tools pre-run (gone since beta.4), so patching that dict — my first
         attempt — left the real dispatch path untouched and the tool never ran."""
         async def execute(self, args):
             dispatched.append(args.get("query", ""))
