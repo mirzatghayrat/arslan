@@ -27,9 +27,9 @@ def _today():
     (None, 8_000, None, 20, 800, 500),                   # unknown or fixed: exactly today's
     (8_192, 8_000, 3_276, 20, 800, 500),                 # a local server
     (32_000, 8_000, 12_800, 20, 800, 500),               # an unknown model: the conservative default
-    (128_000, 30_720, 48_000, 40, 1_600, 1_000),         # DeepSeek, GPT-4o
-    (200_000, 32_000, 48_000, 40, 1_600, 1_000),         # Claude
-    (1_048_576, 32_000, 48_000, 40, 1_600, 1_000),       # Gemini, GPT-4.1
+    (128_000, 30_720, 51_200, 40, 1_600, 1_000),         # DeepSeek, GPT-4o (T1: history 40% of the window)
+    (200_000, 32_000, 80_000, 40, 1_600, 1_000),         # Claude
+    (1_048_576, 32_000, 80_000, 40, 1_600, 1_000),       # Gemini, GPT-4.1: T1's cap
 ])
 def test_the_limits_by_window(window, result, history, lines, tokens, result_text):
     limits = limits_for(window)
@@ -64,10 +64,11 @@ class _Adapter:
 
 
 @pytest.mark.parametrize("model, provider, trims, result, history", [
-    ("claude-sonnet-5", "anthropic", True, 32_000, 48_000),
-    ("deepseek-chat", "deepseek", True, 30_720, 48_000),       # were its provider to clear old results itself
-    ("deepseek-chat", "deepseek", False, 8_000, 24_000),       # #1112 review 1: it doesn't, so today's
-    ("gpt-5", "openai", False, 8_000, 24_000), ("llama3:8b", "ollama", False, 8_000, 3_276),
+    ("claude-sonnet-5", "anthropic", True, 32_000, 80_000),
+    ("deepseek-chat", "deepseek", True, 30_720, 51_200),       # were its provider to clear old results itself
+    # #1112 review 1: it doesn't, so today's result limits; T1: the history budget is by the window for every provider
+    ("deepseek-chat", "deepseek", False, 8_000, 51_200),
+    ("gpt-5", "openai", False, 8_000, 80_000), ("llama3:8b", "ollama", False, 8_000, 3_276),
     ("someone-new-1", "openai", True, 8_000, 12_800)])
 async def test_the_turns_limits_come_from_its_model(monkeypatch, model, provider, trims, result, history):
     from server.orchestrator import memory
@@ -209,7 +210,7 @@ async def test_a_model_whose_provider_doesnt_trim_sees_everything_it_sees_today(
         return _Adapter("deepseek-chat", "deepseek", trims=False)
     monkeypatch.setattr(tool_loop, "_adapter_for_turn", adapter)
     monkeypatch.delenv("ARSLAN_WORKING_TOKEN_BUDGET", raising=False)
-    assert await memory.turn_budget("c-limits") == context_window.OLD_CAP
+    assert await memory.turn_budget("c-limits") == context_window.history_budget(128_000)   # T1: by the window
     convo = []
     for i in range(4):
         _record({"ok": True, "exit_code": 0, "stdout": f"{i}" * 40_000}, convo)
@@ -377,7 +378,7 @@ def test_claude_behind_a_local_proxy_gets_the_raises_on_the_native_path(monkeypa
 
 
 @pytest.mark.parametrize("trims, window, history", [
-    (True, 200_000, 48_000),                          # the native path: the bench meter keeps its raises
+    (True, 200_000, 80_000),                          # the native path: the bench meter keeps its raises
     (False, context_window.LOCAL_WINDOW, 3_276),      # off it, the window would buy only history: the local guess
 ])
 async def test_claude_behind_a_self_hosted_proxy_keeps_its_window_only_where_the_provider_trims(

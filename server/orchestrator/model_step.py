@@ -628,6 +628,14 @@ def _context_parts(system: str, schemas: list[dict] | None, convo: list[dict], c
             "turn": words + size(after) + estimate_tokens(status)}
 
 
+def _rendered_tokens(messages: list[dict]) -> int:
+    """T1: `_rendered_size` in estimated tokens (context_budget.estimate_tokens), for the in-turn bound by the window."""
+    from arslan.context_budget import IMAGE_TOKEN_GUESS, estimate_tokens
+    kept = sum(estimate_tokens(m.get("content") or "") for m in messages if m.get("_status"))
+    return (estimate_tokens(json.dumps(trajectory.to_legacy(messages, images=False), ensure_ascii=False, default=str))
+            + IMAGE_TOKEN_GUESS * trajectory.image_count(messages) + kept)
+
+
 def _rendered_size(messages: list[dict]) -> int:
     """Context size of what is actually sent, not of local bookkeeping. Kept status blocks
     (trajectory.status, K1) are sent natively though the legacy rendering leaves them out."""

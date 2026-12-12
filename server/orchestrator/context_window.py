@@ -14,13 +14,22 @@ from dataclasses import dataclass
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
+from arslan.llm import model_windows
+
 # The rest of the window holds the system prompt, the tools, the new message and the reply.
 FRACTION = 0.4
 # The fixed history budget before K2: no model gets less history than it had then.
 FLOOR = 3000
-# Bounds the cost of history on big windows (estimated tokens per request). v0.1.66 (7): 48k, was 24k (OLD_CAP).
-CAP = 48_000
+# Bounds the history on big windows (estimated tokens per request). T1 (2026-12-12): 80k, the fraction of Claude's 200k
+# window, for every provider: the history now carries the earlier turns' tool results (turn_tools.results), and is
+# compacted only past COMPACT_AT of this (memory.maybe_compact). Was 48k where the provider clears old tool results itself
+# (v0.1.66 (7)) and 24k elsewhere (OLD_CAP), whose in-turn bound was 64k characters; that bound is now by the window
+# too (tool_loop._fit_history). Capped, not the whole window, for the same named risk as model_windows.IN_TURN_CAP:
+# a 1M window would otherwise carry 400k tokens of history into every request, past the long-context price tier.
+CAP = 80_000
 OLD_CAP = 24_000
+#: The history budget the compact tool block's limits scale with (v0.1.66 (7)'s cap; `limits_for`).
+BLOCK_SCALE_BUDGET = 48_000
 # Small on purpose: too small only costs history (the floor still holds), too large overflows a
 # small model, and the cap already handles big windows.
 DEFAULT_WINDOW = 32_000
@@ -29,23 +38,8 @@ DEFAULT_WINDOW = 32_000
 # included: the limit comes from how it serves, not from where it runs.
 LOCAL_WINDOW = 8_192
 
-# Substrings of the lower-cased model id; the longest match wins. Only windows the vendors publish.
-# The local families (served through Ollama and the like) are listed at the window they are
-# usually SERVED with, which is far below the model's own: the server's default context is small
-# unless the user raised it. The same names through a cloud provider then get the floor, today's
-# budget — conservative, never less than before.
-_FAMILIES: dict[str, int] = {
-    "deepseek": 128_000,      # DeepSeek API: 128K
-    "claude": 200_000,        # Anthropic: 200K standard
-    "gpt-4o": 128_000,        # OpenAI: 128K
-    "gpt-4.1": 1_047_576,     # OpenAI: 1,047,576
-    "gpt-5": 400_000,         # OpenAI: 400K
-    "gemini": 1_048_576,      # Google: 1,048,576 (1.5 and later)
-    "llama": 8_192,           # local
-    "mistral": 8_192,         # local
-    "gemma": 8_192,           # local
-    "phi": 8_192,             # local
-}
+# The family table lives in arslan.llm.model_windows (T1: the Anthropic provider sizes its context editing by it).
+_FAMILIES = model_windows.FAMILIES
 
 
 def window_for(model: str | None, *, provider: str | None = None, base_url: str = "") -> tuple[int, str]:
@@ -58,10 +52,8 @@ def window_for(model: str | None, *, provider: str | None = None, base_url: str 
     proxied_claude = "claude" in name
     if (provider or "").casefold() == "ollama" or (_self_hosted(base_url) and not proxied_claude):
         return LOCAL_WINDOW, "local"
-    matches = [family for family in _FAMILIES if family in name]
-    if not matches:
-        return DEFAULT_WINDOW, "default"
-    return _FAMILIES[max(matches, key=len)], "table"
+    window = model_windows.family_window(name)
+    return (DEFAULT_WINDOW, "default") if window is None else (window, "table")
 
 
 def _self_hosted(base_url: str) -> bool:
@@ -84,10 +76,10 @@ def _self_hosted(base_url: str) -> bool:
         (".localhost", ".local", ".lan", ".internal", ".home.arpa"))
 
 
-def history_budget(window: int, *, server_trims: bool = True) -> int:
-    """Estimated tokens of history for a window: its fraction, between the floor and the cap. v0.1.66 (7): the 48k cap
-    only where the provider clears old tool results itself (`limits_for`'s comment); elsewhere today's 24k."""
-    return max(FLOOR, min(CAP if server_trims else OLD_CAP, int(window * FRACTION)))
+def history_budget(window: int) -> int:
+    """Estimated tokens of history for a window: its fraction, between the floor and the cap. T1: the same for every
+    provider, as the in-turn bound is (model_windows.in_turn_trigger)."""
+    return max(FLOOR, min(CAP, int(window * FRACTION)))
 
 
 # ── v0.1.66 (7): the turn's other limits, by the same window (docs/plans/0166/limits-scale-with-model.md) ──────────
@@ -129,7 +121,9 @@ def limits_for(window: int | None, *, server_trims: bool = True) -> Limits:
     seen today. So those turns keep today's limits exactly; a token-based in-turn window is the way to raise them."""
     if window is None or not server_trims:
         return Limits()
-    scale = max(1.0, history_budget(window, server_trims=server_trims) / OLD_CAP)
+    # T1: the compact block keeps v0.1.66's scale (x2 at most, at its 48k budget); the results themselves now ride in
+    # turn_tools.results, bounded by the history budget.
+    scale = max(1.0, min(history_budget(window), BLOCK_SCALE_BUDGET) / OLD_CAP)
     base = Limits()
     return Limits(result_chars=max(RESULT_FLOOR, min(RESULT_CAP, int(window * RESULT_PER_WINDOW))),
                   tool_lines=int(base.tool_lines * scale), tool_tokens=int(base.tool_tokens * scale),

@@ -1082,8 +1082,10 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
     # `content` when display_content is empty, and would show it.
     tools_block = turn_tools.block(result.get("tool_trace"), outside=result.get("external_seen") is True) if full else ""
     if tools_block:
-        msg_id = await memory.add_message(conversation_id, "arslan", f"{full}\n\n{tools_block}",
-                                          display_content=full)
+        # T1: and what the calls returned, which the next turns' history replays while it fits (turn_tools.results).
+        msg_id = await memory.add_message(
+            conversation_id, "arslan", f"{full}\n\n{tools_block}", display_content=full,
+            tool_results=turn_tools.results(result.get("tool_trace"), outside=result.get("external_seen") is True))
     else:
         msg_id = await memory.add_message(conversation_id, "arslan", full)
     # S3-M3 Task 5 seam choice: the answer turn's usage rides the stream_end the body
