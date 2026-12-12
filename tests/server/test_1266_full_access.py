@@ -324,6 +324,21 @@ def test_audit_p1_a_parent_of_the_working_folder_is_critical(tmp_path, monkeypat
 # ── design A (the coordinator's decision of 2026-12-12): only a plain delete placed inside runs with no card ─────
 
 _KEEPS_ITS_CARD = [
+    # review 2 of design A: a prefix of a removing option, as git, rsync and tar take it
+    "git -C ../sib reset --ha", "git -C ../sib reset --har", "rsync -a --rem ../sib/ ./got/",
+    "rsync -a --remov ../sib/ ./got/", "rsync -a --de ./ ../sib/", "tar -xf a.tar --unlink-f", "gtar -xf a.tar --recursive-unl",
+    # review 2: a checkout or switch that overwrites changes
+    "git -C ../sib checkout -- .", "git checkout -f main", "git checkout -qf main", "git checkout --forc main",
+    "git -C ../sib switch --discard-changes main", "git switch --disc main", "git switch -f main",
+    'r""m -rf ../sib', "fd -t f . ../sib -X r''m", 'git -C ../sib reset --h"ar"d',   # quotes taken out, as bash does
+    # review 2: a word another program's shell, or this one, makes out of others (design A, closed; braces
+    # doubled for `_spell`'s str.format)
+    "fd -t f . ../sib -X /bin/r[^n]", "git rebase -x '/bin/r[^n] ../sib/x' HEAD~1",
+    "sqlite3 :memory: '.shell /bin/r[^n] ../sib/x'", "lldb -b -o run -- /bin/r[^n] ../sib/x",
+    "git rebase -x '{{r,}}m ../sib/x' HEAD~1", "sqlite3 :memory: '.shell {{r,}}m ../sib/x'",
+    "zip -T -TT '{{r,}}m ../sib/x' a.zip f", "{{r,}}m -rf ../sib", "r{{m,m}} -rf ../sib", "find ../sib -de{{l,l}}ete",
+    "git -C ../sib cl{{e,e}}an -fdx", "ls ../sib | x{{a,a}}rgs {{r,}}m", "rsync -a --{{del,del}} ./ ../sib/",
+    "pbpaste; {{r,}}m -rf ../sib", "\\rm -rf ../sib", "r$'m' -rf ../sib", "$X -rf ../sib", "`echo rm` -rf ../sib",
     # the forms Full access ran before design A, as Claude Code's bypassPermissions runs them
     "rm -rf ~/Documents", "rm -rf ./*", "rm -rf *", 'find . -name "*.pyc" -delete', "git rm zz.txt",
     "rm -rf ../sibling", "cd sub && rm -rf *", "rm -rf /tmp/zz-x", "nice rm -rf build", 'find -- . -name "*.pyc" -delete',
@@ -413,7 +428,11 @@ def test_design_a_a_line_with_no_delete_is_answered_as_before(tmp_path, monkeypa
     token = permissions.CARD_WORK_FOLDER.set(work)
     try:
         for line in ("pkill node", "git push origin main", "npm run build", "make", "ls -la src", "git add -A",
-                     "cp a.txt b.txt", "grep -rn removal src"):
+                     "cp a.txt b.txt", "grep -rn removal src",
+                     # review 2: what only looks like the removing forms
+                     "git checkout main", "git switch -c topic", "git reset --soft HEAD~1", "rsync -a --recursive ./ out/",
+                     "rsync -a --debug=all ./ out/", "git checkout -b fix", "tar -xf a.tar --verbose",
+                     "rsync -a --h ./ out/"):        # one letter names no option: not read as a prefix
             assert permissions._widened(_command(line, ["force-kill"]), "full_access") is True, line
     finally:
         permissions.CARD_WORK_FOLDER.reset(token)
@@ -465,5 +484,22 @@ def test_design_a_a_delete_rule_keeps_the_card_whatever_the_words(tmp_path, monk
     try:
         assert permissions._widened(_command("make", ["delete-outside"]), "full_access") is False
         assert permissions._widened(_command("make", ["force-kill"]), "full_access") is True
+    finally:
+        permissions.CARD_WORK_FOLDER.reset(token)
+
+
+@pytest.mark.parametrize("detail", ['curl -s "$URL"', "ls *.py", "echo {a,b}", "cat a\\ b", "echo `date`", "ls [ab]"])
+@pytest.mark.parametrize("kind", ["command", "outside"])
+def test_design_a_closed_a_carded_line_that_spells_a_word_keeps_its_card(tmp_path, monkeypatch, detail, kind):
+    """Review 2 of design A (the coordinator's decision): a glob, a brace, a backslash, `$` or a backquote in a line
+    that shows a card keeps the card under Full access, whatever the words: no spelling of a remover is answered."""
+    work = _tree(tmp_path, monkeypatch)
+    token = permissions.CARD_WORK_FOLDER.set(work)
+    try:
+        req = _outside(detail) if kind == "outside" else _command(detail, ["force-kill"])
+        assert permissions._widened(req, "full_access") is False, detail
+        plain = detail.translate(str.maketrans("", "", "{}[]*?\\$`"))
+        req = _outside(plain) if kind == "outside" else _command(plain, ["force-kill"])
+        assert permissions._widened(req, "full_access") is True, plain       # the same line, written plainly, runs
     finally:
         permissions.CARD_WORK_FOLDER.reset(token)
