@@ -428,6 +428,17 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 — must never block boot
         logger.warning("task grants of the last run were not dropped at boot (non-fatal): %s", exc)
 
+    # L6 (#1266): background commands the last start left recorded (it crashed or was killed) are stopped, each only
+    # when its process group's leader is alive with the recorded start time. Before the temp sweep, which keeps a
+    # folder while a group of it is alive.
+    try:
+        from server.services import background_tasks
+
+        if stopped := background_tasks.boot_sweep():
+            logger.info("stopped %d background command(s) the last start left running", stopped)
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("background commands of the last start were not checked at boot (non-fatal): %s", exc)
+
     # SBX-3 §1a: a run's own temp folder goes when the run ends, unless a process it started is left; those
     # the last start left go now, once their processes are gone. Best-effort — never blocks boot.
     try:
@@ -592,6 +603,13 @@ async def _shutdown_services(app: FastAPI) -> None:
 
     from server.api import browser as _browser_api
     await _browser_api.shutdown()
+    try:
+        from server.services import background_tasks as _background_tasks
+
+        await _background_tasks.stop_all()      # L6 (#1266): before the proxy they reach out through
+    except Exception as exc:  # noqa: BLE001 — must never block shutdown
+        cleanup_complete = False
+        logger.warning("background commands not stopped (non-fatal): %s", exc)
     from server.services import sandbox_proxy as _sandbox_proxy
     await _sandbox_proxy.shutdown()          # SBX-6: the commands' local proxy
     from server.mcp.session import manager as _mcp_manager
@@ -673,6 +691,8 @@ def create_app() -> FastAPI:
 
     app.include_router(orchestrator_api.router, prefix="/api/v1")
 
+    from server.api import background_tasks as background_tasks_api
+    app.include_router(background_tasks_api.router, prefix="/api/v1")      # L6 (#1266)
     from server.api import runs as runs_api
 
     app.include_router(runs_api.router, prefix="/api/v1")

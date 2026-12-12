@@ -169,6 +169,10 @@
   "text: string"
  ],
  "my_status": [],
+ "process": [
+  "action: string required enum=list|read|stop",
+  "id: string"
+ ],
  "progress_report": [],
  "propose_capability": [
   "candidate_id: string required",
@@ -217,6 +221,7 @@
   "git_config: boolean",
   "network: boolean",
   "outside_sandbox: boolean",
+  "run_in_background: boolean",
   "timeout_s: integer",
   "why: string"
  ],
