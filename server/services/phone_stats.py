@@ -192,10 +192,11 @@ async def _set(tasks: list[dict], since: datetime) -> dict:
 def _spent(items: list[tuple]) -> tuple[float | None, bool]:
     """US dollars over usage items, priced as the Progress page prices them (`item_usd`): None when
     nothing could be priced, and whether any use had no price."""
-    from server.api.usage import item_usd
+    from server.api.usage import item_cost
     total, partial = None, False
-    for _scope, provider, model, tokens_in, tokens_out, estimated, tokens, _ts in items:
-        usd = item_usd(model, tokens_in, tokens_out, estimated, provider)
+    for item in items:
+        tokens = item[6]
+        usd = item_cost(item)          # #1299: the row's own price by cache tier first
         if usd is None:
             partial = partial or tokens > 0
         else:

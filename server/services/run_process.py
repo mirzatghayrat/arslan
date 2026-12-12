@@ -291,7 +291,8 @@ async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
     out: dict[int, dict] = {}
     for run_id, run in runs.items():
         steps, failed = counts(per.get(run_id, []))
-        usd = item_usd(run.model, run.tokens_in, run.tokens_out, bool(run.tokens_estimated), run.provider)
+        usd = item_usd(run.model, run.tokens_in, run.tokens_out, bool(run.tokens_estimated), run.provider,
+                       stored=run.usd)     # #1299: its price by cache tier, where it kept one
         out[run_id] = {
             "steps": steps, "failed": failed, "ms": run.total_ms,
             # v0.1.66: the turn kept a plan, so its reply opens with the plan card showing (the approved mock)
