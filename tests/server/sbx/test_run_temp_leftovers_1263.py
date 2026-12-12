@@ -17,6 +17,7 @@ import os
 import shutil
 import signal
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -307,3 +308,143 @@ def test_the_hold_is_close_on_exec_in_the_server():
         assert fcntl.fcntl(fd, fcntl.F_GETFD) & fcntl.FD_CLOEXEC
     finally:
         os.close(fd)
+
+
+# ── #1286 review round 1 ────────────────────────────────────────────────────────────────────────────────────────────
+
+#: A server's way of starting a worker: Python's `subprocess` with a session of its own (close_fds, so no hold passes
+#: on), a `/bin/sh` loop (macOS hides its environment) that works from inside the run's folder. Only its working folder
+#: tells whose it is.
+SPAWNER = """\
+import subprocess, sys
+folder, log, pidfile = sys.argv[1], sys.argv[2], sys.argv[3]
+loop = f'cd "{folder}" && while :; do echo x > dev-server.tmp 2>/dev/null && echo ok >> {log} || echo fail >> {log}; ' \\
+       'sleep 0.2; done'
+child = subprocess.Popen(["/bin/sh", "-c", loop], start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+open(pidfile, "w").write(str(child.pid))
+"""
+
+
+@pytest.mark.macos
+@macos
+async def test_a_shell_loop_a_server_started_in_its_own_session_keeps_the_folder_by_its_working_folder(work):
+    folder, leftover = work
+    (folder / "spawner.py").write_text(SPAWNER)
+    one = leftover("sh-loop")
+    one.stop = lambda: _stop_by_cwd(one, path)          # a macOS program: its argv can't be read, its cwd can
+    await _run(f'{sys.executable} spawner.py "$TMPDIR" {one.log} {one.pidfile} {TOKEN}; sleep 1; echo started',
+               folder, 6320)
+    path = run_temp.folder(6320)
+    pid = int(one.pidfile.read_text())
+    assert leftover_processes._tmpdir(pid) is None and run_temp._held(path) is False      # neither of the others
+    run_temp.finish(6320)
+    assert path.is_dir(), "removed under a live shell loop working in it"
+    await _writes_on(one)
+    one.stop()
+    run_temp.finish(None)
+    assert not path.exists()
+
+
+def _stop_by_cwd(one: Leftover, path: Path) -> None:
+    """This test's own shell loop: its session (its pid), signalled only while its working folder is the run's."""
+    if not one.pidfile.exists():
+        return
+    pid = int(one.pidfile.read_text())
+    if leftover_processes.cwd(pid) == str(path):
+        os.killpg(pid, signal.SIGKILL)
+    for _ in range(200):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"shell loop {pid} never went")
+
+
+def test_a_hold_taken_exclusive_by_a_command_never_stops_the_server(tmp_path):
+    """A command may take its inherited descriptor's lock exclusive; the run's next command starts at once, without a
+    hold, and the folder is kept for this start."""
+    path = run_temp.folder(6321)
+    os.close(run_temp.hold(6321))
+    taken = os.open(run_temp._hold_file(path), os.O_RDONLY)
+    fcntl.flock(taken, fcntl.LOCK_EX)
+    try:
+        began = time.monotonic()
+        assert run_temp.hold(6321) is None
+        assert time.monotonic() - began < 0.5
+        run_temp.finish(6321)
+        assert path.is_dir() and path in run_temp._kept
+    finally:
+        os.close(taken)
+    run_temp.finish(None)                               # a later run's end, same start: still kept
+    assert path.is_dir()
+    run_temp._folders.clear()
+    run_temp._kept.clear()
+    run_temp._unheld_kept.clear()                       # the next start judges it
+    assert run_temp.sweep() == 1 and not path.exists()
+
+
+def test_a_tmpdir_a_command_crafted_never_makes_a_runs_end_or_a_start_raise(monkeypatch):
+    """A chain of links as a leftover's TMPDIR (realpath raised RecursionError on it): nothing is resolved."""
+    crafter = _ended_run(6322)
+    chain = crafter / "l0"
+    for i in range(1500):
+        (crafter / f"l{i}").symlink_to(crafter / f"l{i + 1}")
+    victim = _ended_run(6323)
+    first = min(start for start, _ in run_temp._records(crafter).values())
+    proc = leftover_processes.Proc(pid=os.getpid() + 1, ppid=1, pgid=1, started=first + 1, command="x")
+    monkeypatch.setattr(leftover_processes, "processes", lambda: [proc])
+    monkeypatch.setattr(leftover_processes, "_tmpdir", lambda pid: str(chain))
+    monkeypatch.setattr(leftover_processes, "cwd", lambda pid: str(chain))
+    run_temp.finish(6323)
+    run_temp.finish(6322)
+    assert not victim.exists()                          # not the victim's: gone
+    assert crafter.is_dir() and crafter in run_temp._kept      # inside the crafter's own folder: its
+    run_temp._folders.clear()
+    run_temp._kept.clear()
+    assert run_temp.sweep() == 0 and crafter.is_dir()
+
+
+def test_whatever_goes_wrong_judging_a_folder_keeps_it_and_never_raises(monkeypatch):
+    path = _ended_run(6324)
+
+    def broken(_path):
+        raise RuntimeError("test")
+    monkeypatch.setattr(run_temp, "_records", broken)
+    run_temp.finish(6324)
+    assert path.is_dir() and path in run_temp._kept
+    run_temp._folders.clear()
+    run_temp._kept.clear()
+    assert run_temp.sweep() == 0 and path.is_dir()
+
+
+@pytest.mark.parametrize("how", ["tmpdir-inside", "cwd", "cwd-inside"])
+def test_a_process_whose_tmpdir_or_working_folder_is_in_the_folder_keeps_it(monkeypatch, how):
+    path = _ended_run(6325)
+    first = min(start for start, _ in run_temp._records(path).values())
+    proc = leftover_processes.Proc(pid=os.getpid() + 1, ppid=1, pgid=1, started=first + 1, command="x")
+    named = {"tmpdir-inside": str(path / "sub") + "/", "cwd": str(path), "cwd-inside": str(path / "a" / "b")}[how]
+    monkeypatch.setattr(leftover_processes, "processes", lambda: [proc])
+    monkeypatch.setattr(leftover_processes, "_tmpdir", lambda pid: named if how.startswith("tmpdir") else "/elsewhere")
+    monkeypatch.setattr(leftover_processes, "cwd", lambda pid: named if how.startswith("cwd") else "/")
+    run_temp.finish(6325)
+    assert path.is_dir() and path in run_temp._kept
+    monkeypatch.setattr(leftover_processes, "_tmpdir", lambda pid: str(path) + "-other")   # a sibling's name: not it
+    monkeypatch.setattr(leftover_processes, "cwd", lambda pid: str(path) + "x/y")
+    run_temp.finish(None)
+    assert not path.exists()
+
+
+def test_a_start_keeps_the_own_cache_of_a_run_it_keeps(tmp_path):
+    base = run_temp.root()
+    base.mkdir(mode=0o700, exist_ok=True)
+    held = Path(tempfile.mkdtemp(dir=base)).resolve()
+    run_temp._record(held).write_text(f"{os.getpgrp()}\n")              # this test's own group: alive
+    cache = run_temp.run_cache(held)
+    cache.mkdir(parents=True)
+    (cache / "pkg").write_text("x")
+    assert run_temp.sweep() == 0 and held.is_dir() and (cache / "pkg").exists()
+    run_temp._record(held).write_text("")
+    run_temp._kept.clear()
+    assert run_temp.sweep() == 1 and not held.exists() and not cache.exists()

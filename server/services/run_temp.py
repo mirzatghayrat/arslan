@@ -16,12 +16,15 @@ keeps anything a run left in temp from outliving it.
 - a process holding the run's hold (`<folder>.hold`): each command inherits a descriptor of that file with a shared lock
   on it (`hold`). The lock belongs to the open file, so it lasts while any process that inherited the descriptor lives,
   whatever it does to its group or session (`setsid`, a double fork, `--daemon`), and across a restart of Arslan;
-- a live process whose environment carries the folder as its TMPDIR (one that closed the inherited descriptors), read
-  where macOS lets it be read, for processes started since the run's first command;
-- can't tell (the lock or the process list can't be read): kept, and logged.
-Not seen: a process that left its group, closed every inherited descriptor and whose environment can't be read (a macOS
-program, which hides it) or no longer carries TMPDIR. Its folder goes under it, as before #1263; its own temp writes
-fail, nothing of Arslan's.
+- a live process, started since the run's first command, whose environment carries the folder (or a folder inside it)
+  as its TMPDIR, read where macOS lets it be read, or whose working folder is in it. For one that doesn't hold the
+  hold: Python's `subprocess` and Node's `child_process` close every descriptor they don't name, so a child they start
+  in a session of its own never inherits it;
+- can't tell (the lock or the process list can't be read, a hold that couldn't be taken): kept, and logged.
+Not seen: a process that left its group, doesn't hold the hold, whose environment can't be read (macOS hides it for its
+own programs: `sh`, `bash`, `perl`, `ruby`, `sleep`) or no longer carries TMPDIR, and whose working folder is elsewhere
+(a `/bin/sh` loop a Python or Node process started with `start_new_session`, writing to `$TMPDIR/x` from the work
+folder). Its folder goes under it, as before #1263; its own temp writes fail, nothing of Arslan's.
 The cost of keeping: a kept folder holds whatever its run wrote in temp until its last process ends, on disk, in the
 per-user temp folder. Claude Code leaves `$TMPDIR` alone; this keeps the per-run cleanup and never deletes under a live
 writer.
@@ -51,6 +54,7 @@ _kept: set[Path] = set()
 #: #1263: runs a command started in without a hold (its file couldn't be made): kept for this start, then judged by the
 #: sweep without it.
 _unheld: set[int] = set()
+_unheld_kept: set[Path] = set()             # their folders: never retried in this start (`finish`), judged by `sweep`
 
 
 #: #1190: the per-user temp folder, as it was before the server moved its own temp (`server_temp.install`), which
@@ -247,14 +251,15 @@ def _private_root(path: Path) -> None:
         os.chmod(path, 0o700)
 
 
-def sweep_caches(*, now: float | None = None) -> tuple[list[str], list[str]]:
+def sweep_caches(*, now: float | None = None, keep: frozenset[str] = frozenset()) -> tuple[list[str], list[str]]:
     """At start: in the cache root, opened once and never through a link, everything is judged by lstat and removed
     relative to that descriptor, flags and ACLs cleared first, never following a link (`project_verify._remove_tree`):
     - anything that isn't an area or an area's stamp: the shared cache of v0.1.64 to beta.2 (`commands`), which every
       command could write, so nothing in it is trusted;
     - an area whose stamp is older than `CACHE_UNUSED_DAYS`, or that has none, and its stamp; a stamp with no area.
     Whatever can't be removed stays in the root, which every profile closes, and is reported. Returns (removed, left);
-    logs both. Never raises for one entry."""
+    logs both. Never raises for one entry. `keep` (#1263): the names of runs' own caches whose temp folder is kept for a
+    live leftover (`sweep`): kept with it."""
     import stat
     import time
     from server.services.project_verify import _remove_tree
@@ -281,6 +286,8 @@ def sweep_caches(*, now: float | None = None) -> tuple[list[str], list[str]]:
                     info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
                 except FileNotFoundError:
                     continue                                    # a stamp removed with its area above
+                if name in keep:
+                    continue                                    # #1263: a kept run's own cache
                 if name.endswith(".used") and name[:-5] in stamps:
                     if name[:-5] not in names:
                         os.unlink(name, dir_fd=root_fd)         # a stamp with no area
@@ -352,11 +359,14 @@ def hold(key: int | None) -> int | None:
         logger.warning("run temp: %s's hold couldn't be made (%s); the folder is kept until the next start", path, exc)
         return None
     try:
-        fcntl.flock(fd, fcntl.LOCK_SH)
+        # Never waits: a command of the run can take its inherited descriptor's lock exclusive (seatbelt doesn't refuse
+        # `flock`), and a wait here would stop the server's event loop while that process lives (#1286 review P2).
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except OSError as exc:
         os.close(fd)
         _unheld.add(key)
-        logger.warning("run temp: %s's hold couldn't be locked (%s); the folder is kept until the next start", path, exc)
+        logger.warning("run temp: %s's hold couldn't be locked (%s); the command starts without it and the folder is "
+                       "kept until the next start", path, exc)
         return None
     return fd
 
@@ -470,7 +480,14 @@ class _Uses:
         return self._procs
 
     def why(self, path: Path) -> str | None:
-        """Why run `path`'s folder must stay, or None when nothing of its run is left."""
+        """Why run `path`'s folder must stay, or None when nothing of its run is left. Never raises: anything that goes
+        wrong is "can't tell", and the folder stays."""
+        try:
+            return self._why(path)
+        except Exception as exc:  # noqa: BLE001 — can't tell: kept
+            return f"can't tell: {type(exc).__name__}: {exc}"
+
+    def _why(self, path: Path) -> str | None:
         from server.services import leftover_processes
         records = _records(path)
         if any(_alive(group) for group in records):
@@ -487,14 +504,26 @@ class _Uses:
         if procs is None:
             return f"can't tell: {self._failed}"
         since = min(starts) - _SINCE_SLACK_S if len(starts) == len(records) else 0.0
-        own, folder_ = os.getpid(), os.path.realpath(path)
+        own = os.getpid()
         for proc in procs:
             if proc.pid == own or proc.started < since:
                 continue
-            tmp = leftover_processes._tmpdir(proc.pid)
-            if tmp is not None and os.path.realpath(tmp.rstrip("/") or "/") == folder_:
+            if _inside(leftover_processes._tmpdir(proc.pid), path):
                 return f"a process its commands started is still running (pid {proc.pid}, TMPDIR)"
+            if _inside(leftover_processes.cwd(proc.pid), path):
+                return f"a process its commands started is still running (pid {proc.pid}, working folder)"
         return None
+
+
+def _inside(name: str | None, folder: Path) -> bool:
+    """#1263: `name` (a process's TMPDIR or working folder, as it reports it) is the run folder `folder` or inside it, by
+    the string alone: the folders handed out are resolved (`folder`), and nothing is resolved here, so a name a process
+    crafted (a chain of links) costs nothing (#1286 review P2: `realpath` raised RecursionError)."""
+    if not name:
+        return False
+    base = str(folder)
+    name = name.rstrip("/") or "/"
+    return name == base or name.startswith(base + "/")
 
 
 def _remove(path: Path) -> None:
@@ -518,6 +547,8 @@ def finish(key: int | None) -> None:
     uses = _Uses()
     if path is not None:
         why = "can't tell: a command of it started without a hold" if key in _unheld else uses.why(path)
+        if key in _unheld:
+            _unheld_kept.add(path)
         _unheld.discard(key)
         if why is None:
             _remove(path)
@@ -526,7 +557,7 @@ def finish(key: int | None) -> None:
             _kept.add(path)
             logger.warning("run temp: %s kept: %s. It goes at a later run's end or the next start once nothing of its "
                            "run is left", path, why)
-    for earlier in sorted(_kept - {path}):
+    for earlier in sorted(_kept - {path} - _unheld_kept):
         if not os.path.lexists(earlier):
             _kept.discard(earlier)
         elif uses.why(earlier) is None:
@@ -568,11 +599,19 @@ def for_command(run_id: int | None) -> Iterator[tuple[int, Path]]:
 def sweep() -> int:
     """At start: remove every folder (and its records) an earlier start left once nothing of its run is left (`_Uses`,
     #1263); a folder kept is logged with why. Returns how many folders went. #1190 (PR 2): the commands caches are
-    swept too (`sweep_caches`)."""
+    swept too (`sweep_caches`), after the runs' folders, so a kept run keeps its own cache."""
+    removed = 0
     try:
-        sweep_caches()
-    except Exception:  # noqa: BLE001 — never blocks the runs' sweep; logged
-        logger.exception("commands cache sweep failed")
+        removed = _sweep_runs()
+    finally:
+        try:
+            sweep_caches(keep=frozenset(run_cache(path).name for path in (*_kept, *_folders.values())))
+        except Exception:  # noqa: BLE001 — never blocks a start; logged
+            logger.exception("commands cache sweep failed")
+    return removed
+
+
+def _sweep_runs() -> int:
     base = root()
     if not base.is_dir():
         return 0
@@ -602,4 +641,5 @@ def _reset_for_tests() -> None:
     _folders.clear()
     _kept.clear()
     _unheld.clear()
+    _unheld_kept.clear()
     _anchor = None
