@@ -24,7 +24,7 @@ keeps anything a run left in temp from outliving it.
 Not seen: a process that left its group, doesn't hold the hold, whose environment can't be read (macOS hides it for its
 own programs: `sh`, `bash`, `perl`, `ruby`, `sleep`) or no longer carries TMPDIR, and whose working folder is elsewhere
 (a `/bin/sh` loop a Python or Node process started with `start_new_session`, writing to `$TMPDIR/x` from the work
-folder). Its folder goes under it, as before #1263; its own temp writes fail, nothing of Arslan's.
+folder). Its folder goes under it, as before #1263; its own temp writes fail, nothing of Arslan's (#1288).
 The cost of keeping: a kept folder holds whatever its run wrote in temp until its last process ends, on disk, in the
 per-user temp folder. Claude Code leaves `$TMPDIR` alone; this keeps the per-run cleanup and never deletes under a live
 writer.
@@ -555,8 +555,8 @@ def finish(key: int | None) -> None:
             _remove_run_cache(path)
         else:
             _kept.add(path)
-            logger.warning("run temp: %s kept: %s. It goes at a later run's end or the next start once nothing of its "
-                           "run is left", path, why)
+            logger.warning("run temp: %s kept: %s. It goes at %s once nothing of its run is left", path, why,
+                           "the next start" if path in _unheld_kept else "a later run's end or the next start")
     for earlier in sorted(_kept - {path} - _unheld_kept):
         if not os.path.lexists(earlier):
             _kept.discard(earlier)
