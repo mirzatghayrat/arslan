@@ -235,9 +235,15 @@ async def _execute(event: str, argv: list[str], payload: dict, *, cwd: Path, env
     profile = command_sandbox.profile_path(argv)
     try:
         command_sandbox.check_pins(profile)             # SBX-9: its temp is still the folder the profile names
-        proc = await asyncio.create_subprocess_exec(
-            *argv, cwd=str(cwd), env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, start_new_session=True)     # its own group, killed whole at the limit
+        hold_fd = run_temp.hold(key)                       # #1263: its temp folder stays while what it starts holds this
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv, cwd=str(cwd), env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, start_new_session=True,     # its own group, killed whole at the limit
+                pass_fds=() if hold_fd is None else (hold_fd,))
+        finally:
+            if hold_fd is not None:
+                os.close(hold_fd)
     except OSError as exc:
         return _failed(event, f"didn't start: {exc}")
     command_sandbox.release_pins(profile)
