@@ -134,3 +134,57 @@ async def test_a_saved_sign_in_that_needs_the_browser_again_is_needs_auth(sup, m
     row = await _row(sup.maker, 1)
     assert result.state == row.state == "needs_auth"
     assert row.last_error.startswith(sm.SIGN_IN_LINE)
+
+
+def _redirect(code, location):
+    def handler(request):
+        if str(request.url) == URL:
+            return httpx.Response(code, headers={"Location": location}, request=request)
+        return httpx.Response(500, request=request)         # never reached: the SDK does not follow
+    return handler
+
+
+REDIRECTS = [
+    # (case, status, Location, the address the line names)
+    ("307-elsewhere", 307, "https://u:pw@other.example.test/mcp?k=v#f", "https://other.example.test/mcp"),
+    ("302-post-same-origin", 302, "/v2/mcp", "https://mcp.example.test/v2/mcp"),
+    ("308-downgrade", 308, "http://mcp.example.test/mcp/",
+     "https://mcp.example.test/mcp/ (it pointed to http://mcp.example.test/mcp/, plain HTTP)"),
+    ("307-scheme-no-host", 307, "http:/v3", "https://mcp.example.test/v3 (it pointed to "
+     "http://mcp.example.test/v3, plain HTTP)"),
+]
+
+
+@pytest.mark.parametrize("case, code, location, use", REDIRECTS, ids=[c[0] for c in REDIRECTS])
+async def test_a_redirect_the_sdk_does_not_follow_names_the_address_to_use(
+        sup, monkeypatch, case, code, location, use):
+    """#1289: mcp 1.30 follows a redirect only within the origin and keeping the method. One it
+    leaves is told as a redirect, with the address to set below the line; that address (the server's
+    text) never reaches the prompt. Retrying gets the same answer, so it is stopped until the URL
+    changes."""
+    await _seed(sup.maker, 1, transport="http", url=URL, command="")
+    _serve(monkeypatch, _redirect(code, location))
+    result = await sup.restart(1)
+    row = await _row(sup.maker, 1)
+    first, _, below = row.last_error.partition("\n")
+    assert (result.state, row.state) == ("parked", "parked"), row.last_error
+    assert first == (f"the MCP URL redirects to another address (HTTP {code}), which Arslan does not "
+                     "follow — use the address in Capabilities")
+    assert below.split("\n")[0] == f"use: {use}"
+    assert sm.safe_reason(row.last_error) == first and "example.test" not in first
+    assert "k=v" not in row.last_error and "pw" not in row.last_error and session.manager.cached(1) is None
+
+
+NO_OTHER_ADDRESS = [
+    ("no-location", _answer(307)),
+    ("loop", _redirect(307, URL)),                         # cut off at max_redirects: the URL already set
+    ("not-http", _redirect(307, "ftp://files.example.test/mcp")),
+]
+
+
+@pytest.mark.parametrize("case, handler", NO_OTHER_ADDRESS, ids=[c[0] for c in NO_OTHER_ADDRESS])
+async def test_a_redirect_with_no_other_address_to_give_is_still_named_by_its_status(sup, monkeypatch, case, handler):
+    await _seed(sup.maker, 1, transport="http", url=URL, command="")
+    _serve(monkeypatch, handler)
+    result = await sup.restart(1)
+    assert result.state == "failed" and result.last_error.split("\n")[0] == "the MCP URL answered HTTP 307"
