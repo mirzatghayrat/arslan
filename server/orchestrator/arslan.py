@@ -1172,10 +1172,15 @@ async def _skill_index(limit: int = 80) -> str:
 # C3b's demotions (browser back/click/type/select/press, propose_capability) are here.
 # L6 (#1266): `process` goes with run_command, resident for the same reason as attach_file: a background command's
 # output and stop must not take two hops.
+# beta.4 (toolcall): the agent's own state (my_status, whats_new) and a background job's status and stop are resident
+# too, as Claude Code keeps its core tools loaded and searches only for MCP and deferred ones. find_tools found a tool in
+# 15 of its 45 real calls; run 914 spent a find_tools hop to reach a tool it knew by name. find_tools stays for MCP and
+# rare tools (schedules, charts, the browser, Mac automation, SSH, sub-sessions).
 RESIDENT = frozenset({
     "web_search", "web_extract", "read_file", "list_dir", "search_files", "write_file", "edit_file",
-    "run_command", "update_plan", "ask_user_choice", "start_background_work", "recall", "remember",
-    "read_skill", "list_my_capabilities", "attach_file", "process"})
+    "run_command", "update_plan", "ask_user_choice", "start_background_work", "background_status",
+    "stop_background_work", "recall", "remember", "read_skill", "list_my_capabilities", "my_status", "whats_new",
+    "attach_file", "process"})
 
 
 def _resident(key: str) -> bool:

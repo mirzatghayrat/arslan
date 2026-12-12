@@ -151,10 +151,9 @@ CAPABILITY = (
          # local_write: it writes only its copy, and a failed run (a failing test) may be run again after a fix.
          traits=Traits(effect="local_write", parallel=False, outside=True, saves=False)),
     Tool("whats_new",
-         "Your own version and the release notes of the latest versions "
-         "(newest first). Call it when the user asks which version you are, "
-         "what changed, or what is new; answer from it, never from memory. "
-         "args: {count?: 1-6, default 3}.",
+         # beta.4 (toolcall): resident, so as short as K7 asks; the count is in its parameter table.
+         "Your version and the release notes of the latest versions, newest first. Answer what changed "
+         "from it, never from memory.",
          {
              "type": "object",
              "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 6,
@@ -162,13 +161,11 @@ CAPABILITY = (
              "additionalProperties": False,
          },
          traits=Traits(effect="read", parallel=True, outside=False, saves=False)),
-    # v0.1.64 SMART-2: found on demand (K7), never resident.
+    # v0.1.64 SMART-2; resident since beta.4 (arslan.RESIDENT), with whats_new.
     Tool("my_status",
-         "Your own live state: version and what is new, the chat model (and this "
-         "conversation's), whether commands run in the sandbox and which ask first, "
-         "local network scan, paired phones, SSH hosts, the last few failures with "
-         "times, and where your own code and plans are (GitHub main). Call it when the "
-         "user asks about you or your setup; answer from it, never from memory. args: {}.",
+         "Your own live state: version and latest notes, chat models, sandbox and approvals, network scan, "
+         "phones, SSH hosts, recent failures, where your code and plans are (GitHub main). Answer questions "
+         "about you or your setup from it, never from memory.",
          {"type": "object", "properties": {}, "additionalProperties": False},
          traits=Traits(effect="read", parallel=True, outside=False, saves=False)),
     # v0.1.64 INB7-f: the brief of Progress (progress.brief), found on demand (K7), never resident.

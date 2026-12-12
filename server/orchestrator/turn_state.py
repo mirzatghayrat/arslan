@@ -30,7 +30,6 @@ class TurnRequest:
     allow_escalation: bool = True
     max_tool_calls: int | None = None
     tool_timeout_s: float = TOOL_TIMEOUT_S
-    force_tools: bool = False
     confirm_command: ConfirmCommand | None = None
     confirm_workspace_write: Any = None
     confirm_schedule: Any = None

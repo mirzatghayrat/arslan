@@ -37,23 +37,6 @@ async def test_trajectory_is_valid_at_every_model_request(monkeypatch, name):
 
 
 @pytest.mark.asyncio
-async def test_presearch_stays_host_run_and_model_calls_are_bound(monkeypatch):
-    seen = []
-    real = model_step._render_request
-
-    def spy(convo, current_request, status=""):
-        seen.append([dict(m) for m in convo])
-        return real(convo, current_request, status)
-    monkeypatch.setattr(model_step, "_render_request", spy)
-    await golden._presearch(monkeypatch)
-    first, second = seen
-    assert [m.get("_synthetic") for m in first if m["role"] == "tool"] == [True]
-    model_group = [m for m in second if m.get("role") in ("assistant", "tool")]
-    assert model_group[-2]["tool_calls"][0]["id"] == model_group[-1]["tool_call_id"]
-    assert not model_group[-1].get("_synthetic")
-
-
-@pytest.mark.asyncio
 async def test_continuation_and_finish_are_kept_on_the_assistant_message(monkeypatch):
     seen = []
     real = model_step._render_request

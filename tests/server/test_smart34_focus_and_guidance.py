@@ -49,7 +49,7 @@ def test_each_point_extends_an_existing_line():
     report = _bullet_with("lead with the outcome, then the reason")
     assert ANSWER_FIRST in report and CORRECTED in report
     assert report.index("These rules are for reports, not for chatting.") < report.index(ANSWER_FIRST)  # for every reply
-    assert NO_OFFER in _bullet_with("Act in this reply: when something needs doing, call the tool now")
+    assert NO_OFFER in _bullet_with("Act in this reply: when you're asked to do something, call the tool now")
     ask = _bullet_with("Ask the user only when a choice really needs them")
     assert PRIVATE in ask and AMBIGUOUS not in ask
     assert AMBIGUOUS in _bullet_with("Before a task of several steps")

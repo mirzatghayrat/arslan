@@ -3,6 +3,8 @@
 (1) edit_file's errors named `old`, but the schema's parameter is `old_string` (a plain bug fix, no switch).
 (2) The system prompt said "call my_status" / "whats_new", but neither is in the tool table (K7: on demand). Switch
     `status_route_in_prompt`: ON (default) the prompt says to call them with use_tool; OFF the old words, byte for byte.
+    beta.4 (toolcall): both are resident, so ON calls them directly and says what to do where they aren't offered (a
+    sub-session, a quick question); the version line is the old one again.
 The switch: DELETE-BY: v0.1.67, once the bench shows no regression (v0.1.66: no H1-c bench result, switch off vs
 on, is recorded yet).
 """
@@ -59,23 +61,21 @@ OLD_VERSION_TAIL = ("state, call my_status and answer from what it returns, and 
                     "them from this line or from memory. Only when my_status isn't offered, say this line's version.")
 
 
-def test_status_route_on_tells_the_model_to_reach_my_status_through_use_tool():
+def test_status_route_on_tells_the_model_to_call_my_status_directly():
     prefix = str(arslan._build_answer_system())
     assert prefix == arslan._ANSWER_STABLE_PREFIX
-    assert OLD_SELF not in prefix and OLD_VERSION_TAIL not in prefix
-    assert SELF_ROUTE in prefix and VERSION_ROUTE in prefix
+    assert OLD_SELF not in prefix and OLD_VERSION_TAIL in prefix          # beta.4: resident, so called directly
+    assert SELF_ROUTE in prefix and "use_tool" not in prefix
 
 
-SELF_ROUTE = ('If one is in your tool list, call it directly; otherwise call it with use_tool (name "my_status" or '
-              '"whats_new"). Where use_tool isn\'t offered, say you can\'t look it up here.')
-VERSION_ROUTE = ("call my_status (directly if it's in your tool list, otherwise with use_tool; where use_tool "
-                 "isn't offered, say you can't look it up here)")
+SELF_ROUTE = ("answered from my_status and whats_new, never from memory; where they aren't offered, say you can't look "
+              "it up here.")
 #: The OFF version line's head, as a literal (not the LEGACY constant), so a change to the constant is seen.
 OLD_VERSION_HEAD = ("When asked which version you are, your model or your state, call my_status and answer from what "
                     "it returns, and whats_new for what changed;")
 
 
-# -- ON: each context's real prompt says "directly, else use_tool, else say so" ---------------------------------------
+# -- ON: each context's real prompt says "call it; where it isn't offered, say so" --------------------------------------
 
 def _capture(monkeypatch) -> dict:
     """What a turn hands the tool loop: its system text and the tool keys it is shown."""
@@ -90,16 +90,16 @@ def _capture(monkeypatch) -> dict:
     return seen
 
 
-def _says_direct_or_use_tool(system: str) -> None:
-    assert SELF_ROUTE in system and VERSION_ROUTE in system
+def _says_call_or_say_so(system: str) -> None:
+    assert SELF_ROUTE in system and OLD_VERSION_TAIL in system
     assert 'call each with use_tool' not in system and "as it isn't in your tool list" not in system
 
 
-async def test_main_chat_prompt_says_direct_or_use_tool(execution_db, monkeypatch):
+async def test_main_chat_prompt_says_call_my_status(execution_db, monkeypatch):
     seen = _capture(monkeypatch)
     await arslan._handle_answer("c-plain", "which version are you?", lambda e: None)
-    _says_direct_or_use_tool(seen["system"])
-    assert "use_tool" in seen["shown"]          # this context has use_tool, so the wording can be followed
+    _says_call_or_say_so(seen["system"])
+    assert {"my_status", "whats_new"} <= seen["shown"]      # beta.4: resident, so the wording can be followed
 
 
 class _Confirm:
@@ -120,23 +120,23 @@ async def _job(monkeypatch, *, sub_session: bool) -> dict:
     return seen
 
 
-async def test_background_job_prompt_says_direct_or_use_tool(execution_db, monkeypatch):
+async def test_background_job_prompt_says_call_my_status(execution_db, monkeypatch):
     seen = await _job(monkeypatch, sub_session=False)
-    _says_direct_or_use_tool(seen["system"])
-    assert arslan.BACKGROUND_SYSTEM in seen["system"] and "use_tool" in seen["shown"]
+    _says_call_or_say_so(seen["system"])
+    assert arslan.BACKGROUND_SYSTEM in seen["system"] and {"my_status", "whats_new"} <= seen["shown"]
 
 
 async def test_sub_session_prompt_carries_the_wording_but_the_session_has_no_use_tool(execution_db, monkeypatch):
     """A sub-session builds the same system, and is shown only sub_sessions.TOOLS (no use_tool, no my_status): the
-    clause 'where use_tool isn't offered, say you can't look it up here' is what it follows."""
+    clause 'where they aren't offered, say you can't look it up here' is what it follows."""
     seen = await _job(monkeypatch, sub_session=True)
-    _says_direct_or_use_tool(seen["system"])
+    _says_call_or_say_so(seen["system"])
     assert "use_tool" not in seen["shown"] and not {"my_status", "whats_new"} & seen["shown"]
 
 
 async def test_quick_question_prompt_carries_the_wording_but_the_question_has_no_use_tool(execution_db, monkeypatch):
     """A quick question gets the chat's system (no quick-only variant) and four tools, none of them use_tool: it is
-    told 'where use_tool isn't offered, say you can't look it up here', and is never told to use a tool it lacks
+    told 'where they aren't offered, say you can't look it up here', and is never told to use a tool it lacks
     without that clause."""
     cid = "phone-0b7c9a2e-1c1d-4f5e-9a8b-3c2d1e0f9a8b"
     async with execution_db() as session:
@@ -144,7 +144,7 @@ async def test_quick_question_prompt_carries_the_wording_but_the_question_has_no
         await session.commit()
     seen = _capture(monkeypatch)
     await arslan._handle_answer(cid, "which version are you?", lambda e: None, source="phone")
-    _says_direct_or_use_tool(seen["system"])
+    _says_call_or_say_so(seen["system"])
     assert seen["shown"] == arslan.QUICK_TOOLS and "use_tool" not in seen["shown"]
 
 
@@ -160,9 +160,9 @@ def test_status_route_off_is_the_old_prompt_byte_for_byte():
 
 
 def test_the_prompts_route_matches_the_tool_table():
-    """The promise: use_tool can reach both tools, and neither is resident (so the old bare 'call' had no listed tool)."""
-    assert "my_status" not in arslan.RESIDENT and "whats_new" not in arslan.RESIDENT
-    assert "use_tool" in answer_rules.WORK_SELF_FROM_LIVE_SOURCES
+    """beta.4 (toolcall): both tools are resident, so the prompt calls them directly, with no use_tool route."""
+    assert "my_status" in arslan.RESIDENT and "whats_new" in arslan.RESIDENT
+    assert "use_tool" not in answer_rules.WORK_SELF_FROM_LIVE_SOURCES
     # attach_file: the prompt names it only in the phone note; it is resident again (v0.1.64 fix), so no search
     assert "attach_file" not in arslan._ANSWER_STABLE_PREFIX and "attach_file" in arslan.RESIDENT
 
