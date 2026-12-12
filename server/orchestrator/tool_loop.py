@@ -15,7 +15,8 @@ from server.orchestrator.answer_salvage import _CHAT_TIMEOUT_S
 from server.orchestrator import command_gate, on_demand, tool_execute, tool_gates, turn_answer, turn_context
 from server.orchestrator.command_gate import _scheduled_command_refused, refuses_commands
 from server.orchestrator.model_step import (
-    _SENT_IS_FINAL, _SchemaDrops, _context_parts, _hiding, _model_call, _rendered_size, _server_trims)
+    _SENT_IS_FINAL, _SchemaDrops, _context_parts, _hiding, _model_call, _rendered_size, _rendered_tokens,
+    _server_trims)
 from server.orchestrator.turn_stream import TextShown, _StepStream, _TurnText, _streams_answer
 from server.orchestrator.turn_state import (  # noqa: F401
     TOOL_TIMEOUT_S, ResolveTools, StepMode, StepReply, ToolTurn, TurnRequest, TurnState)
@@ -197,12 +198,16 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
           # v0.1.66 plan card: an accepted plan, whole, for the window's live list (args_summary is cut at 200).
           # The Bridge reads only `tool` and `args_summary` from these frames, so the phone is unchanged.
           **({"plan": turn_plan.items_of(args)} if tool_key == "update_plan" and result.get("ok") else {})})
-    tool_trace.append({"tool": tool_key, "args": args, "result": result})
+    traced = {"tool": tool_key, "args": args, "result": result}
+    tool_trace.append(traced)
     run_trace.record(tool=tool_key, args=args, result=result,
                       ok=bool(result.get("ok")), error=result.get("error"), ms=None)
     from server.orchestrator import untrusted as _untrusted
     framed = (raw_payload if result.get("external") is False else wrap_external(raw_payload)
               if _untrusted.from_the_web(tool_key, args) else _untrusted.wrap_tool_output(raw_payload))
+    # T1: what the model was shown, framed as it was shown, for the next turns' history (turn_tools.results). Text only:
+    # a screenshot goes to the model with this result and nowhere else.
+    traced["sent"] = framed
     # S64-0c: a failure counts once the call reached the outside (an MCP server's error, a network command's
     # output on a non-zero exit); only a result that says it never left (`executed: False`) does not.
     reached = result.get("executed") is not False
@@ -842,7 +847,9 @@ async def run_native(**kwargs) -> dict:
     from server.orchestrator import untrusted as _untrusted
     from server.services import tool_outputs
     seen = _untrusted.track_turn(request.conversation_id)
-    framed = _untrusted.outside_history(request.history)
+    from server.orchestrator import turn_tools
+    # T1: an earlier turn's tool results replayed in the history that came from outside (turn_tools.CARRIED_OUTSIDE)
+    framed = [*_untrusted.outside_history(request.history), *turn_tools.carried_outside(request.history)]
     if framed or _untrusted.context_from_outside(request.user_content):
         # S64-0b: a job's result framed as outside content, or a summary of one (NET-a: the framed texts' sites; a
         # summary's are recorded by the caller that has its text, `untrusted.outside_summary`, Codex round 1 F5)
@@ -1243,6 +1250,30 @@ def _add_evidence(request: TurnRequest, state: TurnState, notes: list[str], at: 
         notes.insert(at, EVIDENCE_RULES)
 
 
+def _in_turn_tokens(state: TurnState, *, floor: int) -> tuple[int, int] | None:
+    """T1 (2026-12-12): where the provider doesn't clear old results itself, the in-turn history's bound and what it is
+    trimmed to, in estimated tokens, by the model's window, as Claude's context editing is
+    (model_windows.in_turn_trigger, clear_at_least): the history goes only near the window, and a lot of it at once,
+    so the provider's prefix cache breaks once per chunk (K4a). The system prompt and the tools are counted in.
+
+    None where that bound would be below today's in characters (`floor`: a local server's 8k window, an unknown model's
+    32k): those keep today's character bound exactly. Estimated tokens never exceed characters, so the token bound,
+    never below `floor`, keeps at least what the character bound kept."""
+    from arslan.context_budget import estimate_tokens
+    from arslan.llm import model_windows
+    from server.orchestrator import memory
+    try:
+        window = memory._window_of(state.adapter)[0]
+    except Exception:  # noqa: BLE001 — sizing is never a reason for a turn to fail: today's bound
+        return None
+    overhead = estimate_tokens(state.system or "") + (
+        estimate_tokens(json.dumps(state.schemas, ensure_ascii=False)) if state.schemas else 0)
+    bound = model_windows.in_turn_trigger(window) - overhead
+    if bound <= floor:
+        return None
+    return bound, max(bound // 2, bound - model_windows.clear_at_least(window))
+
+
 def _fit_history(state: TurnState, notes: list[str]) -> None:
     """LOOP1 c3: the in-turn history fitted to its bound before the request, and the notes that go with it. The
     trajectory may come back as a new list, so `state.convo` is rebound here and read again after."""
@@ -1282,9 +1313,18 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
             "A shared commit URL does not date a translation's baseline or prove why texts differ. "
             "Stay within the existing budget; extra detail is not a substitute for an accurate deliverable.")
     in_turn = _IN_TURN_CHARS_RESEARCH if has_web_evidence else _IN_TURN_CHARS
-    convo, compacted = (convo, False) if server_trims else bounded_history(
-        convo, max_chars=in_turn, trim_to=in_turn // 2,
-        preserve_tail=0 if oversized_feedback else pending_feedback, size_of=_rendered_size)
+    if server_trims:
+        compacted = False
+    else:
+        tail = 0 if oversized_feedback else pending_feedback
+        by_window = _in_turn_tokens(state, floor=in_turn)
+        if by_window is None:
+            convo, compacted = bounded_history(convo, max_chars=in_turn, trim_to=in_turn // 2, preserve_tail=tail,
+                                               size_of=_rendered_size)
+        else:
+            bound, trim_to = by_window
+            convo, compacted = bounded_history(convo, max_chars=bound, trim_to=trim_to, preserve_tail=tail,
+                                               size_of=_rendered_tokens)
     pending_feedback = 0
     if oversized_feedback:
         notes.append("The newest tool-result batch exceeded the bounded delivery window. Some newly fetched "

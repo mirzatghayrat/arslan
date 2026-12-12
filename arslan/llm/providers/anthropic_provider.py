@@ -37,7 +37,8 @@ from urllib.parse import urlparse
 import httpx
 
 from arslan.llm.providers import errors as provider_errors
-from arslan.llm import anthropic_stream, http_pool, param_heal, request_evidence, tool_schema, trajectory
+from arslan.llm import (anthropic_stream, http_pool, model_windows, param_heal, request_evidence, tool_schema,
+                        trajectory)
 
 from arslan.llm.cached_system import CachedSystem
 from arslan.llm.providers.base import BaseLLMProvider
@@ -83,17 +84,17 @@ _HISTORY_END = "_history_end"
 # invalidates thinking on Fable 5.1 and the 5.5 generation), so the host never edits what it sent.
 # Measured in input tokens. Results of the tools below are never cleared: the model's own plan, saved
 # progress and the skill it is following. clear_tool_inputs stays at its default (false).
-# Values: K1 card point 12, correction E22, set by the user after K3's Claude run (K3b, 2026-10-20):
-# trigger 100k, clear_at_least 40k (were 60k / 20k). The oldest results sit right after the system
-# prompt, so with K3's message-level cache breakpoints a first clearing rewrites the whole history once:
-# 21-38k tokens per long task at 60k / 20k, while each later request saved only about 2k of cache
-# reads. So clear only in long tasks, and a lot at once (the interim 24k / 8k of E23 served while only
-# the system prefix was cached). The run record reports cleared counts and tokens per request.
+# T1 (the user's decision, 2026-12-12): sized by the model's window (model_windows.clear_tool_uses), as Claude Code
+# keeps tool results until it nears the window: trigger 80% of it (160k of Claude's 200k), keep the newest 10 tool
+# uses, clear at least a quarter of the trigger (40k) at once. Was trigger 100k, keep 6, clear_at_least 40k (K3b,
+# 2026-10-20, set for cache cost): 9 runs since 11-01 cleared results the model still needed, and run 705 fetched
+# the same 8 pages again. The cache reasoning of K3b still holds and is why clear_at_least stays large: the oldest
+# results sit right after the system prompt, so with K3's message-level cache breakpoints a clearing rewrites the
+# history after it once (21-38k tokens per clearing in K3's run at 60k / 20k), while each later request saves only
+# the cleared tokens' cache reads. A later trigger costs more cache reads per step (each at a tenth of the input
+# price) and clears less often; one clearing of a lot keeps the rewrites rare. The run record reports cleared counts
+# and tokens per request.
 CONTEXT_BETA = "context-management-2025-06-27"
-_CLEAR = {"type": "clear_tool_uses_20250919",
-          "trigger": {"type": "input_tokens", "value": 100_000},
-          "keep": {"type": "tool_uses", "value": 6},
-          "clear_at_least": {"type": "input_tokens", "value": 40_000}}
 # Context editing goes only to Claude on Anthropic's own host: an Anthropic-protocol endpoint elsewhere
 # may ignore the field silently, which would leave the turn with no trimming at all.
 _OFFICIAL_HOST = "api.anthropic.com"
@@ -276,6 +277,10 @@ class AnthropicProvider(BaseLLMProvider):
         included, so the answer is shown while it is written. Another Anthropic-protocol endpoint answers whole:
         its streamed tool calls are not known to be complete. The same test as context editing (⓪Plan's Q1)."""
         return self._clears_server_side()
+
+    def context_window(self) -> int:
+        """T1: this model's window, from the family table (Claude's standard 200k for an id it can't place)."""
+        return model_windows.family_window(self.model) or model_windows.CLAUDE_WINDOW
 
     def trims_context_server_side(self) -> bool:
         """The API clears old tool results itself: Claude on Anthropic's host, unless it refused."""
@@ -501,7 +506,7 @@ class AnthropicProvider(BaseLLMProvider):
                 betas.append(BINDING_BETA)
             if self._clears_server_side():
                 names = {t["name"] for t in translated or []}
-                edit = {**json.loads(json.dumps(_CLEAR)),
+                edit = {**model_windows.clear_tool_uses(self.context_window()),
                         **({"exclude_tools": kept} if (kept := [n for n in _KEEP_RESULTS if n in names]) else {})}
                 payload["context_management"] = {"edits": [edit]}
                 betas.append(CONTEXT_BETA)
