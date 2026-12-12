@@ -301,10 +301,13 @@ async def test_a_a_command_moved_to_the_background_hears_before_its_first_change
     import time
     from server.registry.executors import RunCommandExecutor
     from server.services import background_tasks, command_sandbox, tool_outputs
-    monkeypatch.setattr(command_sandbox, "available", _SANDBOX_AVAILABLE)
     monkeypatch.setattr("server.config.data_dir", lambda: tmp_path / "data")
     (tmp_path / "data").mkdir()
     background_tasks._reset_for_tests()
+
+    def sandbox(present):              # "Ask only when risky" needs the sandbox, which CI's Linux runner lacks; the
+        monkeypatch.setattr(command_sandbox, "available", lambda: True if present else _SANDBOX_AVAILABLE())
+    #                                    command itself runs as this machine runs it
     monkeypatch.setattr(tool_outputs, "_given", {})
 
     async def quiet(task, note):
@@ -321,10 +324,13 @@ async def test_a_a_command_moved_to_the_background_hears_before_its_first_change
     try:
         with execution_context.bind_run(_RUN), permissions.asking_with(Asker()):
             command_gate._CONVERSATION.set(CONV)
+            sandbox(True)
             assert not await command_gate._asks_for_everything()            # the gate's save-checking read
             windows.events.append(("start", None))
+            sandbox(False)
             out = await RunCommandExecutor().execute({"command": command, "timeout_s": 5})
             assert out.get("moved") is True and not late.exists(), out       # moved before its first change
+            sandbox(True)
             assert (await permissions.mode_for(CONV, check_save=True)).undo_off is True
         end = time.monotonic() + 20
         while not late.exists() and time.monotonic() < end:
