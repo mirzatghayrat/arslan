@@ -1116,6 +1116,30 @@ _PLAIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01
 _DISCARDS = frozenset({"2>/dev/null", ">/dev/null", "2>&1"})
 
 
+def without_discards(line: str) -> str | None:
+    """The line with its discarding redirects (`_DISCARDS`) taken out, each only as a whole word outside any quote;
+    None when one is written inside a quote (#1268 design B review 1, F2: `"/Volumes/My 2>/dev/null Passport"` was
+    one path to the lexer and another once the words were dropped)."""
+    kept, single, double = [], False, False
+    for word in line.strip(" ").split(" "):
+        if word in _DISCARDS:
+            if single or double:
+                return None
+            continue
+        kept.append(word)
+        k = 0
+        while k < len(word):
+            c = word[k]
+            if c == "'" and not double:
+                single = not single
+            elif c == '"' and not single:
+                double = not double
+            elif c == "\\" and not single:
+                k += 1
+            k += 1
+    return " ".join(kept)
+
+
 def _plain_words(line: str) -> list[list[tuple[str, bool]]] | None:
     """The line's words, each a list of (character, quoted), or the `&&` token as [("&&", False)]; None for anything
     outside the allowlist: a control character or newline, a character outside `_PLAIN_CHARS` unquoted, a backquote,
@@ -1209,7 +1233,8 @@ def plain_delete_line(line: str) -> bool:
 def _plain_parts(line: str) -> tuple[tuple[str, bool] | None, list[tuple[str, bool]]] | None:
     """`plain_delete_line`'s reading: (the `cd` path or None, the operands), each as (its text, whether it starts
     with a `~` bash expands); None when the line isn't one plain delete."""
-    words = _plain_words(" ".join(w for w in line.strip(" ").split(" ") if w not in _DISCARDS))
+    plain = without_discards(line)
+    words = _plain_words(plain) if plain is not None else None
     if not words:
         return None
     texts = ["".join(c for c, _ in w) for w in words]

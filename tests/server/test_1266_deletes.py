@@ -953,3 +953,62 @@ async def test_b_the_card_arslan_carries_out_is_this_time_only_and_says_what_goe
     (request,) = seen
     assert request.once_only and request.conversation_ok is False
     assert "Deletes /o/x permanently." in request.title_for_model
+
+
+# ── design B, review 1 ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_b_review_1_f1_an_entry_on_another_volume_is_refused(tree, monkeypatch):
+    """F1: a glob that matches a mount point listed it, and the click emptied the volume. An entry whose device isn't
+    its folder's is a volume's root: refused at the card."""
+    work, outside = tree
+    (outside / "mnt").mkdir()
+    real = os.lstat
+    target = str(Path(os.path.realpath(outside)) / "mnt")
+
+    def lstat(path, *a, **k):
+        st = real(path, *a, **k)
+        if str(path) == target:
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev + 1, *tuple(st)[3:10]))
+        return st
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(dt, "_critical", lambda got, ctx: False)     # the device check alone (ismount would see it too)
+    for line in (f"rm -rf {outside}/mn*", f"rm -rf {outside}/mnt"):
+        with pytest.raises(od.Refused):
+            od.resolve(line, work, [work])
+
+
+def test_b_review_1_f1_a_critical_path_reached_by_a_glob_is_refused(tree, home):
+    work, outside = tree
+    data = Path("/System/Volumes/Data")
+    if not (data / "Applications").is_dir():
+        pytest.skip("no Data volume here")
+    # a folder directly in the Data volume's root, by a glob: only the critical check refuses it (read, never deleted)
+    with pytest.raises(od.Refused, match="critical"):
+        od.resolve("rm -rf /System/Volumes/Data/Applicat*", work, [work])
+
+
+@pytest.mark.parametrize("line", ['rm -rf "{outside}/My 2>/dev/null Disk"', "rm -rf '{outside}/My >/dev/null Disk'",
+                                  'rm -rf "{outside}/My 2>&1 Disk"'])
+async def test_b_review_1_f2_a_discard_inside_quotes_is_refused(monkeypatch, tree, line):
+    """F2: the discards were dropped before quotes were read, so the lexer judged one path and the card another."""
+    work, outside = tree
+    (outside / "My Disk").mkdir()
+    line = line.format(outside=outside)
+    assert dt.without_discards(line) is None and not dt.plain_delete_line(line)
+    with pytest.raises(od.Refused):
+        od.resolve(line, work, [work])
+    result, asked = await _check(monkeypatch, work, line)
+    assert result["executed"] is False and asked == [] and (outside / "My Disk").exists()
+    assert dt.without_discards(f"rm -f '{outside}/x' 2>/dev/null") == f"rm -f '{outside}/x'"
+
+
+def test_b_review_1_a_folder_stopped_partway_says_so(tree, monkeypatch):
+    work, outside = tree
+    (outside / "victim" / "f").write_text("x")
+    plan = od.resolve(f"rm -rf {outside}/victim", work, [work])
+
+    def deep(*a, **k):
+        raise RecursionError
+    monkeypatch.setattr(od, "_empty", deep)
+    result = od.carry_out(plan)
+    assert result["ok"] is False and "stopped partway" in result["stdout"]

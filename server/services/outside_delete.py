@@ -21,6 +21,7 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 #: The programs this reads, and the flags each may carry. `rm`'s `-i`, `-I`, `-P`, `-x` and `trash` aren't read: such
 #: a line is refused, as main refused every delete outside the working folder.
@@ -69,7 +70,8 @@ def _ident(st: os.stat_result) -> tuple:
 
 def _words(line: str):
     from server.services import delete_to_trash as dt
-    words = dt._plain_words(" ".join(w for w in line.strip(" ").split(" ") if w not in dt._DISCARDS))
+    plain = dt.without_discards(line)
+    words = dt._plain_words(plain) if plain is not None else None
     if not words:
         raise Refused("it isn't one plain delete")
     return words
@@ -213,6 +215,11 @@ def resolve(line: str, cwd: Path, writable) -> Plan:
                 continue
             if dt.touches_protected(path):
                 raise Refused("it is, or holds, Arslan's own data or keys", [str(path)])
+            # review 1 (F1): an entry on another volume than its folder is a volume's root (a mount point), and the
+            # critical paths are checked again on what was resolved, by path and identity, not on the line's text
+            if st.st_dev != chain[-1][0] or dt._critical(path, SimpleNamespace(root=Path(os.path.realpath(cwd)))):
+                raise Refused("it is a critical path (the root folder, a folder directly in it, a volume, home, or "
+                              "the working folder or a folder above it)", [str(path)])
             entries.append(Entry(str(path), chain, ident, stat.S_ISDIR(st.st_mode)))
             if len(entries) > MAX_ENTRIES:
                 raise Refused(f"it names more than {MAX_ENTRIES} entries")
@@ -334,8 +341,11 @@ def carry_out(plan: Plan) -> dict:
             continue
         try:
             why = _one(plan, entry, parent)
-        except OSError as exc:
-            why = f"not deleted ({exc.strerror})"
+        except (OSError, RecursionError) as exc:
+            # review 1 (P3-2, P3-3): a folder emptied partway is reported so, not as untouched
+            err = exc.strerror if isinstance(exc, OSError) else "folders nested too deep"
+            why = (f"stopped partway ({err}); some of what it held may already be deleted" if entry.is_dir
+                   else f"not deleted ({err})")
         finally:
             os.close(parent)
         (deleted.append(entry.path) if why is None else failed.append(f"{entry.path}: {why}"))
