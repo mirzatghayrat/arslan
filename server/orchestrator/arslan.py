@@ -12,7 +12,7 @@ from datetime import datetime
 from sqlalchemy import select
 
 from server.orchestrator import llm_errors
-from server.services import folder_rules, ocr_fallback, phone_ids
+from server.services import folder_rules, ocr_fallback, pasted_images, phone_ids
 from server.db import session as db_session
 from server.orchestrator import (
     command_gate,
@@ -238,8 +238,9 @@ async def _mcp_status_line() -> str:
 
 # ── vision (S4.2-e) ─────────────────────────────────────────────────────────
 # Two pure functions so the two halves of an image turn can be tested without
-# a provider: what the MODEL sees, and what gets PERSISTED. They differ on
-# purpose — decision ③A: an image participates only in the turn it was sent.
+# a provider: what the MODEL sees, and what gets PERSISTED. D4 (v0.1.66 beta.4, reversing decision ③A): a picture is
+# saved with its conversation and named in the stored message, and later turns send the newest ones again
+# (`_history_pictures`, server/services/pasted_images.py).
 
 def build_user_blocks(
     user_message: str,
@@ -268,20 +269,23 @@ def build_user_blocks(
     return blocks
 
 
-#: How `persisted_user_text` starts each picture's line, after the message: this, the file's name, "]".
-PICTURE_LINE = "[图片:"
+#: How `persisted_user_text` starts each picture's line, after the message: this, the file's name, then "]" or, for a
+#: saved picture, where it was saved (`pasted_images.reference`).
+PICTURE_LINE = pasted_images.PICTURE_LINE
 
 
-def persisted_user_text(user_message: str, images: list[dict] | None) -> str:
+def persisted_user_text(user_message: str, images: list[dict] | None, saved: list[dict | None] | None = None) -> str:
     """What goes into arslan_messages.
 
     NOT the image: `content` is a Text column, and base64 in it would bloat the
-    database and every backup while still not surviving as a real image. The
-    placeholder names the file so the transcript reads honestly, and so turn two
-    does not imply the model can still see something it cannot."""
+    database and every backup. Each picture is one line naming the file; with `saved` (the model's copy, `content`)
+    the line also says where the picture was saved, which later turns read to send it again and read_file opens.
+    Without it, the window's copy (`display_content`): the name only."""
     if not images:
         return user_message
-    names = "\n".join(f"{PICTURE_LINE}{i.get('name') or 'image'}]" for i in images)
+    saved = list(saved or ())
+    names = "\n".join(pasted_images.reference(i.get("name") or "image", saved[n] if n < len(saved) else None)
+                      for n, i in enumerate(images))
     return f"{user_message}\n{names}" if user_message else names
 
 
@@ -316,14 +320,18 @@ async def handle_user_message(
     and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`)."""
     from server.services import side_chats
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
-    # 1. persist the user turn — the PLACEHOLDER form when images rode along
-    #    (decision ③A); base64 in a Text column would bloat the DB and backups
-    #    while still not surviving as an image.
+    # 1. persist the user turn. D4: its pictures are saved with the conversation first, and the model's copy names
+    #    where (`persisted_user_text`); the window's copy names the files only. Never base64 in the Text column.
+    saved = await asyncio.to_thread(pasted_images.save, conversation_id, images) if images else []
     stored_text = persisted_user_text(user_message, images)
-    framed = untrusted.brought_back(stored_text) if back else None
-    source_message_id = await memory.add_message(conversation_id, "user", framed or stored_text,
-                                                 **({"display_content": stored_text} if framed else {}),
+    context_text = persisted_user_text(user_message, images, saved)
+    framed = untrusted.brought_back(context_text) if back else None
+    source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
+                                                 **({"display_content": stored_text}
+                                                    if framed or context_text != stored_text else {}),
                                                  source=side_chats.BACK_SOURCE if back else source)
+    if images:      # where each one was saved, so the text read off a refused one is kept beside it
+        images = [{**img, "saved_path": got["path"]} if got else img for img, got in zip(images, saved)]
     if source == "phone":
         # A Mac window open on this conversation did not type it — show it there live,
         # labelled "from iPhone". Raw emit, never journaled: it is in the history now.
@@ -595,20 +603,79 @@ async def _read_images_locally(images: list[dict]) -> str | None:
 
     from server.services import ocr_fallback, ocr_vision
 
-    language = await ocr_fallback.current_ui_language()
-    chosen = await ocr_fallback.current_ocr_languages()
+    language = chosen = None
     parts = []
     for img in images:
-        try:
-            raw = base64.b64decode(img.get("data") or "")
-        except Exception as exc:  # noqa: BLE001 — a bad attachment is not fatal
-            logger.warning("could not decode an attached image for OCR: %s", exc)
-            continue
-        text, status = ocr_fallback.read_locally(
-            raw, ui_language=language, chosen_languages=chosen)
-        if status == ocr_vision.OK and text.strip():
+        # D4: a saved picture is read once; what was read (or that nothing was) is kept beside it for later turns.
+        text = pasted_images.cached_ocr(img.get("saved_path"))
+        if text is None:
+            if language is None:
+                language = await ocr_fallback.current_ui_language()
+                chosen = await ocr_fallback.current_ocr_languages()
+            try:
+                raw = base64.b64decode(img.get("data") or "")
+            except Exception as exc:  # noqa: BLE001 — a bad attachment is not fatal
+                logger.warning("could not decode an attached image for OCR: %s", exc)
+                continue
+            text, status = ocr_fallback.read_locally(
+                raw, ui_language=language, chosen_languages=chosen)
+            if status not in (ocr_vision.OK, ocr_vision.NO_TEXT):
+                continue                    # not known to hold no text: read again next time
+            text = text if status == ocr_vision.OK else ""
+            pasted_images.keep_ocr(img.get("saved_path"), text)
+        if text.strip():
             parts.append(f"{ocr_fallback.ocr_source(img.get('name') or 'image')}\n{text}")
     return "\n\n".join(parts) if parts else None
+
+
+def _history_pictures(history: list[dict], budget: int, *, as_text: bool = False) -> tuple[list[dict], list[tuple]]:
+    """D4: the history with the newest `budget` pictures saved from earlier turns (`pasted_images.references`) back
+    in their user messages as image blocks, after the message's text, which keeps naming each one; older pictures stay
+    their line. `as_text` (the conversation's model refused pictures): the text read off each before, when there is
+    some, instead of the picture. Returns the history and what went in: (index, [ref...]) per message, newest first.
+    A message brought in from outside (a sub-session's brief, a side chat's reply) is left as it is."""
+    out, sent, left = list(history), [], max(0, budget)
+    for index in range(len(out) - 1, -1, -1):
+        if left <= 0:
+            break
+        message = out[index]
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, str) \
+                or content.startswith(untrusted.USER_FRAMES):
+            continue
+        refs = pasted_images.references(content)[-left:]
+        if not refs:
+            continue
+        left -= len(refs)
+        if as_text:
+            read = [(ref, pasted_images.cached_ocr(ref["path"])) for ref in refs]
+            notes = [f"{ocr_fallback.ocr_source(ref['name'])}\n{text}" for ref, text in read if text and text.strip()]
+            if notes:
+                out[index] = {**message, "content": content + "\n\n" + "\n\n".join(notes)}
+            continue
+        blocks = [(ref, pasted_images.block(ref)) for ref in refs]
+        blocks = [(ref, b) for ref, b in blocks if b is not None]
+        if blocks:
+            out[index] = {**message, "content": [{"type": "text", "text": content}, *(b for _, b in blocks)]}
+            sent.append((index, [ref for ref, _ in blocks]))
+    return out, sent
+
+
+async def _history_read_locally(history: list[dict], sent: list[tuple]) -> tuple[list[dict], str]:
+    """The history `_history_pictures` sent pictures in, for a model that refused them: each message back to its text,
+    with the text read off its pictures (read once: `_read_images_locally`). Returns it and all that was read."""
+    out, read = list(history), []
+    for index, refs in sent:
+        images = [{"name": ref["name"], "saved_path": ref["path"],
+                   "data": "" if pasted_images.cached_ocr(ref["path"]) is not None
+                   else (pasted_images.block(ref) or {}).get("data", "")} for ref in refs]
+        text = await _read_images_locally(images)
+        content = out[index]["content"]
+        content = content[0]["text"] if isinstance(content, list) else content
+        out[index] = {**out[index], "content": f"{content}\n\n{text}" if text else content}
+        if text:
+            read.append(text)
+    return out, "\n\n".join(read)
 
 
 async def _handle_answer(
@@ -855,6 +922,9 @@ class _AnswerContext:
     traced: bool
     rule_files: int
     rules: str = ""         # NET-a: the folder's rules as the turn reads them, whose sites a turn records as outside
+    # D4: the pictures of earlier turns sent again (`_history_pictures`), and the history as stored, for a retry
+    resent: tuple = ()
+    stored_history: tuple = ()
 
 
 #: The dispatch sent an error frame instead of a reply: the turn ends with nothing stored.
@@ -895,8 +965,15 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
 
     # A plain string when there are no images; a neutral block list otherwise (providers translate it).
     llm_user = _with_turn_context(context, build_user_blocks(user_message, attached_context, images))
+    # D4: the newest pictures pasted before, this turn's own counted first, go again (the history's last message is
+    # this turn's, sent as `llm_user`).
+    stored, current = ctx["history"][:-1], ctx["history"][-1:]
+    history, resent = _history_pictures(stored, pasted_images.KEPT - len(images or ()),
+                                        as_text=pasted_images.refused(conversation_id))
+    ctx = {**ctx, "history": [*history, *current]}
     return _AnswerContext(ctx=ctx, system=system, context=context, llm_user=llm_user, kb_block=kb_block, card=card,
-                          traced=traced, rule_files=rule_files, rules=rules)
+                          traced=traced, rule_files=rule_files, rules=rules, resent=tuple(resent),
+                          stored_history=tuple(stored))
 
 
 async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventSink, turn: _AnswerContext, *,
@@ -908,7 +985,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
     kb_block, card, traced, rule_files = turn.kb_block, turn.card, turn.traced, turn.rule_files
     emit({"type": "stream_start", "source": "arslan"})
 
-    async def _dispatch(user_content, ocr_text=None):
+    async def _dispatch(user_content, ocr_text=None, history=None):
         # Arslan's answer path uses the native tool-calling loop (structured tool_calls,
         # no text-protocol narration-as-answer bug). Experts use the same native loop.
         # K3: a person is chatting, so Claude keeps the system and history cache entries an hour.
@@ -925,7 +1002,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
                 or (side and outside_at_start is not False),
                 text="\n".join(filter(None, (attached_context, turn.rules, summary, ocr_text)))), \
                 untrusted.off_list_in(bool(kb_block) or bool(card) or traced):
-            return await _run_answer(user_content)
+            return await _run_answer(user_content, history)
 
     try:
         # Q1b (#486 review, G1): one the phone made with no kind stored is read as quick (phone_ids.kind_of).
@@ -941,11 +1018,11 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
     failed = await turn_context_facts.failed_turn(conversation_id, execution_context.current_run_id())
     hands = await turn_context_facts.mac_permissions() if not (side or narrow) else None
 
-    async def _run_answer(user_content):
+    async def _run_answer(user_content, history=None):
         return await tool_loop.run_native(
             system=system,
             user_content=user_content,
-            history=ctx["history"][:-1],
+            history=ctx["history"][:-1] if history is None else history,
             emit=emit,
             on_chunk=lambda c: emit({"type": "stream_chunk", "content": c}),
             resolve_tools=_side_tools if side else _quick_tools if narrow else _arslan_tools,
@@ -959,7 +1036,8 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             # has already folded the images into the content by the time run_native sees
             # it. The vision slot applies on image turns and nowhere else, so the fact
             # has to be passed rather than inferred.
-            has_images=bool(images),
+            # D4: pictures of earlier turns sent again count (`resent`), unless this request goes without them.
+            has_images=bool(images) or (bool(turn.resent) and history is None),
             # A narrowed turn that isn't quick (its kind was unreadable) gets no phone note: attach_file isn't a quick tool.
             turn_notes=[*([SIDE_NOTE] if side else [quick_note(reply_language(user_message, await _ui_locale()))]
                           if quick else
@@ -975,8 +1053,11 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             steerable=steerable,
         )
 
+    pictures = bool(images) or bool(turn.resent)
     try:
         result = await _dispatch(llm_user)
+        if pictures:
+            pasted_images.note_refused(conversation_id, False)     # this model takes pictures
     except TaskError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -987,16 +1068,28 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         # v0.1.11 had no caller in this package at all — a chat image was the
         # one route it could not serve.
         recovered = None
-        if images and ocr_fallback.model_refused_the_image(str(exc)):
+        refused = pictures and ocr_fallback.model_refused_the_image(str(exc))
+        if refused:
+            # D4: no picture of an earlier turn is sent again from now on, the text read off it instead
+            # (`pasted_images.refused`), so a model that can't see doesn't fail every later turn's first request.
+            pasted_images.note_refused(conversation_id, True)
+        if refused and images:
             recovered = await _read_images_locally(images)
-        if recovered:
+        if refused and turn.resent:
+            # Pictures of earlier turns were sent again: this turn goes again with their text.
+            history, earlier = await _history_read_locally(list(turn.stored_history), list(turn.resent))
+        else:
+            history, earlier = None, ""
+        if recovered or (refused and turn.resent and not images):
             # Retry WITHOUT the picture. Sending it again to a model that just
             # rejected it fails identically; what changed is that the words are
             # now in the text, so the turn can finish.
             result = None
+            user_content = llm_user if not images else _with_turn_context(context, build_user_blocks(
+                f"{user_message}\n\n{recovered}", attached_context, None))
             try:
-                result = await _dispatch(_with_turn_context(context, build_user_blocks(
-                    f"{user_message}\n\n{recovered}", attached_context, None)), ocr_text=recovered)
+                result = await _dispatch(user_content, ocr_text="\n\n".join(filter(None, (recovered, earlier))) or None,
+                                         history=history)
             except TaskError:
                 raise
             except Exception as retry_exc:  # noqa: BLE001 — report the retry honestly
@@ -1007,7 +1100,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             # fires on image-specific refusals), llm_errors covers the
             # billing/auth/rate family, and the raw text is what survives when
             # neither recognises the fault — never an invented diagnosis.
-            emit(await llm_errors.error_frame(exc, had_images=bool(images)))
+            emit(await llm_errors.error_frame(exc, had_images=pictures))
             return _NO_REPLY
     return result
 

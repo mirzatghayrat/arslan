@@ -1,9 +1,8 @@
 """Stage 2: an attached image reaches the LLM turn, and history stays honest.
 
-Decision ③A (user-approved): an image participates ONLY in the turn it was
-sent. `arslan_messages.content` is a Text column, so nothing else is even
-storable — the turn is persisted with a `[图片:name]` placeholder instead of
-pretending the picture is still there on turn two.
+`arslan_messages.content` is a Text column: the turn is persisted with a `[图片:name]` line, never the base64.
+(Decision ③A, one turn only, was reversed by D4 in v0.1.66 beta.4: the picture is saved with the conversation and
+later turns send it again; see test_pasted_images_across_turns.py.)
 
 These tests assert the CONTENT HANDED TO THE MODEL, not that the call
 succeeded: the whole failure mode this round exists to prevent is an image
