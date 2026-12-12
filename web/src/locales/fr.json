@@ -1527,7 +1527,7 @@
     "askRisky": "Demander seulement si risqué",
     "askRiskyLine": "Les modifications dans le dossier de travail et les commandes sûres s’exécutent. Tout ce qui est risqué vous demande d’abord.",
     "fullAccess": "Accès complet",
-    "fullAccessLine": "Agit sans demander : la plupart des commandes (y compris hors du bac à sable), modifications, planifications, outils MCP (même ceux qui suppriment) et apps. L’argent, launchctl, l’ouverture de fichiers et d’apps avec open, crontab et les éléments d’ouverture, AppleScript et Raccourcis, les fichiers d’identifiants, hors du bac à sable les fichiers exécutés plus tard et les commandes qu’Arslan ne sait pas lire, l’envoi via les apps, les sites, les réglages git, les données des autres apps, le réseau après un contenu externe et les règles fixes demandent toujours ou restent bloqués.",
+    "fullAccessLine": "Agit sans demander : la plupart des commandes (y compris hors du bac à sable), modifications, planifications, outils MCP (même ceux qui suppriment) et apps. L’argent, launchctl, les suppressions hors du dossier de travail, l’ouverture de fichiers et d’apps avec open, crontab et les éléments d’ouverture, AppleScript et Raccourcis, les fichiers d’identifiants, hors du bac à sable les fichiers exécutés plus tard et les commandes qu’Arslan ne sait pas lire, l’envoi via les apps, les sites, les réglages git, les données des autres apps, le réseau après un contenu externe et les règles fixes demandent toujours ou restent bloqués.",
     "current": "Actuel",
     "footnote": "Pour cette conversation seulement. Le mode par défaut des nouvelles est dans les Paramètres.",
     "narrowed": "Restreint par la session qui a lancé celle-ci.",

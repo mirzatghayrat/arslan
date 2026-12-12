@@ -175,7 +175,8 @@ NEVER_AUTO: tuple[HardRule, ...] = (
     # #1266 row 4: Full access answers a command's layer ② card (so `once-only-rules` above holds in every mode but
     # that one), never launchctl, `permissions._FULL_ACCESS_ASKS`, or, outside the sandbox, a write that runs later or
     # a line it can't read, nor a line that deletes or removes files unless it is one plain delete placed inside the
-    # working folder by identity (design A, `permissions._removes_files` / `_placed_inside`).
+    # working folder by identity (design A, the user's decision typed 2026-12-12: `permissions._removes_files` /
+    # `_placed_inside`).
     HardRule("full-access-launchctl", "user-only", "permissions", f"{_PERMS}:_full_access_runs",
              _T + "test_1266_full_access.py::test_full_access_still_asks_for_launchctl"),
     HardRule("full-access-delete", "user-only", "permissions", f"{_PERMS}:_full_access_runs",

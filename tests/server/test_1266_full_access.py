@@ -7,6 +7,7 @@ Hands' sending, sites, shortcuts...)."""
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 
 import pytest
 
@@ -321,7 +322,7 @@ def test_audit_p1_a_parent_of_the_working_folder_is_critical(tmp_path, monkeypat
         permissions.CARD_WORK_FOLDER.reset(token)
 
 
-# ── design A (the coordinator's decision of 2026-12-12): only a plain delete placed inside runs with no card ─────
+# ── design A (the user's decision, typed 2026-12-12): only a plain delete placed inside runs with no card ─────
 
 _KEEPS_ITS_CARD = [
     # review 2 of design A: a prefix of a removing option, as git, rsync and tar take it
@@ -331,14 +332,11 @@ _KEEPS_ITS_CARD = [
     "git -C ../sib checkout -- .", "git checkout -f main", "git checkout -qf main", "git checkout --forc main",
     "git -C ../sib switch --discard-changes main", "git switch --disc main", "git switch -f main",
     'r""m -rf ../sib', "fd -t f . ../sib -X r''m", 'git -C ../sib reset --h"ar"d',   # quotes taken out, as bash does
-    # review 2: a word another program's shell, or this one, makes out of others (design A, closed; braces
-    # doubled for `_spell`'s str.format)
-    "fd -t f . ../sib -X /bin/r[^n]", "git rebase -x '/bin/r[^n] ../sib/x' HEAD~1",
-    "sqlite3 :memory: '.shell /bin/r[^n] ../sib/x'", "lldb -b -o run -- /bin/r[^n] ../sib/x",
-    "git rebase -x '{{r,}}m ../sib/x' HEAD~1", "sqlite3 :memory: '.shell {{r,}}m ../sib/x'",
-    "zip -T -TT '{{r,}}m ../sib/x' a.zip f", "{{r,}}m -rf ../sib", "r{{m,m}} -rf ../sib", "find ../sib -de{{l,l}}ete",
-    "git -C ../sib cl{{e,e}}an -fdx", "ls ../sib | x{{a,a}}rgs {{r,}}m", "rsync -a --{{del,del}} ./ ../sib/",
-    "pbpaste; {{r,}}m -rf ../sib", "\\rm -rf ../sib", "r$'m' -rf ../sib", "$X -rf ../sib", "`echo rm` -rf ../sib",
+    # a word spelled with a backslash, `$` or a backquote: quotes and backslashes are taken out, and a line the policy
+    # can't read that holds `$` or a backquote counts as a remover. A remover spelled by a glob or a brace, in this
+    # shell or another program's (`fd -X /bin/r?`, `git rebase -x '{r,}m x'`), is the named limit (#1278, SECURITY.md)
+    "r\\m -rf ../sib", "git -C ../sib reset --h\\ard", "fd -t f . ../sib -X r\\m",   # a backslash inside a word
+    "\\rm -rf ../sib", "r$'m' -rf ../sib", "$X -rf ../sib", "`echo rm` -rf ../sib",
     # the forms Full access ran before design A, as Claude Code's bypassPermissions runs them
     "rm -rf ~/Documents", "rm -rf ./*", "rm -rf *", 'find . -name "*.pyc" -delete', "git rm zz.txt",
     "rm -rf ../sibling", "cd sub && rm -rf *", "rm -rf /tmp/zz-x", "nice rm -rf build", 'find -- . -name "*.pyc" -delete',
@@ -352,11 +350,11 @@ _KEEPS_ITS_CARD = [
     "$'\\x72m' -rf build", "X=rm; $X -rf build", "r${{x}}m -rf build", "$(echo rm) -rf build", "eval 'rm -rf ~'",
     # design A, review 1: option prefixes, a deleter spelled as a glob for another program's shell, other deleters
     "rsync -a --remove-so ../sib/ ./got/", "rsync -a --remove-sent-files ../sib/ ./got/", "rsync -a --del ../a/ ../b/",
-    "fd -t f . ../sib -X /bin/r?", "sqlite3 :memory: '.shell /bin/r? ../sib/x'", "git rebase -x '/bin/r? ../sib/x' HEAD~1",
-    "git bisect run /bin/r[m] ../sib/x", "ssh -o ProxyCommand='/bin/r? ../sib/x' h", "pbpaste; fd . ../sib -X /bin/?m",
     "git worktree remove --force ../sib", "pkill node; git worktree remove --force ../sib", "git -C ../sib reset --hard",
     "git -C ../sib restore .", "diskutil apfs deleteVolume disk9s1", "diskutil eraseDisk APFS x disk9", "tmutil delete x",
     "gtar -cf a.tar --remove-f ../sib",
+    # the coordinator's review of d6062e03d: Homebrew coreutils' names for the listed programs
+    "grm -rf ../sib", "grmdir ../sib/x", "gunlink ../sib/x", "gshred -u ../sib/x",
 ]
 
 
@@ -488,18 +486,79 @@ def test_design_a_a_delete_rule_keeps_the_card_whatever_the_words(tmp_path, monk
         permissions.CARD_WORK_FOLDER.reset(token)
 
 
-@pytest.mark.parametrize("detail", ['curl -s "$URL"', "ls *.py", "echo {a,b}", "cat a\\ b", "echo `date`", "ls [ab]"])
-@pytest.mark.parametrize("kind", ["command", "outside"])
-def test_design_a_closed_a_carded_line_that_spells_a_word_keeps_its_card(tmp_path, monkeypatch, detail, kind):
-    """Review 2 of design A (the coordinator's decision): a glob, a brace, a backslash, `$` or a backquote in a line
-    that shows a card keeps the card under Full access, whatever the words: no spelling of a remover is answered."""
+#: The coordinator's review of d6062e03d (P2, a beta.3 gate): 26 everyday lines with no delete word and 17 of row 4's
+#: own lines, each with what main (e5701b1d7) answers under Full access, as (in the sandbox, out of it, the card that
+#: leaves it): True where main answers it with no card. Measured with the review's harness (a command card with the
+#: rules `ask_rules` reads; the outside card from `ask_rules(outside=True)`) on a `git archive` export of main.
+_MAIN_ANSWERS = [
+    ('ls *.py', (False, False, True)),
+    ('echo "$HOME"', (False, False, True)),
+    ("grep -rn 'foo.*bar' src", (False, False, True)),
+    ("find . -name '*.pyc'", (False, False, True)),
+    ('docker run -e FOO=$BAR alpine env', (False, False, True)),
+    ("jq '.items[] | .name' data.json", (False, False, True)),
+    ("curl 'http://localhost:3000/api?x=1'", (False, False, True)),
+    ("cat package.json | jq '.scripts'", (False, False, True)),
+    ('npm test -- --grep "user*"', (False, False, False)),
+    ('pytest -k "test_a or test_b" tests/', (False, False, True)),
+    ("git log --oneline -5 --format='%h %s'", (False, False, True)),
+    ('export PATH="$HOME/.local/bin:$PATH" && which python3', (False, False, False)),
+    ('for f in src/*.ts; do wc -l "$f"; done', (False, False, True)),
+    ('python3 -c "print(sum([1,2,3]))"', (False, False, False)),
+    ('echo `date`', (False, False, False)),
+    ('cp src/*.json build/', (False, False, False)),
+    ('mkdir -p build/{a,b}', (False, False, False)),
+    ("sed -i '' 's/foo/bar/g' src/app.ts", (False, False, True)),
+    ("awk '{print $1}' access.log", (False, False, False)),
+    ('ls -la ~/Downloads/*.zip', (False, False, True)),
+    ('tar -czf out.tgz dist/*', (False, False, True)),
+    ('diff <(sort a.txt) <(sort b.txt)', (False, False, False)),
+    ('printf \'%s\\n\' "$PWD"', (False, False, True)),
+    ("xcodebuild -scheme App -destination 'platform=iOS Simulator,name=iPhone 16' build", (False, False, True)),
+    ('node -e "console.log(process.version)"', (False, False, False)),
+    ('make -j$(sysctl -n hw.ncpu)', (False, False, True)),
+    ('gh pr create --title "Fix" --body "$(printf \'Line one\\nLine two\')"', (False, False, False)),
+    ('kill -9 $(lsof -ti:3000)', (False, False, False)),
+    ('git push origin "$(git branch --show-current)"', (False, False, False)),
+    ('gh release create v1.0.0 dist/*', (False, False, False)),
+    ('pkill -f "node.*server"', (False, False, False)),
+    ('git push origin HEAD:refs/heads/fix-*', (False, False, False)),
+    ('npm publish --tag "$TAG"', (False, False, False)),
+    ('security find-generic-password -s "$SERVICE" -w', (False, False, False)),
+    ('defaults write com.apple.dock autohide -bool true && killall Dock', (False, False, False)),
+    ('curl -X POST -d "{\\"a\\":1}" https://api.example.com/hook', (False, False, False)),
+    ('git commit -m "fix: handle [edge] case"', (False, False, True)),
+    ('osascript -e \'tell application "Finder" to get name of every window\'', (False, False, False)),
+    ('gh api repos/{owner}/{repo}/pulls', (False, False, False)),
+    ('vercel --prod --token=$VERCEL_TOKEN', (False, False, False)),
+    ('docker push registry.example.com/app:$(git rev-parse --short HEAD)', (False, False, False)),
+    ("pkill -9 -f 'python.*worker'", (False, False, False)),
+    ('git tag -a "v$(cat VERSION)" -m "release"', (False, False, True)),
+]
+
+
+def _shape(detail: str, shape: str):
+    from server.services import terminal_policy
+    if shape == "outside":
+        return _outside(detail)
+    rules = sorted(terminal_policy.ask_rules(detail, outside=shape == "out"))
+    if not rules:
+        return None
+    req = _command(detail, rules)
+    return replace(req, frame={**(req.frame or {}), "unsandboxed": True}) if shape == "out" else req
+
+
+@pytest.mark.parametrize("detail, answered", _MAIN_ANSWERS)
+def test_a_line_main_answers_under_full_access_is_answered_here_too(tmp_path, monkeypatch, detail, answered):
+    """The property the coordinator set for design A (review of d6062e03d): under Full access, a line with no delete
+    word that main answers with no card gets no card here either, in the sandbox, out of it, and on the card that
+    leaves it."""
     work = _tree(tmp_path, monkeypatch)
     token = permissions.CARD_WORK_FOLDER.set(work)
     try:
-        req = _outside(detail) if kind == "outside" else _command(detail, ["force-kill"])
-        assert permissions._widened(req, "full_access") is False, detail
-        plain = detail.translate(str.maketrans("", "", "{}[]*?\\$`"))
-        req = _outside(plain) if kind == "outside" else _command(plain, ["force-kill"])
-        assert permissions._widened(req, "full_access") is True, plain       # the same line, written plainly, runs
+        for shape, main_answers in zip(("in", "out", "outside"), answered):
+            req = _shape(detail, shape)
+            if main_answers and req is not None:
+                assert permissions._widened(req, "full_access") is True, (shape, detail)
     finally:
         permissions.CARD_WORK_FOLDER.reset(token)

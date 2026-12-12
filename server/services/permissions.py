@@ -880,13 +880,13 @@ def _hands_off(detail: str) -> bool:
         return True
 
 
-#: #1266 row 4, design A (the coordinator's decision of 2026-12-12, after two max rounds failed a reader that told a
-#: critical delete from another): the words that make a line one that deletes or removes files, read case-blind with
+#: #1266 row 4, design A (the user's decision, typed 2026-12-12, after two max rounds failed a reader that told a
+#: critical delete from another; the narrowing details are the coordinator's): the words that make a line one that deletes or removes files, read case-blind with
 #: quotes and backslashes taken out (`R""M`, `\\rm` are `rm` to bash on this disk): the deleters, `xargs` and
 #: `parallel` (targets read from input), `find`'s `-delete`/`-exec`/`-ok` actions, `git clean` and `git restore`, any
 #: word starting `erase`, `delete` or `remove` (`git worktree remove`, `diskutil apfs deleteVolume`, `tmutil delete`),
 #: and the removing long options (`_REMOVING_OPTIONS`).
-_REMOVES = re.compile(r"(?<![\w.-])(?:rm|rmdir|unlink|trash|srm|shred|xargs|parallel|clean|restore)(?![\w.-])"
+_REMOVES = re.compile(r"(?<![\w.-])(?:g?rm|g?rmdir|g?unlink|trash|srm|g?shred|xargs|parallel|clean|restore)(?![\w.-])"
                       r"|(?<![\w.-])(?:erase|delete|remove)"
                       r"|(?<![\w-])-(?:delete|exec|execdir|ok|okdir)(?![\w-])", re.IGNORECASE)
 #: Long options that delete or overwrite files (git's `--hard` and `--discard-changes`, rsync's and tar's removes and
@@ -903,11 +903,9 @@ _CHECKOUT = re.compile(r"(?<![\w.-])(?:checkout|switch)(?![\w.-])", re.IGNORECAS
 _OVERWRITES = re.compile(r"(?<!\S)(?:--|-[a-z]*f[a-z]*|--fo(?:r(?:c(?:e)?)?)?)(?!\S)", re.IGNORECASE)
 #: The policy's own rules for a delete.
 _DELETE_RULES = frozenset({"delete-outside"})
-#: Design A, closed (the coordinator's decision of 2026-12-12, after review 2): text with which a shell, this one or
-#: another program's (`find -exec`, `git rebase -x`, sqlite's `.shell`), makes a word out of others: globs (`r[^n]`),
-#: braces (`{r,}m`), a backslash, `$` and a backquote. Under Full access a line that shows a card and holds one keeps
-#: its card, whatever its words, so no spelling of a remover is read by its letters.
-_SPELLED = re.compile(r"[{}\[\]*?\\$`]")
+#: Text that may make a word bash runs out of another (`$'\x72m'`, `$X`, `r${x}m`, `$(echo rm)`, a backquote): a line the
+#: policy can't read that holds one may spell any program, so it counts as one that removes files.
+_EXPANDS = re.compile(r"[$`]")
 
 
 #: #1266 row 4, review 8 (R2): the working folder of the command a card is deciding, set by `command_confirm` around
@@ -919,10 +917,10 @@ CARD_WORK_FOLDER: ContextVar = ContextVar("card_work_folder", default=None)
 def _removes_files(detail: str, rules) -> bool:
     """Whether the line may delete or remove files (design A): a word of `_REMOVES`, a removing long option, a
     checkout or switch that overwrites changes, or a delete rule. Read with quotes taken out (`R""M` is `rm` to bash);
-    a line with any other way to spell a word (`_SPELLED`) has kept its card before this is asked."""
-    plain = re.sub(r"[\"']", "", detail)
+    a line the policy can't read that holds a `$` or a backquote counts too, as it may spell any program."""
+    plain = re.sub(r"\$(?=['\"])|[\"'\\]", "", detail)
     options = (o.lower() for o in _LONG_OPTION.findall(plain))
-    return bool(_REMOVES.search(plain) or rules & _DELETE_RULES
+    return bool(_REMOVES.search(plain) or rules & _DELETE_RULES or (_EXPANDS.search(detail) and _unreadable(detail))
                 or (_CHECKOUT.search(plain) and _OVERWRITES.search(plain))
                 or any(o.startswith((*_REMOVING_OPTIONS, _RECURSIVE_UNLINK)) or (len(o) >= 2 and any(n.startswith(o) for n in _REMOVING_OPTIONS))
                        for o in options))
@@ -988,8 +986,6 @@ def _full_access_runs(req: Request) -> bool:
     keychain...), except:
       - a line that deletes or removes files, unless it is one plain delete placed inside the working folder by
         identity (design A: `_removes_files`, `_placed_inside`);
-      - a line holding a glob, a brace, a backslash, `$` or a backquote (`_SPELLED`: design A, closed), whatever its
-        words, so that no spelling of a remover is answered;
       - `launchctl` (`_launchctl`): the user's own click starts it, as since 2026-12-01;
       - a rule in `_FULL_ACCESS_ASKS`, each for the risk named there, matched on its own beside the line's other
         rules; a line the reader can't parse names only `unreadable`, which `_unreadable` below reads where it
@@ -1030,13 +1026,13 @@ def _full_access_runs(req: Request) -> bool:
         rules = set(terminal_policy.ask_rules(detail, outside=outside)) | {str(r) for r in carried}
     except Exception:  # noqa: BLE001 — fails closed: rules that can't be read ask
         return False
-    if _launchctl(detail) or rules & _FULL_ACCESS_ASKS or (outside and _hands_off(detail)) or _SPELLED.search(detail):
+    if _launchctl(detail) or rules & _FULL_ACCESS_ASKS or (outside and _hands_off(detail)):
         return False
     try:
         # audit P3: as on main, a forbidden line (or one the policy can't place) is never the mode's to answer
         if terminal_policy.assess(detail, outside=True).level not in ("run", "ask"):
             return False
-        # design A (audit P1; the coordinator's decision of 2026-12-12): a line that deletes or removes files is the
+        # design A (audit P1; the user's decision, typed 2026-12-12): a line that deletes or removes files is the
         # mode's to answer only when it is one plain delete whose every target is inside the working folder, by
         # identity (`_placed_inside`); any other keeps its card, in the sandbox too, as on main
         named = rules | (set(req.target[len("rules:"):].split("|")) if isinstance(req.target, str)

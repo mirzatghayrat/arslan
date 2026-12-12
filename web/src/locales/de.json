@@ -1527,7 +1527,7 @@
     "askRisky": "Nur bei Risiko fragen",
     "askRiskyLine": "Änderungen im Arbeitsordner und sichere Befehle laufen ohne Nachfrage. Alles Riskante fragt dich zuerst.",
     "fullAccess": "Vollzugriff",
-    "fullAccessLine": "Läuft ohne Nachfrage: die meisten Befehle (auch außerhalb der Sandbox), Änderungen, Zeitpläne, MCP-Werkzeuge (auch löschende) und Apps. Geld, launchctl, Dateien und Apps mit open öffnen, crontab und Anmeldeobjekte, AppleScript und Kurzbefehle, Zugangsdaten-Dateien, außerhalb der Sandbox später ausgeführte Dateien und Befehle, die Arslan nicht lesen kann, Senden über Apps, Websites, git-Einstellungen, Daten anderer Apps, das Netzwerk nach fremden Inhalten und die festen Regeln fragen weiter oder bleiben gesperrt.",
+    "fullAccessLine": "Läuft ohne Nachfrage: die meisten Befehle (auch außerhalb der Sandbox), Änderungen, Zeitpläne, MCP-Werkzeuge (auch löschende) und Apps. Geld, launchctl, Löschen außerhalb des Arbeitsordners, Dateien und Apps mit open öffnen, crontab und Anmeldeobjekte, AppleScript und Kurzbefehle, Zugangsdaten-Dateien, außerhalb der Sandbox später ausgeführte Dateien und Befehle, die Arslan nicht lesen kann, Senden über Apps, Websites, git-Einstellungen, Daten anderer Apps, das Netzwerk nach fremden Inhalten und die festen Regeln fragen weiter oder bleiben gesperrt.",
     "current": "Aktuell",
     "footnote": "Nur für dieses Gespräch. Die Vorgabe für neue steht in den Einstellungen.",
     "narrowed": "Eingeschränkt durch die Sitzung, die diese gestartet hat.",

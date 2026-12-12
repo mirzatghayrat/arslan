@@ -60,7 +60,7 @@ async def test_no_model_configured_says_so(client):
     ("false", "ask_risky", "true", {"command_sandbox": "off", "approvals": "every command asks", "local_network_scan": "on"}),
     (None, "full_access", None, {"command_sandbox": "on", "local_network_scan": "off",
                                  "approvals": "full access: most commands run whatever their rules; money, launchctl, "
-                                              "open, crontab and login items, AppleScript and Shortcuts, credential "
+                                              "deletes outside the working folder, open, crontab and login items, AppleScript and Shortcuts, credential "
                                               "files, outside the sandbox files that run later and unreadable "
                                               "commands, Hands' sending, sites, the network after outside content "
                                               "and the hard rules ask"}),
