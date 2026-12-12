@@ -18,6 +18,8 @@ from tests.server.test_1266_undo_and_writes import CONV, _fresh, _set  # noqa: F
 from tests.server.test_s5a_permission_modes import Asker
 
 _RUN = 6650
+from server.services import command_sandbox as _command_sandbox  # noqa: E402
+_SANDBOX_AVAILABLE = _command_sandbox.available     # read before `_fresh` stands it in: a command really runs below
 
 
 class _Log:
@@ -287,3 +289,49 @@ async def test_b_with_no_save_a_path_that_cant_be_checked_asks_the_card(monkeypa
     with execution_context.bind_run(_RUN):
         paths, frames, result = await _write(monkeypatch, "write_file", {"path": "a", "content": "x"})
     assert len(frames) == 1 and frames[0].get("once_only", True) and (tmp_path / "work" / "a").read_text() != "x"
+
+
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_a_a_command_moved_to_the_background_hears_before_its_first_change(monkeypatch, tmp_path, windows,
+                                                                                 chosen):
+    """After #1271 (L6): a command still running at its time limit is moved to the background and makes its first
+    change only after the move. The windows heard that undo is off at the gate, before it started, and a later
+    save-checking read while it runs sends nothing new."""
+    import asyncio
+    import time
+    from server.registry.executors import RunCommandExecutor
+    from server.services import background_tasks, command_sandbox, tool_outputs
+    monkeypatch.setattr(command_sandbox, "available", _SANDBOX_AVAILABLE)
+    monkeypatch.setattr("server.config.data_dir", lambda: tmp_path / "data")
+    (tmp_path / "data").mkdir()
+    background_tasks._reset_for_tests()
+    monkeypatch.setattr(tool_outputs, "_given", {})
+
+    async def quiet(task, note):
+        return None
+    monkeypatch.setattr(background_tasks, "_post", quiet)
+    monkeypatch.setattr(background_tasks, "_wake", quiet)
+    monkeypatch.setattr(background_tasks, "_idle", lambda _cid: True)
+    await _set(CONV, chosen)
+    _over_the_cap(monkeypatch)
+    late = tmp_path / "work" / "late.txt"
+    command = ("python3 -c \"import time\nprint('started', flush=True)\ntime.sleep(6.5)\n"
+               "open('late.txt', 'w').write('x')\"")
+    token = tool_outputs.conversation.set(CONV)
+    try:
+        with execution_context.bind_run(_RUN), permissions.asking_with(Asker()):
+            command_gate._CONVERSATION.set(CONV)
+            assert not await command_gate._asks_for_everything()            # the gate's save-checking read
+            windows.events.append(("start", None))
+            out = await RunCommandExecutor().execute({"command": command, "timeout_s": 5})
+            assert out.get("moved") is True and not late.exists(), out       # moved before its first change
+            assert (await permissions.mode_for(CONV, check_save=True)).undo_off is True
+        end = time.monotonic() + 20
+        while not late.exists() and time.monotonic() < end:
+            await asyncio.sleep(0.1)
+        assert late.read_text() == "x"
+        assert windows.events == [("frame", True), ("start", None)]
+    finally:
+        await background_tasks.stop_all()
+        tool_outputs.conversation.reset(token)
+        background_tasks._reset_for_tests()
