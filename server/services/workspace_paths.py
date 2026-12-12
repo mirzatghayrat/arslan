@@ -164,6 +164,8 @@ def _home_expanded(raw: str) -> Path:
 def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
              run_later_ok: Path | None = None, walk_root: Path | None = None,
              app_data_ok: Path | None = None) -> Path:
+    if for_write and user_path.strip() in ("~", "~/"):
+        raise PathEscape(f"not a file name: {user_path}")        # the home folder itself, before any other check
     raw = _home_expanded(user_path.strip())
     candidate = raw if raw.is_absolute() else (root / raw)
     if for_write and candidate.name in ("", ".", ".."):

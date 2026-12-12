@@ -834,6 +834,8 @@ OPENERS = {
         'metadata of the path before the judged open, which decides; nothing of it is shown',
     ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.exists'):
         "whether the judged `path` is there, for a readable 'not found' (metadata only)",
+    ('server/registry/file_tools.py', '_not_searched', '.stat'):
+        "the judged named file's kind and size, to say why it is not searched (metadata only)",
     ('server/registry/file_tools.py', '_rg_candidates', 'subprocess.Popen'):
         "NOT HELD: ripgrep lists candidate file names only (nothing it read is shown); each goes through _search_file",
     ('server/registry/file_tools.py', '_search', '.is_dir'):

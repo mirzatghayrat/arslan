@@ -85,6 +85,12 @@ def test_tilde_with_doubled_slashes_is_still_home_as_expanduser_reads_it(env):
     assert Path("~//ws/a.md").expanduser() == ws / "a.md"
 
 
+async def test_a_write_to_the_home_folder_itself_is_not_a_file_name(env):
+    for path in ("~", "~/"):
+        out = await file_tools.WriteFileExecutor().execute({"path": path, "content": "x"})
+        assert out["ok"] is False and "not a file name" in out["error"], out
+
+
 def test_only_a_leading_tilde_is_home(env):
     """`a~/b` and `~other/b` are ordinary relative names (`~user` expansion is not taken: no one types it here)."""
     ws = env / "ws"
@@ -197,7 +203,7 @@ def _fake_rg(tmp_path, lines, status=0):
     """A stand-in ripgrep: records its arguments (one per line), prints `lines` NUL-separated, exits `status`."""
     script = tmp_path / "rg"
     body = "\n".join(f"printf '%s\\0' '{line}'" for line in lines)
-    script.write_text(f'#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "{tmp_path}/rg-args"\n{body}\nexit {status}\n')
+    script.write_text(f'#!/bin/sh\npwd > "{tmp_path}/rg-cwd"\nfor a in "$@"; do echo "$a"; done > "{tmp_path}/rg-args"\n{body}\nexit {status}\n')
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return str(script)
 
@@ -243,7 +249,9 @@ async def test_rg_is_told_the_walks_skips_in_single_arguments(env, tmp_path, mon
     assert "--regexp=-e x" in args and "--glob=*.md" in args and "--null" in args
     assert "--follow" not in args and "-L" not in args          # never through a link out of the readable folders
     assert {"--glob=!.*/", "--glob=!node_modules", "--glob=!/Other App/", "--glob=!/own/"} <= set(args), args
-    assert args[-2:] == ["--", str(env / "ws")]
+    assert args[-2:] == ["--", "."]
+    # #1297 audit: rg reads a glob with `/` (and the anchored excludes above) from its working folder: the searched one
+    assert Path((tmp_path / "rg-cwd").read_text().strip()).resolve() == (env / "ws").resolve()
 
 
 @pytest.mark.skipif(not __import__("shutil").which("rg"), reason="ripgrep is not installed here")
@@ -293,3 +301,54 @@ async def test_the_size_budget_counts_bytes_not_characters(env, monkeypatch):
     monkeypatch.setattr(file_tools, "MAX_SEARCH_BYTES", 500)
     out = await file_tools.SearchFilesExecutor().execute({"query": "needle"})
     assert out["matches"] == [] and out["complete"] is False, out
+
+
+@pytest.mark.skipif(not __import__("shutil").which("rg"), reason="ripgrep is not installed here")
+async def test_real_rg_reads_a_folder_glob_from_the_searched_folder(env, monkeypatch):
+    import shutil
+    for rel in ("src/a.py", "src/deep/b.py", "lib/c.py"):
+        (env / "ws" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (env / "ws" / rel).write_text("needle\n")
+    monkeypatch.setattr(file_tools, "_rg_binary", lambda: shutil.which("rg"))
+    one = await file_tools.SearchFilesExecutor().execute({"query": "needle", "glob": "src/*.py"})
+    assert [m["path"] for m in one["matches"]] == ["~/ws/src/a.py"], one
+    deep = await file_tools.SearchFilesExecutor().execute({"query": "needle", "glob": "src/**/*.py"})
+    assert [m["path"] for m in deep["matches"]] == ["~/ws/src/a.py", "~/ws/src/deep/b.py"], deep
+
+
+async def test_links_to_files_that_rg_skips_are_still_searched(env, tmp_path, monkeypatch):
+    (env / "ws/b.txt").write_text("needle\n")
+    (env / "ws/l.txt").symlink_to(env / "ws/b.txt")
+    fake = _fake_rg(tmp_path, ["./b.txt"])                 # what ripgrep without --follow lists
+    monkeypatch.setattr(file_tools, "_rg_binary", lambda: fake)
+    out = await file_tools.SearchFilesExecutor().execute({"query": "needle"})
+    assert [m["path"] for m in out["matches"]] == ["~/ws/b.txt", "~/ws/l.txt"], out
+
+
+async def test_a_query_rg_cannot_take_is_searched_by_the_walk(env, tmp_path, monkeypatch):
+    (env / "ws/nul.txt").write_text("a\x00b\n")
+    monkeypatch.setattr(file_tools, "_rg_binary", lambda: _fake_rg(tmp_path, []))
+    out = await file_tools.SearchFilesExecutor().execute({"query": "a\x00b"})
+    assert out["ok"] is True and [m["path"] for m in out["matches"]] == ["~/ws/nul.txt"], out
+
+
+async def test_one_named_file_that_is_too_big_says_so(env):
+    (env / "ws/big.txt").write_text("needle\n" * (file_tools.MAX_SEARCH_FILE_BYTES // 7 + 10))
+    out = await file_tools.SearchFilesExecutor().execute({"query": "needle", "path": "~/ws/big.txt"})
+    assert out["ok"] is True and out["matches"] == [] and out["complete"] is False, out
+    assert "was not searched" in out["note"] and "larger than" in out["note"], out
+
+
+async def test_an_unusable_glob_is_a_readable_refusal(env):
+    out = await file_tools.SearchFilesExecutor().execute({"query": "x", "glob": "src//*.py"})
+    assert out["ok"] is False and "invalid glob" in out["error"], out
+    fine = await file_tools.SearchFilesExecutor().execute({"query": "hello", "glob": "[z-a].py"})
+    assert fine["ok"] is True and fine["matches"] == [], fine
+
+
+def test_a_pathological_glob_on_a_long_name_is_quick():
+    import time
+    start = time.monotonic()
+    assert file_tools._glob_ok(["*a*a*a*a*a*a*a*a*b"], "a" * 60) is False
+    assert file_tools._glob_ok(["x/**/*a*a*a*a*a*a*a*a*b"], "x/" + "/".join(["a" * 60] * 4)) is False
+    assert time.monotonic() - start < 1.0
