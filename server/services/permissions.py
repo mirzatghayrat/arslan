@@ -26,6 +26,7 @@ import contextlib
 import functools
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
@@ -189,6 +190,10 @@ class Request:
     #: command. Set by `approvals._command_request` only for a lifted run-later command card (a command that writes a
     #: file that runs later, outside the sandbox). HR-2a's `run_later` kind (#851) covers the file tools' card.
     never_joined: bool = False
+    #: #1266 row 4 (review 3, B1): a command card that runs in the sandbox while the working folder is home or holds
+    #: it, where the sandbox may write all of home (S2a-3 ruling 7: shell startup files, the global git config).
+    #: Full access reads such a card as it reads one outside the sandbox (`_full_access_runs`). Server-side only.
+    home_writable: bool = False
     #: TITLE1: how the texts the model reads name this step, when not as the card does. An MCP card shows
     #: the server's label as installed; the model reads it as a label (`label_of`). "" → `title`.
     model_title: str = ""
@@ -831,28 +836,269 @@ async def _fallback(check_save: bool = False) -> str:
 
 
 #: What full access answers with no card: exactly the user's list (2026-11-14, #893 review 5): a schedule, an MCP tool
-#: (a destructive one too), an app, a command with no layer ② rule (leaving the sandbox too: `outside`), and "Ask only
-#: when risky"'s edit in the work folder. Written out; `hard_rules.never_auto` still holds each one.
+#: (a destructive one too), an app, a command (leaving the sandbox too: `outside`; since #1266 row 4 whatever its
+#: layer ② rules, but `launchctl` and files that run later: `_full_access_runs`), and "Ask only when risky"'s edit in
+#: the work folder. Written out; `hard_rules.never_auto` still holds each one but a command's rules.
 _FULL_ACCESS_KINDS = frozenset({"schedule", "mcp_tool", "destructive", "app", "command", "outside", "workspace_write"})
+
+
+#: #1266 row 4 review: layer ② rules Full access still asks for, each for a named risk the mode's yes can't hold:
+#:   - `open-app` (and `open`, `at`, `batch` outside the sandbox: `_hands_off`, read on the words, not here, since
+#:     `outside-reach` is named only when no other rule matched): LaunchServices, atrun or launchd run what the command hands them outside every
+#:     Arslan profile (SECURITY.md: `open` of a `.command` file starts Terminal, launchctl included), so neither the
+#:     launchctl hold nor the run-later hold reaches it;
+#:   - `login-items`: crontab and login items write what runs later, outside any profile (crontab's own card stays in
+#:     the sandbox too: the S1 table, the kernel's hold isn't measured);
+#:   - `apple-events`, `shortcuts` (`terminal_policy.BARE_RULES`): only their own click runs them bare, outside the
+#:     sandbox (U11); the mode's yes would leave them in the sandbox, where the kernel blocks them;
+#:   - `protected-write`: a file tool writing a credential or settings file asks in every mode (#1131), and a command
+#:     writing the same file gets the same answer.
+_FULL_ACCESS_ASKS = frozenset({"open-app", "login-items", "apple-events", "shortcuts", "protected-write"})
+#: #1266 row 4, review 2: the programs that hand what they're given to a runner outside every Arslan profile
+#: (LaunchServices for `open`, atrun for `at` and `batch`), read on every command of the line (`_hands_off`).
+_HANDS_OFF = frozenset({"open", "at", "batch"})
+
+
+def _launchctl(detail: str) -> bool:
+    """#1266 row 4: a command Full access still asks for, as `launchctl`: any text naming it, whatever its verb (the
+    sandbox profile and the outside floor refuse every launchctl start without a click on its own card:
+    `CommandPlan.holds_launchctl`), or a command the reader reads as running it."""
+    from server.services import terminal_policy
+    return bool(re.search(r"launchctl", detail, re.I)) or terminal_policy.runs_launchctl(detail)
+
+
+def _hands_off(detail: str) -> bool:
+    """#1266 row 4, review 2 (redesign): a command of the line that hands code to a runner outside every profile
+    (`_HANDS_OFF`), in a form that isn't one of its read-only ones (`terminal_policy._reaches_outside`: `at -l`).
+    Read on the words of every command, never from the card's rules: `ask_rules` names `outside-reach` only when no
+    other rule matched, so `pbpaste; open ./x` showed `screen-clipboard` alone and the mode's yes ran `open` outside."""
+    from server.services import terminal_policy as tp
+    try:
+        words = tp._command_words(detail)
+        return tp._reaches_outside(tuple(w for w in words if w and w[0].rsplit("/", 1)[-1].lower() in _HANDS_OFF))
+    except Exception:  # noqa: BLE001 — fails closed: a reading that breaks asks
+        return True
+
+
+#: #1266 row 4, design A (the user's decision, typed 2026-12-12, after two max rounds failed a reader that told a
+#: critical delete from another; the narrowing details are the coordinator's): the words that make a line one that deletes or removes files, read case-blind with
+#: quotes and backslashes taken out (`R""M`, `\\rm` are `rm` to bash on this disk): the deleters, `xargs` and
+#: `parallel` (targets read from input), `find`'s `-delete`/`-exec`/`-ok` actions, `git clean` and `git restore`, any
+#: word starting `erase`, `delete` or `remove` (`git worktree remove`, `diskutil apfs deleteVolume`, `tmutil delete`),
+#: and the removing long options (`_REMOVING_OPTIONS`).
+_REMOVES = re.compile(r"(?<![\w.-])(?:g?rm|g?rmdir|g?unlink|trash|srm|g?shred|xargs|parallel|clean|restore)(?![\w.-])"
+                      r"|(?<![\w.-])(?:erase|delete|remove)"
+                      r"|(?<![\w-])-(?:delete|exec|execdir|ok|okdir)(?![\w-])", re.IGNORECASE)
+#: Long options that delete or overwrite files (git's `--hard` and `--discard-changes`, rsync's and tar's removes and
+#: deletes), matched as git, rsync and tar take them: any option starting with one of these, or any prefix of one of
+#: these with at least two letters (`--ha`, `--rem`, `--de`: each program takes a prefix that names one option).
+_REMOVING_OPTIONS = ("hard", "remove-source-files", "remove-sent-files", "remove-files", "delete", "discard-changes",
+                     "unlink-first")
+#: GNU tar's `--recursive-unlink`, read from its first letter past `--recursive` (which every short prefix would be).
+_RECURSIVE_UNLINK = "recursive-u"
+_LONG_OPTION = re.compile(r"(?<![\w-])--([a-z][\w-]*)", re.IGNORECASE)
+#: `git checkout` and `git switch` with what makes them overwrite changes in files: `--`, `-f` (alone or among other
+#: short options), any prefix of `--force` (two letters on); `--discard-changes` is in `_REMOVING_OPTIONS`.
+_CHECKOUT = re.compile(r"(?<![\w.-])(?:checkout|switch)(?![\w.-])", re.IGNORECASE)
+_OVERWRITES = re.compile(r"(?<!\S)(?:--|-[a-z]*f[a-z]*|--fo(?:r(?:c(?:e)?)?)?)(?!\S)", re.IGNORECASE)
+#: The policy's own rules for a delete.
+_DELETE_RULES = frozenset({"delete-outside"})
+#: Text that may make a word bash runs out of another (`$'\x72m'`, `$X`, `r${x}m`, `$(echo rm)`, a backquote): a line the
+#: policy can't read that holds one may spell any program, so it counts as one that removes files.
+_EXPANDS = re.compile(r"[$`]")
+
+
+#: #1266 row 4, review 8 (R2): the working folder of the command a card is deciding, set by `command_confirm` around
+#: both the command card and the card that leaves the sandbox (`approvals.CARD_FOLDER`, which also keys the card's
+#: de-duplication, was set around the first only, so the second judged deletes with no folder).
+CARD_WORK_FOLDER: ContextVar = ContextVar("card_work_folder", default=None)
+
+
+#: Review 3 of design A (#1272, the coordinator's decision of 2026-12-12, after the delta review of c2a882728): a
+#: removing option or git subcommand this shell spells from `$`, a backquote, a glob or a brace (`--$O`, `--h?rd`,
+#: `-[f]`, `git ${S}an`, `git checkout HEAD $D .`) is read as one. Only these programs' option names, git's
+#: subcommand slot, and the words after a git subcommand that can overwrite or remove, so a line main answers with
+#: such characters elsewhere (`ls *.py`, `kill -9 $(lsof -ti:3000)`) is answered here too.
+_SPELLS = re.compile(r"[$`*?\[\]{}]")
+_SPELLED_PROGRAMS = frozenset({"git", "tar", "gtar", "bsdtar", "rsync"})
+_GIT_OVERWRITERS = frozenset({"checkout", "switch", "reset", "restore", "stash", "clean", "worktree", "rm"})
+_GIT_OPTIONS_WITH_A_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+
+
+def _spelled_removing(detail: str) -> bool:
+    """Whether a git, tar or rsync command on the line has a spelled option name, a spelled git subcommand, or a
+    spelled word after a git subcommand that can overwrite or remove (see `_SPELLS`)."""
+    from server.services import terminal_policy as tp
+    try:
+        commands = tp._command_words(detail)
+    except Exception:  # noqa: BLE001 — a line the reader refuses is the unreadable rules' to judge
+        return False
+    for words in commands:
+        if not words or words[0].rsplit("/", 1)[-1].lower() not in _SPELLED_PROGRAMS:
+            continue
+        program, args, sub = words[0].rsplit("/", 1)[-1].lower(), list(words[1:]), None
+        if program == "git":
+            i = 0
+            while i < len(args) and args[i].startswith("-"):
+                i += 2 if args[i] in _GIT_OPTIONS_WITH_A_VALUE else 1
+            if any(a.startswith("-") and _SPELLS.search(a.split("=", 1)[0]) for a in args[:i]):
+                return True
+            if i < len(args):
+                sub = args[i]
+                if _SPELLS.search(sub):
+                    return True
+                args = args[i + 1:]
+        for word in args:
+            if word.startswith("-") and _SPELLS.search(word.split("=", 1)[0]):
+                return True
+            if sub is not None and sub.lower() in _GIT_OVERWRITERS and _SPELLS.search(word):
+                return True
+    return False
+
+
+def _removes_files(detail: str, rules) -> bool:
+    """Whether the line may delete or remove files (design A): a word of `_REMOVES`, a removing long option, a
+    checkout or switch that overwrites changes, or a delete rule. Read with quotes taken out (`R""M` is `rm` to bash);
+    a line the policy can't read that holds a `$` or a backquote counts too, as it may spell any program, and so
+    does a removing option or git subcommand spelled from `$`, a backquote, a glob or a brace (`_spelled_removing`)."""
+    plain = re.sub(r"\$(?=['\"])|[\"'\\]", "", detail)
+    options = (o.lower() for o in _LONG_OPTION.findall(plain))
+    return bool(_REMOVES.search(plain) or rules & _DELETE_RULES or (_EXPANDS.search(detail) and _unreadable(detail))
+                or _spelled_removing(detail)
+                or (_CHECKOUT.search(plain) and _OVERWRITES.search(plain))
+                or any(o.startswith((*_REMOVING_OPTIONS, _RECURSIVE_UNLINK)) or (len(o) >= 2 and any(n.startswith(o) for n in _REMOVING_OPTIONS))
+                       for o in options))
+
+
+def _placed_inside(detail: str, cwd) -> bool:
+    """#1266 row 4, design A: whether the line is one plain delete (`delete_to_trash.plan`: one `rm`, `rmdir`,
+    `unlink` or `trash`, flags from a fixed list, literal targets, nothing else on the line) whose every target is
+    in the working folder, by identity: the folder holding it, resolved as the kernel will reach it, is the working
+    folder or inside it, compared by device and inode (another spelling, letter case or volume path of the same folder
+    is the same folder). The target is a name in that folder, never the folder itself, `.` or `..`, and never ends in
+    `/` (`plan` refuses those), so a link there is removed, not followed. A working folder that is home or holds it
+    places nothing (S1: home asks). Anything else, or anything that can't be read, is not placed."""
+    import os
+    from pathlib import Path
+    from server.services import delete_to_trash
+    if cwd is None:
+        return False
+    try:
+        plan = delete_to_trash.plan(detail)
+        if plan is None:
+            return False
+        work = os.stat(os.path.realpath(str(cwd)))
+        work_id = (work.st_dev, work.st_ino)
+
+        def holds(folder: str, wanted: tuple) -> bool:
+            here = os.path.realpath(folder)
+            while True:
+                st = os.stat(here)
+                if (st.st_dev, st.st_ino) == wanted:
+                    return True
+                parent = os.path.dirname(here)
+                if parent == here:
+                    return False
+                here = parent
+        if holds(os.path.expanduser("~"), work_id):
+            return False                                   # the working folder is home or above it
+        for target in plan.targets:
+            where = delete_to_trash._absolute(target, Path(os.path.realpath(str(cwd))))
+            if not holds(str(where.parent), work_id):
+                return False
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _unreadable(detail: str) -> bool:
+    """The policy's own "can't read it" verdict, read directly (`ask_rules` drops `unreadable` once a named rule
+    matches): text the parser refuses, code hidden in an argument, a command hidden in an option (`vim -c`), or a
+    line the reader doesn't understand. What such a line writes or starts can't be told."""
+    from server.services import terminal_policy as tp
+    try:
+        return bool(tp._unparseable(detail) or tp._hidden_code(tp._detection_texts(detail))
+                    or tp._option_command(tp._command_words(detail)) or tp._not_understood(detail))
+    except Exception:  # noqa: BLE001 — fails closed: a reading that breaks is a line it can't read
+        return True
+
+
+def _full_access_runs(req: Request) -> bool:
+    """#1266 row 4 (the user's decision of 2026-12-12; Claude Code's bypassPermissions skips every check but the user's
+    deny rules): under Full access a command's card, and the card that lets one out of the sandbox, are answered by
+    the mode whatever this-time-only rules the command matched (sending, publishing, git push, force-quitting, the
+    keychain...), except:
+      - a line that deletes or removes files, unless it is one plain delete placed inside the working folder by
+        identity (design A: `_removes_files`, `_placed_inside`);
+      - `launchctl` (`_launchctl`): the user's own click starts it, as since 2026-12-01;
+      - a rule in `_FULL_ACCESS_ASKS`, each for the risk named there, matched on its own beside the line's other
+        rules; a line the reader can't parse names only `unreadable`, which `_unreadable` below reads where it
+        counts (outside the sandbox, or home as the working folder); elsewhere the kernel holds it;
+      - outside the sandbox, `open`, `at` or `batch` anywhere in the line (`_hands_off`, read on every command's words,
+        whatever else the line matched): LaunchServices and atrun run what they're handed outside every profile;
+      - outside the sandbox, and in it where the working folder is home or holds it (`Request.home_writable`: there
+        the sandbox may write all of home, so S2a-3's ruling 7 asks), a write into a file that runs later
+        (`hard_rules._writes_run_later`) or a line it can't read (`_unreadable`): outside, only the click on its own
+        card lets it through (HR-3's lift, `command_gate`), so the card is asked, never a refusal after the mode's
+        yes; at home a card that shows is asked, and a line the gate runs with no card there (a plain run-later
+        write, alone or beside force-quitting) is a named known limit (SECURITY.md). The named risk: code that runs later, outside any
+        sandbox, unseen (git hooks, a LaunchAgent, `.envrc`), or launchctl in a form the reader can't see. In the
+        sandbox the kernel holds those files and launchctl, so they aren't asked there;
+      - a request that isn't well formed (no text; an outside card with no rule list): it fails closed.
+    What never reaches a card (layer ①, Arslan's own data, critical paths) stays refused before this. Money, sending
+    through Hands, sites, shortcuts, the network after outside content and the other once-only kinds are other kinds,
+    not a command's rules, and keep asking (`_FULL_ACCESS_KINDS`)."""
+    from server.services import hard_rules, terminal_policy
+    detail = getattr(req, "detail", None)
+    if not isinstance(detail, str) or not detail.strip():
+        return False
+    frame = req.frame if isinstance(req.frame, dict) else {}
+    if req.kind == "outside":
+        # #893 review 1: the server-built card carries its rules (`command_confirm`); no list is no card of Arslan's
+        carried = frame.get("rules", []) if isinstance(req.frame, dict) else None
+        if not isinstance(carried, list):
+            return False
+        outside = True
+    elif not isinstance(req.target, str):
+        return False
+    else:
+        # a command card runs outside when the gate says so: it marks the frame (`unsandboxed`) and, for a write that
+        # runs later, makes the card one click per command (`never_joined`, `approvals._command_request`)
+        carried = frame.get("rules", []) if isinstance(frame.get("rules", []), list) else []
+        outside = req.never_joined or bool(frame.get("unsandboxed")) or req.home_writable
+    try:
+        rules = set(terminal_policy.ask_rules(detail, outside=outside)) | {str(r) for r in carried}
+    except Exception:  # noqa: BLE001 — fails closed: rules that can't be read ask
+        return False
+    if _launchctl(detail) or rules & _FULL_ACCESS_ASKS or (outside and _hands_off(detail)):
+        return False
+    try:
+        # audit P3: as on main, a forbidden line (or one the policy can't place) is never the mode's to answer
+        if terminal_policy.assess(detail, outside=True).level not in ("run", "ask"):
+            return False
+        # design A (audit P1; the user's decision, typed 2026-12-12): a line that deletes or removes files is the
+        # mode's to answer only when it is one plain delete whose every target is inside the working folder, by
+        # identity (`_placed_inside`); any other keeps its card, in the sandbox too, as on main
+        named = rules | (set(req.target[len("rules:"):].split("|")) if isinstance(req.target, str)
+                         and req.target.startswith("rules:") else set())     # the card's own rule list, too
+        if _removes_files(detail, named) and not _placed_inside(detail, CARD_WORK_FOLDER.get()):
+            return False
+    except Exception:  # noqa: BLE001 — fails closed: a reading that breaks asks
+        return False
+    return not (outside and (_unreadable(detail) or hard_rules._writes_run_later(replace(req, kind="command"))))
 
 
 def _widened(req: Request, mode: str) -> bool:
     """What the mode answers with no card. Never money or anything else `hard_rules.never_auto` keeps for the user's
-    own click, whatever the mode. "ask_risky": an edit in the work folder. "full_access": `_FULL_ACCESS_KINDS`, and
-    leaving the sandbox (no outside card, the user's decision of 2026-11-14) for a command that, read outside the
-    sandbox, has no layer ② rule and writes nothing that runs later."""
+    own click, whatever the mode, except a command's this-time-only rules under Full access (#1266 row 4,
+    `_full_access_runs`). "ask_risky": an edit in the work folder. "full_access": `_FULL_ACCESS_KINDS`; a command and
+    leaving the sandbox by `_full_access_runs`."""
     from server.services import hard_rules
     if mode == "full_access":
         if req.kind not in _FULL_ACCESS_KINDS:
             return False
-        if req.kind == "outside":
-            # #893 review 1: the rules on the server-built card, read from the run's working folder
-            # (`command_confirm`), named to `never_auto`, which also reads the text alone. No frame: not answered.
-            rules = req.frame.get("rules", []) if isinstance(req.frame, dict) else None
-            if not isinstance(rules, list):
-                return False
-            target = "rules:" + "|".join(map(str, rules)) if rules else ""
-            return not hard_rules.never_auto(replace(req, kind="command", target=target))
+        if req.kind in ("command", "outside"):
+            return _full_access_runs(req)
         return not hard_rules.never_auto(req)
     if mode == "ask_risky":       # the write card's target is the work folder; anything else isn't one
         return (req.kind == "workspace_write" and req.target.startswith("/")

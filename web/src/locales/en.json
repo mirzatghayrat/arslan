@@ -1527,7 +1527,7 @@
     "askRisky": "Ask only when risky",
     "askRiskyLine": "Edits in the work folder and safe commands go ahead. Anything risky asks you first.",
     "fullAccess": "Full access",
-    "fullAccessLine": "Goes ahead without asking: commands (also outside the sandbox), edits, schedules, MCP tools (even ones that delete) and apps. Money, sending, sites, shortcuts, files that run later, git, other apps’ data, the network and the hard rules still ask or stay blocked.",
+    "fullAccessLine": "Goes ahead without asking: most commands (also outside the sandbox), edits, schedules, MCP tools (even ones that delete) and apps. Money, launchctl, deletes outside the working folder, opening files and apps with open, crontab and login items, AppleScript and Shortcuts, credential files, outside the sandbox files that run later and commands Arslan can’t read, sending through apps, sites, git settings, other apps’ data, the network after outside content and the hard rules still ask or stay blocked.",
     "current": "Current",
     "footnote": "For this conversation only. The default for new ones is in Settings.",
     "narrowed": "Narrowed by the session that started this one.",

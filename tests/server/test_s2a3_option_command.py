@@ -161,6 +161,10 @@ async def test_full_access_still_shows_the_option_commands_card(command, sandbox
     monkeypatch.setattr(card_purpose, "language", language)
     asker = Asker()                                  # denies: no executor or payload is run
     allowed = await command_confirm.Confirmations("option-command", asker=asker).command(command, [], sandbox=sandbox)
+    if sandbox is None:
+        # #1266 row 4: in the sandbox Full access answers it (the kernel holds what it writes and launchctl)
+        assert allowed is True and asker.frames == [] and permissions.LAST_DECISION.get().by == "mode"
+        return
     assert allowed is False
     assert permissions.LAST_DECISION.get().by == "user"
     [frame] = asker.frames

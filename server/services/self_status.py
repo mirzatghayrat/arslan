@@ -27,7 +27,10 @@ SOURCE = {
 APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands too: read-only and offline)",
              "ask": "every command asks",
              "ask_risky": "harmless commands run, the rest ask",
-             "full_access": "full access: only money, sending, the network and the hard rules ask"}
+             "full_access": "full access: most commands run whatever their rules; money, launchctl, deletes outside "
+                            "the working folder, open, crontab and login items, AppleScript and Shortcuts, credential files, outside the sandbox files that "
+                            "run later and unreadable commands, Hands' sending, sites, the network after outside "
+                            "content and the hard rules ask"}
 
 
 def _at(moment) -> str:

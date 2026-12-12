@@ -1527,7 +1527,7 @@
     "askRisky": "Preguntar solo si hay riesgo",
     "askRiskyLine": "Las ediciones en la carpeta de trabajo y los comandos seguros siguen adelante. Lo arriesgado te pregunta antes.",
     "fullAccess": "Acceso total",
-    "fullAccessLine": "Sigue adelante sin preguntar: comandos (también fuera del entorno aislado), ediciones, programaciones, herramientas MCP (incluso las que borran) y apps. Pagos, envíos, sitios, atajos, archivos que se ejecutan más tarde, git, los datos de otras apps, la red y las reglas fijas siguen preguntando o quedan bloqueados.",
+    "fullAccessLine": "Sigue adelante sin preguntar: la mayoría de los comandos (también fuera del entorno aislado), ediciones, programaciones, herramientas MCP (incluso las que borran) y apps. Pagos, launchctl, borrar fuera de la carpeta de trabajo, abrir archivos y apps con open, crontab y los ítems de inicio, AppleScript y Atajos, archivos de credenciales, fuera del entorno aislado los archivos que se ejecutan más tarde y los comandos que Arslan no puede leer, envíos a través de apps, sitios, ajustes de git, los datos de otras apps, la red tras contenido externo y las reglas fijas siguen preguntando o quedan bloqueados.",
     "current": "Actual",
     "footnote": "Solo para esta conversación. El modo por defecto de las nuevas está en Ajustes.",
     "narrowed": "Limitado por la sesión que inició esta.",

@@ -172,6 +172,15 @@ NEVER_AUTO: tuple[HardRule, ...] = (
              _T + "test_hr2b_git_cards.py::test_after_a_git_refusal_the_next_commit_asks_once_and_status_does_not"),
     HardRule("full-access-still-asks", "user-only", "permissions", "server.services.hard_rules:never_auto",
              _T + "test_hard_rules.py::test_what_full_access_still_asks_is_never_auto", kinds=FULL_ACCESS_ASKS),
+    # #1266 row 4: Full access answers a command's layer ② card (so `once-only-rules` above holds in every mode but
+    # that one), never launchctl, `permissions._FULL_ACCESS_ASKS`, or, outside the sandbox, a write that runs later or
+    # a line it can't read, nor a line that deletes or removes files unless it is one plain delete placed inside the
+    # working folder by identity (design A, the user's decision typed 2026-12-12: `permissions._removes_files` /
+    # `_placed_inside`).
+    HardRule("full-access-launchctl", "user-only", "permissions", f"{_PERMS}:_full_access_runs",
+             _T + "test_1266_full_access.py::test_full_access_still_asks_for_launchctl"),
+    HardRule("full-access-delete", "user-only", "permissions", f"{_PERMS}:_full_access_runs",
+             _T + "test_1266_full_access.py::test_design_a_a_line_that_deletes_keeps_its_card_unless_placed_inside"),
     HardRule("unknown-kind", "fails-closed", "permissions", f"{_PERMS}:_check",
              _T + "test_permissions.py::test_an_unknown_kind_raises_before_anything_is_asked_stored_or_recorded"),
     # HR-2a: the run_later kind is once only (the row above); a write request naming such a file is never auto too.

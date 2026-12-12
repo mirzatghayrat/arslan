@@ -164,8 +164,12 @@ class Confirmations:
         else:
             request = None
         if request is not None:
-            with self._surface():
-                return (await permissions.decide(request, self._context())).allowed
+            folder = permissions.CARD_WORK_FOLDER.set(cwd)     # #1266 row 4, review 8 (R2): Full access judges deletes
+            try:
+                with self._surface():
+                    return (await permissions.decide(request, self._context())).allowed
+            finally:
+                permissions.CARD_WORK_FOLDER.reset(folder)
         from server.orchestrator.command_gate import _asks_for_everything
         ask_all = await _asks_for_everything()       # S5a: the mode of the conversation the gate is deciding for
         frame = protocol.propose_run_command(
@@ -187,13 +191,19 @@ class Confirmations:
                                              delete_mode=delete, run_later=run_later)
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
+        if not unsandboxed and not remote_host:
+            from server.orchestrator.command_gate import _work_folder_holds_home
+            if await _work_folder_holds_home():
+                request = dataclasses.replace(request, home_writable=True)      # #1266 row 4, review 3 (B1)
         # S2a-3 step 4b: the card keeps this folder while it waits (`approvals.open_card`), so the island reads it from
         # the same folder, server-side (no frame key)
         token = approvals.CARD_FOLDER.set(cwd)
+        folder = permissions.CARD_WORK_FOLDER.set(cwd)
         try:
             with self._surface():
                 decision = await permissions.decide(request, self._context())
         finally:
+            permissions.CARD_WORK_FOLDER.reset(folder)
             approvals.CARD_FOLDER.reset(token)
         return decision.allowed
 

@@ -136,7 +136,7 @@ async def test_ask_every_step_still_asks_for_a_go_rule(gate):
 async def test_a_go_rule_shows_no_card_only_where_the_run_is_confined(gate, command, where):
     """Until S1-R6, a command that runs outside keeps its card for a go rule, however it got out: a click on its
     outside card (which names the rule), a stored grant (no click: the command's own card), the sandbox switched off or
-    unable to start. Full access's no-click yes on that card is `test_full_access_never_answers_a_go_rule_outside`."""
+    unable to start. Full access answers that card with no click (#1266 row 4): `test_full_access_answers_a_go_rule_outside`."""
     args = {}
     if where == "let out with a click":
         args = {"outside_sandbox": True, "why": "stand-in reason"}
@@ -157,11 +157,13 @@ async def test_a_go_rule_shows_no_card_only_where_the_run_is_confined(gate, comm
         assert [c.get("sandbox") for c in cards] == ["outside"]
 
 
-def test_full_access_never_answers_a_go_rule_outside():
-    for rules in (["force-kill"], ["delete-outside"]):
+def test_full_access_answers_a_go_rule_outside():
+    """#1266 row 4 (the user's decision of 2026-12-12): Full access answers a command's layer ② rules, outside too,
+    except a delete it can't place inside the working folder (design A), which keeps its card."""
+    for rules, answered in ((["force-kill"], True), (["delete-outside"], False)):
         request = permissions.Request(kind="outside", target="*", title="t", detail="kill -9 4242",
                                       frame={"rules": rules})
-        assert not permissions._widened(request, "full_access"), rules
+        assert permissions._widened(request, "full_access") is answered, rules
 
 
 async def test_a_go_rule_with_another_rule_keeps_the_card(gate):
@@ -244,10 +246,13 @@ async def test_a_routed_card_offers_this_time_only(execution_db, gate, routed):
     assert asker.frames[0]["options"] == (["once"] if routed else ["once", "conversation"])
 
 
-def test_full_access_still_asks_on_a_routed_card():
-    request = permissions.Request(kind="outside", target="*", title="t", detail=ROUTERS["keychain-write"],
-                                  frame={"rules": ["keychain-write"]})
-    assert not permissions._widened(request, "full_access")
+@pytest.mark.parametrize("rule,answered", [("keychain-write", True), ("system-settings", True),
+                                          ("screen-clipboard", True), ("open-app", False), ("login-items", False),
+                                          ("outside-reach", False)])
+def test_full_access_on_a_routed_card(rule, answered):
+    """#1266 row 4: Full access answers a routed card, but for what its yes can't hold (`_FULL_ACCESS_ASKS`, launchctl)."""
+    request = permissions.Request(kind="outside", target="*", title="t", detail=ROUTERS[rule], frame={"rules": [rule]})
+    assert permissions._widened(request, "full_access") is answered
 
 
 # ── run 766's note ──────────────────────────────────────────────────────────────────────────────────────────────
