@@ -46,7 +46,7 @@ ALL_NAMES = ("app/.git/config", "app/.git/config.worktree", "app/.git/worktrees/
              "app/.git/modules/x/config", "deep/a/b/.git/config", "src/HEAD-only/.git/config",
              "Up/.GIT/CONFIG", "app/.git/modules/y/Config", "bare.git/config", "app/.git/modules/x/a/config",
              "app/.git/sub/.git/config", "app/.git/modules/x/.git/config", "node_modules/p/.git/config",
-             "app/.git/worktrees/w/config", "app/.git/hooks/config")
+             "app/.git/worktrees/w/config", "app/.git/hooks/config", "app/.git/modules/x/config.worktree")
 
 
 def test_it_finds_exactly_what_the_kernel_lifts(ws):
@@ -58,7 +58,7 @@ def test_it_finds_exactly_what_the_kernel_lifts(ws):
     assert {str(p.relative_to(ws)) for p in found} == {
         "app/.git/config", "app/.git/config.worktree", "app/.git/worktrees/w/config.worktree",
         "app/.git/modules/x/config", "deep/a/b/.git/config", "src/HEAD-only/.git/config", "Up/.GIT/CONFIG",
-        "app/.git/modules/y/Config"}
+        "app/.git/modules/y/Config", "app/.git/modules/x/config.worktree"}
 
 
 def test_from_inside_a_git_folder_only_its_own_names(ws):

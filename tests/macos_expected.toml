@@ -476,8 +476,8 @@ xfail = 0
 # stay held and what a granted command leaves running is ended; no git is started around a command; `git worktree add`
 # works in the sandbox; a config the lift reaches with a second name keeps a granted run held, in four layouts.
 ["server/test_git_guard_slim_kernel_1266.py"]
-markers = 9
-cases = 13
+markers = 10
+cases = 14
 xfail = 0
 
 # 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec

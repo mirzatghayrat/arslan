@@ -62,7 +62,7 @@ from pathlib import Path, PurePath
 FAMILIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # git runs hooks and loads config (which can name programs: core.hooksPath, core.fsmonitor, filters, aliases).
     ("git", (".git/hooks/**", ".git/config", ".git/config.worktree", ".git/worktrees/*/config.worktree",
-             ".git/modules/*/hooks/**", ".git/modules/*/config", ".gitmodules")),
+             ".git/modules/*/hooks/**", ".git/modules/*/config", ".git/modules/*/config.worktree", ".gitmodules")),
     ("envrc", (".envrc",)),                                     # direnv runs it on cd
     # Editors run tasks and launch configs, and load settings and MCP servers (VS Code reads .vscode/mcp.json).
     ("editor", (".vscode/tasks.json", ".vscode/launch.json", ".vscode/settings.json", ".vscode/mcp.json",
@@ -83,7 +83,7 @@ SAMPLE_HOOKS: dict[str, str] = {".git/hooks/**": ".git/hooks/*.sample",
 #: HR-1b (ruling 2): the config names the git_config grant lifts in the commands profile only (`kernel_filters`), and
 #: nothing else (#1266 row 12: nothing is put back after it any more). The file tools keep them (`matches`).
 GIT_CONFIG: tuple[str, ...] = (".git/config", ".git/config.worktree", ".git/worktrees/*/config.worktree",
-                               ".git/modules/*/config")
+                               ".git/modules/*/config", ".git/modules/*/config.worktree")    # #1267 review 7
 
 #: CI files: recognised, not denied (the user's list decision, #813 review 3). A CI job runs only after a push, on
 #: the CI service and not on this Mac, so their guard moves to the push card (HR-2b), which uses `is_ci_file` to name

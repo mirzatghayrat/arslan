@@ -214,6 +214,25 @@ async def test_a_submodules_hooks_and_config_are_held_and_its_git_folder_stays_i
 
 @pytest.mark.macos
 @seatbelt
+async def test_a_submodules_worktree_config_is_held_and_lifted_by_the_card(ws):
+    """#1267 review 7: `git sparse-checkout` in a submodule sets extensions.worktreeConfig, and git then reads the
+    submodule's `config.worktree` (a `core.fsmonitor` there runs on a plain `git status` outside the sandbox). It is
+    held as the submodule's config is, and lifted by the card."""
+    gitdir = _submodule(ws, "foo")
+    env = {**_GIT_ENV, "HOME": str(ws)}
+    ran = subprocess.run(["git", "-C", "app/foo", "sparse-checkout", "set", "--no-cone", "/*"], cwd=ws, env=env,
+                         capture_output=True, text=True, timeout=60)
+    assert ran.returncode == 0 and (gitdir / "config.worktree").is_file(), ran.stderr
+    time.sleep(0.1)
+    rel = gitdir.relative_to(ws)
+    refused, lifted = await _run(ws, (f"printf '[core]\\n\\tfsmonitor = {STAND_IN}\\n' >> {rel}/config.worktree", False),
+                                 (f"git -C app/foo config --worktree user.name {STAND_IN}-u", True))
+    assert not refused["ok"] and "fsmonitor" not in (gitdir / "config.worktree").read_text(), refused
+    assert lifted["ok"] and f"{STAND_IN}-u" in (gitdir / "config.worktree").read_text(), lifted
+
+
+@pytest.mark.macos
+@seatbelt
 async def test_a_submodule_under_a_folder_is_a_named_residual(ws):
     """#1267 review 6: `git submodule add <url> libs/foo` keeps the git folder at `.git/modules/libs/foo`, deeper than
     the names reach (as in Claude Code's sandbox, which names no `.git/modules` at all): a hook written there stays

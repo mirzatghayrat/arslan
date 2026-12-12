@@ -3,10 +3,12 @@ to this run.
 
 The lift is by path: `run_later.kernel_filters(git_config_ok=True)` lets the command write each repository config name
 (`run_later.GIT_CONFIG`: `.git/config`, `.git/config.worktree`, `.git/worktrees/*/config.worktree`,
-`.git/modules/*/config`, any letter case) inside the work folder, except below a nested `.git`, in a dependency
-folder, and in a private or closed folder (#1267 review 5; the profile keeps those held and in place). A config there that is a link, or that has a second name (a hard link, made outside before the command; the
-profile refuses a new one), would let a write through that name land in the other one, outside the work folder too.
-So the run is held, as without the card, and the step says why. This is what main's `git_config_guard.Linked` did.
+`.git/modules/*/config` and `config.worktree`, any letter case) inside the work folder, except below a nested `.git`,
+in a dependency folder, and in a private or closed folder (#1267 review 5; the profile keeps those held and in place,
+but not the folders in them: a repository moved out of one in the command is lifted unchecked, a named residual,
+review 7). A config there that is a link, or that has a second name (a hard link, made outside before the command; the
+profile refuses a new one), would let a write through that name land in the other one, outside the work folder too. So
+the run is held, as without the card, and the step says why. This is what main's `git_config_guard.Linked` did.
 
 `lifted` enumerates exactly the files that lift reaches, independent of what looks like a repository: every folder of
 the work folder is walked (no link followed, no dependency folder, no private or closed folder, where the profile holds
@@ -54,13 +56,15 @@ def _git_dir_configs(git: Path, opened: list[int]) -> list[Path]:
         if name in ("config", "config.worktree"):
             out.append(Path(entry.path))
         elif name in ("worktrees", "modules") and _dir(entry):
-            want = "config.worktree" if name == "worktrees" else "config"
+            # #1267 review 7: a submodule's config.worktree too (git reads it once sparse-checkout sets
+            # extensions.worktreeConfig), as the kernel names it.
+            want = ("config.worktree",) if name == "worktrees" else ("config", "config.worktree")
             _count(opened)
             for each in _entries(Path(entry.path)):
                 if _dir(each):
                     _count(opened)
                     out.extend(Path(inner.path) for inner in _entries(Path(each.path))
-                               if inner.name.casefold() == want)
+                               if inner.name.casefold() in want)
     return out
 
 
