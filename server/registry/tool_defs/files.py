@@ -48,8 +48,8 @@ FILES = (
 
          traits=Traits(effect="read", parallel=True, outside=False, saves=False)),
     Tool("search_files",
-         "Find a literal string in text files: in `path`, else the working folder, then Desktop, "
-         "Documents, Downloads. complete=false: it stopped early (see note); no match then is not absence.",
+         "Find a literal string in text files: in `path`, else only the working folder. complete=false: "
+         "it stopped early (see note); no match then is not absence.",
          {
              "type": "object",
              "properties": {

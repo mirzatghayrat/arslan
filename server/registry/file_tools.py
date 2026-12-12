@@ -616,12 +616,14 @@ class ListDirExecutor:
 
 class SearchFilesExecutor:
     """Plain-substring search, as Claude Code's Grep: in `path` (a folder or a file), else in the conversation's
-    working folder first and then the other readable folders; `glob` keeps the file names that match.
+    working folder only; `glob` keeps the file names that match. The result always names what was searched.
 
-    beta.4: the working folder used to come last, after Desktop, Documents and Downloads, under one global cap of
-    4000 files, so a big ~/Documents used the cap up and a string that is in the working folder came back as no match
-    with only `truncated: true`. Now each call has a time and size budget (`SEARCH_SECONDS`, `MAX_SEARCH_BYTES`), and
-    a search that stopped early says `complete: false` and where it stopped, so no match is never read as absence.
+    beta.4: with no path it used to walk Desktop, Documents and Downloads before the working folder, under one global
+    cap of 4000 files, so a big ~/Documents used the cap up and a string that is in the working folder came back as no
+    match with only `truncated: true`. Now (the coordinator's decision, following Claude Code) the default is the
+    working folder alone; elsewhere is searched by passing `path`. Each call has a time and size budget
+    (`SEARCH_SECONDS`, `MAX_SEARCH_BYTES`), and a search that stopped early says `complete: false` and where it
+    stopped, so no match is never read as absence.
 
     ripgrep, when installed, only lists candidate files faster (`_rg_candidates`); every file is still judged and read
     here exactly as the walk's are (`_search_file`), so the read rules are the same whichever lists them."""
@@ -650,10 +652,10 @@ class SearchFilesExecutor:
                 return _refusal(exc)
             if not tops[0].exists():
                 return {"ok": False, "error": f"not found: {_home_rel(tops[0])}"}
+        elif base is not None:
+            tops = [base]                                    # the working folder only, as Claude Code's Grep
         else:
-            # The working folder first (where "the code" or "the project" is), then the rest of what is readable.
-            tops = ([base] if base is not None and any(workspace_paths._contained(base, r) for r in roots) else [])
-            tops += [r for r in roots if r not in tops]
+            return {"ok": False, "error": "there is no working folder to search; pass path (e.g. ~/Documents)"}
         result = await asyncio.to_thread(_search, query, glob, tops, roots, app_data, own)
         return {"ok": True, "query": query, **({"glob": glob} if glob else {}), **result}
 
@@ -827,6 +829,8 @@ def _search(query: str, glob: str | None, tops: list[Path], roots, app_data, own
         out["note"] = (f"stopped after {files} files under {_home_rel(where)} (this call's time/size budget)"
                        + (f"; not searched: {', '.join(left)}" if left else "")
                        + ". No match here is not evidence of absence; pass a narrower path or a glob.")
+    elif not matches:
+        out["note"] = (f"searched only {', '.join(out['searched'])}; pass path to search elsewhere.")
     return out
 
 

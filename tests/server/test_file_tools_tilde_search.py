@@ -5,8 +5,8 @@
    the usual containment check accepts or refuses the result.
 2. search_files walked Desktop, Documents and Downloads before the working folder under one global file cap, so a
    large ~/Documents used the cap up and a string that exists in the working folder came back as no match, with only
-   `truncated: true`. Now (as Claude Code's Grep) it takes `path` and `glob`, searches the working folder first, is
-   bounded by a time/size budget, and says `complete: false` with a note when it stopped early.
+   `truncated: true`. Now (as Claude Code's Grep) it takes `path` and `glob`, searches only the working folder when
+   no path is given, is bounded by a time/size budget, and says `complete: false` with a note when it stopped early.
 """
 import stat
 from pathlib import Path
@@ -97,7 +97,7 @@ def _fill_documents(home, n=30):
         (docs / f"f{i:03}.txt").write_text("nothing here\n" * 50)
 
 
-async def test_search_finds_the_working_folder_first_however_big_documents_is(env, monkeypatch):
+async def test_search_finds_the_working_folder_however_big_documents_is(env, monkeypatch):
     _fill_documents(env)
     (env / "ws/deep").mkdir()
     (env / "ws/deep/code.py").write_text("x = 1\nNEEDLE_42 = 2\n")
@@ -106,8 +106,7 @@ async def test_search_finds_the_working_folder_first_however_big_documents_is(en
     out = await file_tools.SearchFilesExecutor().execute({"query": "NEEDLE_42"})
     assert out["ok"] is True, out
     assert [(m["path"], m["line"]) for m in out["matches"]] == [("~/ws/deep/code.py", 2)], out
-    assert out["searched"][0] == "~/ws"
-    assert out["complete"] is False and "not evidence of absence" in out["note"], out
+    assert out["searched"] == ["~/ws"] and out["complete"] is True, out
 
 
 async def test_a_stopped_search_says_so_and_names_where(env, monkeypatch):
@@ -119,10 +118,13 @@ async def test_a_stopped_search_says_so_and_names_where(env, monkeypatch):
     assert "~/Documents" in out["note"] and "not evidence of absence" in out["note"] and "path" in out["note"]
 
 
-async def test_a_finished_search_is_complete(env):
+async def test_a_finished_search_with_no_match_names_the_one_folder_it_searched(env):
     out = await file_tools.SearchFilesExecutor().execute({"query": "absent-string"})
     assert out["ok"] is True and out["matches"] == [] and out["complete"] is True and out["truncated"] is False
-    assert "note" not in out
+    assert out["searched"] == ["~/ws"]
+    assert out["note"] == "searched only ~/ws; pass path to search elsewhere.", out
+    found = await file_tools.SearchFilesExecutor().execute({"query": "hello"})
+    assert found["complete"] is True and "note" not in found, found
 
 
 async def test_path_narrows_the_search(env):
@@ -154,16 +156,21 @@ async def test_glob_filters_by_name(env):
     assert [m["path"] for m in both["matches"]] == ["~/ws/a.py", "~/ws/c.ts"], both
 
 
-async def test_default_search_still_covers_the_other_readable_folders_once(env):
+async def test_default_search_is_the_working_folder_only(env):
+    """As Claude Code's Grep: no path, the working folder; Desktop is searched only when asked for by path."""
     (env / "Desktop/d.txt").write_text("needle on the desktop\n")
     (env / "ws/w.txt").write_text("needle in ws\n")
+    (env / "ws/v.txt").write_text("needle again\n")
     out = await file_tools.SearchFilesExecutor().execute({"query": "needle"})
-    assert [m["path"] for m in out["matches"]] == ["~/ws/w.txt", "~/Desktop/d.txt"], out
+    assert [m["path"] for m in out["matches"]] == ["~/ws/v.txt", "~/ws/w.txt"], out
+    assert out["searched"] == ["~/ws"]
     again = await file_tools.SearchFilesExecutor().execute({"query": "needle"})
     assert again == out                                            # deterministic
+    desk = await file_tools.SearchFilesExecutor().execute({"query": "needle", "path": "~/Desktop"})
+    assert [m["path"] for m in desk["matches"]] == ["~/Desktop/d.txt"], desk
 
 
-async def test_a_working_folder_inside_documents_is_not_searched_twice(env, monkeypatch):
+async def test_a_working_folder_inside_documents_is_searched_alone(env, monkeypatch):
     inner = env / "Documents/proj"
     inner.mkdir()
     (inner / "x.txt").write_text("needle\n")
@@ -174,8 +181,10 @@ async def test_a_working_folder_inside_documents_is_not_searched_twice(env, monk
         return inner
     monkeypatch.setattr(settings_service, "workspace_dir", folder)
     monkeypatch.setattr(settings_service, "workspace_dir_for_run", folder)
+    (env / "Documents/y.txt").write_text("needle\n")
     out = await file_tools.SearchFilesExecutor().execute({"query": "needle"})
     assert [m["path"] for m in out["matches"]] == ["~/Documents/proj/x.txt"], out
+    assert out["searched"] == ["~/Documents/proj"]
 
 
 # ── ripgrep, when installed: a candidate lister only; every file is still judged and read by Arslan ──────────────
