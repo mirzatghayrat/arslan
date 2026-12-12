@@ -232,6 +232,8 @@
   "when: string required"
  ],
  "search_files": [
+  "glob: string",
+  "path: string",
   "query: string required"
  ],
  "ssh_probe": [

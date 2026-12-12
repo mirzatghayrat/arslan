@@ -504,6 +504,9 @@ STARTERS = {
     "server/mcp/session.py": (1, "MCP servers: an installed one under the capability profile; a hand-added one "
                                  "with no profile (the user's own configuration)"),
     "server/mcp/spawn_env.py": (1, "the user's login shell, to read PATH: no profile (the user's own rc files)"),
+    "server/registry/file_tools.py": (1, "ripgrep for search_files (#1297): a fixed argv with --no-config, run in the "
+                                         "searched folder outside the sandbox as Arslan's own reads are; every hit is "
+                                         "re-checked by the walk's rules and read through read_checked"),
     "server/registry/hands_tools.py": (2, "Hands' AppleScript, Shortcuts and `open -a`: no profile, a card each"),
     "server/services/agent_browser.py": (1, "Arslan's own browser (the MCP, then Chromium's own sandbox)"),
     "server/services/artifact_validation.py": (1, "a fixed inspector: the computation profile"),
