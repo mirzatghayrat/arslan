@@ -751,6 +751,12 @@ async def mode_for(conversation_id: str | None, *, check_save: bool = False) -> 
     return Mode("ask" if reason else chosen, chosen, reason, undo_off=undo_off)
 
 
+#: #1266, audit P2 on #1270 (b): the file tools' write card being asked is for a write over a file undo can't put back
+#: (`tool_gates.NO_UNDO`): `command_confirm` asks it this time only (`once_only`), which neither the mode, a grant nor a
+#: rule answers (`hard_rules.never_auto`, `_find_standing`); set by the gate around that card only.
+NO_UNDO_WRITE: ContextVar[bool] = ContextVar("permissions_no_undo_write", default=False)
+
+
 def _tell_windows(conversation_id: str, undo_off: bool) -> None:
     """#1266, audit P2 on #1270 (a): a save-checking read runs before the change it is for (a write's card, the command
     gate), so the windows open on the conversation hear that undo is off (or back) then, and show the notice before

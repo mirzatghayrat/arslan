@@ -15,6 +15,7 @@ from server.orchestrator import command_gate, tool_gates, tool_loop
 from server.orchestrator.turn_state import ToolTurn
 from server.services import checkpoints, execution_context, permissions, run_registry
 from tests.server.test_1266_undo_and_writes import CONV, _fresh, _set  # noqa: F401 — the shared fixture
+from tests.server.test_s5a_permission_modes import Asker
 
 _RUN = 6650
 
@@ -36,35 +37,29 @@ def windows():
     run_registry.detach_sink(CONV, log.sink)
 
 
-async def _write(monkeypatch, tool: str, args: dict, log: _Log | None = None):
+async def _write(monkeypatch, tool: str, args: dict, log: _Log | None = None, *, own: bool = False):
+    """The write through the real gate, the real card path (`command_confirm.Confirmations.workspace_write`, then
+    `permissions.decide`) and the real file tool (review round 1, B1/B2: a stubbed card and executor hid both). The
+    card surface records each card and answers no."""
     async def chose():
-        return False                    # a folder the user chose, not Arslan's own
+        return own                      # False: a folder the user chose, not Arslan's own
     monkeypatch.setattr(tool_gates, "_writing_in_own_folder", chose)
-    ran = []
-
-    class _Stub:
-        async def execute(self, a):
-            ran.append(a)
-            if log is not None:
-                log.events.append(("change", a.get("path")))
-            return {"ok": True, "path": a.get("path")}
-    monkeypatch.setitem(tool_loop.EXECUTORS, tool, _Stub())
-    asked = []
+    from server.services import command_confirm
+    ladder = command_confirm.Confirmations(CONV)
 
     async def card(action, path):
-        asked.append(path)
-        return False
+        if log is not None:
+            log.events.append(("card", path))
+        return await ladder.workspace_write(action, path)
 
     async def resolve():
         return [{"key": tool, "description": "write"}]
-
-    async def window(req):
-        raise AssertionError("no permissions card here")
-    with permissions.asking_with(window):
-        await tool_loop._run_tool(tool, args, "{}", ToolTurn(
+    asker = Asker()
+    with permissions.asking_with(asker):
+        result = await tool_loop._run_tool(tool, args, "{}", ToolTurn(
             resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[],
             confirm_workspace_write=card, conversation_id=CONV))
-    return asked, ran
+    return [f.get("path") or f.get("detail") for f in asker.frames], asker.frames, result
 
 
 def _over_the_cap(monkeypatch):
@@ -75,68 +70,99 @@ def _over_the_cap(monkeypatch):
 
 def _existing(tmp_path):
     work = tmp_path / "work"
-    (work / "lnk").symlink_to(work / "gone")                            # a broken link counts as existing
+    (work / "lnk").symlink_to(work / "c")                               # a link: the file it names is replaced
     return [("write_file", {"path": "a", "content": "x"}),
             ("write_file", {"path": str(work / "b"), "content": "x"}),
             ("write_file", {"path": "./sub/../c", "content": "x"}),
             ("write_file", {"path": "lnk", "content": "x"}),
-            ("edit_file", {"path": "a", "old_string": "a", "new_string": "z"})]
+            ("edit_file", {"path": "a", "old_string": "a", "new_string": "z"}),
+            # review round 1, B2: spelled as the tool reads it, not as `Path.expanduser` does
+            ("write_file", {"path": " a", "content": "x"}), ("write_file", {"path": "a ", "content": "x"}),
+            ("write_file", {"path": "a\n", "content": "x"}), ("write_file", {"path": "\ta", "content": "x"}),
+            ("edit_file", {"path": " a", "old_string": "a", "new_string": "z"}),
+            ("edit_file", {"path": "missing/../a", "old_string": "a", "new_string": "z"})]
 
 
 @pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
-async def test_b_with_no_undo_a_write_over_an_existing_file_asks(monkeypatch, tmp_path, chosen):
+async def test_b_with_no_undo_a_write_over_an_existing_file_asks_a_card_the_mode_cant_answer(
+        monkeypatch, tmp_path, chosen):
     await _set(CONV, chosen)
     _over_the_cap(monkeypatch)
     (tmp_path / "work" / "sub").mkdir()
     for tool, args in _existing(tmp_path):
         checkpoints._reset_for_tests()
         with execution_context.bind_run(_RUN):
-            asked, ran = await _write(monkeypatch, tool, args)
-        assert asked == [args["path"]] and ran == [], (tool, args)
+            asked, frames, result = await _write(monkeypatch, tool, args)
+        assert len(frames) == 1 and result.get("ok") is not True, (tool, args, result)
+        assert frames[0]["options"] == ["once"], (tool, args)                         # nothing remembered
+        assert [(tmp_path / "work" / n).read_text() for n in "abc"] == ["a", "b", "c"], (tool, args)   # unchanged
+        assert permissions.NO_UNDO_WRITE.get() is False
 
 
 @pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
-async def test_b_with_no_undo_a_new_file_is_written_with_no_card(monkeypatch, chosen):
+async def test_b_a_grant_for_the_folder_doesnt_answer_it(monkeypatch, tmp_path, chosen):
+    """A conversation grant to write in the folder (from an earlier card) doesn't stand for a write undo can't undo."""
+    from server.services import permission_store
+    from server.db import session as db_session
+    await _set(CONV, chosen)
+    async with db_session.AsyncSessionLocal() as db:
+        await permission_store.add_grant(db, CONV, None, "workspace_write", str(tmp_path / "work"))
+        await db.commit()
+    _over_the_cap(monkeypatch)
+    with execution_context.bind_run(_RUN):
+        asked, frames, result = await _write(monkeypatch, "write_file", {"path": "a", "content": "x"})
+    assert len(frames) == 1 and (tmp_path / "work" / "a").read_text() == "a"
+
+
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_b_with_no_undo_a_new_file_is_written_with_no_card(monkeypatch, tmp_path, chosen):
     await _set(CONV, chosen)
     _over_the_cap(monkeypatch)
     with execution_context.bind_run(_RUN):
-        asked, ran = await _write(monkeypatch, "write_file", {"path": "new.txt", "content": "x"})
-    assert asked == [] and len(ran) == 1
+        asked, frames, result = await _write(monkeypatch, "write_file", {"path": "new.txt", "content": "x"})
+    assert frames == [] and (tmp_path / "work" / "new.txt").read_text() == "x"
 
 
 @pytest.mark.parametrize("reason", ["other_volume", "low_disk"])
-async def test_b_another_volume_or_low_disk_asks_too(monkeypatch, reason):
+async def test_b_another_volume_or_low_disk_asks_too(monkeypatch, tmp_path, reason):
     await _set(CONV, "ask_risky")
     if reason == "other_volume":
         monkeypatch.setattr(checkpoints, "_same_volume", lambda a, b: False)
     else:
         monkeypatch.setattr(checkpoints, "_free_bytes", lambda p: 0)
     with execution_context.bind_run(_RUN):
-        asked, ran = await _write(monkeypatch, "write_file", {"path": "a", "content": "x"})
-    assert asked == ["a"] and ran == []
+        asked, frames, result = await _write(monkeypatch, "write_file", {"path": "a", "content": "x"})
+    assert len(frames) == 1 and (tmp_path / "work" / "a").read_text() == "a"
 
 
-async def test_b_with_undo_a_write_over_an_existing_file_asks_nothing(monkeypatch):
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_b_with_undo_a_write_over_an_existing_file_asks_nothing(monkeypatch, tmp_path, chosen):
     """Row 5 unchanged where the folder is saved."""
-    await _set(CONV, "ask_risky")
+    await _set(CONV, chosen)
     with execution_context.bind_run(_RUN):
-        asked, ran = await _write(monkeypatch, "write_file", {"path": "a", "content": "x"})
-    assert asked == [] and len(ran) == 1
+        asked, frames, result = await _write(monkeypatch, "write_file", {"path": "a", "content": "x"})
+    assert frames == [] and (tmp_path / "work" / "a").read_text() == "x"
 
 
-async def test_b_a_save_check_that_fails_asks(monkeypatch):
+async def test_b_a_save_check_that_fails_asks(monkeypatch, tmp_path):
     async def broken(*a, **k):
         raise OSError("stand-in read error")
     await _set(CONV, "ask_risky")
     monkeypatch.setattr(checkpoints, "save_blocked", broken)
     with execution_context.bind_run(_RUN):
-        asked, ran = await _write(monkeypatch, "write_file", {"path": "a", "content": "x"})
-    assert asked == ["a"] and ran == []
+        asked, frames, result = await _write(monkeypatch, "write_file", {"path": "a", "content": "x"})
+    assert len(frames) == 1 and (tmp_path / "work" / "a").read_text() == "a"
 
 
-def test_b_a_path_that_cant_be_read_counts_as_existing(tmp_path):
-    assert tool_gates._names_a_file(tmp_path, "a\0b") is True
-    assert tool_gates._names_a_file(tmp_path, "nothing-here") is False
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_b_a_broken_link_is_a_new_file(monkeypatch, tmp_path, chosen):
+    """The tool writes where the link points; nothing is there, so undo would only remove what it makes."""
+    await _set(CONV, chosen)
+    _over_the_cap(monkeypatch)
+    (tmp_path / "work" / "lnk").symlink_to(tmp_path / "work" / "gone")
+    with execution_context.bind_run(_RUN):
+        asked, frames, result = await _write(monkeypatch, "write_file", {"path": "lnk", "content": "x"})
+    assert frames == [] and (tmp_path / "work" / "gone").read_text() == "x"
 
 
 # ── (a) the notice is on screen before the first change ────────────────────────────────────────────────────────────
@@ -144,6 +170,13 @@ def test_b_a_path_that_cant_be_read_counts_as_existing(tmp_path):
 async def test_a_the_window_hears_before_the_first_write(monkeypatch, windows):
     await _set(CONV, "ask_risky")
     _over_the_cap(monkeypatch)
+    real = tool_loop.EXECUTORS["write_file"]
+
+    class _Logged:
+        async def execute(self, a):
+            windows.events.append(("change", a.get("path")))
+            return await real.execute(a)
+    monkeypatch.setitem(tool_loop.EXECUTORS, "write_file", _Logged())
     with execution_context.bind_run(_RUN):
         await _write(monkeypatch, "write_file", {"path": "new.txt", "content": "x"}, windows)
     assert windows.events == [("frame", True), ("change", "new.txt")]
@@ -188,3 +221,39 @@ async def test_a_a_window_that_breaks_never_stops_the_change(monkeypatch):
     monkeypatch.setattr(run_registry, "make_emit", broken)
     with execution_context.bind_run(_RUN):
         assert (await permissions.mode_for(CONV, check_save=True)).undo_off is True
+
+
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_a_a_write_in_arslans_own_folder_hears_first(monkeypatch, tmp_path, windows, chosen):
+    """Review round 1, A2: Arslan's own folder asks no card, but the windows still hear before the change."""
+    await _set(CONV, chosen)
+    _over_the_cap(monkeypatch)
+    with execution_context.bind_run(_RUN):
+        await _write(monkeypatch, "write_file", {"path": "new.txt", "content": "x"}, windows, own=True)
+    assert windows.events[:1] == [("frame", True)]
+
+
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_a_a_command_let_out_of_the_sandbox_hears_before_its_card(monkeypatch, tmp_path, windows, chosen):
+    """Review round 1, A1: the card that leaves the sandbox (Full access answers it unseen) reads the save first."""
+    from server.services import command_confirm
+    await _set(CONV, chosen)
+    _over_the_cap(monkeypatch)
+
+    async def run_folder():
+        return tmp_path / "work"
+    monkeypatch.setattr(command_gate, "run_folder", run_folder)
+    asker = Asker()
+    with execution_context.bind_run(_RUN), permissions.asking_with(asker):
+        await command_confirm.Confirmations(CONV).command("echo x > a", [], sandbox="outside")
+    assert windows.events == [("frame", True)]
+
+
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_b_write_file_through_a_missing_folder_and_back(monkeypatch, tmp_path, chosen):
+    """write_file makes missing folders: `missing/../a` is `a`, which exists."""
+    await _set(CONV, chosen)
+    _over_the_cap(monkeypatch)
+    with execution_context.bind_run(_RUN):
+        asked, frames, result = await _write(monkeypatch, "write_file", {"path": "missing/../a", "content": "x"})
+    assert (tmp_path / "work" / "a").read_text() == "a" and len(frames) == 1, (result, frames)

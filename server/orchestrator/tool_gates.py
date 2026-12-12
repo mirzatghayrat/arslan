@@ -53,7 +53,12 @@ async def _writing_in_own_folder() -> bool:
         return False
 
 
-async def _undo_covers_writes(conversation_id: str | None, path: str, attended: bool) -> bool:
+#: `_undo_covers_writes`'s answers: undo covers the write (no card); the card asks as before; or the card asks because
+#: the write would replace a file undo can't put back (#1266, audit P2 on #1270 (b)): then the mode can't answer it.
+COVERED, ASK, NO_UNDO = "covered", "ask", "no_undo"
+
+
+async def _undo_covers_writes(conversation_id: str | None, tool_key: str, args: dict, attended: bool) -> str:
     """#1266 row 5 (the user's decision of 2026-12-12; in auto mode Claude Code doesn't ask): in "Ask only when risky"
     and Full access the file tools' write in the working folder asks no card, as undo covers it (`checkpoints`). The
     mode as it runs is read (`Mode.mode`), so a fallback that holds ("Asking every step for now": the sandbox off, home
@@ -61,44 +66,67 @@ async def _undo_covers_writes(conversation_id: str | None, path: str, attended: 
     ask (`attended`): with nobody to ask the write in the user's folder stays refused and listed (SECURITY.md, S1 U14
     b), since the run's own folder and the one the file tools write in differ there. Not in "Ask every step" or plan
     mode. Read with the save checked, as the write's own card did. A write let through writes its ledger row, decided by
-    the mode, as `decide` did for it before. Unknown counts as no.
+    the mode, as `decide` did for it before. Unknown counts as ASK.
 
     Where undo can't save the folder (over the file or size cap, another volume, low disk, or the save failed: #1266,
-    audit P2 on #1270), a write over a file that exists isn't covered, so it asks its card, as main did there (it
-    fell back to "Ask every step"); a new file is covered (nothing of the user's is lost: undo would only remove it).
-    Claude Code keeps each file its edit tools change whatever the project's size; that per-file undo is a follow-up."""
+    audit P2 on #1270 (b)), a write over something that exists isn't covered: NO_UNDO, a card the mode doesn't answer
+    (`permissions.NO_UNDO_WRITE`), in both modes, until per-file undo covers it (#1284, as Claude Code's checkpoints
+    keep each file its edit tools change). A new file is covered (undo would only remove it). Whether it exists is read
+    on the path the tool itself writes (`file_tools._pinned`: no `~`, whitespace and `missing/..` as it reads them)."""
     from server.services import background_jobs, checkpoints, execution_context, permissions
     if not attended or permissions.current_asker() is None:
-        return False
+        return ASK
     try:
         state = await permissions.mode_for(conversation_id, check_save=True)
         if state.mode not in ("ask_risky", "full_access"):
-            return False
+            return ASK
         root = await _workspace_root_or_none()
         if root is None:
-            return False
-        if await checkpoints.save_blocked(execution_context.current_run_id(), root) and _names_a_file(root, path):
-            return False
+            return ASK
+        try:
+            blocked = await checkpoints.save_blocked(execution_context.current_run_id(), root)
+        except Exception:  # noqa: BLE001 — a save that can't be checked counts as not saved (the notice says so too)
+            blocked = True
+        if blocked and await _writes_over_something(tool_key, args):
+            return NO_UNDO
     except Exception:  # noqa: BLE001 — fails closed: the write asks its card
-        return False
+        return ASK
     await permissions.record_standing(
-        permissions.Request(kind="workspace_write", target=str(root) if root else "*", detail=path,
-                            title=f"Let Arslan write in {root.name if root else 'the workspace'}?"),
+        permissions.Request(kind="workspace_write", target=str(root), detail=str(args.get("path") or ""),
+                            title=f"Let Arslan write in {root.name}?"),
         permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()), by="mode")
-    return True
+    return COVERED
 
 
-def _names_a_file(root, path: str) -> bool:
-    """Whether the file tools' `path` (relative to the working folder, `~` or absolute) names something that exists: a
-    link too, a broken one included. A path that can't be read counts as yes (the write asks)."""
+async def _writes_over_something(tool_key: str, args: dict) -> bool:
+    """Whether the path the file tool will write (resolved as the tool resolves it: `file_tools._pinned`) holds
+    something now: a file, a link (a broken one too). A path it can't resolve or read counts as yes (the card asks; the
+    tool refuses on its own if it must)."""
+    from server.registry import file_tools
+    from server.services import root_pin
+    _root, _walk, pin, path, err = await file_tools._pinned(args, for_write=True,
+                                                            make_parents=tool_key == "write_file")
     try:
-        target = Path(path).expanduser()
-        os.lstat(target if target.is_absolute() else Path(root) / target)
+        if err is not None or path is None:
+            return True
+        os.lstat(path)
+        return True
     except FileNotFoundError:
         return False
-    except (OSError, ValueError, RuntimeError):     # `os.path.lexists` would read these as "no file"
+    except (OSError, ValueError, RuntimeError):
         return True
-    return True
+    finally:
+        root_pin.release([pin] if pin is not None else [])
+
+
+async def _note_undo(conversation_id: str | None) -> None:
+    """#1266, audit P2 on #1270 (a): a write in Arslan's own folder asks no card, but the save-checking read still runs
+    before it, so the windows hear that undo is off before the change (`permissions._tell_windows`)."""
+    from server.services import permissions
+    try:
+        await permissions.mode_for(conversation_id, check_save=True)
+    except Exception:  # noqa: BLE001 — a notice never stops the write
+        pass
 
 
 async def _workspace_root_or_none():
@@ -341,8 +369,12 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
     # does not ask. A folder the user chose still asks once per session, because that
     # folder holds the user's own files, in "Ask every step" (and with home as the folder): #1266 row 5, undo covers
     # it in the default mode and Full access.
-    if not await _writing_in_own_folder() and not await _undo_covers_writes(
-            conversation_id, str(args.get("path") or ""), attended=confirm_workspace_write is not None):
+    own_folder = await _writing_in_own_folder()
+    if own_folder:
+        await _note_undo(conversation_id)
+    covered = COVERED if own_folder else await _undo_covers_writes(
+        conversation_id, tool_key, args, attended=confirm_workspace_write is not None)
+    if covered != COVERED:
         if confirm_workspace_write is None:
             from server.services import permissions
             error = "writing to the workspace needs your permission, which is not available on this channel"
@@ -353,7 +385,12 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
                     title=f"Let Arslan write in {root.name if root else 'the workspace'}?"), conversation_id)
             result = {"ok": False, "error": error}
             return result
-        granted = await confirm_workspace_write(tool_key, str(args.get("path") or ""))
+        from server.services import permissions
+        no_undo = permissions.NO_UNDO_WRITE.set(covered == NO_UNDO)
+        try:
+            granted = await confirm_workspace_write(tool_key, str(args.get("path") or ""))
+        finally:
+            permissions.NO_UNDO_WRITE.reset(no_undo)
         if not granted:
             result = {"ok": False, "error": _declined("user declined workspace write access", "writing to the workspace")}
             return result
