@@ -127,7 +127,8 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
             finally:
                 # 0.1.63 S3: how the run left its folder, however it ended, while its id is bound.
                 await checkpoints.finish(recorder.run_id)
-                # SBX-3 §1a: the run's own temp folder goes with it, unless a process it started is left.
+                # SBX-3 §1a: the run's own temp folder goes with it, unless a process it started is left (#1263: also
+                # one that left its group, `run_temp._Uses`).
                 run_temp.finish(recorder.run_id)
 
     task = asyncio.create_task(run())
