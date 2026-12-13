@@ -127,6 +127,8 @@ async def _after_outside_content(monkeypatch, command, *, asker=None, available=
                                  outside_grant=False, **args):
     monkeypatch.setattr(command_sandbox, "available", lambda: available)
     if outside_grant:                           # "In this conversation" on an outside card (S4a)
+        from tests.server.pre_d2 import outside_grants_read_as_before_d2      # D2: read as before (pre_d2.py)
+        outside_grants_read_as_before_d2(monkeypatch)
         from server.db import session as db_session
         async with db_session.AsyncSessionLocal() as db:
             await permission_store.add_grant(db, "c1", "", "outside", "*", call_id="card-1")

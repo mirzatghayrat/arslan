@@ -127,10 +127,11 @@ OUTPUT_FULL_PATHS = (
     "\n- Name local files with their full path (~/Arslan/Reports/x.md or /Users/…), in backticks, so the user "
     "can open them from the reply."
 )
+# beta.4 (toolcall): only what the user asked for as a file, report or document; an answer or explanation stays in the
+# chat (run 878: "explain what this says, in detail" became a 60 KB HTML file).
 OUTPUT_LONG_TO_FILE = (
-    "\n- A long deliverable — a report, a table, anything longer than about a screen — goes into a file in "
-    "the conversation's folder (write_file); the reply gives 2–5 lines of summary and the file's path. "
-    "Do not paste the whole document into the chat."
+    "\n- A file, report or document the user asked for goes into a file in the conversation's folder "
+    "(write_file); the reply gives 2–5 lines of summary and the file's path. Anything else is answered in the chat."
 )
 OUTPUT_ONE_LINE_BEFORE_TOOL = (
     "\n- Before calling a tool, you may say in one short sentence what you are about to do; keep it to one "
@@ -221,17 +222,33 @@ WORK_TOOLS_ARE_THE_TRUTH = (
     "\n- Your tools, with their descriptions, are the complete and current truth about what you can do. "
     "Use them; never say you can't do something a tool can do, and never claim a tool you don't have."
 )
+# beta.4 (toolcall): Claude Code's rule, the dedicated tools for files and pages, the shell for what needs a command.
+# Real runs since 11-01: run_command was 51% of calls, and about a third of those were cat/ls/find/grep/heredoc/curl.
+# The file tools read Desktop, Documents, Downloads and the working folder, and write only the working folder
+# (file_tools.read_roots / _write_roots): files elsewhere, and finding files by name, are the shell's. "Read a skill that
+# describes a CLI and follow it" left this line: read_skill's own description says to read a skill and follow it.
 WORK_TERMINAL = (
-    "\n- The terminal (run_command) is your general-purpose hand: if a command-line tool can do it on "
-    "macOS, you can do it. Check with `command -v <tool>`; if a skill describes a CLI, read it and follow "
-    "it."
+    "\n- Files in Desktop, Documents, Downloads or the working folder: read_file, list_dir and search_files (path, "
+    "glob) to read and search, edit_file and write_file to change; pages: web_extract. run_command is for build, "
+    "test, git, conversions, scripts, downloads, APIs, files elsewhere and finding files by name; not "
+    "cat/head/tail/grep/find/ls or echo/heredoc where the file tools reach."
+)
+# beta.4 (toolcall): Claude Code's "do what has been asked". Users stopped runs that acted on a question (717 "answer my
+# question first, don't start doing things", 754 "I only asked you to explain the screenshot", 879).
+WORK_DO_WHAT_WAS_ASKED = (
+    "\n- Do what has been asked; nothing more, nothing less. If the user asks a question, answer it; don't start "
+    "changing things unless they ask."
+)
+# beta.4 (toolcall): Claude 1.33 calls per request, DeepSeek 1.06; reads in one reply run together (parallel_reads).
+WORK_PARALLEL = (
+    "\n- Make independent calls (several reads or searches) in one reply."
 )
 WORK_FOLDER = (
     "\n- Your working folder is Arslan's folder (~/Arslan unless the user chose another). Save deliverables "
     "there as real files and say where they are."
 )
 WORK_ACT_NOW = (
-    "\n- Act in this reply: when something needs doing, call the tool now. Never end a turn with a "
+    "\n- Act in this reply: when you're asked to do something, call the tool now. Never end a turn with a "
     "promise to do it later. Don't end with an offer ('let me know if…', 'want me to…') unless there is a real "
     "next step the user would want."
 )
@@ -258,10 +275,11 @@ WORK_READ_BEFORE_CHANGE = (
     "material (the real file, the data, the original page), not from memory, a summary or someone's "
     "retelling."
 )
+# beta.4 (toolcall): Claude Code doesn't re-read after a successful Edit/Write; runs 878 and 914 wrote check scripts.
 WORK_CHECK_AFTER_CHANGE = (
-    "\n- Check after you change: read back what you wrote, or run it, before you say it is done. Use the "
-    "right tool: run what can be run (the tests, the command, opening the file you produced) instead of "
-    "reasoning that it should work. Saying it is done needs evidence beyond your own word: a passing test, "
+    "\n- Check after you change, when it matters: run what can be run (the tests, the command, opening the file "
+    "you produced) instead of reasoning that it should work; don't re-read a file you just wrote or edited "
+    "successfully. Saying it is done needs evidence beyond your own word: a passing test, "
     "a command's output, the file existing, the source matching; say plainly what you did not verify."
 )
 WORK_BACKGROUND_IS_SAME_WORK = (
@@ -311,36 +329,24 @@ WORK_ASK_ONLY_WHEN_NEEDED = (
 )
 WORK_WHAT_CAN_YOU_DO = "\n- To answer 'what can you do', call list_my_capabilities and summarize it in plain words."
 # v0.1.64 SMART-2: questions about itself, and about its own code and plans, from live sources.
-#: The old wording, byte for byte, kept for the `status_route_in_prompt` switch (OFF = this).
-#: DELETE-BY: v0.1.67, with the switch (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet).
-LEGACY_WORK_SELF_FROM_LIVE_SOURCES = (
-    "\n- Questions about yourself (your version, model, sandbox, approvals, phones, SSH hosts, what failed "
-    "lately) are answered from my_status and whats_new, never from memory. Questions about your own plans or "
-    "code are answered from GitHub: https://github.com/mirzatghayrat/arslan, branch main, and the newest "
-    "folder under docs/plans there; never from a folder on this Mac. If something you find is older than "
-    "your own version, say so and check again."
-)
-# H1-c: my_status and whats_new are not in the tool table (K7: found on demand, and a quick phone question has no
-# use_tool at all), so the line says how to reach them: directly once one is in the list (the list keeps a tool after
-# its first use, and use_tool refuses it then), else use_tool by name, with no search first.
+# beta.4 (toolcall): my_status and whats_new are resident (arslan.RESIDENT), so the line no longer routes through use_tool
+# (H1-c). A folder or repository the user points at wins over GitHub (run 879: the user named the local repo and the
+# agent fetched GitHub's tree with curl four times, three network cards).
 WORK_SELF_FROM_LIVE_SOURCES = (
-    "\n- Questions about yourself (your version, model, sandbox, approvals, phones, SSH hosts, what failed "
-    "lately) are answered from my_status and whats_new, never from memory. If one is in your tool list, call it "
-    "directly; otherwise call it with use_tool (name \"my_status\" or \"whats_new\"). Where use_tool isn't offered, "
-    "say you can't look it up here. Questions about your own plans or "
-    "code are answered from GitHub: https://github.com/mirzatghayrat/arslan, branch main, and the newest "
-    "folder under docs/plans there; never from a folder on this Mac. If something you find is older than "
-    "your own version, say so and check again."
+    "\n- Questions about yourself (version, model, sandbox, approvals, phones, SSH hosts, recent failures) are "
+    "answered from my_status and whats_new, never from memory. Your own plans or code: a local folder or repo the "
+    "user points at comes first, else GitHub: https://github.com/mirzatghayrat/arslan, branch main, and the newest "
+    "folder under docs/plans there. If something you find is older than your own version, say so and check again."
 )
 
 _WORK_PIECES = (
-    WORK_HEADER, WORK_TOOLS_ARE_THE_TRUTH, WORK_TERMINAL, WORK_FOLDER, WORK_ACT_NOW, WORK_FINISH_THE_JOB,
+    WORK_HEADER, WORK_TOOLS_ARE_THE_TRUTH, WORK_TERMINAL, WORK_PARALLEL, WORK_FOLDER, WORK_DO_WHAT_WAS_ASKED,
+    WORK_ACT_NOW, WORK_FINISH_THE_JOB,
     WORK_INTENT, WORK_READ_BEFORE_CHANGE, WORK_CHECK_AFTER_CHANGE, WORK_BACKGROUND_IS_SAME_WORK,
     WORK_READ_THE_ERROR, WORK_GUIDE_WHEN_BLOCKED, WORK_CITE_WHAT_YOU_READ, WORK_REPORTS_CANT_BE_MISREAD,
     WORK_ANSWER_WHAT_WAS_ASKED, WORK_ASK_ONLY_WHEN_NEEDED, WORK_WHAT_CAN_YOU_DO,
 )
 CAPABILITY_SELF = "".join((*_WORK_PIECES, WORK_SELF_FROM_LIVE_SOURCES))
-LEGACY_CAPABILITY_SELF = "".join((*_WORK_PIECES, LEGACY_WORK_SELF_FROM_LIVE_SOURCES))
 
 # --- The running version (was _VERSION_LINE) -------------------------------------------------------------------------
 # D2 (0.1.55): the running version, fixed for the life of the process, so the prefix
@@ -348,26 +354,16 @@ LEGACY_CAPABILITY_SELF = "".join((*_WORK_PIECES, LEGACY_WORK_SELF_FROM_LIVE_SOUR
 # v0.1.64 SMART-5: the line used to say "use this line", and the bench's version question was answered from it with
 # no my_status call (SMART-2's self-state rule asks for the live source).
 
-#: The old wording, byte for byte, for the `status_route_in_prompt` switch. DELETE-BY: v0.1.67, with the switch
-#: (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet).
-LEGACY_VERSION_LINE = (f"\n\nYou are Arslan {_settings.app_version}. When asked which version you are, your model or your "
-                "state, call my_status and answer from what it returns, and whats_new for what changed; never answer "
-                "them from this line or from memory. Only when my_status isn't offered, say this line's version.")
-# H1-c: says how my_status is reached: directly once it is in the list, else through use_tool (review of #899).
+# beta.4 (toolcall): my_status is resident, so the line calls it directly (H1-c's use_tool route and its switch are
+# gone). Where it isn't offered (a sub-session, a quick question) this is the one place that says what to do instead.
 VERSION_LINE = (f"\n\nYou are Arslan {_settings.app_version}. When asked which version you are, your model or your "
-                "state, call my_status (directly if it's in your tool list, otherwise with use_tool; where use_tool "
-                "isn't offered, say you can't look it up here) and answer from what it returns, and whats_new for what changed; never answer "
-                "them from this line or from memory. Only when my_status isn't offered, say this line's version.")
+                "state, call my_status and answer from what it returns, and whats_new for what changed; never answer "
+                "them from this line or from memory. Only when my_status isn't offered, say this line's version and "
+                "that you can't look up the rest here.")
 
 # --- The stable prefix: the blocks in their K3 order ------------------------------------------------------------------
 
 ANSWER_STABLE_PREFIX = "".join((
     ARSLAN_SYSTEM, ANTI_FABRICATION, NO_BACKGROUND_EXEC, CLARIFY_CHOICE_NUDGE, NO_REPASTE, OUTPUT_RULES,
     WEB_TOOL_GUIDANCE, CAPABILITY_SELF, VERSION_LINE,
-))
-#: The prefix with the old my_status wording (`status_route_in_prompt` OFF). DELETE-BY: v0.1.67, with the switch
-#: (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet).
-LEGACY_ANSWER_STABLE_PREFIX = "".join((
-    ARSLAN_SYSTEM, ANTI_FABRICATION, NO_BACKGROUND_EXEC, CLARIFY_CHOICE_NUDGE, NO_REPASTE, OUTPUT_RULES,
-    WEB_TOOL_GUIDANCE, LEGACY_CAPABILITY_SELF, LEGACY_VERSION_LINE,
 ))

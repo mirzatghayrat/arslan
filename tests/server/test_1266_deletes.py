@@ -1091,3 +1091,42 @@ async def test_b_review_3_f2_a_dotdot_after_a_name_the_kernel_cant_go_through_li
         assert (outside / "dir4" / "f").read_text() == "x"
     finally:
         (outside / "locked").chmod(0o755)
+
+
+# ── #1279 (review 3 of design B, P3s 1, 2 and 7) ────────────────────────────────────────────────────────────────────
+
+def test_1279_hard_links_are_two_entries_as_rm_removes_both_names(tree):
+    """P3-1: `rm -f a b` with `a` and `b` two names of one file removes both names; the card listed `a` only (entries
+    were told apart by inode) and the click left `b`."""
+    work, outside = tree
+    (outside / "a").write_text("x")
+    os.link(outside / "a", outside / "b")
+    plan = od.resolve(f"rm -f {outside}/a {outside}/b", work, [work])
+    real = Path(os.path.realpath(outside))
+    assert plan.listed == (str(real / "a"), str(real / "b"))
+    result = od.carry_out(plan)
+    assert result["ok"] is True and not (outside / "a").exists() and not (outside / "b").exists(), result
+    # one path written twice is still one entry
+    (outside / "c").write_text("x")
+    assert od.resolve(f"rm -f {outside}/c {outside}/c", work, [work]).listed == (str(real / "c"),)
+
+
+@pytest.mark.parametrize("line", ["rmdir {v}", "rm -d {v}"])
+def test_1279_rmdir_of_a_full_folder_says_it_isnt_empty_not_partway(tree, line):
+    """P3-2: `rmdir` or `rm -d` on a folder that isn't empty deletes nothing; the step said it "stopped partway" and
+    that some of what it held may already be deleted."""
+    work, outside = tree
+    (outside / "victim" / "f").write_text("x")
+    result = od.carry_out(od.resolve(line.format(v=f"{outside}/victim"), work, [work]))
+    assert result["ok"] is False and "partway" not in result["stdout"] and "not empty" in result["stdout"], result
+    assert (outside / "victim" / "f").exists()
+
+
+def test_1279_an_entry_inside_one_deleted_before_it_is_reported_gone_with_it(tree):
+    """P3-7: `rm -rf p p/c` reported `p/c` as "a folder on its path changed"; it went with `p`."""
+    work, outside = tree
+    (outside / "victim" / "c").mkdir()
+    plan = od.resolve(f"rm -rf {outside}/victim {outside}/victim/c", work, [work])
+    result = od.carry_out(plan)
+    assert result["ok"] is True and "changed" not in result["stdout"] and not (outside / "victim").exists(), result
+    assert "already deleted with" in result["stdout"]

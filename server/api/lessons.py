@@ -91,5 +91,8 @@ async def delete_lesson(lesson_id: int):
         # JUDGE1: the judgments ledger's rows keyed to it (merge, conflict, applied) go too. The candidate side of a
         # question is never kept as text (judgment's `redact`), so no row elsewhere still holds this lesson's words.
         await db.execute(delete(Judgment).where(Judgment.ref == f"lesson:{lesson_id}"))
+        # T1b: and every turn kept for native replay whose status block carried it (its receipt names it)
+        from server.orchestrator import turn_replay
+        await turn_replay.forget(db, lessons=[lesson_id])
         await db.commit()
     return {"id": lesson_id, "deleted": True}

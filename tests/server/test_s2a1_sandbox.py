@@ -583,6 +583,8 @@ async def _after_outside_content(monkeypatch, command, *, asker=None, outside=Fa
     _seatbelt(monkeypatch)
     ex = _NetExec()
     if outside:                                # "In this conversation" on an outside card (S4a: stored)
+        from tests.server.pre_d2 import outside_grants_read_as_before_d2      # D2: read as before (pre_d2.py)
+        outside_grants_read_as_before_d2(monkeypatch)
         from server.db import session as db_session
         from server.services import permission_store
         async with db_session.AsyncSessionLocal() as db:

@@ -1,8 +1,8 @@
 /**
  * 0.1.51 P3: the run_command card's two sandbox questions, and the Advanced switch.
- * Leaving the sandbox is always said first in the card's 「风险」 row (SMART-8: the purpose leads the card); its
- * "In this conversation" (S4a) lets
- * every command of the conversation out, never "don't ask again for this kind of command".
+ * Leaving the sandbox is always said first in the card's 「风险」 row (SMART-8: the purpose leads the card). Since
+ * v0.1.66-beta.4 (the user's decision D2, as in Claude Code) that card answers for this one call only: no
+ * "In this conversation", even when a frame offers it.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
@@ -17,7 +17,7 @@ import AdvancedSection from "../components/settings/AdvancedSection";
 afterEach(() => cleanup());
 
 describe("RunCommandCard sandbox questions", () => {
-  it("asking to leave says so, and its \"In this conversation\" is for this conversation", () => {
+  it("asking to leave says so, and its yes is for this call only (D2)", () => {
     const onConfirm = vi.fn();
     render(<RunCommandCard callId="c1" pretty="mv ~/Downloads/a.png ~/Pictures/" summary={serverSummary("mv ~/Downloads/a.png ~/Pictures/")}
                            sandbox="outside" permKind="outside"
@@ -25,10 +25,10 @@ describe("RunCommandCard sandbox questions", () => {
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("runcmd.purpose.move");
     expect(screen.getByTestId("ask-risk-row").textContent).toMatch(/^runcmd\.risk\.outside/);
     expect(screen.getByTestId("runcmd-sandbox-note")).toHaveTextContent("runcmd.sandboxOutsideNote");
-    fireEvent.click(screen.getByTestId("runcmd-scope-conversation"));
+    expect(screen.queryByTestId("runcmd-scope-conversation")).toBeNull();
     fireEvent.click(screen.getByTestId("runcmd-run"));
     expect(screen.getByTestId("runcmd-run")).toHaveTextContent("runcmd.runOutside");
-    expect(onConfirm).toHaveBeenCalledWith("c1", "conversation");
+    expect(onConfirm).toHaveBeenCalledWith("c1", "once");
   });
 
   it("asking to leave the sandbox leads with what the command does, read by code; Arslan's reason follows in its own row (v0.1.66)", () => {
@@ -46,10 +46,10 @@ describe("RunCommandCard sandbox questions", () => {
     expect(screen.getByTestId("ask-risk-row")).toHaveAttribute("data-level", "irreversible");
   });
 
-  it("a background job's card offers this conversation too (S4a), and an ordinary card is unchanged", () => {
+  it("a background job's card is this call only too (D2), and an ordinary card is unchanged", () => {
     render(<RunCommandCard callId="c3" pretty="mv a b" summary={serverSummary("mv a b")} sandbox="outside" background permKind="outside"
                            options={["once", "conversation"]} onConfirm={vi.fn()} onCancel={vi.fn()} />);
-    expect(screen.getByTestId("runcmd-scope-conversation")).toBeInTheDocument();
+    expect(screen.queryByTestId("runcmd-scope-conversation")).toBeNull();
     cleanup();
     render(<RunCommandCard callId="c4" pretty="git status" summary={serverSummary("git status")} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("runcmd.purpose.git");

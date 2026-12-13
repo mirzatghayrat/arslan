@@ -58,7 +58,10 @@ def captured(monkeypatch):
     calls: list[dict] = []
 
     async def fake_run(command, **kw):
-        calls.append(kw)
+        # L6 (#1266): the call waits for the command up to its limit (`HELD_LIMIT_S`), then moves it to the background;
+        # `timeout_s` is now the process's own life there (None while someone answers in the chat, the limit plus
+        # 30 min when nobody does), or the limit itself for a command that is stopped, not moved
+        calls.append({**kw, "call_limit": terminal_exec.HELD_LIMIT_S.get()})
         return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "cwd": str(kw.get("cwd"))}
     monkeypatch.setattr(terminal_exec, "run", fake_run)
     return calls
@@ -80,14 +83,18 @@ async def test_a_request_of_700_s_runs_as_600(own_folder, captured):
     assert terminal_exec.timeout_of(700) == 600
     with execution_budget.scope(_budget_with(3600)):
         await run({"command": "true", "timeout_s": 700})
-    assert captured[-1]["timeout_s"] == 600
+        await run({"command": "sleep 1", "timeout_s": 700})          # stopped at its limit, never moved
+    assert captured[-2]["call_limit"] == 600
+    assert captured[-1]["call_limit"] == captured[-1]["timeout_s"] == 600
 
 
 async def test_the_limit_never_outruns_the_turn(own_folder, captured):
     # 100 s left in the turn, 600 asked: 30 s stay for the model call that wraps up.
     with execution_budget.scope(_budget_with(100)):
         await run({"command": "true", "timeout_s": 600})
-    assert 69 <= captured[-1]["timeout_s"] <= 70
+        await run({"command": "sleep 1", "timeout_s": 600})
+    assert 69 <= captured[-2]["call_limit"] <= 70       # the call returns (or moves it) before the turn ends
+    assert 69 <= captured[-1]["call_limit"] <= 70 and 69 <= captured[-1]["timeout_s"] <= 70
 
 
 async def test_without_time_left_the_command_never_starts(own_folder, captured):
@@ -101,15 +108,20 @@ async def test_a_background_job_gets_the_same_rule(own_folder, captured):
     job = execution_budget.run_budget("standard")
     with execution_budget.scope(job):
         await run({"command": "true", "timeout_s": 600})
-        assert captured[-1]["timeout_s"] == 600          # plenty left: the full 600
+        assert captured[-1]["call_limit"] == 600          # plenty left: the full 600
         job.started -= job.limits.wall_seconds - 100      # now 100 s left
         await run({"command": "true", "timeout_s": 600})
-    assert 69 <= captured[-1]["timeout_s"] <= 70
+    assert 69 <= captured[-1]["call_limit"] <= 70
+    assert captured[-1]["timeout_s"] == captured[-1]["call_limit"] + 1800    # nobody watches a job: 30 min more
 
 
 # ── a stop by a time limit keeps the output ───────────────────────────────────────────
 
-async def test_a_timeout_hands_over_the_output_read_so_far(own_folder):
+async def test_a_timeout_hands_over_the_output_read_so_far(own_folder, monkeypatch):
+    # L6 (#1266): a command still running at its limit moves to the background (test_background_tasks_1266); one that
+    # isn't moved (`sleep`, the git-config or unread exceptions) is stopped as before, its output kept
+    from server.services import background_tasks
+    monkeypatch.setattr(background_tasks, "movable", lambda command: False)
     started = time.monotonic()
     r = await run({"command": "echo started; sleep 30", "timeout_s": 5})
     assert r["ok"] is False and r["code"] == "time_limit"

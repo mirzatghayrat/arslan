@@ -184,7 +184,7 @@ def _frame(card_id: str, card: _Card) -> dict:
 
 async def offer(conversation_id: str | None, tool_key: str, result, refused: list[str]) -> list[dict]:
     """The cards for one run_command call (the tool loop, once it ran): the certificate card when the sandbox stopped
-    it on a certificate check with the switch off, and a device card when its output shows the proxy's refusal and the
+    it on a certificate check the switch can fix (`trust_service_failed`) with the switch off, and a device card when its output shows the proxy's refusal and the
     proxy refused one LAN device while it ran (`refused`, the call's watch; one only: of two, one may be another
     command's, run at the same time). Read from the result and the proxy's own record, never written onto the result.
     A card trusts nothing: these are frames for the Mac windows, and `answer` is the only way a card trusts its
@@ -193,7 +193,7 @@ async def offer(conversation_id: str | None, tool_key: str, result, refused: lis
     if tool_key != "run_command" or not isinstance(result, dict):
         return []
     frames = []
-    if (result.get("sandbox_denied") and command_sandbox.trust_check_failed(result)
+    if (result.get("sandbox_denied") and command_sandbox.trust_service_failed(result)
             and not await terminal_exec.trust_service_allowed()):
         frames.append(protocol.sandbox_card(secrets.token_hex(16), "certificates"))
     hosts = refused[:3] if command_sandbox.proxy_refused(result) else []

@@ -210,8 +210,10 @@ async def test_a_skill_card_reached_through_use_tool(monkeypatch, turn_db):
                    tools=FINDERS, resolve_callable=_reachable([*REACHABLE, *table("create_skill")]))
     assert [(frame["type"], frame["tool"]) for frame in turn.frames] == [
         ("tool_call", "create_skill"), ("tool_result", "create_skill")]
-    assert turn.returned["tool_trace"] == [{"tool": "create_skill", "args": SKILL,
-                                            "result": {"ok": True, "saved": "weekly"}}]
+    # T1: each step also keeps the text the model was shown (`sent`), for the next turns' history
+    assert [{k: v for k, v in step.items() if k != "sent"} for step in turn.returned["tool_trace"]] == [
+        {"tool": "create_skill", "args": SKILL, "result": {"ok": True, "saved": "weekly"}}]
+    assert "weekly" in turn.returned["tool_trace"][0]["sent"]
 
 
 async def test_a_streamed_forced_step_fails_its_checks_with_no_repair(monkeypatch, turn_db):

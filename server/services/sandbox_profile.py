@@ -263,9 +263,22 @@ class NetworkMode(str, Enum):
     PORT_22 = "port-22"
 
 
-# Exact names only, justified by corpus rows; never import a system profile.
+# Exact names only, justified by corpus rows or a measurement; never import a system profile.
 SYSTEM_MACH_SERVICES = {
     "com.apple.FSEvents": tuple(NetworkMode),  # node-watch-none-default-deny
+    # v0.1.66-beta.4 (measured on beta.3): confstr(_CS_DARWIN_USER_CACHE_DIR) asks dirhelper, so without it `getconf
+    # DARWIN_USER_CACHE_DIR` fails with "Input/output error" and every xcrun/xcodebuild (the /usr/bin/python3 stub too)
+    # prints a DVTDeveloperPaths warning, which reads like a real failure. Codex's seatbelt policy grants it for this
+    # lookup (in its network policy); here in every mode, since it is no way out: it answers where the per-user folders
+    # are (and makes them), and opens none of them, which stay as the profile has them (the cache C read-only, the
+    # temp roots closed by `close_private`).
+    "com.apple.bsd.dirhelper": tuple(NetworkMode),
+    # v0.1.66-beta.4 (measured on beta.3): Apple's /usr/bin/curl and the Command Line Tools' or Xcode's python3 check
+    # a server's certificate through this agent, so online every HTTPS fetch of theirs failed (curl: exit 60, "SSL
+    # certificate problem"; Python: CERTIFICATE_VERIFY_FAILED). Granted online (proxy mode) only, where a certificate
+    # is checked at all; Codex's network policy grants the certificate services (trustd, ocspd) whenever it is online.
+    # trustd itself (Swift, URLSession, Go) stays behind the user's setting (SBX-6a, `command_sandbox._TRUST_SERVICE`).
+    "com.apple.TrustEvaluationAgent": (NetworkMode.PROXY,),
 }
 
 

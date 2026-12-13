@@ -23,12 +23,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-#: The programs this reads, and the flags each may carry. `rm`'s `-i`, `-I`, `-P`, `-x` and `trash` aren't read: such
-#: a line is refused, as main refused every delete outside the working folder.
-_FLAGS = {"rm": frozenset("rRfvd"), "rmdir": frozenset("v"), "unlink": frozenset()}
+#: The programs this reads (their flags are `delete_to_trash.plan`'s). `trash` isn't read: such a line is refused, as
+#: main refused every delete outside the working folder.
+_PROGRAMS = frozenset({"rm", "rmdir", "unlink"})
 #: How many entries a card names before "and N more".
 SHOWN = 10
-#: The most entries one card may list (a glob over a large folder is refused, not listed in part).
+#: The most entries one card may list (a longer line is refused, not listed in part).
 MAX_ENTRIES = 1000
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -110,7 +110,7 @@ def resolve(line: str, cwd: Path, writable) -> Plan:
     # backslash, variable, redirect or `;`), the reader design A and the Full access Trash path use. Each path then
     # names one entry, read as the kernel reads the path; any other line is refused, as main refused it.
     read = dt.plan(line)
-    if read is None or read.verb not in _FLAGS:
+    if read is None or read.verb not in _PROGRAMS:
         raise Refused("it isn't one plain `rm`, `rmdir` or `unlink` with its paths written out")
     program = read.verb
     flags = {"r"} if read.recursive else set()
@@ -154,9 +154,10 @@ def resolve(line: str, cwd: Path, writable) -> Plan:
                 missing.append(str(path))
                 continue
             ident = _ident(st)
-            if ident in seen:
+            # #1279 (P3-1): told apart by path, not inode: two hard links to one file are two names rm removes
+            if str(path) in seen:
                 continue
-            seen.add(ident)
+            seen.add(str(path))
             if writable_ids & set(chain) or ident in writable_ids or (
                     stat.S_ISDIR(st.st_mode) and ident in holds_writable):
                 refused.append(str(path))
@@ -269,15 +270,28 @@ def _one(plan: Plan, entry: Entry, parent: int) -> str | None:
             return "partly deleted; left in place: " + "; ".join(kept)
         if _ident(os.stat(name, dir_fd=parent, follow_symlinks=False)) != entry.ident:
             return "emptied, but not removed: it changed since the card"
-    os.rmdir(name, dir_fd=parent)
+        os.rmdir(name, dir_fd=parent)
+        return None
+    try:
+        os.rmdir(name, dir_fd=parent)
+    except OSError as exc:
+        # #1279 (P3-2): `rmdir` or `rm -d` on a folder that isn't empty deletes nothing, as they do
+        if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+            return "not deleted, the folder is not empty"
+        raise
     return None
 
 
 def carry_out(plan: Plan) -> dict:
     """Delete the card's entries, each only if it is still what the card listed (see the module's text). The step's
     result: what was deleted, and each entry refused or that failed, with why."""
-    deleted, failed = [], []
+    deleted, failed, notes = [], [], []
     for entry in plan.entries:
+        # #1279 (P3-7): `rm -rf p p/c`: `p/c` went with `p`; with `-f` rm says nothing about it, without it reports it
+        holder = next((d for d in deleted if Path(entry.path).is_relative_to(d)), None)
+        if holder is not None:
+            (notes if plan.force else failed).append(f"{entry.path}: already deleted with {holder}")
+            continue
         try:
             parent = _open_chain(entry)
         except _Changed:
@@ -299,7 +313,7 @@ def carry_out(plan: Plan) -> dict:
         (deleted.append(entry.path) if why is None else failed.append(f"{entry.path}: {why}"))
     if not plan.force:
         failed += [f"{m}: no such file or folder" for m in plan.missing]
-    lines = [f"deleted: {p}" for p in deleted] + failed
+    lines = [f"deleted: {p}" for p in deleted] + notes + failed
     return {"ok": not failed, "exit_code": 0 if not failed else 1, "stdout": "\n".join(lines), "stderr": "",
             "deleted": deleted, "not_deleted": failed,
             "note": f"Arslan deleted these entries itself (not `{plan.program}`), each only if it was still what the "

@@ -100,16 +100,19 @@ _touching: dict[str, set[int]] = {}
 #: here is an earlier run's (a database made anew gives ids out again): never taken for this run's.
 _live: set[int] = set()
 
-#: v0.1.66 (the user's decision of 2026-12-02, after two max rounds on attribution; design v5 is parked on its own
-#: branch for beta.2): "Undo this turn" puts back everything that changed in the work folder while the turn ran, as
-#: v0.1.65 did, and every version it replaces goes to the Trash first. Each path says how sure it is that the turn wrote
-#: it (`by`), for the list and the box only, never for what the default undo takes:
-#: - CERTAIN, "certainly written by this turn": only `wrote` (write_file/edit_file claimed it) and `named` (an output of
-#:   a command by the reads table, `_read_command`, that changed during that command's own run: a deletion by its
-#:   nearest folder's last change);
-#: - `changed`, "changed while this turn ran": everything else. Worded as when it changed, never as who changed it.
-#: The user can untick any path. A change of several paths (`units`: a move, `.git`) is one tick, so a tick never splits
-#: it. ctime, not mtime: a read changes neither, a rename moves ctime only, no writer sets it back.
+#: v0.1.66-beta.4 (the user's decision D1 of 2026-12-12, reversing the 2026-12-02 rule that undid everything): "Undo
+#: this turn" puts back by default only what the turn certainly wrote, as Claude Code rewinds only its own file edits.
+#: Each path says how sure it is that the turn wrote it (`by`), and that decides the default:
+#: - CERTAIN, "certainly written by this turn", ticked and undone by default: only `wrote` (write_file/edit_file
+#:   claimed it) and `named` (an output of a command by the reads table, `_read_command`, that changed during that
+#:   command's own run: a deletion by its nearest folder's last change);
+#: - `changed`, "changed while this turn ran (not undone)": everything else (a launchd job's files, a clone, the user's
+#:   own edits). Listed, unticked, left as it is unless the user ticks it. Worded as when it changed, never as who.
+#: The user can untick a certain path or tick a changed one (`restore_files`' keep/add). A change of several paths
+#: (`units`: a move, `.git`) is one tick, so a tick never splits it; a unit with any certain member is certain whole
+#: (`_groups`). A large folder made during the turn is one row (`_trees`). Later runs undone first follow the same
+#: rule. Every version an undo replaces goes to the Trash first. ctime, not mtime: a read changes neither, a rename
+#: moves ctime only, no writer sets it back.
 CERTAIN = frozenset({"wrote", "named"})
 
 
@@ -120,6 +123,47 @@ def group(reason: str | None) -> str:
 
 #: The most paths of each group the undo box lists by name (the rest are counted).
 SHOWN = 200
+#: A folder made during the turn holding at least this many new files of one group is one row in the undo box (`dir/`
+#: with a count) and one tick: a fresh clone listed file by file (3,220 rows) buried the turn's own writes.
+TREE_MIN = 50
+
+
+def _groups(entry: dict) -> dict[str, str]:
+    """Each finished path's group (CERTAIN's comment).
+    - A move is certain whole when any half is: one tick never splits it, and the default undo of a certain write must
+      not leave half a change. Safe because a move is paired by content (`_moves`: the target's bytes now are the gone
+      path's saved bytes, never empty): undoing the whole move loses only a name or a place, never content, and the
+      version it replaces still goes to the Trash.
+    - `.git` is never certain, not even when a file tool wrote inside it: the repository goes back whole, so it is
+      always the user's explicit tick (Claude Code never rewinds a repository either)."""
+    by = entry.get("by") or {}
+    out = {rel: "changed" if _in_git(rel) else group(by.get(rel)) for rel in entry.get("finished") or {}}
+    for unit in entry.get("units") or ():
+        if _unit_kind(unit) == "repository":
+            continue
+        members = [rel for rel in _unit_paths(unit) if rel in out and not _in_git(rel)]
+        if any(out[rel] == "certain" for rel in members):
+            out.update(dict.fromkeys(members, "certain"))
+    return out
+
+
+def _trees(entry: dict, groups: dict[str, str], done: set[str]) -> dict[str, tuple[str, str, int]]:
+    """Large new folders (TREE_MIN): rel -> (its top-most made folder + "/", group, how many) for every new file in one,
+    per group. Never a unit's member nor `.git`."""
+    finished = entry.get("finished") or {}
+    made = set(entry.get("folders_made") or ())
+    tops = [f for f in made if _contained(f) and not any(str(p) in made for p in Path(f).parents if str(p) != ".")]
+    in_unit = {rel for unit in entry.get("units") or () for rel in _unit_paths(unit)}
+    out: dict[str, tuple[str, str, int]] = {}
+    for top in tops:
+        by_group: dict[str, list[str]] = {}
+        for rel, state in finished.items():
+            if rel.startswith(top + "/") and state.get("saved") is None and rel not in in_unit and rel not in done:
+                by_group.setdefault(groups.get(rel, "changed"), []).append(rel)
+        for name, rels in by_group.items():
+            if len(rels) >= TREE_MIN:
+                out.update({rel: (top + "/", name, len(rels)) for rel in rels})
+    return out
 WINDOW_SLACK_S = 2.0
 #: `find` options that write, delete or run something: a `find` with one of them is not only reading.
 _FIND_WRITES = frozenset({"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"})
@@ -935,13 +979,13 @@ def changes(run_id: int, not_before: float) -> dict | None:
         return None
     out, legacy, done = [], _legacy(data), set(data.get("restored_paths", []))
     for entry in data["roots"]:
-        by = entry.get("by") or {}
+        by, groups = entry.get("by") or {}, _groups(entry)
         for rel, state in sorted((entry.get("finished") or {}).items()):
             if _in_git(rel):
                 continue
             kind = "made" if state.get("saved") is None else "deleted" if state.get("now") is None else "edited"
             out.append({"folder": entry["path"], "path": rel, "kind": kind,
-                        **({"by": by.get(rel, "changed"), "group": group(by.get(rel))} if not legacy else {}),
+                        **({"by": by.get(rel, "changed"), "group": groups[rel]} if not legacy else {}),
                         **({"undone": True} if rel in done else {}),         # by an undo that left others
                         **({"ci": True} if run_later.is_ci_file(rel) else {})})
     out.sort(key=lambda one: one.get("group", "certain") != "certain")      # stable: the certain ones first
@@ -1082,10 +1126,10 @@ def line_diff(before: bytes | None, after: bytes | None) -> dict:
 def summary(run_id: int, not_before: float, full: bool = False) -> dict:
     """What GET /runs/{id}/checkpoint answers. A copy made before `not_before` (the run's start) is an
     earlier run's under the same id, so it is not this run's.
-    v0.1.66: `changed`/`created` count what "Undo this turn" puts back with nothing unticked: everything that changed
-    while the turn ran, as an older client's box says. `listed` names the paths by group (CERTAIN's comment), at most
-    SHOWN of each unless `full` (the box's "and N more" asks for all), with `counts`; a change of several paths is one
-    row with its `unit`, `.git` one row per folder.
+    D1 (2026-12-12): `changed`/`created` count what "Undo this turn" puts back by default: the certain paths (CERTAIN's
+    comment; a legacy run, everything). `listed` names the paths by group, at most SHOWN rows of each unless `full`
+    (the box's "and N more" asks for all), with `counts` (rows); a change of several paths is one row with its `unit`,
+    `.git` one row per folder, a large new folder one row (`dir/`, `count`: `_trees`).
     Paths an earlier undo of this run put back are none of these (`partly`). A legacy run lists none."""
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
@@ -1094,19 +1138,28 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
     left, done = [], set(data.get("restored_paths", []))
     listed: dict[str, list] = {"certain": [], "changed": []}
     for index, entry in enumerate(roots):
-        by = entry.get("by") or {}
+        by, groups = entry.get("by") or {}, _groups(entry)
         unit_of = {rel: (f"{index}:{n}", _unit_kind(unit))
                    for n, unit in enumerate(entry.get("units") or ()) for rel in _unit_paths(unit)}
+        trees, trees_shown = _trees(entry, groups, done) if not legacy else {}, set()
         git_shown = False
         for rel, one in sorted((entry["finished"] or {}).items()):
             if rel in done or _in_git(rel) and ".git" in done:
                 continue
-            left.append(one)
+            if legacy or groups.get(rel) == "certain":
+                left.append(one)
             if legacy or _in_git(rel) and git_shown:
+                continue
+            if rel in trees:
+                top, name, count = trees[rel]
+                if (top, name) not in trees_shown:
+                    trees_shown.add((top, name))
+                    listed[name].append({"folder": entry["path"], "path": top, "kind": "made",
+                                         "by": by.get(rel, "changed"), "count": count})
                 continue
             git_shown = git_shown or _in_git(rel)
             kind = "made" if one["saved"] is None else "deleted" if one["now"] is None else "edited"
-            listed[group(by.get(rel))].append({
+            listed[groups.get(rel, "changed")].append({
                 "folder": entry["path"], "path": ".git" if _in_git(rel) else rel, "kind": kind, "by": by.get(rel, "changed"),
                 **({"unit": unit_of[rel][0], "unit_kind": unit_of[rel][1]} if rel in unit_of else {})})
     saved = {entry["path"] for entry in roots if entry["skipped"] is None}
@@ -1132,7 +1185,8 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
 
 class Refused(Exception):
     """`code`: none (nothing saved), already (put back before), running (`runs` are changing the
-    folder now), not_finished (`runs` ended without `finish`: how they left the folder is unknown)."""
+    folder now), not_finished (`runs` ended without `finish`: how they left the folder is unknown), not_listed (a `dir/`
+    that is not one of this run's folder rows, `_rows_to_paths`)."""
 
     def __init__(self, code: str, runs: list[int] | None = None) -> None:
         super().__init__(code)
@@ -1145,13 +1199,18 @@ _restoring = threading.Lock()
 _NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
 
 
-async def restore_files(run_id: int, keep: list[tuple[str, str]] | None = None) -> dict:
+async def restore_files(run_id: int, keep: list[tuple[str, str]] | None = None,
+                        add: list[tuple[str, str]] | None = None, *, every: bool = False) -> dict:
     """Put the folders saved for `run_id` back as they were before it, the later runs that changed
     them first, newest first. Path by path, only what is still as its run left it. Raises Refused.
-    v0.1.66: everything that changed while the run went, except the (folder, path) pairs the user unticked (`keep`),
-    each taking its whole unit (a move, `.git`); the later runs go back whole. A run recorded before v0.1.66 (`_legacy`)
-    always goes back whole. The version a put-back replaces goes to the Trash first."""
-    return await asyncio.to_thread(_restore_sync, int(run_id), list(keep or ()))
+    D1 (2026-12-12): by default only what the run certainly wrote (CERTAIN's comment); `keep` are the (folder, path)
+    pairs of those the user unticked, `add` the other paths the user ticked (`.git` for the repository, `dir/` for a
+    large new folder's row: only this run's, in that group, else Refused("not_listed")), each taking its whole unit;
+    `every` takes everything that changed. A caller with no
+    selection (an older client, the iPhone, a script) gets the default. Later runs go back by the same default, plus
+    the paths in `add`. A run recorded before v0.1.66 (`_legacy`, no labels) always goes back whole. The version a
+    put-back replaces goes to the Trash first."""
+    return await asyncio.to_thread(_restore_sync, int(run_id), list(keep or ()), list(add or ()), every)
 
 
 async def check_restore(run_id: int) -> None:
@@ -1183,25 +1242,62 @@ def _chain(run_id: int) -> list[tuple[int, dict]]:
     return chain
 
 
-def _restore_sync(run_id: int, keep: list[tuple[str, str]] | None = None) -> dict:
+def _restore_sync(run_id: int, keep: list[tuple[str, str]] | None = None, add: list[tuple[str, str]] | None = None,
+                  every: bool = False) -> dict:
     with _restoring:
         chain = _chain(run_id)
+        data = chain[-1][1]
+        keep, add = _rows_to_paths(data, keep or [], "certain"), _rows_to_paths(data, add or [], "changed")
+        # Later runs: their own default (D1), plus the exact paths the user ticked here; what the user unticked here is
+        # this run's only: a later run's own write to it is undone first, so the path ends as this turn left it (the
+        # box says so: `undoLaterRuns`).
         return {"run_id": run_id, "later": [rid for rid, _ in chain[:-1]],
-                "runs": [_restore_run(rid, d, keep if rid == run_id else []) for rid, d in chain]}
+                "runs": [_restore_run(rid, d, keep if rid == run_id else [], add, every) for rid, d in chain]}
 
 
-def _selected(data: dict, entry: dict, keep: list[tuple[str, str]]) -> set[str] | None:
-    """The paths of this folder to put back; None for all of them (nothing kept, or a run from before v0.1.66).
-    Everything but the `keep` (folder, path) pairs, a unit (a move, `.git`) kept whole when any of it is kept."""
+def _rows_to_paths(data: dict, pairs: list[tuple[str, str]], name: str) -> list[tuple[str, str]]:
+    """The (folder, path) pairs with each `dir/` (a large new folder's row, `_trees`) replaced by the exact paths of that
+    row of this run in that group (`keep` names certain rows, `add` changed ones). A `dir/` that is not such a row (any
+    other prefix an API client sends, a folder that existed before, a row of the other group) is refused: Refused
+    ("not_listed") before anything changes. A legacy run has no rows."""
+    done = set(data.get("restored_paths", []))
+    out = []
+    for folder, rel in pairs:
+        if not (isinstance(rel, str) and rel.endswith("/")):
+            out.append((folder, rel))
+            continue
+        entry = _entry(data, Path(folder)) if not _legacy(data) and isinstance(folder, str) else None
+        found = []
+        if entry is not None and entry.get("skipped") is None:
+            trees = _trees(entry, _groups(entry), done)
+            found = sorted(path for path, (top, group_name, _) in trees.items() if top == rel and group_name == name)
+        if not found:
+            raise Refused("not_listed")
+        out.extend((folder, path) for path in found)
+    return out
+
+
+def _selected(data: dict, entry: dict, keep: list[tuple[str, str]], add: list[tuple[str, str]] | None = None,
+              every: bool = False) -> set[str] | None:
+    """The paths of this folder to put back; None for all of them (everything selected, or a run from before v0.1.66).
+    D1: the certain ones (`_groups`), or all with `every`; minus the `keep` pairs among them, plus the `add` pairs among
+    the rest. A pair names an exact path or `.git` (the repository; `dir/` rows are exact paths by now,
+    `_rows_to_paths`); a unit (a move, `.git`) goes whole either way."""
     finished = entry.get("finished") or {}
-    kept = {rel for folder, rel in keep if folder == entry["path"]}
-    kept = {rel for rel in finished if rel in kept or rel.startswith(".git/") and ".git" in kept}
-    if _legacy(data) or not kept:
+    if _legacy(data):
         return None
-    for unit in entry.get("units") or ():
-        if kept & set(_unit_paths(unit)):
-            kept |= set(_unit_paths(unit)) & set(finished)
-    return set(finished) - kept
+    groups = _groups(entry)
+    default = set(finished) if every else {rel for rel, name in groups.items() if name == "certain"}
+
+    def named(pairs, among: set[str]) -> set[str]:
+        names = {rel for folder, rel in pairs or () if folder == entry["path"] and isinstance(rel, str) and rel}
+        hit = {rel for rel in among if rel in names or _in_git(rel) and ".git" in names}
+        for unit in entry.get("units") or ():
+            if hit & set(_unit_paths(unit)):
+                hit |= set(_unit_paths(unit)) & among
+        return hit
+    chosen = (default | named(add, set(finished) - default)) - named(keep, default)
+    return None if chosen == set(finished) else chosen
 
 
 def _unit_paths(unit) -> list[str]:
@@ -1225,8 +1321,9 @@ def _later(run_id: int, roots: set[str]) -> list[tuple[int, dict]]:
     return sorted(found, key=lambda pair: pair[0], reverse=True)
 
 
-def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = None) -> dict:
-    # `left`: what the user unticked, left as it is (v0.1.66). `replaced`: the paths whose version a put-back replaced;
+def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = None,
+                 add: list[tuple[str, str]] | None = None, every: bool = False) -> dict:
+    # `left`: what this undo did not select (D1: not certain and not ticked, or unticked), left as it is. `replaced`: the paths whose version a put-back replaced;
     # `trash`: every version this undo moved to the Trash (a replaced one, a made file, `.git`), by its name there.
     # `unconfirmed` (#1161): a failed path that did move to the Trash, where what is under that name now isn't the item
     # checked before the move; nothing was moved back, and that path's undo went no further. `no_trash` (#1161, the
@@ -1237,7 +1334,7 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
     done = set(data.get("restored_paths", []))       # put back by an earlier try that had failures
     for entry in data["roots"]:
         if entry["skipped"] is None:
-            _restore_root(run_id, entry, out, done, _selected(data, entry, keep or []))
+            _restore_root(run_id, entry, out, done, _selected(data, entry, keep or [], add, every))
     done |= set(out["restored"]) | set(out["trashed"]) | ({".git"} if out["git"] in ("restored", "trashed") else set())
     data["restored_paths"], data["restore"] = sorted(done), out
     # A try with failures can be tried again for what failed (⓪Plan's review); a whole one cannot. v0.1.66 (audit P2):
@@ -1261,7 +1358,7 @@ def _root_ok(root: Path) -> bool:
 def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected: set[str] | None = None) -> None:
     from server.services import delete_to_trash
     root, finished = Path(entry["path"]), entry["finished"]
-    if selected is not None:          # v0.1.66: what the user unticked stays
+    if selected is not None:          # D1: what this undo didn't select stays
         out["left"].extend(rel for rel in finished if rel not in selected and rel not in done and not _in_git(rel))
         if ".git" not in done and any(_in_git(rel) and rel not in selected for rel in finished):
             out["left"].append(".git")

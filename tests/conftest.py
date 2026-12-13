@@ -14,10 +14,38 @@ os.environ["ARSLAN_SECRET_KEY_FILE"] = ""
 # server in the test's database). Supervisor tests drive their own Supervisor instances.
 os.environ["ARSLAN_MCP_SUPERVISOR"] = "0"
 
+
+
+def _temp_outside_the_shared_scratch() -> None:
+    """v0.1.66-beta.4 (D3): a sandboxed command may write /tmp and /var/tmp, so a test whose base (pytest's tmp_path,
+    the suite's data folder) sits there finds its "outside the working folder" writable: the sandbox's own tests would
+    measure the layout, not the rule. macOS sets TMPDIR to the per-user temp folder (/var/folders/…/T) at login; where
+    it is unset (a launchd job, `env -i`) or points into /tmp, the suite's temp moves there, before anything below
+    takes a folder from it. Elsewhere (Linux: no seatbelt, and the gate's tests don't depend on it) nothing changes."""
+    import subprocess
+    import sys
+    import tempfile as _tempfile
+    if sys.platform != "darwin":
+        return
+    here = os.path.realpath(_tempfile.gettempdir())
+    if not any(here == p or here.startswith(p + "/") for p in ("/private/tmp", "/private/var/tmp")):
+        return
+    try:
+        per_user = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True,
+                                  timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return
+    if per_user and os.path.isdir(per_user):
+        os.environ["TMPDIR"] = per_user
+        _tempfile.tempdir = None
+
+
+_temp_outside_the_shared_scratch()
+
 # HOME is this session's own throwaway dir (tests/real_data_dir_guard.py), so no test reaches
 # the user's ~/Arslan through Path.home(). First, before any other import: the guard reads the
 # real home when it is imported, and nothing may resolve Path.home() before the pin.
-from tests import real_data_dir_guard
+from tests import real_data_dir_guard  # noqa: E402 — after the temp folder's move, on purpose
 
 _SUITE_HOME = real_data_dir_guard.pin_suite_home()
 real_data_dir_guard.forbid_real_secret_folder()   # no open under the real ~/.arslan (incident 2026-10-24)

@@ -1,6 +1,7 @@
-"""Leaving the sandbox is a click (0.1.51 P3): the tool loop's two ways out, the model asks with a reason, or a
-stored grant for the rest of a conversation (S4a: tests/server/test_s4a_outside_remote.py), and the cards that carry
-them. A stop itself shows no card: it goes back to the model."""
+"""Leaving the sandbox is a click (0.1.51 P3): the model asks with a reason, and the card that carries it. Since
+v0.1.66-beta.4 (the user's decision D2) that is the one way out: the card answers for this call only, and a grant for
+the rest of a conversation (S4a's, tests/server/test_s4a_outside_remote.py) is no longer read. A stop itself shows no
+card: it goes back to the model."""
 import pytest
 
 from server.orchestrator import tool_loop
@@ -171,24 +172,21 @@ async def test_asking_up_front_without_a_window_is_refused(monkeypatch):
     assert ex.outside == [] and r["ok"] is False and "nobody to ask" in r["error"]  # S1 (U14 c): a scheduled run's refusal says what decide() says
 
 
-async def test_a_conversation_grant_runs_outside_from_the_start_there_only(execution_db, monkeypatch):
+async def test_a_stored_conversation_grant_no_longer_lets_a_command_out(execution_db, monkeypatch):
+    """v0.1.66-beta.4 (D2): a grant stored before (the old "In this conversation") lets nothing out. The command starts
+    in the sandbox; asking to leave shows the outside card again, this time only."""
     from server.db import session as db_session
-    from server.services import permission_store, permissions
+    from server.services import permission_store
     async with db_session.AsyncSessionLocal() as db:
         await permission_store.add_grant(db, "c1", "", "outside", "*", call_id="card-1")
         await db.commit()
-
-    async def no_card(frame):
-        raise AssertionError("no card is shown")
-    ex, cards = _Exec(), _Cards(True)
-    with permissions.asking_with(no_card):
-        r = await _dispatch(monkeypatch, {"command": "ls", "outside_sandbox": True}, executor=ex, cards=cards, cid="c1")
-        assert ex.outside == [True] and r["ran_outside_sandbox"] is True
-        assert all(c.get("sandbox") is None for c in cards.calls)       # no sandbox card
-        other = _Exec()
-        other_cards = _Cards(False)
-        await _dispatch(monkeypatch, {"command": "ls"}, executor=other, cards=other_cards, cid="c2")
-    assert other.outside == [False] and other_cards.calls == []
+    ex, cards = _Exec(), _Cards()
+    r = await _dispatch(monkeypatch, {"command": "ls"}, executor=ex, cards=cards, cid="c1")
+    assert ex.outside == [False] and "ran_outside_sandbox" not in r and cards.calls == []
+    ex, cards = _Exec(stop=False), _Cards(True)
+    r = await _dispatch(monkeypatch, {"command": "ls", "outside_sandbox": True, "why": "w"}, executor=ex, cards=cards,
+                        cid="c1")
+    assert [c.get("sandbox") for c in cards.calls] == ["outside"] and ex.outside == [True]
 
 
 async def test_with_the_sandbox_switched_off_nothing_about_it_asks(monkeypatch):
@@ -229,7 +227,7 @@ async def test_a_background_job_asks_with_a_card_and_a_bare_yes_grants_nothing(e
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: _window(frames, True))
     job = approvals.JobConfirmations("c9")
     assert await job.command("mv a ~/b", [], sandbox="outside") is True
-    assert frames[0]["sandbox"] == "outside" and frames[0]["options"] == ["once", "conversation"]
+    assert frames[0]["sandbox"] == "outside" and frames[0]["options"] == ["once"]        # D2: this call only
     from sqlalchemy import select
     from server.db.models import PermissionGrant
     async with execution_db() as db:

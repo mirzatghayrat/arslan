@@ -120,6 +120,31 @@ def _environ(pid: int, key: bytes) -> str | None:
     return _env_value(buf.raw[:size.value], key)
 
 
+#: libproc's PROC_PIDVNODEPATHINFO: `struct proc_vnodepathinfo`, the working folder's `vnode_info_path` first, its path
+#: after the 152-byte `vnode_info`; MAXPATHLEN bytes each, twice (the working folder, then the root).
+_VNODEPATHINFO, _VNODE_INFO_SIZE, _MAXPATHLEN = 9, 152, 1024
+
+
+def cwd(pid: int) -> str | None:
+    """#1263: the process's working folder, as the kernel names it (libproc on macOS, which tells it for a same-user
+    process whose environment it hides; /proc on Linux), or None when it can't be read."""
+    if not sys.platform.startswith("darwin"):
+        try:
+            return os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            return None
+    try:
+        lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    except OSError:
+        return None
+    size = 2 * (_VNODE_INFO_SIZE + _MAXPATHLEN)
+    buf = ctypes.create_string_buffer(size)
+    if lib.proc_pidinfo(pid, _VNODEPATHINFO, ctypes.c_uint64(0), buf, size) != size:
+        return None
+    raw = buf.raw[_VNODE_INFO_SIZE:_VNODE_INFO_SIZE + _MAXPATHLEN].split(b"\0", 1)[0]
+    return raw.decode("utf-8", "replace") or None
+
+
 def _env_tmpdir(raw: bytes) -> str | None:
     return _env_value(raw, b"TMPDIR=")
 

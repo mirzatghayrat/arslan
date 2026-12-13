@@ -311,12 +311,12 @@ export const api = {
   /** v0.1.66: `full`, every path named (the undo box's "and N more"). */
   runCheckpoint: (runId: number, full = false) => request<RunCheckpoint>(`/runs/${runId}/checkpoint${full ? "?full=1" : ""}`),
   /** S3b: `lastMessageId` is the newest message the box counted; a conversation that moved on is refused. */
-  /** v0.1.66: `keep`, the paths the user unticked; everything else that changed while the turn ran goes back. */
+  /** D1 (2026-12-12): what the turn certainly wrote goes back, minus `keep` (unticked) plus `add` (other paths ticked). */
   undoTurn: (runId: number, what: "files" | "conversation" | "both", lastMessageId?: number,
-    keep: { folder: string; path: string }[] = []) =>
+    keep: { folder: string; path: string }[] = [], add: { folder: string; path: string }[] = []) =>
     request<TurnUndone>(`/runs/${runId}/checkpoint/restore`, { method: "POST",
       body: JSON.stringify({ what, ...(what === "files" ? {} : { last_message_id: lastMessageId }),
-        ...(keep.length ? { keep } : {}) }) }),
+        ...(keep.length ? { keep } : {}), ...(add.length ? { add } : {}) }) }),
   getRunsSummary: () => request<RunSummary>("/runs/summary"),
   /** Per-spawn RED aggregate + fleet rollup, worst-first (diagnosis dashboard). */
   getRunCatalog: (range: string) => request<RunCatalogDto>(`/runs/catalog?range=${range}`),

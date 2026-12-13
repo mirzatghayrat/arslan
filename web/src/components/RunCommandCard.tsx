@@ -90,8 +90,8 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   // leads with what the command does, read by code, and the model's reason follows in the kit's own row for the
   // model's words, never as the title. Every other card keeps SMART-8's order (the 2026-11-07 calibration).
   const outside = sandbox === "outside";
-  // v0.1.66 (the user's decision of 2026-12-02): a command already let out of the sandbox (a stored "In this
-  // conversation", the setting off: the frame's `unsandboxed`) reads the same way, its reason under "Arslan says".
+  // v0.1.66 (the user's decision of 2026-12-02): a command already let out of the sandbox (the setting off: the frame's
+  // `unsandboxed`) reads the same way, its reason under "Arslan says".
   const leadsWithReading = outside || Boolean(unsandboxed);
   // #1080 review: the server always sends a summary, and for a line it can't read that is `run <first word>`. On the
   // card to leave the sandbox such a line says it wasn't read whole. The user's decision (2026-12-02): that card
@@ -142,10 +142,9 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       context={context}
       // A command card's "In this conversation" is a grant for its kind of command (the rules it matched: every `rm`, every
       // `git push`), not for this one text — the same set "Always" names (approvals._command_request). It says so.
-      // S4a: on the card to leave the sandbox it lets every command of this conversation out, a background task's too.
+      // v0.1.66-beta.4 (D2): the card to leave the sandbox is this time only (ONCE_ONLY_KINDS), so it offers no such choice.
       options={v2 ? <ScopeChoice options={offered} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
-        conversationLabel={permKind === "command" ? alwaysLabel
-          : permKind === "outside" ? t("runcmd.sandboxConversation") : undefined} subSession={subSession} testId="runcmd-scope" />
+        conversationLabel={permKind === "command" ? alwaysLabel : undefined} subSession={subSession} testId="runcmd-scope" />
         : null}
       extra={v2 ? <DeclineNote testId="runcmd-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(callId, note) : onCancel(callId))} /> : undefined}

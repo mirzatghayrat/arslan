@@ -59,10 +59,15 @@ class Confirmations:
             approvals.LAST_OUTCOME.set(None)
             return False                           # nothing to grant access to
         # Decided with that session closed: decide opens its own, and a card may wait 30 minutes.
+        # #1266, audit P2 on #1270 (b): a write over a file undo can't put back (`tool_gates.NO_UNDO`) is asked this
+        # time only, which neither the mode, a grant nor a rule answers (`hard_rules.never_auto`), and says so.
+        no_undo = permissions.NO_UNDO_WRITE.get()
+        title = (f"Let Arslan replace {path} in {root.name}? Undo can't put it back." if no_undo
+                 else f"Let Arslan write in {root.name}?")
         with self._surface():
             decision = await permissions.decide(permissions.Request(
-                kind="workspace_write", target=str(root), title=f"Let Arslan write in {root.name}?",
-                detail=path, frame=protocol.propose_workspace_write(uuid.uuid4().hex, str(root), action, path)),
+                kind="workspace_write", target=str(root), title=title, once_only=no_undo,
+                detail=path, frame=protocol.propose_workspace_write(uuid.uuid4().hex, str(root), action, path, no_undo=no_undo)),
                 self._context())
         return decision.allowed
 
@@ -134,11 +139,9 @@ class Confirmations:
         if deletes:
             net = f" {deletes}{net}"
         if sandbox == "outside":
-            # S4a: this time, or every command of this conversation — a background job's too — for as long as
-            # the conversation lasts (a stored grant, `outside` / `*`). No "Always". Only a Mac window gives
-            # more than this time (the Inbox, the phone and the island: this time); the island never answers
-            # it at all. Always a card: the tool loop reads the stored grant itself, and writes its row when
-            # the command runs (`permissions._ALWAYS_ASKS`).
+            # S4a, v0.1.66-beta.4 (D2): this time only, as in Claude Code (`outside` is in `permissions._ONCE_ONLY`):
+            # the next command that has to leave the sandbox asks again. No "In this conversation", no "Always"; the
+            # island never answers it at all.
             frame = {**protocol.propose_run_command(
                 uuid.uuid4().hex, command, argv,
                 reason=verdict.reason if verdict.level == "ask" else "",
@@ -172,6 +175,13 @@ class Confirmations:
         else:
             request = None
         if request is not None:
+            if sandbox == "outside":
+                # #1266, audit P2 on #1270 (a): a command let out of the sandbox changes the folder too; the save is
+                # read before its card (Full access answers it unseen), so the windows hear that undo is off first.
+                try:
+                    await permissions.mode_for(self.conversation_id, check_save=True)
+                except Exception:  # noqa: BLE001 — a notice never stops the card
+                    pass
             with self._surface():
                 return (await permissions.decide(request, self._context())).allowed
         from server.orchestrator.command_gate import _asks_for_everything
@@ -186,7 +196,7 @@ class Confirmations:
         # S2a-3 step 5 (#798 review 1): a card the gate says runs outside (`outside`) is marked so in either policy,
         # its rules card too; otherwise as before, "ask for every command" asks where it would run.
         # v0.1.66 (the user's decision of 2026-12-02): `let_out`, the gate says this command already runs outside the
-        # sandbox (a stored grant, the setting off, seatbelt unable to start), so its card is marked too: the window
+        # sandbox (the setting off, seatbelt unable to start), so its card is marked too: the window
         # leads with the code's reading of it, as on the card that leaves the sandbox.
         unsandboxed = outside or let_out or (ask_all and not rules
                                              and await approvals.runs_unsandboxed(self.conversation_id))
@@ -215,20 +225,20 @@ PUSH_UNKNOWN = "Push destination unknown"
 
 
 async def _pushed_ci(shell: str, cwd) -> list[str]:
-    """HR-2b: the push card's lines for the CI files its outgoing commits change (`git_config_guard.outgoing_ci`, off
+    """HR-2b: the push card's lines for the CI files its outgoing commits change (`git_read.outgoing_ci`, off
     the event loop): one per file, PUSH_UNLISTED when they couldn't be read (no folder, a git failure or timeout, an
     error), [] when there are none. A CI job runs on the CI service after a push, so the push is where it is named.
-    HR-3: led by where it pushes (`git_config_guard.push_destination`), a line per url, else PUSH_UNKNOWN."""
+    HR-3: led by where it pushes (`git_read.push_destination`), a line per url, else PUSH_UNKNOWN."""
     import asyncio
     from pathlib import Path
-    from server.services import git_config_guard
+    from server.services import git_read
 
     async def read(reader):
         try:
             return None if cwd is None else await asyncio.to_thread(reader, Path(cwd), shell)
         except Exception:  # noqa: BLE001 — fails closed: the card says it couldn't read it
             return None
-    urls, found = await read(git_config_guard.push_destination), await read(git_config_guard.outgoing_ci)
+    urls, found = await read(git_read.push_destination), await read(git_read.outgoing_ci)
     return ([f"Push destination: {url}" for url in urls] if urls else [PUSH_UNKNOWN]) + (
         [PUSH_UNLISTED] if found is None else [f"CI file: {name}" for name in found])
 

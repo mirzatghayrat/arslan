@@ -911,7 +911,6 @@
   "runcmd": {
     "sandboxOutsideLabel": "Diesen Befehl außerhalb der Sandbox ausführen?",
     "sandboxOutsideNote": "Befehle schreiben normalerweise nur in Arslans Arbeitsordner und können geschützte Dateien nicht lesen. Dieser möchte ohne diese Grenzen laufen. Hat er es schon in der Sandbox versucht, beginnt er wieder von vorn, und was er bereits getan hat, bleibt bestehen.",
-    "sandboxConversation": "Befehle, auch die von Hintergrundaufgaben, dürfen außerhalb der Sandbox laufen",
     "runOutside": "Außerhalb der Sandbox ausführen",
     "label": "Diesen Befehl ausführen?",
     "run": "Ausführen",
@@ -1241,12 +1240,15 @@
   },
   "wswrite": {
     "label": "Workspace-Zugriff",
+    "noUndoLabel": "Eine Datei ersetzen, die „Rückgängig“ nicht zurückholt",
+    "noUndoBody": "Arslan möchte diese Datei in deinem Ordner ersetzen. „Rückgängig“ kann sie nicht wiederherstellen: Arslan konnte keinen Prüfpunkt dieses Ordners speichern.",
     "body": "Arslan möchte in deinen Workspace schreiben:",
     "allow": "Erlauben",
     "deny": "Jetzt nicht",
     "action": {
       "write": "anlegen oder überschreiben",
-      "edit": "bearbeiten"
+      "edit": "bearbeiten",
+      "replace": "ersetzen"
     },
     "anyFile": "jede Datei in diesem Ordner"
   },
@@ -1535,7 +1537,7 @@
     "askForNow": "Bei jedem Schritt fragen (vorerst)",
     "fallbackBanner": "Fragt vorerst bei jedem Schritt: {{reason}} Es kehrt von selbst zu „Nur bei Risiko fragen“ zurück.",
     "reasonSandboxOff": "Die Sandbox läuft nicht.",
-    "undoOffBanner": "Änderungen in diesem Ordner lassen sich nicht rückgängig machen: Arslan kann keinen Prüfpunkt davon speichern (zu viele oder zu große Dateien, ein anderes Laufwerk oder zu wenig freier Speicher). Schritte laufen weiter so, wie dein Modus es vorsieht.",
+    "undoOffBanner": "Änderungen in diesem Ordner lassen sich nicht rückgängig machen: Arslan kann keinen Prüfpunkt davon speichern (zu viele oder zu große Dateien, ein anderes Laufwerk oder zu wenig freier Speicher). Schritte laufen weiter so, wie dein Modus es vorsieht, nur fragen Arslans Dateiwerkzeuge, bevor sie außerhalb von Arslans eigenem Ordner eine Datei überschreiben.",
     "reasonHomeFolder": "Der Arbeitsordner ist dein ganzer Benutzerordner.",
     "start": "Starten",
     "startsIn": "Startet in {{mode}}",

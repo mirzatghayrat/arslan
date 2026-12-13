@@ -129,7 +129,7 @@ class OpenAIProvider(BaseLLMProvider):
                 out.append(msg)
             elif role == "tool" and m.get("_synthetic"):
                 out.append({"role": "user", "content":
-                            f"Automatic pre-search (not requested by you) — RESULT for {m['name']}:\n{m['content']}"})
+                            f"Result for {m['name']}, run by the host (not requested by you):\n{m['content']}"})
             elif role == "tool":
                 out.append({"role": "tool", "tool_call_id": m["tool_call_id"], "content": m["content"]})
             else:
