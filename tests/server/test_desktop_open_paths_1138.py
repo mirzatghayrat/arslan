@@ -78,6 +78,10 @@ def home(tmp_path, monkeypatch, hands):
     (work / "notes.txt").write_text("notes\n")
     (work / "other.txt").write_text("other\n")
     (work / ".env").write_text("A=1\n")
+    (work / ".env.production").write_text("A=2\n")
+    (home / ".aws").mkdir()
+    (home / ".aws" / "credentials").write_text("[default]\n")
+    (home / ".netrc").write_text("machine x\n")
     (home / ".ssh").mkdir()
     (home / ".ssh" / "config").write_text("Host x\n")
     (home / ".arslan").mkdir()
@@ -209,21 +213,22 @@ async def test_inside_the_read_rules_an_absent_file_is_still_told(home, hands, a
 # ── closed everywhere ─────────────────────────────────────────────────────────
 
 CLOSED = ["~/.ssh/config", "{home}/.ssh/config", "~/work/.env", "~/.arslan/secret_key", "~/Library/Messages/chat.db",
-          "~/.Trash/old.txt", "~/work/../.ssh/config"]
+          "~/.Trash/old.txt", "~/work/../.ssh/config", "~/work/.env.production", "~/.aws/credentials", "~/.netrc"]
 
 
 @pytest.mark.parametrize("where", CLOSED)
 @pytest.mark.parametrize("workspace", ["work", "home"])
 async def test_a_closed_path_is_refused_before_any_card_or_open(home, hands, asks, in_job, opener, where, workspace):
     """P2-c: with the home folder as the working folder too (read_file's own rules then refuse Arslan's key and
-    Messages' data; `~/.ssh/config` is a credential folder that read_file reads there, #1113, and is refused here)."""
+    Messages' data). The cloud audit of cc1d1311: since #1322 read_file gives a project's `.env`/`.env.*` and the
+    user's credential files (`~/.ssh/config`, `~/.aws/credentials`, `~/.netrc`) only as their masked view, without
+    refusing; desktop_open would show them whole, so it refuses them (`file_tools._hidden`, read_file's own test)."""
     if workspace == "home":
         home["state"]["workspace"] = home["home"]
     seen, _ = asks
     result = await _open(where.format(home=home["home"]))
-    if workspace == "home" and where in ("~/.ssh/config", "{home}/.ssh/config", "~/work/../.ssh/config",
-                                         "~/.Trash/old.txt"):
-        pytest.skip("read_file reads these with home as the working folder (#1113, SECURITY.md); desktop_open follows")
+    if workspace == "home" and where == "~/.Trash/old.txt":
+        pytest.skip("read_file reads the Trash with home as the working folder (SECURITY.md); desktop_open follows")
     assert result["ok"] is False and result["code"] == "path_refused", result
     assert opener == [] and seen == [], "nothing opened, no card asked"
 
@@ -405,10 +410,10 @@ async def test_a_once_only_request_is_never_answered_automatically(home, hands, 
     assert hard_rules.never_auto(asked[0]) and not hard_rules.never_auto(asked[1])
 
 
-async def test_the_phone_shows_the_whole_once_card(home, hands, asks, in_job, opener, monkeypatch):
-    """#1333: the phone builds a card from its frame's target; on a once-only open card that is the card's text, the
-    names capped so that with these warnings it fits in 300 characters. A card with more on it (a web address, more
-    warnings) can be longer: the phone shows such a card for viewing only, answered on the Mac (#1343)."""
+async def test_the_once_card_shows_every_name_whole(home, hands, asks, in_job, opener, monkeypatch):
+    """The cloud audit of cc1d1311: the Mac card names the file, its folder and the app's path whole, with every
+    warning. The phone and the island show a desktop_open card for viewing only (#1343): its frame target is the
+    card's text cut at 300."""
     long = "L" * 200
     (home["home"] / "Movies" / long).mkdir()
     path = home["home"] / "Movies" / long / (long[:150] + ".html")
@@ -417,10 +422,10 @@ async def test_the_phone_shows_the_whole_once_card(home, hands, asks, in_job, op
     seen, _ = asks
     assert (await _open(path, "B" * 60))["ok"]
     frame = seen[0]
-    assert frame["target"] == frame["detail"] and len(frame["detail"]) <= 300, (len(frame["detail"]), frame)
-    for warning in ("the app is at ~/Applications/BBB", "outside the folders Arslan reads", "can run code",
-                    ".html (in "):
-        assert warning in frame["target"], frame["target"]
+    assert frame["target"] == frame["detail"][:300], frame
+    for part in (f"the app is at ~/Applications/{'B' * 60}.app", "outside the folders Arslan reads", "can run code",
+                 f"{long[:150]}.html (in ~/Movies/{long})", f"in {'B' * 60}?"):
+        assert part in frame["detail"], frame["detail"]
 
 
 @pytest.mark.parametrize("name, app", [
@@ -571,7 +576,7 @@ async def test_an_app_outside_the_system_folders_asks_a_once_only_card(home, han
     assert len(seen) == 2 and all(f["options"] == ["once"] for f in seen), seen
     # (c) of the max review of 7da64cdf0: where the app is, its path, not only a name its bundle gives itself.
     from server.registry.file_tools import _home_rel
-    at = f"the app is at {hands_tools._tail(_home_rel(app.parent), 35)}/Reader.app"
+    at = f"the app is at {_home_rel(app)}"
     assert at in seen[0]["detail"], seen[0]["detail"]
     assert opener[-1] == ["/usr/bin/open", "-g", "-a", str(app), str(home["work"] / "a.pdf")]
 
@@ -1112,3 +1117,31 @@ def test_installers_run_what_they_open_and_idle_doesn_t(home, bundle_id, runs):
     install what they open; IDLE is an editor (the once-only card), not Python Launcher."""
     app = _bundle(home["core"], "Some App", bundle_id)
     assert (hands_tools._default_app(app)[0] == "runs") is runs, hands_tools._default_app(app)
+
+
+# ── the cloud audit of cc1d1311 ───────────────────────────────────────────────
+
+
+async def test_three_files_cut_alike_get_three_different_cards(home, hands, asks, in_job, opener):
+    """2: the names were cut at 40 and the folder at 30 with no mark, so three files gave one card and each yes opened
+    another path. The Mac card shows the whole path."""
+    folder = home["work"] / ("F" * 50)
+    folder.mkdir()
+    seen, _ = asks
+    for tail in ("a", "b", "c"):
+        path = folder / ("N" * 60 + tail + ".html")
+        path.write_text("x")
+        assert (await _open(path, "Browser"))["ok"]
+    details = [f["detail"] for f in seen]
+    assert len(set(details)) == 3, details
+    for tail, detail in zip("abc", details):
+        assert f"{'N' * 60}{tail}.html (in ~/work/{'F' * 50})" in detail, detail
+
+
+async def test_a_file_at_the_top_of_home_names_its_folder_as_home(home, hands, asks, in_job, opener):
+    """3: "(in ~/.)" read as a folder named "."."""
+    (home["home"] / "top.txt").write_text("x")
+    home["state"]["workspace"] = home["home"]
+    seen, _ = asks
+    assert (await _open("~/top.txt"))["ok"]
+    assert "top.txt (in ~)" in seen[0]["detail"] and "~/." not in seen[0]["detail"], seen[0]["detail"]

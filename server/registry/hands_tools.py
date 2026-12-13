@@ -1817,9 +1817,8 @@ def _web_address_refusal(path: Path, url: str | None) -> dict | None:
     return None
 
 
-#: The longest of each name on an open card, so that a card with a warning or two fits what the phone shows (its
-#: `frame` target, 300). A longer one (a web address, more warnings) the phone shows for viewing only (#1343).
-_CARD_FILE, _CARD_FOLDER, _CARD_APP = 40, 30, 25
+#: Names on an open card are never cut (the cloud audit of cc1d1311: three files cut alike gave one card, and each yes
+#: opened another path). The phone and the island show a desktop_open card for viewing only (#1343).
 
 
 async def _readable(raw: str):
@@ -1834,11 +1833,18 @@ async def _readable(raw: str):
     from server.services import command_sandbox, workspace_paths
     roots, base = await file_tools._read_ctx()
     try:
-        return workspace_paths.resolve_for_read(raw, roots, base=base), False, None
+        path = workspace_paths.resolve_for_read(raw, roots, base=base)
     except (workspace_paths.AppData, workspace_paths.ArslanData, workspace_paths.SecretFile):
         return None, False, _path_refused(raw)
     except workspace_paths.PathEscape:
         pass
+    else:
+        # The cloud audit of cc1d1311: a file the file tools give the model only as its masked view (#1322: a
+        # project's `.env`/`.env.*`, the user's credential files) would show whole in an app. Refused, by read_file's
+        # own test (`file_tools._hidden`), so the two can't drift.
+        if await asyncio.to_thread(file_tools._hidden, path, raw, base):
+            return None, False, _path_refused(raw)
+        return path, False, None
     text = raw.strip()
     if not (text.startswith("~") or text.startswith("/")):
         return None, False, _path_refused(raw)
@@ -1918,7 +1924,7 @@ class DesktopOpenExecutor:
                 if (refused := _web_address_refusal(path, web)) is not None:
                     return refused
             from server.registry.file_tools import _home_rel
-            folder = hands_contract.shown_name(_home_rel(path.parent), _CARD_FOLDER,
+            folder = hands_contract.shown_name(_home_rel(path.parent), None,
                                                fallback="a folder with no visible name")
         elif finder:
             return _not_run({"ok": False, "external": False, "code": "app_not_found",
@@ -1972,7 +1978,7 @@ class DesktopOpenExecutor:
                 if verdict in ("runs", "outside"):
                     return _default_app_refused(path, verdict, handler_name, handler)
                 if verdict == "card":
-                    default_app = hands_contract.shown_name(handler_name, _CARD_APP, fallback="an unnamed app")
+                    default_app = hands_contract.shown_name(handler_name, None, fallback="an unnamed app")
                 no_handler = handler is None
         else:
             bundle_id = "com.apple.finder"
@@ -1998,13 +2004,10 @@ class DesktopOpenExecutor:
         started = time.monotonic()
         # P3-3: a name of only control or bidi characters is said as such, never as nothing.
         file_shown = ""
-        if path is not None:                # cut in its stem, so the card keeps the type it warns about
-            ext = path.suffix if 0 < len(path.suffix) <= 12 else ""
-            stem = path.name[:-len(ext)] if ext else path.name
-            file_shown = hands_contract.shown_name(stem, _CARD_FILE - len(ext), fallback="a file with no visible name")
-            file_shown += hands_contract.shown_name(ext, 12, fallback="") if ext else ""
+        if path is not None:                # whole: the card names the path that opens
+            file_shown = hands_contract.shown_name(path.name, None, fallback="a file with no visible name")
         # The card says what happens: the app named is the app that opens it (`-a <bundle>`).
-        app_shown = hands_contract.shown_name(own_name, _CARD_APP, fallback="an app")
+        app_shown = hands_contract.shown_name(own_name, None, fallback="an app")
         shown = f"{file_shown} in {app_shown}" if path is not None else app_shown
         off_list = path is not None and not showing_folder and path.suffix.lower() not in _OPENABLE
         once = outside or off_list or showing_folder or not standard or unclaimed or no_handler or bool(default_app)
@@ -2020,8 +2023,7 @@ class DesktopOpenExecutor:
         if not standard:
             # Where it is, as a path: a name its bundle gives itself never stands alone (the max review of 7da64cdf0).
             from server.registry.file_tools import _home_rel
-            app_at = (f"{_tail(hands_contract.shown_name(_home_rel(bundle.parent), None, fallback='?'), 35)}/"
-                      f"{hands_contract.shown_name(bundle.name, 25, fallback='?')}")
+            app_at = hands_contract.shown_name(_home_rel(bundle), None, fallback="an app folder with no visible name")
         warnings = ([f"the app is at {app_at}" if app_at else None,
                      "file outside the folders Arslan reads" if outside else None,
                      "this type can run code" if off_list and web is None else None,
@@ -2029,9 +2031,8 @@ class DesktopOpenExecutor:
                      "macOS names no default app for it" if no_handler else None,
                      f"its default app here is {default_app}" if default_app else None])
         warned = "; ".join(w for w in warnings if w)
-        # The detail is the whole card on the Mac. The phone builds its card from the frame target, at most 300
-        # characters: the names are capped so a card with a warning or two fits; a longer one (a web address, several
-        # warnings, up to about 2,400) the phone shows cut, for viewing only, answered on the Mac (#1343).
+        # The detail is the whole card on the Mac, every name whole. The phone and the island show a desktop_open card
+        # for viewing only, answered on the Mac (#1343); its frame target is the text cut at 300 characters.
         if once:
             words = f"{what[:1].upper()}{what[1:]}?{f' Note: {warned}.' if warned else ''} This once; no grant is kept."
         else:
