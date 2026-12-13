@@ -118,12 +118,25 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   // D7: a step that cannot be taken back names its button for its action (the owner, 2026-12-14) and lists the action's
   // own targets whole; the machine it runs on is said apart. "Run" only when no action applies.
   const irreversible = step && (risk.level === "irreversible" || permKind === "money");
-  const targets = [...new Set(deleteTargets?.length ? deleteTargets : summary.touches)].filter((x) => x !== remoteHost);
-  // D7's list says what the action does to the entries; a neutral word when the rule names no such action.
-  const listKey = matched.includes("delete-outside") && risk.level === "irreversible" ? "delete"
-    : matched.some((r) => r === "send-mail" || r === "send-message") ? "send" : matched.includes("publish") ? "publish"
-    : matched.includes("git-push") ? "push" : matched.includes("upload") ? "upload" : "other";
-  const actionKey = permKind === "money" ? "pay" : ["delete", "send", "publish", "push"].includes(listKey) ? listKey : null;
+  // The actions the server's rules name, each once. A delete that goes to the Trash is an action too, but it can be taken back.
+  const actions = [...new Set(matched.flatMap((r) => r === "delete-outside" ? ["delete"] : r === "send-mail" || r === "send-message" ? ["send"]
+    : r === "publish" ? ["publish"] : r === "git-push" ? ["push"] : r === "upload" ? ["upload"] : []))];
+  const deleteFinal = matched.includes("delete-outside") && (deleteMode ? deleteMode === "sandboxed" : true);
+  // The button is named for the action only when exactly one action rule matched (and a delete only when the delete itself cannot be
+  // undone); several actions, or none, keep the neutral name. Money is "pay".
+  const only = actions.length === 1 ? actions[0] : null;
+  const actionKey = permKind === "money" && !actions.length ? "pay"
+    : only === "delete" ? (deleteFinal ? "delete" : null) : only && only !== "upload" ? only : null;
+  // D7's lists: each action's own targets under its own label. The deleted entries are the delete's; what else the command
+  // touches is the other action's when there is exactly one other, else listed under the neutral label. Never the machine.
+  const deleted = deleteTargets?.length ? deleteTargets.filter((x) => x !== remoteHost) : [];
+  const rest = [...new Set(summary.touches)].filter((x) => x !== remoteHost && !deleted.includes(x));
+  const others = actions.filter((a) => a !== "delete");
+  const lists: { key: string; items: string[] }[] = [
+    ...(actions.includes("delete") ? [{ key: "delete", items: deleted.length ? deleted : others.length ? [] : rest }] : []),
+    ...(others.length === 1 ? [{ key: others[0], items: rest }] : []),
+    ...(others.length !== 1 && (others.length > 1 || !actions.includes("delete")) ? [{ key: "other", items: actions.includes("delete") && !deleted.length ? [] : rest }] : []),
+  ].filter((l) => l.items.length);
   const riskText = risk.keys.map(k => t(`runcmd.risk.${k.key}`, k.params)).join(t("kit.riskJoin"));
   const context = [
     ...(background ? [{ icon: lineIcon(Terminal), text: <span data-testid="runcmd-background">{t("jobs.askingBadge")}</span> }] : []),
@@ -137,12 +150,13 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       title={<span data-testid="runcmd-purpose"><Escaped text={purpose} /></span>}
       purposeFrom={leadsWithWhy ? "arslan" : "command"}
       said={leadsWithReading && said ? said : undefined} saidTestId="runcmd-why"
-      command={step ? pretty : undefined} commandWhole={unfolded}
+      command={step ? pretty : undefined} commandWhole={whole}
       // The owner (2026-12-13): money is D7 as well (red, no rows, Cancel first, no ⌘⏎), the button keeps its name.
-      irreversible={permKind === "money" || undefined} touchesLabel={t(`kit.step.list.${listKey}`)}
+      irreversible={permKind === "money" || undefined} touchesLabel=""
       touchesHost={step && remoteHost ? remoteHost : undefined}
-      touches={step ? (targets.length ? <span data-testid="runcmd-deletes">{targets.map(item => <span key={item} className="block">
-        <Escaped text={item} /></span>)}</span> : null)
+      touches={step ? (lists.length ? <span data-testid="runcmd-deletes">{lists.map((l) => <span key={l.key} className="block"
+        data-list={l.key}>{t(`kit.step.list.${l.key}`)}{l.items.map(item => <span key={item} className="block"><Escaped text={item} /></span>)}</span>)}
+        </span> : null)
         : touched.length ? <span className="flex flex-col gap-0.5">
         {touched.slice(0, TOUCHES_MAX).map(item => <span key={item} className="font-mono text-[12px]"><Escaped text={item} /></span>)}
         {touched.length > TOUCHES_MAX ? <span className="text-muted-foreground">
