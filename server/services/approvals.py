@@ -65,18 +65,20 @@ WINDOW_ONLY_KINDS = frozenset({"capability"})
 
 def window_only(frame: dict) -> bool:
     """Whether this card is answered only by the asking window (0.1.61 §A4, PR 2b final review M6): the capability proposal, or any card
-    that carries the `capability` permission kind (a `propose_action` frame rides it), a bare run, or a card the phone can't show whole
-    (#1333, `_phone_shows_whole`). The phone shows such a card view-only (CAP11, `phone_can_approve`; a bare run skips it,
-    `skips_phone`) and the island refuses it;
-    a yes from the phone is swallowed and a yes from the Inbox or the island is "open in Arslan". Saying no is allowed from anywhere."""
-    return capability_card(frame) or _runs_bare(frame) or not _phone_shows_whole(frame)
+    that carries the `capability` permission kind (a `propose_action` frame rides it), or a bare run. The phone shows a capability card view-only
+    (CAP11, `phone_can_approve`) and the island refuses it;
+    a yes from the phone is swallowed and a yes from the Inbox or the island is "open in Arslan". Saying no is allowed from anywhere.
+    #1333: the phone and the island also refuse a yes on a card they don't show whole (`_phone_shows_whole`, in
+    `phone_can_approve` and `island_may_answer`); the Inbox, which shows no card of its own since INB5b, is not narrowed."""
+    return capability_card(frame) or _runs_bare(frame)
 
 
 #: The longest `target` line the Bridge sends the phone (FrameMapper.swift: `.prefix(300)`); past it the phone's line is
 #: cut. tests/server/test_phone_whole_card.py reads the Swift and keeps the two equal.
 PHONE_TARGET_MAX = 300
 #: A card's line on the phone, by card type: the frame key the Bridge reads into `target` (FrameMapper.phoneMessages).
-#: A command card reads `pretty`, else `command`; a capability card is window-only anyway.
+#: A command card reads `pretty`, else `command`. The other types' lines (a write's path, a schedule's cadence, an action's
+#: target) are listed for `phone_target`, but no line of theirs is what runs (`_phone_shows_whole`).
 _PHONE_TARGET_KEYS = {"propose_run_command": ("pretty", "command"), "propose_workspace_write": ("path",),
                       "propose_schedule": ("when",), "propose_action": ("target",)}
 #: Rules whose command card leads with a consequence line (`command_confirm.with_consequence`, `card_purpose.consequence`).
@@ -123,13 +125,18 @@ def _phone_shows_whole(frame: dict) -> bool:
     PHONE_TARGET_MAX) and nothing of `reason` or `summary`. So the phone shows a card whole only when:
     its target line fits and has no character the line would drop or hide (`_whole_line`); for a command card, that line
     is the string that runs (`pretty` joins `argv` with spaces, the executor quotes them: `rm a b` would run as
-    `rm 'a b'`); and the Mac card carries no line the phone never gets that changes what Allow agrees to (`_window_lines`)."""
-    if not _whole_line(phone_target(frame), PHONE_TARGET_MAX):
-        return False
+    `rm 'a b'`); and the Mac card carries no line the phone never gets that changes what Allow agrees to (`_window_lines`).
+
+    Only a command card can pass (the owner's decision, 2026-12-13). Every other card's phone line is not what runs: a
+    write's path without its content (the frame doesn't carry it), a schedule's cadence without the prompt it runs, an
+    action card's target (a folder, an app, a site, a Shortcut, an MCP tool) without the steps or script the grant lets
+    run; a capability card is window-only anyway. So those are view-only on the phone, and a type this doesn't know is
+    too (fails closed)."""
     runs = _runs_line(frame)
     if runs is None:
-        return True
-    return phone_target(frame).strip() == runs and not _window_lines(frame, runs)
+        return False
+    target = phone_target(frame)
+    return _whole_line(target, PHONE_TARGET_MAX) and target.strip() == runs and not _window_lines(frame, runs)
 
 
 def _window_lines(frame: dict, shell: str) -> bool:
@@ -165,7 +172,7 @@ def phone_can_approve(frame: dict) -> bool:
     consequence only the Mac card shows; `_phone_shows_whole`). `status.high_risk_mac_only`
     folds in here once that switch exists; until then it is always false (`server/api/phone.py`), so it adds nothing.
     `answer` refuses a phone yes by the Mac's own copy of the card, never by anything the phone sends."""
-    return not window_only(frame)
+    return not window_only(frame) and _phone_shows_whole(frame)
 
 
 def skips_phone(frame: dict) -> bool:
@@ -173,7 +180,7 @@ def skips_phone(frame: dict) -> bool:
     phone shows no Allow it can't use. CAP11: a capability card no longer does; the phone shows it view-only with a
     "don't install" decline (its `phone_can_approve` is false). Only a bare-run command card still skips it; a card the
     phone can't show whole (#1333) reaches it view-only, as a capability card does."""
-    return _runs_bare(frame) and not capability_card(frame)
+    return window_only(frame) and not capability_card(frame)
 
 
 #: S2a-3 step 4b: the run's working folder while `command_confirm` decides its card (`command_gate.run_folder`, the
@@ -394,6 +401,8 @@ def _island_risky_rules() -> frozenset[str]:
 #: Shortcut cards"). Everything else opens Arslan: money, send, delete, a risky step in an app, a
 #: takeover, leaving the sandbox, system changes, other agents' settings, new capabilities,
 #: another machine — and any kind this does not know.
+#: Since #1333 the island answers no `propose_action` card (it shows its target, not what the grant lets run), so
+#: these are the kinds a command card may carry and still be answered there (`_ISLAND_CARD_KINDS`).
 ISLAND_KINDS = frozenset({"folder", "app", "screen", "mcp_tool", "schedule", "site", "shortcut"})
 #: The permission kinds a card of any type may carry and still be answerable from the island: those
 #: of `ISLAND_KINDS`, and the kinds of the cards that are not a `propose_action` — a command (which
@@ -415,22 +424,20 @@ def island_may_answer(frame: dict) -> bool:
     0.1.61 §A4: a card that permissions.decide shows carries its permission kind (`perm_kind`), and
     it gates every card type: one outside `_ISLAND_CARD_KINDS` is never answerable, whatever its
     type or command text says (PR 3a rides send, delete and system cards on `propose_run_command`
-    frames). Past that gate a `propose_action` card is decided by `ISLAND_KINDS` alone — never the
-    legacy `kind` its caller's frame may keep, which would let the island answer a takeover — and
-    the other card types by their own rule. A `propose_action` card without a permission kind is
-    not answerable: none is sent (permissions._ask stamps every card), so one is something new."""
+    frames). Past that gate only a command card is answerable, by its own rule (#1333: a write, a schedule and an
+    action card are not, since none shows what runs; `_phone_shows_whole`)."""
     kind = frame.get("type")
     if window_only(frame):
         return False                       # answered in the asking window only (capability, a bare run)
+    if not _phone_shows_whole(frame):
+        # #1333, the owner's rule: only a command card shows what runs, and only one whose line is that string with no
+        # line only the Mac card shows (the phone's rule; the island's narrower line is checked below). A write shows
+        # its path, a schedule its name and cadence, an action card its target and a script's first line.
+        return False
     if "perm_kind" in frame:
         perm_kind = frame["perm_kind"]
         if not (isinstance(perm_kind, str) and perm_kind in _ISLAND_CARD_KINDS):
             return False
-    if kind in ("propose_workspace_write", "propose_schedule"):
-        return True
-    if kind == "propose_action":
-        perm_kind = frame.get("perm_kind")
-        return isinstance(perm_kind, str) and perm_kind in ISLAND_KINDS
     if kind == "propose_run_command":
         if (frame.get("remote_host") or frame.get("sandbox") == "outside" or frame.get("unsandboxed")
                 or frame.get("network")):

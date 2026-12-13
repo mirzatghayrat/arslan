@@ -219,8 +219,10 @@ def test_the_island_answers_every_existing_case_as_before():
     for text in texts:
         verdict = tp.assess(text)
         before = verdict.level != "forbid" and verdict.rule not in old
-        frame = {"type": "propose_run_command", "pretty": text, "perm_kind": "command"}
-        assert approvals.island_may_answer(frame) is before
+        # #1333: and only a line the island shows whole (one line, within its width), that is the string that runs
+        shown_whole = approvals._whole_line(text, approvals.ISLAND_LINE_MAX, columns=True)
+        frame = {"type": "propose_run_command", "command": text, "argv": [], "pretty": text, "perm_kind": "command"}
+        assert approvals.island_may_answer(frame) is (before and shown_whole), text
 
 
 # ── refused before any card, with no table row ───────────────────────────────

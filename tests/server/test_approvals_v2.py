@@ -59,7 +59,9 @@ async def test_a_yes_without_a_scope_gets_the_cards_first_choice_only(monkeypatc
         assert approvals.close_card(p)["scope"] == options[0], reply
 
 
-@pytest.mark.parametrize("source", ["phone", "island"])
+# #1333: the phone takes no yes on an action, write or schedule card (it never shows what runs); its first-choice clamp
+# on a command card it can approve: tests/server/test_phone_whole_card.py.
+@pytest.mark.parametrize("source", ["island"])
 async def test_phone_and_island_answers_are_once_only(monkeypatch, source):
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
     p = approvals.open_card("conv", frame())
@@ -309,7 +311,9 @@ async def test_two_identical_asks_from_two_jobs_share_one_card_and_one_answer(jo
         ("job-a", "user", "once"), ("job-b", "user", "once")]
 
 
-@pytest.mark.parametrize("source", ["phone", "island"])
+# #1333: the phone takes no yes on an action, write or schedule card (it never shows what runs); its first-choice clamp
+# on a command card it can approve: tests/server/test_phone_whole_card.py.
+@pytest.mark.parametrize("source", ["island"])
 async def test_a_phone_or_island_answer_carries_no_remember(monkeypatch, source):
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
     p = approvals.open_card("conv", frame(options=("once", "conversation", "always")))
@@ -683,7 +687,9 @@ async def test_a_bare_yes_on_any_card_is_its_first_choice(monkeypatch, source, k
     assert approvals.close_card(p)["scope"] == first
 
 
-@pytest.mark.parametrize("source", ["phone", "island"])
+# #1333: the phone takes no yes on an action, write or schedule card (it never shows what runs); its first-choice clamp
+# on a command card it can approve: tests/server/test_phone_whole_card.py.
+@pytest.mark.parametrize("source", ["island"])
 @pytest.mark.parametrize("kind", ["write", "schedule"])
 async def test_a_phone_or_island_yes_on_a_write_or_schedule_card_is_once(monkeypatch, source, kind):
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))

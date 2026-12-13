@@ -102,14 +102,15 @@ def test_the_island_answers_once_only_through_the_api(client, monkeypatch):
     """The route passes its surface through: the island's yes is the card's first choice, whatever
     scope it sends (the clamp is approvals', never re-implemented here)."""
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
-    p = _open(client, "c", {"type": "propose_action", "call_id": "k3", "kind": "desktop_app",
-                            "target": "Notes", "detail": "", "perm_kind": "app",      # as decide stamps every card
-                            "options": ["task", "conversation", "always"]})
+    # #1333: a command card the island shows whole (it answers no action card any more).
+    p = _open(client, "c", {"type": "propose_run_command", "call_id": "k3", "command": "git status", "argv": [],
+                            "pretty": "git status", "perm_kind": "command",      # as decide stamps every card
+                            "options": ["once", "conversation", "always"]})
     r = client.post("/api/v1/approvals/k3/answer",
                     json={"approve": True, "source": "island", "scope": "always"})
     assert r.status_code == 200
     d = _close(client, p)
-    assert (d["scope"], d["by"]) == ("task", "island")
+    assert (d["scope"], d["by"]) == ("once", "island")
 
 
 def test_an_answer_with_a_scope_no_card_has_is_refused_by_the_schema(client):

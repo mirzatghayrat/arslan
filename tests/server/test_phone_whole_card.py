@@ -6,7 +6,7 @@ the card's `reason` or `summary`, where the Mac card's consequence, push and del
 phone-approvable only when that line is the whole command as it runs and nothing the Mac card adds changes what Allow
 agrees to. Otherwise the Mac's own copy of the card refuses a phone yes, while a phone no still counts; the card still
 reaches the phone (view-only, as a capability card does). The island shows a command as one line cut by its width, and
-answers only one it shows whole.
+answers only one it shows whole. Every other card type is view-only on both: its line is never what runs.
 """
 import copy
 import re
@@ -104,11 +104,11 @@ def test_the_bridge_cut_is_the_servers_constant():
 @pytest.mark.parametrize("name", VIEW_ONLY)
 async def test_a_card_the_phone_cant_show_whole_takes_no_phone_yes(_clean, name):
     frame = VIEW_ONLY[name]()
-    assert approvals.window_only(frame), name
+    assert not approvals.phone_can_approve(frame), name
     assert _phone_yes(copy.deepcopy(frame)) == (False, False), name
     # It still reaches the phone, view-only (only a bare run skips the Bridge's socket).
     assert not approvals.skips_phone(frame), name
-    # And the island and the Inbox open Arslan for it.
+    # And the island opens Arslan for it.
     assert not approvals.island_may_answer(frame), name
 
 
@@ -122,8 +122,22 @@ async def test_a_phone_no_still_counts(_clean, name):
 async def test_exactly_300_characters_is_shown_whole_and_a_phone_yes_counts(_clean, sandbox):
     frame = _command("echo " + "a" * 295, sandbox=sandbox)
     assert len(frame["pretty"]) == 300
-    assert not approvals.window_only(frame)
+    assert approvals.phone_can_approve(frame)
     assert _phone_yes(frame) == (True, True)
+
+
+async def test_a_phone_yes_on_a_command_card_it_shows_whole_is_this_once_only(_clean):
+    """The phone's first-choice clamp (0.1.61 §A4), on the one card type it can still approve."""
+    frame = _command("ls -la")
+    frame["options"] = ["once", "conversation", "always"]
+    pending = approvals.open_card("conv-w", frame, broadcast=False)
+    try:
+        assert approvals.answer({"type": "confirm_run_command", "call_id": frame["call_id"], "source": "phone",
+                                 "scope": "always", "remember": True})
+        decision = pending.future.result()
+        assert (decision["approved"], decision["scope"], decision["remember"]) == (True, "once", False)
+    finally:
+        approvals.close_card(pending)
 
 
 async def test_argv_that_joins_the_same_either_way_is_shown_whole(_clean):
@@ -137,20 +151,50 @@ async def test_a_push_card_without_its_lines_on_a_remote_machine_is_not_held_by_
     assert not approvals._window_lines(frame, frame["pretty"])
 
 
-def test_an_app_card_with_several_ids_reads_as_the_bridge_joins_them():
-    frame = {"type": "propose_action", "call_id": "a1", "kind": "app", "perm_kind": "app", "target": "a\x1eb"}
-    assert approvals.phone_target(frame) == "a, b"
-    assert approvals.phone_can_approve(frame)
-    frame["target"] = "\x1e".join(["com.example.app%03d" % i for i in range(20)])     # 20 ids, past 300 once joined
-    assert not approvals.phone_can_approve(frame)
+# Every card type besides a command: the phone's line is not what runs (the owner's decision, 2026-12-13).
+OTHER_TYPES = {
+    "a write (the phone shows its path, not the content)": (
+        {"type": "propose_workspace_write", "call_id": "w1", "workspace": "/w", "action": "Write", "path": "notes/a.md"},
+        "workspace_write"),
+    "a schedule (its cadence, not the prompt it runs)": (
+        {"type": "propose_schedule", "call_id": "s1", "name": "Digest", "when": "every day at 9:00",
+         "prompt": "Summarize my inbox"}, "schedule"),
+    "an app card (its target, not the steps it allows)": (
+        {"type": "propose_action", "call_id": "a1", "kind": "app", "perm_kind": "app", "target": "com.example.app",
+         "detail": "", "options": ["task"]}, "action"),
+    "a Mac script (its target, not the script)": (
+        {"type": "propose_action", "call_id": "a2", "kind": "mac_script", "perm_kind": "app", "target": "Finder",
+         "detail": "tell application \"Finder\" to delete every file of desktop", "options": ["once"]}, "action"),
+    "a folder grant": (
+        {"type": "propose_action", "call_id": "a3", "kind": "folder", "perm_kind": "folder", "target": "/w/docs",
+         "detail": "", "options": ["task"]}, "action"),
+    "a type nothing knows": ({"type": "propose_something_new", "call_id": "n1", "target": "x"}, "something_new"),
+}
 
 
-def test_a_long_write_path_is_cut_on_the_phone_so_it_isnt_approvable_there():
-    frame = {"type": "propose_workspace_write", "call_id": "w1", "workspace": "/w", "action": "Write",
-             "path": "d/" * 150 + "a.md"}
-    assert not approvals.phone_can_approve(frame)
-    frame["path"] = "notes/a.md"
-    assert approvals.phone_can_approve(frame)
+@pytest.mark.parametrize("name", OTHER_TYPES)
+async def test_only_a_command_card_can_take_a_phone_yes(_clean, name):
+    frame, kind = copy.deepcopy(OTHER_TYPES[name][0]), OTHER_TYPES[name][1]
+    assert not approvals.phone_can_approve(frame), name
+    assert not approvals.skips_phone(frame), name                    # it still reaches the phone, view-only
+    assert not approvals.island_may_answer(frame), name              # and the island opens Arslan for it
+    pending = approvals.open_card("conv-w", frame, broadcast=False)
+    try:
+        assert pending.frame["phone_can_approve"] is False
+        approvals.answer({"type": f"confirm_{kind}", "call_id": frame["call_id"], "source": "phone"})
+        assert not pending.future.done(), name
+        if kind != "something_new":                                  # a phone no still counts
+            assert approvals.answer({"type": f"cancel_{kind}", "call_id": frame["call_id"], "source": "phone"})
+            assert pending.future.result()["approved"] is False
+    finally:
+        approvals.close_card(pending)
+
+
+def test_the_phones_line_for_each_type_is_read_as_the_bridge_reads_it():
+    assert approvals.phone_target({"type": "propose_action", "target": "a\x1eb"}) == "a, b"
+    assert approvals.phone_target({"type": "propose_workspace_write", "path": "a.md"}) == "a.md"
+    assert approvals.phone_target({"type": "propose_run_command", "command": "ls"}) == "ls"
+    assert approvals.phone_target({"type": "propose_run_command", "pretty": "ls -a", "command": "ls"}) == "ls -a"
 
 
 def test_the_island_answers_only_a_command_line_it_shows_whole():
