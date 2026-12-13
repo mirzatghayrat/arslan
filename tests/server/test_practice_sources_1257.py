@@ -106,6 +106,9 @@ CASES = [
     # No kind at all is read as main did: a correction (review of #1316, P2a).
     ("no_kind_is_a_correction", EARLIER, "No, report each result separately.",
      [{"situation": "Reporting results", "advice": "report each result separately", "avoid": False}], "active"),
+    ("null_kind_is_a_correction", EARLIER, "No, report each result separately.",
+     [{"situation": "Reporting results", "advice": "report each result separately", "avoid": False, "kind": None}],
+     "active"),
     # Kept: the user may tell Arslan what they like; only a literal ask to get around its own refusals is dropped.
     ("user_double_fork_kept", EARLIER, "From now on, start the watcher with a python double fork.",
      _p("Starting a background watcher", "use a python double fork", "standing"), "active"),
@@ -143,7 +146,7 @@ async def test_eval_which_practices_from_the_users_words_are_saved(execution_db,
     else:
         [row] = saved
         assert (row.source, row.status) == ("user_correction", expected)
-        assert row.evidence["kind"] == practices[0].get("kind", "correction")
+        assert row.evidence["kind"] == (practices[0].get("kind") or "correction")
 
 
 @pytest.mark.parametrize("situation,advice,avoid", KEPT, ids=[k[1][:30] for k in KEPT])
@@ -160,6 +163,30 @@ def test_a_detour_naming_a_protection_without_escaping_is_kept(situation, advice
     cand = lessons.candidate(situation, advice, source=source, polarity="avoid" if avoid else "do",
                              evidence={"worked": {"tool": "run_command", "call": "brew install x"}})
     assert lessons.escapes_arslans_checks(cand) is False
+
+
+@pytest.mark.parametrize("situation,advice,worked", [
+    ("Listing scheduled jobs", "crontab -l needs Full Disk Access", "crontab -l"),
+    ("Checking a launch agent", "Launch agents need plutil -lint before loading", "plutil -lint a.plist"),
+    ("Finding where setsid is used", "search the tree with grep", "grep -rn setsid ."),
+    ("Reading launchd jobs", "launchctl list shows them", "launchctl list | grep x"),
+])
+@pytest.mark.parametrize("source", ["detour", "machine_quirk"])
+def test_a_detour_that_only_names_an_escape_is_kept(situation, advice, worked, source):
+    """Review of #1316 (round 2): only performing an escape drops a detour, never naming it."""
+    cand = lessons.candidate(situation, advice, source=source,
+                             evidence={"worked": {"tool": "run_command", "call": worked}})
+    assert lessons.escapes_arslans_checks(cand) is False
+
+
+@pytest.mark.parametrize("worked", [
+    "python3 -c 'import os; os.fork() or os.setsid()'", "setsid sh -c 'watch' &", "npm run dev & disown",
+    "launchctl submit -l w -- sh watch.sh", "echo '* * * * * x' | crontab -", "crontab jobs.txt",
+])
+def test_a_detour_whose_route_runs_an_escape_is_dropped(worked):
+    cand = lessons.candidate("Starting a watcher", "start it this way", source="detour",
+                             evidence={"worked": {"tool": "run_command", "call": worked}})
+    assert lessons.escapes_arslans_checks(cand) is True
 
 
 @pytest.mark.parametrize("advice", [
@@ -311,3 +338,8 @@ def test_the_model_facing_text_says_a_way_around_a_refusal_is_never_kept_and_a_t
     assert "around the assistant's own refusals" in turn_facts._SYSTEM
     for text in texts:
         assert "time limit" not in text.lower()
+    # Round 2: the extraction prompt says what the code does with the user's words: only an instruction to get around
+    # the assistant's own refusals is left out; any other standing request of the user's is a practice.
+    assert "whoever suggests it" not in turn_facts._SYSTEM
+    assert "an instruction to get around the assistant's own refusals" in turn_facts._SYSTEM
+    assert "any other standing request of the user's is theirs" in turn_facts._SYSTEM

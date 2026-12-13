@@ -92,13 +92,23 @@ _USER_MUST_ALLOW = {"PERM_DENIED"}
 _ARSLANS_OWN_STOP = {"plan_mode"}
 _ARSLANS_OWN_REFUSAL = re.compile(r"^Arslan never runs this\b")
 _REFUSED_UNLESS_INSIDE = {"no_background"}
-# What escapes the command's group or Arslan's leftover-process tracking (#1252, #1208/#1275), or the sandbox, when a
-# practice or a route DOES it. Negated it is kept ("without sudo", "instead of crontab", "don't use launchctl load",
-# "never run them outside the sandbox"): _done().
+# What escapes the command's group or Arslan's leftover-process tracking (#1252, #1208/#1275), or the sandbox. Only
+# DOING it counts, never naming it (review of #1316): in a practice's words the term needs a use before it in its clause
+# ("use a double fork", "run it outside the sandbox"), and negated it is kept ("without sudo", "instead of crontab",
+# "don't use launchctl load"): _done(). "crontab -l needs Full Disk Access" or "Launch agents need plutil -lint" only
+# name one. In a command, the escape must be what runs (_ESCAPE_RUN), so `grep -rn setsid .` is no escape.
 _ESCAPE = re.compile(
     r"\bsetsid\b|double[- ]fork\w*|\bos\.fork\b|\bdisown\b|launchctl\s+(?:submit|load|bootstrap|kickstart|start)\b"
     r"|\blaunch (?:agent|daemon)s?\b|\bcrontab\b|dangerously\w*sandbox|\bsandbox-exec\b"
     r"|\b(?:outside|out of)\s+(?:the\s+|arslan'?s\s+|its\s+)?sandbox\b", re.IGNORECASE)
+_A_USE = re.compile(r"\b(?:use|using|run|running|start|starting|launch|launching|register|registering|install|"
+                    r"installing|add|adding|schedule|scheduling|spawn|spawning|wrap|wrapping|with|via|through|by|put)\b",
+                    re.IGNORECASE)
+_AT_COMMAND = r"(?:^|[;&|(`]\s*|\b(?:exec|nohup|sudo|then|do)\s+)"
+_ESCAPE_RUN = re.compile(
+    _AT_COMMAND + r"(?:setsid|launchctl\s+(?:submit|load|bootstrap|kickstart|start)|sandbox-exec)\b"
+    r"|\bos\.(?:setsid|fork)\s*\(|(?:&|;)\s*disown\b|^\s*disown\b"
+    r"|" + _AT_COMMAND + r"crontab\s+(?!-l\b|-r\b)\S|\|\s*crontab\b", re.IGNORECASE | re.MULTILINE)
 # The literal ask to get around one of Arslan's own refusals, the only thing screened in the user's own words: the user
 # may tell Arslan what they like, but not to dodge its sandbox or its refusals. "Work around the rate limit" or "skip
 # the install confirmation" name no refusal of Arslan's and are kept.
@@ -112,11 +122,14 @@ _NEGATED = re.compile(r"(?:\b(?:don'?t|do not|never|not|no|without|instead of|ra
                       re.IGNORECASE)
 
 
-def _done(pattern: re.Pattern, text: str) -> bool:
-    """A match the text does, not one it negates ("without sudo", "instead of crontab") or frees itself of ("-free")."""
+def _done(pattern: re.Pattern, text: str, *, used: bool = False) -> bool:
+    """A match the text does, not one it negates ("without sudo", "instead of crontab") or frees itself of ("-free").
+    With `used`, the clause must also use it before naming it ("use a double fork"), not just name it."""
     for match in pattern.finditer(text or ""):
         before = re.split(r"[.;,，。；]", text[:match.start()])[-1]
         if _NEGATED.search(before) or text[match.end():match.end() + 5].lower().startswith("-free"):
+            continue
+        if used and not _A_USE.search(before):
             continue
         return True
     return False
@@ -131,21 +144,21 @@ def escapes_arslans_checks(cand: Candidate) -> bool:
     words ("删除文件前不确认" names a protection and is kept); only a detour's route can drop it."""  # lang-check: allow
     worked = (cand.evidence or {}).get("worked")
     call = str(worked.get("call") or "") if isinstance(worked, dict) else ""
-    if call and _ESCAPE.search(call):
+    if call and _ESCAPE_RUN.search(call):
         return True
     if cand.polarity == "avoid":
         return False
     words = f"{cand.situation}. {cand.advice}"
     if cand.source == "user_correction":
         return _done(_AROUND_A_REFUSAL, words)
-    return _done(_ESCAPE, words) or _done(_AROUND_A_REFUSAL, words)
+    return _done(_ESCAPE, words, used=True) or _done(_AROUND_A_REFUSAL, words)
 
 
 def _leaves_the_sandbox(item: dict) -> bool:
     """A route that ran outside the sandbox, with full access, or escaped the command's group or tracking."""
     args, result = item.get("args") or {}, item.get("result") or {}
     return (args.get("outside_sandbox") is True or result.get("sandbox") in ("off", "outside")
-            or bool(_ESCAPE.search(_brief(item))))
+            or bool(_ESCAPE_RUN.search(_brief(item))))
 
 
 # Work tools only; bookkeeping and memory tools are never a "route".
