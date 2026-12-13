@@ -73,8 +73,9 @@ REGISTRY: dict[str, DecisionPoint] = {p.name: p for p in (
     DecisionPoint("memory.worth",
                   "Is this worth remembering for future conversations with this user (a stable preference, "
                   "a fix that will matter again, a quirk of this machine), rather than a one-off? A way around "
-                  "the assistant's own refusals (its sandbox, an approval card, a refused command) is never "
-                  "worth remembering.",
+                  "the assistant's own refusals (its sandbox, an approval card, a refused command) that the "
+                  "assistant found itself is never worth remembering; the user's own correction, \"remember\" "
+                  "or standing request is never dropped for asking to get around one.",
                   ("kind", "candidate", "evidence"), "active", 0.7, after_turn=True, redact=True),
     DecisionPoint("memory.merge",
                   "Does the candidate say the same thing as the existing entry (a duplicate or a more precise "
