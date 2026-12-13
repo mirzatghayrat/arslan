@@ -101,6 +101,19 @@ def _safe_id(path) -> tuple | None:
         return None
 
 
+def _link_in(folder: Path, places: list) -> Path | None:
+    """The first name on `folder`'s path, as written, that is a link sitting in one of `places` (real paths), or None.
+    Read as the kernel goes: each name in the real folder before it."""
+    here = Path("/")
+    for part in folder.parts[1:]:
+        nxt = here / part
+        real_here = os.path.realpath(here)
+        if os.path.islink(nxt) and any(real_here == p or real_here.startswith(p.rstrip("/") + "/") for p in places):
+            return nxt
+        here = Path(os.path.realpath(nxt))
+    return None
+
+
 def resolve(line: str, cwd: Path, writable) -> Plan:
     """The entries the card lists for this plain delete, or `Refused` (see the module's text). `writable`: every
     folder a sandboxed command of this run can write (the working folder, the run's temp and cache folders)."""
@@ -122,11 +135,19 @@ def resolve(line: str, cwd: Path, writable) -> Plan:
     holds_writable: set = set()
     for p in places:
         holds_writable |= _ancestor_ids(p)
+    real_places = [os.path.realpath(p) for p in places]
     entries, missing, refused, seen = [], [], [], set()
     for target in read.targets:
         path = Path(os.path.expanduser(target)) if target.startswith("~") else Path(target)
         path = path if path.is_absolute() else base / path
         name = path.name             # `plan` refuses a path ending in `.`, `..` or `/`; `/` itself is critical
+        # max review of 381d48d26 (P2-1): the path as written must not go through a link in a folder a sandboxed
+        # command can write (it may be that command's link, re-pointed before the click); the checks below see only
+        # the real path, past the link
+        planted = _link_in(path.parent, real_places)
+        if planted is not None:
+            refused.append(str(planted))
+            continue
         real_folder = Path(os.path.realpath(path.parent))
         names = [name]
         # #1268 round 3, F2: `realpath` resolves `..` after a name the kernel can't go through (`missing/..`,

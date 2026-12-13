@@ -1311,6 +1311,10 @@ def _as_inside(word: str) -> str:
     names = [part for part in raw if part not in ("", ".")]
     if not names or any(_EXPANDS.search(part) for part in (names if through else names[:-1])):
         return original
+    if names[-1].startswith(".") and _EXPANDS.search(names[-1]):
+        # max review of 381d48d26 (P3-1): bash 3.2 expands a pattern starting with `.` to `.` and `..` too
+        # (`<folder>/.*`, `.?`, `.[.]`), so it names the folder above: never translated, as `..` isn't
+        return original
     for cut in range(len(names)):                  # the shortest prefix that is the working folder itself
         try:
             if os.path.samefile("/" + "/".join(names[:cut]), root):
@@ -1318,6 +1322,11 @@ def _as_inside(word: str) -> str:
         except (OSError, ValueError):
             continue
     else:
+        return original
+    # max review of 381d48d26 (P3-2): the working folder reached through a link (`/tmp/w`, which a sandboxed command
+    # may make in /tmp and re-point before the line runs) is not translated; only the root's own links (`/tmp`,
+    # `/var`, `/etc`) may be on the way, as the system made them
+    if any(os.path.islink("/" + "/".join(names[:depth])) for depth in range(2, cut + 1)):
         return original
     below = names[cut:]
     on_way = below if through else below[:-1]

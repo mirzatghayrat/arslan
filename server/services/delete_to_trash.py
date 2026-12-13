@@ -749,7 +749,7 @@ def _tick(ctx: "_Ctx") -> None:
         raise _Budget
 
 
-def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
+def reach(command: str, cwd: Path | None, also: tuple = (), swappable: tuple = ()) -> Reach:
     """Where each target of each delete in `command` resolves, as the kernel would reach it from the working folder's
     real path. The line is split as the shell splits it (`_lex`); `cd`, `pushd` and subshells set the folder a later
     delete runs in, kept as the shell keeps it (logical: `cd link && cd ..` is back where it started) and resolved only
@@ -758,7 +758,9 @@ def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
     folder is what it deletes inside. Inside, outside and Arslan's own data are told by path and by identity. What the
     reader can't follow adds nothing to `outside` or `protected` (the gate then shows main's card), and what it read
     before that keeps its verdict. `also`: folders that count as inside too (the run's own temp folder and the commands
-    cache, whose deletes keep main's rules)."""
+    cache, whose deletes keep main's rules). `swappable`: more folders a sandboxed command can write, which count only
+    for `_swappable` (D3's /tmp and /var/tmp for a command that leaves the sandbox: outside for it, but a link a
+    sandboxed command planted there may be re-pointed before the click; max review of 381d48d26, P2-1)."""
     root = Path(os.path.realpath(cwd)) if cwd is not None else None
     scratch = [Path(os.path.realpath(a)) for a in also if a]
     protected = _protected()
@@ -773,7 +775,7 @@ def reach(command: str, cwd: Path | None, also: tuple = ()) -> Reach:
         import logging
         logging.getLogger(__name__).exception("reach: the delete reader failed; the line is unsure")
         ctx.unsure = True
-    if ctx.plain and (ctx.unsure or not plain_delete_line(command) or _swappable(command, root, scratch)):
+    if ctx.plain and (ctx.unsure or not plain_delete_line(command) or _swappable(command, root, [*scratch, *(Path(os.path.realpath(a)) for a in swappable if a)])):
         # #1266 review 6 (the coordinator's allowlist, replacing reviews 5-6's command count, a denylist of shell
         # shapes that kept missing a command hidden where the reader doesn't count one): outside the working folder
         # the card is only for a line that is, as written, one plain delete (`plain_delete_line`). Anything else

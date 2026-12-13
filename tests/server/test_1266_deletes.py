@@ -1130,3 +1130,86 @@ def test_1279_an_entry_inside_one_deleted_before_it_is_reported_gone_with_it(tre
     result = od.carry_out(plan)
     assert result["ok"] is True and "changed" not in result["stdout"] and not (outside / "victim").exists(), result
     assert "already deleted with" in result["stdout"]
+
+
+# ── max review of 381d48d26, P2-1: a link planted in /tmp (D3) ─────────────────────────────────────────────────────
+
+@pytest.fixture
+def planted(tree):
+    """A folder in the shared /tmp holding `c`, a link a sandboxed command could have made (D3 lets it write /tmp),
+    to the folder outside that holds `victim`."""
+    import shutil
+    import tempfile
+    work, outside = tree
+    folder = Path(tempfile.mkdtemp(prefix="zz-1268-p2-", dir=command_sandbox.shared_tmp()[0].path))
+    (folder / "c").symlink_to(outside)
+    yield work, outside, folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.mark.parametrize("args", [{"outside_sandbox": True, "why": "w"}, {}])
+async def test_p2_1_a_path_through_a_link_in_tmp_is_refused_where_sandboxed_commands_write_tmp(monkeypatch, planted,
+                                                                                              args):
+    """With the sandbox on, a sandboxed command may write /tmp (D3), so `/tmp/x/c` may be its link: a delete through
+    it asked out of the sandbox is refused, as on main, and nothing is deleted."""
+    work, outside, folder = planted
+    plan, asked = await _check(monkeypatch, work, f"rm -rf {folder}/c/victim", **args)
+    assert asked == [] and (outside / "victim").exists(), (plan, asked)
+    assert isinstance(plan, dict) and plan.get("executed") is False, plan
+
+
+def test_p2_1_resolve_refuses_a_written_path_through_a_link_in_a_writable_folder(planted):
+    """Defence in depth: `outside_delete.resolve` itself refuses a path written through a link that sits in a folder
+    a sandboxed command can write, whatever the gate passed."""
+    work, outside, folder = planted
+    with pytest.raises(od.Refused):
+        od.resolve(f"rm -rf {folder}/c/victim", work, [work, Path(os.path.realpath(folder.parent))])
+    plan = od.resolve(f"rm -rf {outside}/victim", work, [work, Path(os.path.realpath(folder.parent))])
+    assert plan.listed == (str(Path(os.path.realpath(outside)) / "victim"),)
+
+
+async def test_p2_1_the_card_names_the_resolved_entries_not_the_text(monkeypatch, tree):
+    """The Mac card's delete targets are the entries Arslan will delete (resolved), not the command's words."""
+    work, outside = tree
+    (outside.parent / "lnk").symlink_to(outside)
+    plan, asked = await _check(monkeypatch, work, f"rm -rf {outside.parent}/lnk/victim", sandbox_on=False, click=False)
+    assert len(asked) == 1 and asked[0]["delete_listed"] == (str(Path(os.path.realpath(outside)) / "victim"),), asked
+    from server.services import command_confirm
+    keys = command_confirm._delete_keys("permanent", f"rm -rf {outside.parent}/lnk/victim",
+                                        listed=asked[0]["delete_listed"])
+    assert keys["delete_targets"] == [str(Path(os.path.realpath(outside)) / "victim")]
+
+
+async def test_p2_1_the_gate_reads_tmp_as_swappable_before_any_card(monkeypatch, planted):
+    """The first hold, before `resolve`: `reach` is told that a sandboxed command may write /tmp (`swappable`), so
+    the line is refused even when `resolve` would list it."""
+    work, outside, folder = planted
+    shared = command_sandbox.shared_tmp()[0].path
+    line = f"rm -rf {folder}/c/victim"
+    assert dt.reach(line, work).critical == () and dt.reach(line, work, (), (shared,)).critical != ()
+    real = od.resolve(f"rm -rf {outside}/victim", work, [work])
+    monkeypatch.setattr(od, "resolve", lambda *a, **k: real)          # as if `resolve` let it through
+    plan, asked = await _check(monkeypatch, work, line, outside_sandbox=True, why="w")
+    assert asked == [] and isinstance(plan, dict) and plan.get("executed") is False and (outside / "victim").exists()
+
+
+@pytest.mark.parametrize("outside", [False, True])
+@pytest.mark.parametrize("last", [".*", ".?", ".[.]", ".*/", "sub/.*"])
+@pytest.mark.parametrize("verb", ["rm -rf", "trash"])
+def test_p3_1_a_last_name_glob_bash_expands_to_dotdot_is_not_read_as_inside(tree, last, verb, outside):
+    """Max review of 381d48d26, P3-1: bash 3.2 expands a pattern starting with `.` to `.` and `..` too, so
+    `<work folder>/.*` names the folder above it; row 1 must not translate it to the relative `./.*`."""
+    work, _ = tree
+    assert "delete-outside" in tp.ask_rules(f"{verb} {work}/{last}", cwd=work, outside=outside), last
+    assert "delete-outside" not in tp.ask_rules(f"{verb} {work}/sub/x*", cwd=work, outside=outside)
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_p3_2_the_working_folder_reached_through_a_link_is_not_translated(tree, tmp_path, outside):
+    """Max review of 381d48d26, P3-2: `/tmp/w` a link to the working folder (a sandboxed command may make one in
+    /tmp, D3, and re-point it before the line runs): `rm -rf /tmp/w/sub/old` keeps main's reading (outside), never
+    the relative spelling. The working folder spelled through the root's own links (`/tmp`, `/var`) still is."""
+    work, _ = tree
+    (tmp_path / "w").symlink_to(work)
+    assert "delete-outside" in tp.ask_rules(f"rm -rf {tmp_path}/w/sub/old", cwd=work, outside=outside)
+    assert "delete-outside" not in tp.ask_rules(f"rm -rf {work}/sub/old", cwd=work, outside=outside)

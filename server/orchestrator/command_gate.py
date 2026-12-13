@@ -880,8 +880,12 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
         shared = command_sandbox.shared_tmp() if _stays_in_the_sandbox(d, command) else []
         scratch = (own_cache, run_folder_path, *(Path(r.path) for r in shared))
         # #1207 round 3: off the event loop (each target is a few stats; a long line holds up to a few thousand)
+        # max review of 381d48d26 (P2-1): with the sandbox on, a sandboxed command may write /tmp and /var/tmp (D3)
+        # even when this one leaves the sandbox, so a path through them may go through its link: `_swappable`
+        # refuses such a delete outside, as main refused every delete outside
+        sandboxed = [Path(r.path) for r in command_sandbox.shared_tmp()] if d.confined else []
         found = await asyncio.to_thread(delete_to_trash.reach, command, Path(d.cwd) if d.cwd is not None else None,
-                                        scratch)
+                                        scratch, tuple(sandboxed))
         if found.protected or found.critical:
             return delete_to_trash.refusal(found)
         if found.outside and d.cwd is not None:
@@ -892,8 +896,7 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
             # D3 (#1303): a sandboxed command may write /tmp and /var/tmp, so a link there could be re-pointed between
             # the card and the click as one in the working folder could (review 7, B3). They join the writable folders
             # whenever this conversation's commands run in the sandbox, also when this one asks to leave it.
-            sandboxed = command_sandbox.shared_tmp() if d.confined else []
-            writable = [Path(d.cwd), *scratch, *(Path(r.path) for r in sandboxed)]
+            writable = [Path(d.cwd), *scratch, *sandboxed]
             try:
                 d.delete_plan = await asyncio.to_thread(outside_delete.resolve, command, Path(d.cwd), writable)
             except outside_delete.Refused as exc:
@@ -1127,7 +1130,8 @@ async def _delete_itself(d: _Draft, args: dict, confirm_command, conversation_id
     said = card_purpose.shown_name(args.get("why"), 300)
     line = outside_delete.card_line(d.delete_plan, await card_purpose.language())
     if not await confirm_command(d.command, d.argv, **({"why": said} if said else {}), delete="permanent",
-                                 outside_delete=True, once=True, consequence=line):
+                                 outside_delete=True, once=True, consequence=line,
+                                 delete_listed=d.delete_plan.listed):
         return {"ok": False, "error": _declined("user declined this delete outside the working folder",
                                                 "this delete outside the working folder")}
     decided = permissions.LAST_DECISION.get()

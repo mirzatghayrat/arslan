@@ -85,7 +85,7 @@ class Confirmations:
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
                       run_later=(), once: bool = False, let_out: bool = False, outside_delete: bool = False,
-                      consequence: str = "") -> bool:
+                      consequence: str = "", delete_listed: tuple = ()) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -98,7 +98,9 @@ class Confirmations:
         `outside_delete` (#1266 row 2): the gate resolved a target outside the working folder, so the card names
         `delete-outside` whatever the text's own reading found: once only, never automatic, and permanent on its face.
         `consequence` (#1266 row 2, design B): the card's lead line, the entries Arslan will delete itself
-        (`outside_delete.card_line`); with `once`, the command's own card is this time only too."""
+        (`outside_delete.card_line`); with `once`, the command's own card is this time only too. `delete_listed`
+        (max review of 381d48d26, P2-1): the entries Arslan resolved and will delete, which the Mac card names as its
+        delete targets instead of the command's words."""
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
@@ -146,7 +148,7 @@ class Confirmations:
                 uuid.uuid4().hex, command, argv,
                 reason=verdict.reason if verdict.level == "ask" else "",
                 sandbox=sandbox, why=why, network=network, rules=rules, unreadable=unreadable),
-                **_delete_keys(delete, shell)}
+                **_delete_keys(delete, shell, delete_listed)}
             _with_ci(frame, pushed)
             with_consequence(frame, outcome)
             card_purpose.said_on_phone(frame, why)   # v0.1.66: the reason is its own row there, not in the heading
@@ -190,7 +192,7 @@ class Confirmations:
             uuid.uuid4().hex, command, argv, reason=verdict.reason or f"risk: {risk}",
             rule=verdict.rule or None, network=network, why=why,    # SMART-8: the card's purpose, as Arslan's words
             rules=rules, unreadable=unreadable, outside=outside)    # LOOP1 d2b: read as the gate read it
-        frame.update(_delete_keys(delete, shell))
+        frame.update(_delete_keys(delete, shell, delete_listed))
         _with_ci(frame, pushed)
         with_consequence(frame, outcome)
         # S2a-3 step 5 (#798 review 1): a card the gate says runs outside (`outside`) is marked so in either policy,
@@ -264,7 +266,7 @@ def with_consequence(frame: dict, line: str) -> None:
         frame["reason"] = "; ".join([line, *([frame["reason"]] if frame.get("reason") else [])])
 
 
-def _delete_keys(mode: str, shell: str) -> dict:
+def _delete_keys(mode: str, shell: str, listed: tuple = ()) -> dict:
     """SMART-8: the delete card's mode and targets for the Mac card (⑤CAP's shared component), on the Mac's WS
     frame only. The Bridge's FrameMapper reads named keys (title, perm_kind, expires_at…), so neither reaches the
     phone, whose heading is the card's plain purpose (`title`, ⑤CAP). `delete_targets` are as written, through
@@ -273,5 +275,7 @@ def _delete_keys(mode: str, shell: str) -> dict:
     if not mode:
         return {}
     from server.services import card_purpose, delete_to_trash
+    if listed:      # #1266 row 2: what Arslan resolved and will delete, not the words that named it
+        return {"delete_mode": mode, "delete_targets": card_purpose.shown(list(listed))}
     found = delete_to_trash.plan(shell)
     return {"delete_mode": mode, "delete_targets": card_purpose.shown(list(found.targets)) if found else []}
