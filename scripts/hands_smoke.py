@@ -77,21 +77,41 @@ def refs_on(text: str, needle: str) -> list[str]:
     return [m.group(1) for line in text.splitlines() if needle in line for m in [REF.search(line)] if m]
 
 
+#: #1294: how many folded lines find_in opens at most, and how deep, before it gives up.
+FIND_IN_LOOKS = 12
+FIND_IN_DEPTH = 3
+
+
 async def find_in(look, app: str, window: str, seen: dict, needle: str, role: str = "") -> str | None:
-    """The ref of the first line with `needle` (and `role`), opening folded lists the way the model
-    would: a list's rows (Finder's column view) sit below the skeleton, so look with the list's ref."""
+    """The ref of the first line with `needle` (and `role`), opening folded lines the way the model would: it
+    follows every "… inside: look with ref" hint, whatever the line's role (#1294: on agent-desktop 9f7273a2
+    Finder's rows sit under a line that isn't a list, outline or table), breadth first, up to FIND_IN_DEPTH levels
+    and FIND_IN_LOOKS looks, never the same ref twice. Each opened line's role is printed, so the next pin move
+    shows where the rows went."""
     def hit(text: str) -> str | None:
         return next((m.group(1) for line in text.splitlines()
                      if needle in line and line.strip().startswith(role) for m in [REF.search(line)] if m), None)
 
+    def folded(text: str) -> list[tuple[str, str]]:
+        return [(line.strip().split(" [")[0], ref.group(1)) for line in text.splitlines()
+                if "inside: look with ref" in line for ref in [REF.search(line)] if ref]
+
     text = seen.get("text", "")
     if found := hit(text):
         return found
-    for line in text.splitlines():
-        if "inside: look with ref" in line and line.strip().split(" ")[0] in ("list", "outline", "table"):
-            ref = REF.search(line)
-            if ref and (found := hit((await look.execute({"app": app, "window": window, "ref": ref.group(1)})).get("text", ""))):
+    level, opened = folded(text), set()
+    for _ in range(FIND_IN_DEPTH):
+        deeper = []
+        for kind, ref in level:
+            if ref in opened or len(opened) >= FIND_IN_LOOKS:
+                continue
+            opened.add(ref)
+            print(f"  info  find_in opened {kind} [{ref}]", flush=True)
+            text = (await look.execute({"app": app, "window": window, "ref": ref})).get("text", "")
+            if found := hit(text):
                 return found
+            deeper += folded(text)
+        level = deeper
     return None
 
 
