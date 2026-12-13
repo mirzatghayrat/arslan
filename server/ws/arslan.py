@@ -441,6 +441,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         typed = loop.create_future()
         typed_while_waiting.setdefault(pending.call_id, []).append(typed)
         watching = asyncio.ensure_future(gone.wait())
+        stopped = False
         try:
             if joined and broadcast and pending.private:
                 pending.private = False            # a phone turn's ask: everyone must see the card
@@ -468,6 +469,9 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                         continue
                     await asyncio.wait({pending.future, watching, typed}, timeout=deadline - loop.time(),
                                        return_when=asyncio.FIRST_COMPLETED)
+        except asyncio.CancelledError:
+            stopped = True                     # #1260: Stop (or shutdown) ended the turn while the card waited
+            raise
         finally:
             watching.cancel()
             my_cards[pending.call_id] -= 1
@@ -492,8 +496,11 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                 # wait ends with it, and a card is never shown as it expires.
                 pending.private = False
                 emit(pending.frame)
-            elif pending.private and (decision["by"] in approvals.SOURCES or typed.done()):
-                # Answered from the Inbox or the island, or by typing: close this window's copy.
+            elif pending.private and (decision["by"] in approvals.SOURCES or typed.done()
+                                      or (stopped and pending.call_id not in approvals.known_ids())):
+                # Answered from the Inbox or the island, or by typing: close this window's copy. #1260: also when Stop
+                # ended the turn while the card waited and nobody else waits on it: its buttons must not stay live in
+                # the window (an answer to it would reach no turn).
                 try:
                     await ws.send_json(protocol.card_resolved(pending.call_id,
                                                               "approved" if decision["approved"] else "declined",
@@ -634,6 +641,16 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                 continue
             if msg_type in approvals.ANSWERS and data.get("source") == "phone":
                 continue    # the phone answered a card the Mac had already decided; it got card_resolved
+            if msg_type in approvals.ANSWERS:
+                # #1260: an answer to a card that no longer waits (its turn was stopped or ended, another surface
+                # answered first) is dropped quietly, never "Unknown message type", which the window shows as a
+                # model error and which wipes the turn's steps. Its copy here is closed, unless a card of another
+                # kind waits under that id (a mismatched reply must not hide a live card).
+                call_id = data.get("call_id")
+                logger.debug("answer to a card that no longer waits: %s", msg_type)
+                if isinstance(call_id, str) and call_id and call_id not in approvals.known_ids():
+                    await ws.send_json(protocol.card_resolved(call_id, "declined"))
+                continue
 
             from server.services import task_context, temporary_turn
             if await task_context.is_temporary(conversation_id):

@@ -113,7 +113,9 @@ def render(*, workspace: str | None, writers: list[str], own_folder: bool, saved
         tools = ", ".join(w for w in _WRITERS if w in writers)
         lines.append(f"Workspace: {workspace} — " + (
             f"your own folder: create and edit files here without asking ({tools})." if own_folder else
-            f"you can create and edit files here ({tools}); the user approves writes, each one or for the rest of the conversation."))
+            # #1277 item 4: the mode decides (#1266 row 5: undo covers a write here in "Ask only when risky" and Full
+            # access; "Ask every step" asks), in the write_file description's own words.
+            f"you can create and edit files here ({tools}). Depending on the mode, the user may be asked first."))
     if saved:
         lines.append("Saved this turn: " + ", ".join(saved))
     if plan:
