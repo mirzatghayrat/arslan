@@ -252,6 +252,32 @@ def app_identity(app: str) -> dict | None:
     return None
 
 
+#: #1138: where `desktop_open` takes an app from. `_APP_DIRS` without `~/Applications`: a command whose working folder is
+#: the home folder may write there, and an app it plants under a new name would then launch with no command card.
+_OPEN_APP_DIRS = tuple(d for d in _APP_DIRS if not d.startswith("~"))
+
+
+def installed_app(app: str) -> Path | None:
+    """#1138: the `.app` bundle an app NAME means, from the system's Applications folders only, for `open -a`: never a
+    path, a link or an HFS path, and never whatever copy LaunchServices would pick by that name (a bundle a sandboxed
+    command left in its working folder is registered too once Finder or Spotlight saw it). None when there is none."""
+    name = app.strip()
+    if name.lower().endswith(".app"):
+        name = name[:-4].strip()
+    if not name or "/" in name or ":" in name or name.startswith(("~", ".")):
+        return None
+    for folder in _OPEN_APP_DIRS:
+        for bundle in _app_bundles_named(Path(folder), name):
+            if not bundle.is_symlink() and (bundle / "Contents" / "Info.plist").is_file():
+                return bundle
+    return None
+
+
+def runs_commands(bundle_id: str, name: str) -> bool:
+    """The policy's `click_only` tier (terminals, script and code editors): an app that runs what it is handed."""
+    return any(_matches(g, bundle_id, name) for g in policy()["click_only"])
+
+
 _PATH_PARTS = re.compile(r"[/:]")
 _MAX_INFO_PLIST = 1 << 20
 

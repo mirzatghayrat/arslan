@@ -245,6 +245,10 @@ def hands(monkeypatch):
     fake = FakeHands()
     monkeypatch.setattr(hands_client, "call", fake.call)
     monkeypatch.setattr(hands_client, "available", lambda: True)
+    # #1138: desktop_open takes an app from the Applications folders, which CI's Linux doesn't have: any plain name
+    # is "installed" at /Applications/<name>.app here. tests/server/test_desktop_open_paths_1138.py tests the real one.
+    monkeypatch.setattr(hands_service, "installed_app",
+                        lambda name: None if "/" in name or ":" in name else Path("/Applications") / f"{name}.app")
     return fake
 
 

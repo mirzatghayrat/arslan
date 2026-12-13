@@ -88,7 +88,7 @@ def opener(monkeypatch, hands):
 
     async def exec_(*argv, **kw):
         ran.append(list(argv))
-        name = argv[3]
+        name = argv[3].rsplit("/", 1)[-1].removesuffix(".app")
         if not any(a["name"] == name for a in hands.apps):
             hands.apps.append({"name": name, "bundle_id": f"com.example.{name.lower()}", "tier": "full"})
         return Done(0)
@@ -108,11 +108,11 @@ async def test_a_file_is_opened_in_its_app_in_the_background(hands, asks, in_job
     draft.write_text("hello\n")
     opened = await hands_tools.DesktopOpenExecutor().execute({"app": "TextEdit", "path": str(draft)})
     assert opened["ok"] and opened["outcome"] == "done", opened
-    assert opener == [["/usr/bin/open", "-g", "-a", "TextEdit", str(draft)]]
+    assert opener == [["/usr/bin/open", "-g", "-a", "/Applications/TextEdit.app", str(draft)]]
     assert "Opened draft.txt in TextEdit in the background" in opened["text"]
     again = await hands_tools.DesktopOpenExecutor().execute({"app": "Notes", "path": str(draft)})
     assert again["outcome"] == "done", "a running app still opens the file"
-    assert opener[-1] == ["/usr/bin/open", "-g", "-a", "Notes", str(draft)]
+    assert opener[-1] == ["/usr/bin/open", "-g", "-a", "/Applications/Notes.app", str(draft)]
     missing = await hands_tools.DesktopOpenExecutor().execute({"app": "TextEdit", "path": str(tmp_path / "no.txt")})
     assert missing["code"] == "no_such_file" and len(opener) == 2
 
@@ -123,7 +123,7 @@ async def test_a_running_app_with_no_window_is_asked_for_one_and_one_elsewhere_i
                                                                           "data": []}}
     asked = await hands_tools.DesktopOpenExecutor().execute({"app": "Notes"})
     assert asked["ok"] and asked["outcome"] == "done", asked
-    assert opener == [["/usr/bin/open", "-g", "-a", "Notes"]]
+    assert opener == [["/usr/bin/open", "-g", "-a", "/Applications/Notes.app"]]
     assert "Asked Notes for a window" in asked["text"]
     assert [a.get("borrow") for op, a in hands.calls if op == "list_windows"] == [False], \
         "asking whether it has windows never goes to another desktop"

@@ -132,7 +132,8 @@ HANDS = (
          {"type": "object", "properties": {
              "app": {"type": "string", "minLength": 1, "maxLength": 120, "description": "the app's name, e.g. TextEdit"},
              "path": {"type": "string", "minLength": 1, "maxLength": 1000,
-                      "description": "a file or folder to open in that app (optional); only one read_file may read"}},
+                      "description": "a file or folder to open in that app (optional); outside the readable "
+                                     "folders the user is asked each time; files that run when opened are refused"}},
           "required": ["app"], "additionalProperties": False},
          offered=_available,
          traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),
