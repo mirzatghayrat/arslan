@@ -166,7 +166,11 @@ def _private_fd(name, *, dir_fd: int | None = None, shown: Path) -> int:
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
             raise refused
         if stat.S_IMODE(info.st_mode) != 0o700:      # #1264 review: 0500/0600 too, or the tools' cache writes fail
-            os.fchmod(fd, 0o700)
+            try:
+                os.fchmod(fd, 0o700)
+            except OSError as exc:                   # #1264: the uchg/uappnd flag; was a bare [Errno 1]
+                # An ACL never refuses its owner's fchmod (measured by the #1307 max review), so none is blamed here.
+                raise _cant_put_right(shown, exc, _fresh(lambda: os.fstat(fd)), acl=False) from None
     except BaseException:
         os.close(fd)
         raise
@@ -180,9 +184,9 @@ def _reopen_unreadable(name, flags: int, *, dir_fd: int | None, shown: Path, ref
     `_private_fd`'s fstat still decides. A symlink swapped in between gets only its own mode changed, and the open
     refuses it (O_NOFOLLOW); a hard link to a file gets that file chmodded 0700 before the refusal, which is no more
     than the command could do itself (it can chmod a hard link in its own area, and seatbelt refuses it making one
-    to a file outside). A folder of someone else's can't be chmodded. Where the platform can't chmod without
-    following a link, the folder stays refused, naming the real cause. Not put right (#1264 stays open for these): an
-    ACL that denies listing, or the uchg flag."""
+    to a file it may not write). A folder of someone else's can't be chmodded. Where the platform can't chmod without
+    following a link, the folder stays refused, naming the real cause. Not put right, but refused by name with the
+    command that unlocks it (`_cant_put_right`): an ACL that denies listing, or the uchg/uappnd flag."""
     try:
         info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
     except OSError:
@@ -192,8 +196,54 @@ def _reopen_unreadable(name, flags: int, *, dir_fd: int | None, shown: Path, ref
     try:
         os.chmod(name, 0o700, dir_fd=dir_fd, follow_symlinks=False)
         return os.open(name, flags, dir_fd=dir_fd)
-    except (OSError, NotImplementedError, ValueError):     # ValueError: fchmodat without following returned ENOTSUP
+    except OSError as exc:
+        raise _cant_put_right(shown, exc, _fresh(lambda: os.stat(name, dir_fd=dir_fd, follow_symlinks=False)),
+                              acl=True) from None
+    except (NotImplementedError, ValueError):     # ValueError: fchmodat without following returned ENOTSUP
         raise OSError(f"refusing a cache folder of ours that can't be read or put right: {shown}") from None
+
+
+#: The file flags that refuse an owner's chmod, by the name `chflags` takes. The system ones need an administrator.
+_LOCK_FLAGS = tuple((name, getattr(stat, bit)) for name, bit in
+                    (("uchg", "UF_IMMUTABLE"), ("uappnd", "UF_APPEND"), ("schg", "SF_IMMUTABLE"),
+                     ("sappnd", "SF_APPEND")) if hasattr(stat, bit))
+
+
+def _fresh(look):
+    """#1307 review: the folder's state where the step failed, not at the first look (a leftover process may have set a
+    flag in between). None when it can't be looked at."""
+    try:
+        return look()
+    except OSError:
+        return None
+
+
+def _cant_put_right(shown: Path, exc: OSError, info: os.stat_result | None, *, acl: bool) -> OSError:
+    """#1264: a cache folder of ours that its owner can't chmod or open, refused by name with what unlocks it. A
+    sandboxed command can set both locks on its own cache area (measured under real seatbelt): a file flag, which
+    refuses the chmod, or an ACL that denies listing, which refuses the open (`acl`: only then is an ACL a possible
+    cause). Neither is cleared here: the user sees which folder and how to unlock it, and the next command runs once they
+    have. Advice only for a permission error (EPERM, EACCES); anything else is said as it is.
+
+    🔴 #1307 review: the advice is in the forms that never follow a link (`chflags -h`, `chmod -h -N`; measured: the
+    plain forms act on a link's target). A command can put a link at its own cache area's name, and a process it left
+    can swap one in between the refusal and the user running the advice."""
+    import errno
+    import shlex
+    where = shlex.quote(str(shown))
+    if exc.errno not in (errno.EPERM, errno.EACCES):
+        return OSError(f"refusing a cache folder of ours that can't be read or put right: {shown} "
+                       f"({exc.strerror or exc})")
+    flags = [name for name, bit in _LOCK_FLAGS if getattr(info, "st_flags", 0) & bit]
+    if flags:
+        admin = "sudo " if any(name.startswith("s") for name in flags) else ""
+        cause = (f"it is locked with the {'/'.join(flags)} flag; "
+                 f"`{admin}chflags -h {','.join('no' + name for name in flags)} {where}` unlocks it")
+    elif acl:
+        cause = f"an ACL on it may deny access; `ls -lde {where}` shows it and `chmod -h -N {where}` removes it"
+    else:
+        cause = "the system refused to change its permissions"
+    return OSError(f"refusing a cache folder of ours that can't be read or put right: {shown} ({cause})")
 
 
 def _private_folder(path: Path) -> None:

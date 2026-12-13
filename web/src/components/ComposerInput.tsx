@@ -6,6 +6,10 @@ import type { KeyboardEvent, TextareaHTMLAttributes } from 'react';
 export const MAX_LINES = 12;
 export const MAX_VIEWPORT = 0.4;
 
+/** #1253: a field whose text reaches the model as typed, as in a terminal or code editor. WebKit (the app's window)
+ * runs macOS's smart quotes and dashes, with spelling, only where spell checking is on for the field. */
+export const VERBATIM = { spellCheck: false, autoCorrect: 'off', autoCapitalize: 'off' } as const;
+
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'onKeyDown' | 'rows'> & {
   value: string;
   /** The lines it shows while empty (and never fewer). */
@@ -27,7 +31,7 @@ export const ComposerInput = forwardRef<HTMLTextAreaElement, Props>(function Com
     return () => window.removeEventListener('resize', fit);
   }, [fit]);
   return (
-    <textarea ref={box} rows={minRows} value={value} {...rest}
+    <textarea ref={box} rows={minRows} value={value} {...rest} {...VERBATIM}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.shiftKey && !composing(e)) {
           e.preventDefault();

@@ -46,7 +46,7 @@ from sqlalchemy import select
 
 from server.db import session as db_session
 from server.db.models import SkillPack
-from server.registry.skill_trust import OTHER_TOOL, SEEDED
+from server.registry.skill_trust import OTHER_TOOL, SEEDED, is_seed
 
 logger = logging.getLogger(__name__)
 
@@ -364,7 +364,9 @@ def _list_and_read() -> tuple[list[str], dict[str, dict | None]]:
         names = sorted(e.name for e in os.scandir(base) if plain_key(e.name))[:MAX_SKILLS] if base.is_dir() else []
     except OSError:
         names = []
-    return names, {key: _read_or_none(key) for key in names if key not in SEEDED}
+    # Review of #1147: a seeded key is read too. Its row may be another tool's from before the key was seeded (the
+    # seeder leaves it alone), and that row keeps its change check; _sync skips the key only for a real seed row.
+    return names, {key: _read_or_none(key) for key in names}
 
 
 async def sync() -> dict[str, str]:
@@ -393,8 +395,7 @@ def _read_again(names: list[str], reads: dict, keys: list[str]) -> tuple[list[st
     for key in keys:
         if os.path.lexists(folder(key)):
             names.add(key)
-            if key not in SEEDED:
-                reads[key] = _read_or_none(key)
+            reads[key] = _read_or_none(key)
         else:
             names.discard(key)
             reads.pop(key, None)
@@ -420,9 +421,9 @@ async def _sync(names: list[str], reads: dict, known: dict) -> dict[str, str]:
                 pack.enabled = False
             status[key] = "gone"
         for key in names:
-            if key in SEEDED:
-                continue
             pack = packs.get(key)
+            if key in SEEDED and (pack is None or is_seed(pack)):
+                continue                       # Arslan's own bundled skill: the folder never shadows it
             if pack is not None and key not in known and pack.category != OTHER_TOOL:
                 continue                       # a skill Arslan has from elsewhere: the folder never shadows it
             read = reads.get(key)

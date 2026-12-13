@@ -5,6 +5,10 @@
   },
   "designed-html-report": {
     "name": "デザイン付き HTML レポート",
-    "description": "長い報告書、概要、提案を、単なる Markdown ではなくデザイン体系付きの単一 HTML にまとめます。"
+    "description": "デザイン体系付きのレポートやページ。デザインやスタイルを指定したときだけ使います。"
+  },
+  "html-report": {
+    "name": "HTML レポート",
+    "description": "レポートや HTML ページを簡潔な単一ファイルにまとめます（既定）。"
   }
 }

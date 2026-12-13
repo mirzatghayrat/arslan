@@ -34,7 +34,7 @@ async def test_seed_counts_and_exclusions(maker):
 
     assert len(toolsets) == 7  # Includes host-only recovery. C3a: deck and the three toolsets with no
     # executor (session_search, skills_management, task_planning) retired; SUB6: task_collaboration retired.
-    assert len(skills) == 2   # C9: designed-html-report and skill-creator
+    assert len(skills) == 3   # C9: designed-html-report and skill-creator; #1144: html-report
     assert EXCLUDED.isdisjoint({t.key for t in toolsets})
     assert EXCLUDED.isdisjoint({sk.key for sk in skills})
     assert all(t.tier in ("safe", "orchestrator") for t in toolsets + tools)

@@ -21,11 +21,12 @@ and the attribution will be added.
 
 ## Skills — `arslan/skills/bundled/<skill>/SKILL.md`
 
-Since v0.1.63 (C9) Arslan ships two skills; the others it used to bundle were retired, with
+Since v0.1.63 (C9) Arslan ships its own few skills (three since v0.1.66); the others it used to bundle were retired, with
 their sources' notices. A user's own and imported skills keep their own licences
 (`skill_import` checks each at install).
 
 - `designed-html-report`: `authors: Arslan`, written for this repository.
+- `html-report`: `authors: Arslan`, written for this repository (v0.1.66, #1144).
 - `skill-creator`: **adapted** from anthropics/skills (below).
 
 ### anthropics/skills — Apache License 2.0 (re-verified 2026-10-21)

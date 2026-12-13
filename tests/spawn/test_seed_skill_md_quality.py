@@ -8,7 +8,7 @@ from arslan.skills.skillpack import SkillPack
 _SEEDS = Path(arslan.skills.__file__).parent / "bundled"
 
 # The skills Arslan ships with (C9, v0.1.63): each must carry a real SKILL.md body.
-AUTHORED = ["designed-html-report", "skill-creator"]
+AUTHORED = ["designed-html-report", "html-report", "skill-creator"]
 
 
 @pytest.mark.parametrize("key", AUTHORED)

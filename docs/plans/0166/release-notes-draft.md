@@ -193,6 +193,9 @@ this into `docs/releases/v0.1.66.md`.
   the Mac's answer and leaves the name to the proxy. With only a Web Proxy (HTTP), a SOCKS proxy or an automatic (PAC)
   setup, commands still go direct and are judged as before. The trade-off: a name that really points into your local network, such as an intranet, VPN or
   tailnet name, is the system proxy's to stop on that path, not Arslan's (SECURITY.md) (#1148).
+- Reports and HTML pages now come out as one compact page by default: a title, a line on scope and a table per
+  finding. Ask for a designed report to get the full design; a `design.md` in your project, a report skill of your
+  own, or telling Arslan once that you prefer designed reports changes the default (#1144).
 - Arslan no longer checks git around every command. It used to record each repository's settings and hooks before a
   command in the sandbox, put changed settings back, move new hooks into a quarantine folder and rename a new `.git`
   aside; that took seconds per command in a work folder with many repositories (8.1 s with 290 repositories) and much

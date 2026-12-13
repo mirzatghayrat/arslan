@@ -10,37 +10,31 @@ cannot reach them — a generated identity is not something a client should be
 able to overwrite by echoing back a GET body (that failure mode has bitten this
 codebase before).
 
-🔴 Honest boundary, and it must stay in the UI copy too: `materialize()` puts the
-DECRYPTED private key on local disk for the lifetime of one command. `ssh -i`
-takes a path and nothing else; whether `/dev/fd/N` could avoid the file is
-UNVERIFIED and is not a design assumption here. What is actually guaranteed:
-the directory is 0700, the file is 0600, both are created by this process, and
-both are removed when the command returns. Do not write "the private key never
-touches disk" anywhere.
+🔴 Boundary (#1216): the DECRYPTED private key never touches disk. It is generated
+in memory (`_generate`, the `cryptography` package, not `ssh-keygen -f`), and for
+a run it is handed on a pipe to an `ssh-agent` of that run's own (`ssh-add -`);
+`ssh` reaches it through that agent's socket (`ssh_exec._agent`). It lives in this
+server's memory and, for one run, in that agent's memory. `ssh -i /dev/fd/N` was
+measured and doesn't work: ssh closes every inherited descriptor above 2 at start.
+The agent's socket is in the run's folder in the server's temp area, which every
+profile Arslan writes closes to reading and to connecting a socket (#1190), so a
+sandboxed command of another conversation can't use it while it runs. A process
+outside any sandbox running as this user could (it could read the database key
+too); that is the same trust model as before.
 """
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import logging
-import os
-import stat
-import tempfile
-from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server import crypto
 from server.db.models import Setting
-from arslan.aio import within
 
 logger = logging.getLogger(__name__)
 
 PRIVATE_KEY_ROW = "_ssh_identity_private"
 PUBLIC_KEY_ROW = "_ssh_identity_public"
-
-_SSH_KEYGEN = "/usr/bin/ssh-keygen"
-_KEYGEN_TIMEOUT_S = 20.0
 
 #: What the generated key is labelled with on the remote side, so a person
 #: reading their own authorized_keys can tell where the line came from.
@@ -70,21 +64,24 @@ async def has_identity(session: AsyncSession) -> bool:
 
 
 async def _generate() -> tuple[str, str]:
-    """Run ssh-keygen in a scratch dir and return (private_pem, public_line)."""
-    tmp = Path(tempfile.mkdtemp(prefix="arslan-keygen-"))
-    try:
-        target = tmp / "id_ed25519"
-        proc = await asyncio.create_subprocess_exec(
-            _SSH_KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", KEY_COMMENT,
-            "-f", str(target),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        _, err = await within(proc.communicate(), timeout=_KEYGEN_TIMEOUT_S)
-        if proc.returncode != 0 or not target.exists():
-            raise RuntimeError(f"ssh-keygen failed: {err.decode('utf-8', 'replace')[:200]}")
-        return target.read_text(), (tmp / "id_ed25519.pub").read_text().strip()
-    finally:
-        _wipe(tmp)
+    """A new ed25519 identity as (private key in OpenSSH format, public line), made in memory (#1216: until v0.1.66 it
+    was `ssh-keygen -f` into a temp folder and read back from disk)."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    private = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+                                serialization.NoEncryption()).decode("ascii")
+    public = key.public_key().public_bytes(serialization.Encoding.OpenSSH,
+                                           serialization.PublicFormat.OpenSSH).decode("ascii")
+    return private, f"{public} {KEY_COMMENT}"
+
+
+def public_line(private_pem: str) -> str:
+    """The public half of `private_pem`, as an OpenSSH public key line (no comment). Read in memory."""
+    from cryptography.hazmat.primitives import serialization
+    key = serialization.load_ssh_private_key(private_pem.encode("ascii"), password=None)
+    return key.public_key().public_bytes(serialization.Encoding.OpenSSH,
+                                         serialization.PublicFormat.OpenSSH).decode("ascii")
 
 
 async def ensure_keypair(session: AsyncSession) -> str:
@@ -120,32 +117,10 @@ async def forget(session: AsyncSession) -> None:
     await session.commit()
 
 
-def _wipe(path: Path) -> None:
-    """Remove a scratch tree, best effort — a leftover 0600 key file is the one
-    piece of debris that actually matters, so failures are logged, not swallowed
-    silently."""
+def _wipe(path) -> None:
+    """Remove a scratch tree, best effort; a failure is logged, not swallowed silently."""
     import shutil
     try:
         shutil.rmtree(path)
     except OSError:            # pragma: no cover - filesystem-dependent
         logger.warning("ssh_keys: could not remove scratch dir %s", path)
-
-
-@contextlib.contextmanager
-def materialize(private_pem: str):
-    """Yield a Path to the private key on disk, 0600 inside a 0700 dir, removed on exit.
-
-    See the module docstring: this window is real and is disclosed, not hidden.
-    """
-    tmp = Path(tempfile.mkdtemp(prefix="arslan-ssh-"))
-    os.chmod(tmp, stat.S_IRWXU)
-    key_path = tmp / "id_ed25519"
-    # Create with 0600 from the outset rather than chmod-after: a world-readable
-    # instant, however short, is a window that does not need to exist.
-    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(private_pem if private_pem.endswith("\n") else private_pem + "\n")
-        yield key_path
-    finally:
-        _wipe(tmp)

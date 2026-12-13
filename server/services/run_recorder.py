@@ -22,7 +22,6 @@ from server.db.models import ArslanMessage, Run, RunStep
 from server.services import memory_snapshot_guard
 
 RUN_RAW_CAP = 2000   # per-tool args_full / result_raw truncation cap
-NARRATION_CAP = 4000  # 0.1.58: what Arslan said before one tool call, as kept with the step; v0.1.66: whole
 RUN_ERR_CAP = 2000   # error_text truncation cap
 CHECKPOINT_INTERVAL = 0.5
 CHECKPOINT_CHARS = 262_144
@@ -212,7 +211,10 @@ class RunRecorder:
         def narration() -> dict:
             if not pending_notes:
                 return {}
-            text = "\n\n".join(pending_notes)[:NARRATION_CAP]
+            # 0.1.58: what Arslan said before one tool call, kept with the step whole. Each note is bounded where it is
+            # sent (tool_batch.NOTE_CAP; #1128: a folded step's text only as the reply was), so the join is not cut:
+            # a cap on it let progress updates crowd out a folded step's text (#1128 review).
+            text = "\n\n".join(pending_notes)
             pending_notes.clear()
             return {"narration": text}
 
