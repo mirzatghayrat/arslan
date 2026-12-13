@@ -98,12 +98,11 @@ _USERS_SKILL = or_(
 
 
 def _yields_to_users_row(row: SkillPack) -> bool:
-    """Review of #1147 (P2): a key added to the catalog may already be the user's own skill (create_skill or an
-    import took it while it was free, as `html-report` was before v0.1.66). The seeder never overwrites that row: the
-    user's skill stays, and the bundled one yields to it. A row from ~/.agents/skills (OTHER_TOOL) is the exception:
-    the folder never shadows a skill Arslan has, and agent_skills' change check skips seeded keys, so that row kept
-    under a seeded key would run with its folder unchecked. It takes the bundled skill, as before; the folder stays."""
-    return skill_trust.has_users_mark(row) and row.category != skill_trust.OTHER_TOOL
+    """Review of #1147: a key added to the catalog may already be the user's own skill (create_skill, an import, or
+    another tool's folder in ~/.agents/skills took it while it was free, as `html-report` was before v0.1.66). The
+    seeder never overwrites that row: the user's skill stays, and the bundled one yields to it. A folder row keeps its
+    manifest entry and its change check (agent_skills._sync skips a seeded key only for a real seed row)."""
+    return skill_trust.has_users_mark(row)
 
 
 async def _retire_removed_seeds(db: AsyncSession) -> None:

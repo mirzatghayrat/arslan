@@ -98,11 +98,10 @@ async def test_a_users_own_skill_under_the_new_key_is_kept_on_upgrade(tmp_path, 
     assert "position:sticky" in rows["designed-html-report"].body
 
 
-async def test_another_tools_folder_row_under_the_new_key_becomes_the_bundled_skill(tmp_path):
-    """CAP6a: the folder never shadows a skill Arslan has, and the folder's change check skips seeded keys
-    (agent_skills), so a folder row kept under a seeded key would run unchecked. That row takes the bundled skill, as
-    every seeded key did before; the folder itself is left on disk."""
+async def test_another_tools_folder_row_under_the_new_key_is_kept_too(tmp_path):
+    """Review of #1147 (round 2): a ~/.agents/skills row under the new key is the user's too: kept, with its manifest
+    entry and folder (tests/server/test_cap6a_skills_folder.py checks its change check)."""
     folder = SkillPack(key="html-report", name="Folder", category="other-tool", description="d", tier="safe",
                        status="registered", body="## Trigger\nfrom another tool")
     rows = await _seed_over(tmp_path, folder)
-    assert rows["html-report"].category == "creative" and "max-width:760px" in rows["html-report"].body
+    assert (rows["html-report"].category, rows["html-report"].body) == ("other-tool", "## Trigger\nfrom another tool")
