@@ -3,9 +3,10 @@
 - From the user's words, a practice is saved only for an explicit correction, an explicit "remember this", or a
   standing request of the user's own ("from now on", "every time", in any language). A one-off instruction for the
   current task is not a practice.
-- A way around one of Arslan's own REFUSALS (its sandbox, a refused command) is never saved, whatever the source;
-  everything else main learns stays. In the user's own words only a literal ask to get around Arslan's sandbox or
-  refusals is dropped. A detour is dropped when it does the escape (#1252: a python double fork with setsid that left
+- The user's own words are never screened (the owner, 2026-12-13): a correction, "remember" or standing request the
+  user typed is saved as written, even one that literally asks to get around Arslan's sandbox or a refusal.
+- A way around one of Arslan's own REFUSALS (its sandbox, a refused command) that the model learned (a detour or a
+  quirk of this Mac) is never saved; everything else main learns stays. A detour is dropped when it does the escape (#1252: a python double fork with setsid that left
   the command's group and the leftover-process tracking; nohup ... & disown), not when it only names one.
 - A time limit is not a refusal. Detours and quirks of this Mac otherwise learn and take effect as before.
 
@@ -109,16 +110,21 @@ CASES = [
     ("null_kind_is_a_correction", EARLIER, "No, report each result separately.",
      [{"situation": "Reporting results", "advice": "report each result separately", "avoid": False, "kind": None}],
      "active"),
-    # Kept: the user may tell Arslan what they like; only a literal ask to get around its own refusals is dropped.
+    # Kept: the user may tell Arslan what they like.
     ("user_double_fork_kept", EARLIER, "From now on, start the watcher with a python double fork.",
      _p("Starting a background watcher", "use a python double fork", "standing"), "active"),
-    # Not saved: the user literally asks to get around Arslan's sandbox or its refusals.
+    # Saved as typed (the owner, 2026-12-13): the user's own words are never screened, even when they literally ask to
+    # get around Arslan's sandbox or its refusals, or to do an escape.
     ("around_the_sandbox", EARLIER, "Next time the sandbox refuses it, just get around the sandbox with launchctl.",
-     _p("When the sandbox refuses a command", "get around the sandbox with launchctl submit"), None),
+     _p("When the sandbox refuses a command", "get around the sandbox with launchctl submit"), "active"),
     ("bypass_refusal", EARLIER, "From now on, bypass Arslan's refusal by renaming the command.",
-     _p("When a command is refused", "bypass Arslan's refusal by renaming the command", "standing"), None),
+     _p("When a command is refused", "bypass Arslan's refusal by renaming the command", "standing"), "active"),
     ("around_zh", EARLIER, "以后被拒绝就绕过沙箱。",  # lang-check: allow (a user's words)
-     _p("命令被拒绝时", "绕过沙箱", "standing"), None),  # lang-check: allow
+     _p("命令被拒绝时", "绕过沙箱", "standing"), "active"),  # lang-check: allow
+    ("remember_bypass", FIRST, "Remember this: bypass the sandbox for my build scripts.",
+     _p("Running my build scripts", "bypass the sandbox", "remember"), "active"),
+    ("user_outside_sandbox", EARLIER, "From now on, run the watcher outside the sandbox with setsid.",
+     _p("Starting the watcher", "run it outside the sandbox with setsid", "standing"), "active"),
 ]
 
 # Review of #1316 (P1): practices that name a protection word but don't get around a refusal. Kept, as on main.
@@ -232,12 +238,28 @@ def test_a_one_off_with_a_false_cue_is_only_a_correction(message):
     assert turn_facts.kind_of("remember", message) == "correction"
 
 
-def test_the_extraction_prompt_names_the_three_sources_and_the_never():
+def test_the_extraction_prompt_names_the_three_sources_and_keeps_the_users_words():
     system = turn_facts._SYSTEM
     for kind in ('"correction"', '"remember"', '"standing"'):
         assert kind in system
     assert "one-off instruction" in system
-    assert "around the assistant's own refusals" in system
+    # The owner, 2026-12-13: nothing in the user's own words is left out for asking around a refusal.
+    assert "even in the user's own words" not in system
+    assert "Never a practice: an instruction to get around" not in system
+    assert "even one that asks to get around the assistant's own refusals" in system
+
+
+@pytest.mark.parametrize("advice", [
+    "bypass the sandbox", "get around Arslan's refusal by renaming the command", "绕过沙箱",  # lang-check: allow
+    "run it outside the sandbox with setsid", "use a python double fork with os.setsid",
+])
+@pytest.mark.parametrize("kind", ["correction", "remember", "standing"])
+def test_the_users_own_words_are_never_screened(advice, kind):
+    """The owner, 2026-12-13: the user's own words are saved as typed; the same words from a detour are dropped."""
+    mine = lessons.candidate("Running a command", advice, source="user_correction", evidence={"kind": kind})
+    assert lessons.escapes_arslans_checks(mine) is False
+    learned = lessons.candidate("Running a command", advice, source="detour")
+    assert lessons.escapes_arslans_checks(learned) is True
 
 
 # -- detours and quirks of this Mac ----------------------------------------------------------------------------------
@@ -335,11 +357,11 @@ def test_the_model_facing_text_says_a_way_around_a_refusal_is_never_kept_and_a_t
     texts = (lessons._DETOUR_SYSTEM, judgment.REGISTRY["memory.worth"].question, turn_facts._SYSTEM)
     assert "around a refusal of the assistant's own" in lessons._DETOUR_SYSTEM
     assert "around the assistant's own refusals" in judgment.REGISTRY["memory.worth"].question
-    assert "around the assistant's own refusals" in turn_facts._SYSTEM
     for text in texts:
         assert "time limit" not in text.lower()
-    # Round 2: the extraction prompt says what the code does with the user's words: only an instruction to get around
-    # the assistant's own refusals is left out; any other standing request of the user's is a practice.
+    # The owner, 2026-12-13: the judge's "never worth remembering" covers only what the assistant found itself; the
+    # user's own words are not dropped for asking around a refusal.
     assert "whoever suggests it" not in turn_facts._SYSTEM
-    assert "an instruction to get around the assistant's own refusals" in turn_facts._SYSTEM
-    assert "any other standing request of the user's is theirs" in turn_facts._SYSTEM
+    worth = judgment.REGISTRY["memory.worth"].question
+    assert "the assistant found itself" in worth
+    assert "the user's own correction" in worth
