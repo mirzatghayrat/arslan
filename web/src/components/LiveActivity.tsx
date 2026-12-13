@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { RailStep, StepItems, Timeline, rowKeys } from './reply/ProcessList';
+import { PlanStepSlots, RailStep, StepItems, Timeline, rowKeys } from './reply/ProcessList';
 import PlanCard from './reply/PlanCard';
 import { planView } from '../lib/plan';
 import { fromSteps, stepWords, type ProcessEntry } from '../lib/process';
@@ -21,13 +21,15 @@ export const LONG_QUIET_MS = 60_000;
 const LINE_PX = 28;
 
 type CardLists = Pick<ReturnType<typeof useArslanStore.getState>, 'pendingCommands' | 'pendingWorkspaceWrites'
-  | 'pendingSchedules' | 'pendingActions' | 'pendingCapabilities' | 'pendingEnrollNodes'>;
+  | 'pendingSchedules' | 'pendingActions' | 'pendingCapabilities'>;
 
-/** When the oldest card the running turn waits on arrived (board Combined-1); null when none waits. A background job's
- *  card (`background`, every kind) is not this turn's. */
+/** When the oldest card the running turn is blocked on arrived (board Combined-1); null when none blocks it. The
+ *  cards the turn waits for an answer on: the permission cards (command, workspace write, schedule, action) and a
+ *  capability card. A background job's card (`background`) is not this turn's, and an enroll card never blocks: the
+ *  tool shows it and returns at once (tool_gates), and only the user's answer clears it (audit of #1338). */
 export function turnWaitingSince(s: CardLists): number | null {
   return [...s.pendingCommands, ...s.pendingWorkspaceWrites, ...s.pendingSchedules, ...s.pendingActions,
-    ...s.pendingCapabilities, ...s.pendingEnrollNodes]
+    ...s.pendingCapabilities]
     .map((p) => ({ at: p.firstAt ?? p.receivedAt, background: (p as { background?: boolean }).background }))
     .filter((p) => !p.background && typeof p.at === 'number')
     .reduce<number | null>((a, p) => (a == null || p.at! < a ? p.at! : a), null);
@@ -106,7 +108,9 @@ export default function LiveActivity({
   const plan = planView(entries);
   if (plan) {
     return <div className="flex max-w-xl flex-col gap-1.5" data-testid="live-activity">
-      <StepItems entries={plan.before} /><PlanCard view={plan} live /><StepItems entries={plan.loose} />
+      <PlanStepSlots entries={entries} where="live">
+        <StepItems entries={plan.before} /><PlanCard view={plan} live /><StepItems entries={plan.loose} />
+      </PlanStepSlots>
     </div>;
   }
   const keys = rowKeys(entries);

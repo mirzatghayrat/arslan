@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../../api/client";
@@ -230,11 +230,25 @@ export function groupWords(entries: ProcessEntry[], t: (k: string, o?: Record<st
 }
 
 /** One step line; finished ones open to their detail. */
+/** A plan turn's step rows (StepItems, in and around the plan card) get the same step slot as the rail's rows (audit
+ *  of #1338): the keys are counted over the whole turn, so a step keeps the key it has live and in the opened list. */
+const PlanStepKeys = createContext<{ keys: Map<ProcessEntry, string>; where: "live" | "list" } | null>(null);
+export function PlanStepSlots({ entries, where, children }: { entries: ProcessEntry[]; where: "live" | "list"; children: ReactNode }) {
+  const keys = new Map<ProcessEntry, string>();
+  rowKeys(entries).forEach((k, i) => { if (k) keys.set(entries[i], k); });
+  return <PlanStepKeys.Provider value={{ keys, where }}>{children}</PlanStepKeys.Provider>;
+}
+function LineSlot({ entry, stepKey, where }: { entry: ProcessEntry; stepKey: string; where: "live" | "list" }) {
+  return <>{useStepSlot({ stepKey, tool: entry.tool, status: entry.status, where })}</>;
+}
+
 export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?: boolean; onToggle?: () => void }) {
   const { t } = useTranslation();
   const canOpen = !!entry.detail && !!onToggle;
+  const plan = useContext(PlanStepKeys);
+  const stepKey = plan?.keys.get(entry);
   return (
-    <div data-testid="process-step" data-tool={entry.tool}>
+    <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey}>
       <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? !!open : undefined}
         className="flex w-full min-w-0 items-center gap-2 text-left text-[13px] disabled:cursor-default">
         <Mark status={entry.status} refused={!!entry.refused} />
@@ -243,6 +257,7 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
           data-testid="step-time">{stepTime(entry, t)}</span>}
       </button>
       {open && <StepDetailView detail={entry.detail} raw={entry.raw} />}
+      {plan && stepKey && <LineSlot entry={entry} stepKey={stepKey} where={plan.where} />}
     </div>
   );
 }
@@ -402,11 +417,11 @@ export default function ProcessList({ runId, live, onReplay }: {
   return (
     <div className="ml-5 mt-1.5 flex max-w-2xl flex-col gap-2 py-1" data-testid="process-list">
       {entries == null && !live.length && <span className="text-[11.5px] text-subtle-foreground">{t("process.loading")}</span>}
-      {plan ? <>
+      {plan ? <PlanStepSlots entries={shown} where="list">
         <StepItems entries={plan.before} />
         <PlanCard view={plan} ended={ended} />
         <StepItems entries={plan.loose} />
-      </> : <Timeline entries={shown} />}
+      </PlanStepSlots> : <Timeline entries={shown} />}
       {runId && onReplay && <button type="button" onClick={() => onReplay(runId)} data-testid="process-replay"
         className="ml-7 inline-flex min-h-[30px] items-center self-start text-[12.5px] text-muted-foreground hover:text-foreground">{t("process.viewProcess")} ›</button>}
     </div>

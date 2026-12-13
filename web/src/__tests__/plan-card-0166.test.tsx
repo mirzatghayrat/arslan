@@ -11,6 +11,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 import ProcessList from "../components/reply/ProcessList";
+import { StepSlotContext, type StepSlotInfo } from "../components/reply/stepSlot";
 import LiveActivity from "../components/LiveActivity";
 import { planOf, planView } from "../lib/plan";
 import type { ProcessEntry } from "../lib/process";
@@ -254,5 +255,28 @@ describe("two items of one list are never the same item (#1096 audit)", () => {
       plan(["Fix test 1", "done"], ["collect jobs 7/10", "in_progress"])])!;
     expect(view.items.map((i) => [i.text, i.added, i.dropped])).toEqual([
       ["Fix test 1", false, false], ["collect jobs 7/10", false, false]]);
+  });
+});
+
+describe("a plan turn's steps get the step slot too (audit of #1338)", () => {
+  const slot = (info: StepSlotInfo) => info.tool === "run_command"
+    ? <div data-testid="slot-card">{`${info.stepKey} ${info.where} ${info.status}`}</div> : null;
+
+  it("live: the running command inside the item in progress has its card at its step, keyed as everywhere else", () => {
+    const steps = [
+      { tool: "update_plan", argsSummary: "", status: "ok" as const, plan: [{ text: "Clean", status: "in_progress" as const }] },
+      { tool: "read_file", argsSummary: '{"path":"a"}', status: "ok" as const },
+      { tool: "run_command", argsSummary: '{"command":"rm -rf build"}', status: "running" as const, call: 7 },
+    ];
+    render(<StepSlotContext.Provider value={slot}><LiveActivity steps={steps} startedAt={Date.now()} /></StepSlotContext.Provider>);
+    const row = screen.getAllByTestId("process-step").find((r) => r.dataset.tool === "run_command")!;
+    expect(row.dataset.stepKey).toBe("call:7");
+    expect(within(row).getByTestId("slot-card")).toHaveTextContent("call:7 live running");
+  });
+
+  it("opened list: a step before the plan, without a serial, is keyed by its index among the turn's tool steps", () => {
+    render(<StepSlotContext.Provider value={slot}><ProcessList live={[run("ls"), ...TURN.slice(1)]} /></StepSlotContext.Provider>);
+    const cards = screen.getAllByTestId("slot-card").map((c) => c.textContent);
+    expect(cards[0]).toBe("i:0 list ok");
   });
 });
