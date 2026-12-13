@@ -511,7 +511,7 @@
     "modelRolesEmbeddingPointer": "The embedding model is set under Memory & Data.",
     "labelWorkspaceDir": "Workspace directory",
     "workspaceDirPlaceholder": "~/Arslan",
-    "workspaceDirHint": "Where Arslan saves what it makes. Leave empty to use Arslan's own folder (~/Arslan), where it writes without asking. A folder you choose asks once per conversation before the first write. Credential files (.env, keys, certificates) are never read.",
+    "workspaceDirHint": "Where Arslan saves what it makes. Leave empty to use Arslan's own folder (~/Arslan), where it writes without asking. A folder you choose asks once per conversation before the first write. Credential files are read with their values hidden: a project's .env and your sign-in files (~/.npmrc, ~/.aws, ~/.ssh and the like). Commands outside the sandbox can still read them, and any command can read a project's .env. Files named *.key, *.pem, *.p12, *.pfx, id_rsa*, id_dsa*, id_ecdsa*, id_ed25519* are never read; other key files (.p8, .ppk, .jks, a service account's .json) read as any file.",
     "workspaceOtherVolume": "This folder is on another disk than Arslan's data, so changes in it can't be undone.",
     "labelHeartbeat": "Periodic checklist",
     "heartbeatDesc": "A list you write; Arslan re-reads it every few hours and tells you if anything on it needs doing. It can only look and report — a background run cannot write files or run commands.",

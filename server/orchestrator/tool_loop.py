@@ -506,11 +506,19 @@ async def _read_saved(rel: str) -> str | None:
     """The file an edit_file just changed, read back inside the workspace boundary."""
     from server.db import session as db_session
     from server.services import settings_service
-    from server.services.workspace_paths import resolve_in_workspace
+    from server.services import masked_view, workspace_paths
     try:
         async with db_session.AsyncSessionLocal() as db:
             root = await settings_service.workspace_dir_for_run(db)       # SUB5c: where `rel` was written
-        return resolve_in_workspace(rel, root).read_text(encoding="utf-8", errors="replace")[:200_000]
+        path = workspace_paths.resolve_in_workspace(rel, root)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        # #1113: the link check's hint quotes links, so a credential file is read back as its masked view only
+        if workspace_paths.masked(path) or workspace_paths.is_env_name(rel.rsplit("/", 1)[-1]):
+            if len(text) > masked_view.MAX_BYTES:     # too large to mask (cloud audit of #1322): the check doesn't run
+                return None
+            keys = workspace_paths.whitespace_keys(path)
+            text = (await asyncio.to_thread(masked_view.mask, text, whitespace_keys=keys)).text or ""
+        return text[:200_000]
     except Exception:  # noqa: BLE001 — a check that cannot read simply does not run
         return None
 

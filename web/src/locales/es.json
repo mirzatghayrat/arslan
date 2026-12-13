@@ -511,7 +511,7 @@
     "modelRolesEmbeddingPointer": "El modelo de embeddings se configura en «Memoria y datos».",
     "labelWorkspaceDir": "Directorio del espacio de trabajo",
     "workspaceDirPlaceholder": "~/Arslan",
-    "workspaceDirHint": "Dónde guarda Arslan lo que hace. Déjalo vacío para usar su propia carpeta (~/Arslan), donde escribe sin preguntar. Una carpeta que elijas pregunta una vez por conversación antes de la primera escritura. Nunca lee archivos de credenciales (.env, claves, certificados).",
+    "workspaceDirHint": "Dónde guarda Arslan lo que hace. Déjalo vacío para usar su propia carpeta (~/Arslan), donde escribe sin preguntar. Una carpeta que elijas pregunta una vez por conversación antes de la primera escritura. Los archivos de credenciales se leen con sus valores ocultos: el .env de un proyecto y tus archivos de acceso (~/.npmrc, ~/.aws, ~/.ssh y similares). Los comandos fuera del sandbox aún pueden leerlos, y cualquier comando puede leer el .env de un proyecto. Nunca lee archivos llamados *.key, *.pem, *.p12, *.pfx, id_rsa*, id_dsa*, id_ecdsa*, id_ed25519*; otros archivos de claves (.p8, .ppk, .jks, el .json de una cuenta de servicio) se leen como cualquier archivo.",
     "workspaceOtherVolume": "Esta carpeta está en otro disco que los datos de Arslan, así que sus cambios no se pueden deshacer.",
     "labelHeartbeat": "Lista de comprobación periódica",
     "heartbeatDesc": "Una lista que escribes; Arslan la relee cada pocas horas y te avisa si algo requiere acción. Solo puede mirar e informar: una ejecución en segundo plano no puede escribir archivos ni ejecutar comandos.",

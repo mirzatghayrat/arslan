@@ -33,11 +33,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.db import session as db_session
-from server.services import checkpoints, execution_context, root_pin, settings_service, workspace_paths
+from server.services import checkpoints, execution_context, masked_view, root_pin, settings_service, workspace_paths
 from server.services.workspace_paths import (
     PathEscape,
     SecretFile,
-    is_secret_name,
+    is_refused_name,
     read_roots,
     resolve_for_read,
     resolve_in_workspace,
@@ -711,6 +711,54 @@ async def _read_image(handle, head: bytes, size: int, rel: str, kind: str) -> di
             "images": [{"mime_type": mime, "data": base64.b64encode(sent).decode()}], "image_label": IMAGE_LABEL}
 
 
+def _masked_of(data: bytes, path: Path) -> masked_view.View:
+    """#1113: a masked file's view (`masked_view`), from its bytes: one that isn't text (an image, a PDF, any binary,
+    by `_sniff`, never by its name) is shown by its name and size only, as is text that doesn't read as settings."""
+    if len(data) > masked_view.MAX_BYTES or _sniff(data[:_SNIFF_BYTES]) is not None:
+        return masked_view.View(None)
+    text, _about, _found = _decoded(data, data[:_SNIFF_BYTES])      # #1317: the text edit_file writes back byte for byte
+    return masked_view.mask(text, whitespace_keys=workspace_paths.whitespace_keys(path))
+
+
+def _hidden(path: Path, asked, base: Path | None) -> bool:
+    """#1113: whether a file tool gives `path` (resolved) only as its masked view: by `workspace_paths.masked`, on the
+    path as resolved and as asked (a link named `.env` that leads to a file named otherwise is still a .env;
+    `~/.aws/credentials` that links out of ~/.aws is still a credential file)."""
+    return (workspace_paths.masked(path, asked=workspace_paths.as_asked(asked, base))
+            or (isinstance(asked, str) and workspace_paths.is_env_name(Path(asked).name)))
+
+
+#: Said of a masked file over `masked_view.MAX_BYTES` (cloud audit of #1322): not parsed at all, so never a stall.
+_TOO_LARGE = (f"it is larger than {masked_view.MAX_BYTES // 1_000_000} MB, the most Arslan reads with its values hidden, "
+              "so only its name and size are shown and the file tools can't change it")
+
+
+def _masked_note(path: Path, *, shown: bool, asked=None, too_large: bool = False) -> str:
+    """What the model is told about a masked file: what is hidden, and what still reads the file (the owner's words
+    rule, property 7). A file reached as a `.env` (by its name or the name asked for: a link named `.env`) is told as one:
+    any command can read it, sandboxed ones included."""
+    name = path.name
+    if not workspace_paths.is_env_name(name) and isinstance(asked, str) and workspace_paths.is_env_name(Path(asked).name):
+        name = Path(asked).name
+    if workspace_paths.is_env_name(name):
+        kind, readers = (f"{name} is a project's environment file",
+                         "Commands, sandboxed ones included, can still read a project's .env")
+    else:
+        kind, readers = (f"{name} is one of the user's credential files",
+                         "Commands run outside the sandbox (after the user's yes on a card, or under Full access) can "
+                         "still read it; sandboxed commands can't")
+    if shown:
+        what = (f"so read_file shows it with every value hidden ({masked_view.HIDDEN}) except empty and "
+                "true/false-style ones, and lines it can't read as settings, comments included, hidden whole "
+                f"({masked_view.HIDDEN_LINE}). edit_file can change only lines shown in full")
+    elif too_large:
+        what = f"and {_TOO_LARGE}"
+    else:
+        what = ("and it isn't a format Arslan can show with its values hidden, so only its name and size are shown")
+    return (f"{kind}, {what}. {readers}. Don't try to get the hidden values another way; a program that needs them "
+            "reads the file itself.")
+
+
 def _touch_rules(path: Path) -> None:
     """K10-1: a subfolder's rules (AGENTS.md / CLAUDE.md) join the conversation once a file tool works there."""
     from server.services import folder_rules, personal_context
@@ -725,6 +773,7 @@ class ReadFileExecutor:
     async def execute(self, args: dict) -> dict:
         approved = _take_app_data()            # first: an early return leaves no click for a later call (SBX-5b)
         roots, ws = await _read_ctx()
+        await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         # Saved long tool outputs (0.1.49 S9) are always readable, never listable. So are the pictures pasted into
         # this conversation (D4, v0.1.66 beta.4; a side chat: and the chat it branched from), whose stored messages name
         # where each was saved, for the model to open again. Never another conversation's.
@@ -745,14 +794,27 @@ class ReadFileExecutor:
             return {"ok": False, "error": f"file not found: {_home_rel(path)}"}
         _touch_rules(path)
         rel = _home_rel(path)
+        hide = _hidden(path, args.get("path"), ws)      # #1113: a credential file is read as its masked view
         try:
             # #1131 max review: no check-then-read race (a folder on the way swapped for a link after the check). #1135:
             # every read after the check goes through that one open file: the sniff, the size (its fstat), the image
             # and the text. Nothing re-opens or stats the path.
             with workspace_paths.open_checked(path, args.get("path", ""), roots,
                                               allowed=allowed) as (handle, info):
+                real = workspace_paths.fd_path(handle.fileno())
+                hide = hide or real is None or workspace_paths.masked(real)    # and judged on what was opened
                 head = handle.read(_SNIFF_BYTES)
-                kind = _sniff(head)
+                if hide:
+                    # cloud audit of #1322: never more than the cap is read or parsed, and the parse runs off the loop
+                    data = head + handle.read(max(0, masked_view.MAX_BYTES + 1 - len(head)))
+                    large = len(data) > masked_view.MAX_BYTES
+                    view = masked_view.View(None) if large else await asyncio.to_thread(_masked_of, data, real or path)
+                    if view.lines is None:          # an image too (#1135): never shown, only its name and size
+                        return {"ok": True, "path": rel, "kind": "masked", "size": info.st_size,
+                                "note": f"{_size_text(info.st_size)}. " + _masked_note(
+                                    path, shown=False, asked=args.get("path"), too_large=large)}
+                    raw = None
+                kind = None if hide else _sniff(head)
                 if kind in _IMAGE_KINDS:
                     return await _read_image(handle, head, info.st_size, rel, kind)
                 if kind in _IMAGES_NOT_SHOWN:
@@ -765,12 +827,23 @@ class ReadFileExecutor:
                     return {"ok": True, "path": rel, "kind": kind,
                             "note": f"This is {what} ({_size_text(info.st_size)}), not text: read_file shows text "
                                     "and images, so its bytes are not shown."}
-                raw = head + handle.read()
+                if not hide:
+                    raw = head + handle.read()
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {rel}: {exc}"}
-        text, about = _decode_text(raw, head)                    # #1141
+        if hide:
+            # #1113: the view is built from #1317's text (`_decoded`, every byte kept); no encoding name or byte-marker
+            # note is returned for a masked file, so nothing is told about the bytes of what is hidden.
+            text, about = view.text or "", {"masked": True,
+                                               "note": _masked_note(path, shown=True, asked=args.get("path"))}
+            if _UNREAD.search(text):
+                # a shown part (a quoted key, a URL's host) holds a byte no codec reads: said without naming a charset
+                about["note"] += (" Bytes that aren't valid text are shown as \u27e80xNN\u27e9; edit_file keeps them "
+                                  "as they are.")
+        else:
+            text, about = _decode_text(raw, head)                    # #1141
         offset, limit = args.get("offset"), args.get("limit")
         if offset is not None or limit is not None:
             if (offset is not None and (type(offset) is not int or offset < 0)) or \
@@ -804,7 +877,7 @@ def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set
         real, st = target
         if workspace_paths.is_arslan_data(real, own):
             return None
-        if (not any(workspace_paths._contained(real, r) for r in roots) or is_secret_name(real.name)
+        if (not any(workspace_paths._contained(real, r) for r in roots) or is_refused_name(real.name)
                 or any(workspace_paths._contained(real, app) for app in apps)):
             return {"name": name, "type": "link", "size": None}
     elif (st.st_dev, st.st_ino) in own_ids:
@@ -814,7 +887,8 @@ def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set
 
 
 class ListDirExecutor:
-    """List one level of a readable folder. Secret-shaped names are omitted.
+    """List one level of a readable folder. Key-shaped names are omitted (`is_refused_name`; a `.env` is listed, as
+    read_file shows it masked, #1113).
 
     With no path and more than one readable root, returns the ROOTS themselves —
     "here is what I can see" — which is the honest answer to a bare `list_dir()`
@@ -858,7 +932,7 @@ class ListDirExecutor:
                 workspace_paths._refuse_app_data(real, raw or str(path), approved)
                 with os.scandir(fd) as found:
                     names = sorted((not e.is_dir(follow_symlinks=False), e.name.lower(), e.name) for e in found
-                                   if not is_secret_name(e.name))
+                                   if not is_refused_name(e.name))
                 entries = []
                 for *_, name in names:
                     if (entry := _listed(fd, name, roots, own, own_ids, apps)) is not None:
@@ -1005,11 +1079,12 @@ def _closed_folder(path: Path, skipped, own) -> bool:
     return path in skipped or workspace_paths.is_arslan_data(path, own)
 
 
-def _walk_candidates(top: Path, patterns, deadline: float, skipped, own, *, links_only: bool = False):
+def _walk_candidates(top: Path, patterns, deadline: float, skipped, own, *, links_only: bool = False, creds=None):
     """Every file under `top` the search may read, in ripgrep's `--sort path` order (each folder's entries, files and
     folders together, sorted by name, depth first), or None once out of time. A link to a folder is not followed; a
     link to a file is yielded and judged by `_search_file` (its target must be in a readable folder). `links_only`:
-    only those links (what ripgrep, run without `--follow`, leaves out)."""
+    only those links (what ripgrep, run without `--follow`, leaves out), and the masked files (`creds`, #1113), which
+    ripgrep's list leaves out too."""
     stack = [top]
     while stack:
         if time.monotonic() > deadline:
@@ -1034,7 +1109,8 @@ def _walk_candidates(top: Path, patterns, deadline: float, skipped, own, *, link
             if is_dir:
                 if not _skipped_dir(entry.name) and not _closed_folder(path, skipped, own):
                     queued.append(path)
-            elif (not links_only or entry.is_symlink()) and _glob_ok(patterns, path.relative_to(top).as_posix()):
+            elif ((not links_only or entry.is_symlink() or (creds is not None and creds.masked(path)))
+                  and _glob_ok(patterns, path.relative_to(top).as_posix())):
                 queued.append((path,))
         stack.extend(reversed(queued))
 
@@ -1043,7 +1119,7 @@ def _glob_escape(text: str) -> str:
     return re.sub(r"([\\*?\[\]{}!])", r"\\\1", text)
 
 
-def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, skipped, own):
+def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, skipped, own, creds):
     """ripgrep's list of files under `top` that hold `query`, in path order, or None once out of time. Names only:
     nothing ripgrep read is shown. Each name is held to the walk's rules here (a skipped, dot- or linked folder on the
     way, the glob) and then judged and read by `_search_file`, so ripgrep finds no more than the walk could; it is told
@@ -1056,6 +1132,10 @@ def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, sk
     walk fallback the normal case. ripgrep skips links to files, which the walk reads (judged by their target), so after
     ripgrep the walk lists just those links (`links_only`, names only) and they are searched as the walk's are: the same
     files are searched either way; the links come last.
+
+    #1113: ripgrep matches a file's real bytes, so a masked file (`creds`) it lists is dropped and the walk lists every
+    masked file after it, matched or not, and each is searched on its masked view: whether ripgrep found the query in one
+    (a hidden value) never shows, not even in `files_searched`.
 
     ripgrep runs in `top` and searches `.` (#1297 audit): it reads a `--glob` with a `/` (`src/*.py`, and the anchored
     `!/<folder>/` excludes) from its working folder, which was the server's, so such a glob matched nothing. A query
@@ -1091,7 +1171,7 @@ def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, sk
                     yield None
                     return
                 path = _rg_admitted(top / os.fsdecode(name), top, patterns, skipped, own)
-                if path is not None:
+                if path is not None and not creds.masked(path):
                     seen.add(path)
                     yield path
         failed = proc.wait() not in (0, 1)
@@ -1106,7 +1186,7 @@ def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, sk
         return
     if failed:
         logger.info("search_files: ripgrep failed under %s; walking it instead", top)
-    for path in _walk_candidates(top, patterns, deadline, skipped, own, links_only=not failed):
+    for path in _walk_candidates(top, patterns, deadline, skipped, own, links_only=not failed, creds=creds):
         if path is None or path not in seen:
             yield path
 
@@ -1126,17 +1206,24 @@ def _rg_admitted(path: Path, top: Path, patterns, skipped, own) -> Path | None:
     return path if _glob_ok(patterns, rel.as_posix()) else None
 
 
-def _search_file(path: Path, query: str, roots, app_data) -> tuple[list[tuple[int, str]], int] | None:
-    """(the matching lines, bytes read) of one file, or None when it isn't to be read: a credential-shaped name, not a
+def _search_file(path: Path, query: str, roots, app_data, creds) -> tuple[list[tuple[int, str]], int] | None:
+    """(the matching lines, bytes read) of one file, or None when it isn't to be read: a key-shaped name, not a
     plain file, too big, or refused by the read rules. The boundary re-check: a file reached through a link still has
-    to resolve inside a read root, and its text is read from the judged descriptor (#1131: no race to a swap)."""
-    if is_secret_name(path.name):
+    to resolve inside a read root, and its text is read from the judged descriptor (#1131: no race to a swap).
+    #1113: a credential file (`creds`, on its path, its target and what was opened) is matched on its masked view."""
+    if is_refused_name(path.name):
         return None
     try:
         if not path.is_file() or (size := path.stat().st_size) > MAX_SEARCH_FILE_BYTES:
             return None
         checked = resolve_for_read(str(path), roots, app_data=app_data)    # AppData is a PathEscape
-        text = workspace_paths.read_checked(checked, str(path), roots)
+        with workspace_paths.open_checked(checked, str(path), roots) as (handle, _info):
+            real = workspace_paths.fd_path(handle.fileno())
+            data = handle.read()
+        if creds.masked(path) or creds.masked(checked) or real is None or creds.masked(real):
+            text = _shown(_masked_of(data, real or checked).text or "")   # a byte no codec read: its marker
+        else:
+            text = data.decode("utf-8", errors="replace")
     except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
         return None
     return [(i, line) for i, line in enumerate(text.splitlines(), start=1) if query in line], size
@@ -1162,6 +1249,7 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
     skipped = {folder for _, folder in app_data}
     deadline = time.monotonic() + SEARCH_SECONDS
     rg = _rg_binary()
+    creds = workspace_paths.CredentialList()        # #1113: read once for the whole search
     matches: list[dict] = []
     files = read = 0
     stopped: str | None = None                   # why it stopped early: "matches" or "budget"
@@ -1172,7 +1260,7 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
                     "truncated": True, "note": f"{_home_rel(top)} was not searched: {why}."}
         candidates = iter([top] if _glob_ok(patterns, top.name) else [])
     elif rg:
-        candidates = _rg_candidates(rg, query, top, patterns, deadline, skipped, own)
+        candidates = _rg_candidates(rg, query, top, patterns, deadline, skipped, own, creds)
     else:
         candidates = _walk_candidates(top, patterns, deadline, skipped, own)
     try:
@@ -1180,7 +1268,7 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
             if path is None or read >= MAX_SEARCH_BYTES or time.monotonic() > deadline:
                 stopped = "budget"
                 break
-            found = _search_file(path, query, roots, app_data)
+            found = _search_file(path, query, roots, app_data, creds)
             if found is None:
                 continue
             lines, size = found
@@ -1222,17 +1310,23 @@ class WriteFileExecutor:
         content = args.get("content")
         if not isinstance(content, str):
             return {"ok": False, "error": "content must be a string"}
+        await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         root, walk, pin, path, err = await _pinned(args, for_write=True, make_parents=True, run_later_ok=approved,
                                                    app_data_ok=other_app)
         if err:
             return err
         try:                                            # SBX-9: one pin from the resolution to the write
-            return await self._write(root, pin, path, content, approved, walk, other_app)
+            return await self._write(root, pin, path, content, approved, walk, other_app, asked=args.get("path"))
         finally:
             root_pin.release([pin])
 
     async def _write(self, root: Path, pin: root_pin.Pin, path: Path, content: str,
-                     approved: Path | None, walk: Path | None = None, other_app: Path | None = None) -> dict:
+                     approved: Path | None, walk: Path | None = None, other_app: Path | None = None,
+                     asked=None) -> dict:
+        hide = _hidden(path, asked, root)
+        # cloud audit of #1322: the masking pass runs off the event loop, as an ordinary read does
+        if hide and (refused := await asyncio.to_thread(_overwrites_hidden, pin, path, root, asked)) is not None:
+            return refused
         # 0.1.63 S3: the run's first change saves the folder first, before any folder is made.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         _touch_rules(path)
@@ -1258,7 +1352,7 @@ class WriteFileExecutor:
             data = _as_written(content, found, _rel(path, root))
         except NotWritable as exc:
             return {"ok": False, "error": str(exc)}
-        artifact = _snapshot_write(root, path, data)          # the bytes written
+        artifact = None if hide else _snapshot_write(root, path, data)    # #1113: never a credential file's copy
         try:
             _write_inside(pin, path, data, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:
@@ -1267,6 +1361,37 @@ class WriteFileExecutor:
             return {"ok": False, "error": f"cannot write {_rel(path, root)}: {exc}"}
         return {"ok": True, "path": _rel(path, root), "bytes": len(data), **about,
                 **({"artifact": artifact} if artifact else {})}
+
+
+def _overwrites_hidden(pin: root_pin.Pin, path: Path, root: Path, asked=None) -> dict | None:
+    """#1113: write_file over a masked file that holds a hidden value (or isn't shown at all) is refused: the whole-file
+    write would drop or replace values the model never saw. A new file, an empty one, or one whose every line is shown
+    in full is written as any file is."""
+    try:
+        os.lstat(path)                       # not there (nor its folder): a new file, written as any file
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:
+        pass                                 # anything else: the read below, through the pin, decides
+    try:
+        data = _read_inside(pin, path)
+    except FileNotFoundError:
+        return None
+    except (PathEscape, SecretFile) as exc:
+        return _refusal(exc)
+    except OSError as exc:
+        return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
+    if len(data) > masked_view.MAX_BYTES:
+        return {"ok": False, "code": "masked",
+                "error": f"{_rel(path, root)} can't be written whole: {_TOO_LARGE}. Ask the user to make this change",
+                "note": _masked_note(path, shown=False, asked=asked, too_large=True)}
+    if data and _masked_of(data, path).any_hidden:
+        return {"ok": False, "code": "masked",
+                "error": f"{_rel(path, root)} holds values that are hidden from you, and writing the whole file would "
+                         "replace them; Arslan never changes or removes a hidden value. Use edit_file on lines "
+                         "read_file shows in full, or ask the user to make this change",
+                "note": _masked_note(path, shown=True, asked=asked)}
+    return None
 
 
 class EditFileExecutor:
@@ -1289,16 +1414,18 @@ class EditFileExecutor:
             return {"ok": False, "error": "'new_string' must be a string"}
         # #1131 max review: resolved with the write's own checks (Arslan's data, credential files, run-later files), so
         # nothing is read, counted or snapshotted before they pass; before, only the write refused, after the read.
+        await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         root, walk, pin, path, err = await _pinned(args, for_write=True, run_later_ok=approved, app_data_ok=other_app)
         if err:
             return err
         try:                                            # SBX-9: one pin from the resolution to the write
-            return await self._edit(root, pin, path, old, new, approved, walk, other_app)
+            return await self._edit(root, pin, path, old, new, approved, walk, other_app, asked=args.get("path"))
         finally:
             root_pin.release([pin])
 
     async def _edit(self, root: Path, pin: root_pin.Pin, path: Path, old: str, new: str,
-                    approved: Path | None, walk: Path | None = None, other_app: Path | None = None) -> dict:
+                    approved: Path | None, walk: Path | None = None, other_app: Path | None = None,
+                    asked=None) -> dict:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_rel(path, root)}"}
         try:
@@ -1311,23 +1438,47 @@ class EditFileExecutor:
         # written back the same way, so every byte outside the edit stays as it was.
         text, about, found = _decoded(raw, raw[:_SNIFF_BYTES])
         about = {k: v for k, v in about.items() if k == "encoding"}
-        # Matched in the file's own text (round 3: no marker expansion of the whole file): a marker in old_string is the
-        # byte it names, but only in a file that has such bytes (elsewhere a marker is text), and so in new_string.
-        if _UNREAD.search(text):
-            old, new = _unshown(old), _unshown(new)
-        hits = text.count(old)
-        if hits == 0:
-            return {"ok": False, "error": f"'old_string' does not appear in {_rel(path, root)}"}
-        if hits > 1:
-            return {"ok": False,
-                    "error": f"'old_string' appears {hits} times in {_rel(path, root)}; "
-                             "give a longer, unique snippet so the right one is edited"}
-        at = text.index(old)
-        updated = text[:at] + new + text[at + len(old):]
-        line = text[:at].count("\n") + 1      # v0.1.66: the step list numbers the edit's diff from here
+        hide = _hidden(path, asked, root)
+        if hide:
+            # #1113: matched on the masked view only; touching a hidden line is refused, never merged back. The view is
+            # of this same text, so every hidden byte (a legacy codec's, one no codec reads) is written back as it was
+            # (`_as_written`); no encoding name is returned for it.
+            about = {}
+            if _UNREAD.search(text):
+                old, new = _unshown(old), _unshown(new)      # a marker copied from the view is the byte it names
+            if len(raw) > masked_view.MAX_BYTES:
+                return {"ok": False, "code": "masked", "error": f"{_rel(path, root)}: {_TOO_LARGE}",
+                        "note": _masked_note(path, shown=False, asked=asked, too_large=True)}
+            # cloud audit of #1322: the masking pass (and the edit's re-parses) run off the event loop
+            done = await asyncio.to_thread(lambda: masked_view.edit(_masked_of(raw, path), text, old, new))
+            if isinstance(done, str):
+                return {"ok": False, "code": "masked", "error": f"{_rel(path, root)}: {done}",
+                        "note": _masked_note(path, shown=True, asked=asked)}
+            updated, line = done
+        else:
+            # Matched in the file's own text (round 3: no marker expansion of the whole file): a marker in old_string is the
+            # byte it names, but only in a file that has such bytes (elsewhere a marker is text), and so in new_string.
+            if _UNREAD.search(text):
+                old, new = _unshown(old), _unshown(new)
+            hits = text.count(old)
+            if hits == 0:
+                return {"ok": False, "error": f"'old_string' does not appear in {_rel(path, root)}"}
+            if hits > 1:
+                return {"ok": False,
+                        "error": f"'old_string' appears {hits} times in {_rel(path, root)}; "
+                                 "give a longer, unique snippet so the right one is edited"}
+            at = text.index(old)
+            updated = text[:at] + new + text[at + len(old):]
+            line = text[:at].count("\n") + 1      # v0.1.66: the step list numbers the edit's diff from here
         try:
             data = _as_written(updated, found, _rel(path, root))
         except NotWritable as exc:
+            if hide:
+                # #1113: no encoding name for a masked file (it would tell the hidden values' charset)
+                return {"ok": False, "code": "masked",
+                        "error": f"{_rel(path, root)}: its encoding can't hold some characters of new_string; nothing "
+                                 "was changed. Use plain ASCII characters, or ask the user to make this change",
+                        "note": _masked_note(path, shown=True, asked=asked)}
             return {"ok": False, "error": str(exc)}
         try:
             # #1131 max review: the write's final check before anything is saved or snapshotted
@@ -1339,7 +1490,7 @@ class EditFileExecutor:
             return {"ok": False, "error": f"cannot check {_rel(path, root)}: {exc}"}
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
-        artifact = _snapshot_write(root, path, data)          # the bytes written
+        artifact = None if hide else _snapshot_write(root, path, data)    # #1113: never a credential file's copy
         try:
             _write_inside(pin, path, data, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:

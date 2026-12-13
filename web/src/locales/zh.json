@@ -511,7 +511,7 @@
     "modelRolesEmbeddingPointer": "嵌入模型在「记忆与数据」分区设置。",
     "labelWorkspaceDir": "工作区目录",
     "workspaceDirPlaceholder": "~/Arslan",
-    "workspaceDirHint": "Arslan 保存产出的地方。留空就用 Arslan 自己的文件夹（~/Arslan），在那里写文件不用问。你选的文件夹每次对话第一次写入前问一次。密钥类文件（.env、私钥、证书）一律不读。",
+    "workspaceDirHint": "Arslan 保存产出的地方。留空就用 Arslan 自己的文件夹（~/Arslan），在那里写文件不用问。你选的文件夹每次对话第一次写入前问一次。凭据文件读取时值会被遮住：项目里的 .env 和你的登录凭据文件（~/.npmrc、~/.aws、~/.ssh 等）。沙箱外运行的命令仍能读取它们，项目里的 .env 任何命令都能读。名为 *.key, *.pem, *.p12, *.pfx, id_rsa*, id_dsa*, id_ecdsa*, id_ed25519* 的文件一律不读；其他密钥文件（.p8、.ppk、.jks、服务账号的 .json）和普通文件一样读取。",
     "workspaceOtherVolume": "这个文件夹和 Arslan 的数据不在同一个磁盘上，在这里的改动无法撤回。",
     "labelHeartbeat": "定期检查清单",
     "heartbeatDesc": "你写一份清单,Arslan 每隔几小时读一遍,有该办的事就告诉你。它只能查看和汇报——后台运行时写不了文件、跑不了命令。",

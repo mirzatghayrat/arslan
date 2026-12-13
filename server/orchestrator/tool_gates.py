@@ -94,6 +94,8 @@ async def _undo_covers_writes(conversation_id: str | None, tool_key: str, args: 
                 over = True    # that exists, so the card no mode answers is asked, never the mode's yes
             if over:
                 return NO_UNDO
+        elif await _over_a_file_undo_skips(tool_key, args):
+            return NO_UNDO      # #1113 max review P3: a checkpoint never copies it, so undo can't put it back
     except Exception:  # noqa: BLE001 — fails closed: the write asks its card
         return ASK
     await permissions.record_standing(
@@ -114,6 +116,32 @@ async def _writes_over_something(tool_key: str, args: dict) -> bool:
     try:
         if err is not None or path is None:
             return True
+        os.lstat(path)
+        return True
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, RuntimeError):
+        return True
+    finally:
+        root_pin.release([pin] if pin is not None else [])
+
+
+async def _over_a_file_undo_skips(tool_key: str, args: dict) -> bool:
+    """#1113 (max review of #1322, P3): whether the write lands over an existing file a checkpoint never copies, so undo
+    can't put it back: one named like a secret (`.env`, `.env.*`, a key name: `checkpoints` skips `is_secret_name`),
+    by the name it lands on or the name it was asked by. A path the tool refuses to resolve is the tool's to refuse (no);
+    one whose existence it can't read counts as yes."""
+    from server.registry import file_tools
+    from server.services import root_pin
+    from server.services.workspace_paths import is_secret_name
+    asked = str(args.get("path") or "")
+    _root, _walk, pin, path, err = await file_tools._pinned(args, for_write=True,
+                                                            make_parents=tool_key == "write_file")
+    try:
+        if err is not None or path is None:
+            return False
+        if not (is_secret_name(path.name) or is_secret_name(Path(asked).name)):
+            return False
         os.lstat(path)
         return True
     except FileNotFoundError:

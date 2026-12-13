@@ -117,10 +117,15 @@ TITLE = runtime_messages.render("card_credential_write", "en", name="config")
 @pytest.mark.parametrize("rel", CREDENTIALS)
 async def test_a_credential_write_asks_its_own_card_in_every_mode_and_writes_on_yes(home, mode, rel):
     await _mode(mode)
+    held = (home / rel).exists()            # the fixture's "original": a line the masked view hides (#1113)
     asker = Asker()
     result = await _call("write_file", str(home / rel), home, asker)
     assert _kinds(asker) == ["run_later"], (mode, rel, asker.frames)            # one card, its own, Full access too
-    assert result.get("ok") is True and (home / rel).read_text() == "changed", (mode, rel, result)
+    if held:
+        # #1113: after the card, a whole-file write over a hidden value is still refused, the file untouched
+        assert result.get("code") == "masked" and (home / rel).read_text() == "original", (mode, rel, result)
+    else:
+        assert result.get("ok") is True and (home / rel).read_text() == "changed", (mode, rel, result)
 
 
 @pytest.mark.parametrize("mode", MODES)
