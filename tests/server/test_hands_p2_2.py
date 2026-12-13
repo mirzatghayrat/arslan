@@ -142,7 +142,7 @@ def opener(monkeypatch, hands):
 
     async def exec_(*argv, **kw):
         ran.append(list(argv))
-        name = argv[-1]
+        name = argv[-1].rsplit("/", 1)[-1].removesuffix(".app")
         if name == "No Such App":
             return Done(1)
         hands.apps.append({"name": name, "bundle_id": f"com.example.{name.lower()}", "tier": "full"})
@@ -160,7 +160,7 @@ async def test_an_app_is_opened_in_the_background_and_that_answer_is_its_acting_
                         lambda name: {"name": name, "bundle_id": f"com.example.{name.lower()}"})
     result = await hands_tools.DesktopOpenExecutor().execute({"app": "TextEdit"})
     assert result["ok"] and result["outcome"] == "done", result
-    assert opener == [["/usr/bin/open", "-g", "-a", "TextEdit"]]          # -g: never brought to the front
+    assert opener == [["/usr/bin/open", "-g", "-a", "/Applications/TextEdit.app"]]  # -g: never brought to the front
     assert [f["kind"] for f in seen] == ["desktop_app"]
     assert (await hands_tools.DesktopPressExecutor().execute({"app": "TextEdit", "keys": "tab"}))["ok"]
     assert [f["kind"] for f in seen] == ["desktop_app"], "no second card to act in the app just opened"
