@@ -134,8 +134,9 @@ HANDS = (
                      "description": "the name of an app in /Applications or /System/Applications, e.g. TextEdit"},
              "path": {"type": "string", "minLength": 1, "maxLength": 1000,
                       "description": "a document to open in that app (optional): text, Markdown, RTF, CSV, PDF, an "
-                                     "image, audio, video, or an Office or iWork file; outside the readable folders "
-                                     "the user is asked each time"}},
+                                     "image, audio, video, a .docx/.xlsx/.pptx, or a single-file .pages/.numbers; "
+                                     "the app must read that type; outside the readable folders the user is asked "
+                                     "each time"}},
           "required": ["app"], "additionalProperties": False},
          offered=_available,
          traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),

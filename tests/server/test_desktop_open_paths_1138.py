@@ -46,12 +46,23 @@ isolated, hands, asks, in_job = base.isolated, base.hands, base.asks, base.in_jo
 _INSTALLED_APP = hands_service.installed_app
 
 
-def _bundle(folder: Path, name: str, bundle_id: str) -> Path:
+def _bundle(folder: Path, name: str, bundle_id: str, types: list[dict] | None = None) -> Path:
     app = folder / f"{name}.app"
     (app / "Contents" / "MacOS").mkdir(parents=True)
+    info = {"CFBundleIdentifier": bundle_id, "CFBundleName": name}
+    if types is not None:
+        info["CFBundleDocumentTypes"] = types
     with (app / "Contents" / "Info.plist").open("wb") as fh:
-        plistlib.dump({"CFBundleIdentifier": bundle_id, "CFBundleName": name}, fh)
+        plistlib.dump(info, fh)
     return app
+
+
+#: What the stand-in apps claim, in the forms real apps use (by UTI, and by extension).
+TEXT_TYPES = [{"LSItemContentTypes": ["public.plain-text", "public.rtf", "net.daringfireball.markdown",
+                                      "public.comma-separated-values-text"]}]
+VIEWER_TYPES = [{"LSItemContentTypes": ["com.adobe.pdf", "public.image"]}]
+PLAYER_TYPES = [{"LSItemContentTypes": ["public.movie", "public.audio"]}]
+OFFICE_TYPES = [{"CFBundleTypeExtensions": ["docx", "xlsx", "pptx", "pages", "numbers"]}]
 
 
 @pytest.fixture
@@ -79,8 +90,25 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     apps = tmp_path / "Applications"
     apps.mkdir()
-    for name, bid in (("TextEdit", "com.apple.TextEdit"), ("Terminal", "com.apple.Terminal")):
-        _bundle(apps, name, bid)
+    for name, bid, types in (("TextEdit", "com.apple.TextEdit", TEXT_TYPES),
+                             ("Terminal", "com.apple.Terminal", [{"CFBundleTypeExtensions": ["txt", "command"]}]),
+                             ("Preview", "com.apple.Preview", VIEWER_TYPES),
+                             ("QuickTime Player", "com.apple.QuickTimePlayerX", PLAYER_TYPES),
+                             ("Office", "com.example.office", OFFICE_TYPES),
+                             # XQuartz's open-file handler runs `<login shell> -c <path>` (#1320 redesign review)
+                             ("XQuartz", "org.xquartz.X11", [{"CFBundleTypeExtensions": ["txt", "*"]}]),
+                             ("Cursor", "com.example.not-cursors-id", TEXT_TYPES),
+                             ("Wildcard", "com.example.wildcard", [{"CFBundleTypeExtensions": ["*"],
+                                                                     "LSItemContentTypes": ["public.data"]}]),
+                             ("NoTypes", "com.example.notypes", None)):
+        _bundle(apps, name, bid, types)
+    # A file name the list knows, a plist name it doesn't (as "Visual Studio Code.app" calls itself "Code").
+    hyper = _bundle(apps, "Hyper", "com.example.not-hypers-id", TEXT_TYPES)
+    with (hyper / "Contents" / "Info.plist").open("wb") as fh:
+        plistlib.dump({"CFBundleIdentifier": "com.example.not-hypers-id", "CFBundleName": "Terminal Deluxe",
+                       "CFBundleDocumentTypes": TEXT_TYPES}, fh)
+    (apps / "Broken.app" / "Contents").mkdir(parents=True)
+    (apps / "Broken.app" / "Contents" / "Info.plist").write_text("not a plist")
     core = tmp_path / "CoreServices"                    # where Finder and JavaLauncher live: never opened with
     core.mkdir()
     for name, bid in (("Finder", "com.apple.finder"), ("JavaLauncher", "com.apple.JavaLauncher")):
@@ -234,7 +262,7 @@ async def test_outside_nothing_on_disk_is_looked_at_before_the_card(home, hands,
         (movies / kind).chmod(0o755)
     seen, answer = asks
     answer["value"] = False
-    result = await _open(f"~/Movies/{kind}")
+    result = await _open(f"~/Movies/{kind}", "Preview")
     assert result["code"] == "declined" and len(seen) == 1 and opener == [], result
 
 
@@ -293,11 +321,14 @@ async def test_a_file_not_of_a_plain_document_type_is_refused_before_any_card(ho
     assert opener == [] and seen == []
 
 
-@pytest.mark.parametrize("name", ["a.txt", "a.md", "a.pdf", "a.png", "a.jpg", "a.heic", "a.mp3", "a.mov", "a.mp4",
-                                  "a.docx", "a.xlsx", "a.pptx", "a.pages", "a.numbers", "a.csv", "a.rtf"])
-async def test_a_plain_document_opens(home, hands, asks, in_job, opener, name):
+@pytest.mark.parametrize("name, app", [
+    ("a.txt", "TextEdit"), ("a.md", "TextEdit"), ("a.csv", "TextEdit"), ("a.rtf", "TextEdit"),
+    ("a.pdf", "Preview"), ("a.png", "Preview"), ("a.jpg", "Preview"), ("a.heic", "Preview"),
+    ("a.mp3", "QuickTime Player"), ("a.mov", "QuickTime Player"), ("a.mp4", "QuickTime Player"),
+    ("a.docx", "Office"), ("a.xlsx", "Office"), ("a.pptx", "Office"), ("a.pages", "Office"), ("a.numbers", "Office")])
+async def test_a_plain_document_opens_in_an_app_that_claims_its_type(home, hands, asks, in_job, opener, name, app):
     (home["work"] / name).write_bytes(b"x")
-    result = await _open(home["work"] / name)
+    result = await _open(home["work"] / name, app)
     assert result["ok"], result
     assert opener[-1][-1] == str(home["work"] / name)
 
@@ -436,3 +467,97 @@ async def test_a_name_of_only_invisible_characters_is_said_as_such(home, hands, 
     odd.write_text("x\n")
     assert (await _open(odd))["ok"]
     assert "‮" not in str(seen[0]) and "(in ~/work) in TextEdit" in str(seen[0]), seen
+
+
+# ── the app must claim the type (#1320 redesign review P1) ──────────────────
+
+
+@pytest.mark.parametrize("name, app", [
+    ("notes.txt", "Preview"), ("notes.txt", "QuickTime Player"), ("notes.txt", "Wildcard"), ("notes.txt", "NoTypes"),
+    ("notes.txt", "Broken"), ("clip.mov", "TextEdit")])
+async def test_an_app_that_doesn_t_claim_the_file_s_type_is_refused(home, hands, asks, in_job, opener, name, app):
+    """A file goes only to an app whose own Info.plist claims its type (by UTI or extension; a wildcard, `public.data`,
+    no list or an unreadable plist claims nothing). XQuartz's handler, for one, runs the path as a shell command."""
+    (home["work"] / name).write_bytes(b"x")
+    seen, _ = asks
+    result = await _open(home["work"] / name, app)
+    assert result["ok"] is False and result["code"] == "not_openable", result
+    assert opener == [] and seen == []
+
+
+@pytest.mark.parametrize("app", ["XQuartz", "Cursor", "Hyper"])
+async def test_xquartz_and_named_command_runners_are_refused_whatever_they_claim(home, hands, asks, in_job, opener,
+                                                                                app):
+    """XQuartz by its bundle id: `desktop_open(app="XQuartz", path="~/work/Q3 report.txt")` ran a planted ~/work/Q3.
+    Cursor here has a bundle id no list knows, so only its name refuses it."""
+    seen, _ = asks
+    for args in ({"app": app, "path": str(home["work"] / "notes.txt")}, {"app": app}):
+        result = await hands_tools.DesktopOpenExecutor().execute(args)
+        assert result["code"] == "runs_code", result
+    assert opener == [] and seen == []
+
+
+@pytest.mark.parametrize("name, bundle_id", [
+    ("Automator", "com.apple.Automator"), ("Shortcuts", "com.apple.shortcuts"), ("Script Editor", "x.y"),
+    ("Antigravity", "x.y"), ("Claude", "com.anthropic.claudefordesktop"), ("Hyper", "co.zeit.hyper"),
+    ("Windsurf", "com.exafunction.windsurf"), ("VSCodium", "com.vscodium"), ("X", "org.xquartz.X11"),
+    ("X", "org.macosforge.xquartz.X11")])
+def test_the_runs_commands_list(name, bundle_id):
+    assert hands_tools._runs_commands(bundle_id, name)
+
+
+def test_a_normal_app_doesn_t_run_commands():
+    assert not hands_tools._runs_commands("com.apple.TextEdit", "TextEdit")
+
+
+async def test_the_card_names_the_app_as_its_bundle_names_itself(home, hands, asks, in_job, opener):
+    seen, _ = asks
+    assert (await _open(home["work"] / "notes.txt", "textedit"))["ok"]
+    assert "notes.txt (in ~/work) in TextEdit" in str(seen[0]), seen
+
+
+@pytest.mark.parametrize("real, used", [
+    ("/System/Cryptexes/App/System/Applications/Safari.app", True),
+    ("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app", True),
+    ("/System/Volumes/Data/Users/x/Applications/Planted.app", False),
+    ("/System/Volumes/Data/Applications/Planted.app", False),
+    ("/Users/x/Planted.app", False)])
+def test_a_link_counts_only_into_a_cryptex(real, used):
+    assert hands_service._into_a_cryptex(Path(real)) is used
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="O_NOFOLLOW_ANY is macOS's")
+def test_a_link_anywhere_on_the_path_is_refused(tmp_path):
+    """The descriptor is opened with no link on ANY component (O_NOFOLLOW_ANY), not only the last."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "a.txt").write_text("x")
+    os.symlink(tmp_path / "real", tmp_path / "via")
+    assert hands_tools._check_document(tmp_path / "real" / "a.txt") is None              # CONTROL
+    assert hands_tools._check_document(tmp_path / "via" / "a.txt") not in (None, "absent")
+
+
+async def test_a_secret_name_outside_is_refused_before_its_card(home, hands, asks, in_job, opener):
+    (home["home"] / "Movies" / "id_rsa.txt").write_text("k")
+    seen, _ = asks
+    result = await _open("~/Movies/id_rsa.txt")
+    assert result["code"] == "path_refused" and seen == [] and opener == [], result
+
+
+async def test_a_trash_outside_the_home_folder_is_refused_before_its_card(home, hands, asks, in_job, opener, tmp_path):
+    trash = tmp_path / "Volume" / ".Trashes" / "501"
+    trash.mkdir(parents=True)
+    (trash / "old.txt").write_text("t")
+    seen, _ = asks
+    result = await _open(trash / "old.txt")
+    assert result["code"] == "path_refused" and seen == [] and opener == [], result
+
+
+async def test_a_file_that_left_the_readable_folders_while_the_card_waited_is_refused(home, hands, in_job, opener):
+    """Same path, but the working folder changed while the card waited: the file is now outside, which the card it
+    was asked on (the app's, no once-only) didn't say."""
+    async def surface(frame):
+        home["state"]["workspace"] = home["home"] / "Movies"
+        return {"approved": True, "scope": (frame.get("options") or [None])[0], "note": "", "by": "mac"}
+    with permissions.asking_with(surface):
+        result = await _open(home["work"] / "notes.txt")
+    assert result["code"] == "path_refused" and opener == [], result

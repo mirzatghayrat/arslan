@@ -1501,12 +1501,75 @@ def _path_refused(raw: str) -> dict:
 #: `.html`/`.htm`/`.svg` (a browser runs their scripts with this Mac's files around them), `.doc`/`.xls`/`.ppt` and the
 #: macro-enabled formats (macros), packages and folders (`_check_document`). 🔴 The risk named: a sandboxed command can
 #: write any file in its working folder, and `desktop_open` hands it to an app outside the sandbox with no command card.
-_OPENABLE = frozenset({
-    ".txt", ".text", ".md", ".markdown", ".rtf", ".csv", ".tsv", ".log",
-    ".pdf",
-    ".png", ".jpg", ".jpeg", ".gif", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".webp",
-    ".mp3", ".m4a", ".aac", ".wav", ".aif", ".aiff", ".flac", ".mp4", ".m4v", ".mov",
-    ".docx", ".xlsx", ".pptx", ".pages", ".numbers", ".key"})
+#: Each type with the content types (UTIs) an app's Info.plist may claim it by (`_claims`): its own and the plain
+#: parents it conforms to. Never the catch-alls (`public.data`, `public.item`, `public.content`) or a wildcard
+#: extension: an app that claims everything claims nothing here. iWork files only in their single-file form (a package
+#: is a folder: refused); Keynote's `.key` is refused by the read rules as a credential-shaped name.
+_TEXT, _IMAGE, _AUDIO, _MOVIE = ("public.plain-text", "public.text"), ("public.image",), \
+    ("public.audio", "public.audiovisual-content"), ("public.movie", "public.audiovisual-content")
+_TYPES: dict[str, tuple[str, ...]] = {
+    ".txt": ("public.utf8-plain-text", *_TEXT), ".text": _TEXT, ".log": ("com.apple.log", "public.log", *_TEXT),
+    ".md": ("net.daringfireball.markdown", *_TEXT), ".markdown": ("net.daringfireball.markdown", *_TEXT),
+    ".rtf": ("public.rtf", "public.text"),
+    ".csv": ("public.comma-separated-values-text", "public.delimited-values-text", *_TEXT),
+    ".tsv": ("public.tab-separated-values-text", "public.delimited-values-text", *_TEXT),
+    ".pdf": ("com.adobe.pdf",),
+    ".png": ("public.png", *_IMAGE), ".jpg": ("public.jpeg", *_IMAGE), ".jpeg": ("public.jpeg", *_IMAGE),
+    ".gif": ("com.compuserve.gif", *_IMAGE), ".heic": ("public.heic", "public.heif-standard", *_IMAGE),
+    ".heif": ("public.heif", "public.heif-standard", *_IMAGE), ".tif": ("public.tiff", *_IMAGE),
+    ".tiff": ("public.tiff", *_IMAGE), ".bmp": ("com.microsoft.bmp", *_IMAGE), ".webp": ("org.webmproject.webp", *_IMAGE),
+    ".mp3": ("public.mp3", *_AUDIO), ".m4a": ("com.apple.m4a-audio", "public.mpeg-4-audio", *_AUDIO),
+    ".aac": ("public.aac-audio", *_AUDIO), ".wav": ("com.microsoft.waveform-audio", *_AUDIO),
+    ".aif": ("public.aiff-audio", *_AUDIO), ".aiff": ("public.aiff-audio", *_AUDIO), ".flac": ("org.xiph.flac", *_AUDIO),
+    ".mp4": ("public.mpeg-4", *_MOVIE), ".m4v": ("com.apple.m4v-video", *_MOVIE),
+    ".mov": ("com.apple.quicktime-movie", *_MOVIE),
+    ".docx": ("org.openxmlformats.wordprocessingml.document",),
+    ".xlsx": ("org.openxmlformats.spreadsheetml.sheet",),
+    ".pptx": ("org.openxmlformats.presentationml.presentation",),
+    ".pages": ("com.apple.iwork.pages.sffpages", "com.apple.iwork.pages.pages"),
+    ".numbers": ("com.apple.iwork.numbers.sffnumbers", "com.apple.iwork.numbers.numbers")}
+_OPENABLE = frozenset(_TYPES)
+
+
+def _claims(info: dict | None, suffix: str) -> bool:
+    """#1320 redesign review P1: the app's own Info.plist claims files of this type (`CFBundleDocumentTypes`: by UTI
+    in `LSItemContentTypes`, or by extension in `CFBundleTypeExtensions`). Absent, malformed or claiming only a
+    wildcard: False. An app's open-file handler is what runs: XQuartz's runs `<login shell> -c <path>`, so a document
+    must go only to an app that says it reads that kind of document."""
+    wanted_utis = {u.casefold() for u in _TYPES.get(suffix, ())}
+    wanted_ext = suffix.lstrip(".").casefold()
+    types = (info or {}).get("CFBundleDocumentTypes")
+    if not isinstance(types, list):
+        return False
+    for entry in types:
+        if not isinstance(entry, dict):
+            continue
+        utis, exts = entry.get("LSItemContentTypes"), entry.get("CFBundleTypeExtensions")
+        if isinstance(utis, list) and any(isinstance(u, str) and u.casefold() in wanted_utis for u in utis):
+            return True
+        if isinstance(exts, list) and any(isinstance(e, str) and e.casefold() == wanted_ext for e in exts):
+            return True
+    return False
+
+
+#: #1320 redesign review: apps that run what they open or reopen, beyond Hands' click-only tier (terminals, script and
+#: code editors). desktop_open never opens them, with a file or without. By bundle id where it is known, and by name.
+#: XQuartz's open-file handler runs the path as a shell command.
+_ALSO_RUNS_COMMANDS_IDS = frozenset({
+    "org.xquartz.x11", "org.macosforge.xquartz.x11", "com.apple.automator", "com.apple.shortcuts",
+    "com.apple.scripteditor2", "com.anthropic.claudefordesktop", "co.zeit.hyper", "com.exafunction.windsurf",
+    "com.vscodium"})
+_ALSO_RUNS_COMMANDS_NAMES = frozenset({
+    "xquartz", "x11", "automator", "shortcuts", "script editor", "antigravity", "claude", "hyper", "windsurf",
+    "vscodium"})
+
+
+def _runs_commands(bundle_id: str, *names: str) -> bool:
+    from server.services import hands_service
+    if bundle_id.casefold() in _ALSO_RUNS_COMMANDS_IDS:
+        return True
+    return any(n and (n.casefold() in _ALSO_RUNS_COMMANDS_NAMES or hands_service.runs_commands(bundle_id, n))
+               for n in names)
 
 
 def _not_openable(path: Path, why: str = "") -> dict:
@@ -1515,9 +1578,9 @@ def _not_openable(path: Path, why: str = "") -> dict:
     return _not_run({"ok": False, "external": False, "code": "not_openable",
                      "error": f"desktop_open doesn't open {shown}{why}: it opens only a plain document or media file "
                               "(text, Markdown, RTF, CSV, PDF, images, audio, video, Word/Excel/PowerPoint and "
-                              "Pages/Numbers/Keynote files), never a folder, a script, a program, a link file or a "
-                              "web page. Read it with read_file, or run it with run_command, which asks on its own "
-                              "card."})
+                              "single-file Pages/Numbers files), in an app that says it reads that type; never a "
+                              "folder or package, a script, a program, a link file or a web page. Read it with "
+                              "read_file, or run it with run_command, which asks on its own card."})
 
 
 def _check_document(path: Path) -> str | None:
@@ -1626,19 +1689,25 @@ class DesktopOpenExecutor:
         # (`hands_service._OPEN_APP_DIRS`: never CoreServices' Finder or JavaLauncher, never ~/Applications), and `open`
         # always gets that bundle's path with `-a`, so neither a default handler nor a file's OpenWith attribute picks
         # the app. Before, `-a` took any string (`-a ~/work/X.app` launched a bundle a sandboxed command wrote).
-        bundle = hands_service.installed_app(name)
+        bundle = await asyncio.to_thread(hands_service.installed_app, name)
         if bundle is None:
             return _not_run({"ok": False, "external": False, "code": "app_not_found",
                              "error": f"No app named {hands_contract.shown_name(name)} is in /Applications or "
                                       "/System/Applications. desktop_open takes such an app's name, never a path."})
-        bundle_id = hands_service.bundle_id_of(bundle)
-        if hands_service.runs_commands(bundle_id, bundle.stem) or hands_service.runs_commands(bundle_id, name):
-            # A terminal or a script or code editor runs what it is handed, or what it reopens: never opened here.
+        info = await asyncio.to_thread(hands_service.app_info, bundle)
+        bundle_id = str((info or {}).get("CFBundleIdentifier") or "")
+        own_name = next((v for k in ("CFBundleDisplayName", "CFBundleName")
+                         if isinstance(v := (info or {}).get(k), str) and v.strip()), bundle.stem)
+        if _runs_commands(bundle_id, bundle.stem, own_name):
+            # A terminal, a script or code editor, XQuartz: it runs what it is handed, or what it reopens.
             return _not_run({"ok": False, "external": False, "code": "runs_code",
-                             "error": f"desktop_open doesn't open {hands_contract.shown_name(bundle.stem)}: it runs "
+                             "error": f"desktop_open doesn't open {hands_contract.shown_name(own_name)}: it runs "
                                       "commands. Use run_command, which asks on its own card."})
+        if path is not None and not _claims(info, path.suffix.lower()):
+            return _not_openable(path, f" in {hands_contract.shown_name(own_name)}, which doesn't say it reads that "
+                                       "type")
         running, _ = await _resolve_app(name, job_id)
-        identity = running or {"name": bundle.stem,
+        identity = running or {"name": own_name,
                                "bundle_id": bundle_id or (hands_service.app_identity(name) or {}).get("bundle_id")
                                or name}
         reopen = False
@@ -1659,7 +1728,7 @@ class DesktopOpenExecutor:
         file_shown = (hands_contract.shown_name(path.name, None, fallback="a file with no visible name")
                       if path is not None else "")
         # The card says what happens: the app named is the app that opens it (`-a <bundle>`).
-        app_shown = hands_contract.shown_name(bundle.stem, None, fallback="an app")
+        app_shown = hands_contract.shown_name(own_name, None, fallback="an app")
         shown = f"{file_shown} in {app_shown}" if path is not None else app_shown
         # #1138: the card names the folder too, cleaned like a name (one line, no control or bidi characters).
         carded = (f"{file_shown} (in {folder}{', outside the folders Arslan reads' if outside else ''}) in {app_shown}"

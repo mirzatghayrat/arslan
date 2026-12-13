@@ -278,7 +278,7 @@ def installed_app(app: str) -> Path | None:
                     real = bundle.resolve(strict=True)
                 except (OSError, RuntimeError):
                     continue
-                if not str(real).startswith("/System/"):
+                if not _into_a_cryptex(real):
                     continue
                 bundle = real
             if (bundle / "Contents" / "Info.plist").is_file():
@@ -286,15 +286,31 @@ def installed_app(app: str) -> Path | None:
     return None
 
 
-def bundle_id_of(bundle: Path) -> str:
-    """The CFBundleIdentifier in `bundle`'s Info.plist, or "" when it can't be read."""
+#: Where macOS keeps the apps it updates apart from the system volume (Safari): the only place a link in an Applications
+#: folder may lead (#1320 redesign review: not anywhere under /System, which holds /System/Volumes/Data, the user's
+#: own files).
+_CRYPTEXES = ("/System/Cryptexes/", "/System/Volumes/Preboot/Cryptexes/")
+
+
+def _into_a_cryptex(real: Path) -> bool:
+    return str(real).startswith(_CRYPTEXES)
+
+
+def app_info(bundle: Path) -> dict | None:
+    """`bundle`'s Info.plist as a dict, or None when it is absent, too big or malformed. Blocking I/O."""
     try:
         with (bundle / "Contents" / "Info.plist").open("rb") as fh:
             if os.fstat(fh.fileno()).st_size > _MAX_INFO_PLIST:
-                return ""
-            value = plistlib.load(fh).get("CFBundleIdentifier")
+                return None
+            info = plistlib.load(fh)
     except (OSError, ValueError, plistlib.InvalidFileException):
-        return ""
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def bundle_id_of(bundle: Path) -> str:
+    """The CFBundleIdentifier in `bundle`'s Info.plist, or "" when it can't be read."""
+    value = (app_info(bundle) or {}).get("CFBundleIdentifier")
     return value if isinstance(value, str) else ""
 
 
