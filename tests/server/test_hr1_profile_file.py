@@ -57,9 +57,10 @@ def test_the_file_is_made_new_0600_and_never_followed(monkeypatch, tmp_path):
     """O_CREAT | O_EXCL | O_NOFOLLOW, write-only, mode 0600; the text as given."""
     opened = []
     real_open = os.open
+    folder = command_sandbox.profile_folder()       # once, before the spy: making it opens the folder (#1227)
 
     def spy(path, flags, mode=0o777, *a, **kw):
-        if Path(path).parent == command_sandbox.profile_folder():
+        if Path(path).parent == folder:
             opened.append((flags, mode))
         return real_open(path, flags, mode, *a, **kw)
     monkeypatch.setattr(command_sandbox.os, "open", spy)

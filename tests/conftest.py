@@ -14,13 +14,45 @@ os.environ["ARSLAN_SECRET_KEY_FILE"] = ""
 # server in the test's database). Supervisor tests drive their own Supervisor instances.
 os.environ["ARSLAN_MCP_SUPERVISOR"] = "0"
 
+
+
+def _temp_outside_the_shared_scratch() -> None:
+    """v0.1.66-beta.4 (D3): a sandboxed command may write /tmp and /var/tmp, so a test whose base (pytest's tmp_path,
+    the suite's data folder) sits there finds its "outside the working folder" writable: the sandbox's own tests would
+    measure the layout, not the rule. macOS sets TMPDIR to the per-user temp folder (/var/folders/…/T) at login; where
+    it is unset (a launchd job, `env -i`) or points into /tmp, the suite's temp moves there, before anything below
+    takes a folder from it. Elsewhere (Linux: no seatbelt, and the gate's tests don't depend on it) nothing changes."""
+    import subprocess
+    import sys
+    import tempfile as _tempfile
+    if sys.platform != "darwin":
+        return
+    here = os.path.realpath(_tempfile.gettempdir())
+    if not any(here == p or here.startswith(p + "/") for p in ("/private/tmp", "/private/var/tmp")):
+        return
+    try:
+        per_user = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True,
+                                  timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return
+    if per_user and os.path.isdir(per_user):
+        os.environ["TMPDIR"] = per_user
+        _tempfile.tempdir = None
+
+
+_temp_outside_the_shared_scratch()
+
 # HOME is this session's own throwaway dir (tests/real_data_dir_guard.py), so no test reaches
 # the user's ~/Arslan through Path.home(). First, before any other import: the guard reads the
 # real home when it is imported, and nothing may resolve Path.home() before the pin.
-from tests import real_data_dir_guard
+from tests import real_data_dir_guard  # noqa: E402 — after the temp folder's move, on purpose
 
 _SUITE_HOME = real_data_dir_guard.pin_suite_home()
 real_data_dir_guard.forbid_real_secret_folder()   # no open under the real ~/.arslan (incident 2026-10-24)
+# #1214: the server's lifespan takes secret-looking variables off the C environment block; in the test process that
+# would take them from every child a test starts. Marked done here; the scrub's own tests run it in a child.
+from server import env_scrub as _env_scrub  # noqa: E402
+_env_scrub._done = []
 
 import functools  # noqa: E402 — after the HOME pin, on purpose
 import re  # noqa: E402
@@ -201,6 +233,16 @@ def _no_deleted_conversation_carried_over():
     sub_sessions._deleted.clear()
     yield
     sub_sessions._deleted.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_model_port_carried_over():
+    """#1266 review: a model endpoint an earlier test's adapter recorded (`arslan.llm.locality`) would add a bind
+    deny to every online profile built after it in the same worker. Each test starts with none."""
+    from arslan.llm import locality
+    locality._LOCAL_PORTS.clear()
+    yield
+    locality._LOCAL_PORTS.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -476,6 +518,25 @@ def _runs_roots_in_pytest_temp(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(run_temp, "root", root)
         yield base
+
+
+@pytest.fixture(autouse=True)
+def _server_temp_put_back():
+    """#1190: a test that runs the app's lifespan moves this process's temp into a server area (`server_temp.install`:
+    `tempfile.tempdir`, TMPDIR). Put back after it, so a later test in the same process sees the temp folder it
+    started with, and `run_temp` reads it live again."""
+    before = tempfile.tempdir, os.environ.get("TMPDIR")
+    yield
+    from server.services import run_temp, server_temp
+    if server_temp.area() is None:
+        return
+    server_temp._reset_for_tests()
+    run_temp._anchor = None
+    tempfile.tempdir = before[0]
+    if before[1] is None:
+        os.environ.pop("TMPDIR", None)
+    else:
+        os.environ["TMPDIR"] = before[1]
 
 
 @pytest.fixture(scope="session", autouse=True)

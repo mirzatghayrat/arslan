@@ -93,7 +93,8 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
         await recorder.finalize(
             summary_message_id=summary_id, full_output=output,
             model=usage["model"], provider=usage["provider"],
-            tokens_in=usage["tokens_in"], tokens_out=usage["tokens_out"],
+            tokens_in=usage["tokens_in"], tokens_out=usage["tokens_out"], input_total=usage["input_total"],
+            usd=usage_sink.priced(usage["buckets"]), priced=True,   # #1299: by cache tier, as the chat footer
             tokens_estimated=usage["tokens_in"] is None,
             error_kind="HostError" if error else failure.get("kind"), error_text=error or failure.get("text"),
             system_prompt=prompt["system_prompt"], injected_kb=prompt["injected_kb"],
@@ -127,7 +128,8 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
             finally:
                 # 0.1.63 S3: how the run left its folder, however it ended, while its id is bound.
                 await checkpoints.finish(recorder.run_id)
-                # SBX-3 §1a: the run's own temp folder goes with it, unless a process it started is left.
+                # SBX-3 §1a: the run's own temp folder goes with it, unless a process it started is left (#1263: also
+                # one that left its group, `run_temp._Uses`).
                 run_temp.finish(recorder.run_id)
 
     task = asyncio.create_task(run())

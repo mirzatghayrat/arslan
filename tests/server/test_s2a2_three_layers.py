@@ -505,18 +505,24 @@ async def test_a_careful_mode_card_with_no_sandbox_is_marked_and_the_island_leav
     assert approvals.island_may_answer({**kept, "perm_kind": "command"}) is True
 
 
-async def test_runs_unsandboxed_reads_the_setting_seatbelt_and_the_conversations_grant(execution_db, monkeypatch):
+async def test_runs_unsandboxed_reads_the_setting_and_seatbelt_not_a_stored_grant(execution_db, monkeypatch):
+    """v0.1.66-beta.4 (D2): a conversation's stored grant to run outside (S4a's, before D2) no longer makes its commands
+    run unsandboxed; only the setting and whether seatbelt can start do."""
     from server.services import permission_store
-    async def on():
-        return True
-    monkeypatch.setattr(command_gate, "_sandbox_enabled", on)
+    state = {"on": True}
+
+    async def setting():
+        return state["on"]
+    monkeypatch.setattr(command_gate, "_sandbox_enabled", setting)
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
     assert await approvals.runs_unsandboxed("c9") is False
     async with execution_db() as db:
-        await permission_store.add_grant(db, "c9", "", "outside", "*", call_id="card-1")   # S4a: stored
+        await permission_store.add_grant(db, "c9", "", "outside", "*", call_id="card-1")   # S4a: stored before D2
         await db.commit()
-    assert await approvals.runs_unsandboxed("c9") is True and await approvals.runs_unsandboxed() is False
-    assert await approvals.runs_unsandboxed("c8") is False
+    assert await approvals.runs_unsandboxed("c9") is False and await approvals.runs_unsandboxed() is False
+    state["on"] = False
+    assert await approvals.runs_unsandboxed("c9") is True
+    state["on"] = True
     monkeypatch.setattr(command_sandbox, "available", lambda: False)
     assert await approvals.runs_unsandboxed() is True
 

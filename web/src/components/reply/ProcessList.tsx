@@ -4,9 +4,14 @@ import { api } from "../../api/client";
 import type { RunProcessOut } from "../../api/client.types";
 import MarkdownLink from "../MarkdownLink";
 import MatrixSpinner from "../MatrixSpinner";
-import { familyOf, fmtDuration, group, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
+import { familyOf, fmtDuration, group, leftRunning, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
 import { planView } from "../../lib/plan";
 import PlanCard from "./PlanCard";
+
+/** #1194: the name Activity Monitor lists a process by (its program, without the path). */
+function programName(command: string): string {
+  return (command.trim().split(/\s+/)[0] || command).split("/").pop() || command;
+}
 
 /** One fetch per run per window: a finished reply's steps do not change. */
 const cache = new Map<number, Promise<RunProcessOut>>();
@@ -122,6 +127,14 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
       if (d.outside && text(d.why)) rows.push(<div key="w" className="text-muted-foreground" data-testid="step-why">{text(d.why)}</div>);
       rows.push(<pre key="c" data-testid="step-command" className={`${mono} m-0 overflow-x-auto whitespace-pre-wrap break-words text-muted-foreground`}>$ {text(d.command)}</pre>);
       rows.push(<Lines key="h" head={d.head} />);    // a failed step's title already says its exit code
+      if (leftRunning(d).length) {      // #1194: what it left running, and what the user can do (Arslan stops nothing)
+        const left = leftRunning(d);
+        rows.push(<div key="l" className="text-muted-foreground" data-testid="step-left-running">
+          {t("process.leftRunningDetail", { list: left.map((p) => `${p.command} (pid ${p.pid})`).join(", "),
+            name: programName(left[0].command), pid: left[0].pid })}</div>);
+      } else if (d.left_check === "unreadable") {
+        rows.push(<div key="l" className="text-muted-foreground" data-testid="step-left-unchecked">{t("process.leftUnchecked")}</div>);
+      }
       break;
     case "code":
       rows.push(<Lines key="h" head={d.head} />);

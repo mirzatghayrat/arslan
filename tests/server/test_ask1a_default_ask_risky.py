@@ -307,10 +307,13 @@ def test_a_relative_delete_after_cd_is_judged_where_it_runs(tmp_path, text, verd
     assert (result.level, result.rule) == verdict
 
 
-async def test_by_default_a_relative_delete_outside_the_folder_gets_its_card(execution_db, monkeypatch, tmp_path):
+async def test_by_default_a_relative_delete_outside_the_folder_is_refused_or_asked(execution_db, monkeypatch, tmp_path):
+    """A delete the words resolve outside the folder is refused with no card (the SMART-8 removal); one they can't
+    resolve keeps its card; one inside runs."""
     work = tmp_path / "zz-work"
     work.mkdir()
     async with execution_db() as session:
         await settings_service.update_settings(session, {"workspace_dir": str(work)})
-    assert await _run(monkeypatch, "cd .. && rm zz-file") == (["cd .. && rm zz-file"], [])
+    assert await _run(monkeypatch, "cd .. && rm zz-file") == ([], [])
+    assert await _run(monkeypatch, 'cd .. && rm "$ZZ_FILE"') == (['cd .. && rm "$ZZ_FILE"'], [])
     assert await _run(monkeypatch, "rm zz-file") == ([], ["rm zz-file"])

@@ -50,7 +50,6 @@ KINDS = frozenset({"command", "folder", "outside", "send", "destructive", "syste
                    "mcp_tool", "other_agent", "capability", "schedule", "remote",
                    "workspace_write", "network", "git_config",
                    "run_later",    # HR-2a: a file tool's write into a file that runs later (once only)
-                   "git_include",   # HR-1c: git after an included file outside the working folder changed
                    "git_refused",   # HR-2b: git add/commit after git's refusal left the tree half updated
                    "app_data"})     # SBX-5b: another app's listed private data, one read or command (once only)
 #: What an answer may store (`remember_as`, `grant_as`) is one of `KINDS` or one of these: kinds
@@ -63,9 +62,15 @@ KINDS = frozenset({"command", "folder", "outside", "send", "destructive", "syste
 _STORED_ONLY: frozenset[str] = frozenset()
 
 #: Kinds a card answers for this one time only: never a grant, never a rule.
+#: v0.1.66-beta.4 (the user's decision D2, 2026-12-12): "outside" too, as in Claude Code, where each command that leaves
+#: the sandbox is asked for on its own (or, in its auto mode, allowed on its own). Its card offered "In this
+#: conversation" (S4a), after which every later command of the conversation, a background task's too, left the sandbox
+#: with no card. A grant stored before is ignored where it is read (`_find_standing` finds nothing for these kinds;
+#: `approvals.runs_unsandboxed`; `grant_is_live`, so the Remembered answers page no longer lists it); none is deleted.
 _ONCE_ONLY = frozenset({"money", "app_risky", "capability", "other_agent", "system", "opaque",
                         "remote", "takeover",
-                        "run_later", "git_refused", "app_data"})
+                        "run_later", "git_refused", "app_data",
+                        "outside"})
 #: Kinds whose first choice is "for this task": work in an app, or on a site, is many steps — and
 #: the island and the phone answer only the first choice (§A4).
 _TASK_FIRST = frozenset({"app", "shortcut", "site"})
@@ -76,15 +81,14 @@ _TASK_FIRST = frozenset({"app", "shortcut", "site"})
 #: (`always_from`) and the rule lookup (`_standing`) all follow it.
 # S2a-1: "network" (a command reaching the network after the turn read outside content) is asked this
 # time or for this conversation, never "Always": outside content can steer what it sends.
-# S4a: "outside" (every command of a conversation out of the sandbox) is this time or this conversation,
-# never "Always": no rule, however it was stored, lets every command out for good.
+# S4a: "outside" (a command out of the sandbox) is never "Always": no rule, however it was stored, lets every command
+# out for good. Since v0.1.66-beta.4 (D2) it is this time only (`_ONCE_ONLY`).
 # v0.1.66 (the restriction review's loosening 1, remembered sites): "network" left this set. NET-a's site card offers
 # "Always" for one listable host (`net_policy.request`), from a Mac window only (`_WINDOW_ALWAYS_ONLY`); the whole-network
 # card (`network:*`) still never does, since no request for it carries an `always_label`.
 _NEVER_ALWAYS = (_ONCE_ONLY
                  | frozenset({"destructive", "screen", "workspace_write", "schedule", "site", "shortcut",
-                              "mcp_tool", "outside", "git_config",  # S1: no "Always" for an MCP tool in this release
-                              "git_include"}))   # HR-1c: its card is this time only (`once_only`, command_gate)
+                              "mcp_tool", "outside", "git_config"}))  # S1: no "Always" for an MCP tool in this release
 # S4a (⓪Plan review, fix 1): kinds whose "In this conversation" only a Mac window may give. The Inbox lists every
 # conversation's cards, a background job's too: a click there must not let every later command of a conversation
 # the user is not looking at out of the sandbox, past a restart. Elsewhere such a yes is this time.
@@ -96,7 +100,9 @@ _WINDOW_ALWAYS_ONLY = frozenset({"network"})
 # S4a (⓪Plan review, fix 3 and follow-up C): kinds that `decide` and `decide_many` always ask with a card, even where a
 # stored grant would answer: the caller reads the grant itself (`standing`) and writes its row when its step runs (the
 # tool loop's outside grant). Keyed on the kind, so no caller can forget it. The card's own choices are unchanged.
-_ALWAYS_ASKS = frozenset({"outside"})
+# v0.1.66-beta.4 (D2): empty. "outside" was its one kind; it is once only now (`_ONCE_ONLY`), which no stored answer
+# answers either, so `hard_rules` places it there.
+_ALWAYS_ASKS: frozenset[str] = frozenset()
 # S4a (⓪Plan review, fix 5): kinds whose cards never join an identical ask (§A4's dedupe): each ask is its own
 # card, as before S4a. One click must not run the same remote command for two jobs.
 _NEVER_JOINED = frozenset({"outside", "remote",
@@ -116,7 +122,6 @@ if not _SCOPE_SETS <= KINDS:
 # answers" page never lists it as one that does (`grant_is_live`). An allowlist, by kind, of the targets read:
 _LIVE_GRANT_TARGETS = {
     "command": lambda t: t == "unsandboxed:*" or t.startswith("text:"),   # approvals._command_request; `rules:…` is once only since S2a-2
-    "outside": lambda t: t == "*",                                         # command_gate._outside_request
     # command_gate, inside the sandbox (`network:*`); NET-a's card, one site (`network:<host>`, net_policy.request)
     "network": lambda t: t.startswith("network:") and t != "network:",
     "git_config": lambda t: t == "*",                                      # command_gate._git_config_request (HR-1b)
@@ -126,10 +131,10 @@ _LIVE_GRANT_TARGETS = {
     "app": bool, "site": bool, "shortcut": bool,                           # a bundle id, an origin, a name
 }
 #: Kinds no current request is granted for, besides `_ONCE_ONLY`: `destructive` is asked once only (the MCP card), and
-#: nothing builds a `folder`, `send` or `screen` request; HR-1c's `git_include` is asked once only too. A grant of one
+#: nothing builds a `folder`, `send` or `screen` request. A grant of one
 #: of these, of a kind outside KINDS, or of a target not above (a 0.1.61–0.1.62 rule card's `command` /
 #: `rules:<rules>`) is dead.
-_NEVER_GRANTED = frozenset({"destructive", "folder", "send", "screen", "git_include"})
+_NEVER_GRANTED = frozenset({"destructive", "folder", "send", "screen"})
 # Every kind is classified, so a kind added later must say whether its grants are read before the page can hide them.
 if set(_LIVE_GRANT_TARGETS) | _ONCE_ONLY | _NEVER_GRANTED != KINDS or set(_LIVE_GRANT_TARGETS) & (_ONCE_ONLY | _NEVER_GRANTED):
     raise AssertionError("every kind is exactly one of: live grant targets, once only, never granted")
@@ -712,14 +717,18 @@ MODES = ("plan", "ask", "ask_risky", "full_access")
 class Mode:
     mode: str               # what applies now
     chosen: str             # the conversation's mode (or the default) before a fallback
-    #: Why "ask_risky" runs as "ask" (the user's decision, 2026-11-14): sandbox_off | home_folder | no_checkpoint.
+    #: Why "ask_risky" runs as "ask" (the user's decision, 2026-11-14): sandbox_off | home_folder. #1266 row 3 (the
+    #: user's decision of 2026-12-12): no undo is no longer a fallback; it is `undo_off`.
     fallback: str = ""
+    #: #1266 row 3: undo can't save this run's working folder (over the file or size cap, another volume, low disk, or
+    #: the save failed), so its changes can't be undone. Nothing asks more for it: one notice says so (the mode strip).
+    undo_off: bool = False
 
 
 #: Conversations whose last save-checking read (`mode_for(check_save=True)` in a run: a write's `decide`, the command
 #: gate) found no checkpoint could be saved (#893 review 3, from S5a-2's ca36de82). A read that doesn't save one (the
-#: mode API, the phone's details, the status, the ledger) shows it until a later save-checking read saves one. In
-#: memory only: after a restart the next write learns it again. Only this reason: the other two are read live.
+#: mode API, the phone's details, the status, the ledger) shows it (`undo_off`, #1266 row 3) until a later
+#: save-checking read saves one. In memory only: after a restart the next write learns it again.
 _NO_CHECKPOINT: set[str] = set()
 
 
@@ -732,17 +741,37 @@ async def mode_for(conversation_id: str | None, *, check_save: bool = False) -> 
     be saved for undo (`checkpoints.save_blocked`, which saves it first, as the run's first change would)."""
     from server.services import execution_context
     chosen = await _chosen(conversation_id)
-    if chosen != "ask_risky":
+    if chosen not in ("ask_risky", "full_access"):
         return Mode(chosen, chosen)
-    reason = await _fallback(check_save)
-    if conversation_id and check_save and execution_context.current_run_id() is not None:
-        if reason == "no_checkpoint":
-            _NO_CHECKPOINT.add(conversation_id)
-        elif not reason:
-            _NO_CHECKPOINT.discard(conversation_id)
-    elif not reason and conversation_id in _NO_CHECKPOINT:
-        reason = "no_checkpoint"
-    return Mode("ask" if reason else chosen, chosen, reason)
+    # #1266 row 3: whether undo holds is read in both modes that run steps unasked, and changes nothing they ask. Not
+    # while a fallback holds (the window says "Asking every step for now"), so no folder is saved for a card.
+    reason = await _fallback(check_save) if chosen == "ask_risky" else ""
+    if conversation_id and check_save and not reason and execution_context.current_run_id() is not None:
+        undo_off = await _undo_off()
+        if undo_off != (conversation_id in _NO_CHECKPOINT):
+            (_NO_CHECKPOINT.add if undo_off else _NO_CHECKPOINT.discard)(conversation_id)
+            _tell_windows(conversation_id, undo_off)
+    else:
+        undo_off = conversation_id in _NO_CHECKPOINT
+    return Mode("ask" if reason else chosen, chosen, reason, undo_off=undo_off)
+
+
+#: #1266, audit P2 on #1270 (b): the file tools' write card being asked is for a write over a file undo can't put back
+#: (`tool_gates.NO_UNDO`): `command_confirm` asks it this time only (`once_only`), which neither the mode, a grant nor a
+#: rule answers (`hard_rules.never_auto`, `_find_standing`); set by the gate around that card only.
+NO_UNDO_WRITE: ContextVar[bool] = ContextVar("permissions_no_undo_write", default=False)
+
+
+def _tell_windows(conversation_id: str, undo_off: bool) -> None:
+    """#1266, audit P2 on #1270 (a): a save-checking read runs before the change it is for (a write's card, the command
+    gate), so the windows open on the conversation hear that undo is off (or back) then, and show the notice before
+    that change, in the first turn too; they used to learn it only when the turn ended. A frame to every window on the
+    conversation (`run_registry`); none open, nothing is sent (the next read of the mode shows it)."""
+    from server.services import run_registry
+    try:
+        run_registry.make_emit(conversation_id)({"type": "permission_mode_changed", "undo_off": undo_off})
+    except Exception:  # noqa: BLE001 — a notice never stops the change; the window reads the mode at the turn's end
+        logger.warning("permission mode: telling the windows failed", exc_info=True)
 
 
 async def _chosen(conversation_id: str | None) -> str:
@@ -789,25 +818,34 @@ async def _chosen(conversation_id: str | None) -> str:
     return mode
 
 
-async def _fallback(check_save: bool) -> str:
+async def _undo_off() -> bool:
+    """#1266 row 3: whether this run's change in its working folder would have no undo (`checkpoints.save_blocked`,
+    which saves it first, as the run's first change would). A check that fails counts as no undo: the notice shows,
+    and nothing asks more for it."""
+    from server.orchestrator import command_gate
+    from server.services import checkpoints, execution_context
+    try:
+        return await checkpoints.save_blocked(execution_context.current_run_id(), await command_gate.run_folder())
+    except Exception:  # noqa: BLE001 — unknown is shown as no undo; it never widens or narrows a mode
+        logger.warning("permission mode: the undo check failed", exc_info=True)
+        return True
+
+
+async def _fallback(check_save: bool = False) -> str:
     """Why "Ask only when risky" can't hold here, or "" (the user's decision, 2026-11-14, one test each). A check that
     fails is its fallback (#893 review 2): the sandbox setting is read here, not through `command_gate._sandbox_enabled`,
-    which reads an unreadable setting as on."""
+    which reads an unreadable setting as on. #1266 row 3 (the user's decision of 2026-12-12): undo that can't save the
+    folder is no longer one (`_undo_off`, a notice); `check_save` is kept for callers and reads nothing now."""
     from server.orchestrator import command_gate
-    from server.services import checkpoints, command_sandbox, execution_context, settings_service
+    from server.services import command_sandbox, settings_service
 
     async def sandbox_on() -> bool:
         async with db_session.AsyncSessionLocal() as db:
             on = await settings_service.terminal_sandbox_enabled(db)
         return on and command_sandbox.available()
 
-    async def save_blocked() -> bool:
-        return await checkpoints.save_blocked(execution_context.current_run_id(), await command_gate.run_folder())
     for check, holds, reason in ((sandbox_on, False, "sandbox_off"),
-                                 (command_gate._work_folder_holds_home, True, "home_folder"),
-                                 (save_blocked if check_save else None, True, "no_checkpoint")):
-        if check is None:
-            continue
+                                 (command_gate._work_folder_holds_home, True, "home_folder")):
         try:
             if bool(await check()) is holds:
                 return reason

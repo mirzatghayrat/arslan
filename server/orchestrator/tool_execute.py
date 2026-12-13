@@ -32,7 +32,6 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
         turn.tool_timeout_s, turn.conversation_id, turn.caller, turn.turn_adapter)
     command, run_outside, by_grant, sandbox_on = plan.command, plan.run_outside, plan.by_grant, plan.sandbox_on
     unwrapped, kept_wrapped, network = plan.unwrapped, plan.kept_wrapped, plan.network
-    deletes_outside, confined = plan.deletes_outside, plan.confined
     # Caller identity (brain-P2 Task 1): set ONLY around the executor call so a
     # memory-write executor can read who is calling (host vs. spawn) and fail-closed
     # (refuse) when no caller was threaded through. Reset in finally — zero residual
@@ -83,7 +82,6 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
 
         async def run_once(outside: bool) -> dict:
             from server.services import terminal_exec
-            from server.services import delete_to_trash
             token = terminal_exec.OUTSIDE_SANDBOX.set(outside)
             bare = terminal_exec.UNWRAPPED.set(outside and unwrapped)
             later = terminal_exec.HOLD_RUN_LATER.set(outside and plan.holds_run_later)   # HR-1, the outside floor
@@ -92,15 +90,12 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             once = terminal_exec.OPEN_ONCE.set(None if outside else plan.open_once)       # SBX-5b: the sandbox only
             only = terminal_exec.SANDBOX_ONLY.set(plan.sandbox_only)                # ASK1-b G2: a fire's command
             unread = terminal_exec.UNREAD.set(tool_key == "run_command" and plan.unread_online)   # v0.1.66
+            check = terminal_exec.HOST_CHECK.set(turn.host_check)      # L6 review: a goal's check is never moved
             # v0.1.66: the settings the gate read; none where no gate ran (`NOT_A_COMMAND`)
             switch = terminal_exec.GATE_READINGS.set(plan.readings if tool_key == "run_command" else None)
             # B5: a plan-mode command runs read-only; the executor reads this conversation's mode again as it starts.
             read_only = terminal_exec.READ_ONLY.set(plan.read_only)
             whose = terminal_exec.CONVERSATION.set(conversation_id if tool_key == "run_command" else None)
-            # SMART-8: allowed, outside the sandbox and read with certainty: its targets go to the Trash.
-            trash = delete_to_trash.TRASH.set(tool_key == "run_command" and deletes_outside
-                                              and (outside or not confined)
-                                              and delete_to_trash.plan(command) is not None)
             # S2a-1 piece 2: offline after outside content (wrap-up may have set it too).
             cut = terminal_exec.OFFLINE.set(True) if network.get("offline") else None
             try:
@@ -109,11 +104,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             finally:
                 if cut is not None:
                     terminal_exec.OFFLINE.reset(cut)
-                delete_to_trash.TRASH.reset(trash)
                 terminal_exec.CONVERSATION.reset(whose)
                 terminal_exec.READ_ONLY.reset(read_only)
                 terminal_exec.SANDBOX_ONLY.reset(only)
                 terminal_exec.UNREAD.reset(unread)
+                terminal_exec.HOST_CHECK.reset(check)
                 terminal_exec.GATE_READINGS.reset(switch)
                 terminal_exec.OPEN_ONCE.reset(once)
                 terminal_exec.GIT_CONFIG.reset(git_config)
@@ -144,8 +139,6 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             if by_grant and not ran_outside and not read_only and not not_started and isinstance(result, dict):
                 result["grant_note"] = ("this conversation's permission to run commands outside the sandbox was "
                                         "taken back; it ran in the sandbox")
-            if plan.git_config and isinstance(result, dict) and result.pop("git_config_held", False):
-                await command_gate.end_git_config(conversation_id)     # HR-1b review delta 2: fail closed
             if tool_key in ("run_command", "verify") and isinstance(result, dict) and result.get("net_refused"):
                 # NET-a: the proxy refused sites this run reached (a command's, or verify's smoke test: Codex round 1,
                 # F8, named by its own command); the user is asked once whether commands in this conversation may
@@ -165,8 +158,13 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             result["kept_wrapped"] = True      # the hint names mac_applescript (recovery_hints)
             if plan.kept_for_comment:
                 result["kept_for_comment"] = True   # only its comments kept it wrapped: the hint says so
-        if tool_key == "run_command" and network.get("note") and isinstance(result, dict):
-            result["network_note"] = " ".join(filter(None, (network["note"], result.get("network_note"))))
+        # #1149 review: a command that ran offline after all isn't told it ran online; the runner's flag is the tool
+        # loop's alone, taken off whatever the tool and the note (audit P2-4)
+        fell = isinstance(result, dict) and bool(result.pop("fell_offline", False))
+        if tool_key == "run_command" and isinstance(result, dict) and (fell or network.get("note")):
+            note = ((command_gate.UNREAD_FELL_OFFLINE_NOTE if plan.unread_online else command_gate.FELL_OFFLINE_NOTE)
+                    if fell else network["note"])
+            result["network_note"] = " ".join(filter(None, (note, result.get("network_note"))))
         if tool_key == "run_command" and plan.offline_reason and isinstance(result, dict):
             # S2a-3 step 3: an unread command ran offline with no card. SBX-8 counts these from the run step (run_trace),
             # never from this result.

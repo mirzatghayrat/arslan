@@ -237,6 +237,10 @@ def test_migration_0092_deletes_every_dead_grant(tmp_path):
 LATER_KINDS = frozenset({"git_config"})        # HR-1b (v0.1.64)
 #: Likewise a target form a request first built after 0092: NET-a's one site, `network:<host>` (v0.1.64).
 LATER_TARGETS = frozenset({("network", "network:x")})
+#: Grants live when 0092 ran (its frozen copy keeps them) and dead since: the conversation's grant to run commands
+#: outside the sandbox, which v0.1.66-beta.4 stopped reading (the user's decision D2: leaving is per call). Ignored on
+#: read, never deleted: 0092 is history and stays as it was.
+LATER_DEAD = frozenset({("outside", "*")})
 
 
 def test_the_migrations_frozen_rule_agrees_with_todays_grant_is_live():
@@ -248,14 +252,16 @@ def test_the_migrations_frozen_rule_agrees_with_todays_grant_is_live():
     kinds = sorted((permissions.KINDS - LATER_KINDS) | {"legacy_rule", "nonsense", ""})
     for kind in kinds:
         for target in TARGET_FORMS:
-            if (kind, target) not in LATER_TARGETS:
+            if (kind, target) not in LATER_TARGETS | LATER_DEAD:
                 assert m0092._grant_is_live(kind, target) == permissions.grant_is_live(kind, target), (kind, target)
     for kind in sorted(LATER_KINDS):
         assert not any(m0092._grant_is_live(kind, target) for target in TARGET_FORMS), kind
     for kind, target in sorted(LATER_TARGETS):
         assert permissions.grant_is_live(kind, target) and not m0092._grant_is_live(kind, target), (kind, target)
+    for kind, target in sorted(LATER_DEAD):
+        assert m0092._grant_is_live(kind, target) and not permissions.grant_is_live(kind, target), (kind, target)
     for _, _, kind, target in LIVE_GRANTS:
-        assert permissions.grant_is_live(kind, target), (kind, target)
+        assert permissions.grant_is_live(kind, target) or (kind, target) in LATER_DEAD, (kind, target)
     for _, _, kind, target in DEAD_GRANTS:
         assert not permissions.grant_is_live(kind, target), (kind, target)
 
@@ -385,7 +391,8 @@ async def _seed_conversations():
             ("c-top", "network", "network:*"), ("c-top", "workspace_write", "/Users/someone/Projects/notes"),
             ("c-top", "schedule", "*"), ("c-top", "mcp_tool", "mcp_7__create_issue"),
             ("c-top", "mcp_tool", "mcp_8__send"), ("c-top", "site", "https://example.com"),
-            ("c-top", "shortcut", "Daily log"), ("c-sub", "outside", "*"), ("c-subsub", "schedule", "*"),
+            ("c-top", "shortcut", "Daily log"), ("c-sub", "site", "https://example.org"), ("c-sub", "outside", "*"),
+            ("c-subsub", "schedule", "*"),
         ]:
             await permission_store.add_grant(db, cid, "", kind, target, call_id="card")
         app = await permission_store.add_grant(db, "c-top", "", "app", "com.apple.Notes", call_id="card-app")
@@ -399,14 +406,15 @@ async def _seed_conversations():
 async def test_every_kind_is_listed_with_what_the_page_shows(api):
     await _seed_conversations()
     listed = await _grants(api)
-    assert len(listed) == 13                                  # every conversation grant once; the task's is not one
+    # every conversation grant once; the task's is not one, nor (v0.1.66-beta.4, D2) a grant to run outside the sandbox
+    assert len(listed) == 12
     shown = {(g["conversation_id"], g["what"], g["name"]) for g in listed}
     assert shown == {
-        ("c-top", "outside", ""), ("c-top", "unsandboxed", ""), ("c-top", "command", "git status"),
+        ("c-top", "unsandboxed", ""), ("c-top", "command", "git status"),
         ("c-top", "network", ""), ("c-top", "workspace_write", "notes"), ("c-top", "schedule", ""),
         ("c-top", "mcp_tool", "create_issue"), ("c-top", "mcp_tool", "send"), ("c-top", "site", "https://example.com"),
         ("c-top", "shortcut", "Daily log"), ("c-top", "app", "Notes"),
-        ("c-sub", "outside", ""), ("c-subsub", "schedule", ""),
+        ("c-sub", "site", "https://example.org"), ("c-subsub", "schedule", ""),
     }
     mcp = {g["name"]: g for g in listed if g["what"] == "mcp_tool"}
     assert (mcp["create_issue"]["server"], mcp["create_issue"]["server_gone"]) == ("GitHub", False)
@@ -429,7 +437,7 @@ async def test_a_deleted_conversations_grants_are_not_listed(api):
     written after) is not listed; neither is a sub-session's whose commander was deleted."""
     await _seed_conversations()
     async with db_session.AsyncSessionLocal() as db:
-        await permission_store.add_grant(db, "c-live", "", "outside", "*", call_id="card")
+        await permission_store.add_grant(db, "c-live", "", "schedule", "*", call_id="card")
         await sub_sessions.tombstone(db, ["c-top"])
         await db.commit()
     assert {g["conversation_id"] for g in await _grants(api)} == {"c-live"}
@@ -461,13 +469,14 @@ async def test_a_rules_grant_from_0162_is_not_listed_as_a_live_one(api, monkeypa
     ("remote", "remote:10.0.0.2"), ("money", "*"), ("app_risky", "com.apple.Terminal"), ("capability", "skill:x"),
     ("destructive", "mcp_7__drop_table"), ("folder", "/tmp"), ("send", "*"), ("screen", "*"),
     ("legacy_rule", "git-push"), ("outside", "/"), ("network", "*"), ("schedule", "daily"), ("mcp_tool", "x"),
+    ("outside", "*"),                       # v0.1.66-beta.4 (D2): a conversation's grant to run outside, no longer read
 ])
 async def test_a_grant_no_request_reads_is_never_listed(api, kind, target):
     async with db_session.AsyncSessionLocal() as db:
         await permission_store.add_grant(db, "c1", "", kind, target, call_id="old")
-        await permission_store.add_grant(db, "c1", "", "outside", "*", call_id="live")
+        await permission_store.add_grant(db, "c1", "", "schedule", "*", call_id="live")
         await db.commit()
-    assert [(g["kind"], g["target"]) for g in await _grants(api)] == [("outside", "*")]
+    assert [(g["kind"], g["target"]) for g in await _grants(api)] == [("schedule", "*")]
 
 
 async def test_a_grant_for_one_site_is_listed_by_its_site(api):
@@ -482,17 +491,17 @@ def test_the_grants_todays_cards_store_are_live_and_a_rule_cards_is_not():
     """The allowlist against the real builders: what each command card would grant."""
     shell = "git push origin main"
     rules = sorted(terminal_policy.ask_rules(shell))
-    once = approvals._command_request(shell, rules, None)
-    assert once.once_only and not permissions.grant_is_live(once.kind, once.target)
-    for req in (approvals._command_request("ls", [], None, ask_all=True), approvals._command_request("ls", [], None),
-                command_gate._outside_request("mv a ~/b")):
+    # v0.1.66-beta.4 (D2): the outside card is this time only too, so its grant is never live
+    for once in (approvals._command_request(shell, rules, None), command_gate._outside_request("mv a ~/b")):
+        assert permissions.options_for(once) == ["once"] and not permissions.grant_is_live(once.kind, once.target)
+    for req in (approvals._command_request("ls", [], None, ask_all=True), approvals._command_request("ls", [], None)):
         assert not req.once_only and permissions.grant_is_live(req.kind, req.target), req.target
 
 
 async def test_the_filter_by_kind_still_works(api):
     await _seed_conversations()
-    listed = (await api.get("/api/v1/permissions/grants", params={"kind": "outside"})).json()
-    assert {(g["conversation_id"], g["what"]) for g in listed} == {("c-top", "outside"), ("c-sub", "outside")}
+    listed = (await api.get("/api/v1/permissions/grants", params={"kind": "schedule"})).json()
+    assert {(g["conversation_id"], g["what"]) for g in listed} == {("c-top", "schedule"), ("c-subsub", "schedule")}
 
 
 async def test_the_rules_list_moves_an_app_from_the_old_hands_setting_first(api, tmp_path):

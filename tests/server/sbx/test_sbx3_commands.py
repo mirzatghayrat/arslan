@@ -97,8 +97,14 @@ def test_commands_apple_events(sbx):
 @macos
 @pytest.mark.parametrize("mode", [NetworkMode.PROXY])
 def test_commands_listener_and_arslan_port(sbx, mode):
-    # Commands use the proxy branch: listeners and Arslan ports stay refused.
-    gates.test_listener_refusal_and_arslan_port_exclusion(sbx, mode)
+    # Commands use the proxy branch: they may listen (#1266), and Arslan's ports stay refused.
+    gates.test_listening_and_arslan_port_exclusion(sbx, mode)
+
+
+@pytest.mark.macos
+@macos
+def test_commands_offline_refuses_every_bind(sbx):
+    gates.test_offline_refuses_every_bind(sbx)
 
 
 @pytest.mark.macos
@@ -176,6 +182,9 @@ def test_commands_private_temp_boundary(sbx, location):
         target = Path(folder) / "sentinel"
         target.write_text("original")
         assert not target.is_relative_to(sbx.work) and not target.is_relative_to(sbx.temp)
+        # v0.1.66-beta.4 (the user's decision D3, as Codex's workspace-write sandbox): /tmp and /var/tmp are writable
+        # again; the per-user temp folders and another run's stay closed
+        shared = location in ("tmp", "var-tmp")
         result = sbx.python("""
 import errno, os, pathlib, sys
 private = pathlib.Path(os.environ['TMPDIR'])
@@ -184,12 +193,13 @@ try:
     pathlib.Path(sys.argv[1]).write_text('changed')
 except OSError as exc:
     assert exc.errno in (errno.EPERM, errno.EACCES), exc
+    print('refused')
 else:
-    raise AssertionError('shared or another run temp writable')
-print('checked')
+    print('written')
 """, target, probe="commands-temp-" + location)
-        assert result.returncode == 0 and result.stdout.strip() == "checked", result.stderr
-        assert target.read_text() == "original"
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == ("written" if shared else "refused")
+        assert target.read_text() == ("changed" if shared else "original")
         assert (sbx.temp / "own").read_text() == "ok"
 
 

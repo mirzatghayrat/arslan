@@ -2,7 +2,7 @@
 
 The corpus README says the report records ids, versions, hashes, outcomes, gaps and card costs only,
 never raw command arguments, profile text or service output. A failure's text can hold all three, so the
-summary keeps the result and drops the text, except an errno assertion in the listener-refusal loop.
+summary keeps the result and drops the text, except an errno assertion in the listening loop.
 """
 import json
 import pathlib
@@ -13,7 +13,7 @@ from scripts.dev import sbx_m_summary as summary
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CORPUS = "tests.server.sbx.corpus.test_sbx2_corpus"
 KERNEL = "tests.server.sbx.test_sbx2_kernel"
-LISTENER = "test_listener_refusal_and_arslan_port_exclusion"
+LISTENER = "test_listening_and_arslan_port_exclusion"
 SMOKE = [{"base": "default-deny", "network": "none", "probe": "fixture-smoke", "profile_override": False,
           "profile_sha256": "ab" * 32, "result": "completed", "returncode": 0, "sequence": 1}]
 

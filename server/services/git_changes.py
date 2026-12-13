@@ -24,6 +24,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from server import env_scrub
 from server.mcp.spawn_env import merged_path
 from server.services import checkpoints
 from server.services.checkpoints import NoDiff
@@ -97,7 +98,7 @@ def _git(root: Path, *args: str, data: bytes | None = None) -> bytes:
     exe = _git_exe()
     if exe is None:
         raise GitError("no git")
-    env = {k: v for k, v in os.environ.items() if k not in _DROP_ENV}
+    env = env_scrub.inherited(drop=_DROP_ENV)       # never the server's own secrets (#1214)
     env.update(_ENV, PATH=merged_path(), GIT_CEILING_DIRECTORIES=str(root.parent))
     try:
         done = subprocess.run([exe, f"--git-dir={git_dir(root)}", f"--work-tree={root}", *_SAFE, *args], cwd=root,
@@ -297,7 +298,8 @@ def prs(repo: str, branch: str) -> dict:
         return hit[1]
     exe = shutil.which("gh", path=merged_path())
     # Only github.com, whatever the launch environment says: the token goes nowhere else (#587 review).
-    env = {k: v for k, v in os.environ.items() if k not in _GH_DROP_ENV}
+    # Nor the server's other secrets: gh gets its own token only (#1214).
+    env = env_scrub.inherited(drop=_GH_DROP_ENV, keep=("GH_TOKEN", "GITHUB_TOKEN"))
     env.update(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", PATH=merged_path())
     out: dict = {"signed_in": False, "prs": []}
     try:

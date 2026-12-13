@@ -18,7 +18,7 @@ from tests.server.scripted_turn import (  # noqa: F401 — the fixtures
     writes_need_a_card,
 )
 
-CLEAR = {"offline": False, "outside": False, "unwrapped": False, "trash": False, "caller": None, "model": "_Model"}
+CLEAR = {"offline": False, "outside": False, "unwrapped": False, "caller": None, "model": "_Model"}
 
 
 def _command(turn, **own):
@@ -110,13 +110,12 @@ async def test_after_outside_content_a_command_in_the_sandbox_reaches_its_call_o
     assert [(tool, around["offline"]) for tool, _args, around in turn.ran] == [("web_extract", False), ("run_command", False)]
 
 
-async def test_a_delete_outside_the_sandbox_goes_to_the_trash(monkeypatch, turn_db):
+async def test_a_delete_outside_the_working_folder_is_refused_before_any_card(monkeypatch, turn_db):
+    """v0.1.66 (the user's rule 2): Arslan doesn't run it, in the sandbox or out; the step names the path."""
     turn = Turn()
     command = {"command": "rm -r /tmp/turn-old", "outside_sandbox": True, "why": "it is outside"}
     await run_turn(turn, monkeypatch, turn_db, [call("run_command", command), Reply("Done.")], **_command(turn))
-    assert turn.cards == [("command", ["rm -r /tmp/turn-old", []],
-                           {"delete": "trash", "sandbox": "outside", "why": "it is outside"})]
-    assert turn.ran[0][2] == {**CLEAR, "outside": True, "trash": True}
+    assert turn.cards == [] and turn.ran == []
 
 
 # A tool's own limit, on a clock that doesn't move, with 100 seconds of the turn left.

@@ -342,7 +342,7 @@ async def test_output_parse_cant_read_still_asks(setup, monkeypatch):
 @macos
 async def test_the_commands_cache_is_not_writable(setup):
     from server.services import run_temp
-    cache = run_temp.cache("commands")
+    cache = run_temp.cache_area(setup[1])     # #1190 (PR 2): the work folder's own area
     command_sandbox.cache_environment(cache)
     result = await _run(setup, f"echo x > {shlex.quote(str(cache / 'poison'))}")
     assert (result.decision, result.tried) == (runner.ASK, (runner.TRIED_WRITE,))

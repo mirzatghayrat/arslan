@@ -83,12 +83,10 @@ def test_the_cap6b_folders_are_resolved_and_take_the_plugin_folder(home, tmp_pat
 
 
 def test_the_commands_cache_is_outside_the_users_and_mcp_has_none_shared(home):
-    commands = run_temp.cache("commands")
+    commands = run_temp.cache_area(home)              # #1190 (PR 2): one area per work folder, in one root
+    assert commands.parent == run_temp.cache_root().resolve()
     assert not any(commands.is_relative_to(p) for p in command_sandbox.shared_caches())
     assert not any(commands.is_relative_to(p) for p in command_sandbox.default_protected())
-    for preset in ("mcp", "shared"):                  # one cache for every MCP server would be a channel
-        with pytest.raises(ValueError):
-            run_temp.cache(preset)
 
 
 def test_cache_folders_are_private_and_ours(tmp_path):
@@ -114,10 +112,17 @@ async def test_a_sandboxed_run_points_its_tools_at_the_commands_cache(home, monk
     monkeypatch.setattr(command_sandbox, "wrapper", lambda cwd, **kw: ["/usr/bin/env"])
     result = await terminal_exec.run("env", cwd=tmp_path, sandbox=True, offline=True)
     lines = dict(line.split("=", 1) for line in result["stdout"].splitlines() if "=" in line)
-    own = run_temp.cache("commands")
+    own = Path(lines[command_sandbox.CACHE_ENV[0]]).parent
+    if run_temp.is_lasting_area(run_temp.cache_area(tmp_path)):     # #1190 (PR 2): APFS or HFS+, the folder's own area
+        assert own == run_temp.cache_area(tmp_path)
+    else:                                                          # elsewhere (Linux here): the run's own cache
+        assert own.parent == run_temp.cache_root().resolve() and own.name.endswith("-run")
     for name in command_sandbox.CACHE_ENV:
         assert Path(lines[name]).parent == own, name
-    assert stat.S_IMODE(own.stat().st_mode) == 0o700
+    if run_temp.is_lasting_area(own):                              # a run's own cache is gone with the run
+        assert stat.S_IMODE(own.stat().st_mode) == 0o700
+    else:
+        assert not own.exists()
 
 
 def test_each_mcp_server_starts_with_its_own_cache(home, tmp_path):
@@ -262,7 +267,7 @@ async def test_a_sandboxed_command_keeps_off_cap6b_and_the_users_caches_and_writ
     assert {out[f"{n}-write"] for n in targets} <= REFUSED, out                          # nor write; caches too
     assert {out[f"{n}-read"] for n in ("npm", "cache", "Library-Caches")} == {"ok"}, out  # caches stay readable
     assert out["own-cache"] == "ok" and out["work"] == "ok", out                         # its own cache is written
-    assert (run_temp.cache("commands") / "pip_cache_dir" / "probe").read_text() == "changed"
+    assert (run_temp.cache_area(home) / "pip_cache_dir" / "probe").read_text() == "changed"
     assert all(p.read_text() == "original" for p in targets.values())
 
 
@@ -295,7 +300,7 @@ def test_an_mcp_server_granted_home_keeps_off_cap6b_and_the_caches_and_writes_it
     plugin = home / "plugins"
     monkeypatch.setattr(command_sandbox, "PLUGIN_FOLDER", plugin)
     targets = _targets(home, plugin)
-    planted = _sentinel(run_temp.cache("commands"))          # a package a command left in its own cache
+    planted = _sentinel(run_temp.cache_area(home))           # a package a command left in its own cache
     root = tmp_path / "server"
     checks = [*((f"{n}-write", "write", p) for n, p in targets.items()),
               *((f"{n}-read", "read", p) for n, p in targets.items() if n not in ("skills", "plugin")),

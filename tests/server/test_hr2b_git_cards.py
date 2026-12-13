@@ -2,11 +2,11 @@
 marks them, and a card after a git refusal.
 
 1. The `git push` card (layer ②, once only already) names the CI files (`run_later.is_ci_file`) the outgoing commits
-   change, read by git_config_guard's pinned launcher (`_each`: pinned environment, read-only seatbelt, time limit):
+   change, read by git_read's pinned launcher (`_each`: pinned environment, read-only seatbelt, time limit):
    `<upstream>..HEAD`, else `<remote>/HEAD..HEAD`. A failure or timeout says Arslan couldn't list them, and the card
    still shows. No new frame key: the list goes in the frame's `reason` (the phone's text) and `summary.touches`
    (the Mac card's "touches" row).
-   HR-3: the card's first line there names where the push really goes (`git_config_guard.push_destination`): the
+   HR-3: the card's first line there names where the push really goes (`git_read.push_destination`): the
    remote's pushurl, else its url, read in the push's folder as git reads it, with no `user:pass@`; "Push destination
    unknown" when that can't be read, and the card still shows. The title names a url typed after `push` without one;
    so do the clone, fetch and pull cards, the clone's touches row too.
@@ -32,15 +32,30 @@ import pytest
 from server.db import session as db_session
 from server.orchestrator import command_gate, untrusted
 from server.orchestrator.turn_state import ToolTurn
-from server.services import (approvals, card_purpose, checkpoints, command_confirm, command_sandbox, git_config_guard,
+from server.services import (approvals, card_purpose, checkpoints, command_confirm, command_sandbox, git_read,
                              hard_rules, permission_store, permissions, settings_service, terminal_exec, tool_outputs)
 from server.services.sandbox_profile import default_deny_profile
-from tests.server.test_hr1c_git_view import _git, _init
 
 seatbelt = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(),
                               reason="git is asked in seatbelt, which is macOS-only")
 CI, OTHER = ".github/workflows/zz-stand-in.yml", "src/zz_stand_in.py"
 DEST, SECRET = "Push destination: ", "zz-secret"
+
+
+def _git(folder: Path, *args: str) -> subprocess.CompletedProcess:
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(folder), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+           "GIT_TEMPLATE_DIR": "", "GIT_AUTHOR_NAME": "zz", "GIT_AUTHOR_EMAIL": "zz@example.invalid",
+           "GIT_COMMITTER_NAME": "zz", "GIT_COMMITTER_EMAIL": "zz@example.invalid"}
+    ran = subprocess.run(["git", *args], cwd=folder, env=env, capture_output=True, text=True, timeout=60)
+    assert ran.returncode == 0, ran.stderr
+    return ran
+
+
+def _init(path: Path, *flags: str) -> Path:
+    """A repository with no template (no sample hooks); its git folder."""
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-q", *flags)
+    return path if "--bare" in flags else path / ".git"
 
 
 @pytest.fixture(autouse=True)
@@ -158,7 +173,7 @@ class _Popen:
 def repo_dir(tmp_path, monkeypatch) -> Path:
     """A folder with a `.git` folder (git itself is faked), and a fixed git path."""
     (tmp_path / "w" / ".git").mkdir(parents=True)
-    monkeypatch.setattr(git_config_guard, "_git_binary", lambda: "/usr/bin/git")
+    monkeypatch.setattr(git_read, "_git_binary", lambda: "/usr/bin/git")
     return Path(os.path.realpath(tmp_path / "w"))
 
 
@@ -168,9 +183,9 @@ async def test_a_git_failure_or_timeout_says_couldnt_list_and_the_card_still_sho
     if how == "raises":
         def broken(*_args):
             raise RuntimeError("zz")
-        monkeypatch.setattr(git_config_guard, "outgoing_ci", broken)
+        monkeypatch.setattr(git_read, "outgoing_ci", broken)
     else:
-        monkeypatch.setattr(git_config_guard.subprocess, "Popen", _Popen(how))
+        monkeypatch.setattr(git_read.subprocess, "Popen", _Popen(how))
     frame = await _push_card(monkeypatch, repo_dir)
     said = "Arslan couldn't list the files this push sends"
     assert frame["summary"]["touches"][:2] == [command_confirm.PUSH_UNKNOWN, said] and said in frame["reason"]
@@ -178,16 +193,16 @@ async def test_a_git_failure_or_timeout_says_couldnt_list_and_the_card_still_sho
 
 def test_the_listing_runs_git_through_the_pinned_launcher(repo_dir, monkeypatch):
     fake = _Popen("answers", f"{CI}\0{OTHER}\0".encode())
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", fake)
-    assert git_config_guard.outgoing_ci(repo_dir, "git push") == [CI]
+    monkeypatch.setattr(git_read.subprocess, "Popen", fake)
+    assert git_read.outgoing_ci(repo_dir, "git push") == [CI]
     asked = [argv[5:] for argv, _ in fake.launched]
-    assert asked[:3] == [list(git_config_guard._TOP), list(git_config_guard._LIST), list(git_config_guard._UPSTREAM)]
+    assert asked[:3] == [list(git_read._TOP), list(git_read._LIST), list(git_read._UPSTREAM)]
     [*_, (argv, kw)] = fake.launched
     scratch = Path(kw["env"]["HOME"])
     # v0.1.66 (#1067): git's view reaches no terminal (`terminals=False`) and starts in a session of its own.
     assert argv[:4] == ["/usr/bin/sandbox-exec", "-p", default_deny_profile(writable=[scratch], terminals=False),
                         "/usr/bin/git"]
-    assert kw["env"] == git_config_guard._env(scratch) and kw["cwd"] == repo_dir and kw["start_new_session"] is True
+    assert kw["env"] == git_read._env(scratch) and kw["cwd"] == repo_dir and kw["start_new_session"] is True
     assert f"--git-dir={repo_dir / '.git'}" in argv and "--no-ext-diff" in argv and "@{upstream}..HEAD" in argv
     assert kw["stdin"] == subprocess.DEVNULL
 
@@ -199,8 +214,8 @@ def _diffs(fake: _Popen) -> list[str]:
 def test_with_no_upstream_it_reads_the_named_remotes_head(repo_dir, monkeypatch):
     fake = _Popen("answers", f"{CI}\0".encode(), answers={"for-each-ref": ("answers", b" refs/remotes/o/x\n*\n"),
                                                           "symbolic-ref": ("answers", b"refs/heads/topic\n")})
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", fake)
-    assert git_config_guard.outgoing_ci(repo_dir, "git push -u zz-remote topic") == [CI]
+    monkeypatch.setattr(git_read.subprocess, "Popen", fake)
+    assert git_read.outgoing_ci(repo_dir, "git push -u zz-remote topic") == [CI]
     assert _diffs(fake) == ["refs/remotes/zz-remote/HEAD..HEAD"]
 
 
@@ -209,15 +224,15 @@ def test_a_failed_upstream_read_says_couldnt_list_and_never_falls_back_to_the_re
     HEAD's answer (which could show a clean list): it is "couldn't list"."""
     for how in ("fails", "times out"):
         fake = _Popen("answers", answers={"@{upstream}": (how, b""), "/HEAD..HEAD": ("answers", f"{CI}\0".encode())})
-        monkeypatch.setattr(git_config_guard.subprocess, "Popen", fake)
-        assert git_config_guard.outgoing_ci(repo_dir, "git push") is None
+        monkeypatch.setattr(git_read.subprocess, "Popen", fake)
+        assert git_read.outgoing_ci(repo_dir, "git push") is None
         assert _diffs(fake) == ["@{upstream}..HEAD"]
 
 
 def test_a_failed_upstream_query_says_couldnt_list(repo_dir, monkeypatch):
     fake = _Popen("answers", f"{CI}\0".encode(), answers={"for-each-ref": ("fails", b"")})
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", fake)
-    assert git_config_guard.outgoing_ci(repo_dir, "git push") is None
+    monkeypatch.setattr(git_read.subprocess, "Popen", fake)
+    assert git_read.outgoing_ci(repo_dir, "git push") is None
     assert _diffs(fake) == []
 
 
@@ -264,22 +279,22 @@ def test_the_destination_is_read_through_the_pinned_launcher(repo_dir, monkeypat
     """Every pushurl over the url; a bare push's remote as git picks it (`%(push:remotename)`); a url written on the
     line that no remote is named after, as written; never a `user:pass@`. git runs as `outgoing_ci` runs it."""
     fake = _Popen("answers", LISTING, answers={"for-each-ref": ("answers", b" origin\n*zz-fork\n")})
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", fake)
-    read = git_config_guard.push_destination
+    monkeypatch.setattr(git_read.subprocess, "Popen", fake)
+    read = git_read.push_destination
     assert read(repo_dir, "git push -u origin main") == [
         "https://example.invalid/zz-a.git", "git@example.invalid:zz/b.git"]
     assert read(repo_dir, "git push --force-with-lease") == ["ssh://example.invalid/zz-fork.git"]
     assert read(repo_dir, f"git push https://zz-user:{SECRET}@example.invalid/zz-c.git") == [
         "https://example.invalid/zz-c.git"]
     asked = [argv[5:] for argv, _ in fake.launched]
-    top, listed, ask = list(git_config_guard._TOP), list(git_config_guard._LIST), list(git_config_guard._PUSH_TO)
+    top, listed, ask = list(git_read._TOP), list(git_read._LIST), list(git_read._PUSH_TO)
     assert asked == [top, listed, top, listed, ask, top, listed] and "--format=%(HEAD)%(push:remotename)" in ask
     for argv, kw in fake.launched:
         scratch = Path(kw["env"]["HOME"])
         # v0.1.66 (#1067): no terminal, and a session of its own, as `outgoing_ci`'s.
         assert argv[:5] == ["/usr/bin/sandbox-exec", "-p", default_deny_profile(writable=[scratch], terminals=False),
                             "/usr/bin/git", f"--git-dir={repo_dir / '.git'}"]
-        assert kw["env"] == git_config_guard._env(scratch) and kw["cwd"] == repo_dir
+        assert kw["env"] == git_read._env(scratch) and kw["cwd"] == repo_dir
         assert kw["start_new_session"] is True
         assert kw["stdin"] == subprocess.DEVNULL
 
@@ -291,8 +306,8 @@ def test_the_destination_is_read_through_the_pinned_launcher(repo_dir, monkeypat
 ], ids=["origin", "only-remote"])
 def test_a_bare_push_with_no_push_remote_goes_to_the_only_remote_else_origin(repo_dir, monkeypatch, listing, shown):
     fake = _Popen("answers", listing, answers={"for-each-ref": ("answers", b"*\n")})
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", fake)
-    assert git_config_guard.push_destination(repo_dir, "git push") == shown
+    monkeypatch.setattr(git_read.subprocess, "Popen", fake)
+    assert git_read.push_destination(repo_dir, "git push") == shown
 
 
 @pytest.mark.parametrize("written, shown", [
@@ -303,8 +318,8 @@ def test_a_bare_push_with_no_push_remote_goes_to_the_only_remote_else_origin(rep
 def test_a_url_or_path_on_the_line_is_read_as_git_reads_it(repo_dir, monkeypatch, written, shown):
     listing = (b"file:.git/config\0remote.zz/dir.git.url\nhttps://example.invalid/zz-real.git\0"
                b"file:.git/config\0remote./zz/path.git.url\nhttps://example.invalid/zz-decoy.git\0")
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", _Popen("answers", listing))
-    assert git_config_guard.push_destination(repo_dir, f"git push {written} main") == shown
+    monkeypatch.setattr(git_read.subprocess, "Popen", _Popen("answers", listing))
+    assert git_read.push_destination(repo_dir, f"git push {written} main") == shown
 
 
 @pytest.mark.parametrize("folder, command, how", [
@@ -323,8 +338,8 @@ async def test_where_it_pushes_unread_says_destination_unknown_and_the_card_stil
     if how == "raises":
         def broken(*_args):
             raise RuntimeError("zz")
-        monkeypatch.setattr(git_config_guard, "push_destination", broken)
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", _Popen("fails" if how == "raises" else how, LISTING))
+        monkeypatch.setattr(git_read, "push_destination", broken)
+    monkeypatch.setattr(git_read.subprocess, "Popen", _Popen("fails" if how == "raises" else how, LISTING))
     frame = await _push_card(monkeypatch, repo_dir if folder else None, command)
     unknown = command_confirm.PUSH_UNKNOWN
     assert unknown == "Push destination unknown"
@@ -341,7 +356,7 @@ async def test_where_it_pushes_unread_says_destination_unknown_and_the_card_stil
 async def test_a_url_typed_after_push_titles_the_card_without_its_credentials(execution_db, monkeypatch, typed,
                                                                               shown, secret):
     """The title names what was typed after `push`, a `scheme://` url without its userinfo (`user:pass@`, a token,
-    a plain ssh user), as the destination line shows it (`git_config_guard.without_credentials`); an scp-like
+    a plain ssh user), as the destination line shows it (`git_read.without_credentials`); an scp-like
     `user@host:path` as written there and here (an ssh login: that form has no password). Nothing else on the card
     changes: it is the card of the line typed as shown, in every language; only the command itself differs."""
     line, plain = f"git push {typed} main", f"git push {shown} main"
@@ -381,7 +396,7 @@ async def _git_card(monkeypatch, command: str) -> dict:
 ], ids=["user-pass", "token", "scp-like"])
 async def test_a_url_typed_after_clone_fetch_or_pull_titles_the_card_without_its_credentials(execution_db, monkeypatch,
                                                                                              sub, typed, shown, secret):
-    """As after `push`, by the same stripper (`git_config_guard.without_credentials`): the title names a `scheme://`
+    """As after `push`, by the same stripper (`git_read.without_credentials`): the title names a `scheme://`
     url typed after `clone`, `fetch` or `pull` without its userinfo, and so does the clone's touches row (the Mac
     card's); an scp-like `user@host:path` stays as written. Nothing else on the card changes: it is the card of the
     line typed as shown, in every language; only the command itself differs."""
@@ -536,21 +551,21 @@ SAME_FOLDER = {"C-dot": "git -C . push"}
 @pytest.mark.parametrize("command", [*ELSEWHERE.values(), *SAME_FOLDER.values()],
                          ids=[*ELSEWHERE, *SAME_FOLDER])
 def test_a_push_that_names_another_repository_lists_neither_destination_nor_ci_files(repo_dir, monkeypatch, command):
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen",
+    monkeypatch.setattr(git_read.subprocess, "Popen",
                         _Popen("answers", LISTING, answers={"for-each-ref": ("answers", b"*origin\n")}))
-    destination = git_config_guard.push_destination(repo_dir, command)
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", _Popen("answers", f"{CI}\0".encode()))
-    assert (destination, git_config_guard.outgoing_ci(repo_dir, command)) == (None, None)
+    destination = git_read.push_destination(repo_dir, command)
+    monkeypatch.setattr(git_read.subprocess, "Popen", _Popen("answers", f"{CI}\0".encode()))
+    assert (destination, git_read.outgoing_ci(repo_dir, command)) == (None, None)
 
 
 @pytest.mark.parametrize("command", ["git push", "git push -u origin main", "git push origin HEAD"])
 def test_a_push_in_the_run_folder_still_lists_both(repo_dir, monkeypatch, command):
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", _Popen(
+    monkeypatch.setattr(git_read.subprocess, "Popen", _Popen(
         "answers", f"{CI}\0{OTHER}\0".encode(), answers={"symbolic-ref": ("answers", b"refs/heads/main\n")}))
-    assert git_config_guard.outgoing_ci(repo_dir, command) == [CI]
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen",
+    assert git_read.outgoing_ci(repo_dir, command) == [CI]
+    monkeypatch.setattr(git_read.subprocess, "Popen",
                         _Popen("answers", LISTING, answers={"for-each-ref": ("answers", b"*origin\n")}))
-    assert git_config_guard.push_destination(repo_dir, command) == [
+    assert git_read.push_destination(repo_dir, command) == [
         "https://example.invalid/zz-a.git", "git@example.invalid:zz/b.git"]
 
 
@@ -558,7 +573,7 @@ def test_a_push_in_the_run_folder_still_lists_both(repo_dir, monkeypatch, comman
                          ids=["C-option", "cd", "inline-work-tree"])
 async def test_the_card_for_a_push_elsewhere_says_it_couldnt_list_them_and_shows_the_command(execution_db, repo_dir,
                                                                                          monkeypatch, command):
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", _Popen("answers", f"{CI}\0".encode()))
+    monkeypatch.setattr(git_read.subprocess, "Popen", _Popen("answers", f"{CI}\0".encode()))
     frame = await _push_card(monkeypatch, repo_dir, command)
     assert frame["summary"]["touches"][:2] == [command_confirm.PUSH_UNKNOWN, command_confirm.PUSH_UNLISTED]
     assert command_confirm.PUSH_UNLISTED in frame["reason"] and CI not in str(frame)
@@ -581,23 +596,23 @@ OTHER_REFS = {
 
 @pytest.mark.parametrize("command", OTHER_REFS.values(), ids=OTHER_REFS)
 def test_a_push_of_refs_other_than_the_current_branch_says_it_couldnt_list(repo_dir, monkeypatch, command):
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", _Popen(
+    monkeypatch.setattr(git_read.subprocess, "Popen", _Popen(
         "answers", f"{CI}\0".encode(), answers={"symbolic-ref": ("answers", b"refs/heads/main\n")}))
-    assert git_config_guard.outgoing_ci(repo_dir, command) is None
+    assert git_read.outgoing_ci(repo_dir, command) is None
 
 
 def test_a_push_to_a_url_with_no_upstream_says_it_couldnt_list(repo_dir, monkeypatch):
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", _Popen(
+    monkeypatch.setattr(git_read.subprocess, "Popen", _Popen(
         "answers", f"{CI}\0".encode(), answers={"for-each-ref": ("answers", b"*\n")}))
-    assert git_config_guard.outgoing_ci(repo_dir, "git push https://example.invalid/zz.git") is None
-    assert git_config_guard.outgoing_ci(repo_dir, "git push zz-remote") == [CI]
+    assert git_read.outgoing_ci(repo_dir, "git push https://example.invalid/zz.git") is None
+    assert git_read.outgoing_ci(repo_dir, "git push zz-remote") == [CI]
 
 
 def test_a_detached_head_with_a_refspec_says_it_couldnt_list(repo_dir, monkeypatch):
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", _Popen(
+    monkeypatch.setattr(git_read.subprocess, "Popen", _Popen(
         "answers", f"{CI}\0".encode(), answers={"symbolic-ref": ("fails", b"")}))
-    assert git_config_guard.outgoing_ci(repo_dir, "git push origin main") is None
-    assert git_config_guard.outgoing_ci(repo_dir, "git push origin HEAD") == [CI]
+    assert git_read.outgoing_ci(repo_dir, "git push origin main") is None
+    assert git_read.outgoing_ci(repo_dir, "git push origin HEAD") == [CI]
 
 
 @pytest.mark.macos
@@ -613,7 +628,7 @@ def test_a_push_default_that_may_send_other_branches_lists_neither(tmp_path, val
     _commit(repo, CI)
     if value is not None:
         _git(repo, "config", "push.default", value)
-    found = (git_config_guard.outgoing_ci(repo, "git push"), git_config_guard.push_destination(repo, "git push"))
+    found = (git_read.outgoing_ci(repo, "git push"), git_read.push_destination(repo, "git push"))
     origin = _git(repo, "remote", "get-url", "origin").stdout.strip()
     assert found == (([CI], [origin]) if lists else (None, None))
 
@@ -645,7 +660,7 @@ def test_only_the_top_of_the_run_folders_own_repository_is_read(tmp_path, where)
         outer = _init(tmp_path / "zz-outer", "-b", "main").parent
         folder = outer / "zz-plain"
         folder.mkdir()
-    found = (git_config_guard.outgoing_ci(folder, "git push"), git_config_guard.push_destination(folder, "git push"))
+    found = (git_read.outgoing_ci(folder, "git push"), git_read.push_destination(folder, "git push"))
     origin = _git(repo, "remote", "get-url", "origin").stdout.strip()
     assert found == (([CI], [origin]) if where in ("top", "linked-top") else (None, None))
 
@@ -666,9 +681,9 @@ def test_a_work_tree_other_than_the_folder_lists_neither_with_the_fake_launcher(
     fake = _Popen("answers", LISTING, answers={
         "--show-toplevel": ("answers", answer) if answer else ("fails", b""),
         "for-each-ref": ("answers", b"*origin\n")})
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", fake)
-    assert git_config_guard.push_destination(repo_dir, "git push") is None
-    assert git_config_guard.outgoing_ci(repo_dir, "git push") is None
+    monkeypatch.setattr(git_read.subprocess, "Popen", fake)
+    assert git_read.push_destination(repo_dir, "git push") is None
+    assert git_read.outgoing_ci(repo_dir, "git push") is None
 
 
 def test_a_folder_without_its_own_git_folder_lists_neither_even_when_git_names_it_the_top(repo_dir, monkeypatch):
@@ -676,7 +691,7 @@ def test_a_folder_without_its_own_git_folder_lists_neither_even_when_git_names_i
     folder.mkdir()
     fake = _Popen("answers", LISTING, answers={"--show-toplevel": ("answers", f"{folder}\n".encode()),
                                                "for-each-ref": ("answers", b"*origin\n")})
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", fake)
-    assert git_config_guard.push_destination(folder, "git push") is None
-    assert git_config_guard.outgoing_ci(folder, "git push") is None
+    monkeypatch.setattr(git_read.subprocess, "Popen", fake)
+    assert git_read.push_destination(folder, "git push") is None
+    assert git_read.outgoing_ci(folder, "git push") is None
     assert fake.launched == []                          # the folder above is never asked

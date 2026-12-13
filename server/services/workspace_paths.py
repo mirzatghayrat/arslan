@@ -152,10 +152,21 @@ def _refuse_app_data(path: Path, user_path, ok: Path | None, folders=None) -> No
             raise AppData(user_path, path, app, folder)
 
 
+def _home_expanded(raw: str) -> Path:
+    """beta.4: a leading `~` or `~/` is the home folder, as for reads (`resolve_for_read`) and as every read result
+    prints paths; it was joined to the working folder as a folder named `~`. The result is judged by the same
+    containment check as any absolute path. `~user` is left as a name (not something the model writes here)."""
+    if raw == "~" or raw.startswith("~/"):
+        return _home() / raw[2:].lstrip("/")          # `~//etc/x` is ~/etc/x, as expanduser reads it
+    return Path(raw)
+
+
 def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
              run_later_ok: Path | None = None, walk_root: Path | None = None,
              app_data_ok: Path | None = None) -> Path:
-    raw = Path(user_path.strip())
+    if for_write and user_path.strip() in ("~", "~/"):
+        raise PathEscape(f"not a file name: {user_path}")        # the home folder itself, before any other check
+    raw = _home_expanded(user_path.strip())
     candidate = raw if raw.is_absolute() else (root / raw)
     if for_write and candidate.name in ("", ".", ".."):
         # 0.1.63 S3a (⓪Plan's review): `x/..` names a folder, never a file to write (`root/".build/.."` is
@@ -413,7 +424,7 @@ def pin_root(ws_root):
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def open_inside(pin, parts, *, make: bool = False) -> int:
+def open_inside(pin, parts, *, make: bool = False, mode: int = 0o777) -> int:
     """SBX-9: a descriptor on the folder `<pinned working folder>/parts...`, walked from the pin's own descriptor (never
     the root reopened by its path) one name at a time: each opened `O_NOFOLLOW` relative to the one before (a link at
     any step is refused, never followed), and with `make` a missing one made there first (`mkdir(dir_fd=...)`,
@@ -426,7 +437,7 @@ def open_inside(pin, parts, *, make: bool = False) -> int:
                 raise PathEscape(f"not a folder name: {part!r}")
             if make:
                 try:
-                    os.mkdir(part, 0o777, dir_fd=fd)
+                    os.mkdir(part, mode, dir_fd=fd)
                 except FileExistsError:
                     pass
             try:
@@ -483,16 +494,11 @@ def sub_folder(ws_root: Path, names) -> Path:
         parts = [part for name in names for part in (SUB_DIR, name)]
         if not parts or any(not part or part in (".", "..") or "/" in part or part != part.strip() for part in parts):
             raise PathEscape(f"not a sub-session folder name: {list(names)}")
-        path = root
-        for part in parts:
-            path = path / part
-            try:
-                os.mkdir(path, 0o755)                # never follows a link: an existing one is EEXIST, judged below
-            except FileExistsError:
-                pass
-            st = os.lstat(path)
-            if not stat.S_ISDIR(st.st_mode):
-                raise PathEscape(f"refusing a sub-session folder that isn't a plain folder: {path}")
+        # #1228: made and walked through descriptors from the pin's own (mkdirat, then openat O_NOFOLLOW), never by
+        # path: a sandboxed command can write the work folder, and what it left running can swap a folder on the way
+        # for a link after a check by path. A link, a file or another folder on the way is refused (PathEscape).
+        os.close(open_inside(pinned, parts, make=True, mode=0o755))
+        path = root.joinpath(*parts)
         _same_spelling(path, parts)
         if resolve_in_workspace(str(path), root, for_write=True, pin=pinned) != path:
             raise PathEscape(f"refusing a sub-session folder that resolves elsewhere: {path}")
@@ -550,7 +556,9 @@ def _refuse_arslan_data(path: Path, user_path, roots, *, verb: str, allowed: Pat
             and _within(path, data / "workspace")):
         return
     for folder in command_sandbox.arslan_protected():
-        if _within(path, folder):
+        # #1158 P3-7: a write also never takes a folder that holds Arslan's data (no file tool moves a folder today;
+        # a read may list one, a work folder holding it, so this is for writes only)
+        if _within(path, folder) or (verb == "write" and _within(folder, path)):
             what = "its keys, settings, skills, plugins or data folder" if verb == "write" else "its keys or settings"
             raise ArslanData(f"refusing to {verb} {user_path}: it is Arslan's own data ({what}), which Arslan's file "
                              "tools never read or change, in any mode")
@@ -583,22 +591,89 @@ def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
     PathEscape (ArslanData) or OSError otherwise."""
     # O_NONBLOCK: a FIFO swapped in after the caller's is_file opens at once (S_ISREG then refuses it) instead of
     # blocking the event loop until a writer comes (#1135 max review). A regular file's reads are unaffected.
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW))
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW_OPEN)
     try:
-        real = fd_path(fd)
         info = os.fstat(fd)
-        if real is None or not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode):
             raise PathEscape(f"refusing to read {user_path}: can't tell what was opened")
-        _refuse_arslan_data(real, user_path, roots, verb="read", allowed=allowed)
-        # By identity, not spelling: the descriptor's path is the disk's spelling, and a root may be saved in another
-        # (letter case, Unicode form, /System/Volumes/Data's) on a volume that folds them (#1131 audit).
-        if not any(_within(real, root) for root in roots) and not (allowed is not None and _within(real, allowed)):
-            raise PathEscape(f"path is outside the readable folders: {user_path}")
+        judge_fd(fd, user_path, roots, allowed=allowed)
         blocking(fd)
         with os.fdopen(fd, "rb", closefd=False) as f:
             yield f, info
     finally:
         os.close(fd)
+
+
+#: macOS 11+: no component of the path may be a link at the open. Elsewhere only the last one: there the descriptor's
+#: judgement (`judge_fd`, where the open object actually is) is what refuses a folder on the way swapped for a link.
+_NOFOLLOW_OPEN = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
+
+
+def judge_fd(fd: int, user_path, roots, *, allowed: Path | None = None) -> Path:
+    """#1131/#1195: the judgement made on what was opened, never on a name: the descriptor's own path (F_GETPATH,
+    /proc elsewhere) is inside a read root by identity and isn't Arslan's own data. Returns that path; PathEscape
+    (ArslanData) otherwise."""
+    real = fd_path(fd)
+    if real is None:
+        raise PathEscape(f"refusing to read {user_path}: can't tell what was opened")
+    _refuse_arslan_data(real, user_path, roots, verb="read", allowed=allowed)
+    # By identity, not spelling: the descriptor's path is the disk's spelling, and a root may be saved in another
+    # (letter case, Unicode form, /System/Volumes/Data's) on a volume that folds them (#1131 audit).
+    if not any(_within(real, root) for root in roots) and not (allowed is not None and _within(real, allowed)):
+        raise PathEscape(f"path is outside the readable folders: {user_path}")
+    return real
+
+
+@contextmanager
+def open_folder_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
+    """#1195: `open_checked` for a folder: opened with no link on it, judged on the descriptor (`judge_fd`). Yields the
+    descriptor and its judged path; a listing reads names from it (`os.scandir(fd)`) and each entry relative to it
+    (`dir_fd`), never by the folder's name again. PathEscape or OSError otherwise."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | _NOFOLLOW_OPEN)
+    try:
+        yield fd, judge_fd(fd, user_path, roots, allowed=allowed)
+    finally:
+        os.close(fd)
+
+
+#: A link target is opened for its metadata only: macOS's O_EVTONLY reads nothing and never waits on a FIFO;
+#: elsewhere read-only and non-blocking.
+_LOOK = (getattr(os, "O_EVTONLY", 0) or os.O_RDONLY) | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+def link_target(dir_fd: int, name: str) -> tuple[Path, os.stat_result] | None:
+    """#1195: where the link `name` in the folder open on `dir_fd` leads, and its metadata, both read from the target
+    the kernel opened (the link followed in one step, never by a path walked in Python): the caller judges the returned
+    path (inside a root, not a refused place) before showing anything. None when it can't be opened (a dangling link, a
+    loop, a target the user can't open) or where it is can't be told."""
+    try:
+        # #1202 review N1: only a plain file or a folder is opened. Opening a device runs its driver (a serial port
+        # can reset the board on it), so a link to /dev/… is looked at, never opened, and shows nothing.
+        seen = os.stat(name, dir_fd=dir_fd)
+        if not (stat.S_ISREG(seen.st_mode) or stat.S_ISDIR(seen.st_mode)):
+            return None
+        fd = os.open(name, _LOOK, dir_fd=dir_fd)
+    except OSError:
+        return None
+    try:
+        real, opened = fd_path(fd), os.fstat(fd)
+        if real is None or (opened.st_dev, opened.st_ino) != (seen.st_dev, seen.st_ino):
+            return None                     # swapped between the look and the open: nothing shown
+        return real, opened
+    finally:
+        os.close(fd)
+
+
+def own_identities(own) -> set[tuple[int, int]]:
+    """(st_dev, st_ino) of each of Arslan's own folders, read once per listing: an entry is one of them by identity."""
+    found = set()
+    for folder in own:
+        try:
+            st = os.stat(folder)
+        except OSError:
+            continue
+        found.add((st.st_dev, st.st_ino))
+    return found
 
 
 def read_checked(path: Path, user_path, roots, *, allowed: Path | None = None) -> str:

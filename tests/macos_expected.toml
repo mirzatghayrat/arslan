@@ -19,6 +19,13 @@ markers = 3
 cases = 114
 xfail = 0
 
+# v0.1.66-beta.4 D3: a sandboxed command writes /tmp and /var/tmp, so a here-document works from a folder it can't write;
+# plan mode's read-only profile keeps /tmp closed and reports the here-document as failed. Seatbelt is macOS-only.
+["server/sbx/test_cmdenv_seatbelt.py"]
+markers = 6
+cases = 7
+xfail = 0
+
 # v0.1.66 (the user's decision of 2026-12-02): a run let out of the sandbox with no click reaches no other terminal
 # (read, write, stty: 3 cases, each with the clicked floor as the control), and a pty it opens is its own.
 # #1079 review: read, write, stty and revoke, refused by EPERM naming the terminal, on both no-click floors (8 cases);
@@ -120,33 +127,19 @@ cases = 36
 xfail = 0
 
 # 0.1.64 HR-1b: under this conversation's git_config grant, git's flow (clone, init, a tracking checkout, push -u,
-# --set-upstream-to, remote add, config user.name) works and a core.hooksPath set in the sandbox is put back (1 case);
-# the hooks, the hooks folder and .gitmodules stay refused under the grant (1 case); a sample hook is written and
-# renaming it to a hook name is refused, with and without the grant (2 cases); without the grant the config stays
-# refused beside a written sample (1 case). A link at a hook name made before the command (`pre-commit ->
+# --set-upstream-to, remote add, config user.name, config core.hooksPath) works (1 case; #1266 row 12: nothing is put
+# back any more); the hooks, the hooks folder and .gitmodules stay refused under the grant (1 case); a sample hook is
+# written and renaming it to a hook name is refused, with and without the grant (2 cases); without the grant the
+# config stays refused beside a written sample (1 case). A link at a hook name made before the command (`pre-commit ->
 # pre-commit.sample`) is refused through, and turns the sample exemption off for the run; with no link the samples are
 # written, with and without the grant (4 cases); making such a link, or renaming one onto the name, is refused (1
-# case). The product path (the profile file, the snapshot and the put-back): init and user.name under the grant,
-# hooksPath put back, init refused without it, no profile file left (2 cases). Review delta 2: a child left running
-# in the command's group never writes, and one in its own session is put back by the next granted command (2 cases);
-# no flag, ACL or hard link in either direction on a config under the grant (1 case); a flag on a submodule's folder
-# doesn't keep the key (1 case); a config with a second name runs held with a note (1 case); on an aliased profile a
-# config under node_modules stays held under the grant (1 case); a hook hard-linked to its sample isn't written
-# through it, with and without the grant (2 cases). Review delta 3: a key an own-session child writes after the
-# put-back is put back before the next command without the grant, which is refused when that can't be written (2
-# cases); a config removed by `ln -f` under the grant is written back from the baseline (1 case). Review delta 4: the
-# command after the late write in another conversation is checked the same way (1 case).
+# case). The product path (the profile file): init, user.name and hooksPath under the grant, init refused without it,
+# no profile file left (2 cases). Review delta 2: no flag, ACL or hard link in either direction on a config under the
+# grant (1 case); on an aliased profile a config under node_modules stays held under the grant (1 case); a hook
+# hard-linked to its sample isn't written through it, with and without the grant (2 cases).
 ["server/sbx/test_hr1b_git_config_kernel.py"]
-markers = 15
-cases = 24
-xfail = 0
-
-# 0.1.64 HR-1c, D under real seatbelt without the grant: hooks written into a bare repository and a nested submodule
-# are quarantined, the sample left (1 case); a new `.git` file pointing outside the work folder is renamed aside (1
-# case).
-["server/sbx/test_hr1c_git_view_kernel.py"]
-markers = 2
-cases = 2
+markers = 11
+cases = 17
 xfail = 0
 
 # 0.1.64 HR-3, a git config writer the text reader keeps as a read, under the outside floor: under this conversation's
@@ -155,6 +148,31 @@ xfail = 0
 ["server/sbx/test_hr3_git_remote_floor.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# 0.1.66-beta.3 #1266, listening in the sandbox: an http.server serves on loopback, in and out of the sandbox, and every
+# TCP/UDP bind works online but a Unix-socket bind doesn't (2 bases x 2); offline refuses every bind (1); the cost, a
+# wildcard or LAN bind reached at this Mac's LAN address (1); a listener's process still can't connect to a public
+# address directly (2), nor to Arslan's ports or a system proxy's (2); through run_command, out only through the proxy (1).
+["server/sbx/test_listening_1266.py"]
+markers = 8
+cases = 13
+xfail = 0
+
+# 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy
+# refuses it (1 case); the CONTROL with `net_policy.owns` forced lets the same token through (1 case).
+["server/sbx/test_procargs_token_1214.py"]
+markers = 2
+cases = 2
+xfail = 0
+
+# #1263 (v0.1.66-beta.3): a run's temp folder stays while a leftover that left its group (setsid, a double fork) is
+# alive, at the run's end and at the next start (4 + 4 cases: the hold alone and TMPDIR alone), at a command's end
+# outside any run, a run with nothing left still removes it, and `nohup` keeps it by its group. #1286 review: a `/bin/sh`
+# loop a Python server started in a session of its own, seen by its working folder alone (1 case). Seatbelt is macOS-only.
+["server/sbx/test_run_temp_leftovers_1263.py"]
+markers = 6
+cases = 12
 xfail = 0
 
 # 0.1.64 S4b-0, the user's allowed folders as extra writable roots: an allowed root pinned and a swap after the build
@@ -185,9 +203,10 @@ cases = 9
 xfail = 0
 
 # SBX-2: 75 kernel assertions and 222 measurement rows (297 collected); -17 when the any-declared mode was deleted.
+# 0.1.66 #1266: the listener gate became listening (online) plus `test_offline_refuses_every_bind` (+1).
 ["server/sbx/test_sbx2_kernel.py"]
-markers = 10
-cases = 58
+markers = 11
+cases = 59
 xfail = 0
 
 # SBX-2 port follow-ups: one compile check for each of proxy and port-22.
@@ -197,9 +216,10 @@ cases = 2
 xfail = 0
 
 # SBX-3p: 58 commands denial cases (63; +12 in #654; then SBX-6 retired the any-declared mode), real since SBX-3a.
+# 0.1.66 #1266: + offline still refuses every bind under the commands preset (1 case).
 ["server/sbx/test_sbx3_commands.py"]
-markers = 14
-cases = 58
+markers = 15
+cases = 59
 xfail = 0
 
 # Step 5: six ran, including five strict xfails for probe-confirmed unavailable controls:
@@ -331,10 +351,11 @@ markers = 1
 cases = 1
 xfail = 0
 
-# Measured DNS, FSEvents and trust service grants, each in all three modes (four until any-declared was deleted).
+# Measured DNS, FSEvents and trust service grants, each in all three modes (four until any-declared was deleted);
+# v0.1.66-beta.4: the trust evaluation agent (online only) and dirhelper (every mode).
 ["server/sbx/test_sbx_service_allowlist.py"]
-markers = 4
-cases = 12
+markers = 6
+cases = 18
 xfail = 0
 
 # v0.1.66: no sandboxed command reaches a terminal but its own. On a pty of the test's own: read, write and stty reach
@@ -370,6 +391,46 @@ xfail = 0
 ["server/test_b5_plan_mode_reads.py"]
 markers = 6
 cases = 30
+xfail = 0
+
+# #1267 (the audit's property (a) after #1271): a git refusal in a background command, run or moved there, is in its end
+# note, which needs seatbelt to refuse the protected file.
+["server/test_background_git_1267.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+# L6 (#1266): the crash record and its boot sweep read process start times from libproc.
+["server/test_background_tasks_1266.py"]
+markers = 2
+cases = 2
+xfail = 0
+
+# v0.1.66 (#1156): no profile Arslan builds reaches a browser's control socket in its launch folder (connect, also
+# through a link, link, rename or unlink it, rename a folder above it, plant a link), one case per kind of profile, on
+# seatbelt.
+["server/test_browser_socket_1156.py"]
+markers = 1
+cases = 5
+xfail = 0
+
+# v0.1.66 (the #1149 follow-up): the start time a browser tunnel checks is the kernel's, as `ps -o lstart` reads it.
+["server/test_browser_tunnel_followup_0166.py"]
+markers = 1
+cases = 1
+xfail = 0
+
+# v0.1.66 (#1190, PR 2): one commands cache per work folder under real seatbelt: another folder's area is closed, the old
+# shared cache is read by no command, copies work in its own area.
+["server/test_cache_areas_1190.py"]
+markers = 9
+cases = 9
+xfail = 0
+
+# v0.1.66 (#1264): a command that chmods its own cache area to 000 doesn't stop the next one, under real seatbelt.
+["server/test_cache_mode_1264.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
@@ -425,8 +486,19 @@ cases = 2
 xfail = 0
 
 ["server/test_e16_tool_cache_0166.py"]
-markers = 7
-cases = 7
+markers = 4
+cases = 4
+xfail = 0
+
+# 0.1.66 #1214, the server's own secrets off its environment block: read as x's and kept, with its CONTROL (2 cases);
+# a secret unset or set again before the scrub still read as x's (1 case, #1217 audit); a child that isn't server code
+# and one that is, with its CONTROL (3 cases); close_fds=False handing them back, why the spawn guard exists (1 case);
+# the block from the start not read (it raises, it finds nothing): the rest still runs and a warning names them (2);
+# a secret's name that isn't UTF-8 (1); pass 2 checked by reading back, pass 2 without the environ pass (2);
+# the dev server one process, with --reload and with two workers (3 cases).
+["server/test_env_scrub_1214.py"]
+markers = 12
+cases = 15
 xfail = 0
 
 ["server/test_extract_api.py"]
@@ -440,6 +512,15 @@ markers = 1
 cases = 3
 xfail = 0
 
+# v0.1.66 #1266 row 12, #1267: under real seatbelt: the kernel still refuses a hook and .git/config, and a hook a
+# command writes in a bare repository stays where it is; under the git_config card a core.hooksPath stays set, the hooks
+# stay held and what a granted command leaves running is ended; no git is started around a command; `git worktree add`
+# works in the sandbox; a config the lift reaches with a second name keeps a granted run held, in four layouts.
+["server/test_git_guard_slim_kernel_1266.py"]
+markers = 10
+cases = 14
+xfail = 0
+
 # 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec
 # forms), the input on stdin with the work folder readable, the time limit asking and killing the process group, a crash
 # or bad output asking (4 cases, deep JSON among them), no network, no write outside the hook's temp folder, and the
@@ -448,34 +529,6 @@ xfail = 0
 ["server/test_hook2_runner.py"]
 markers = 13
 cases = 16
-xfail = 0
-
-# 0.1.64 HR-1b review delta 3: the put-back clears a file flag (`uchg`) or an ACL on the config, or a flag on its
-# folder, before writing (BSD flags and ACLs exist on macOS only; the plain unwritable-file case stays portable) (3
-# cases).
-["server/test_hr1b_git_config.py"]
-markers = 1
-cases = 3
-xfail = 0
-
-# 0.1.64 HR-1c: git's effective config (includes followed) is listed in seatbelt, so these run on macOS only. An
-# included file in the work folder given a program key is quarantined; one outside is named and the next git command
-# asks; an allowlisted key through an include is left alone, inside and outside (2 cases); a listing that fails is
-# named as unchecked.
-["server/test_hr1c_git_include.py"]
-markers = 4
-cases = 5
-xfail = 0
-
-# 0.1.64 HR-1c, D: git is asked in seatbelt, so these run on macOS only. Nothing a repository names runs while D asks
-# git; git gets the pinned environment and the read-only profile; a hook that appeared during a command is
-# quarantined, a changed one too; a `.git` replaced by a `gitdir:` file, inside and outside the work folder (2 cases);
-# commondir changed; a new repository with a hook; an ordinary commit gets no note; Codex's round-3 classes, one plain
-# stand-in each (8 cases); without the grant a config changed through another name is put back; the outside floor is
-# checked too, and nothing where seatbelt can't start.
-["server/test_hr1c_git_view.py"]
-markers = 11
-cases = 19
 xfail = 0
 
 # 0.1.64 HR-2b: the push card's outgoing files are read by git in seatbelt, so these run on macOS only. A CI file in
@@ -502,6 +555,12 @@ markers = 8
 cases = 29
 xfail = 0
 
+# v0.1.66 (#1194): a command that leaves a process running is told on its step; real sandboxed commands, libproc.
+["server/test_left_running_1194.py"]
+markers = 22
+cases = 24
+xfail = 0
+
 # 2026-09-25: native manual-backup maintenance subprocess at the macOS
 # profile path (0.1.40). It already skipped off darwin; CI run 35973558629
 # showed test_every_darwin_only_file_is_marked flagging it unmarked, so
@@ -510,6 +569,13 @@ xfail = 0
 ["server/test_manual_backup_control.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# v0.1.66 (#1161): Arslan's moves to the Trash rename once and never move back; the folder swaps, the races and the
+# disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
+["server/test_movers_once_1161.py"]
+markers = 10
+cases = 12
 xfail = 0
 
 ["server/test_ocr_fallback.py"]
@@ -529,10 +595,33 @@ markers = 2
 cases = 2
 xfail = 0
 
+# v0.1.66 #1224 (#1152): a command whose work folder holds the page preview's folder writes into main's (/tmp) and is
+# refused by the sandbox in the server's temp area (2 cases).
+["server/test_preview_folder_1224.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+# v0.1.66 (#1190): real seatbelt rows for the closed temp roots: another run's temp, the server's temp area,
+# the outside floor, run_python, ssh, the push card's git readers (git_read), and a socket in an area under the real
+# temp folder.
+["server/test_private_temp_1190.py"]
+markers = 18
+cases = 19
+xfail = 0
+
 # 2026-09-19: actual loopback restricted trial at the macOS packaged path.
 ["server/test_profile_activation.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# v0.1.66 (#1193): a project's folder is reopened only as the folder the user chose. Under seatbelt with a scratch home:
+# a swap for a link in four layouts with their controls, a link above, the user's own link, /tmp, a recreated folder,
+# an upgrade, un-archiving, a changed record, Messages, and the records' store closed to commands.
+["server/test_project_folder_pin_1193.py"]
+markers = 25
+cases = 47
 xfail = 0
 
 # 2026-10-20 (0.1.63 S2a-1): real sandbox-exec runs — an Apple Event from the sandbox reaches no app
@@ -541,6 +630,14 @@ xfail = 0
 ["server/test_publish_credentials_0166.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# v0.1.66 (#1195): a reader returns what it judged. The macOS job runs /files/html through textutil (the swap before
+# the open, twice, and after it; five mislabelled documents), a root spelled through /tmp, and a race against a swapper
+# under the commands profile.
+["server/test_read_by_fd_1195.py"]
+markers = 8
+cases = 18
 xfail = 0
 
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
@@ -562,6 +659,12 @@ xfail = 0
 ["server/test_s2a1_sandbox.py"]
 markers = 5
 cases = 6
+xfail = 0
+
+# v0.1.66 (#1186 review): undo of a commit in a work folder that became write-only (O_SEARCH).
+["server/test_s3a_checkpoint_restore.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # 0.1.63 S3a: a checkpoint is a real clonefile(2) copy on APFS, and its folder carries the
@@ -601,6 +704,12 @@ markers = 9
 cases = 10
 xfail = 0
 
+# v0.1.66 (#1207): what a delete reaches, judged by identity on a disk that ignores case (the Mac's).
+["server/test_smart8_delete_to_trash.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # 2026-08-21, P3b: the ssh transport's two kernel facts. Same platform
 # boundary as the (0.1.48-deleted) command sandbox tests — they drive /usr/bin/sandbox-exec
 # directly, which exists on macOS and nowhere else. One asserts the profile
@@ -636,11 +745,66 @@ markers = 2
 cases = 2
 xfail = 0
 
+# v0.1.66 (#1162, the user's option (a)): no profile Arslan writes reaches the Trash (~/.Trash, a disk's .Trashes),
+# measured on seatbelt with a scratch home folder, beside files next to it that still read.
+["server/test_trash_closed_1162.py"]
+markers = 2
+cases = 10
+xfail = 0
+
+# v0.1.66 (#1104, the user's decision 2026-12-04): an unread command reaches a local service on 127.0.0.1 and
+# ::1 but not Arslan's own ports or a proxy set on this Mac, measured on seatbelt, beside a read command.
+["server/test_unread_loopback_0166.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+# v0.1.66 (#1149 review): a command in the sandbox can't use a browser tunnel opened after it started (the tunnel serves
+# its own browser's processes only), measured on seatbelt.
+["server/test_unread_loopback_review_0166.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # 0.1.62 F4b (R1): a parent folder swapped for a link at the open is refused by the kernel
 # (O_NOFOLLOW_ANY exists on macOS 11+ only; elsewhere the second resolve is the guard).
 ["server/test_unread_online_0166.py"]
 markers = 3
 cases = 4
+xfail = 0
+
+# v0.1.66 (#1185's follow-up): a project holding a closed folder runs from its literal and reads nothing of it.
+["server/test_verify_closed_followup_1185.py"]
+markers = 3
+cases = 4
+xfail = 0
+
+["server/test_verify_copy_fds_1172.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+["server/test_verify_copy_r1_1177.py"]
+markers = 12
+cases = 21
+xfail = 0
+
+# v0.1.66 (#1182): the literal grant, measured on real seatbelt with a sandboxed attacker; mounts and hdiutil.
+["server/test_verify_literal_grant_1182.py"]
+markers = 11
+cases = 25
+xfail = 0
+
+# v0.1.66 (#1188): verify's copy, temp and cache are closed to every other profile, during the run and after it.
+["server/test_verify_private_1188.py"]
+markers = 30
+cases = 36
+xfail = 0
+
+# v0.1.66 (#1182): verify's run gets only the copy, its dependency folders links; real seatbelt, macOS only.
+["server/test_verify_run_copy_only_1182.py"]
+markers = 6
+cases = 17
 xfail = 0
 
 ["server/test_write_no_links.py"]

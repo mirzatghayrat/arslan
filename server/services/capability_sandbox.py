@@ -21,8 +21,8 @@ import logging
 import os
 from pathlib import Path
 
-from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, default_deny_profile, literal, real,
-                                             subpath)
+from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash, default_deny_profile,
+                                             literal, real, subpath)
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _log = logging.getLogger(__name__)
@@ -40,14 +40,15 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     the user (read/write); `read` = extra read-only paths (Arslan's runtimes).
 
     SBX-5: its tools write this server's own cache (`cache`, `root/cache` by default: never shared with another
-    server), never the commands' one (`peer_cache`, `run_temp.cache("commands")` by default: closed after the
+    server), never the commands' one (`peer_cache`, every area of `run_temp.cache_root()` by default: closed after the
     grants) nor the user's shared caches; and the CAP6b folders are never written, even inside a granted parent.
 
     SBX-4: SBX-2's shared base (`default_deny_profile`): only the listed system services (no wholesale
     `mach-lookup`), no POSIX IPC, the network only when declared. SBX-6 MCP proxy: declared network is the
     commands' proxy mode, TCP only to `sandbox_proxy`'s port (`proxy_port`) and to loopback, minus every port
     Arslan listens on (`bound_ports`, read now when not given) and the system proxies' loopback ports
-    (`system_proxies`, likewise), with no DNS and no UDP inside. Declared with no proxy port, or with Arslan's own
+    (`system_proxies`, likewise), with no DNS and no UDP out (it may listen, UDP included, as a command online may:
+    #1266). Declared with no proxy port, or with Arslan's own
     ports unknown, is offline. `trust_service` (the user's `sandbox_system_certificates`) grants the certificate
     trust service in proxy mode only, as for commands. The base closes the user's protected paths last, over
     the grants, so a granted ~ never opens ~/.ssh or Arslan's data. Then, after them, the server's runtimes
@@ -55,12 +56,13 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     from server.services import command_sandbox, run_temp, sandbox_proxy
     granted = [real(Path(p)) for p in folders]
     own = real(root) / "cache" if cache is None else real(cache)
-    peer = real(run_temp.cache("commands") if peer_cache is None else peer_cache)
+    peer = real(run_temp.cache_root() if peer_cache is None else peer_cache)      # #1190 (PR 2): every area
     mode, denied = NetworkMode.NONE, ()
     if network and proxy_port is not None:
         bound = sandbox_proxy.listening_ports() if bound_ports is None else list(bound_ports)
-        if bound is not None:
-            system = sandbox_proxy.system_proxies() if system_proxies is None else list(system_proxies)
+        system = None if bound is None else (sandbox_proxy.system_proxies() if system_proxies is None
+                                             else list(system_proxies))
+        if system is not None:          # #1149 review: the Mac's proxies unknown is offline too
             mode, denied = NetworkMode.PROXY, sandbox_proxy.excluded_ports(bound, system, proxy_port=proxy_port)
     text = default_deny_profile([*granted, own], command_sandbox.default_protected(),
                                 readable=[*map(real, SYSTEM_READ), *granted, own], closed=[peer], network=mode,
@@ -115,6 +117,8 @@ def profile(*, root: Path, folders: list[str], network: bool, read: list[str], p
     # through a link in a granted folder; a copy was killed by AMFI. A server's own code talking to launchd directly
     # (libxpc) stays the open gap #1052 names.
     rules.deny("process-exec", *command_sandbox._no_launchctl())
+    close_private(rules)                    # #1188, #1190: the per-user temp folder's roots, after its folder and grants
+    close_trash(rules)                      # #1162: last, after its own folder and the granted ones open
     return text + "".join(rules.text().splitlines(True)[2:])         # its rules, without a second header
 
 
@@ -184,8 +188,9 @@ def wrap(command: str, args: list[str], env: dict, sandbox: dict) -> tuple[str, 
     from server.services import sandbox_proxy
     network, proxy_port = bool(sandbox.get("network")), sandbox.get("proxy_port")
     bound = sandbox_proxy.listening_ports() if network and proxy_port is not None else None
-    if bound is None:
-        proxy_port = None                                        # no proxy, or Arslan's ports unknown: offline
+    system = None if bound is None else sandbox_proxy.system_proxies()
+    if system is None:
+        proxy_port = None       # no proxy, or Arslan's ports or (#1149) the Mac's proxies unknown: offline
     from server.services import command_sandbox, root_pin
     env = {**env, "HOME": str(root / "home"), "TMPDIR": str(root / "tmp"),
            **command_sandbox.cache_environment(root / "cache")}     # SBX-5 §1c: this server's own cache
@@ -205,8 +210,7 @@ def wrap(command: str, args: list[str], env: dict, sandbox: dict) -> tuple[str, 
         folders = [str(p.path) for p in pins[2:]]
         with root_pin.pinned(pins):
             text = profile(root=pins[0].path, folders=folders, network=network, read=list(sandbox.get("read") or []),
-                           proxy_port=proxy_port, bound_ports=bound, cache=pins[1].path,
-                           system_proxies=None if bound is None else sandbox_proxy.system_proxies(),
+                           proxy_port=proxy_port, bound_ports=bound, cache=pins[1].path, system_proxies=system,
                            trust_service=bool(sandbox.get("trust_service")))
     except BaseException:
         root_pin.release(pins)

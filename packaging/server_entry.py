@@ -573,6 +573,10 @@ print("COMPUTE_CANARY_OK")
 
 
 def main() -> int:
+    # #1214: first, before anything changes the environment or starts a process, in every mode: the secrets this
+    # process was started with come off the block other processes read (the lifespan's call is then a no-op).
+    from server import env_scrub
+    env_scrub.scrub()
     arguments = sys.argv[1:]
     if arguments[:1] == ["--restore-offline"]:
         from server.services.recovery_cli import main as restore_offline
@@ -592,6 +596,14 @@ def main() -> int:
         return 2
 
     _sanitize_env()
+    # #1190: before the schema check opens SQLite (and an upgrade backup writes its snapshot): the server's temp in an
+    # area every profile closes. A failure is a failed start, as the data profile's lock is.
+    try:
+        from server.services import server_temp
+        server_temp.install()
+    except OSError:
+        print("ARSLAN_ERROR=data_profile_unavailable", flush=True)
+        return 1
 
     from server.profile_paths import resolve_database
     from server.services.data_profile_lock import hold

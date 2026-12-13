@@ -117,7 +117,11 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         out = {"view": "command", "command": _short(_shell(args), TEXT_CAP),
                "exit_code": result.get("exit_code"), "head": _head(output), **_command_title(args),
                # v0.1.66: it ran outside the sandbox, through the leave-sandbox card; the list reads it as that card did
-               **({"outside": True} if result.get("sandbox") == "outside" else {})}
+               **({"outside": True} if result.get("sandbox") == "outside" else {}),
+               # #1194: what it left running (detect only), or that Arslan couldn't check, never "nothing"
+               **({"left_running": result["left_running"], "left_running_more": result.get("left_running_more", 0)}
+                  if isinstance(result.get("left_running"), list) and result["left_running"] else {}),
+               **({"left_check": "unreadable"} if result.get("left_check") == "unreadable" else {})}
     elif tool == "run_python":
         out = {"view": "code", "head": _head(result.get("stdout") or result.get("output") or ""),
                "files": [a.get("title") or a.get("filename") for a in (result.get("artifacts") or []) if isinstance(a, dict)]}
@@ -287,7 +291,8 @@ async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
     out: dict[int, dict] = {}
     for run_id, run in runs.items():
         steps, failed = counts(per.get(run_id, []))
-        usd = item_usd(run.model, run.tokens_in, run.tokens_out, bool(run.tokens_estimated), run.provider)
+        usd = item_usd(run.model, run.tokens_in, run.tokens_out, bool(run.tokens_estimated), run.provider,
+                       stored=run.usd, priced=run.priced)     # #1299: its price by cache tier, where it kept one
         out[run_id] = {
             "steps": steps, "failed": failed, "ms": run.total_ms,
             # v0.1.66: the turn kept a plan, so its reply opens with the plan card showing (the approved mock)

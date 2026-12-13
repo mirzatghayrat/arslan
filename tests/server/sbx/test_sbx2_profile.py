@@ -13,7 +13,12 @@ from server.services.sandbox_profile import NetworkMode, default_deny_profile
 from tests.server.sbx.harness import Harness
 
 
-def test_default_deny_golden():
+def test_default_deny_golden(monkeypatch):
+    monkeypatch.setenv("HOME", "/nonexistent-golden-home")     # #1162: the Trash closed last names the home folder
+    from server.services import run_temp                         # #1188: and verify's root, just before it
+    monkeypatch.setattr(run_temp, "verify_root", lambda: Path("/nonexistent-golden-temp/arslan-verify-golden"))
+    monkeypatch.setattr(run_temp, "root", lambda: Path("/nonexistent-golden-temp/arslan-runs-golden"))      # #1190
+    monkeypatch.setattr(run_temp, "server_root", lambda: Path("/nonexistent-golden-temp/arslan-s-golden"))
     expected = (Path(__file__).parent / "default-deny.sb").read_text()
     assert default_deny_profile() == expected
 
@@ -27,8 +32,18 @@ def test_network_is_explicit_and_services_never_wholesale(mode):
     assert "(allow network*)" not in text
     assert "(allow user-preference-write" not in text
     assert "(deny appleevent-send)" in text
-    assert "(deny network-bind network-inbound)" in text
-    assert "(allow network-bind" not in text
+    if mode == NetworkMode.NONE:
+        assert "(deny network-bind network-inbound)" in text
+        assert "(allow network-bind" not in text
+    else:                                       # #1266: online, listening on IP (never a Unix socket), as Claude Code
+        assert '(allow network-bind network-inbound (local ip "*:*"))' in text
+        # #1266 review: but never on a port Arslan talks to there (its own, a system proxy's, its proxy), after the
+        # allow so the deny wins
+        closed = [43210, 43211, 43212] if mode == NetworkMode.PROXY else [43211, 43212]
+        lines = text.splitlines()
+        denies = [line for line in lines if line.startswith("(deny network-bind")]
+        assert denies == [f'(deny network-bind (local ip "*:{port}"))' for port in closed]
+        assert lines.index(denies[0]) > lines.index('(allow network-bind network-inbound (local ip "*:*"))')
     if mode == NetworkMode.NONE:
         assert "(deny network*)" in text
         assert "(allow network" not in text
@@ -43,7 +58,8 @@ def test_protection_is_last_even_inside_a_grant(tmp_path):
     alias = tmp_path / "alias"
     alias.symlink_to(protected)
     text = default_deny_profile([tmp_path], [alias], readable=[tmp_path], closed=[tmp_path / "closed"])
-    assert text.endswith(f'(deny network-outbound (subpath "{protected.resolve()}"))\n')
+    from tests.server.sbx.test_sbx3a_commands_profile import trash_closed      # #1162: then the Trash, last
+    assert text.endswith(f'(deny network-outbound (subpath "{protected.resolve()}"))\n' + trash_closed())
     assert text.index("(allow file-write*") < text.index("(deny file-read*")
     assert str(alias) not in text
 

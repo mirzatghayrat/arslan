@@ -36,6 +36,12 @@ _WEB_GUARD_HTTPS_ONLY_LABEL = "behind fake-IP DNS only https:// on port 443 is f
 _WEB_GUARD_HTTPS_ONLY = ("Arslan's own network guard refused this address, not the site. Retry once "
                          "with the https:// form of the same page if it has one; otherwise use "
                          "another source.")
+#: E16 (#1153): a public address refused only for how it is written (`net_pin._RespelledLiteral`): the plain form
+#: is fetched, so this one, unlike the other guard refusals, invites one retry.
+_WEB_GUARD_RESPELLED_LABEL = "address not in its plain form"
+_WEB_GUARD_RESPELLED = ("Arslan's own network guard refused how this address is written, not the address or the "
+                        "site. Retry once with the plain form of the address (no trailing dot, no %zone after an "
+                        "IPv6 address); otherwise use another source.")
 _WEB_GUARD_REFUSED = ("Arslan's own network guard refused this address (it is on the local network "
                       "or not a valid public host). Don't retry it; use another source.")
 # web_extract says "fetch failed: the site refused (http 403)" when the SITE answered 401, 403 or
@@ -116,8 +122,10 @@ def hint_for(tool_key: str, result: dict) -> str | None:
         error = str(result.get("error") or "")
         if error.startswith(_WEB_GUARD_PREFIX):
             # Checked first: the guard's labels must never reach the site-refusal pattern. Any
-            # label but the https-only one (an unknown one included) means "do not retry".
+            # label but the https-only and the plain-form ones (an unknown one included) means "do not retry".
             label = error[len(_WEB_GUARD_PREFIX):].strip()
+            if label == _WEB_GUARD_RESPELLED_LABEL:
+                return _WEB_GUARD_RESPELLED
             return _WEB_GUARD_HTTPS_ONLY if label == _WEB_GUARD_HTTPS_ONLY_LABEL else _WEB_GUARD_REFUSED
         refused = _WEB_SITE_REFUSED_LABEL.match(error)
         if refused:

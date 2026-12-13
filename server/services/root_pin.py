@@ -45,6 +45,9 @@ class Pin:
 
 
 _PINNED: ContextVar[frozenset[str]] = ContextVar("sbx9_pinned", default=frozenset())
+#: #1182: pins a caller hands to the profile being built (`carried`): as `pinned`, never resolved again, and also checked
+#: right before the spawn with the profile's own roots (`command_sandbox.write_pinned`, `check_pins`).
+_CARRIED: ContextVar[tuple] = ContextVar("sbx9_carried", default=())
 
 
 def is_pinned(text: str) -> bool:
@@ -92,6 +95,23 @@ def open_folder(real: str) -> int:
         os.close(fd)
         raise
     return fd
+
+
+@contextmanager
+def carried(pins: Iterable[Pin]) -> Iterator[None]:
+    """#1182: while a command is started, these pins are read as `pinned` and go with its profile file, so its last
+    look before the spawn (`check`) covers them too (fail closed)."""
+    pins = tuple(pins)
+    token = _CARRIED.set(_CARRIED.get() + pins)
+    try:
+        with pinned(pins):
+            yield
+    finally:
+        _CARRIED.reset(token)
+
+
+def carried_pins() -> list[Pin]:
+    return list(_CARRIED.get())
 
 
 def pin(name) -> Pin:

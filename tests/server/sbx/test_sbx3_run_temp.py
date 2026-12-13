@@ -5,8 +5,9 @@
   goes with it.
 - The folder goes when the run ends, including after a time limit or a cancel. It stays while a process a
   command left running is alive, and the next start's sweep removes it after.
-- The commands profile writes that folder as temp, and no longer the shared per-user parent,
-  /private/tmp or /private/var/tmp.
+- The commands profile writes that folder as temp, and no longer the shared per-user parent. /private/tmp and
+  /private/var/tmp were closed too until v0.1.66-beta.4 (the user's decision D3): writable again, as in Codex, except in
+  plan mode's read-only profile (tests/server/sbx/test_cmdenv_seatbelt.py).
 
 That a sandboxed command cannot write the shared temp folders is a deny, so it is SBX-3p's (Codex's).
 Here the only real-seatbelt test checks that a command can use its own TMPDIR.
@@ -200,12 +201,18 @@ def test_the_commands_profile_writes_the_runs_folder_not_the_shared_temp(tmp_pat
     temp = run_temp.folder(3)
     roots = command_sandbox.writable_roots(tmp_path, temp=temp)
     assert [r.path for r in roots if r.tag == "in_scope"] == [str(tmp_path.resolve()), str(temp)]
-    text = command_sandbox.commands_profile(tmp_path, temp=temp)
+    text = command_sandbox.commands_profile(tmp_path, temp=temp, shared_tmp=True)     # run_command's (`wrapper`)
     writes = next(line for line in text.splitlines() if line.startswith("(allow file-write* (subpath"))
     assert f'(subpath "{temp}")' in writes
     user = command_sandbox._real(tempfile.gettempdir())
-    for shared in (user.parent if user.name == "T" else user, Path("/private/tmp"), Path("/private/var/tmp")):
-        assert f'(subpath "{shared}")' not in writes
+    assert f'(subpath "{user.parent if user.name == "T" else user}")' not in writes
+    # D3 (v0.1.66-beta.4): /tmp and /var/tmp by their real paths, in the commands profile but not plan mode's
+    shared = [f'(subpath "{command_sandbox._real(Path(p))}")' for p in ("/tmp", "/var/tmp")]
+    assert all(s in writes for s in shared)
+    plan = command_sandbox.commands_profile(tmp_path, temp=temp, read_only=True, shared_tmp=True)
+    other = command_sandbox.commands_profile(tmp_path, temp=temp)       # verify's, a hook's: not asked for (P1, #1303)
+    for closed in (plan, other):
+        assert not any(s in line for line in closed.splitlines() if line.startswith("(allow file-write") for s in shared)
 
 
 # ── what should run does run (macOS) ─────────────────────────────────────────

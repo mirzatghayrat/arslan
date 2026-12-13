@@ -16,8 +16,10 @@ It speaks CONNECT, to any port, and plain-http forwarding (absolute-form request
 resolved once and every answer must be public (`net_pin`, as the browser's tunnel does), so a command can't
 reach Arslan's own ports, a LAN host or a link-local service through it; a LAN host needs a trusted device or a
 run outside the sandbox. A refusal names itself (`DENIED`), so the command's output tells the model why.
-With a system HTTP proxy set it chains through it. A tunnel to :443 goes by name, as `browser_proxy` does: the
-system proxy resolves the name and picks the real destination, so the public-address check is delegated to it there.
+With a system HTTPS proxy set (the "Secure Web Proxy" setting, or `HTTPS_PROXY`/`ALL_PROXY`, with an http:// address:
+`browser_proxy._upstream_proxy`) it chains through it; a Web Proxy (HTTP)-only setting, SOCKS or PAC goes direct. A
+tunnel to :443 goes by name, as `browser_proxy` does: the system proxy resolves the name and picks the real
+destination, so the public-address check is delegated to it there.
 Arslan still refuses a local name and a non-public or respelled literal first, but doesn't look the name up or judge
 this Mac's answer: a polluted resolver's answer refused real sites (E16, v0.1.66, `net_pin._judge_proxied_name`, which
 touches no DNS, so it runs on the loop). A name on the system proxy's exception list goes direct and is judged.
@@ -25,11 +27,19 @@ Everything else, plain http included, goes to the one address Arslan checked, so
 into a LAN host or one of this Mac's ports.
 
 Known limits (SBX-6a review):
-- The denied loopback ports are a snapshot when a command starts. A listener Arslan opens later (a browser
-  tunnel, an OAuth callback) is reachable from a command already running; both are bounded (the tunnel takes
-  public destinations only, the callback needs its state and PKCE).
+- The denied loopback ports are a snapshot when a command starts. A listener Arslan opens later is reachable from a
+  command already running, or from a process it left running. A browser tunnel serves only its own browser's
+  processes (#1149 review, `browser_proxy.PublicTunnel`); an OAuth callback needs its state and PKCE. A command
+  Arslan can't read leaves nothing running in its process group (`terminal_exec`); a process that moves to a group or
+  session of its own (`set -m`, setpgid, setsid) escapes that. A browser's launch files are in Arslan's data, where no
+  command can write (round 2).
+- "Arslan's own ports" are this process's: a second copy of Arslan running on this Mac (a developer's) isn't one.
 - A local proxy this Mac doesn't announce (in the environment or `scutil`), such as Tor's SOCKS port or
-  `ssh -D`, is reachable through loopback like any dev server.
+  `ssh -D`, is reachable through loopback like any dev server (#1111). Nor is one announced only through a PAC file,
+  or a proxy app's other ports beside the one it set. Since v0.1.66 (the user's decision on #1104) this holds for
+  every command, one Arslan can't read included.
+- The proxy settings are read from the environment and `scutil`; when `scutil` can't be read, they are unknown and
+  the command runs offline, as with Arslan's own ports unknown.
 - A token is no secret from this Mac, but only the processes of its own run can use it (F1, `peer_process`).
 """
 from __future__ import annotations
@@ -49,7 +59,7 @@ import weakref
 
 from arslan.aio import close_connection, within
 from server.registry.net_pin import (_BlockedHost, _FakeIpOnlyHttps, _InvalidHost, _judge_proxied_name, _resolve_pinned,
-                                     _Unresolvable)
+                                     _RespelledLiteral, _Unresolvable)
 from server.services import browser_proxy, net_policy
 
 logger = logging.getLogger(__name__)
@@ -86,20 +96,28 @@ def listening_ports() -> list[int] | None:
     return sorted(ports)
 
 
-def _scutil() -> str:
+def _scutil() -> str | None:
+    """`scutil --proxy`'s output, or None when it can't be read."""
     try:
-        return subprocess.run(["/usr/sbin/scutil", "--proxy"], capture_output=True, text=True, timeout=2).stdout
+        out = subprocess.run(["/usr/sbin/scutil", "--proxy"], capture_output=True, text=True, timeout=2)
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return None
+    return out.stdout if out.returncode == 0 else None
 
 
-def system_proxies() -> list[str]:
-    """The proxies this Mac is set to use: the environment's, then the system's (HTTP, HTTPS, SOCKS)."""
+def system_proxies() -> list[str] | None:
+    """The proxies this Mac is set to use: the environment's, then the system's (HTTP, HTTPS, SOCKS). None when the
+    system's can't be read (#1149 review), so the caller fails closed, as it does for Arslan's own ports."""
     urls = [os.environ[name] for name in _PROXY_ENV if os.environ.get(name)]
-    fields = dict(_SCUTIL_LINE.findall(_scutil()))
+    out = _scutil()
+    if out is None:
+        return None
+    fields = dict(_SCUTIL_LINE.findall(out))
     for kind, scheme in (("HTTP", "http"), ("HTTPS", "http"), ("SOCKS", "socks5")):
         host, port = fields.get(f"{kind}Proxy"), fields.get(f"{kind}Port")
         if fields.get(f"{kind}Enable") == "1" and host and port:
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"          # an IPv6 address, as a URL writes it (#1149 review)
             urls.append(f"{scheme}://{host}:{port}")
     return list(dict.fromkeys(urls))
 
@@ -311,6 +329,9 @@ UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't
 #: challenge, so a client that sends credentials only when asked (git's default, curl --proxy-anyauth) sends them.
 NO_TOKEN = (407, "Proxy Authentication Required by Arslan's sandbox proxy")
 BAD_REQUEST = (400, "Bad Request: Arslan's sandbox proxy takes CONNECT and absolute plain-http requests")
+#: E16 review N3: a public IP address written another way (a trailing dot, a scope id), refused for its spelling alone
+#: (`net_pin._RespelledLiteral`). A 400, not DENIED: the destination isn't closed, and the plain form goes through.
+RESPELLED = (400, "Bad Request: Arslan's sandbox proxy takes an IP address only in its plain form")
 UNREACHABLE = (502, "Bad Gateway: Arslan's sandbox proxy could not resolve or reach the destination")
 BUSY = (503, "Service Unavailable: Arslan's sandbox proxy has too many open connections")
 _BASIC = re.compile(r"(?im)^proxy-authorization:[ \t]*basic[ \t]+([A-Za-z0-9+/=]+)[ \t]*\r?$")
@@ -354,6 +375,8 @@ def _answer(exc: Exception) -> tuple[int, str]:
         return UNREACHABLE
     if isinstance(exc, _InvalidHost):
         return BAD_REQUEST
+    if isinstance(exc, _RespelledLiteral):
+        return RESPELLED
     if isinstance(exc, _BlockedHost):                       # a local name, a non-public answer, fake-IP off :443
         return DENIED
     return BAD_REQUEST                                      # an unreadable request: a bad value, a short or long head
@@ -506,6 +529,7 @@ class LocalProxy:
                     host, port = _authority(target, None)
                     await self._judged(run, host)
                     remote, upstream = await self._open(host, port, None)
+                    net_policy.note_reached(run, host)            # beta.4 (item 7): its output came from the network
                     writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                     await writer.drain()
                     if run.unread:
@@ -544,6 +568,7 @@ class LocalProxy:
                         net_policy.note_closed(run, host, "body")
                         raise
                     remote, upstream = await self._open(host, port, head.encode("latin-1"))
+                    net_policy.note_reached(run, host)            # beta.4 (item 7)
                     if body is not None:
                         # #1104 review round 2: one request for a command Arslan can't read, then nothing more from
                         # it, whatever the upstream does with Connection: close (no pipelined second Host)
@@ -567,8 +592,11 @@ class LocalProxy:
                 asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
             if not established:
                 answer = _answer(exc)
-                if answer is DENIED and host and not isinstance(exc, _FakeIpOnlyHttps):    # a public name behind a
-                    _note_refused(host)                                                    # fake-IP TUN is no device
+                if answer is DENIED and host:
+                    fake_ip = isinstance(exc, _FakeIpOnlyHttps)
+                    net_policy.note_denied(run, host, "fake_ip" if fake_ip else "local")   # beta.4: for its note
+                    if not fake_ip:                                 # a public name behind a fake-IP TUN is no device
+                        _note_refused(host)
                 with suppress(OSError):
                     writer.write(_refusal(answer))
                     await writer.drain()
@@ -600,7 +628,7 @@ async def port() -> int | None:
     if _loop is not loop:
         _proxy, _loop, _starting = None, loop, asyncio.Lock()
     async with _starting:
-        taken = await asyncio.to_thread(lambda: system_loopback_ports(system_proxies()))
+        taken = await asyncio.to_thread(lambda: system_loopback_ports(system_proxies() or ()))
         if _proxy is not None and _proxy.port in taken:
             await _proxy.close()                 # a system proxy now has its number: move (excluded_ports)
             _proxy = None

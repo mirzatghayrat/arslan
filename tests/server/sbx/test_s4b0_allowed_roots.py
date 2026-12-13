@@ -190,7 +190,7 @@ def test_the_roots_are_tagged_allowed_and_not_in_scope(env):
 
 def test_no_allowed_roots_is_todays_profile_byte_for_byte(env):
     home, ws = env
-    today = _base_for(home, NetworkMode.NONE) + _shared_caches_read_only()      # rebuilt from its parts
+    today = _base_for(home, NetworkMode.NONE) + _shared_caches_read_only(ws)    # rebuilt from its parts
     assert command_sandbox.commands_profile(ws, offline=True) == today
     assert _profile(ws, ()) == today and _profile(ws, []) == today
 

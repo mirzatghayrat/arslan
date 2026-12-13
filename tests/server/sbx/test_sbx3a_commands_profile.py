@@ -71,7 +71,7 @@ def test_a_command_starts_under_the_same_profile(monkeypatch, tmp_path):
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
     prefix = command_sandbox.wrapper(tmp_path)
     assert prefix[:2] == [command_sandbox._SANDBOX_EXEC, "-f"] and len(prefix) == 3
-    assert read_profile(prefix) == command_sandbox.commands_profile(tmp_path)
+    assert read_profile(prefix) == command_sandbox.commands_profile(tmp_path, shared_tmp=True)   # D3: run_command's
     command_sandbox.remove_profile(command_sandbox.profile_path(prefix))
 
 
@@ -85,7 +85,7 @@ def test_the_writable_roots_are_tagged(tmp_path):
     from server.services import run_temp
     # SBX-5 §1c: the one cache a command writes is Arslan's own; the user's are read-only.
     assert {path for path, tag in tags.items() if tag == "shared_cache"} == {
-        str(command_sandbox._real(run_temp.cache("commands")))}
+        str(command_sandbox._real(run_temp.cache_area(tmp_path)))}
     assert not {str(command_sandbox._real(home / n)) for n in ("Library/Caches", ".cache", ".npm")} & set(tags)
     assert {r.path for r in roots if r.tag == "device"} == {      # v0.1.66: no ptys
         "/dev/null", "/dev/zero", "/dev/tty", "/dev/fd"}
@@ -127,37 +127,54 @@ def home(monkeypatch, tmp_path):
     return home
 
 
+def _own_cache(ws: Path) -> Path:
+    """#1190 (PR 2): the work folder's own area of the commands cache, which its profile leaves open."""
+    return next(Path(r.path) for r in command_sandbox.writable_roots(ws) if r.tag == "shared_cache")
+
+
 def _base_for(home, network, **kw):
     roots = command_sandbox.writable_roots(home / "ws")
     return sandbox_profile.default_deny_profile(
         [Path(r.path) for r in roots if r.tag != "device"],
         [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders()],
-        closed=command_sandbox.app_data(), network=network, terminals=False, **kw)
+        closed=command_sandbox.app_data(), network=network, terminals=False, own_cache=_own_cache(home / "ws"), **kw)
 
 
-def _shared_caches_read_only() -> str:
-    """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies."""
-    from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text
+def _shared_caches_read_only(ws: Path | None = None) -> str:
+    """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies, the launchd gap's, and
+    the Trash closed last (#1162)."""
+    from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text, startup_text
     # v0.1.66 (the launchd gap): then launchctl never starts (`command_sandbox.LAUNCHCTL`).
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
-            + RUN_LATER_TEXT + home_text() + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n')
+            + RUN_LATER_TEXT + home_text() + startup_text() + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
+            + trash_closed(_own_cache(ws) if ws is not None else None))
+
+
+def trash_closed(own_cache: Path | None = None) -> str:
+    """#1162: every preset's last three rules, the Trash closed to files, programs and sockets (`close_trash`); #1188:
+    just before them, verify's root closed; #1190: and the runs' and the server's temp roots (`close_private`)."""
+    rules = sandbox_profile.Profile("deny")
+    sandbox_profile.close_private(rules, own_cache=own_cache)
+    sandbox_profile.close_trash(rules)
+    return "".join(rules.text().splitlines(True)[2:])
 
 
 def test_the_commands_profile_starts_with_the_base_text(home):
     assert command_sandbox.commands_profile(home / "ws", offline=True) == (
-        _base_for(home, NetworkMode.NONE) + _shared_caches_read_only())
+        _base_for(home, NetworkMode.NONE) + _shared_caches_read_only(home / "ws"))
     online = command_sandbox.commands_profile(home / "ws", proxy_port=41000, bound_ports=[], system_proxies=[])
-    assert online == _base_for(home, NetworkMode.PROXY, proxy_port=41000) + _shared_caches_read_only()
+    assert online == _base_for(home, NetworkMode.PROXY, proxy_port=41000) + _shared_caches_read_only(home / "ws")
 
 
 def test_online_is_the_proxy_and_offline_is_none(home):
     online = command_sandbox.commands_profile(home / "ws", proxy_port=41000, bound_ports=[], system_proxies=[])
     offline = command_sandbox.commands_profile(home / "ws", offline=True)
     assert '(allow network-outbound (remote tcp "localhost:41000"))' in online   # SBX-6 retires D2's any-declared
-    assert '"*:*"' not in online and "mDNSResponder" not in online
+    assert 'remote tcp "*:*"' not in online and "mDNSResponder" not in online   # no other destination
     assert "(deny network*)" in offline and '"*:*"' not in offline
-    for text in (online, offline):
-        assert "(deny network-bind network-inbound)" in text                 # D1: listening stays denied
+    # #1266 (v0.1.66-beta.3) replaces D1: online it may listen, on IP (no destination); offline it may not
+    assert '(allow network-bind network-inbound (local ip "*:*"))' in online
+    assert "(deny network-bind network-inbound)" in offline and "(allow network-bind" not in offline
 
 
 def test_the_writable_devices_are_the_bases_and_other_apps_data_is_closed(home):
@@ -171,18 +188,22 @@ def test_the_writable_devices_are_the_bases_and_other_apps_data_is_closed(home):
         assert f'(subpath "{command_sandbox._real(home / name)}")' in closed, name
 
 
-def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_closed_again(home):
+def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_closed_again(home, monkeypatch):
     desk = home / "Desktop"
     for folder in ("Desktop/ws/.ssh", "Desktop/proj", "Library/Application Support/Arslan"):
         (home / folder).mkdir(parents=True)
     copy = home / "Library/Application Support/Arslan/out.txt"
     copy.write_text("x")
+    from server.services import tool_outputs              # #1156: a copy is a saved output, in their folder
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: copy.parent.resolve())
     text = command_sandbox.commands_profile(desk / "ws", closed=[desk], readable=[desk / "proj"], copies=[copy])
     base = _base_for(home, NetworkMode.NONE)
     assert not text.startswith(base)                        # the closed Desktop is part of the base's text
-    from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text
-    later = (RUN_LATER_TEXT + home_text().replace(os.path.realpath(home), "<H>")).splitlines()
+    from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text, startup_text
+    later = (RUN_LATER_TEXT + (home_text() + startup_text()).replace(os.path.realpath(home), "<H>")).splitlines()
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
+    assert text.endswith(trash_closed(_own_cache(desk / "ws")))     # #1162: the Trash, last; then what is checked below
+    shown = shown[:-len(trash_closed(_own_cache(desk / "ws")).splitlines())]       # #1188, #1190: the temp roots before it
     tail = shown[len(shown) - 6 - len(later):]
     assert tail[0] == '(allow file-read* file-write* file-map-executable (subpath "<H>/Desktop/ws"))'
     assert tail[1] == '(allow file-read* file-map-executable (subpath "<H>/Desktop/proj"))'
@@ -209,7 +230,8 @@ def test_a_closed_folder_with_nothing_inside_to_reopen_stays_closed(home):
     expected = sandbox_profile.default_deny_profile(
         [Path(r.path) for r in roots if r.tag != "device"],
         [*command_sandbox.default_protected(), *command_sandbox.cap6b_folders()],
-        closed=shut, network=NetworkMode.NONE, terminals=False) + _shared_caches_read_only()
+        closed=shut, network=NetworkMode.NONE, terminals=False,
+        own_cache=_own_cache(home / "ws")) + _shared_caches_read_only(home / "ws")
     assert command_sandbox.commands_profile(home / "ws", offline=True, closed=[desk]) == expected
     assert command_sandbox.commands_profile(home / "ws", offline=True, closed=[desk], readable=[other]) == expected
 
@@ -241,7 +263,8 @@ def test_the_commands_profile_resolves_links_and_closes_a_protected_file_as_a_li
     text = command_sandbox.commands_profile(home / "ws-link", offline=True)
     grant = next(line for line in text.splitlines() if line.startswith("(allow file-write* "))
     assert f'(subpath "{command_sandbox._real(home / "ws")}")' in grant
-    closing = [line for line in text.splitlines() if line.startswith("(deny file-read* file-write* ")][-1]
+    closing = [line for line in text.splitlines() if line.startswith("(deny file-read* file-write* ")
+               and line not in trash_closed()][-1]                       # #1162: the Trash lines come after
     assert f'(literal "{command_sandbox._real(key)}")' in closing
     assert f'(subpath "{command_sandbox._real(data)}")' in closing
     for name in ("ws-link", "key-link", "data-link"):
@@ -273,7 +296,7 @@ async def test_the_work_folder_the_devices_and_a_pty_still_work(tmp_path):
 
 @pytest.mark.macos
 @macos
-async def test_a_work_folder_inside_a_closed_folder_and_a_saved_copy_still_work(tmp_path):
+async def test_a_work_folder_inside_a_closed_folder_and_a_saved_copy_still_work(tmp_path, monkeypatch):
     """0.1.59 and S2a-1 piece 5 on the base: the base closes `closed` and the protected paths last, and 3a's
     rules after it reopen the work folder and the copy, under real seatbelt."""
     desk = tmp_path / "Desktop"
@@ -281,6 +304,8 @@ async def test_a_work_folder_inside_a_closed_folder_and_a_saved_copy_still_work(
     ws.mkdir(parents=True)
     copy = tmp_path / "saved-output.txt"
     copy.write_text("kept")
+    from server.services import tool_outputs              # #1156: a copy is a saved output, in their folder
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: tmp_path.resolve())
     result = await terminal_exec.run(f"echo hi > made.txt && cat made.txt '{copy}'", cwd=ws, sandbox=True,
                                      closed=[desk, tmp_path], copies=[copy])
     assert result["sandbox"] == "workspace" and result["ok"], result

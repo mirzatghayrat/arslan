@@ -1,6 +1,6 @@
 #!/bin/bash
 # SBX-M in one sitting (docs/plans/0164/SBX-M-runbook.md): the SBX-2 corpus on this Mac, then the
-# listener-refusal repeat loop, then a summary of ids, outcomes, versions and hashes.
+# listening repeat loop, then a summary of ids, outcomes, versions and hashes.
 #
 #   scripts/dev/sbx_m.sh                       # from the repository root, in Terminal
 #   SBX_M_LOOPS=50 scripts/dev/sbx_m.sh        # more loop runs (default 30)
@@ -66,11 +66,11 @@ if [[ "$CORPUS" == 1 ]]; then
   echo "corpus exit: ${PIPESTATUS[0]}, seconds: $SECONDS" >> "$OUT/preflight.txt"
 fi
 
-echo "== 2/2 the listener-refusal loop ($LOOPS runs)"
+echo "== 2/2 the listening loop ($LOOPS runs)"
 SECONDS=0
 for ((i = 1; i <= LOOPS; i++)); do
   run=$(printf '%03d' "$i")
-  if "$PY" -m pytest tests/server/sbx/test_sbx2_kernel.py -m sbx_mac -k listener_refusal -q -o xfail_strict=true \
+  if "$PY" -m pytest tests/server/sbx/test_sbx2_kernel.py -m sbx_mac -k listening_and_arslan_port -q -o xfail_strict=true \
       -p no:cacheprovider --junitxml="$OUT/loop/$run.xml" > "$OUT/loop/$run.txt" 2>&1; then
     printf '.'
   else

@@ -54,7 +54,7 @@ def test_a_declared_server_gets_the_proxy_port_and_loopback_minus_arslans_ports(
     for port in (7891, 8741):
         assert f'(deny network-outbound (remote tcp "localhost:{port}"))' in text, port
     assert '(deny network-outbound (remote tcp "localhost:41000"))' not in text
-    assert '"*:*"' not in text and "mDNSResponder" not in text and "trustd" not in text   # no other host, no DNS
+    assert 'remote tcp "*:*"' not in text and "mDNSResponder" not in text and "trustd" not in text   # no other host
     assert "(deny network*)" not in text
 
 
@@ -73,7 +73,8 @@ def test_an_undeclared_server_stays_offline_even_with_a_proxy_running(tmp_path, 
 def test_the_trust_service_comes_only_with_the_setting_and_the_proxy(tmp_path, ports):
     assert _TRUST not in _profile(tmp_path, proxy_port=41000)                     # off by default
     on = _profile(tmp_path, proxy_port=41000, trust_service=True)
-    assert _TRUST in on and on.count("(allow mach-lookup") == 2                   # FSEvents (closed again) and it
+    # FSEvents (closed again), dirhelper, the trust evaluation agent (online, v0.1.66-beta.4) and it
+    assert _TRUST in on and on.count("(allow mach-lookup") == 4
     assert _TRUST not in _profile(tmp_path, trust_service=True)                   # offline: never
     ports["bound"] = None
     assert _TRUST not in _profile(tmp_path, proxy_port=41000, trust_service=True)
@@ -103,25 +104,33 @@ def test_a_declared_server_is_told_only_arslans_proxy(tmp_path, ports):
     assert '(allow network-outbound (remote tcp "localhost:41000"))' in args[1]
 
 
-def test_wrap_closes_arslans_ports_and_this_macs_proxies_itself(tmp_path, ports):
+def test_wrap_closes_arslans_ports_and_this_macs_proxies_itself(tmp_path, ports, monkeypatch):
     """#771 review: started the product's way, a server's profile denies the ports Arslan listens on and every
     announced system proxy's loopback port, read by `wrap` (no caller passes them), so neither is a way round
     Arslan's proxy."""
     ports["system"] = ["http://127.0.0.1:7891", "socks5://someone:pw-for-this-test@[::1]:7892"]
+    reads, read = [], sandbox_proxy.system_proxies
+    monkeypatch.setattr(sandbox_proxy, "system_proxies", lambda: reads.append(1) or read())
     _, args, env, _ = _wrap(tmp_path, {"PATH": "/usr/bin"}, network=True, proxy_port=41000)
+    assert len(reads) == 1                 # #1149 round 2: `wrap` reads them once and hands them to `profile`
     for port in (8741, 7891, 7892):
         assert f'(deny network-outbound (remote tcp "localhost:{port}"))' in args[1], port
     assert '(allow network-outbound (remote tcp "localhost:41000"))' in args[1]
     assert "pw-for-this-test" not in json.dumps(env) + "".join(args)
 
 
-@pytest.mark.parametrize("sandbox,known", [({"network": False, "proxy_port": 41000}, True), ({"network": True}, True),
-                                           ({"network": True, "proxy_port": 41000}, False)],
-                         ids=["undeclared", "no-proxy", "ports-unknown"])
-def test_a_server_with_no_way_out_is_told_no_proxy(tmp_path, ports, sandbox, known):
-    if not known:
-        ports["bound"] = None              # #771 review: an unreadable port list is offline, never an empty one
+@pytest.mark.parametrize("sandbox,unknown", [({"network": False, "proxy_port": 41000}, None), ({"network": True}, None),
+                                             ({"network": True, "proxy_port": 41000}, "bound"),
+                                             ({"network": True, "proxy_port": 41000}, "system")],
+                         ids=["undeclared", "no-proxy", "ports-unknown", "proxies-unknown"])
+def test_a_server_with_no_way_out_is_told_no_proxy(tmp_path, ports, sandbox, unknown, monkeypatch):
+    if unknown:
+        ports[unknown] = None              # #771 review, #1149: an unreadable list is offline, never an empty one
+    reads = []
+    monkeypatch.setattr(sandbox_proxy, "system_proxies",
+                        lambda: reads.append(1) or (None if ports["system"] is None else list(ports["system"])))
     _, args, env, _ = _wrap(tmp_path, {"PATH": "/usr/bin"}, **sandbox)
+    assert len(reads) <= 1                 # #1149 round 2: read once, never again by `profile` after a failure
     assert not {*_PROXY_NAMES, "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"} & set(env)
     assert "(deny network*)" in args[1]
 

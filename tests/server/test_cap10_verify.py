@@ -128,6 +128,8 @@ def test_the_copy_links_dependency_folders_and_skips_caches(tmp_path):
     project_verify.copy_project(src, tmp_path / "copy")
     copy = tmp_path / "copy"
     assert (copy / "a.py").read_text() == "x" and (copy / "pkg" / "b.py").read_text() == "y"
+    # #1182: dependency folders are links to where they are, never carried into the copy (#1182 round 1, P2: a copy is
+    # readable to other commands, a link only where its target is)
     assert (copy / "node_modules").is_symlink() and (copy / "node_modules").resolve() == (src / "node_modules").resolve()
     assert (copy / ".git").is_symlink()
     assert not (copy / "pkg" / "__pycache__").exists() and not (copy / ".pytest_cache").exists()
@@ -207,7 +209,7 @@ async def test_it_runs_once_offline_in_the_sandbox_on_a_copy_with_no_card(tmp_pa
     run = runs[0]
     assert run["offline"] is True and run["sandbox"] is True and run["timeout_s"] == 60
     assert run["cwd"] != proj and proj not in run["cwd"].parents and "tests" in run["files"]
-    assert proj in run["readable"]                     # the linked folders are read where they are
+    assert run["readable"] == []          # #1182: in an ordinary place nothing of the original is granted
     assert not run["cwd"].exists()                     # the copy goes with the run
     assert (out["ok"], out["exit_code"], out["command"], out["network"]) == (True, 0, "python3 -m pytest -q -x", "off")
     assert "4 passed" in out["stdout_tail"]
@@ -238,9 +240,22 @@ async def test_the_network_is_a_card_for_this_run_only(tmp_path, runs, cards):
 
 
 async def test_an_allowed_network_the_profile_could_not_open_is_reported_off(tmp_path, runs, cards, monkeypatch):
-    monkeypatch.setattr(sandbox_proxy, "listening_ports", lambda: None)   # the profile then falls back to offline
+    """The runner says the run fell offline (Arslan's ports or, #1154 review P3-6, the Mac's proxies unknown): the
+    result follows it, not a reading of its own."""
+    ran = terminal_exec.run
+
+    async def fell(command, **kwargs):
+        return {**await ran(command, **kwargs), "fell_offline": True}
+    monkeypatch.setattr(terminal_exec, "run", fell)
     out = await _verify(_project(tmp_path), network=True)
-    assert runs[0]["offline"] is False and out["network"].startswith("off")
+    assert runs[0]["offline"] is False and out["network"].startswith("off") and "fell_offline" not in out
+
+
+async def test_an_allowed_network_the_runner_opened_is_reported_on(tmp_path, runs, cards, monkeypatch):
+    """No reading of its own: Arslan's ports unknown now, but the run went online (the runner didn't say otherwise)."""
+    monkeypatch.setattr(sandbox_proxy, "listening_ports", lambda: None)
+    out = await _verify(_project(tmp_path), network=True)
+    assert out["network"] == "on, this once"
 
 
 async def test_a_no_on_the_network_card_runs_nothing(tmp_path, runs, cards):

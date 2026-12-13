@@ -49,7 +49,9 @@ async def test_the_table_is_the_resident_tools_and_the_two_finders(mac_with_mcp)
             "list_my_capabilities", "web_search", "attach_file"} <= shown
     assert not {k for k in shown if k.startswith("mcp_")}
     assert {"schedule_task", "memory_note", "render_chart", "conversation_search", ISSUE,
-            "browser_open", "background_status", "stop_background_work"} <= reachable - shown
+            "browser_open"} <= reachable - shown
+    # beta.4 (toolcall): the agent's own state and a background job's status and stop take no search
+    assert {"my_status", "whats_new", "background_status", "stop_background_work"} <= shown
     assert not on_demand.OWN & reachable
 
 

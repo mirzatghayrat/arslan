@@ -12,7 +12,7 @@ Read this **only when the user asks for a designed or styled report or page** (f
 
 **How to output it (this matters):** the whole reply is the HTML document itself — it starts with `<!DOCTYPE html>` and ends with `</html>`, with **no explanatory text before it and no ```html code fence around it**. The client renders a preview / copy / download card only when the whole message starts with `<!DOCTYPE html>`; a fence or one extra sentence at the start breaks that and turns the reply back into a wall of code. (The fenced skeleton below is a reference for you; do not fence the real reply.)
 
-Everyday questions, short replies and chat stay plain text — do not over-trigger.
+Everyday questions, short replies and chat stay plain text — do not over-trigger. Asking for an analysis or an explanation is not asking for a report: "analyze this log", "explain this screenshot", "explain in detail what this says" — answer in the chat, however long, unless the user asks for a report, page or document.
 
 ## Decision Rules
 

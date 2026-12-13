@@ -308,7 +308,8 @@ async def test_the_executor_closes_the_folders_only_while_the_setting_is_off(tmp
     monkeypatch.setattr(workspace_paths, "green_roots", lambda: [docs])
 
     async def projects():
-        return [project]
+        from server.services import root_pin
+        return [root_pin.Pin(project, (0, 0))], []      # #1193: the recorded folders, and notes for any left out
     monkeypatch.setattr(executors, "_project_folders", projects)
     seen = []
 

@@ -135,17 +135,18 @@ async def test_a_hook_starts_in_a_session_of_its_own(monkeypatch, tmp_path):
 
 
 def test_gits_view_runs_with_no_terminal_in_a_session_of_its_own(monkeypatch, tmp_path):
-    """#1067 round 1 (on main before it): git_config_guard's `config --list --includes` runs in a profile with no
-    terminal, so an include naming /dev/ttysN reads none, and with no controlling terminal."""
-    from server.services import git_config_guard
+    """#1067 round 1 (on main before it): git_read's `config --list --includes` (the push card's readers; #1266 moved
+    them from git_config_guard) runs in a profile with no terminal, so an include naming /dev/ttysN reads none, and
+    with no controlling terminal."""
+    from server.services import git_read
     seen = []
 
     def popen(argv, **kw):
         seen.append((argv, kw))
         raise OSError("not started")
-    monkeypatch.setattr(git_config_guard.subprocess, "Popen", popen)
+    monkeypatch.setattr(git_read.subprocess, "Popen", popen)
     (tmp_path / ".git").mkdir()
-    git_config_guard._each([tmp_path / ".git"], ("config", "--list", "--includes"))
+    git_read._each([tmp_path / ".git"], ("config", "--list", "--includes"))
     [(argv, kw)] = seen
     assert kw["start_new_session"] is True
     assert _terminal_lines(argv[2]) == LINES

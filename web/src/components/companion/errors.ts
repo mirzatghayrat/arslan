@@ -6,6 +6,9 @@ export function companionError(error: unknown): string {
     if (taskKey) return taskKey;
     if (["credentials_not_memory", "credentials_not_project_metadata", "credentials_not_method_data"].includes(error.message)) return "companion.credentialError";
     if (error.message === "conversation_running") return "companion.runningSettings";
+    // #1193: a project folder the rule never records; the real path comes with it (`companionErrorParams`)
+    if (error.message === "project_folder_through_link") return "companion.folderThroughLink";
+    if (error.message === "project_folder_protected") return "companion.folderProtected";
     if (error.message.includes("version_conflict")) return "companion.conflict";
     if (error.message === "core_set_full") return "companion.coreSetFull";
     if (error.message === "style_reference_conflict") return "design.referenceConflict";
@@ -13,6 +16,12 @@ export function companionError(error: unknown): string {
     if (error.message.includes("confirmation") || error.message.includes("restricted")) return "companion.reviewRequired";
   }
   return "companion.failure";
+}
+
+/** The values a companion error's message shows (#1193: the real path a refused project folder leads to). */
+export function companionErrorParams(error: unknown): Record<string, string> | undefined {
+  const detail = error instanceof ApiError ? error.detail as { real?: unknown } | undefined : undefined;
+  return typeof detail?.real === "string" ? { real: detail.real } : undefined;
 }
 
 /** In the chat a refused turn is not an edit conflict: the last message was still running (0.1.59). */

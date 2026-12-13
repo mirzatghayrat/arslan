@@ -227,7 +227,8 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
 
       {tab === "files" && <div className="flex flex-col gap-2" data-testid="project-files">
         {!files?.folder && <Notice tone="info">{t("projectsUI.noFolder")}</Notice>}
-        {files?.folder && !files.exists && <Notice tone="warn">{t("projectsUI.missingFolder", { folder: files.folder })}</Notice>}
+        {files?.folder && !files.exists && !files.changed && <Notice tone="warn">{t("projectsUI.missingFolder", { folder: files.folder })}</Notice>}
+        {files?.folder && files.changed && <Notice tone="warn">{t("projectsUI.folderChanged")}</Notice>}
         {files?.exists && <>
           <span className="px-1 font-mono text-[12px] text-muted-foreground">{files.folder}</span>
           <ul className="overflow-hidden rounded-xl border border-border bg-background">

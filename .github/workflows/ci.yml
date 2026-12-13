@@ -49,6 +49,11 @@ jobs:
       - name: Install dependencies and the test environment
         uses: ./.github/workflows/backend-python
 
+      - name: Install ripgrep
+        # search_files uses ripgrep when the Mac has it; its real-rg tests skip without it. Every other test pins
+        # the walk (tests/server/conftest.py), so this changes no other result.
+        run: sudo apt-get install -y ripgrep
+
       - name: Ruff
         run: .venv/bin/ruff check server/ arslan/ tests/ scripts/
 

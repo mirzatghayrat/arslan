@@ -97,7 +97,7 @@ async def _builtin_rows() -> list[dict]:
                      uses=("read_file", "list_dir", "search_files", "attach_file", "write_file", "edit_file"),
                      detail=None if default_read else ("own_folder_only" if workspace is not None else None)))
     rows.append(_row("terminal", "on" if shell else "off", switch="setting",
-                     tools=("run_command",) if shell else (), uses=("run_command",)))
+                     tools=("run_command", "process") if shell else (), uses=("run_command", "process")))
     # In a thread: the status looks node and npm up on the user's PATH, which may wait for the login shell (#674).
     browser = await asyncio.to_thread(managed_browser.status)
     if agent_browser.offered(browser):

@@ -88,15 +88,15 @@ TOOLSETS: list[dict] = [
         "key": "second_brain",
         "name": "Second Brain",
         "description": "recall — search the user's memory; remember — write to it "
-                       "(append/supersede/mark_stale; deletes propose for human confirm).",
+                       "(append/supersede; marking stale and deleting are the user's, in Memory).",
         "tier": "safe",
         "status": "wired",
         "tools": [
             ("recall", "Search the user's memory (facts about them, learned notes) and their "
              "notes and materials; return active matches with provenance.", "safe", "wired"),
             ("remember", "Write to the user's memory: save a fact, a learned note or a preference, "
-             "supersede an outdated entry, or mark one stale. Deletes are proposed for the "
-             "user to confirm, not executed.", "safe", "wired"),
+             "or supersede an outdated entry. Marking stale and deleting are the user's, "
+             "in Memory.", "safe", "wired"),
             ("conversation_search", "Search earlier conversations and return original snippets "
              "with date and an in-app link (0.1.52).", "safe", "wired"),
             ("memory_note", "Edit the always-in-view memory by entry id: \"About you\" and Arslan's "
@@ -130,6 +130,7 @@ SKILLS: list[tuple[str, str, str, str, str, str]] = [
     # designed style is read only when the user asks for it. The index shows each description's first 100 characters.
     ("designed-html-report", "designed-html-report", "creative",
      "Designed HTML report: only when the user asks for a designed or styled page; else html-report.", _S, _REG),
+    # beta.4 (the user's T2, 2026-12-12) moves here with #1144: the condition leads the 100 characters the list shows.
     ("html-report", "html-report", "creative",
-     "Reports and HTML pages as one compact single-file page: the default (designed style on request).", _S, _REG),
+     "HTML report, only when the user asks for a report, page or document; compact by default.", _S, _REG),
 ]

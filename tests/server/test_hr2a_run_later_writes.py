@@ -519,6 +519,8 @@ async def test_the_run_later_card_stands_in_for_the_folders_card(db, tmp_path):
     chosen.mkdir()
     async with db_session.AsyncSessionLocal() as s:
         s.add(Setting(key="workspace_dir", value=str(chosen)))
+        # #1266 row 5: in the default mode undo covers the folder's card, so "Ask every step", where it still asks
+        s.add(Setting(key="default_permission_mode", value="ask"))
         await s.commit()
     folder_cards: list[str] = []
 

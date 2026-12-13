@@ -28,7 +28,7 @@ import re
 from pathlib import Path
 
 from server.orchestrator import untrusted
-from server.services import git_config_guard, shell_grammar, terminal_policy
+from server.services import git_read, shell_grammar, terminal_policy
 
 _SERVER = Path(__file__).resolve().parent.parent
 _TEXT_PATH = _SERVER / "resources/card-purposes.json"
@@ -703,7 +703,7 @@ def _summed(nodes: list[dict], depth: int, work: dict, once: dict[int, int] | No
 
 def shown(value):
     """HR-3, the one point where a typed url's credentials come off on their way to a card: its userinfo is removed
-    (`git_config_guard.without_credentials`: a `scheme://` url's `user:pass@`, a token alone, a plain ssh user; an
+    (`git_read.without_credentials`: a `scheme://` url's `user:pass@`, a token alone, a plain ssh user; an
     scp-like `user@host:path` stays as written), and nothing else changes. A str is a title's param, a list a touches
     row, and a reading is both: each text param of its purpose (an inner purpose's too) and each touches item, listed
     once. `summarize` returns every reading through it, whichever step read the line, so a reading added later can't
@@ -716,9 +716,9 @@ def shown(value):
     joined to it with its `//` collapsed, `_rebase`); the command as typed, which the Mac card shows whole; and in a
     reason or a label, a credential that isn't a url's userinfo (`shown_words`)."""
     if isinstance(value, str):
-        return git_config_guard.without_credentials(value)
+        return git_read.without_credentials(value)
     if isinstance(value, list):
-        return [git_config_guard.without_credentials(item) for item in value]
+        return [git_read.without_credentials(item) for item in value]
     return {**value, "purpose": _shown_purpose(value["purpose"]), "touches": _unique(shown(list(value["touches"])))}
 
 
@@ -830,7 +830,7 @@ def args_summary(args, limit: int = 200) -> str:
     can't be complete (an MCP tool's own keys, a nested argument, a file's content), and scrubbing a value that runs
     by a url heuristic let whoever wrote it pick the host the record showed. Not covered: credentials in a tool's
     arguments the credential screen doesn't recognise (a url's userinfo) show as typed, as before v0.1.66. On
-    `tool_loop`'s path `contains_credential_data` refuses a call with a recognised secret before its event is emitted;
+    `tool_loop`'s path `contains_secret_data` refuses a call with a recognised secret before its event is emitted;
     `tool_batch`'s four sites emit before `_admit` and have no such check, so there any credential shows. Follow-up: over every value of a record, it never names a host the
     command doesn't contact, and credentials in it are hidden."""
     return json.dumps(args, ensure_ascii=False)[:limit]
@@ -957,10 +957,7 @@ def phrase(shell: str, why: str = "", rules: str | list[str] | None = None, *, l
     git setting), or, for a line the reader understood but couldn't pin down, says it may."""
     facts = []
     s = dict(reading) if reading is not None else summarize(shell, outside=outside or unsandboxed)
-    # SMART-8: a delete card says how allow deletes (`delete_to_trash.card_mode`), so the phone's heading never
-    # reads the same for a move to the Trash and a permanent delete. Word for word with web `deleteMode`.
-    if delete_mode in ("trash", "protected") and s["purpose"]["key"] == "delete":
-        s["purpose"] = {**s["purpose"], "key": "toTrash"}
+    # A delete card says the delete is permanent ("permanent", or the sandbox's); v0.1.66 moves nothing to the Trash.
     if delete_mode in _DELETE_FACTS:
         facts.append(_say(lang, "fact", _DELETE_FACTS[delete_mode], {}))
     on_network = s["purpose"]["key"] == "overNetwork"              # the reading already says it uses the network
@@ -1034,7 +1031,7 @@ def frame_reading(frame: dict | None, shell: str) -> dict | None:
     return frame.get("summary") if frame and frame.get("pretty") == shell else None
 
 
-_DELETE_FACTS = {"protected": "ownFilesStay", "permanent": "permanent", "sandboxed": "permanentSandbox"}
+_DELETE_FACTS = {"permanent": "permanent", "sandboxed": "permanentSandbox"}
 
 
 def _cut(text: str, room: int) -> str:

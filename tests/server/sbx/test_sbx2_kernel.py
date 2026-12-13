@@ -257,7 +257,7 @@ assert lib.sandbox_check(os.getpid(), b'appleevent-send', flag) == 1
 @pytest.mark.macos
 @macos
 @pytest.mark.parametrize("mode", [NetworkMode.PROXY, NetworkMode.PORT_22])
-def test_listener_refusal_and_arslan_port_exclusion(sbx, mode):
+def test_listening_and_arslan_port_exclusion(sbx, mode):
     sbx.network = mode
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -285,10 +285,36 @@ with socket.socket(int(sys.argv[2])) as sock:
                                 probe="arslan-port-refusal-" + family.name)
             assert denied.returncode == 0, denied.stderr
             assert int(denied.stdout) in (errno.EPERM, errno.EACCES)
+    # #1266 (v0.1.66-beta.3): online, a command may listen on IP, as Claude Code's sandbox with `allowLocalBinding`;
+    # a Unix-socket bind stays refused. Offline still refuses every bind (`test_offline_refuses_every_bind`).
     result = sbx.python("""
 import errno, socket
 for family, hosts in ((socket.AF_INET, ('0.0.0.0', '127.0.0.1')),
                       (socket.AF_INET6, ('::', '::1'))):
+    for host in hosts:
+        with socket.socket(family) as server:
+            server.bind((host, 0))
+            server.listen(1)
+    with socket.socket(family) as server:
+        server.listen(1)  # an implicit bind
+with socket.socket(socket.AF_UNIX) as server:
+    try:
+        server.bind('u')  # relative: in the work folder
+    except OSError as exc:
+        assert exc.errno in (errno.EPERM, errno.EACCES), exc
+    else:
+        raise AssertionError('Unix-socket bind allowed')
+""", probe="listening")
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.macos
+@macos
+def test_offline_refuses_every_bind(sbx):
+    sbx.network = NetworkMode.NONE
+    result = sbx.python("""
+import errno, socket
+for family, hosts in ((socket.AF_INET, ('0.0.0.0', '127.0.0.1')), (socket.AF_INET6, ('::', '::1'))):
     for host in hosts:
         with socket.socket(family) as server:
             try:
@@ -304,7 +330,7 @@ for family, hosts in ((socket.AF_INET, ('0.0.0.0', '127.0.0.1')),
             assert exc.errno in (errno.EPERM, errno.EACCES), exc
         else:
             raise AssertionError('listen allowed')
-""", probe="listener-refusal")
+""", probe="offline-listener-refusal")
     assert result.returncode == 0, result.stderr
 
 

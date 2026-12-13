@@ -85,8 +85,8 @@ async def as_html(path: str = Query(min_length=1, max_length=4096)) -> dict:
     if sys.platform != "darwin":
         raise HTTPException(501, detail={"code": "macos_only"})
     try:
-        found, _ = await asyncio.to_thread(file_reader.read_bytes, path, await file_reader.roots())
-        return {"html": await file_reader.as_html(found)}
+        found, data = await asyncio.to_thread(file_reader.read_bytes, path, await file_reader.roots())
+        return {"html": await file_reader.as_html(found, data)}
     except NotReadable as exc:
         raise _err(exc) from exc
 
@@ -112,7 +112,11 @@ async def _open(args: list[str]) -> None:
 
 @router.post("/files/open")
 async def open_file(body: PathIn) -> dict:
-    """Open in the default app — only a readable file (the same boundary as reading)."""
+    """Open in the default app — only a readable file (the same boundary as reading).
+
+    #1195, not held: `open` takes a path, not a descriptor, so a folder on the way swapped for a link between this
+    check and the launch opens what the name leads to then. The app reads it as the user, on the user's screen; nothing
+    of it reaches the model, a provider or the phone (SECURITY.md)."""
     try:
         found, _ = await asyncio.to_thread(file_reader.resolve, body.path, await file_reader.roots())
     except NotReadable as exc:
@@ -144,9 +148,10 @@ async def home(conversation_id: str | None = Query(None, max_length=100), db: As
             row = await db.get(Project, ctx.project_id)
             if row is not None:
                 project = {"id": row.id, "name": row.name}
-                raw = (row.workspace_ref or "").strip()
-                if raw and Path(raw).expanduser().is_dir():
-                    folder = file_reader._home(Path(raw).expanduser().resolve())
+                from server.services import project_folders
+                found = await project_folders.folder(db, row)     # #1193: as the user chose it
+                if found is not None:
+                    folder = file_reader._home(found)
     if folder is None:
         ws = await settings_service.workspace_dir(db)
         folder = file_reader._home(ws.resolve()) if ws else None

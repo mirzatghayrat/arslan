@@ -1,6 +1,6 @@
 """HR-3: a card's title and touches row name no typed url's credentials. A `scheme://` url's userinfo (`user:pass@`, a
 token alone, a plain ssh user) comes off at one point on its way to a card, `card_purpose.shown`
-(`git_config_guard.without_credentials`): the reading `summarize` returns, whichever step read it (the frame's
+(`git_read.without_credentials`): the reading `summarize` returns, whichever step read it (the frame's
 `summary`: the Mac card's words and touches row; and the reading the title is made of, the phone's heading); the file
 or git setting a run-later fact names on the title; and what command_confirm puts on a touches row (the push card's
 lines, a delete card's targets). An scp-like `user@host:path` stays as written (an ssh login: that form has no

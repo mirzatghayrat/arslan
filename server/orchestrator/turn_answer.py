@@ -176,6 +176,9 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
                 await _not_verified(turn_text, links)
             else:
                 final_text = task_validation.failure_output(final_text, report, acceptance_runtime.spec.locale)
+    if not replaced and final_text == (resp.content or "").strip():
+        # T1b: the model's own answer, as the next turns replay it natively (turn_replay); a host-written one isn't.
+        state.final_reply = trajectory.assistant(final_text, continuation=own_continuation)
     if turn_text is not None and (streamed or turn_text.parts):
         turn_text.append(to_show)
         return {"final": turn_text.text, "escalation": None, "tool_trace": tool_trace,

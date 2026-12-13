@@ -160,7 +160,8 @@ def test_the_sandbox_reads_the_proxys_own_refusal_and_only_it():
     assert f"{status} {reason}" == DENIED_LINE
     run = {"sandbox": "workspace", "ok": False, "exit_code": 1, "stdout": ""}
     assert command_sandbox.proxy_refused({**run, "stderr": f"Tunnel connection failed: {status} {reason}"})
-    for status, reason in (sandbox_proxy.BAD_REQUEST, sandbox_proxy.UNREACHABLE, sandbox_proxy.BUSY):
+    for status, reason in (sandbox_proxy.BAD_REQUEST, sandbox_proxy.RESPELLED, sandbox_proxy.UNREACHABLE,
+                           sandbox_proxy.BUSY):
         assert status != 403
         assert not command_sandbox.proxy_refused({**run, "stderr": f"Tunnel connection failed: {status} {reason}"})
         assert not command_sandbox.proxy_refused({**run, "stderr": f"curl: (56) CONNECT tunnel failed, response {status}"})

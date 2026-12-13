@@ -127,7 +127,17 @@ async def create_project(body: ProjectInput, repo=Depends(_repository, scope="fu
     row = Project(id=str(uuid4()), owner_id=USER.owner_id, **_project_values(body))
     repo.db.add(row)
     await repo.db.flush()
-    return _project(row)
+    return {**_project(row), "folder_note": await _record_folder(repo, row, typed=True)}
+
+
+async def _record_folder(repo, row, *, typed: bool) -> str | None:
+    """#1193: the folder the user chose, recorded under the rule (`project_folders.record`). A path they typed now that
+    the rule refuses is refused with its real path (the save rolls back); otherwise a note says it isn't reopened."""
+    from server.services import project_folders
+    try:
+        return await project_folders.record(repo.db, row, typed=typed)
+    except project_folders.Refused as exc:
+        raise HTTPException(422, detail={"code": exc.code, "real": str(exc.real), "message": exc.why}) from None
 
 
 @router.put("/projects/{project_id}")
@@ -136,6 +146,7 @@ async def edit_project(project_id: str, body: ProjectEdit, repo=Depends(_reposit
     if row is None or row.owner_id != USER.owner_id:
         raise MemoryError("project_not_available")
     await _validate_collections(repo, body.project.collection_ids)
+    typed = (body.project.workspace_ref or "").strip() != (row.workspace_ref or "").strip()
     result = await repo.db.execute(update(Project).where(
         Project.id == project_id, Project.owner_id == USER.owner_id, Project.version == body.expected_version,
     ).values(**_project_values(body.project), status=body.status, version=body.expected_version + 1,
@@ -143,7 +154,9 @@ async def edit_project(project_id: str, body: ProjectEdit, repo=Depends(_reposit
     if result.rowcount != 1:
         raise MemoryError("project_version_conflict")
     await repo.db.refresh(row)
-    return _project(row)
+    # #1193: every save records the folder again under the rule (an un-archive, another field edited: never from the
+    # old record), and an archive removes the record
+    return {**_project(row), "folder_note": await _record_folder(repo, row, typed=typed)}
 
 
 class ConversationSettings(Contract):

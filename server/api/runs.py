@@ -766,9 +766,11 @@ class CheckpointRestoreIn(BaseModel):
     what: Literal["files", "conversation", "both"]
     #: S3b: the newest message the box showed; the conversation is taken back only if it hasn't moved on.
     last_message_id: int | None = None
-    #: v0.1.66: the paths the user unticked, left as they are (a move or `.git` whole); everything else that changed
-    #: while the turn ran goes back. None sent (an older client): everything, as before.
+    #: D1 (2026-12-12): what goes back is what the turn certainly wrote (checkpoints.CERTAIN), minus `keep` (those the
+    #: user unticked) plus `add` (other paths the user ticked: `.git`, or `dir/` for a large new folder's row); a move
+    #: or `.git` goes whole. Neither sent (an older client, the iPhone, a script): the certain paths only.
     keep: list[PickedPath] = Field(default_factory=list, max_length=5000)
+    add: list[PickedPath] = Field(default_factory=list, max_length=5000)
 
     @model_validator(mode="after")
     def _shown_range(self):
@@ -914,9 +916,9 @@ async def _repo_of(db: AsyncSession, conversation_id: str):
     ctx = await db.get(ConversationContext, conversation_id)
     if ctx is not None and ctx.project_id:
         project = await db.get(Project, ctx.project_id)
-        raw = (project.workspace_ref or "").strip() if project is not None else ""
-        if raw and Path(raw).expanduser().is_dir():
-            folder = Path(raw).expanduser().resolve()
+        if project is not None and (project.workspace_ref or "").strip():
+            from server.services import project_folders
+            folder = await project_folders.folder(db, project)      # #1193: as the user chose it
     if folder is None:
         ws = await settings_service.workspace_dir(db)
         folder = ws.resolve() if ws else None
@@ -979,7 +981,7 @@ async def _with_history(undone: dict) -> dict:
 
 
 def _refused(exc) -> HTTPException:
-    return HTTPException(404 if exc.code == "none" else 409,
+    return HTTPException(404 if exc.code == "none" else 400 if exc.code == "not_listed" else 409,
                          detail={"code": exc.code, "runs": getattr(exc, "runs", [])})
 
 
@@ -1000,13 +1002,14 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
         raise HTTPException(404, detail={"code": "none"})
     try:
         keep = [(one.folder, one.path) for one in body.keep]
+        add = [(one.folder, one.path) for one in body.add]
         if body.what == "files":
-            return await checkpoints.restore_files(run_id, keep)
+            return await checkpoints.restore_files(run_id, keep, add)
         if body.what == "conversation":
             return {"conversation": await _with_history(await turn_undo.undo(run_id, last=body.last_message_id))}
 
         async def files_first() -> dict:
-            out = await checkpoints.restore_files(run_id, keep)
+            out = await checkpoints.restore_files(run_id, keep, add)
             if any(r["failed"] or r.get("git") == "failed" for r in out["runs"]):
                 raise _FilesFailed(out)
             return out
@@ -1046,7 +1049,8 @@ async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDe
             task_tokens=run.task_tokens, status=run.status,
             overall_score=run.overall_score, overall_badge=run.overall_badge,
             model=run.model, provider=run.provider,
-            tokens_in=run.tokens_in, tokens_out=run.tokens_out,
+            # beta.4 (item 11): the whole input, cache included, where the run kept it (`Run.input_total`)
+            tokens_in=run.input_total if run.input_total is not None else run.tokens_in, tokens_out=run.tokens_out,
             tokens_estimated=run.tokens_estimated,
             error_kind=run.error_kind, error_text=run.error_text,
             system_prompt=run.system_prompt, injected_kb=run.injected_kb,

@@ -64,8 +64,8 @@ def test_ids_are_unique_and_every_row_names_a_layer():
     assert {"run-later/direct-forms", "run-later/click-lift", "run-later/never-auto"} <= later
 
 
-#: HR-1c: the check after each command, one row per thing it undoes or names (written out, not derived).
-POST_RUN_IDS = {"post-run/hooks-quarantine", "post-run/config-revert", "post-run/include-check"}
+#: The check after each command, one row per thing it does (written out, not derived).
+POST_RUN_IDS: set[str] = set()      # #1266 row 12: no check after each command
 
 
 @pytest.mark.timeout(600)
@@ -75,7 +75,6 @@ def test_the_post_run_rows_resolve_like_the_others():
     assert rows == list(hard_rules.POST_RUN)
     for row in rows:
         module, name = row.holder.split(":")
-        assert module == "server.services.git_config_guard"
         assert callable(getattr(importlib.import_module(module), name)), row.id
     assert hr.unresolved(rows, hr.collected(tuple(sorted({row.test.split("::")[0] for row in rows})))) == []
 
@@ -119,8 +118,9 @@ def test_a_removed_row_is_found():
 
 def test_a_stand_in_kind_or_a_removed_kind_row_is_found():
     assert _kind_gaps({*permissions.KINDS, STAND_IN}, hard_rules.NEVER_AUTO, hard_rules.MAY_AUTO_KINDS)[0] == {STAND_IN}
-    rows = [r for r in hard_rules.NEVER_AUTO if r.id != "outside"]
-    assert _kind_gaps(set(permissions.KINDS), rows, hard_rules.MAY_AUTO_KINDS)[0] == {"outside"}
+    # v0.1.66-beta.4: the "outside" row left with D2 (its kind is once only now); git_config's row stands in for it
+    rows = [r for r in hard_rules.NEVER_AUTO if r.id != "git-config"]
+    assert _kind_gaps(set(permissions.KINDS), rows, hard_rules.MAY_AUTO_KINDS)[0] == {"git_config"}
 
 
 @pytest.mark.timeout(600)

@@ -103,7 +103,12 @@ async def test_a_delete_in_the_runs_own_temp_folder_by_its_path(gate, monkeypatc
     """The run's temp folder and the commands cache, written as paths, count as the temp itself."""
     from server.services import execution_context, run_temp
     monkeypatch.setattr(run_temp, "folder", lambda key: tmp_path / "run-temp")
-    monkeypatch.setattr(run_temp, "cache", lambda preset: tmp_path / "commands-cache")
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: tmp_path / "commands-cache")
+    monkeypatch.setattr(run_temp, "is_lasting_area", lambda path: True)      # a lasting area (#1190 PR 2)
+
+    async def folder():                 # #1190 (PR 2): the cache is the work folder's own area, so it needs one
+        return tmp_path
+    monkeypatch.setattr(command_gate, "run_folder", folder)
     with execution_context.bind_run(7):
         for command in (f"rm -rf {tmp_path}/run-temp/x", f"rm -rf {tmp_path}/commands-cache/npm"):
             cards = []
@@ -230,13 +235,13 @@ class _Asker:
 async def test_a_routed_card_offers_this_time_only(execution_db, gate, routed):
     """The audit's property: a card reached by routing a rule offers no scope wider than that rule's own card (once-only
     for keychain-write and system-settings): no "In this conversation", which would store S4a's grant for every later
-    command. The model's own outside card keeps it (the control)."""
+    command. Since v0.1.66-beta.4 (D2) the model's own outside card is this time only too."""
     from server.services import command_confirm
     asker = _Asker()
     with permissions.asking_with(asker):
         await command_confirm.Confirmations("c-s1r1").command(ROUTERS["keychain-write"], [], sandbox="outside",
                                                              once=routed)
-    assert asker.frames[0]["options"] == (["once"] if routed else ["once", "conversation"])
+    assert asker.frames[0]["options"] == ["once"]
 
 
 def test_full_access_still_asks_on_a_routed_card():
@@ -256,8 +261,12 @@ def _note(stderr: str, **kw) -> str:
 @pytest.mark.parametrize("stderr", ["curl: (23) /tmp/x.json: Operation not permitted",
                                     "/bin/bash: /private/tmp/out.txt: Operation not permitted"])
 def test_a_refused_write_to_tmp_names_the_runs_own_temp_folder(stderr):
+    """v0.1.66-beta.4 (D3): /tmp and /var/tmp are writable in the sandbox, so the note no longer says /tmp is closed;
+    in plan mode's read-only sandbox it says only the run's temp folder is writable, not even /tmp."""
     note = _note(stderr)
-    assert "/tmp is closed in the sandbox" in note and "/var/zz-run-temp ($TMPDIR)" in note and "mktemp -d" in note
+    assert "/tmp is closed" not in note and "(/var/zz-run-temp, $TMPDIR), /tmp, /var/tmp" in note
+    plan = _note(stderr, read_only=True)
+    assert "not even /tmp" in plan and "/var/zz-run-temp" in plan
 
 
 @pytest.mark.parametrize("entry", [".config/gh", ".aws", ".kube", ".npmrc"])
@@ -381,14 +390,33 @@ async def test_a_temp_delete_is_go_only_for_one_name_with_no_trailing_slash(gate
     assert len(cards) == 1, command
 
 
-async def test_the_cache_path_written_out_follows_the_same_rule(gate, monkeypatch):
+async def test_the_cache_path_written_out_follows_the_same_rule(gate, monkeypatch, tmp_path):
     from server.services import run_temp
     cache = "/zz/arslan-cache/commands"
-    monkeypatch.setattr(run_temp, "cache", lambda preset: cache)
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: cache)
+    monkeypatch.setattr(run_temp, "is_lasting_area", lambda path: True)      # a lasting area (#1190 PR 2)
+
+    async def folder():                 # #1190 (PR 2): the cache is the work folder's own area, so it needs one
+        return tmp_path
+    monkeypatch.setattr(command_gate, "run_folder", folder)
     for command, cards_expected in ((f"rm -rf {cache}/x", 0), (f"rm -rf {cache}/x/", 1), (f"rm -rf {cache}/a/b", 1)):
         cards = []
         await _check(command, cards)
         assert len(cards) == cards_expected, command
+
+
+async def test_with_no_work_folder_a_delete_in_a_cache_keeps_its_card(gate, monkeypatch):
+    """#1190 (PR 2): the cache that goes without a card is the work folder's own area; with no work folder known there
+    is none, so a delete there keeps its card (closed)."""
+    from server.services import run_temp
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: "/zz/arslan-cache/commands")
+
+    async def folder():
+        return None
+    monkeypatch.setattr(command_gate, "run_folder", folder)
+    cards = []
+    await _check("rm -rf /zz/arslan-cache/commands/x", cards)
+    assert len(cards) == 1
 
 
 async def test_a_routed_card_names_a_part_arslan_cant_read(execution_db, gate):
@@ -414,7 +442,8 @@ CACHE = "/zz/arslan-cache/commands"
 def cache(monkeypatch, tmp_path):
     """The commands cache at a fixed path, and a real work folder (the reader follows `cd` out of it)."""
     from server.services import run_temp
-    monkeypatch.setattr(run_temp, "cache", lambda preset: CACHE)
+    monkeypatch.setattr(run_temp, "cache_area", lambda workspace, temp=None: CACHE)
+    monkeypatch.setattr(run_temp, "is_lasting_area", lambda path: True)      # a lasting area (#1190 PR 2)
     work = tmp_path / "work"
     work.mkdir()
 

@@ -56,4 +56,16 @@ describe('WorkspaceWriteCard', () => {
                                  onConfirm={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByTestId('wswrite-card').textContent).not.toBe(asWrite);
   });
+
+  it('#1266: a write undo can’t put back says so, in its own words, and an ordinary one doesn’t', () => {
+    const { rerender } = render(<WorkspaceWriteCard {...base} noUndo onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    const text = screen.getByTestId('wswrite-card').textContent ?? '';
+    expect(text).toContain('wswrite.noUndoLabel');
+    expect(screen.getByTestId('wswrite-no-undo').textContent).toBe('wswrite.noUndoBody');
+    expect(text).toContain('wswrite.action.replace · notes/plan.md');
+    expect(text).not.toContain('wswrite.label');
+    rerender(<WorkspaceWriteCard {...base} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.queryByTestId('wswrite-no-undo')).toBeNull();
+    expect(screen.getByTestId('wswrite-card').textContent).not.toContain('noUndo');
+  });
 });

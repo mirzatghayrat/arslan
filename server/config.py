@@ -186,6 +186,11 @@ def load_settings() -> Settings:
 
     # Effective secret: explicit ARSLAN_SECRET_KEY > persisted file > first-boot
     # auto-generation. See server.secret_bootstrap.
+    # #1214: server code started by a server that took these off its environment refuses rather than run with no key
+    # or with another one (`env_scrub.refuse_if_scrubbed`).
+    from server import env_scrub
+    env_scrub.refuse_if_scrubbed("ARSLAN_SECRET_KEY")
+    env_scrub.refuse_if_scrubbed("ARSLAN_API_TOKEN")
     secret_key = secret_bootstrap.bootstrap_secret_key(
         explicit=os.environ.get("ARSLAN_SECRET_KEY", ""),
         data_dir=data_dir,

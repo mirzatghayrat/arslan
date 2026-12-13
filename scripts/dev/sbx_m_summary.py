@@ -2,7 +2,7 @@
 
     python3 -I scripts/dev/sbx_m_summary.py <folder>      (scripts/dev/sbx_m.sh runs it at the end)
 
-Reads `results.xml` (the corpus), `loop/*.xml` (the listener-refusal loop) and `preflight.txt`, writes
+Reads `results.xml` (the corpus), `loop/*.xml` (the listening loop) and `preflight.txt`, writes
 `summary.md` next to them and prints three lines to paste back. The summary holds ids, pytest results,
 measurement outcomes, probe labels, errnos, return codes, versions and counts only. A failure's text can
 hold local paths or service output, so it is never copied, except an errno assertion such as
@@ -101,7 +101,7 @@ def corpus_section(rows: list) -> tuple:
 def loop_section(folder: pathlib.Path) -> tuple:
     runs = sorted(folder.glob("loop/*.xml"))
     if not runs:
-        return ["## The listener-refusal loop: not run"], "loop: not run"
+        return ["## The listening loop: not run"], "loop: not run"
     counts = collections.defaultdict(collections.Counter)
     failures = collections.defaultdict(list)
     empty = []
@@ -117,7 +117,7 @@ def loop_section(folder: pathlib.Path) -> tuple:
                 element = case.find("failure" if result == "failed" else "error")
                 first = ((element.get("message") or "") if element is not None else "").strip().split("\n")[0]
                 failures[node].append(f"{run.stem}: {first if ERRNO_ASSERTION.fullmatch(first) else result}")
-    lines = [f"## The listener-refusal loop: {len(runs)} runs", ""]
+    lines = [f"## The listening loop: {len(runs)} runs", ""]
     if empty:
         lines += [f"Runs with no results (pytest did not start, collect or finish): {', '.join(empty)}", ""]
     lines += ["| case | passed | failed | error | skipped | failed runs |", "|---|---|---|---|---|---|"]

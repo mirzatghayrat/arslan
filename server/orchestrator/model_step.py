@@ -179,16 +179,58 @@ def _refused_tool(a, sent: list[dict], text: str) -> str | None:
 _NAMES_IMAGE = re.compile(r"\bimages?\b", re.I)
 
 
+def _content_pictures(convo: list[dict]) -> bool:
+    """Whether a message's own content holds a picture (a pasted one, D4), as against a tool result's `_images`."""
+    return any(isinstance(m.get("content"), list) and any(isinstance(b, dict) and b.get("type") == "image"
+                                                          for b in m["content"]) for m in convo)
+
+
+def _drop_resent(convo: list[dict]) -> int:
+    """D4: the pictures of earlier turns sent again (`_resent`) taken out of their messages, whose text keeps naming
+    each one and where it is. In place; returns how many went."""
+    dropped = 0
+    for message in convo:
+        content = message.get("content")
+        if isinstance(content, list) and any(isinstance(b, dict) and b.get("_resent") for b in content):
+            kept = [b for b in content if not (isinstance(b, dict) and b.get("_resent"))]
+            dropped += len(content) - len(kept)
+            message["content"] = kept[0]["text"] if len(kept) == 1 and kept[0].get("type") == "text" else kept
+    return dropped
+
+
 async def _images_to_text(convo: list[dict], why: str = "this model cannot take images") -> int:
     """Tier 2 (spec §4.4, server/services/ocr_fallback.py): every screenshot in this turn becomes
-    the text macOS Vision reads off it, framed as untrusted like the window it came from.
+    the text macOS Vision reads off it, framed as untrusted like the window it came from. D4: so does every picture
+    in a message's own content (pasted on this turn or an earlier one); one saved with its conversation is read once
+    (the text is kept beside it, `pasted_images.cached_ocr`).
     In place; returns how many were read."""
     import asyncio
     import base64
-    from server.services import ocr_fallback
+    from server.services import ocr_fallback, ocr_vision, pasted_images
     ui_language, chosen = await ocr_fallback.current_ui_language(), await ocr_fallback.current_ocr_languages()
     read = 0
     for message in convo:
+        content = message.get("content")
+        if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "image" for b in content):
+            parts = []
+            for b in content:
+                if not (isinstance(b, dict) and b.get("type") == "image"):
+                    parts.append(b)
+                    continue
+                text = pasted_images.cached_ocr(b.get("_saved_path"))
+                if text is None:
+                    try:
+                        data = base64.b64decode(b["data"])
+                    except (KeyError, ValueError):
+                        continue
+                    text, status = await asyncio.to_thread(ocr_fallback.read_locally, data, ui_language=ui_language,
+                                                           chosen_languages=chosen)
+                    if status in (ocr_vision.OK, ocr_vision.NO_TEXT):
+                        pasted_images.keep_ocr(b.get("_saved_path"), text if status == ocr_vision.OK else "")
+                read += 1
+                parts.append({"type": "text", "text": f"[picture: {why}; the text this Mac read off it follows]\n"
+                                                      f"{wrap_external(text or '(no text could be read off it)')}"})
+            message["content"] = parts
         images = message.pop("_images", None)
         if not images:
             continue
@@ -442,6 +484,9 @@ async def _recover(call: _Call, exc) -> bool | None:
         # a rate limit or a bad key). Read them locally, remember this model, ask once more.
         state.images_read_locally = True
         _REFUSES_IMAGES.add(_model_key(a))
+        if _content_pictures(convo):        # D4: this conversation sends this model the text, not the pictures
+            from server.services import pasted_images
+            pasted_images.note_refused(call.conversation_id, pasted_images.model_key(a), True)
         await _images_to_text(convo)
         call.messages = call.build_messages()
         state.note("read screenshots as text (this model cannot take images)")
@@ -456,7 +501,14 @@ async def _recover(call: _Call, exc) -> bool | None:
         # image input", "image input is not supported", an over-size image). This turn's images are read as text once
         # instead of losing the turn; the model is not remembered, because it may well see (an over-size image).
         state.images_read_locally = True
-        await _images_to_text(convo, why="the request with it was refused")
+        # D4: pictures of earlier turns sent again are taken out (their lines stay, naming each one), and not sent to
+        # this model in this conversation again (`pasted_images.refused`): an over-size picture, or one this endpoint
+        # won't take, would otherwise fail every later turn's first request.
+        from server.services import pasted_images
+        if _drop_resent(convo):
+            pasted_images.note_refused(call.conversation_id, pasted_images.model_key(a), True)
+        if trajectory.image_count(convo):
+            await _images_to_text(convo, why="the request with it was refused")
         call.messages = call.build_messages()
         state.note("read images as text (the request with them was refused)")
     elif (exc.kind == "auth" and exc.status == 403 and _FORBIDDEN.search(f"{exc.excerpt} {exc}") and call.native
@@ -626,6 +678,14 @@ def _context_parts(system: str, schemas: list[dict] | None, convo: list[dict], c
             "context": max(0, estimate_tokens(content) - words),
             "history": size(history),
             "turn": words + size(after) + estimate_tokens(status)}
+
+
+def _rendered_tokens(messages: list[dict]) -> int:
+    """T1: `_rendered_size` in estimated tokens (context_budget.estimate_tokens), for the in-turn bound by the window."""
+    from arslan.context_budget import IMAGE_TOKEN_GUESS, estimate_tokens
+    kept = sum(estimate_tokens(m.get("content") or "") for m in messages if m.get("_status"))
+    return (estimate_tokens(json.dumps(trajectory.to_legacy(messages, images=False), ensure_ascii=False, default=str))
+            + IMAGE_TOKEN_GUESS * trajectory.image_count(messages) + kept)
 
 
 def _rendered_size(messages: list[dict]) -> int:

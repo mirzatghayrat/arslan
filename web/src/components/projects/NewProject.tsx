@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { companionApi, type Project, type ProjectInput, type ProjectTemplate } from "../../api/companion";
 import { projectsApi, type Level } from "../../api/projects";
 import { Button, Notice } from "../kit";
-import { companionError } from "../companion/errors";
+import { companionError, companionErrorParams } from "../companion/errors";
 import PlanEditor, { planIsValid } from "./PlanEditor";
 
 export const TEMPLATES: ProjectTemplate[] = ["game", "app", "website", "research", "writing", "video", "skill", "trip", "job", "other"];
@@ -32,6 +32,7 @@ export default function NewProject({ project, onDone, onCancel }: {
   const [drafting, setDrafting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorParams, setErrorParams] = useState<Record<string, string> | undefined>();
   const [refined, setRefined] = useState<"no" | "yes" | "failed">("no");
   const conditionTouched = useRef(false);
 
@@ -81,7 +82,7 @@ export default function NewProject({ project, onDone, onCancel }: {
       await projectsApi.savePlan(saved.id, 0, levels);
       onDone(saved.id);
     } catch (cause) {
-      setError(companionError(cause));
+      setError(companionError(cause)); setErrorParams(companionErrorParams(cause));
     } finally { setBusy(false); }
   }
 
@@ -123,7 +124,7 @@ export default function NewProject({ project, onDone, onCancel }: {
           {levels.length > 0 && <PlanEditor levels={levels} onChange={editLevels} />}
         </div>
       </div>
-      {error && <Notice tone="error">{t(error)}</Notice>}
+      {error && <Notice tone="error">{t(error, errorParams)}</Notice>}
       <footer className="flex justify-end gap-2">
         <Button onClick={onCancel} disabled={busy}>{t("projectsUI.cancel")}</Button>
         <Button tone="primary" onClick={() => void create()} disabled={!ready || busy} data-testid="new-project-create">

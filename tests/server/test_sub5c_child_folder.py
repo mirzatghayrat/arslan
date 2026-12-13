@@ -189,6 +189,9 @@ async def test_a_childs_outside_grant_or_the_sandbox_switch_doesnt_let_its_comma
     monkeypatch.setattr("server.orchestrator.tool_loop._get_adapter", lambda: model)
     kid = await _held(model)
     if lever == "outside grant":
+        # D2 (v0.1.66-beta.4): no stored grant lets a command out now; the lever is read as before (pre_d2.py)
+        from tests.server.pre_d2 import outside_grants_read_as_before_d2
+        outside_grants_read_as_before_d2(monkeypatch)
         await _grant_outside(kid, ROOT)
     model.hold[OUTLINE].set()
     await _wait(_settled, _SLOW)
@@ -329,11 +332,14 @@ def _turn(confirm_command=None):
 
 
 @pytest.mark.parametrize("names, commander", [((), True), (("kid",), False)], ids=["commander", "sub-session"])
-async def test_the_gate_never_lets_a_sub_sessions_command_out_under_its_grant(ws, unread, names, commander):  # noqa: F811
+async def test_the_gate_never_lets_a_sub_sessions_command_out_under_its_grant(ws, unread, names, commander,  # noqa: F811
+                                                                            monkeypatch):
     """Under the same grant: the commander's command runs outside, and an unread one asks (here nobody can be asked,
     so it is refused). The sub-session's runs in the sandbox, and an unread one runs offline there with no card, as for
     a conversation with no grant. Asked to leave the sandbox, it is refused."""
     from server.services import permissions, personal_context as pc, terminal_policy
+    from tests.server.pre_d2 import outside_grants_read_as_before_d2      # D2: the grant read as before (pre_d2.py)
+    outside_grants_read_as_before_d2(monkeypatch)
     await _grant_outside("sub-kid")
     with pc.bind(_ctx(names)), permissions.asking_with(_no_card):
         plan = await command_gate.check("run_command", {"command": "ls"}, _turn())
@@ -375,12 +381,12 @@ async def test_the_gate_keeps_a_sub_sessions_command_in_the_sandbox_when_it_is_s
 @pytest.mark.parametrize("names", [(), ("kid",)], ids=["commander", "sub-session"])
 async def test_the_executor_keeps_a_sub_sessions_command_in_its_folders_sandbox_whatever_the_loop_set(
         ws, monkeypatch, names):
-    """The loop let it out, bare, with its delete going to the Trash, and Desktop, Documents and Downloads closed: the
-    commander's delete goes to the Trash; the sub-session's command runs in the sandbox, in its folder, with the
+    """The loop let it out, bare, and Desktop, Documents and Downloads closed: the commander's commands run as the
+    loop set (v0.1.66: no delete goes to the Trash); the sub-session's command runs in the sandbox, in its folder, with the
     workspace still readable, and with no sandbox that can start it doesn't run. (The commander's sandbox flags under
     the same loop: the end-to-end test above.)"""
-    from server.services import delete_to_trash, permissions, personal_context as pc
-    ran, trashed = [], []
+    from server.services import permissions, personal_context as pc
+    ran = []
 
     async def run(command, **kw):
         ran.append(kw)
@@ -389,26 +395,23 @@ async def test_the_executor_keeps_a_sub_sessions_command_in_its_folders_sandbox_
     async def closed(db):
         return False
     monkeypatch.setattr(terminal_exec, "run", run)
-    monkeypatch.setattr(delete_to_trash, "move", lambda command, cwd: trashed.append(cwd) or {"ok": True})
     monkeypatch.setattr(settings_service, "default_read_enabled", closed)
-    tokens = (terminal_exec.OUTSIDE_SANDBOX.set(True), terminal_exec.UNWRAPPED.set(True),
-              delete_to_trash.TRASH.set(True))
+    tokens = (terminal_exec.OUTSIDE_SANDBOX.set(True), terminal_exec.UNWRAPPED.set(True))
     try:
         with pc.bind(_ctx(names)), permissions.asking_with(_no_card):
             assert (await _REAL["run_command"].execute({"command": "rm ../x"}))["ok"] is True
             monkeypatch.setattr(command_sandbox, "available", lambda: False)
             unconfined = await _REAL["run_command"].execute({"command": "ls"})
     finally:
-        delete_to_trash.TRASH.reset(tokens[2])
         terminal_exec.UNWRAPPED.reset(tokens[1])
         terminal_exec.OUTSIDE_SANDBOX.reset(tokens[0])
     if names:
         [only] = ran
         assert (only["cwd"], only["sandbox"], only["unwrapped"]) == (ws / "sub" / "kid", True, False)
-        assert ws in only["readable"] and trashed == []
+        assert ws in only["readable"]
         assert unconfined["executed"] is False and "the sandbox can't start here" in unconfined["error"]
-    else:                                   # the commander's delete goes to the Trash, both times
-        assert trashed == [ws, ws] and ran == []
+    else:                                   # the commander's commands run, outside the sandbox, as the loop set
+        assert [(r["cwd"], r["sandbox"]) for r in ran] == [(ws, False), (ws, False)]
 
 
 async def test_a_sub_sessions_job_whose_context_names_no_folder_gets_none_not_the_workspace(ws):

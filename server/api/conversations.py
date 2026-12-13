@@ -1,6 +1,7 @@
 """Conversation-scoped recap — runs + growth events merged into one timeline."""
 from __future__ import annotations
 
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -202,7 +203,7 @@ async def conversation_usage(conversation_id: str) -> ConversationUsageOut:
     (scope "spawn") + usage_ledger rows (answer/router/judge/…). Honesty: usd_total
     sums only priceable items (known-price model, non-estimated tokens) and is None
     when nothing was priceable; usd_partial says some tokens carry no USD figure."""
-    from server.api.usage import fetch_usage_items, item_usd
+    from server.api.usage import fetch_usage_items, item_cost
 
     items = await fetch_usage_items(conversation_id=conversation_id)
 
@@ -211,10 +212,11 @@ async def conversation_usage(conversation_id: str) -> ConversationUsageOut:
     usd_partial = False
     estimated_any = False
     by_scope: dict[str, dict] = {}
-    for scope, provider, model, tin, tout, est, total, _ts in items:
+    for item in items:
+        scope, provider, model, tin, tout, est, total, _ts = item
         tokens_total += total
         estimated_any = estimated_any or est
-        usd = item_usd(model, tin, tout, est, provider)
+        usd = item_cost(item)          # #1299: the row's own price by cache tier first
         s = by_scope.setdefault(scope, {"tokens_total": 0, "usd": None})
         s["tokens_total"] += total
         if usd is None:
@@ -271,6 +273,9 @@ async def delete_conversation(
             raise HTTPException(404, detail="not_found") from None
         raise HTTPException(409 if exc.code == "sub_sessions_running" else 422,
                             detail={"code": exc.code, **exc.extra}) from None
+    from server.services import background_tasks
+    for gone in ids:                # L6 (#1266): its background commands stop with it (Claude Code: the session ends)
+        await background_tasks.stop_conversation(gone)
     deleted: dict[str, int] = {}
     # Injected session — see list_conversations for why. With this endpoint on
     # the module global and the listing on the injection, the two talked to
@@ -289,6 +294,10 @@ async def delete_conversation(
     # Not removed: left a tombstone, which refuses the id from then on, also after a restart (`subs.tombstone`).
     deleted[ConversationContext.__tablename__] = await subs.tombstone(db, ids)
     await db.commit()
+    # D4: the pictures pasted into it, saved with it (server/services/pasted_images.py), go with its messages.
+    from server.services import pasted_images
+    for gone in ids:
+        await asyncio.to_thread(pasted_images.delete, gone)
     return {"ok": True, "deleted": deleted, **({"kept": kept} if kept else {})}
 
 
@@ -359,7 +368,8 @@ class PermissionModeIn(BaseModel):
 
 async def _permission_mode_out(db: AsyncSession, conversation_id: str) -> dict:
     """S5a: `own` (null = the default), `chosen` (own, or the default, narrowed by a parent for a sub-session), `mode`
-    (what applies now) and `fallback` (why "ask_risky" runs as "ask": sandbox_off | home_folder | no_checkpoint).
+    (what applies now), `fallback` (why "ask_risky" runs as "ask": sandbox_off | home_folder) and `undo_off` (#1266
+    row 3: undo can't save this folder, so its changes can't be undone; nothing asks more for it).
     SIDE-1 (#910 review): a side chat has no `own` or `previous`, whatever its row stores; `chosen` is its parent's."""
     from server.db.companion_models import ConversationContext
     from server.services import permissions, phone_ids, sub_sessions
@@ -367,7 +377,7 @@ async def _permission_mode_out(db: AsyncSession, conversation_id: str) -> dict:
     state = await permissions.mode_for(conversation_id)
     mine = row is not None and phone_ids.kind_of(conversation_id, row.kind) != sub_sessions.SIDE
     return {"own": row.permission_mode if mine else None, "chosen": state.chosen, "mode": state.mode,
-            "fallback": state.fallback, "previous": row.previous_mode if mine else None}
+            "fallback": state.fallback, "undo_off": state.undo_off, "previous": row.previous_mode if mine else None}
 
 
 def _checked_id(conversation_id: str) -> None:

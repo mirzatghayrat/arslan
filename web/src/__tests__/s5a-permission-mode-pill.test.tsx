@@ -127,7 +127,6 @@ describe("the fallback", () => {
   it.each([
     ["sandbox_off", "modes.reasonSandboxOff"],
     ["home_folder", "modes.reasonHomeFolder"],
-    ["no_checkpoint", "modes.reasonNoCheckpoint"],
   ] as const)("%s: the pill says 'for now' and the banner names why", async (fallback, reason) => {
     api.get.mockResolvedValue(state({ mode: "ask", fallback }));
     render(<Harness id="conv-1" />);
@@ -143,6 +142,58 @@ describe("the fallback", () => {
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
     expect(screen.queryByTestId("mode-fallback")).toBeNull();
+    expect(screen.queryByTestId("mode-undo-off")).toBeNull();
+  });
+
+  // #1266 row 3: undo that can't save the folder is one notice, and the mode stays as chosen (no "for now")
+  it.each(["ask_risky", "full_access"] as const)("%s with undo off: the mode stands and one notice says so",
+    async (mode) => {
+      api.get.mockResolvedValue(state({ chosen: mode, mode, undo_off: true }));
+      render(<Harness id="conv-1" />);
+      await waitFor(() => expect(screen.getByTestId("mode-undo-off").textContent).toContain("modes.undoOffBanner"));
+      expect(pill().textContent).not.toContain("modes.askForNow");
+      expect(screen.queryByTestId("mode-fallback")).toBeNull();
+    });
+
+  it.each(["plan", "ask"] as const)("%s shows no undo notice", async (mode) => {
+    api.get.mockResolvedValue(state({ chosen: mode, mode, undo_off: true }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByTestId("mode-undo-off")).toBeNull();
+  });
+});
+
+// #1266 (audit P2 on #1270): the server says mid-turn, before the change, that undo is off; the notice shows then,
+// not when the turn ends.
+describe("undo off, pushed mid-turn", () => {
+  it("shows the notice while the turn is still going, before any new answer to the mode GET", async () => {
+    api.get.mockResolvedValueOnce(state());
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
+    const later = deferred<ModeState>();
+    api.get.mockReturnValue(later.promise);                   // the asked-again GET never answers in this test
+    act(() => { useArslanStore.setState({ streaming: true }); });
+    act(() => { useArslanStore.getState().handleFrame({ type: "permission_mode_changed", undo_off: true }); });
+    expect(screen.getByTestId("mode-undo-off").textContent).toContain("modes.undoOffBanner");
+    expect(useArslanStore.getState().streaming).toBe(true);
+  });
+
+  it("and takes it away when undo is back", async () => {
+    api.get.mockResolvedValueOnce(state({ undo_off: true }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(screen.getByTestId("mode-undo-off")).toBeTruthy());
+    api.get.mockReturnValue(deferred<ModeState>().promise);
+    act(() => { useArslanStore.getState().handleFrame({ type: "permission_mode_changed", undo_off: false }); });
+    expect(screen.queryByTestId("mode-undo-off")).toBeNull();
+  });
+
+  it("asks the server again after the push", async () => {
+    api.get.mockResolvedValue(state());
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    act(() => { useArslanStore.getState().handleFrame({ type: "permission_mode_changed", undo_off: true }); });
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
   });
 });
 

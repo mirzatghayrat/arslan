@@ -31,8 +31,8 @@ import tempfile
 from pathlib import Path
 from arslan.aio import within
 from server.services import root_pin
-from server.services.sandbox_profile import (TTY_DEVICES, NetworkMode, Profile, default_deny_profile, literal, real,
-                                             subpath)
+from server.services.sandbox_profile import (TTY_DEVICES, NetworkMode, Profile, close_private, close_trash, default_deny_profile, literal,
+                                             real, subpath)
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +145,8 @@ def computation_profile(python: str, workspace: Path, references: Path | None = 
     for prefix in prefixes:
         reads.update({(prefix / "lib").resolve(), (prefix / "bin").resolve()})
     text = default_deny_profile([real(workspace)], readable=[*sorted(reads), real(workspace)],   # SBX-9: `real`,
-                                network=NetworkMode.NONE)                                    # so a pin holds
+                                network=NetworkMode.NONE,                                    # so a pin holds
+                                own_server=[workspace])         # #1190: its scratch, in the server's temp area
     rules = Profile("deny")
     # #666 review: the base opens what computation never had; closed again here, after it (the last rule wins),
     # so the base stays identical across presets. No terminal (tty devices, their ioctls, pseudo-ttys), no file
@@ -179,6 +180,8 @@ def computation_profile(python: str, workspace: Path, references: Path | None = 
     from server.services import command_sandbox
     rules.deny("file-read* file-write* file-map-executable",
                *(subpath(p) for p in command_sandbox.cap6b_folders()))
+    close_private(rules, own_server=[workspace])  # #1188, #1190: the per-user temp folder's roots, but its scratch
+    close_trash(rules)                      # #1162: last, after its own allows
     return text + "".join(rules.text().splitlines(True)[2:])         # its rules, without a second header
 
 
@@ -382,7 +385,7 @@ async def run_python(code: str, *, timeout_s: float = TIMEOUT_S,
         # Read-only references (PC-3 ②): copy CONTENT into references/. The REAL read-only
         # enforcement is the seatbelt deny rule below (applied to the realpath of this dir);
         # the 0o444/0o555 mode bits are belt-and-suspenders (advisory against the owner).
-        # Perms are restored in `finally` so cleanup (rmtree) still works.
+        # The cleanup (`_remove_scratch`) clears them through descriptors, never by path (#1225).
         ro_dir = tmp / "references"
         wrote_ro = False
         for fname, content in (read_only_files or {}).items():
@@ -498,15 +501,19 @@ async def run_python(code: str, *, timeout_s: float = TIMEOUT_S,
         return result
     finally:
         root_pin.release(pins)
-        # Restore write perms on the locked-down references/ so rmtree can clean it up
-        # (a 0o555 dir / 0o444 files would otherwise leak the tmpdir).
-        ro_dir = tmp / "references"
-        if not ro_dir.is_symlink() and ro_dir.is_dir():
-            try:
-                ro_dir.chmod(0o755)
-                for p in ro_dir.iterdir():
-                    if not p.is_symlink():
-                        p.chmod(0o644)
-            except OSError:
-                pass
-        shutil.rmtree(tmp, ignore_errors=True)
+        # #1225: nothing here by path. The scratch is the sandboxed code's to write, and what it left running can swap
+        # a link in after any check; `_remove_tree` clears the read-only references' modes through descriptors itself.
+        _remove_scratch(tmp)
+
+
+def _remove_scratch(tmp: Path) -> None:
+    """#1190: the run's scratch, its flags and ACLs cleared first, never following a link (`project_verify._remove_tree`):
+    the code it ran may set them there. What is left is logged; never raises (the tool's answer stands)."""
+    try:
+        from server.services.project_verify import _remove_tree
+        left = _remove_tree(tmp)
+    except Exception:  # noqa: BLE001 — the cleanup never fails the tool
+        logger.exception("run_python: its scratch %s couldn't be removed", tmp)
+        return
+    if left:
+        logger.warning("run_python: %d entries of its scratch %s couldn't be removed", left, tmp)

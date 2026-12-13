@@ -78,12 +78,18 @@ def run(binary: Path, runtime: Path):
             response = client.get("/api/v1/browser/status")
             response.raise_for_status()
             assert response.json()["ready"] is True, response.json()
-            before = set(Path("/tmp").glob("arslan-reader-*"))
+            # v0.1.66-beta.4: the reader's folder is in the server's own temp area (`server_temp`, in a root named
+            # arslan-s-<12 hex> beside its runs' root in the per-user temp folder), no longer in /tmp, which sandboxed
+            # commands may write since D3. Named here without importing the server (see `descendants`).
+            def reader_folders() -> set[Path]:
+                return set(temp.glob("arslan-s-*/*/arslan-reader-*"))
+
+            before, in_tmp = reader_folders(), set(Path("/tmp").glob("arslan-reader-*"))
             created = client.post("/api/v1/browser/sessions", json={"conversation_id": "frozen-reader-smoke"}, timeout=30)
             assert created.status_code == 201, created.status_code
             session_id = created.json()["session_id"]
-            profiles = set(Path("/tmp").glob("arslan-reader-*")) - before
-            assert profiles
+            profiles = reader_folders() - before
+            assert profiles and set(Path("/tmp").glob("arslan-reader-*")) == in_tmp, "a reader folder in /tmp"
             children = descendants(process.pid)
             assert children
 

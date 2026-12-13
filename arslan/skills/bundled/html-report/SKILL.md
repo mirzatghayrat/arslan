@@ -1,18 +1,18 @@
 ---
 name: html-report
-description: HTML report — reports, briefs, audits and other HTML pages come out as one compact single-file page (a short style block, a title, a table per finding). The default for every report or HTML page; the designed style (designed-html-report) only when the user asks for it.
-version: 0.1.0
+description: HTML report — only when the user asks for a report, page or document; reports, briefs, audits and other HTML pages come out as one compact single-file page (a short style block, a title, a table per finding). The default for every report or HTML page; the designed style (designed-html-report) only when the user asks for it.
+version: 0.1.1
 authors:
   - Arslan
 ---
 
 ## Trigger
 
-Use for any report, brief, audit, comparison, summary page or other HTML page the user asks for, in chat or as a file. This is the default; don't ask the user about style.
+Activate only when the user explicitly asks for a report, a page or a document — "make me an HTML report of …", a brief, an audit, a comparison, a write-up to save, forward or print — in chat or as a file. This template is the default style; don't ask the user about style.
 
 **How to output it in chat:** the whole reply is the HTML document itself. It starts with `<!DOCTYPE html>` and ends with `</html>`, with no text before it and no ```html code fence around it: the client shows a preview / copy / download card only when the whole message starts with `<!DOCTYPE html>`. When the task says to save a file, write the document to that file instead, and keep the reply short.
 
-Everyday questions and short answers stay plain text.
+Everyday questions, short replies and chat stay plain text — do not over-trigger. Asking for an analysis or an explanation is not asking for a report: "analyze this log", "explain this screenshot", "explain in detail what this says" — answer in the chat, however long, unless the user asks for a report, page or document.
 
 ## Who decides the style (first match wins)
 
