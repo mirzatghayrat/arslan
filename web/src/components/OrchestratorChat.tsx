@@ -91,7 +91,13 @@ function EarlierDrafts({ drafts }: { drafts?: Message['drafts'] }) {
 /** FMT1 (0.1.64): every frame moves lastStepAt. Read in the chat, that rendered the whole history once per token. */
 function TurnActivity({ steps, startedAt }: { steps: ToolStep[]; startedAt: number | null }) {
   const quietSince = useArslanStore((s) => s.lastStepAt);
-  return <LiveActivity steps={steps} startedAt={startedAt} quietSince={quietSince} />;
+  // v0.1.66 reply area (board Combined-1): a card this turn waits on turns the top row into "等你确认 · 已等 N 秒". A
+  // background job's card is not this turn's.
+  const waitingSince = useArslanStore((s) => [...s.pendingCommands, ...s.pendingWorkspaceWrites, ...s.pendingSchedules,
+    ...s.pendingActions, ...s.pendingCapabilities, ...s.pendingEnrollNodes]
+    .filter((p) => !(p as { background?: boolean }).background && typeof p.receivedAt === 'number')
+    .reduce<number | null>((a, p) => (a == null || p.receivedAt! < a ? p.receivedAt! : a), null));
+  return <LiveActivity steps={steps} startedAt={startedAt} quietSince={quietSince} waitingSince={waitingSince} />;
 }
 
 // Composer drafts by conversation — module scope so they outlive the component.

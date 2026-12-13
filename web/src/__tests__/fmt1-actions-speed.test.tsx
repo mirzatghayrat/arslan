@@ -349,7 +349,8 @@ describe('the chat while a reply streams', () => {
     now += 20;
     act(() => frame({ type: 'tool_call', tool: 'web_search', args_summary: '{}' }));
     expect(screen.queryByText('working.long')).toBeNull();
-    expect(screen.getByText('working.thinking')).toBeInTheDocument();
+    // v0.1.66 (board New-4): the running step's own sentence is now the top row's title
+    expect(screen.getByTestId('live-title')).toHaveTextContent('process.t_web_search');
   });
 });
 

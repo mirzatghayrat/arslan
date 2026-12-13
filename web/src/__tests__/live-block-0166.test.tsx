@@ -1,0 +1,150 @@
+/**
+ * v0.1.66 reply area (spec "0.1.66-final UI", section A and the Combined-1 waiting state): the running block (board New-4)
+ * and, while a card waits, the waiting row over the rail (board Combined-1).
+ * Every result word ("没成", "被沙盒拦下", "你确认过") comes from the program's record, never the model's text, and colour is
+ * never the only signal.
+ */
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k),
+    i18n: { resolvedLanguage: "en", language: "en" } }),
+}));
+
+import LiveActivity, { LIVE_LINES } from "../components/LiveActivity";
+import ReplyFooter from "../components/reply/ReplyFooter";
+import StepPill from "../components/reply/StepPill";
+import { StepSlotContext, type StepSlotInfo } from "../components/reply/stepSlot";
+import { useArslanStore, initialArslanState } from "../stores/arslanStore";
+import { fromSteps, summarize, type ProcessEntry } from "../lib/process";
+import { failReason, iconKindOf, kindsUsed, runningStepKey, toolsOf, ICON_KINDS } from "../lib/stepKinds";
+import { processMessages } from "../locales/process";
+import toolWords from "../lib/toolWords.json";
+import type { ToolStep } from "../api/client.types";
+
+const t = (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k);
+const step = (tool: string, status: ToolStep["status"], extra: Partial<ToolStep> = {}): ToolStep =>
+  ({ tool, argsSummary: "{}", status, ms: 3000, ...extra });
+const done = (n: number) => Array.from({ length: n }, (_, i) => step("read_file", "ok", { argsSummary: `{"path":"r${i}.md"}` }));
+
+function reduceMotion(on: boolean) {
+  window.matchMedia = vi.fn().mockImplementation((q: string) => ({ matches: on && q.includes("reduce"), media: q,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() })) as never;
+}
+
+beforeEach(() => { reduceMotion(false); useArslanStore.setState(initialArslanState(), true); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const run = (command: string, extra: Partial<ProcessEntry> = {}, detail: Record<string, unknown> = {}): ProcessEntry => ({
+  kind: "tool", tool: "run_command", status: "ok", ms: 1000, argsSummary: JSON.stringify({ command }),
+  detail: { view: "command", command, exit_code: 0, ...detail }, ...extra,
+});
+
+describe("the running block (New-4)", () => {
+  it("a turn just started is the top row alone: the dot matrix, a title, the time", () => {
+    render(<LiveActivity steps={[]} startedAt={Date.now()} />);
+    expect(screen.getByTestId("live-dots").querySelectorAll("i")).toHaveLength(9);
+    expect(screen.getByTestId("live-title")).toHaveTextContent("working.thinking");
+    expect(screen.queryByTestId("live-window")).toBeNull();
+    expect(screen.queryAllByTestId("live-line")).toHaveLength(0);
+  });
+
+  it("titles the top row with the running step, and says which step and how long", () => {
+    render(<LiveActivity steps={[...done(2), step("run_command", "running", { argsSummary: '{"command":"pandoc a.md"}' })]}
+      startedAt={Date.now() - 14_000} />);
+    expect(screen.getByTestId("live-title")).toHaveTextContent("process.t_run_command_x");
+    expect(screen.getByTestId("live-title").querySelector(".ra-sweep")).not.toBeNull();     // the light sweep
+    expect(screen.getByTestId("live-time")).toHaveTextContent('process.ra_stepOf:{"n":3,"time":"process.ra_sec:{\\"s\\":14}"}');
+  });
+
+  it.each([1, 2, 3])("shows %i finished step(s) as grey lines with their seconds, no fade", (n) => {
+    render(<LiveActivity steps={[...done(n), step("run_command", "running")]} startedAt={Date.now()} />);
+    const lines = screen.getAllByTestId("live-line");
+    expect(lines).toHaveLength(n);
+    expect(lines.every((l) => !l.hasAttribute("data-hidden"))).toBe(true);
+    expect(within(lines[0]).getByTestId("live-line-time")).toHaveTextContent('process.ra_sec:{"s":3}');
+    expect(screen.getByTestId("live-window")).toHaveStyle({ height: `${n * 28}px` });
+    expect(screen.queryByTestId("live-fade")).toBeNull();
+  });
+
+  it("holds three lines at most: the older one rolls up under the top fade", () => {
+    render(<LiveActivity steps={[...done(6), step("run_command", "running")]} startedAt={Date.now()} />);
+    const lines = screen.getAllByTestId("live-line");
+    expect(lines.filter((l) => !l.hasAttribute("data-hidden")).map((l) => l.textContent)).toEqual(
+      ["r3.md", "r4.md", "r5.md"].map((p) => expect.stringContaining(p)) as never);
+    expect(lines.filter((l) => l.hasAttribute("data-hidden"))).toHaveLength(1);           // rolling out above
+    expect(screen.getByTestId("live-window")).toHaveStyle({ height: `${LIVE_LINES * 28}px` });
+    expect(screen.getByTestId("live-fade")).toBeTruthy();
+    expect(screen.getByTestId("live-window").querySelector(".ra-roll")).not.toBeNull();
+  });
+
+  it("with reduced motion nothing moves and the title is plain text", () => {
+    reduceMotion(true);
+    render(<LiveActivity steps={[...done(4), step("run_command", "running")]} startedAt={Date.now()} />);
+    expect(screen.getByTestId("live-dots")).toHaveClass("ra-dots--still");
+    expect(screen.getByTestId("live-title").querySelector(".ra-sweep")).toBeNull();
+    expect(screen.getByTestId("live-window").querySelector(".ra-roll")).toBeNull();
+  });
+
+  it("marks a failed line with a named red ✕ and a sandbox-stopped one in amber, never colour alone", () => {
+    render(<LiveActivity steps={[step("run_command", "error"), step("run_command", "error", { sandboxDenied: true }),
+      step("read_file", "running")]} startedAt={Date.now()} />);
+    const marks = screen.getAllByTestId("live-line").map((l) => l.querySelector("[data-mark]")!);
+    expect(marks[0]).toHaveAttribute("aria-label", "process.stepFailed");
+    expect(marks[0]).toHaveTextContent("✕");
+    expect(marks[1]).toHaveAttribute("aria-label", "process.ra_tagSandbox");
+    expect(marks[1]).toHaveClass("text-warning");
+  });
+
+  it("a click opens the full list", () => {
+    render(<LiveActivity steps={[...done(2), step("run_command", "running")]} startedAt={Date.now()} />);
+    fireEvent.click(screen.getByTestId("live-window"));
+    expect(within(screen.getByTestId("live-full")).getAllByTestId("process-step")).toHaveLength(3);
+  });
+
+  it("a confirmed step says so in place of its seconds", () => {
+    render(<LiveActivity steps={[step("run_command", "ok", { confirmed: true }), step("read_file", "running")]} startedAt={Date.now()} />);
+    expect(screen.getByTestId("live-line-time")).toHaveTextContent("process.ra_tagConfirmed");
+  });
+});
+
+describe("the running block while a card waits (合 1)", () => {
+  const steps = [...done(4), step("run_command", "running", { call: 41 })];
+
+  it("the waiting row replaces the top row: amber clock, 等你确认, how long it has waited", () => {
+    render(<LiveActivity steps={steps} startedAt={Date.now() - 30_000} waitingSince={Date.now() - 12_000} />);
+    expect(screen.getByTestId("live-activity")).toHaveAttribute("data-state", "waiting");
+    expect(screen.getByTestId("live-title")).toHaveTextContent("process.ra_waiting");
+    expect(screen.getByTestId("live-time")).toHaveTextContent('process.ra_waited:{"time":"process.ra_sec:{\\"s\\":12}"}');
+    expect(screen.getByTestId("live-time")).toHaveClass("text-warning");
+    expect(screen.queryByTestId("live-dots")).toBeNull();
+  });
+
+  it("keeps the latest two steps on the rail and folds the rest as 前面 N 步, which opens", () => {
+    render(<LiveActivity steps={steps} startedAt={Date.now()} waitingSince={Date.now()} />);
+    expect(screen.getAllByTestId("process-step")).toHaveLength(2);
+    expect(screen.getByTestId("live-earlier")).toHaveTextContent('process.ra_earlier:{"count":3}');
+    fireEvent.click(screen.getByTestId("live-earlier"));
+    expect(screen.getAllByTestId("process-step")).toHaveLength(5);
+  });
+
+  it("draws the card U2 gives at its own step, by the step's key, with an amber ring as its dot", () => {
+    const seen: StepSlotInfo[] = [];
+    const slot = (info: StepSlotInfo) => { seen.push(info); return info.stepKey === "call:41" ? <div data-testid="the-card" /> : null; };
+    render(<StepSlotContext.Provider value={slot}>
+      <LiveActivity steps={steps} startedAt={Date.now()} waitingSince={Date.now()} /></StepSlotContext.Provider>);
+    const row = screen.getByTestId("the-card").closest("[data-testid=process-step]")!;
+    expect(row).toHaveAttribute("data-step-key", "call:41");
+    expect(row.querySelector("[data-dot]")).toHaveAttribute("data-dot", "card");
+    expect(seen.find((s) => s.stepKey === "call:41")).toMatchObject({ where: "live", status: "running", tool: "run_command" });
+    expect(runningStepKey(steps)).toBe("call:41");
+  });
+
+  it("goes back to the running state after the answer", () => {
+    const { rerender } = render(<LiveActivity steps={steps} startedAt={Date.now()} waitingSince={Date.now()} />);
+    rerender(<LiveActivity steps={steps} startedAt={Date.now()} waitingSince={null} />);
+    expect(screen.getByTestId("live-activity")).toHaveAttribute("data-state", "running");
+  });
+});
+
