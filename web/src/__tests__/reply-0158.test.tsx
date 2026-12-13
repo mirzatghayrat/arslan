@@ -73,7 +73,8 @@ describe("the store keeps what the footer needs", () => {
 function footerFor(liveOrReload: "live" | "reload") {
   if (liveOrReload === "live") liveTurn();
   else store().handleFrame({ type: "history", messages: [{ message_id: 11, role: "arslan", content: "Done.", spawn_id: null, run_id: 7,
-    process: { steps: 2, failed: 1, ms: 48000, usage: { tokens_in: 38200, tokens_out: 1900, tokens_total: 40100, estimated: false, usd: 0.004,
+    process: { steps: 2, failed: 1, ms: 48000, sandboxed: 0, tools: [{ tool: "web_search", failed: false, sandbox: false },
+      { tool: "run_command", failed: true, sandbox: false }], usage: { tokens_in: 38200, tokens_out: 1900, tokens_total: 40100, estimated: false, usd: 0.004,
       models: [{ model: "deepseek-v4-flash", provider: "deepseek" }] } } }] } as never);
   const msg = toUiMessages(store().items).find((m) => m.text === "Done.")!;
   return render(<ReplyFooter text={msg.text} process={msg.process!} latest onReplay={vi.fn()} />);
@@ -86,7 +87,10 @@ describe("the footer row", () => {
     const chip = screen.getByTestId("reply-steps");
     expect(chip).toHaveTextContent('process.steps:{"count":2}');
     expect(chip).toHaveTextContent('process.failed:{"count":1}');
-    expect(chip).toHaveTextContent("⚠");
+    // v0.1.66 (board New-5 variant 4): one icon per kind used, the failed kind ringed red, its words red too
+    const icons = within(chip).getByTestId("pill-icons").querySelectorAll("[data-kind]");
+    expect([...icons].map((i) => `${i.getAttribute("data-kind")}:${i.getAttribute("data-mark")}`)).toEqual(["web:ok", "command:failed"]);
+    expect(within(chip).getByTestId("pill-failed")).toHaveClass("text-danger");
     fireEvent.click(chip);
     const list = await screen.findByTestId("process-list");
     await waitFor(() => expect(runProcess).toHaveBeenCalledWith(7));
@@ -94,9 +98,8 @@ describe("the footer row", () => {
     const steps = within(list).getAllByTestId("process-step");
     expect(steps[0]).toHaveTextContent('process.t_web_search_x:{"x":"tide tables"}');
     fireEvent.click(within(steps[1]).getByRole("button"));
-    const detail = within(steps[1]).getByTestId("step-detail");
-    expect(detail).toHaveAttribute("data-view", "command");
-    expect(detail).toHaveTextContent("ls");
+    const detail = within(steps[1]).getByTestId("step-box");                // v0.1.66 (New-7): the command and its exit code
+    expect(within(detail).getByTestId("step-command")).toHaveTextContent("ls");
     expect(detail).toHaveTextContent('process.moreLines:{"count":3}');
     expect(detail.textContent).not.toContain('{"command"');                // never the call's JSON
     expect(within(list).queryByTestId("step-raw")).toBeNull();               // raw only when the server sends it
