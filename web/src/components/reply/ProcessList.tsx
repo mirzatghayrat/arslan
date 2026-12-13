@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../../api/client";
@@ -243,19 +243,30 @@ export function PlanStepSlots({ entries, runKey, where, children }: {
   rowKeys(entries, runKey).forEach((k, i) => { if (k) keys.set(entries[i], k); });
   return <PlanStepKeys.Provider value={{ keys, where }}>{children}</PlanStepKeys.Provider>;
 }
-/** The card that ended at this step, for its folded row (U2's FoldedCardRow, the owner's 12-14 wording): the latest one that
- *  ended and was drawn here. One drawn in the end block keeps its row there (never two rows); one still waiting has none. */
-export function answeredAt(records: Record<string, CardRecord>, stepKey: string | undefined): CardRecord | undefined {
-  if (!stepKey) return undefined;
-  let last: CardRecord | undefined;
-  for (const r of Object.values(records)) {
-    if (r.stepKey === stepKey && r.outcome && r.placedAt === "step" && (!last || r.seq > last.seq)) last = r;
-  }
-  return last;
+/** The cards that ended at this step, for their folded rows (U2's FoldedCardRow, the owner's 12-14 wording), in the order
+ *  they came: each keeps its own row. Only ones drawn here (one drawn in the end block keeps its row there, never two
+ *  rows) and only ended ones (a card still waiting has no row). */
+export function answeredAt(records: Record<string, CardRecord>, stepKey: string | undefined): CardRecord[] {
+  if (!stepKey) return [];
+  return Object.values(records).filter((r) => r.stepKey === stepKey && r.outcome && r.placedAt === "step")
+    .sort((a, b) => a.seq - b.seq);
 }
-/** Every step row's answered card (the rail's RailStep and a plan turn's StepLine): one helper for both. */
-export function useAnsweredAt(stepKey: string | undefined): CardRecord | undefined {
-  return useCardRecords((s) => answeredAt(s.records, stepKey));
+
+/** Proof a step never ran, never a card's outcome alone (a site's card can be declined at a command that then runs without
+ *  the grant and fails): refused before it ran (RL1), or a command with no exit code (live: the frame's `exit_code`; recorded:
+ *  its detail). Any other tool has no such proof, so it is never said not to have run. */
+export function neverRan(entry: ProcessEntry): boolean {
+  if (entry.refused) return true;
+  if (entry.tool !== "run_command" && entry.tool !== "ssh_run") return false;
+  const recorded = entry.detail as Record<string, unknown> | undefined;
+  const code = recorded ? recorded.exit_code : entry.exitCode;
+  return typeof code !== "number";
+}
+
+/** Every step row's answered cards (the rail's RailStep and a plan turn's StepLine): one helper for both. */
+export function useAnsweredAt(stepKey: string | undefined): CardRecord[] {
+  const records = useCardRecords((s) => s.records);
+  return useMemo(() => answeredAt(records, stepKey), [records, stepKey]);
 }
 
 /** One step line; finished ones open to their detail. */
@@ -282,7 +293,7 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
       </button>
       {open && <StepDetailView detail={entry.detail} raw={entry.raw} />}
       {card}
-      {answered && <FoldedCardRow record={answered} />}
+      {answered.map((r) => <FoldedCardRow key={r.callId} record={r} />)}
     </div>
   );
 }
@@ -372,11 +383,12 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
   const card = useStepSlot({ stepKey, tool: entry.tool, status: entry.status, where });
   const answered = useAnsweredAt(stepKey);
   const walled = sandboxStopped(entry);
-  // A card answered here says how it ended on its own row (with its scope), so the tag repeats neither the yes nor the
-  // "didn't run" a No or no answer caused; a command that ran after a yes and then failed still says it failed.
-  const refusedByCard = !!answered && answered.outcome !== "approved" && entry.status === "error";
+  // A card answered here says how it ended on its own row (with its scope), so the tag doesn't repeat the yes; and when
+  // a No or no answer kept the step from running (proof: neverRan), not the "didn't run" either. A step that ran and
+  // failed always says it failed, whatever its last card said; its dot follows the step's own status.
+  const refusedByCard = answered.some((r) => r.outcome !== "approved") && entry.status === "error" && neverRan(entry);
   const failed = entry.status === "error" && !walled && !refusedByCard;
-  const confirmed = !answered && entry.status === "ok" && (entry.confirmed || entry.waitMs != null);
+  const confirmed = !answered.length && entry.status === "ok" && (entry.confirmed || entry.waitMs != null);
   const reason = failReason(entry, t);
   const canOpen = !!entry.detail;
   const tone = card ? "card" : walled ? "sandbox" : failed || refusedByCard ? "error" : entry.status === "running" ? "running" : "ok";
@@ -400,7 +412,7 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
       {open && entry.detail && (entry.detail.view === "command" ? <CommandBox detail={entry.detail} />
         : <div className={`${box} font-sans`} data-testid="step-box"><StepDetailView detail={entry.detail} raw={entry.raw} /></div>)}
       {card}
-      {answered && <FoldedCardRow record={answered} />}
+      {answered.map((r) => <FoldedCardRow key={r.callId} record={r} />)}
     </div>
   );
 }

@@ -11,7 +11,7 @@ vi.mock("react-i18next", () => ({
 
 import ConversationStage from "../components/conversation/ConversationStage";
 import LiveActivity, { turnWaitingSince } from "../components/LiveActivity";
-import ProcessList, { Timeline, _resetProcessCache } from "../components/reply/ProcessList";
+import ProcessList, { Timeline, _resetProcessCache, neverRan } from "../components/reply/ProcessList";
 import { api } from "../api/client";
 import { fromSteps } from "../lib/process";
 import { runKeyOf } from "../lib/stepKinds";
@@ -511,48 +511,108 @@ describe("a plain turn's step keeps the answered card's folded row (owner 12-14 
     return <ConversationStage send={vi.fn()} conversationId="c1" temporary onOpenConversation={vi.fn()} onOpenModelSettings={vi.fn()}>
       {({ footer }) => <div>{children}{footer}</div>}</ConversationStage>;
   }
-  const ANSWERS: [string, (id: string) => void, string, "ok" | "error" | "refused"][] = [
-    ["approved here", () => { settle(); fireEvent.click(within(row("12/call:3")!).getByTestId("runcmd-run")); },
-      'kit.step.approvedWith:{"scope":"kit.step.scope.once"}', "ok"],
-    ["approved here, then the command failed", () => { settle(); fireEvent.click(within(row("12/call:3")!).getByTestId("runcmd-run")); },
-      'kit.step.approvedWith:{"scope":"kit.step.scope.once"}', "error"],
-    ["approved on the phone", (id) => frame({ type: "card_resolved", call_id: id, outcome: "approved", by: "phone" }), "kit.step.approvedByPhone", "ok"],
-    ["declined on the phone", (id) => frame({ type: "card_resolved", call_id: id, outcome: "declined", by: "phone" }), "kit.step.declinedByPhone", "refused"],
-    ["declined", (id) => frame({ type: "card_resolved", call_id: id, outcome: "declined", by: "mac" }), "kit.step.declined", "refused"],
-    ["expired", (id) => frame({ type: "card_resolved", call_id: id, outcome: "expired" }), "kit.step.expired", "refused"],
-  ];
-  it.each(ANSWERS)("%s: the step's row says how it ended, once, and its tag doesn't repeat it", (name, answer, words, ended) => {
-    const id = `plain-${name.replace(/\W+/g, "-")}`;
+  type Outcome = "approved here" | "approved on the phone" | "declined" | "declined on the phone" | "expired";
+  const WORDS: Record<Outcome, string> = {
+    "approved here": 'kit.step.approvedWith:{"scope":"kit.step.scope.once"}', "approved on the phone": "kit.step.approvedByPhone",
+    declined: "kit.step.declined", "declined on the phone": "kit.step.declinedByPhone", expired: "kit.step.expired",
+  };
+  const answer = (outcome: Outcome, id: string) => {
+    if (outcome === "approved here") {
+      settle();
+      fireEvent.click(within(document.querySelector<HTMLElement>(`[data-waiting-card="${id}"]`)!).getByTestId("runcmd-run"));
+    } else {
+      frame({ type: "card_resolved", call_id: id, outcome: outcome.startsWith("approved") ? "approved" : outcome.startsWith("declined") ? "declined" : "expired",
+        ...(outcome.endsWith("phone") ? { by: "phone" } : outcome === "declined" ? { by: "mac" } : {}) });
+    }
+  };
+  /** How the step ended: it ran and worked, it ran and failed (an exit code), or it never ran (no exit code). */
+  type End = "ran ok" | "ran and failed" | "never ran";
+  const end = (how: End) => frame({ type: "tool_result", tool: "run_command", ok: how === "ran ok", summary: "", call: 3,
+    ...(how === "never ran" ? {} : { exit_code: how === "ran ok" ? 0 : 1 }) });
+  const turn = (ids: string[], outcomes: Outcome[], how: End) => {
     useArslanStore.setState({ activeRunId: 12 });
     render(<Stage><List /></Stage>);
     frame({ type: "tool_call", tool: "read_file", args_summary: '{"path":"a"}', call: 2 });
     frame({ type: "tool_result", tool: "read_file", ok: true, summary: "", call: 2 });
     frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 3 });
-    frame(PUSH(id));
-    expect(within(row("12/call:3")!).queryByTestId("card-folded")).toBeNull();     // waiting: no row yet (never "expired")
-    answer(id);
-    frame({ type: "tool_result", tool: "run_command", ok: ended === "ok", summary: "", call: 3,
-      ...(ended === "refused" ? { refused: "declined" } : {}) });
+    ids.forEach((id, k) => {
+      frame(PUSH(id, k ? { network: true } : {}));
+      expect(within(row("12/call:3")!).queryAllByTestId("card-folded")).toHaveLength(k);   // a waiting card has no row
+      answer(outcomes[k], id);
+    });
+    end(how);
     frame({ type: "tool_call", tool: "read_file", args_summary: '{"path":"b"}', call: 4 });   // the turn moves on
-    const step = row("12/call:3")!;
-    expect(within(step).getByTestId("card-folded-result")).toHaveTextContent(words);
-    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);                   // not also in the end block
-    const tag = within(step).getByTestId("step-tag").textContent ?? "";
-    expect(tag).not.toContain("process.ra_tagConfirmed");                            // the row says it, with its scope
-    expect(tag).not.toContain("process.stepRefused");                                // the row says why it didn't run
-    if (ended === "error") expect(tag).toContain("process.ra_tagFailed");           // it ran and failed: both are true
-    if (ended === "refused") expect(tag).toBe("");                                   // it never ran: the row says why
-    expect(step).toHaveAttribute("data-state", ended === "ok" ? "ok" : "error");     // a step that didn't run is never green
+    return row("12/call:3")!;
+  };
+  const tagOf = (step: HTMLElement) => within(step).getByTestId("step-tag").textContent ?? "";
+
+  // The audit's single-card matrix: every outcome with every way the step can end. The tag never repeats the yes; it hides
+  // "没成" only when the step never ran and the card was not a yes; a step that ran and failed always says so; the dot
+  // follows the step's own status.
+  const OUTCOMES: Outcome[] = ["approved here", "approved on the phone", "declined", "declined on the phone", "expired"];
+  const ENDS: End[] = ["ran ok", "ran and failed", "never ran"];
+  it.each(OUTCOMES.flatMap((o) => ENDS.map((e) => [o, e] as const)))("%s, step %s: one row at the step, and a tag that agrees", (outcome, how) => {
+    const id = `one-${outcome}-${how}`.replace(/\W+/g, "-");
+    const step = turn([id], [outcome], how);
+    expect(within(step).getAllByTestId("card-folded-result").map((r) => r.textContent)).toEqual([WORDS[outcome]]);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);                  // not also in the end block
+    const tag = tagOf(step);
+    expect(tag).not.toContain("process.ra_tagConfirmed");
+    expect(tag).not.toContain("process.stepRefused");
+    const hidden = how === "never ran" && !outcome.startsWith("approved");
+    expect(tag).toBe(how === "ran ok" || hidden ? "" : "process.ra_tagFailed");
+    expect(step).toHaveAttribute("data-state", how === "ran ok" ? "ok" : "error");
   });
 
-  it("the latest card that ended at a step is the one its row tells", () => {
+  // Two cards ending at one step (a command's own card, then a site's card it asked for while it ran): each keeps its own
+  // row, in order, once.
+  const TWO: [Outcome, Outcome, End][] = [
+    ["approved here", "approved on the phone", "ran ok"],
+    ["approved here", "declined", "ran and failed"],
+    ["declined on the phone", "expired", "never ran"],
+    ["approved on the phone", "expired", "ran and failed"],
+  ];
+  it.each(TWO)("two cards (%s, then %s), step %s: both rows, in order", (first, second, how) => {
+    const ids = [`a-${first}-${second}`, `b-${first}-${second}`].map((x) => x.replace(/\W+/g, "-"));
+    const step = turn(ids, [first, second], how);
+    expect(within(step).getAllByTestId("card-folded").map((r) => r.dataset.call)).toEqual(ids);
+    expect(within(step).getAllByTestId("card-folded-result").map((r) => r.textContent)).toEqual([WORDS[first], WORDS[second]]);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(2);
+    expect(tagOf(step)).toBe(how === "ran and failed" ? "process.ra_tagFailed" : "");
+  });
+
+  it("a step the sandbox stopped keeps its sandbox tag beside the card's row", () => {
     useArslanStore.setState({ activeRunId: 12 });
     render(<Stage><List /></Stage>);
     frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 3 });
-    frame(PUSH("first"));
-    frame({ type: "card_resolved", call_id: "first", outcome: "declined", by: "mac" });
-    frame(PUSH("second"));
-    frame({ type: "card_resolved", call_id: "second", outcome: "approved", by: "phone" });
-    expect(within(row("12/call:3")!).getAllByTestId("card-folded-result").map((r) => r.textContent)).toEqual(["kit.step.approvedByPhone"]);
+    frame(PUSH("walled"));
+    answer("approved here", "walled");
+    frame({ type: "tool_result", tool: "run_command", ok: false, summary: "", call: 3, exit_code: 1, sandbox_denied: true });
+    const step = row("12/call:3")!;
+    expect(tagOf(step)).toBe("process.ra_tagSandbox");
+    expect(within(step).getByTestId("card-folded-result")).toHaveTextContent(WORDS["approved here"]);
+    expect(step).toHaveAttribute("data-state", "sandbox");
+  });
+
+  it("after a reload (no card records) a step reads as before: its recorded tags, no row", () => {
+    render(<Stage><Timeline runKey="12" entries={[
+      { kind: "tool", tool: "run_command", status: "ok", call: 3, waitMs: 4000, argsSummary: "{}", detail: { view: "command", command: "git push", exit_code: 0 } },
+      { kind: "tool", tool: "run_command", status: "error", call: 5, refused: "declined", argsSummary: "{}", detail: { view: "command", command: "rm -rf x" } },
+    ]} /></Stage>);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(0);
+    expect(tagOf(row("12/call:3")!)).toBe("process.ra_tagConfirmed");
+    expect(tagOf(row("12/call:5")!)).toBe("process.stepRefused");
+  });
+
+  it("the proof a step never ran: refused (RL1), or a command with no exit code; never another tool", () => {
+    const entry = (exit: number | undefined) => ({ kind: "tool" as const, tool: "run_command", status: "error" as const, call: 3,
+      argsSummary: "{}", detail: { view: "command", command: "git push", ...(exit === undefined ? {} : { exit_code: exit }) } });
+    expect(neverRan(entry(undefined))).toBe(true);
+    expect(neverRan(entry(1))).toBe(false);
+    expect(neverRan(entry(0))).toBe(false);
+    expect(neverRan({ ...entry(1), refused: "declined" })).toBe(true);
+    expect(neverRan({ kind: "tool", tool: "run_command", status: "error", argsSummary: "{}", exitCode: 1 })).toBe(false);   // live
+    expect(neverRan({ kind: "tool", tool: "run_command", status: "error", argsSummary: "{}" })).toBe(true);
+    expect(neverRan({ kind: "tool", tool: "web_search", status: "error", argsSummary: "{}" })).toBe(false);   // no proof: it may have run
   });
 });

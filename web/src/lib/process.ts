@@ -42,6 +42,8 @@ export interface ProcessEntry {
   call?: number;
   sandboxDenied?: boolean;
   confirmed?: boolean;
+  /** v0.1.66 reply area: a live command's exit code (a recorded one has it in `detail`): it ran. */
+  exitCode?: number;
 }
 
 export type ProcessItem = ProcessEntry | { kind: "group"; family: Family; entries: ProcessEntry[] };
@@ -199,7 +201,8 @@ export function fromSteps(steps: ToolStep[] | undefined): ProcessEntry[] {
     ? { kind: "note", text: s.text ?? "", status: "ok" }
     : { kind: "tool", tool: s.tool, status: s.status, ms: s.ms ?? null, argsSummary: s.argsSummary, summary: s.resultSummary,
         ...(s.plan ? { plan: s.plan } : {}), ...(typeof s.call === "number" ? { call: s.call } : {}),
-        ...(s.sandboxDenied ? { sandboxDenied: true } : {}), ...(s.confirmed ? { confirmed: true } : {}) });
+        ...(s.sandboxDenied ? { sandboxDenied: true } : {}), ...(s.confirmed ? { confirmed: true } : {}),
+        ...(typeof s.exitCode === "number" ? { exitCode: s.exitCode } : {}) });
 }
 
 /** The footer row from entries (live) — the same count the server gives a reloaded reply. */

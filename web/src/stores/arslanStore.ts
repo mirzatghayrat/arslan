@@ -818,6 +818,7 @@ function makeActions(set: SetState, get: GetState) {
               steps[i] = {
                 ...steps[i],
                 ...(frame.sandbox_denied ? { sandboxDenied: true } : {}),
+                ...(typeof frame.exit_code === "number" ? { exitCode: frame.exit_code } : {}),
                 ...(steps[i].startedAt ? { ms: Date.now() - steps[i].startedAt! } : {}),
                 status: frame.ok ? "ok" : "error",
                 resultSummary: frame.summary,

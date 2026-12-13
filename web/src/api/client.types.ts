@@ -350,6 +350,8 @@ export interface ToolStep {
   why?: string;
   /** v0.1.66 reply area: the sandbox stopped this command (its tool_result frame's `sandbox_denied`). */
   sandboxDenied?: boolean;
+  /** v0.1.66 reply area: a command's exit code (its tool_result frame's `exit_code`): it ran. */
+  exitCode?: number;
   /** v0.1.66 reply area: a card for this step was answered yes (set by the card's code): "你确认过" on its row. */
   confirmed?: boolean;
   /** SVG markup from a backend render_chart tool_result artifact. NEVER from LLM message text. */
@@ -927,6 +929,8 @@ export type ArslanServerMessage =
       /** v0.1.66 reply area: Arslan's serial for this call, and the sandbox stopped it. Older backends omit both. */
       call?: number;
       sandbox_denied?: boolean;
+      /** v0.1.66 reply area: a command that ran has its exit code; one a card's No or no answer kept from running has none. */
+      exit_code?: number;
       artifacts?: StoredArtifact[];
       /** v0.1.66 plan card: an accepted update_plan's whole list. */
       plan?: ToolStep["plan"];

@@ -72,7 +72,8 @@ function StepHost({ stepKey }: { stepKey: string }) {
 
 /**
  * The interface for U1's step rows (StepSlotContext's value): given a step, its card's slot when a card waits at it, else null (the
- * row keeps its own look). The step's "你确认过" after a yes is U1's, from `ToolStep.confirmed` (and `confirmedText`, the words).
+ * row keeps its own look). Once the card ends, the step row draws its FoldedCardRow, in the order the cards came (reply/ProcessList
+ * `answeredAt`, from the record: drawn at the step and ended).
  */
 export function useCardStepSlot(): (info: StepSlotInfo) => ReactNode {
   const records = useCardRecords((s) => s.records);
