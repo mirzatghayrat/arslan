@@ -516,7 +516,8 @@ def test_the_trust_service_is_off_by_default_and_on_only_in_proxy_mode(home):
     assert _TRUST not in command_sandbox.commands_profile(home / "ws", network=NetworkMode.PORT_22,
                                                           trust_service=True, **kw)
     text = command_sandbox.commands_profile(home / "ws", proxy_port=41000, trust_service=True, **kw)
-    assert text.count("(allow mach-lookup") == 2                        # FSEvents and the trust service, no more
+    # FSEvents, dirhelper, the trust evaluation agent (online, v0.1.66-beta.4) and the trust service, no more
+    assert text.count("(allow mach-lookup") == 4
 
 
 async def test_the_setting_is_read_and_passed_on(monkeypatch, tmp_path):
@@ -560,7 +561,11 @@ def test_a_failed_certificate_check_offers_the_card_and_names_the_setting(tmp_pa
     assert "Allow system certificate checks in the sandbox" in command_sandbox.note(tmp_path, trust=True)
     assert "trust service" not in command_sandbox.note(tmp_path)
     assert not command_sandbox.trust_check_failed({**result, "sandbox": "off"})
-    assert not command_sandbox.trust_check_failed({**result, "stderr": "curl: (60) SSL certificate problem"})
+    # v0.1.66-beta.4: curl's exit 60 reads as a failed certificate check too, but offers no card (the setting can't
+    # help curl, which checks through the agent open online already: tests/server/test_cmdenv_sandbox_truth.py)
+    curl = {**result, "stderr": "curl: (60) SSL certificate problem"}
+    assert command_sandbox.trust_check_failed(curl) and not command_sandbox.trust_service_failed(curl)
+    assert command_sandbox.trust_service_failed(result)
 
 
 # ── trusted local devices (default: the LAN stays refused) ──────────────────

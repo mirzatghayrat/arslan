@@ -194,8 +194,38 @@ async def test_through_the_outside_card_too(monkeypatch):
 
 
 async def test_in_the_sandbox_a_delete_outside_is_refused_in_one_step(monkeypatch):
-    ex, asked = await _run(monkeypatch, {"command": "rm -r /tmp/smart8-old"}, sandbox_on=True)
+    ex, asked = await _run(monkeypatch, {"command": "rm -r /opt/smart8-old"}, sandbox_on=True)
     assert asked == [] and ex.ran == []
+
+
+_DARWIN_ONLY = pytest.mark.skipif(sys.platform != "darwin", reason="/private/tmp is macOS's real /tmp")
+
+
+@pytest.mark.parametrize("target", ["/tmp/smart8-old", "/var/tmp/smart8-old",
+                                    pytest.param("/private/tmp/smart8-old", marks=_DARWIN_ONLY)])
+async def test_in_the_sandbox_a_delete_in_tmp_runs_as_a_write_there_would(monkeypatch, target):
+    """v0.1.66-beta.4 (D3): the sandbox lets a command write /tmp and /var/tmp, so a delete there is no longer refused
+    as outside the working folder when the command runs in the sandbox. Outside it (the setting off, or asking to
+    leave), the refusal stands as before."""
+    ex, asked = await _run(monkeypatch, {"command": f"rm -r {target}"}, sandbox_on=True)
+    assert ex.ran == [True]                 # through its card, as a delete in the working folder is
+    ex, asked = await _run(monkeypatch, {"command": f"rm -r {target}"}, sandbox_on=False)
+    assert asked == [] and ex.ran == []
+    ex, asked = await _run(monkeypatch, {"command": f"rm -r {target}"}, sandbox_on=True, available=False)
+    assert asked == [] and ex.ran == []
+    ex, asked = await _run(monkeypatch, {"command": f"rm -r {target}", "outside_sandbox": True, "why": "w"},
+                           sandbox_on=True)
+    assert asked == [] and ex.ran == []
+
+
+@pytest.mark.parametrize("command", ["defaults write com.example.zz key 1 && rm -rf /tmp/zz-gone/",
+                                     "launchctl load ~/Library/LaunchAgents/zz.plist; rm -r /var/tmp/zz-gone"])
+async def test_a_command_its_rules_send_out_of_the_sandbox_doesnt_count_tmp_as_inside(monkeypatch, command):
+    """The max review of #1303 (P2): an S1-R1 router rule (`defaults write`, a launchctl verb that acts) sends the
+    command to the outside card, so it runs outside after the click and /tmp is outside for it, as on main: refused in
+    one step, before any card, even with the click that would let it out."""
+    ex, asked = await _run(monkeypatch, {"command": command}, sandbox_on=True, click=True)
+    assert asked == [] and ex.ran == [], (asked, ex.ran)
 
 
 @pytest.mark.parametrize("command", ["ls | xargs rm", 'rm -rf "$D"', 'for f in *.tmp; do rm "$f"; done'])
@@ -549,6 +579,13 @@ async def test_round_2_rows_through_the_gate(monkeypatch, _work_folder, tmp_path
     (tmp_path / "outdir" / "victim").mkdir(parents=True)
     (_work_folder / "link").symlink_to(tmp_path / "outdir")
     ex, asked = await _run(monkeypatch, {"command": command}, sandbox_on=sandbox_on, click=True)
+    if sandbox_on and expect == "refused" and "/tmp/zz-" in command:
+        expect = "runs"         # v0.1.66-beta.4 (D3): in the sandbox /tmp is writable, so a delete there is not outside
+    # The same where pytest's base is itself in /tmp or /var/tmp (Linux CI, a Mac with TMPDIR there): the link leads
+    # into a folder the sandboxed command may write, so its delete runs there, as `rm -rf /tmp/zz-x` does.
+    shared = [Path(r.path) for r in command_sandbox.shared_tmp()]
+    if sandbox_on and command == "rm -rf link/../victim" and any(tmp_path.resolve().is_relative_to(p) for p in shared):
+        expect = "runs"
     if expect == "runs":
         assert ex.ran == [True], (command, asked)
     else:

@@ -292,7 +292,7 @@ describe("Changes after review (④参谋, PR 545)", () => {
     mount();
     fireEvent.click(await screen.findByTestId("overview-undo-12"));
     fireEvent.click(await screen.findByTestId("undo-files"));
-    await waitFor(() => expect(client.api.undoTurn).toHaveBeenCalledWith(12, "files", undefined, []));
+    await waitFor(() => expect(client.api.undoTurn).toHaveBeenCalledWith(12, "files", undefined, [], []));
     await waitFor(() => expect(files.changes.mock.calls.length).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(document.activeElement?.textContent).toBe("workbench.chH"));
   });

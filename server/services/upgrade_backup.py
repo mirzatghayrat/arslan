@@ -17,18 +17,39 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def check_space(database: Path) -> None:
+def check_space(database: Path, *, include_uploads: bool = True) -> None:
+    """Room for the backup: three times what it will hold, and 64 MiB. D4: the pasted pictures (`backup.OPTIONAL_DIRS`)
+    count only where the backup takes them: never for the upgrade backup (`include_uploads=False`), and for a regular
+    one only within the backup's limits (past them it skips the folder). A link among them is left out, as the backup
+    leaves it, never a refusal."""
     size = database.stat().st_size
     for name in backup.ASSET_DIRS:
+        optional = name in backup.OPTIONAL_DIRS
+        if optional and not include_uploads:
+            continue
         root = database.parent / name
         if root.is_symlink():
+            if optional:
+                continue
             raise ValueError("unsafe assets")
         if root.exists():
+            files = 0
+            folder = 0
             for path in root.rglob("*"):
                 if path.is_symlink():
+                    if optional:
+                        continue
                     raise ValueError("unsafe asset")
                 if path.is_file():
-                    size += path.stat().st_size
+                    one = path.stat().st_size
+                    if optional and one > backup.MAX_FILE:
+                        folder = None
+                        break
+                    files += 1
+                    folder += one
+            if optional and (folder is None or files > backup.MAX_FILES or folder > backup.MAX_TOTAL):
+                continue                    # the backup skips it (`backup.create`)
+            size += folder
     wal = database.with_name(database.name + "-wal")
     if wal.exists():
         size += wal.stat().st_size
@@ -51,11 +72,12 @@ def create(database: Path, previous: str, target: str) -> Path:
         directory = data / "backups"
         if directory.is_symlink():
             raise ValueError("unsafe backup directory")
-        check_space(database)
+        check_space(database, include_uploads=False)     # D4: the archive leaves the pictures out
         directory.mkdir(mode=0o700, exist_ok=True)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         destination = directory / f"upgrade-from-schema-{previous}-to-0.1.40-schema-{target}-{timestamp}-{uuid4().hex[:8]}.zip"
-        backup.create(data, destination, db_path=database)
+        # D4: no pasted pictures (migrations never touch them; a large folder must never stop the app's start)
+        backup.create(data, destination, db_path=database, include_uploads=False)
         # Only our automatic upgrade archives; never delete manual/user backups.
         archives = sorted((p for p in directory.glob("upgrade-from-schema-*-to-*-schema-*.zip")
                            if p.is_file() and not p.is_symlink()), key=lambda p: p.name)

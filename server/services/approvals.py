@@ -488,18 +488,13 @@ class JobConfirmations(Confirmations):
 
 
 async def runs_unsandboxed(conversation_id: str | None = None) -> bool:
-    """Whether a command run now would have no sandbox around it: the setting is off, seatbelt cannot
-    start (R4), or `conversation_id` has a stored grant to run its commands outside it (S4a). Only marks a
-    card for the island, so it reads the grant without a ledger row (`permissions.standing` writes one)."""
-    from server.db import session as db_session
+    """Whether a command run now would have no sandbox around it: the setting is off, or seatbelt cannot
+    start (R4). Only marks a card for the island. v0.1.66-beta.4 (D2): a conversation's stored grant to run its
+    commands outside the sandbox (S4a) no longer counts: none lets a command out any more (`permissions._ONCE_ONLY`).
+    `conversation_id` is kept for the callers."""
     from server.orchestrator.command_gate import _sandbox_enabled
-    from server.services import command_sandbox, permission_store
-    if not (await _sandbox_enabled() and command_sandbox.available()):
-        return True
-    if conversation_id is None:
-        return False
-    async with db_session.AsyncSessionLocal() as db:
-        return await permission_store.find_grant(db, conversation_id, None, "outside", "*") is not None
+    from server.services import command_sandbox
+    return not (await _sandbox_enabled() and command_sandbox.available())
 
 
 def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_all: bool = False,

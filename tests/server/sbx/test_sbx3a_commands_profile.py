@@ -71,7 +71,7 @@ def test_a_command_starts_under_the_same_profile(monkeypatch, tmp_path):
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
     prefix = command_sandbox.wrapper(tmp_path)
     assert prefix[:2] == [command_sandbox._SANDBOX_EXEC, "-f"] and len(prefix) == 3
-    assert read_profile(prefix) == command_sandbox.commands_profile(tmp_path)
+    assert read_profile(prefix) == command_sandbox.commands_profile(tmp_path, shared_tmp=True)   # D3: run_command's
     command_sandbox.remove_profile(command_sandbox.profile_path(prefix))
 
 
@@ -143,10 +143,10 @@ def _base_for(home, network, **kw):
 def _shared_caches_read_only(ws: Path | None = None) -> str:
     """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies, the launchd gap's, and
     the Trash closed last (#1162)."""
-    from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text
+    from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text, startup_text
     # v0.1.66 (the launchd gap): then launchctl never starts (`command_sandbox.LAUNCHCTL`).
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
-            + RUN_LATER_TEXT + home_text() + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
+            + RUN_LATER_TEXT + home_text() + startup_text() + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
             + trash_closed(_own_cache(ws) if ws is not None else None))
 
 
@@ -199,8 +199,8 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     text = command_sandbox.commands_profile(desk / "ws", closed=[desk], readable=[desk / "proj"], copies=[copy])
     base = _base_for(home, NetworkMode.NONE)
     assert not text.startswith(base)                        # the closed Desktop is part of the base's text
-    from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text
-    later = (RUN_LATER_TEXT + home_text().replace(os.path.realpath(home), "<H>")).splitlines()
+    from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text, startup_text
+    later = (RUN_LATER_TEXT + (home_text() + startup_text()).replace(os.path.realpath(home), "<H>")).splitlines()
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
     assert text.endswith(trash_closed(_own_cache(desk / "ws")))     # #1162: the Trash, last; then what is checked below
     shown = shown[:-len(trash_closed(_own_cache(desk / "ws")).splitlines())]       # #1188, #1190: the temp roots before it

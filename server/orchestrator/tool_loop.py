@@ -15,13 +15,14 @@ from server.orchestrator.answer_salvage import _CHAT_TIMEOUT_S
 from server.orchestrator import command_gate, on_demand, tool_execute, tool_gates, turn_answer, turn_context
 from server.orchestrator.command_gate import _scheduled_command_refused, refuses_commands
 from server.orchestrator.model_step import (
-    _SENT_IS_FINAL, _SchemaDrops, _context_parts, _hiding, _model_call, _rendered_size, _server_trims)
+    _SENT_IS_FINAL, _SchemaDrops, _context_parts, _hiding, _model_call, _rendered_size, _rendered_tokens,
+    _server_trims)
 from server.orchestrator.turn_stream import TextShown, _StepStream, _TurnText, _streams_answer
 from server.orchestrator.turn_state import (  # noqa: F401
     TOOL_TIMEOUT_S, ResolveTools, StepMode, StepReply, ToolTurn, TurnRequest, TurnState)
 from server.orchestrator.untrusted import GUARD_NOTE, wrap_external
 from server.registry import tool_defs
-from server.registry.executors import EXECUTORS, resolve_executor
+from server.registry.executors import EXECUTORS, resolve_executor  # noqa: F401 — tests patch tool_loop.EXECUTORS
 from server.services import card_purpose
 from server.services.llm_factory import build_adapter
 
@@ -174,7 +175,8 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     if web_feedback is not None:
         result, raw_payload = web_feedback
     else:
-        feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran")}    # `ran`: run_command's own window
+        # `ran`: run_command's own window; `net_reached`: its proxy's record, for the framing below (beta.4 item 7)
+        feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran", "net_reached")}
         raw_payload = json.dumps(feedback, ensure_ascii=False)
         from server.orchestrator import context_window
         limits = context_window.current()                  # v0.1.66 (7): by the turn's model, never below 8,000
@@ -197,16 +199,20 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
           # v0.1.66 plan card: an accepted plan, whole, for the window's live list (args_summary is cut at 200).
           # The Bridge reads only `tool` and `args_summary` from these frames, so the phone is unchanged.
           **({"plan": turn_plan.items_of(args)} if tool_key == "update_plan" and result.get("ok") else {})})
-    tool_trace.append({"tool": tool_key, "args": args, "result": result})
+    traced = {"tool": tool_key, "args": args, "result": result}
+    tool_trace.append(traced)
     run_trace.record(tool=tool_key, args=args, result=result,
                       ok=bool(result.get("ok")), error=result.get("error"), ms=None)
     from server.orchestrator import untrusted as _untrusted
     framed = (raw_payload if result.get("external") is False else wrap_external(raw_payload)
-              if _untrusted.from_the_web(tool_key, args) else _untrusted.wrap_tool_output(raw_payload))
+              if _untrusted.from_the_web(tool_key, args, result) else _untrusted.wrap_tool_output(raw_payload))
+    # T1: what the model was shown, framed as it was shown, for the next turns' history (turn_tools.results). Text only:
+    # a screenshot goes to the model with this result and nowhere else.
+    traced["sent"] = framed
     # S64-0c: a failure counts once the call reached the outside (an MCP server's error, a network command's
     # output on a non-zero exit); only a result that says it never left (`executed: False`) does not.
     reached = result.get("executed") is not False
-    if reached and (_untrusted.counts_as_external(tool_key, args)
+    if reached and (_untrusted.counts_as_external(tool_key, args, result)
                     or (tool_key in ("read_skill", "background_status", "find_tools")  # S64-0b/0c: per result
                         and result.get("external") is True)):
         _untrusted.mark_external(raw_payload)    # 0.1.52: this turn read outside content (NET-a: its sites, as read)
@@ -548,8 +554,9 @@ async def _admit(tool_key, args, assistant_content, budget, turn: ToolTurn) -> d
     await save("tool_admitted")
     # Screen before emitting argument previews or recording traces. The durable
     # task journal also screens, but that later boundary cannot protect UI/logs.
-    from arslan.companion.content_policy import contains_credential_data
-    if contains_credential_data(args):
+    # beta.4: values that look like secrets, not a label followed by prose or code (content_policy.contains_secret).
+    from arslan.companion.content_policy import contains_secret_data
+    if contains_secret_data(args):
         result = {"ok": False, "external": False, "code": "credentials_not_tool_data",
                   "error": "Credentials cannot be passed as ordinary tool arguments. Use an approved connection."}
         safe_call = json.dumps({"tool": tool_key, "args": {}}, ensure_ascii=False)
@@ -842,7 +849,11 @@ async def run_native(**kwargs) -> dict:
     from server.orchestrator import untrusted as _untrusted
     from server.services import tool_outputs
     seen = _untrusted.track_turn(request.conversation_id)
-    framed = _untrusted.outside_history(request.history)
+    from server.orchestrator import turn_tools
+    # T1: an earlier turn's tool results replayed in the history that came from outside (turn_tools.CARRIED_OUTSIDE)
+    framed = [*_untrusted.outside_history(request.history), *turn_tools.carried_outside(request.history)]
+    if turn_tools.carried_off_list(request.history):
+        _untrusted.mark_off_the_list()      # P2-B: the history replays a result of a call off INB2's allowlist
     if framed or _untrusted.context_from_outside(request.user_content):
         # S64-0b: a job's result framed as outside content, or a summary of one (NET-a: the framed texts' sites; a
         # summary's are recorded by the caller that has its text, `untrusted.outside_summary`, Codex round 1 F5)
@@ -861,6 +872,11 @@ async def run_native(**kwargs) -> dict:
         result = await _run_native(request, state)
         if isinstance(result, dict):
             result["external_seen"] = _untrusted.external_seen()
+            # T1b: the turn's native messages for the next turns' replay (None where it can't be replayed)
+            from server.orchestrator import turn_replay
+            result["native_turn"] = (await turn_replay.capture(
+                request, state, outside=result["external_seen"], known_local=_untrusted.known_local())
+                if result.get("final") and not result.get("escalation") else None)
             _learn_after(request, state, result)
         return result
     except BudgetExceeded as stopped:
@@ -1014,7 +1030,8 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     if stream_without_tools:
         if wired or allow_escalation:
             raise ValueError("plain streaming requires an explicitly empty tool set")
-        conversation, compacted = bounded_history(list(history) + [{"role": "user", "content": user_content}])
+        from server.orchestrator import turn_replay
+        conversation, compacted = bounded_history(turn_replay.plain(history) + [{"role": "user", "content": user_content}])
         pieces = []
         # Partial streams are never replayed automatically. Provider admission,
         # cancellation and the enclosing task-wide timeout are the same boundary.
@@ -1045,7 +1062,18 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     # handled call. It is rendered per request (_render_request); compaction
     # evicts whole call groups.
     current_request = trajectory.request(user_content)
-    convo: list[dict] = list(history) + [current_request]
+    # T1b: earlier turns natively where this model ran them and their receipt is current, else as text (turn_replay);
+    # a turn sent natively carries what it took in, so this one starts marked as that one ended
+    from server.orchestrator import turn_replay
+    history = await turn_replay.current(history, request.turn_receipt)
+    outside, off_list, outside_text = turn_replay.marks(history, a)
+    if outside or off_list:
+        from server.orchestrator import untrusted as _untrusted
+        if outside:
+            _untrusted.mark_external(outside_text)
+        if off_list:
+            _untrusted.mark_off_the_list()
+    convo: list[dict] = turn_replay.expand(history, a) + [current_request]
     # 0.1.52 S5: practices learned before that match this request ride in the status
     # block (never the system prompt). Host turns only; recall applies memory's permissions.
     lesson_notes: list[str] = []
@@ -1098,28 +1126,6 @@ def _tool_turn(request: TurnRequest, state: TurnState) -> ToolTurn:
                     mcp_fail_counts=state.mcp_fail_counts, mcp_hint_logged=state.mcp_hint_logged,
                     conversation_id=request.conversation_id, log_events=request.log_events, caller=request.caller,
                     turn_adapter=state.adapter, resolve_callable=state.resolve_callable)
-
-
-async def _presearch(request: TurnRequest, state: TurnState) -> None:
-    """A turn with `force_tools` may search first, through `_run_tool` as any call does. What it records is the
-    first request's newest feedback (`state.pending_feedback`)."""
-    user_content, force_tools, conversation_id = request.user_content, request.force_tools, request.conversation_id
-    wired_keys, policy, convo = state.wired_keys, state.policy, state.convo
-    unseen_start = len(convo)
-    # Deterministic pre-search uses the same admission and progress boundaries.
-    if force_tools and "web_search" in wired_keys and "web_search" in EXECUTORS:
-        from server.services import tool_intent
-        try:
-            intent = await tool_intent.classify(user_content, sorted(wired_keys), conversation_id=conversation_id)
-        except Exception:  # noqa: BLE001
-            intent = None
-        if intent is not None and intent.needs and intent.tool == "web_search":
-            q = (intent.query or user_content)[:400]
-            result = await _run_tool("web_search", {"query": q},
-                                     json.dumps({"tool": "web_search", "args": {"query": q}}, ensure_ascii=False),
-                                     _tool_turn(request, state))
-            policy.observe("web_search", {"query": q}, result)
-    state.pending_feedback = len(convo) - unseen_start
 
 
 def _step_mode(request: TurnRequest, state: TurnState, step: int) -> StepMode:
@@ -1243,6 +1249,30 @@ def _add_evidence(request: TurnRequest, state: TurnState, notes: list[str], at: 
         notes.insert(at, EVIDENCE_RULES)
 
 
+def _in_turn_tokens(state: TurnState, *, floor: int) -> tuple[int, int] | None:
+    """T1 (2026-12-12): where the provider doesn't clear old results itself, the in-turn history's bound and what it is
+    trimmed to, in estimated tokens, by the model's window, as Claude's context editing is
+    (model_windows.in_turn_trigger, clear_at_least): the history goes only near the window, and a lot of it at once,
+    so the provider's prefix cache breaks once per chunk (K4a). The system prompt and the tools are counted in.
+
+    None where that bound would be below today's in characters (`floor`: a local server's 8k window, an unknown model's
+    32k): those keep today's character bound exactly. Estimated tokens never exceed characters, so the token bound,
+    never below `floor`, keeps at least what the character bound kept."""
+    from arslan.context_budget import estimate_tokens
+    from arslan.llm import model_windows
+    from server.orchestrator import memory
+    try:
+        window = memory._window_of(state.adapter)[0]
+    except Exception:  # noqa: BLE001 — sizing is never a reason for a turn to fail: today's bound
+        return None
+    overhead = estimate_tokens(state.system or "") + (
+        estimate_tokens(json.dumps(state.schemas, ensure_ascii=False)) if state.schemas else 0)
+    bound = model_windows.in_turn_trigger(window) - overhead
+    if bound <= floor:
+        return None
+    return bound, max(bound // 2, bound - model_windows.clear_at_least(window))
+
+
 def _fit_history(state: TurnState, notes: list[str]) -> None:
     """LOOP1 c3: the in-turn history fitted to its bound before the request, and the notes that go with it. The
     trajectory may come back as a new list, so `state.convo` is rebound here and read again after."""
@@ -1282,9 +1312,18 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
             "A shared commit URL does not date a translation's baseline or prove why texts differ. "
             "Stay within the existing budget; extra detail is not a substitute for an accurate deliverable.")
     in_turn = _IN_TURN_CHARS_RESEARCH if has_web_evidence else _IN_TURN_CHARS
-    convo, compacted = (convo, False) if server_trims else bounded_history(
-        convo, max_chars=in_turn, trim_to=in_turn // 2,
-        preserve_tail=0 if oversized_feedback else pending_feedback, size_of=_rendered_size)
+    if server_trims:
+        compacted = False
+    else:
+        tail = 0 if oversized_feedback else pending_feedback
+        by_window = _in_turn_tokens(state, floor=in_turn)
+        if by_window is None:
+            convo, compacted = bounded_history(convo, max_chars=in_turn, trim_to=in_turn // 2, preserve_tail=tail,
+                                               size_of=_rendered_size)
+        else:
+            bound, trim_to = by_window
+            convo, compacted = bounded_history(convo, max_chars=bound, trim_to=trim_to, preserve_tail=tail,
+                                               size_of=_rendered_tokens)
     pending_feedback = 0
     if oversized_feedback:
         notes.append("The newest tool-result batch exceeded the bounded delivery window. Some newly fetched "
@@ -1405,14 +1444,13 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
     Production calls use the shared task budget, with no fixed eight-round cap.
     max_tool_calls is an optional explicit compatibility ceiling, never a default.
 
-    LOOP1 c3: the turn opens (`_open_turn`, `_presearch`), then each step runs its phases (`_step_mode`,
+    LOOP1 c3: the turn opens (`_open_turn`), then each step runs its phases (`_step_mode`,
     `_step_notes`, `_fit_history`, `_request`) and either its tool batch (`tool_batch.run_batch`) or its answer
     (`turn_answer.finish`).
     """
     opened = await _open_turn(request, state)
     if opened is not None:
         return opened
-    await _presearch(request, state)
     from server.orchestrator import tool_batch      # tool_batch imports this module
     state.offline_note = _OFFLINE_NOTE if "run_command" in state.wired_keys else ""
     state.can_save = bool(WRAP_UP_TOOLS & state.wired_keys)

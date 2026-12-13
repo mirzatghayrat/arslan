@@ -30,13 +30,14 @@ describe("a rule card (run a command)", () => {
     expect(onConfirm).toHaveBeenCalledWith("c1", "always");
   });
 
-  it("S4a: the card to leave the sandbox says what its \"In this conversation\" lets out, and answers with it", () => {
+  it("D2 (v0.1.66-beta.4): the card to leave the sandbox is this time only, even if a frame offers more", () => {
     const onConfirm = vi.fn();
     render(<RunCommandCard callId="c5" pretty="mv a ~/b" sandbox="outside" permKind="outside"
       options={["once", "conversation"]} onConfirm={onConfirm} onCancel={vi.fn()} />);
-    fireEvent.click(screen.getByLabelText('kit.scope.conversationFor:{"label":"runcmd.sandboxConversation"}'));
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(screen.queryByLabelText(/kit\.scope\.conversation/)).toBeNull();
     fireEvent.click(screen.getByTestId("runcmd-run"));
-    expect(onConfirm).toHaveBeenCalledWith("c5", "conversation");
+    expect(onConfirm).toHaveBeenCalledWith("c5", "once");
     cleanup();
     // Another kind's card keeps the plain choice: the label is the outside card's own.
     render(<RunCommandCard callId="c6" pretty="ls" permKind="network" options={["once", "conversation"]}
@@ -290,12 +291,12 @@ const KINDED = [
 ];
 
 describe("the kit's one definition of the permission kinds a card treats specially", () => {
-  it("red is exactly money, app_risky and destructive; once-only is exactly the server's ten", () => {
+  it("red is exactly money, app_risky and destructive; once-only is exactly the server's twelve", () => {
     // tests/server/test_card_kinds.py reads these two lists out of kit/askParts.tsx
     expect([...RED_KINDS].sort()).toEqual(["app_risky", "destructive", "money"]);
     expect([...ONCE_ONLY_KINDS].sort()).toEqual(
-      ["app_data", "app_risky", "capability", "git_refused", "money", "opaque", "other_agent", "remote", "run_later",
-       "system", "takeover"]);
+      ["app_data", "app_risky", "capability", "git_refused", "money", "opaque", "other_agent", "outside", "remote",
+       "run_later", "system", "takeover"]);
   });
 });
 

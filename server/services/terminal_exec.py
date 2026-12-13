@@ -352,10 +352,9 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
     SBX-3 §1a: TMPDIR is the run's own folder (`run_temp`), shared by the run's commands; a command
     outside any run gets one of its own that goes with it.
 
-    HR-1b: `git_config`, the grant, lifts the configs in the sandbox (`_guarded`). Review deltas 3 and 4: once any
-    folder had it, every command is checked first (`git_config_guard.recheck`), and not started if that fails.
-    HR-1c, D: every command in the sandbox, and one under the outside floor that holds run-later files, is checked by
-    git's own view of each repository before and after (`_guarded`), where seatbelt can start.
+    HR-1b: `git_config`, the grant, lifts the config deny in the sandbox, unless a config there is a link or has a
+    second name, or the work folder can't be looked through (`git_config_lift.lift_allowed`: then it runs held, with
+    `git_config_note`). #1266 row 12: nothing is snapshotted or put back around a command any more.
 
     SBX-10: `walk_root`, a sub-session's commander's workspace, is walked for run-later files in the sandbox's
     profile (`command_sandbox.wrapper`); writes stay in `cwd`.
@@ -371,25 +370,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
     its commands cache `private/cache`, not the run's temp or the shared cache, which other commands read; its profile
     closes the rest of verify's root and lets nothing in the area get an ACL or a flag; and its process group is ended
     when it ends, however it ends (`ended_left_running` when something was left)."""
-    from server.services import command_sandbox, execution_context, git_config_guard, run_temp, tool_outputs
-    note = ""
-    if git_config_guard.WATCHED:
-        try:
-            note = await asyncio.to_thread(git_config_guard.recheck)
-        except Exception as exc:  # noqa: BLE001 — fails closed: the command doesn't start, and the grant ends
-            git_config_guard.ENDED.add(tool_outputs.conversation.get() or "")
-            return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
-                    "sandbox": "workspace" if sandbox else "outside", "git_config_held": True,
-                    "error": "not started: git settings couldn't be checked", "git_config_note": str(exc)
-                    if isinstance(exc, git_config_guard.Refused) else git_config_guard.REFUSED}
-    if git_config_guard.UNRESOLVED:       # HR-1c review delta 1 (G2): a repository whose last check didn't finish
-        try:
-            found = await asyncio.to_thread(git_config_guard.resolve, command, cwd)
-        except git_config_guard.Refused as exc:
-            return _unchecked(cwd, sandbox, str(exc))
-        if found is not None:
-            git_config_guard.mark(tool_outputs.conversation.get(), found.marks)
-            note = f"{note} {found.message()}".strip()
+    from server.services import execution_context, git_config_lift, run_temp
     if private is not None and not sandbox:
         raise ValueError("a verify run's own area is for a sandboxed run only")
     temp = (contextlib.nullcontext((None, Path(private) / "tmp")) if private is not None
@@ -400,11 +381,12 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
                   hold_run_later=hold_run_later, walk_root=walk_root, open_once=open_once if sandbox else None,
                   pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox, private=private,
                   closed_again=closed_again)
-        viewed = (sandbox or hold_run_later) and command_sandbox.available()
-        granted = git_config and sandbox
-        result = await (_guarded(cwd, kw, granted=granted, viewed=viewed) if granted or viewed else _run(**kw))
-    if note:
-        result["git_config_note"] = f"{note} {result.get('git_config_note', '')}".strip()
+        lift, held_note = True, ""
+        if git_config and sandbox:     # HR-1b: a config with a second name keeps the run held, as on main
+            lift, held_note = await asyncio.to_thread(git_config_lift.lift_allowed, cwd, closed)
+        result = await _run(**kw, git_config_ok=bool(git_config and sandbox and lift))
+        if held_note:
+            result["git_config_note"] = held_note
     return result
 
 
@@ -426,136 +408,6 @@ def _pycache():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def _places(cwd: Path, kw: dict) -> tuple[tuple[Path, ...], str]:
-    """#1206: where this command could write other than its work folder, from its sandbox's own writable roots as given
-    here (the run's temp and its commands cache area; no allowed folder is passed), and Arslan's data folder: a git
-    pointer the guard finds leading through one of them is undone (`git_pointers`). With what couldn't be told, for the
-    step to say (rule (a) is off for it), never the command stopped."""
-    from server import config
-    from server.services import command_sandbox, run_temp
-    places: list[Path] = []
-    missing: list[str] = []
-    try:
-        cache = Path(kw["private"]) / "cache" if kw.get("private") else run_temp.cache_area(cwd, kw.get("tmp"))
-        real = Path(os.path.realpath(cwd))
-        places += [Path(r.path) for r in command_sandbox.writable_roots(cwd, kw.get("tmp"), cache)
-                   if r.tag != command_sandbox.DEVICE and Path(os.path.realpath(r.path)) != real]
-    except Exception as exc:  # noqa: BLE001 — said on the step
-        missing.append(f"its temp and cache folders ({type(exc).__name__})")
-    try:
-        places.append(Path(os.path.realpath(config.data_dir())))
-    except Exception as exc:  # noqa: BLE001 — said on the step
-        missing.append(f"Arslan's data folder ({type(exc).__name__})")
-    return tuple(places), "; ".join(missing)
-
-
-async def _snapshot(cwd: Path, closed, *, grant: bool, view: bool, places=()):
-    """`git_config_guard.snapshot` off the loop. #1187 (the audit's P2): a stop that lands while it runs can't stop the
-    thread, so what the snapshot holds is handed over under a lock: to this coroutine when it is still waiting, else
-    released by whichever side finishes last (the thread, or the stop), whatever cancels the wait and whatever
-    becomes of the loop."""
-    import threading
-    from server.services import git_config_guard
-    lock, state = threading.Lock(), {"stopped": False, "saved": None}
-
-    def work():
-        saved = git_config_guard.snapshot(cwd, closed, grant=grant, view=view, places=places)
-        with lock:
-            if not state["stopped"]:
-                state["saved"] = saved
-                return saved
-        git_config_guard.release(saved)
-        return None
-    try:
-        return await asyncio.to_thread(work)
-    except BaseException:
-        with lock:
-            state["stopped"] = True
-            saved, state["saved"] = state["saved"], None
-        if saved is not None:
-            git_config_guard.release(saved)
-        raise
-
-
-async def _guarded(cwd: Path, kw: dict, *, granted: bool, viewed: bool) -> dict:
-    """HR-1b: under the grant, the configs saved (else it runs held, and says so), then put back however it ended.
-    D (`viewed`): git's view saved and compared too, with or without the grant; a config with a second name drops the
-    lift only. Review delta 1 (G2): when D's snapshot is incomplete (the folder can't be walked, git gave no answer)
-    the command doesn't start; a check after it that can't finish leaves the repository unresolved (`_put_back`)."""
-    from server.services import git_config_guard
-    note, saved, failed = "", None, ""
-    places, unknown = _places(cwd, kw)
-    for lift in (True, False) if granted else (False,):
-        try:
-            saved = await _snapshot(cwd, kw["closed"], grant=lift, view=viewed, places=places)
-            break
-        except (git_config_guard.GuardError, OSError) as exc:
-            if lift:
-                note = (("A git config file in the working folder has a second name (a hard link) or is a link"
-                         if isinstance(exc, git_config_guard.Linked) else "Arslan couldn't look through the working "
-                         "folder's git settings before this command (too many folders, or one it can't read)")
-                        + ", so git couldn't update them this time, as without the git_config permission.")
-            failed = str(exc)
-            if not viewed or not isinstance(exc, git_config_guard.Linked):
-                break
-    missing = git_config_guard.incomplete(saved) if saved is not None else {}
-    if viewed and (saved is None or missing):
-        if saved is not None:
-            git_config_guard.release(saved)      # #1187 (v5 property 5): it never runs, so nothing is put back
-        why = (git_config_guard._unresolved_names(missing) if missing
-               else f"the working folder ({failed or 'it could not be read'})")
-        return _unchecked(kw["cwd"], kw["sandbox"], f"{note} Arslan couldn't fully check git in {why} before this "
-                          "command, so it didn't run it: what git will run or load there couldn't be compared "
-                          "afterwards. Tell the user.".strip())
-    if saved is None:
-        result = await _run(**kw)
-        result["git_config_note"] = note
-        return result
-    if viewed and unknown:                           # #1206 (P3): rule (a) is off for what couldn't be told
-        note = (f"{note} Arslan couldn't tell where this command could write outside the working folder ({unknown}), "
-                "so a git pointer leading there isn't undone after it, and a repository moved there could go with "
-                "that folder. Tell the user.").strip()
-    lifted = saved.grant
-    if lifted:
-        git_config_guard.watch(cwd, kw["closed"])      # review delta 3: checked before every later command
-    try:
-        result = await _run(**kw, git_config_ok=lifted)
-    except BaseException:
-        _put_back(saved)                 # stopped or failed: still checked, here on the loop (it is quick)
-        raise
-    message, held = await asyncio.to_thread(_put_back, saved)
-    message = f"{note} {message}".strip()
-    if result.pop("git_config_stopped", False):
-        message = ("Arslan stopped what this command left running: under the git_config permission nothing may run on "
-                   "past the check of the git settings. " + message).strip()
-    if message:
-        result["git_config_note"] = message
-    if held:
-        result["git_config_held"] = True    # the tool loop deletes the stored grant (command_gate.end_git_config)
-    return result
-
-
-def _put_back(saved) -> tuple[str, bool]:
-    """git_config_guard.restore, never raising: the step's note, and whether a put-back failed (the grant ends)."""
-    from server.services import git_config_guard, tool_outputs
-    try:
-        outcome = git_config_guard.restore(saved)
-        message, held = outcome.message(), bool(outcome.held)
-        # HR-1c: a repository changed through an included file outside the work folder: its next git command asks.
-        git_config_guard.mark(tool_outputs.conversation.get(), outcome.marks)
-        git_config_guard.keep_unresolved(outcome.unresolved, saved)     # review delta 1 (G2)
-    except Exception:  # noqa: BLE001 — reported to the model and on the step instead
-        import logging
-        logging.getLogger(__name__).warning("git config restore failed", exc_info=True)
-        message, held = git_config_guard.HELD_NOTE, True
-        if getattr(saved, "viewed", False):             # G2: the whole work folder, until a full check succeeds
-            git_config_guard.keep_unresolved({Path(os.path.realpath(saved.folder)): "the check after a command "
-                                              "failed"}, saved)
-    if held:
-        git_config_guard.ENDED.add(tool_outputs.conversation.get() or "")
-    return message, held
-
-
 async def trust_service_allowed() -> bool:
     """SBX-6a: the user's "Allow system certificate checks in the sandbox" (default off), for commands and
     installed MCP servers online. Off when unreadable."""
@@ -573,8 +425,10 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
                hold_run_later: bool = False, git_config_ok: bool = False, walk_root: Path | None = None,
                open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False,
                read_only: bool = False, private: Path | None = None, closed_again: list[Path] = ()) -> dict:
-    # bash writes here-document temp files under TMPDIR and a nested zsh (`zsh -c`, a `#!/bin/zsh` script) under
-    # TMPPREFIX: where /tmp is not writable a `python3 - <<'PY'` save would fail (0.1.49 bench). Both stay in the run's folder.
+    # TMPDIR and a nested zsh's TMPPREFIX (`zsh -c`, a `#!/bin/zsh` script, which writes its here-documents there) stay
+    # in the run's folder. bash 3.2 (/bin/bash) ignores TMPDIR for its here-documents (measured under seatbelt,
+    # v0.1.66-beta.3): it tries /var/tmp, /tmp, /usr/tmp and then the current folder, which the commands profile lets
+    # it write since D3 (`command_sandbox.shared_tmp`); plan mode's doesn't, and `explain` says so.
     # Off the event loop: before the supervisor's prewarm, the first call reads the login shell (#674 review).
     env = child_environment({}, {"PATH": await asyncio.to_thread(merged_path), "TERM": "dumb", "NO_COLOR": "1",
                                  "HOMEBREW_NO_AUTO_UPDATE": "1", "TMPDIR": str(tmp),
@@ -671,17 +525,13 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             # the tool loop tells the model so (`command_gate`), for a command it reads as for one it can't (audit
             # P2-3: a read one was told nothing)
             result["fell_offline"] = True
+        if run is not None and isinstance(result, dict):
+            # beta.4 (item 7): the sites its proxy let it reach; none means its output came from this Mac alone
+            result["net_reached"] = sorted(run.reached)
         return result
     finally:
         net_policy.end_run(run)             # its connections too: none outlives it (Codex round 1, F2)
         command_sandbox.remove_profile(profile)
-
-
-def _unchecked(cwd: Path, sandbox: bool, note: str) -> dict:
-    """HR-1c review delta 1 (G2): a command not started because a repository it reaches couldn't be fully checked."""
-    return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
-            "sandbox": "workspace" if sandbox else "outside", "code": "git_unchecked",
-            "error": "not started: a git repository it reaches couldn't be fully checked", "git_config_note": note}
 
 
 def _not_started(cwd: Path, mode: str, note: str) -> dict:
@@ -712,10 +562,16 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     except root_pin.Swapped as exc:
         return _swapped(cwd, mode, exc)
     began = time.time()          # #1194: what it starts carries its marker and starts from here on (`_tell_left`)
-    proc = await asyncio.create_subprocess_exec(
-        *prefix, *SHELL, "-c", command, cwd=str(cwd), env=env,
-        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        start_new_session=True)          # its own process group, so a timeout can stop children too
+    hold_fd = run_temp.hold(temp_key)       # #1263: inherited by all it starts; its run's folder stays while one holds it
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *prefix, *SHELL, "-c", command, cwd=str(cwd), env=env,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,      # its own process group, so a timeout can stop children too
+            pass_fds=() if hold_fd is None else (hold_fd,))
+    finally:
+        if hold_fd is not None:
+            os.close(hold_fd)
     # NET-a, Codex round 1 F1: its proxy token works only for this process's run (its session, and what descends from it)
     net_policy.bind(net_run, proc.pid)
     command_sandbox.release_pins(profile)
@@ -756,7 +612,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         _kill_group(proc)
         await asyncio.shield(_reap_then_cancel(tasks))
         if git_config_ok or end_group:
-            await asyncio.shield(_end_group(proc))       # HR-1b: before the put-back (`_guarded`); #1188
+            await asyncio.shield(_end_group(proc))       # HR-1b: nothing runs on under the lift; #1188
         raise
     if not done:
         timed_out = True
@@ -771,7 +627,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         limit = HELD_LIMIT_S.get() or timeout_s
         _hold(proc, pending, None if limit is None else began + limit - time.time())
         pending = set()
-    left_running = await _end_group(proc) if git_config_ok else False      # HR-1b: before the put-back
+    left_running = await _end_group(proc) if git_config_ok else False      # HR-1b: the lift ends with the command
     unread_left = False
     if UNREAD.get() and not git_config_ok:
         # #1149 review: a command Arslan can't read leaves nothing running in its group, where it could later find a
@@ -814,21 +670,28 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["error"] = f"exit code {proc.returncode}"
     if cut_out or cut_err:
         result["truncated"] = True
-    if left_running and not timed_out:
-        result["git_config_stopped"] = True
     result = explain(result, cwd=cwd, closed=closed, mode=mode, timed_out=timed_out, command=command,
                      hold=hold_run_later, git_config=git_config_ok, no_launchctl=hold_launchctl or hold_run_later,
                      net_refused=tuple(net_run.refused) if net_run is not None else (), read_only=read_only,
-                     temp=env.get("TMPDIR"), net_closed=tuple(net_run.closed) if net_run is not None else ())
+                     temp=env.get("TMPDIR"), net_closed=tuple(net_run.closed) if net_run is not None else (),
+                     net_denied=tuple(net_run.denied) if net_run is not None else ())
     if private_left and not timed_out:
         result["ended_left_running"] = True
     if unread_left and not timed_out:       # #1149 round 2: told what was ended
         result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
+    if left_running and not timed_out:
+        result["note"] = f"{result.get('note') or ''} {GIT_CONFIG_LEFT_NOTE}".strip()
+        result["git_config_note"] = GIT_CONFIG_LEFT_NOTE          # on the step too, as on main
     if held:
         result["output_held"] = True
         result["note"] = f"{result.get('note') or ''} {HELD_OUTPUT_NOTE}".strip()
     await _tell_left(result, proc.pid, env.get("ARSLAN_COMMAND_ID"), began)
     return result
+
+
+#: HR-1b (#1266 row 12 review): under the git_config lift nothing the command started runs on after it, with the lift.
+GIT_CONFIG_LEFT_NOTE = ("Arslan stopped what this command left running: under the git_config permission nothing may run on "
+                        "after the command.")
 
 
 #: #1194 audit: the check's own threads, so a slow `ps` never holds the shared default executor.
@@ -929,7 +792,7 @@ def _went_offline(result: dict) -> bool:
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
             no_launchctl: bool = False, read_only: bool = False, temp: str | None = None,
-            net_closed: tuple[tuple[str, str], ...] = ()) -> dict:
+            net_closed: tuple[tuple[str, str], ...] = (), net_denied: tuple[tuple[str, str], ...] = ()) -> dict:
     """What the model reads beside a finished command's output: why the sandbox stopped it, if it did. Records the
     SBX-7 denial code through run_trace, never on the result, once per run. `hold`: the outside floor held the files
     that make something run later (HR-1). `git_config`: it ran under the git_config grant (HR-1b), so a refusal on the
@@ -940,10 +803,13 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     `read_only` (B5): a plan-mode command. When its output shows the sandbox refused something, or a network call
     with no network, the note adds that plan mode may be why. Any other failure (`grep` with no match) gets no such
     note, and every other note stays. `net_closed` (#1104 audit follow-up): the allowed sites whose connections the
-    proxy closed for what an unread command sent, by case; named after the refused ones, with no card."""
+    proxy closed for what an unread command sent, by case; named after the refused ones, with no card. `net_denied`
+    (v0.1.66-beta.4): the destinations the proxy refused outright (a local or non-public one, plain http behind fake-IP
+    DNS), by case; named first, with no card, whether or not the command printed the refusal."""
     from server.services import command_sandbox, net_policy
     net = " ".join(filter(None, (net_policy.refusal_note(net_refused, unread=UNREAD.get()) if net_refused else "",
                                  net_policy.closed_note(net_closed))))
+    denied = net_policy.denied_note(net_denied)
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds
     # them). A step that failed outright on the repository's own config or hooks (clone, init, remote add, a config
     # write) gets the stop note or the floor's instead: the git note is for a tree that may be partly updated, or a
@@ -995,6 +861,12 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                               "messages, passwords or contacts. Only if the user's request needs it, run the same "
                               f"command again with app_data_once: \"{folder}\" and a why; the user is asked to let it "
                               "read that folder once, read-only.").strip()
+    elif result["ok"] and command_sandbox.heredoc_refused(result):
+        # D3 (v0.1.66-beta.4): bash went on without the here-document's text and the line's exit code is its last
+        # command's. At exit 0 the line may also only be quoted (the cloud audit of #1303), so the run stays a success
+        # and only the note says what may have happened.
+        result["note"] = ("bash's line on stderr says it couldn't write a here-document's temp file:"
+                          + command_sandbox.HEREDOC_NOTE + " If the command did what you needed, ignore this.")
     elif result["ok"] and command_sandbox.proxy_refused(result):
         # A client that printed the proxy's refusal and exited 0 (curl without -f on plain http): still a denial,
         # but not a failed step.
@@ -1031,6 +903,13 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     if read_only and not timed_out and (command_sandbox.stopped_by_sandbox(result) or _went_offline(result)):
         from server.orchestrator import command_gate        # B5: added to the other notes, which stay
         result["note"] = f"{result.get('note') or ''} {command_gate.PLAN_RAN_NOTE}".strip()
+    if denied:
+        # v0.1.66-beta.4: which destination the proxy refused outright, and why. Beside the proxy's stop note when the
+        # output showed the refusal; otherwise (curl -s, exit 0, nothing printed) with the network note.
+        if command_sandbox.proxy_refused(result) and result.get("note"):
+            result["note"] = f"{result['note']} {denied}"
+        else:
+            net = f"{denied} {net}".strip()
     if net:
         if net_refused:
             result["net_refused"] = list(net_refused)

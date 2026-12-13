@@ -89,7 +89,7 @@ async def test_restore_leaves_the_environment_exactly_as_the_run_left_it(ws, tmp
     await _run(3, ws, change)
     finished = checkpoints.manifest(3)["roots"][0]["finished"]
     assert list(finished) == ["notes.md"]
-    out = await checkpoints.restore_files(3)
+    out = await checkpoints.restore_files(3, every=True)
     assert (ws / "notes.md").read_text() == "before"
     assert (site / "m0.py").read_text() == "changed by the run" and (site / "made.py").exists()
     assert not (site / "m1.py").exists() and _trash(tmp_path) == ["Arslan undo notes.md"]
@@ -103,7 +103,7 @@ async def test_a_run_that_deletes_the_marker_does_not_make_the_environment_its_o
     await _run(4, ws, change)
     finished = checkpoints.manifest(4)["roots"][0]["finished"]
     assert not any(rel.startswith("tools-env/") for rel in finished)
-    await checkpoints.restore_files(4)
+    await checkpoints.restore_files(4, every=True)
     assert len(list((ws / "tools-env" / "lib" / "site").iterdir())) == 6 and _trash(tmp_path) == ["Arslan undo notes.md"]
 
 
@@ -117,7 +117,7 @@ async def test_an_environment_the_run_makes_is_left_out_and_never_trashed(ws, tm
     [root] = checkpoints.manifest(5)["roots"]
     assert not any(rel.startswith("made-env") for rel in root["finished"]) and "made-env" not in root["folders_made"]
     assert "made-env" in root["excluded"] and "made-env" in root["marked"]          # the undo window lists it
-    await checkpoints.restore_files(5)
+    await checkpoints.restore_files(5, every=True)
     assert (ws / "made-env" / "lib" / "x.py").exists() and _trash(tmp_path) == []
 
 
@@ -137,7 +137,7 @@ async def test_a_saved_project_the_run_makes_an_environment_stays_undoable(ws, t
     await _run(6, ws, change)
     [root] = checkpoints.manifest(6)["roots"]
     assert {"proj/pkg/a.py", "proj/.git/HEAD", "proj/pyvenv.cfg"} <= set(root["finished"]) and "proj" not in root["marked"]
-    out = await checkpoints.restore_files(6)
+    out = await checkpoints.restore_files(6, every=True)
     assert (proj / "pkg" / "a.py").read_text() == "a"
     assert (proj / ".git" / "HEAD").read_text() == "ref: refs/heads/main\n"
     assert not (proj / "pyvenv.cfg").exists() and out["runs"][0]["failed"] == []
@@ -152,7 +152,7 @@ async def test_the_working_folder_itself_made_an_environment_stays_undoable(ws):
         (ws / "notes.md").write_text("after")
         (ws / ".git" / "HEAD").write_text("ref: refs/heads/other\n")
     await _run(12, ws, change)
-    out = await checkpoints.restore_files(12)
+    out = await checkpoints.restore_files(12, every=True)
     assert (ws / "notes.md").read_text() == "before" and out["runs"][0]["git"] == "restored"
     assert (ws / ".git" / "HEAD").read_text() == "ref: refs/heads/main\n"
 
@@ -217,7 +217,7 @@ async def test_a_restore_never_makes_or_removes_folders_in_an_environment_a_mani
     data["roots"][0]["folders_removed"].append("tools-env/brought-back")
     data["roots"][0]["folders_made"].append("tools-env/empty")
     checkpoints._save(14, data)
-    await checkpoints.restore_files(14)
+    await checkpoints.restore_files(14, every=True)
     assert not (ws / "tools-env" / "brought-back").exists() and (ws / "tools-env" / "empty").is_dir()
 
 
@@ -235,7 +235,7 @@ async def test_a_file_written_in_an_environment_the_run_made_keeps_the_rest_of_i
     await checkpoints.finish(15)
     [root] = checkpoints.manifest(15)["roots"]
     assert "made-env" in root["marked"] and root["written"] == ["made-env/lib/edit.py"]
-    await checkpoints.restore_files(15)
+    await checkpoints.restore_files(15, every=True)
     assert (new / "lib" / "edit.py").read_text() == "before the edit"
     assert (new / "lib" / "keep.py").exists() and (new / "pyvenv.cfg").exists() and _trash(tmp_path) == ["Arslan undo edit.py"]
 
@@ -262,7 +262,7 @@ async def test_a_restore_never_writes_into_an_environment_a_manifest_names(ws, t
     data["roots"][0]["finished"]["tools-env/lib/site/m2.py"] = {"now": checkpoints._fingerprint(target),
                                                                 "saved": None}
     checkpoints._save(10, data)
-    out = await checkpoints.restore_files(10)
+    out = await checkpoints.restore_files(10, every=True)
     assert target.read_text() == "m2" and _trash(tmp_path) == ["Arslan undo notes.md"]
     assert "tools-env/lib/site/m2.py" in out["runs"][0]["not_saved"]
 
@@ -290,5 +290,5 @@ async def test_a_file_written_in_an_environment_is_saved_on_its_own_and_put_back
     assert root["written"] == ["tools-env/lib/mod.py"]
     assert (checkpoints.clone_of(11, env_ws) / "tools-env" / "lib" / "mod.py").read_text() == "old"
     await checkpoints.finish(11)
-    await checkpoints.restore_files(11)
+    await checkpoints.restore_files(11, every=True)
     assert (env_ws / "tools-env" / "lib" / "mod.py").read_text() == "old"

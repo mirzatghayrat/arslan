@@ -136,6 +136,20 @@ def report_detail(
         b["tokens_out"] = (b["tokens_out"] or 0) + int(tokens_out)
 
 
+def priced(buckets: list[dict]) -> float | None:
+    """Review I2 / K4a: the dollars of `detail()`'s buckets, each priced at its own rate by cache tier (the sum of its
+    responses' `usd`). None (unknown, not free) when there are no buckets, any is estimated, or any has no price: a
+    partial sum would understate the cost. The chat footer, a run's `usd` and a ledger row's read it (#1299)."""
+    if not buckets:
+        return None
+    total = 0.0
+    for b in buckets:
+        if b["estimated"] or b.get("usd") is None:
+            return None
+        total += b["usd"]
+    return total
+
+
 def primary() -> dict | None:
     """The bucket with the most total tokens (None fields count 0), as
     {model, provider, tokens_in, tokens_out} — or None when no context/reports.

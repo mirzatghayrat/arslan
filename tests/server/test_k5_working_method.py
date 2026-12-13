@@ -13,7 +13,8 @@ from server.orchestrator import arslan
 METHOD = (
     "Finish the job: keep going until what was asked is done",
     "Read before you change: look at a file or the current state before editing it",
-    "Check after you change: read back what you wrote, or run it, before you say it is done",
+    # beta.4 (toolcall): run it, don't re-read a file just written (Claude Code's rule)
+    "Check after you change, when it matters: run what can be run",
     "When a call fails, read the error first, then change the approach",
     "cite only sources you actually read in this turn, and say plainly what you could not verify",
 )

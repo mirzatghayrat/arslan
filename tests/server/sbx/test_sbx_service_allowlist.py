@@ -121,3 +121,49 @@ with socket.socket(int(sys.argv[1]), socket.SOCK_DGRAM) as client:
             denied = sbx.python(source, family, address, port, probe="udp-refusal-" + family.name)
             assert denied.returncode == 0, denied.stderr
             assert int(denied.stdout) in (errno.EPERM, errno.EACCES)
+
+
+def _lookup(sbx, name, *, profile=None, probe):
+    result = sbx.run([sys.executable, "-I", str(PROBE), "mach-lookup", name], profile=profile, probe=probe)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("mode", list(NetworkMode))
+def test_the_trust_evaluation_agent_is_open_online_only(sbx, mode):
+    """v0.1.66-beta.4: Apple's /usr/bin/curl and the Command Line Tools' python3 check certificates through
+    com.apple.TrustEvaluationAgent; closed, every HTTPS fetch of theirs failed (curl's exit 60). Open in proxy mode,
+    closed offline and on the SSH port; trustd itself stays behind the user's setting (the test above)."""
+    sbx.network = mode
+    name = "com.apple.TrustEvaluationAgent"
+    live = _lookup(sbx, name, profile="(version 1)(allow default)", probe="trust-agent-control")
+    assert live == {"policy": 0, "lookup": 0}, live           # the agent is there on this Mac: a deny below is policy
+    answer = _lookup(sbx, name, probe="trust-agent-" + mode.value)
+    if mode is NetworkMode.PROXY:
+        assert answer == {"policy": 0, "lookup": 0}, answer
+        line = f'(allow mach-lookup (global-name "{name}"))\n'
+        assert line in sbx.profile()
+        assert _lookup(sbx, name, profile=sbx.profile().replace(line, ""), probe="trust-agent-withheld")["policy"] == 1
+    else:
+        assert answer["policy"] == 1 and answer["lookup"] != 0, answer
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("mode", list(NetworkMode))
+def test_dirhelper_answers_where_the_per_user_folders_are_in_every_mode(sbx, mode):
+    """v0.1.66-beta.4: without com.apple.bsd.dirhelper `getconf DARWIN_USER_CACHE_DIR` failed with an input/output
+    error, and every xcrun or xcodebuild warned about DVTDeveloperPaths."""
+    sbx.network = mode
+    name = "com.apple.bsd.dirhelper"
+    assert _lookup(sbx, name, probe="dirhelper-" + mode.value) == {"policy": 0, "lookup": 0}
+    getconf = sbx.run(["/usr/bin/getconf", "DARWIN_USER_CACHE_DIR"], probe="getconf-" + mode.value)
+    assert getconf.returncode == 0 and getconf.stdout.strip(), getconf.stderr
+    line = f'(allow mach-lookup (global-name "{name}"))\n'
+    assert line in sbx.profile()
+    withheld = sbx.profile().replace(line, "")
+    assert _lookup(sbx, name, profile=withheld, probe="dirhelper-withheld")["policy"] == 1
+    assert sbx.run(["/usr/bin/getconf", "DARWIN_USER_CACHE_DIR"], profile=withheld,
+                   probe="getconf-withheld").returncode != 0

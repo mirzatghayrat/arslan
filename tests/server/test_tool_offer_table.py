@@ -57,17 +57,18 @@ CHAT_LISTED = {
 CHAT_SHOWN = {"web_search", "web_extract", "recall", "remember", "update_plan", "ask_user_choice",
               "start_background_work", *HANDS, "read_skill", "list_my_capabilities", "read_file", "list_dir",
               "search_files", "write_file", "edit_file", "run_command", "process",
-              "attach_file"}   # attach_file: v0.1.64 fix; process: L6 (#1266)
+              "attach_file",   # attach_file: v0.1.64 fix; process: L6 (#1266)
+              "background_status", "stop_background_work", "my_status", "whats_new"}   # beta.4 (toolcall)
 # What a case lists and shows besides its base: (listed +, listed -, shown +, shown -)
 NONE = (set(), set(), set(), set())
 BASE_CHANGES = {
-    "job": (JOB_ONLY, BACKGROUND | SUB, {"desktop_takeover"}, {"start_background_work"}),
-    "scheduled": (set(), BACKGROUND | SUB | {"run_command", "process", "verify"}, set(), {"run_command", "process", "start_background_work"}),
+    "job": (JOB_ONLY, BACKGROUND | SUB, {"desktop_takeover"}, BACKGROUND),
+    "scheduled": (set(), BACKGROUND | SUB | {"run_command", "process", "verify"}, set(), {"run_command", "process", *BACKGROUND}),
 }
 FLIP_CHANGES = {
     "chat": {
         "platform": (set(), {"mac_list_shortcuts"}, set(), set()),
-        "task": (set(), BACKGROUND | SUB | {"task_progress"}, set(), {"start_background_work"}),
+        "task": (set(), BACKGROUND | SUB | {"task_progress"}, set(), BACKGROUND),
         "job": BASE_CHANGES["job"],
         "asker": BASE_CHANGES["scheduled"],
         "scheduled": NONE,

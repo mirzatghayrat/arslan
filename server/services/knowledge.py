@@ -6,6 +6,8 @@ vector route silently drops out when no embedding provider / no vectors —
 leaving exactly today's FTS5 behavior."""
 from __future__ import annotations
 
+import contextvars
+
 import logging
 import os
 import re
@@ -146,6 +148,11 @@ async def _vector_route(db, query: str, where: str, params: dict, cap: int = CAN
         return [], {}
 
 
+#: T1b: what the last retrieve_scoped of this context returned, as (chunk id, source, text); None where it returned
+#: nothing it could name (arslan._answer_context resets it before its call).
+RETURNED: contextvars.ContextVar[list | None] = contextvars.ContextVar("knowledge_returned", default=None)
+
+
 async def retrieve_scoped(query: str, *, spawn_id: int | None, k: int = 5,
                           used_ref: str | None = None,
                           record_usage: bool = True) -> list[tuple[str, str]]:
@@ -192,7 +199,11 @@ async def retrieve_scoped(query: str, *, spawn_id: int | None, k: int = 5,
             await brain_usage.record("material", ref_key, used_ref=used_ref)
     # 0.1.63 C2a-2: the v1 心得 / 笔记 routes are gone; under memory v2 experiences and notes come in only
     # through personal_context, so those routes always returned nothing.
-    return rerank(query, [(src, txt) for src, txt, _c, _s in hits])
+    ranked = rerank(query, [(src, txt) for src, txt, _c, _s in hits])
+    # T1b (turn_replay): the chunks returned, by id, so a turn replayed natively later is checked against them
+    ids = {(src, txt): cid for cid, (src, txt, _c, _s) in zip(merged, hits)}
+    RETURNED.set([(ids[(src, txt)], src, txt) for src, txt in ranked if (src, txt) in ids])
+    return ranked
 
 
 def knowledge_block(chunks: list[tuple[str, str]]) -> str:

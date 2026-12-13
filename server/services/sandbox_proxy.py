@@ -529,6 +529,7 @@ class LocalProxy:
                     host, port = _authority(target, None)
                     await self._judged(run, host)
                     remote, upstream = await self._open(host, port, None)
+                    net_policy.note_reached(run, host)            # beta.4 (item 7): its output came from the network
                     writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                     await writer.drain()
                     if run.unread:
@@ -567,6 +568,7 @@ class LocalProxy:
                         net_policy.note_closed(run, host, "body")
                         raise
                     remote, upstream = await self._open(host, port, head.encode("latin-1"))
+                    net_policy.note_reached(run, host)            # beta.4 (item 7)
                     if body is not None:
                         # #1104 review round 2: one request for a command Arslan can't read, then nothing more from
                         # it, whatever the upstream does with Connection: close (no pipelined second Host)
@@ -590,8 +592,11 @@ class LocalProxy:
                 asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
             if not established:
                 answer = _answer(exc)
-                if answer is DENIED and host and not isinstance(exc, _FakeIpOnlyHttps):    # a public name behind a
-                    _note_refused(host)                                                    # fake-IP TUN is no device
+                if answer is DENIED and host:
+                    fake_ip = isinstance(exc, _FakeIpOnlyHttps)
+                    net_policy.note_denied(run, host, "fake_ip" if fake_ip else "local")   # beta.4: for its note
+                    if not fake_ip:                                 # a public name behind a fake-IP TUN is no device
+                        _note_refused(host)
                 with suppress(OSError):
                     writer.write(_refusal(answer))
                     await writer.drain()

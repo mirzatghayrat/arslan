@@ -263,6 +263,10 @@ def gate(monkeypatch):
     monkeypatch.setattr(settings_service, "default_permission_mode",
                         lambda db: answer("ask" if state["ask_all"] else "ask_risky"))
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    # The click-lift rule under a stored outside grant: since D2 (v0.1.66-beta.4) no such grant is read, but the path
+    # it took is still in the gate, and these tests keep it tested (tests/server/pre_d2.py).
+    from tests.server.pre_d2 import outside_grants_read_as_before_d2
+    outside_grants_read_as_before_d2(monkeypatch)
     yield state
     permissions._reset_for_tests()
     approvals._reset_for_tests()

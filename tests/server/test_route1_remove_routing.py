@@ -123,10 +123,9 @@ def test_migration_0086_asks_for_no_notice_on_a_fresh_install(tmp_path):
 
 
 def test_the_turn_side_calls_pass_the_conversation_id_on():
-    """The promise correction (appended to the reply) and the pre-search check both run on the conversation's
-    model; their call sites are what hand it the conversation, so dropping the argument there fails here."""
+    """The promise correction (appended to the reply) runs on the conversation's model; its call site is what hands it
+    the conversation, so dropping the argument there fails here. (beta.4: the pre-search check, never switched on by
+    any caller, is gone.)"""
     import inspect
-    from server.orchestrator import arslan, tool_loop
+    from server.orchestrator import arslan
     assert "promise_guard.correct(full, conversation_id=conversation_id)" in inspect.getsource(arslan)
-    assert ("tool_intent.classify(user_content, sorted(wired_keys), conversation_id=conversation_id)"
-            in inspect.getsource(tool_loop))

@@ -90,6 +90,18 @@ class ArslanMessage(Base):
     # sub-session's brief, the commander's words in the user's role (sub_sessions.BRIEF_SOURCE). SIDE-2: "side_back" for
     # a side chat's reply brought back carrying outside content (side_chats.BACK_SOURCE).
     source = Column(String(20), nullable=True)
+    # T1 (0108): on an answer, what its turn's tool calls returned, as the model was shown it (turn_tools.results,
+    # JSON, capped per result and per turn). The history replays it while the conversation fits; compaction drops it
+    # for the turns it folds (memory.maybe_compact). NULL: no calls, a row from before 0108, or folded.
+    tool_results = Column(Text, nullable=True)
+    # T1b (0108): on an answer, its turn's messages as the provider got them (server/orchestrator/turn_replay.py, JSON),
+    # replayed byte for byte to the same endpoint and model; dropped with tool_results when compaction folds the turn.
+    native_turn = Column(Text, nullable=True)
+    # T1b (0108): that turn's receipt alone (turn_replay.turn_receipt: ids, versions, hashes; no text), which a deleted
+    # memory or practice is matched against (turn_replay.forget) without reading the stored messages.
+    # Set together with native_turn, only through turn_replay.stored_columns (memory.add_message's Core insert skips
+    # ORM hooks); every other write clears both.
+    native_receipt = Column(Text, nullable=True)
 
 
 class ArslanSummary(Base):
@@ -387,7 +399,20 @@ class Run(Base):
     # --- detailed replay (P2), all nullable for backward compat ---
     model = Column(String(80), nullable=True)         # model the spawn actually used
     provider = Column(String(40), nullable=True)      # openai|anthropic|gemini|zhipu…
-    tokens_in = Column(Integer, nullable=True)        # real provider input tokens (usually NULL: spawn streams)
+    # The provider's input figure as reported (usually NULL: spawn streams). Anthropic's input_tokens leaves out cache
+    # reads and writes, so this is not the whole input. The usage pages price it only for a run with no `usd` (one
+    # from before migration 0107, `item_usd`).
+    tokens_in = Column(Integer, nullable=True)
+    # beta.4 (item 11, migration 0107): the whole input, cache reads and writes included (usage_sink's `input_total`,
+    # as the composer's ring counts it). What the run's replay and export show as its input; NULL before 0107.
+    input_total = Column(Integer, nullable=True)
+    # #1299 (migration 0107): the run's dollars, each response priced by cache tier and summed per (model, provider),
+    # as the chat footer sums them (`usage_sink.priced`). NULL when unknown (an estimate, an unpriced model) or from
+    # before 0107; the usage pages then price tokens_in and tokens_out as before.
+    usd = Column(Float, nullable=True)
+    # #1299 review: true once the run was written with `usd` (a NULL `usd` is then unknown, never the token formula);
+    # NULL for a run from before 0107 or one finalized without usage (`item_usd`).
+    priced = Column(Boolean, nullable=True)
     tokens_out = Column(Integer, nullable=True)       # real provider output tokens
     tokens_estimated = Column(Boolean, nullable=False, default=False)  # true → task_tokens is an estimate
     # T11: this run's input carried image blocks ⇒ it can never be replayed
@@ -647,6 +672,10 @@ class UsageLedger(Base):
     tokens_out = Column(Integer, nullable=True)
     tokens_total = Column(Integer, nullable=False, default=0)  # real sum or honest estimate
     tokens_estimated = Column(Boolean, nullable=False, default=False)
+    # #1299 (migration 0107): the row's dollars by cache tier (its bucket's, as `Run.usd`); tokens_in above is the
+    # provider's figure, which for Anthropic leaves out the cache. NULL: unknown, or a row from before 0107.
+    usd = Column(Float, nullable=True)
+    priced = Column(Boolean, nullable=True)       # #1299 review: true for rows written with `usd` (as `Run.priced`)
 
 
 class ScheduledTask(Base):

@@ -16,18 +16,50 @@ from server.services import permissions, phone_bridge, release_notes, settings_s
 FAILURES = 5
 NOTES_MAX = 600
 #: Where Arslan's own code and plans are: the public repository's main branch. A copy on this Mac may be old or
-#: someone's work in progress, so it is never the answer to "what is planned" or "how does this work".
+#: someone's work in progress, so it is not the default answer to "what is planned" or "how does this work"; beta.4
+#: (toolcall): a local folder or repository the user points at comes first (run 879 fetched GitHub four times instead).
 SOURCE = {
     "repository": "https://github.com/mirzatghayrat/arslan",
     "branch": "main",
     "plans": "docs/plans/ on main (the newest numbered folder is the version being planned)",
-    "note": "Read these on GitHub, not a folder on this Mac.",
+    "note": "GitHub main, unless the user points at a local folder or repository: then read that.",
 }
 #: S5a: the conversation's mode in effect (`permissions.mode_for`).
 APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands too: read-only and offline)",
              "ask": "every command asks",
              "ask_risky": "harmless commands run, the rest ask",
              "full_access": "full access: only money, sending, the network and the hard rules ask"}
+#: v0.1.66-beta.4 (D2): whether a command leaves the sandbox, said as it is: per call, never for a whole conversation.
+OUTSIDE = {"asks": "asks each time: only a command the model runs with outside_sandbox leaves it, after the user's "
+                   "click on that command's card",
+           "full_access": "Full access: runs outside unasked when the model asks for it (outside_sandbox), one call at "
+                          "a time; a command a rule asks about still asks",
+           "plan": "never: in plan mode commands run in the sandbox, read-only and offline",
+           "off": "always: the command sandbox is switched off",
+           "unavailable": "always: the sandbox can't start on this Mac",
+           "sub_session": "never: a sub-session's commands run only in the sandbox; say in your report what the "
+                          "commander should run",
+           "scheduled": "never in this scheduled task's run: leaving the sandbox needs the user's click and nobody "
+                        "can be asked here, so such a command is refused",
+           "scheduled_no_sandbox": "never in this scheduled task's run: with the sandbox off or unable to start, a "
+                                   "command would run outside it and nobody can be asked, so no command runs at all"}
+
+
+def _outside(sandbox_on: bool, mode: str, *, sub_session: bool = False, scheduled: bool = False) -> str:
+    """`OUTSIDE`'s answer for the sandbox switch and the conversation's mode (`permissions.mode_for`), as the command
+    gate decides it: a sub-session's command never leaves (SUB5c, the switch doesn't apply to it), and in a scheduled
+    task's fire the outside card has nobody to click it, in every mode (`command_gate._outside_card`), and with no
+    sandbox the gate refuses every command there (ASK1-b), so nothing runs outside it either."""
+    from server.services import command_sandbox
+    if sub_session:
+        return OUTSIDE["sub_session"]
+    if scheduled:
+        return OUTSIDE["scheduled" if sandbox_on and command_sandbox.available() else "scheduled_no_sandbox"]
+    if not sandbox_on:
+        return OUTSIDE["off"]
+    if not command_sandbox.available():
+        return OUTSIDE["unavailable"]
+    return OUTSIDE[mode] if mode in ("full_access", "plan") else OUTSIDE["asks"]
 
 
 def _at(moment) -> str:
@@ -72,15 +104,21 @@ async def _failures(db) -> list[dict]:
 
 
 async def snapshot(conversation_id: str | None = None) -> dict:
+    from server.orchestrator import command_gate
     async with db_session.AsyncSessionLocal() as db:
         models = {"chat": await _model(db), "quick_ask": "same as chat"}
         if conversation_id:
             picked = await db.get(ConversationModel, conversation_id)
             if picked is not None and (mine := await _model(db, picked.config_id, picked.model)) is not None:
                 models["this_conversation"] = mine
+        sandbox_on = await settings_service.terminal_sandbox_enabled(db)
+        mode = (await permissions.mode_for(conversation_id)).mode
         safety = {
-            "command_sandbox": "on" if await settings_service.terminal_sandbox_enabled(db) else "off",
-            "approvals": APPROVALS[(await permissions.mode_for(conversation_id)).mode],
+            "command_sandbox": "on" if sandbox_on else "off",
+            # v0.1.66-beta.4 (D2): the switch alone said "on" while a conversation's grant ran every command outside it
+            "commands_outside_sandbox": _outside(sandbox_on, mode, sub_session=settings_service.run_sub_folder() != (),
+                                                 scheduled=command_gate.fire_runs_commands(conversation_id)),
+            "approvals": APPROVALS[mode],
             "local_network_scan": "on" if await settings_service.lan_discovery_enabled(db) else "off",
         }
         hosts = list((await db.execute(select(SshNode.name).order_by(SshNode.name))).scalars())

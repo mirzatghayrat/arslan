@@ -81,10 +81,19 @@ async def delete_rule_by(db, kind: str, target: str) -> bool:
     return True
 
 
+#: v0.1.66-beta.4 (the user's decision D2): kinds whose stored grants are never read again, by `find_grant` or
+#: `list_conversation_grants`, whatever `permissions` says of the kind now or later. "outside": the conversation grants
+#: to run every command outside the sandbox, which D2 ended. They stay in the database (no data is deleted without the
+#: user's yes) and stay dead even if a later version lets "outside" be answered for a conversation again
+#: (`permissions._ONCE_ONLY`): such a version stores its grants under a new kind name. Tests of the old path (`by_grant`)
+#: lift this with the rest (tests/server/pre_d2.py); that path is removed in 0.1.67 with the follow-up PR.
+RETIRED_KINDS: frozenset[str] = frozenset({"outside"})
+
+
 async def find_grant(db, conversation_id: str | None, task_id: str | None, kind: str,
                      target: str) -> PermissionGrant | None:
-    """A conversation grant (task_id "") or a grant for exactly this task."""
-    if not conversation_id:
+    """A conversation grant (task_id "") or a grant for exactly this task; none of a RETIRED_KINDS kind."""
+    if not conversation_id or kind in RETIRED_KINDS:
         return None
     tasks = [""] + ([task_id] if task_id else [])
     return (await db.execute(select(PermissionGrant).where(
@@ -110,9 +119,12 @@ async def add_grant(db, conversation_id: str, task_id: str, kind: str, target: s
 
 
 async def list_conversation_grants(db, kind: str | None = None) -> list[PermissionGrant]:
-    """Every "in this conversation" grant (task_id ""), newest first; of one kind when `kind` is given.
+    """Every "in this conversation" grant (task_id ""), newest first, but a RETIRED_KINDS one; of one kind when `kind`
+    is given.
     A task's grants end with it, so they are not listed."""
     query = select(PermissionGrant).where(PermissionGrant.task_id == "")
+    if RETIRED_KINDS:
+        query = query.where(PermissionGrant.kind.not_in(RETIRED_KINDS))
     if kind is not None:
         query = query.where(PermissionGrant.kind == kind)
     return list((await db.execute(query.order_by(PermissionGrant.id.desc()))).scalars().all())

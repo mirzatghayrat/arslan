@@ -18,7 +18,9 @@ export type PendingCommand = { callId: string; pretty: string; reason: string; r
   sandbox?: "outside"; why?: string; rule?: string; rules?: string[]; summary?: CommandSummary; unreadable?: string; deleteMode?: string; deleteTargets?: string[]; network?: boolean; unsandboxed?: boolean; receivedAt?: number;
   seq?: number } & CardV2;
 export type PendingEnrollNode = { callId: string; name: string; host: string; user: string; fingerprints: string[]; receivedAt?: number; seq?: number };
-export type PendingWorkspaceWrite = { callId: string; workspace: string; action: string; path: string; background?: boolean; receivedAt?: number; seq?: number } & CardV2;
+export type PendingWorkspaceWrite = { callId: string; workspace: string; action: string; path: string; background?: boolean;
+  /** #1266: it replaces this file where undo can't put it back. */
+  noUndo?: boolean; receivedAt?: number; seq?: number } & CardV2;
 export type PendingSchedule = { callId: string; name: string; when: string; prompt?: string; background?: boolean; receivedAt?: number; seq?: number } & CardV2;
 export type PendingCapability = { callId: string; receivedAt?: number; seq?: number }
   & (import("../api/client.types").CapabilityCard | import("../api/client.types").AuthoredSkillCard
@@ -35,6 +37,9 @@ export type CardApply = { busy: boolean; error?: string;
 
 interface ArslanState {
   items: ArslanThreadItem[];
+  /** #1266 (audit P2 on #1270): the server said mid-turn that undo is off (or back) for this conversation; `n` is new
+   *  each time, so the mode strip shows it before the change it was learnt for (`usePermissionMode`). */
+  undoOffPush: { n: number; undoOff: boolean } | null;
   streaming: boolean;
   streamingText: string;
   /** K8a (2026-11-03): what this reply showed and then replaced (stream_restart frames), in order. */
@@ -320,9 +325,12 @@ function _approvalNotice(state: { jobs: Record<string, JobCard>; jobNotice: { se
 
 const JOB_TOOLS = new Set(["start_background_work", "background_status", "stop_background_work"]);
 
+let _undoOffPushes = 0;
+
 function initialData() {
   return {
     items: [] as ArslanThreadItem[],
+    undoOffPush: null as { n: number; undoOff: boolean } | null,
     streaming: false,
     streamingText: "",
     streamingDrafts: [] as EarlierDraft[],
@@ -784,6 +792,9 @@ function makeActions(set: SetState, get: GetState) {
                 cleared: frame.cleared } }],
           });
           break;
+        case "permission_mode_changed":
+          set({ undoOffPush: { n: ++_undoOffPushes, undoOff: frame.undo_off } });
+          break;
         case "lesson_learned":
           set({
             items: [
@@ -931,7 +942,8 @@ function makeActions(set: SetState, get: GetState) {
         case "propose_workspace_write":
           set({ pendingWorkspaceWrites: _added(state.pendingWorkspaceWrites, {
             callId: frame.call_id, workspace: frame.workspace,
-            action: frame.action, path: frame.path, background: frame.background === true, ..._cardV2(frame),
+            action: frame.action, path: frame.path, background: frame.background === true,
+            ...(frame.no_undo === true ? { noUndo: true } : {}), ..._cardV2(frame),
             ..._arrived() }),
                ...(frame.background ? _approvalNotice(state) : {}) });
           break;

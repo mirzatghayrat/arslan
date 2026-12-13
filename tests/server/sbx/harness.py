@@ -138,7 +138,10 @@ class Harness:
 def _commands_profile(self, **parameters) -> str:
     # The test process's own listeners are not Arslan's: bound ports and system proxies come only from the
     # test (SBX-6p passes stand-ins), never from this process or this Mac.
-    options = dict(network=self.network, ipc_prefix=self.ipc_prefix, bound_ports=[], system_proxies=[])
+    # D3 (v0.1.66-beta.4): the profile of a run_command command, which `wrapper` builds with /tmp and /var/tmp open
+    # (verify's, a hook's leave them closed: `commands_profile(shared_tmp=False)`, which a test may pass).
+    options = dict(network=self.network, ipc_prefix=self.ipc_prefix, bound_ports=[], system_proxies=[],
+                   shared_tmp=True)
     if self.network == NetworkMode.PROXY:
         options["proxy_port"] = getattr(self, "proxy_port", None) or 49151  # 49151: no listener
     # SBX-5a: a test's own cache roots and plugin folder, when it sets them (SBX-5p), else the product's.

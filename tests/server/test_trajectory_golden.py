@@ -146,34 +146,12 @@ async def _run(name, monkeypatch):
     return {"calls": adapter.calls, "final": result.get("final")}
 
 
-async def _presearch(monkeypatch):
-    from server.services import tool_intent
-
-    class _Intent:
-        needs, tool, query = True, "web_search", "pre query"
-
-    async def classify(*_a, **_k):
-        return _Intent()
-    monkeypatch.setattr(tool_intent, "classify", classify)
-    _pin_workspace(monkeypatch)
-    adapter = _Recorder([_Resp(None, [_tc("web_search", {"query": "then"})]), _Resp("after presearch")])
-    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: adapter)
-    from server.registry import executors
-    monkeypatch.setitem(executors.EXECUTORS, "web_search", _Search())
-    result = await tool_loop.run_native(
-        system="SYS", user_content="task for presearch", history=[], emit=lambda e: None,
-        on_chunk=lambda c: None, resolve_tools=_resolve, force_tools=True)
-    return {"calls": adapter.calls, "final": result.get("final")}
-
-
 @pytest.mark.asyncio
 async def test_run_native_model_inputs_match_golden(monkeypatch):
     recorded = {}
     for name in SCENARIOS:
         with monkeypatch.context() as m:
             recorded[name] = await _run(name, m)
-    with monkeypatch.context() as m:
-        recorded["presearch"] = await _presearch(m)
     text = json.dumps(recorded, ensure_ascii=False, indent=1, sort_keys=True, default=str)
     if os.environ.get("ARSLAN_UPDATE_GOLDEN") == "1":
         GOLDEN.write_text(text + "\n", encoding="utf-8")

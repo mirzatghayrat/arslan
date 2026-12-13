@@ -12,7 +12,7 @@ from datetime import datetime
 from sqlalchemy import select
 
 from server.orchestrator import llm_errors
-from server.services import folder_rules, ocr_fallback, phone_ids
+from server.services import folder_rules, ocr_fallback, pasted_images, phone_ids
 from server.db import session as db_session
 from server.orchestrator import (
     command_gate,
@@ -34,7 +34,6 @@ from server.orchestrator.answer_rules import (  # noqa: F401
     ARSLAN_SYSTEM as _ARSLAN_SYSTEM,
     CAPABILITY_SELF as _CAPABILITY_SELF,
     CLARIFY_CHOICE_NUDGE as _CLARIFY_CHOICE_NUDGE,
-    LEGACY_ANSWER_STABLE_PREFIX as _LEGACY_ANSWER_STABLE_PREFIX,
     NO_BACKGROUND_EXEC as _NO_BACKGROUND_EXEC,
     NO_REPASTE as _NO_REPASTE,
     OUTPUT_RULES as _OUTPUT_RULES,
@@ -157,19 +156,7 @@ def _now_line() -> str:
 # LOOP1 e: the prefix is built from one piece per rule in answer_rules.py (the version line too).
 
 
-async def _status_route_named() -> bool:
-    """H1-c: whether the prompt says how to reach my_status (the `status_route_in_prompt` switch; OFF = the old wording).
-    A setting that can't be read means the default. DELETE-BY: v0.1.67, with the switch
-    (v0.1.66: no H1-c bench result (switch off vs on) is recorded yet)."""
-    from server.services import settings_service
-    try:
-        async with db_session.AsyncSessionLocal() as db:
-            return await settings_service.status_route_in_prompt(db)
-    except Exception:  # noqa: BLE001 — a prompt's wording is never a reason to fail a turn
-        return True
-
-
-def _build_answer_system(*, route: str = "", status_route: bool = True):
+def _build_answer_system(*, route: str = ""):
     """Arslan's answer system: the static guards, plus a route's fixed text (background work's).
 
     0.1.63 K3: nothing per turn is in it any more, so it is the same bytes from turn to turn and Claude
@@ -177,9 +164,7 @@ def _build_answer_system(*, route: str = "", status_route: bool = True):
     rides at the start of the turn's request (`_turn_context`). CachedSystem keeps its two parts until
     v0.1.64 (K3 card §5: merge them into one then); the provider marks the system's last block.
     """
-    # H1-c: status_route=False is the old my_status wording. DELETE-BY: v0.1.67, with the switch
-    # (v0.1.66: no bench result yet).
-    return build_cached_system(_ANSWER_STABLE_PREFIX if status_route else _LEGACY_ANSWER_STABLE_PREFIX, route)
+    return build_cached_system(_ANSWER_STABLE_PREFIX, route)
 
 
 def _turn_context(*, addendum: str = "", facts: str, summary: str, kb_block: str, mcp_line: str = "",
@@ -238,8 +223,9 @@ async def _mcp_status_line() -> str:
 
 # ── vision (S4.2-e) ─────────────────────────────────────────────────────────
 # Two pure functions so the two halves of an image turn can be tested without
-# a provider: what the MODEL sees, and what gets PERSISTED. They differ on
-# purpose — decision ③A: an image participates only in the turn it was sent.
+# a provider: what the MODEL sees, and what gets PERSISTED. D4 (v0.1.66 beta.4, reversing decision ③A): a picture is
+# saved with its conversation and named in the stored message, and later turns send the newest ones again
+# (`_history_pictures`, server/services/pasted_images.py).
 
 def build_user_blocks(
     user_message: str,
@@ -264,24 +250,29 @@ def build_user_blocks(
             "type": "image",
             "mime_type": img.get("mime_type") or "image/png",
             "data": img.get("data") or "",
+            # D4: where it was saved, so the text read off it is kept there (model_step); never sent
+            **({"_saved_path": img["saved_path"]} if img.get("saved_path") else {}),
         })
     return blocks
 
 
-#: How `persisted_user_text` starts each picture's line, after the message: this, the file's name, "]".
-PICTURE_LINE = "[图片:"
+#: How `persisted_user_text` starts each picture's line, after the message: this, the file's name, then "]" or, for a
+#: saved picture, where it was saved (`pasted_images.reference`).
+PICTURE_LINE = pasted_images.PICTURE_LINE
 
 
-def persisted_user_text(user_message: str, images: list[dict] | None) -> str:
+def persisted_user_text(user_message: str, images: list[dict] | None, saved: list[dict | None] | None = None) -> str:
     """What goes into arslan_messages.
 
     NOT the image: `content` is a Text column, and base64 in it would bloat the
-    database and every backup while still not surviving as a real image. The
-    placeholder names the file so the transcript reads honestly, and so turn two
-    does not imply the model can still see something it cannot."""
+    database and every backup. Each picture is one line naming the file; with `saved` (the model's copy, `content`)
+    the line also says where the picture was saved, which later turns read to send it again and read_file opens.
+    Without it, the window's copy (`display_content`): the name only."""
     if not images:
         return user_message
-    names = "\n".join(f"{PICTURE_LINE}{i.get('name') or 'image'}]" for i in images)
+    saved = list(saved or ())
+    names = "\n".join(pasted_images.reference(i.get("name") or "image", saved[n] if n < len(saved) else None)
+                      for n, i in enumerate(images))
     return f"{user_message}\n{names}" if user_message else names
 
 
@@ -316,14 +307,25 @@ async def handle_user_message(
     and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`)."""
     from server.services import side_chats
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
-    # 1. persist the user turn — the PLACEHOLDER form when images rode along
-    #    (decision ③A); base64 in a Text column would bloat the DB and backups
-    #    while still not surviving as an image.
+    # 1. persist the user turn. D4: its pictures are saved with the conversation first, and the model's copy names
+    #    where (`persisted_user_text`); the window's copy names the files only. Never base64 in the Text column.
+    saved = await asyncio.to_thread(pasted_images.save, conversation_id, images) if images else []
     stored_text = persisted_user_text(user_message, images)
-    framed = untrusted.brought_back(stored_text) if back else None
-    source_message_id = await memory.add_message(conversation_id, "user", framed or stored_text,
-                                                 **({"display_content": stored_text} if framed else {}),
-                                                 source=side_chats.BACK_SOURCE if back else source)
+    context_text = persisted_user_text(user_message, images, saved)
+    framed = untrusted.brought_back(context_text) if back else None
+    try:
+        source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
+                                                     **({"display_content": stored_text}
+                                                        if framed or context_text != stored_text else {}),
+                                                     source=side_chats.BACK_SOURCE if back else source)
+    except BaseException:
+        # Never stored (the conversation was deleted meanwhile): nothing names them. A cancel can also arrive after the
+        # row was committed; then the message names them and they stay.
+        if saved and not await _stored_naming(conversation_id, saved):
+            pasted_images.discard(saved)
+        raise
+    if images:      # where each one was saved, so the text read off a refused one is kept beside it
+        images = [{**img, "saved_path": got["path"]} if got else img for img, got in zip(images, saved)]
     if source == "phone":
         # A Mac window open on this conversation did not type it — show it there live,
         # labelled "from iPhone". Raw emit, never journaled: it is in the history now.
@@ -516,15 +518,9 @@ def _frame_usd(buckets: list[dict]) -> float | None:
     model/provider has no known price (a partial sum would understate cost).
     K4a: a bucket's dollars are the sum of its responses' prices by cache tier
     (prices.usd_for_usage, reported with each response); input and output alone
-    understated Anthropic's cache and overstated DeepSeek's hits."""
-    if not buckets:
-        return None
-    total = 0.0
-    for b in buckets:
-        if b["estimated"] or b.get("usd") is None:
-            return None
-        total += b["usd"]
-    return total
+    understated Anthropic's cache and overstated DeepSeek's hits. #1299: one rule with a run's and a ledger
+    row's stored price (`usage_sink.priced`)."""
+    return usage_sink.priced(buckets)
 
 
 def _frame_models(buckets: list[dict]) -> list[dict]:
@@ -595,20 +591,114 @@ async def _read_images_locally(images: list[dict]) -> str | None:
 
     from server.services import ocr_fallback, ocr_vision
 
-    language = await ocr_fallback.current_ui_language()
-    chosen = await ocr_fallback.current_ocr_languages()
+    language = chosen = None
     parts = []
     for img in images:
-        try:
-            raw = base64.b64decode(img.get("data") or "")
-        except Exception as exc:  # noqa: BLE001 — a bad attachment is not fatal
-            logger.warning("could not decode an attached image for OCR: %s", exc)
-            continue
-        text, status = ocr_fallback.read_locally(
-            raw, ui_language=language, chosen_languages=chosen)
-        if status == ocr_vision.OK and text.strip():
+        # D4: a saved picture is read once; what was read (or that nothing was) is kept beside it for later turns.
+        text = pasted_images.cached_ocr(img.get("saved_path"))
+        if text is None:
+            if language is None:
+                language = await ocr_fallback.current_ui_language()
+                chosen = await ocr_fallback.current_ocr_languages()
+            try:
+                raw = base64.b64decode(img.get("data") or "")
+            except Exception as exc:  # noqa: BLE001 — a bad attachment is not fatal
+                logger.warning("could not decode an attached image for OCR: %s", exc)
+                continue
+            text, status = ocr_fallback.read_locally(
+                raw, ui_language=language, chosen_languages=chosen)
+            if status not in (ocr_vision.OK, ocr_vision.NO_TEXT):
+                continue                    # not known to hold no text: read again next time
+            text = text if status == ocr_vision.OK else ""
+            pasted_images.keep_ocr(img.get("saved_path"), text)
+        if text.strip():
             parts.append(f"{ocr_fallback.ocr_source(img.get('name') or 'image')}\n{text}")
     return "\n\n".join(parts) if parts else None
+
+
+async def _stored_naming(conversation_id: str, saved: list) -> bool:
+    """D4: whether a stored message of the conversation names one of these saved pictures (by its id). True when it
+    can't be told: keeping a picture nothing names is harmless, deleting one a message names is not."""
+    ids = [got["id"] for got in saved if got]
+    if not ids:
+        return False
+    from server.db.models import ArslanMessage
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            return await db.scalar(select(ArslanMessage.id).where(
+                ArslanMessage.conversation_id == conversation_id,
+                ArslanMessage.content.contains(f"id {ids[0]})]")).limit(1)) is not None
+    except Exception:  # noqa: BLE001 — can't tell (database busy or gone): keep the pictures, deleting is the worse error
+        return True
+
+
+async def _picture_model(conversation_id: str) -> str:
+    """D4: which model a turn sending pictures goes to (`tool_loop._adapter_for_turn`, as `has_images` picks it), to
+    remember a refusal by: its protocol, provider, endpoint and model. "" when it can't be told (never fails a turn)."""
+    try:
+        adapter = await tool_loop._adapter_for_turn(has_images=True, conversation_id=conversation_id)
+    except Exception:  # noqa: BLE001 — unknown: every unknown model shares one memory
+        return ""
+    return pasted_images.model_key(adapter)
+
+
+def _history_pictures(history: list[dict], budget: int, folders: list, *,
+                      as_text: bool = False) -> tuple[list[dict], list[tuple], str | None]:
+    """D4: the history with the newest `budget` pictures saved from earlier turns (`pasted_images.references`, in this
+    conversation's `folders`) back in their user messages as image blocks, after the message's text, which keeps naming
+    each one; older pictures stay their line. Every line names where its picture is now (a restore may have moved the
+    data folder). `as_text` (this model refused pictures here): the text read off each before, when there is some,
+    instead of the picture. A message brought in from outside (a sub-session's brief, a side chat's reply) is left as
+    it is.
+
+    Returns the history, what went in as pictures ((index, [ref...]) per message, newest first), and, when a picture
+    of an earlier turn went in either way, the text read off them so far ("" when none): a picture is outside content
+    (S64-0b), on every turn that carries it."""
+    out, sent, left, earlier = list(history), [], max(0, budget), None
+    for index in range(len(out) - 1, -1, -1):
+        message = out[index]
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, str) \
+                or content.startswith(untrusted.USER_FRAMES):
+            continue
+        refs = pasted_images.references(content, folders)
+        for ref in refs:
+            content = content.replace(ref["line"], ref["now"])
+        out[index] = {**message, "content": content} if refs else message
+        refs = refs[-left:] if left > 0 else []
+        if not refs:
+            continue
+        left -= len(refs)
+        read = [(ref, pasted_images.cached_ocr(ref["path"])) for ref in refs]
+        texts = [f"{ocr_fallback.ocr_source(ref['name'])}\n{text}" for ref, text in read if text and text.strip()]
+        earlier = "\n\n".join(filter(None, (earlier, *texts)))
+        if as_text:
+            if texts:
+                out[index] = {**message, "content": content + "\n\n" + "\n\n".join(texts)}
+            continue
+        blocks = [(ref, pasted_images.block(ref)) for ref in refs]
+        blocks = [(ref, b) for ref, b in blocks if b is not None]
+        if blocks:
+            out[index] = {**message, "content": [{"type": "text", "text": content}, *(b for _, b in blocks)]}
+            sent.append((index, [ref for ref, _ in blocks]))
+    return out, sent, earlier
+
+
+async def _history_read_locally(history: list[dict], sent: list[tuple]) -> tuple[list[dict], str]:
+    """The history `_history_pictures` sent pictures in, for a model that refused them: each message back to its text,
+    with the text read off its pictures (read once: `_read_images_locally`). Returns it and all that was read."""
+    out, read = list(history), []
+    for index, refs in sent:
+        images = [{"name": ref["name"], "saved_path": ref["path"],
+                   "data": "" if pasted_images.cached_ocr(ref["path"]) is not None
+                   else (pasted_images.block(ref) or {}).get("data", "")} for ref in refs]
+        text = await _read_images_locally(images)
+        content = out[index]["content"]
+        content = content[0]["text"] if isinstance(content, list) else content
+        out[index] = {**out[index], "content": f"{content}\n\n{text}" if text else content}
+        if text:
+            read.append(text)
+    return out, "\n\n".join(read)
 
 
 async def _handle_answer(
@@ -790,7 +880,7 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     except Exception as exc:  # noqa: BLE001 — retrieval is never fatal
         logger.warning("background kb retrieve failed (non-fatal): %s", exc)
     asked = next((m.get("content") for m in reversed(ctx["history"]) if m.get("role") == "user"), None)
-    system = _build_answer_system(route=BACKGROUND_SYSTEM, status_route=await _status_route_named())
+    system = _build_answer_system(route=BACKGROUND_SYSTEM)
     rules, rule_files = await folder_rules.for_turn(conversation_id)
     context = _turn_context(facts=facts, summary=ctx["summary"], kb_block=kb_block,
                             language=await _turn_language_line(asked if isinstance(asked, str) else goal),
@@ -855,6 +945,12 @@ class _AnswerContext:
     traced: bool
     rule_files: int
     rules: str = ""         # NET-a: the folder's rules as the turn reads them, whose sites a turn records as outside
+    # D4: the pictures of earlier turns sent again (`_history_pictures`), and the history as stored, for a retry
+    resent: tuple = ()
+    stored_history: tuple = ()
+    picture_model: str = ""     # D4: the model this turn's pictures go to, a refusal remembered by (`_picture_model`)
+    earlier_text: str | None = None     # D4: a picture of an earlier turn went in (outside content), and its text
+    receipt: dict | None = None     # T1b: turn_replay.turn_receipt
 
 
 #: The dispatch sent an error frame instead of a reply: the turn ends with nothing stored.
@@ -869,6 +965,7 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
         conversation_id, budget=await memory.turn_budget(conversation_id, has_images=bool(images)))
     from server.services import personal_context
     traced = False
+    personal = None
     if personal_context.current() is not None:
         personal = await personal_context.assemble(user_message)
         facts = personal.text
@@ -880,13 +977,16 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
     # K3: the knowledge found for this request, like everything else per turn, goes in the turn's
     # reference block, never the system prompt.
     kb_block = ""
+    chunks = None
     try:
         from server.services import knowledge as _knowledge
+        _knowledge.RETURNED.set(None)
         _kb = await _knowledge.retrieve_scoped(user_message, spawn_id=None, used_ref=conversation_id)
+        chunks = _knowledge.RETURNED.get()
         kb_block = _knowledge.knowledge_block(_kb)
     except Exception as exc:  # noqa: BLE001 — retrieval is never fatal
         logger.warning("arslan kb retrieve failed (non-fatal): %s", exc)
-    system = _build_answer_system(status_route=await _status_route_named())
+    system = _build_answer_system()
     rules, rule_files = await folder_rules.for_turn(conversation_id)
     context = _turn_context(addendum=extra_system.strip(), facts=facts, summary=ctx["summary"], kb_block=kb_block,
                             language=await _turn_language_line(user_message), mcp_line=await _mcp_status_line(),
@@ -895,8 +995,27 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
 
     # A plain string when there are no images; a neutral block list otherwise (providers translate it).
     llm_user = _with_turn_context(context, build_user_blocks(user_message, attached_context, images))
+    # D4: the newest pictures pasted before, this turn's own counted first, go again (the history's last message is
+    # this turn's, sent as `llm_user`).
+    stored, current = ctx["history"][:-1], ctx["history"][-1:]
+    budget = pasted_images.KEPT - len(images or ())
+    # Asked only when a picture may go (a turn with none, after none, builds no extra adapter).
+    pictured = budget > 0 and any(PICTURE_LINE in str(m.get("content") or "") for m in stored)
+    picture_model = await _picture_model(conversation_id) if images or pictured else ""
+    folders = await pasted_images.conversation_folders(conversation_id) if images or pictured else []
+    history, resent, earlier = _history_pictures(stored, budget, folders,
+                                                 as_text=pasted_images.refused(conversation_id, picture_model))
+    ctx = {**ctx, "history": [*history, *current]}
+    # T1b: what this context carried from the stores, for the native replay of this turn and the earlier ones
+    from server.orchestrator import turn_replay
+    # Knowledge in the block that can't be named by chunk (a retrieval that didn't say): no receipt, so no replay.
+    receipt = None if kb_block and chunks is None else await turn_replay.turn_receipt(
+        personal=personal, card=card, rules=rules, chunks=chunks if kb_block else (),
+        summary_ref=ctx.get("summary_ref"))
     return _AnswerContext(ctx=ctx, system=system, context=context, llm_user=llm_user, kb_block=kb_block, card=card,
-                          traced=traced, rule_files=rule_files, rules=rules)
+                          traced=traced, rule_files=rule_files, rules=rules, resent=tuple(resent),
+                          stored_history=tuple(stored), picture_model=picture_model, earlier_text=earlier,
+                          receipt=receipt)
 
 
 async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventSink, turn: _AnswerContext, *,
@@ -908,7 +1027,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
     kb_block, card, traced, rule_files = turn.kb_block, turn.card, turn.traced, turn.rule_files
     emit({"type": "stream_start", "source": "arslan"})
 
-    async def _dispatch(user_content, ocr_text=None):
+    async def _dispatch(user_content, ocr_text=None, history=None):
         # Arslan's answer path uses the native tool-calling loop (structured tool_calls,
         # no text-protocol narration-as-answer bug). Experts use the same native loop.
         # K3: a person is chatting, so Claude keeps the system and history cache entries an hour.
@@ -919,13 +1038,14 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         # NET-a (Codex round 1 F5): a marked rolling summary is outside content too; the turn records the sites it
         # names, and those of the text OCR read off a refused picture (`ocr_text`, the retry below).
         # SIDE-1 (card, rule 3): every turn of a side chat that started marked starts marked.
+        # D4: so is a turn carrying a picture of an earlier turn, sent again or as the text read off it.
         summary = untrusted.outside_summary(ctx["summary"])
         with request_policy.prompt_cache(long=True), untrusted.carried(
-                bool(attached_context or images or summary) or rule_files > 0
+                bool(attached_context or images or summary) or rule_files > 0 or turn.earlier_text is not None
                 or (side and outside_at_start is not False),
-                text="\n".join(filter(None, (attached_context, turn.rules, summary, ocr_text)))), \
+                text="\n".join(filter(None, (attached_context, turn.rules, summary, ocr_text, turn.earlier_text)))), \
                 untrusted.off_list_in(bool(kb_block) or bool(card) or traced):
-            return await _run_answer(user_content)
+            return await _run_answer(user_content, history)
 
     try:
         # Q1b (#486 review, G1): one the phone made with no kind stored is read as quick (phone_ids.kind_of).
@@ -941,11 +1061,12 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
     failed = await turn_context_facts.failed_turn(conversation_id, execution_context.current_run_id())
     hands = await turn_context_facts.mac_permissions() if not (side or narrow) else None
 
-    async def _run_answer(user_content):
+    async def _run_answer(user_content, history=None):
         return await tool_loop.run_native(
             system=system,
             user_content=user_content,
-            history=ctx["history"][:-1],
+            history=ctx["history"][:-1] if history is None else history,
+            turn_receipt=turn.receipt,
             emit=emit,
             on_chunk=lambda c: emit({"type": "stream_chunk", "content": c}),
             resolve_tools=_side_tools if side else _quick_tools if narrow else _arslan_tools,
@@ -959,7 +1080,8 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             # has already folded the images into the content by the time run_native sees
             # it. The vision slot applies on image turns and nowhere else, so the fact
             # has to be passed rather than inferred.
-            has_images=bool(images),
+            # D4: pictures of earlier turns sent again count (`resent`), unless this request goes without them.
+            has_images=bool(images) or (bool(turn.resent) and history is None),
             # A narrowed turn that isn't quick (its kind was unreadable) gets no phone note: attach_file isn't a quick tool.
             turn_notes=[*([SIDE_NOTE] if side else [quick_note(reply_language(user_message, await _ui_locale()))]
                           if quick else
@@ -975,8 +1097,14 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             steerable=steerable,
         )
 
+    pictures = bool(images) or bool(turn.resent)
+    refusals = pasted_images.refusals
     try:
         result = await _dispatch(llm_user)
+        if images and pasted_images.refusals == refusals:
+            # this turn's own pictures went through with no refusal on the way (model_step notes one): this model
+            # takes pictures, so the earlier ones go to it again
+            pasted_images.note_refused(conversation_id, turn.picture_model, False)
     except TaskError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -987,16 +1115,29 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         # v0.1.11 had no caller in this package at all — a chat image was the
         # one route it could not serve.
         recovered = None
-        if images and ocr_fallback.model_refused_the_image(str(exc)):
+        refused = pictures and ocr_fallback.model_refused_the_image(str(exc))
+        if refused:
+            # D4: no picture of an earlier turn is sent to this model again, the text read off it instead
+            # (`pasted_images.refused`, by conversation and model), so a model that can't see doesn't fail every later
+            # turn's first request; another model in this conversation still gets the pictures.
+            pasted_images.note_refused(conversation_id, turn.picture_model, True)
+        if refused and images:
             recovered = await _read_images_locally(images)
-        if recovered:
+        if refused and turn.resent:
+            # Pictures of earlier turns were sent again: this turn goes again with their text.
+            history, earlier = await _history_read_locally(list(turn.stored_history), list(turn.resent))
+        else:
+            history, earlier = None, ""
+        if recovered or (refused and turn.resent and not images):
             # Retry WITHOUT the picture. Sending it again to a model that just
             # rejected it fails identically; what changed is that the words are
             # now in the text, so the turn can finish.
             result = None
+            user_content = llm_user if not images else _with_turn_context(context, build_user_blocks(
+                f"{user_message}\n\n{recovered}", attached_context, None))
             try:
-                result = await _dispatch(_with_turn_context(context, build_user_blocks(
-                    f"{user_message}\n\n{recovered}", attached_context, None)), ocr_text=recovered)
+                result = await _dispatch(user_content, ocr_text="\n\n".join(filter(None, (recovered, earlier))) or None,
+                                         history=history)
             except TaskError:
                 raise
             except Exception as retry_exc:  # noqa: BLE001 — report the retry honestly
@@ -1007,7 +1148,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             # fires on image-specific refusals), llm_errors covers the
             # billing/auth/rate family, and the raw text is what survives when
             # neither recognises the fault — never an invented diagnosis.
-            emit(await llm_errors.error_frame(exc, had_images=bool(images)))
+            emit(await llm_errors.error_frame(exc, had_images=pictures))
             return _NO_REPLY
     return result
 
@@ -1077,15 +1218,24 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
     if full and footer:
         full += footer
         emit({"type": "stream_chunk", "content": footer})
+    # T1b: the turn's native messages replay only the reply the model wrote; a reply the host added to here (the
+    # promise correction, the source footer) goes as text, so the next turns see what the user saw.
+    if full != (result.get("final") or ""):
+        result["native_turn"] = None
     # K2: the turn's tool summary rides after the reply in `content` (the model's history);
     # display_content keeps the reply alone. No block for an empty reply: readers fall back to
     # `content` when display_content is empty, and would show it.
     tools_block = turn_tools.block(result.get("tool_trace"), outside=result.get("external_seen") is True) if full else ""
     if tools_block:
-        msg_id = await memory.add_message(conversation_id, "arslan", f"{full}\n\n{tools_block}",
-                                          display_content=full)
+        # T1: and what the calls returned, which the next turns' history replays while it fits (turn_tools.results).
+        msg_id = await memory.add_message(
+            conversation_id, "arslan", f"{full}\n\n{tools_block}", display_content=full,
+            tool_results=turn_tools.results(result.get("tool_trace"), outside=result.get("external_seen") is True),
+            native_turn=result.get("native_turn"))     # T1b: the same turn as the model saw it (turn_replay)
     else:
-        msg_id = await memory.add_message(conversation_id, "arslan", full)
+        native = result.get("native_turn") if full else None
+        msg_id = await memory.add_message(conversation_id, "arslan", full,
+                                          **({"native_turn": native} if native else {}))
     # S3-M3 Task 5 seam choice: the answer turn's usage rides the stream_end the body
     # ALREADY emits (one frame shape for dispatch + answer, no extra answer_usage frame).
     # _handle_answer_body runs inside the host Run's usage_sink.collecting()
@@ -1165,17 +1315,22 @@ async def _skill_index(limit: int = 80) -> str:
 # to this table (server/orchestrator/on_demand.py). Chosen by 30 days of one user's calls (⓪Plan, Q2):
 # run_command 320, web 156, desktop_* 90, memory 47, jobs 29, list_my_capabilities 25, MCP 18,
 # ask_user_choice ~12, read_skill 9, browser_open/look 8; update_plan stays for K5's working method.
-# To keep a request under 12k characters (the master plan's K7 row; ⓪Plan chose A): the browser and a
-# job's status and stop are found on demand too. find_tools names them. attach_file is resident again (v0.1.64
+# To keep a request under 12k characters (the master plan's K7 row; ⓪Plan chose A): the browser is found on demand
+# too (a job's status and stop were, until beta.4; see below). find_tools names them. attach_file is resident again (v0.1.64
 # fix): on demand it took find_tools then use_tool, and a model stopped after the first hop with the file unsent.
 # With Hands on, the whole desktop family is resident: a Hands task is one long turn (Q1).
 # C3b's demotions (browser back/click/type/select/press, propose_capability) are here.
 # L6 (#1266): `process` goes with run_command, resident for the same reason as attach_file: a background command's
 # output and stop must not take two hops.
+# beta.4 (toolcall): the agent's own state (my_status, whats_new) and a background job's status and stop are resident
+# too, as Claude Code keeps its core tools loaded and searches only for MCP and deferred ones. find_tools found a tool in
+# 15 of its 45 real calls; run 914 spent a find_tools hop to reach a tool it knew by name. find_tools stays for MCP and
+# rare tools (schedules, charts, the browser, Mac automation, SSH, sub-sessions).
 RESIDENT = frozenset({
     "web_search", "web_extract", "read_file", "list_dir", "search_files", "write_file", "edit_file",
-    "run_command", "update_plan", "ask_user_choice", "start_background_work", "recall", "remember",
-    "read_skill", "list_my_capabilities", "attach_file", "process"})
+    "run_command", "update_plan", "ask_user_choice", "start_background_work", "background_status",
+    "stop_background_work", "recall", "remember", "read_skill", "list_my_capabilities", "my_status", "whats_new",
+    "attach_file", "process"})
 
 
 def _resident(key: str) -> bool:

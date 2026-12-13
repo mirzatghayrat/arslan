@@ -10,7 +10,7 @@ export function askKind(card: PendingCard): string {
   const f = card.frame;
   switch (f.type) {
     case 'propose_run_command': return 'run_command';
-    case 'propose_workspace_write': return 'workspace_write';
+    case 'propose_workspace_write': return f.no_undo === true ? 'workspace_write_no_undo' : 'workspace_write';
     case 'propose_schedule': return 'schedule';
     case 'propose_action': return typeof f.kind === 'string' ? f.kind : 'other';
     default: return 'other';

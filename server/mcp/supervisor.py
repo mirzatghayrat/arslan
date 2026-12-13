@@ -89,6 +89,12 @@ SIGN_IN_LINE = (f"{SIGN_IN_PREFIX} the saved sign-in expired or was never comple
 #: How `_give_up`'s line begins: a server that keeps dropping its connection is answered as unstable,
 #: never as failing to start (Task 7 review M-3).
 GAVE_UP_LINE = "the server keeps dropping its connection"
+#: How a redirect the SDK did not follow begins (#1289). mcp 1.30 follows a redirect only within the
+#: endpoint's origin and only when it keeps the method (a 307/308, not a 301/302 on a POST), so a URL
+#: that connected on beta.2 through one now fails with it. The address it points to is the server's
+#: text: it goes on the line below, for the user, and never into the prompt (`safe_reason` takes the
+#: first line).
+REDIRECT_PREFIX = "the MCP URL redirects to another address"
 #: The beginnings of every line `classify` and `_give_up` write. Only such a line may enter the
 #: system prompt (ruling 6); `_describe_failure` text and anything else stays out.
 SAFE_REASON_PREFIXES = (
@@ -99,6 +105,7 @@ SAFE_REASON_PREFIXES = (
     "speaks an MCP version", "the server refused to start (MCP error ",
     "could not reach the MCP URL", GAVE_UP_LINE,
     "the MCP URL answered HTTP ", "the connection ended the start without a reason",
+    REDIRECT_PREFIX,
     "its tools changed since it was installed",                                 # CAP5a (discovery.ToolsChanged)
     "its Registry entry ",                                                      # CAP4a-3d (capability_recheck)
 )
@@ -188,6 +195,26 @@ def _missing_line(err: BaseException, server: dict) -> str:
     return f"command `{name}` not found — install it, or give its full path"
 
 
+def _redirect_line(response: httpx.Response) -> str | None:
+    """The line for a redirect the SDK left unfollowed, and below it the address to use instead, or
+    None when there is no other address to give (it points back where it came from, or somewhere
+    that isn't http(s)). The address is the one the SDK names (`redirect_location`): where httpx
+    would go next, without userinfo, query or fragment; in its https form when it points from https
+    to plain http (the SDK never downgrades; a TLS-terminating proxy in front of the server usually
+    causes that)."""
+    sent = response.request.url
+    nxt = response.next_request.url if response.next_request is not None else sent.join(response.headers["Location"])
+    to = nxt.copy_with(userinfo=b"", query=None, fragment=None)
+    if to.scheme not in ("http", "https") or not to.host:
+        return None
+    use = to.copy_with(scheme="https") if sent.scheme == "https" and to.scheme == "http" else to
+    if use == sent.copy_with(userinfo=b"", query=None, fragment=None):
+        return None                       # a loop cut off at `max_redirects`: no other address to give
+    line = (f"{REDIRECT_PREFIX} (HTTP {response.status_code}), which Arslan does not follow — use the "
+            "address in Capabilities")             # within `safe_reason`'s 120 characters
+    return f"{line}\nuse: {use}" + (f" (it pointed to {to}, plain HTTP)" if use != to else "")
+
+
 def classify(exc: BaseException, *, server: dict, non_json: int, budget_s: float) -> tuple[str, str]:
     """(state, line) for a failed start, from the exception shapes the SDK really produces
     (measured 2026-10-12). `line` is Arslan's own words: the server's own text (an McpError
@@ -221,6 +248,11 @@ def classify(exc: BaseException, *, server: dict, non_json: int, budget_s: float
         code = status.response.status_code if status is not None else 404
         return "parked", (f"the URL did not answer as an MCP endpoint (HTTP {code}) — check the "
                           "path, often /mcp")
+    # 3a a redirect the SDK did not follow: retrying gets the same answer, so it waits for the URL to change
+    redirect = _redirect_line(status.response) if http and status is not None and \
+        status.response.has_redirect_location else None
+    if redirect is not None:
+        return "parked", redirect
     # 3b any other HTTP answer: a server error retries like an unreachable URL; the rest name it
     if http and status is not None:
         code = status.response.status_code
