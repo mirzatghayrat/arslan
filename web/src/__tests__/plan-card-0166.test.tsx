@@ -274,9 +274,17 @@ describe("a plan turn's steps get the step slot too (audit of #1338)", () => {
     expect(within(row).getByTestId("slot-card")).toHaveTextContent("live/call:7 live running");
   });
 
-  it("opened list: a step before the plan, without a serial, is keyed by its index among the turn's tool steps", () => {
-    render(<StepSlotContext.Provider value={slot}><ProcessList live={[run("ls"), ...TURN.slice(1)]} /></StepSlotContext.Provider>);
-    const cards = screen.getAllByTestId("slot-card").map((c) => c.textContent);
-    expect(cards[0]).toMatch(/\/i:0 list ok$/);                     // counted over the whole turn
+  // A step with no serial inside a plan item is keyed by its index among the whole turn's tool steps (update_plan 0,
+  // read_file 1, run_command 2), never by its place in the item's own slice (where it is the second step: i:1).
+  const inItem = [plan(["Clean", "in_progress"]), read("a"), run("rm -rf build")];
+  it("live: a step with no serial inside a plan item keys by its index over the whole turn", () => {
+    const steps = inItem.map((e) => ({ tool: e.tool!, argsSummary: e.argsSummary ?? "", status: e.status === "ok" && e.tool === "run_command" ? "running" as const : e.status, plan: e.plan }));
+    render(<StepSlotContext.Provider value={slot}><LiveActivity steps={steps} startedAt={Date.now()} /></StepSlotContext.Provider>);
+    expect(screen.getByTestId("slot-card")).toHaveTextContent("live/i:2 live running");
+  });
+
+  it("opened list: the same step keys the same way", () => {
+    render(<StepSlotContext.Provider value={slot}><ProcessList live={inItem} /></StepSlotContext.Provider>);
+    expect(screen.getByTestId("slot-card").textContent).toMatch(/\/i:2 list ok$/);
   });
 });

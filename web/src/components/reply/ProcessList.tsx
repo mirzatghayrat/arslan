@@ -230,7 +230,6 @@ export function groupWords(entries: ProcessEntry[], t: (k: string, o?: Record<st
   return [...counts].map(([family, count]) => t(`process.group_${family}`, { count })).join(t("process.group_join"));
 }
 
-/** One step line; finished ones open to their detail. */
 /** A plan turn's step rows (StepItems, in and around the plan card) get the same step slot as the rail's rows (audit
  *  of #1338): the keys are counted over the whole turn, so a step keeps the key it has live and in the opened list. */
 const PlanStepKeys = createContext<{ keys: Map<ProcessEntry, string>; where: "live" | "list" } | null>(null);
@@ -246,6 +245,7 @@ function LineSlot({ entry, stepKey, where }: { entry: ProcessEntry; stepKey: str
   return <>{useStepSlot({ stepKey, tool: entry.tool, status: entry.status, where })}</>;
 }
 
+/** One step line; finished ones open to their detail. */
 export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?: boolean; onToggle?: () => void }) {
   const { t } = useTranslation();
   const canOpen = !!entry.detail && !!onToggle;

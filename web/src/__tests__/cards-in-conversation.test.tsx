@@ -410,8 +410,30 @@ describe("a turn that keeps a plan: the card sits at its step there too (audit o
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     planned();
     expect(screen.getByTestId("plan-card")).toBeInTheDocument();
-    fireEvent.click(screen.getAllByTestId("plan-item")[0].querySelector("button")!);
     expect(row("12/call:3")!.querySelector('[data-waiting-card="p1"]')).not.toBeNull();
     expect(screen.getByTestId("cards-end").querySelector("[data-waiting-card]")).toBeNull();
+  });
+
+  it("a card at a step inside a finished, folded plan item waits at the end, then moves to its step when the item opens", async () => {
+    _resetProcessCache();
+    vi.spyOn(api, "runProcess").mockResolvedValue({ run_id: 12, status: "recording", entries: [
+      { kind: "tool", tool: "update_plan", ok: true, call: 1, args_summary: "{}", detail: { view: "plan", items: [
+        { text: "Clean the build", status: "in_progress" }, { text: "Push", status: "pending" }] } },
+      { kind: "tool", tool: "run_command", ok: true, call: 2, args_summary: "{}" },
+      { kind: "tool", tool: "update_plan", ok: true, call: 3, args_summary: "{}", detail: { view: "plan", items: [
+        { text: "Clean the build", status: "done" }, { text: "Push", status: "in_progress" }] } },
+      { kind: "tool", tool: "read_file", ok: true, call: 4, args_summary: '{"path":"a"}' },
+    ] } as never);
+    useArslanStore.setState({ activeRunId: 12 });
+    render(<Stage><ProcessList runId={12} live={[]} /></Stage>);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 2 });
+    frame(PUSH("p1"));
+    expect(row("12/call:2")).toBeNull();                                          // its item is folded
+    expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    const item = screen.getAllByTestId("plan-item").find((el) => el.dataset.status === "done")!;
+    fireEvent.click(item.querySelector("button")!);
+    expect(row("12/call:2")!.querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="p1"]')).toBeNull();
   });
 });
