@@ -16,16 +16,22 @@ function programName(command: string): string {
   return (command.trim().split(/\s+/)[0] || command).split("/").pop() || command;
 }
 
-/** One fetch per run per window: a finished reply's steps do not change. */
+/** One fetch per run per window: a finished reply's steps do not change. A run still being recorded is not kept, so a
+ *  view opened on it while it ran (RunReplay from the task panel) never leaves its partial steps for a later list. */
 const cache = new Map<number, Promise<RunProcessOut>>();
 export function fetchProcess(runId: number): Promise<RunProcessOut> {
   let p = cache.get(runId);
   if (!p) {
-    p = api.runProcess(runId);
-    cache.set(runId, p);
-    p.catch(() => cache.delete(runId));
+    const q = api.runProcess(runId);
+    p = q;
+    cache.set(runId, q);
+    q.then((out) => { if (stillRecording(out) && cache.get(runId) === q) cache.delete(runId); },
+      () => { if (cache.get(runId) === q) cache.delete(runId); });
   }
   return p;
+}
+function stillRecording(out: RunProcessOut): boolean {
+  return out.ended === "working" || out.status === "recording" || out.status === "running";
 }
 export function _resetProcessCache() { cache.clear(); }
 

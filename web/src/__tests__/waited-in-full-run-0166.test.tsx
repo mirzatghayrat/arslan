@@ -48,3 +48,30 @@ describe("the time spent waiting for a click", () => {
     expect(screen.queryByTestId("replay-waited")).toBeNull();
   });
 });
+
+describe("a run opened while it is still being recorded (Delta review)", () => {
+  it("reads the wait only once the run's steps are final, so the total is not stale", async () => {
+    getRun.mockResolvedValueOnce({ ...RUN, run: { ...RUN.run, status: "recording" } }).mockResolvedValue(RUN);
+    render(<RunReplay runId={7} onClose={vi.fn()} pollMs={10} />);
+    await screen.findByTestId("run-replay");
+    expect(runProcess).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId("replay-waited")).toHaveTextContent('process.waitedTotal:{"time":"8s"}'));
+  });
+
+  it("a partial process view is not kept for a later list of the same run", async () => {
+    const { fetchProcess } = await import("../components/reply/ProcessList");
+    runProcess.mockResolvedValueOnce({ ...PROCESS, status: "recording", ended: "working", entries: [] });
+    await fetchProcess(7);
+    await Promise.resolve();
+    render(<ProcessList runId={7} live={[]} />);
+    expect(await screen.findAllByTestId("process-step")).toHaveLength(2);
+    expect(runProcess).toHaveBeenCalledTimes(2);
+  });
+
+  it("a finished one is fetched once", async () => {
+    const { fetchProcess } = await import("../components/reply/ProcessList");
+    await fetchProcess(7);
+    await fetchProcess(7);
+    expect(runProcess).toHaveBeenCalledTimes(1);
+  });
+});

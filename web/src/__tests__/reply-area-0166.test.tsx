@@ -112,6 +112,10 @@ describe("failure reasons are fixed words from the record, else the program's ow
   it.each([
     ["sudo pandoc a.md", "pandoc"], ["env LANG=C nice -n 5 pandoc a.md", "pandoc"], ["timeout 30 /opt/bin/pandoc a", "pandoc"],
     ["FOO=1 command -p pandoc", "pandoc"], ["cd docs && time xargs -0 pandoc", "pandoc"], ["git status", "git"],
+    // Delta review: each wrapper has its own options that take a value; sudo's -n/-E/-k/-P/-s are switches.
+    ["sudo -n pandoc a.md", "pandoc"], ["sudo -E -k pandoc a.md", "pandoc"], ["sudo -s -P pandoc a.md", "pandoc"],
+    ["sudo -u bob pandoc a.md", "pandoc"], ["xargs -n 1 pandoc", "pandoc"], ["timeout -s KILL 30 pandoc a", "pandoc"],
+    ['FOO="a b" pandoc a.md', "pandoc"], ["LANG='en US' env pandoc a.md", "pandoc"], ['"/opt/my bin/pandoc" a.md', "pandoc"],
   ])("names the program a wrapper runs: %s", (command, program) => {
     expect(failReason(run(command, { status: "error" }, { exit_code: 127 }), t)).toBe(`process.ra_reasonNotFound:{"program":"${program}"}`);
   });

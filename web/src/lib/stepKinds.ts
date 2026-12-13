@@ -69,26 +69,44 @@ export function kindsUsed(tools: ToolUse[]): KindUse[] {
 
 type T = (k: string, o?: Record<string, unknown>) => string;
 
-/** Words that run the program after them: a reason line names that program ("sudo pandoc" → pandoc). */
-const WRAPPERS = new Set(["sudo", "env", "nice", "command", "time", "xargs", "nohup", "exec", "timeout", "caffeinate", "arch"]);
-/** A wrapper's option that takes a value ("nice -n 5", "sudo -u x", "timeout 30"). */
-const TAKES_VALUE = /^-(n|u|g|C|E|I|L|s|k|P)$/;
+/** Words that run the program after them (a reason line names that program: "sudo pandoc" → pandoc), each with its
+ *  options that take a value ("nice -n 5", "sudo -u x"); every other option of it is a switch ("sudo -n"). */
+const WRAPPERS: Record<string, Set<string>> = {
+  sudo: new Set(["-u", "-g", "-C", "-h", "-p", "-U", "-r", "-t", "-D", "-R", "-T"]),
+  env: new Set(["-u", "-C", "-P", "-S"]),
+  nice: new Set(["-n"]),
+  command: new Set(),
+  time: new Set(["-f", "-o"]),
+  xargs: new Set(["-I", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-J", "-R"]),
+  nohup: new Set(),
+  exec: new Set(["-a"]),
+  timeout: new Set(["-s", "-k"]),
+  caffeinate: new Set(["-t", "-w"]),
+  arch: new Set(["-arch"]),
+};
+
+/** A line's words as the shell splits them: a quoted part stays in its word (`VAR="a b"` is one word). */
+function shellWords(line: string): string[] {
+  return line.match(/(?:[^\s"']+|"[^"]*"?|'[^']*'?)+/g) ?? [];
+}
+const unquote = (w: string) => w.replace(/["']/g, "");
 
 export function programOf(command: string): string {
   const parts = command.split(/&&|\|\||;|\n|\|/).map((p) => p.trim()).filter(Boolean);
   const first = parts.find((p) => !/^cd(\s|$)/.test(p)) ?? parts[0] ?? "";
-  const words = first.split(/\s+/).filter(Boolean);
+  const words = shellWords(first);
   let i = 0;
-  let wrapped = false;
+  let wrapper: Set<string> | null = null;
   while (i < words.length) {
     const w = words[i];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { i += 1; continue; }                          // VAR=value
-    if (WRAPPERS.has(w.slice(w.lastIndexOf("/") + 1))) { wrapped = true; i += 1; continue; }
-    if (wrapped && w.startsWith("-")) { i += TAKES_VALUE.test(w) ? 2 : 1; continue; }       // the wrapper's options
-    if (wrapped && /^\d+(\.\d+)?[smhd]?$/.test(w)) { i += 1; continue; }                // timeout's duration
+    const name = unquote(w).slice(unquote(w).lastIndexOf("/") + 1);
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { i += 1; continue; }                          // VAR=value, quoted or not
+    if (Object.hasOwn(WRAPPERS, name)) { wrapper = WRAPPERS[name]; i += 1; continue; }
+    if (wrapper && w.startsWith("-")) { i += wrapper.has(w) ? 2 : 1; continue; }            // the wrapper's options
+    if (wrapper && /^\d+(\.\d+)?[smhd]?$/.test(w)) { i += 1; continue; }                  // timeout's duration
     break;
   }
-  const word = words[i] ?? "";
+  const word = unquote(words[i] ?? "");
   return word.slice(word.lastIndexOf("/") + 1);
 }
 
