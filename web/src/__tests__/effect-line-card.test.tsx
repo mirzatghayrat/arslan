@@ -94,7 +94,7 @@ describe("every other command card keeps SMART-8's order", () => {
   ])("%s, the model's reason is the title and the reading opens 「涉及」", (_name, extra) => {
     card("npm publish", { why: "publish the release", summary: serverSummary("npm publish"), ...extra });
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("publish the release");
-    expect(screen.getByTestId("ask-purpose-from")).toHaveTextContent("kit.purposeFromArslan");
+    expect(screen.queryByTestId("ask-purpose-from")).toBeNull();          // the owner (2026-12-14): no "Arslan's words" label
     expect(screen.getByTestId("runcmd-reading").textContent).toMatch(/^runcmd\.purpose\./);
     expect(screen.queryByTestId("runcmd-why")).toBeNull();
   });

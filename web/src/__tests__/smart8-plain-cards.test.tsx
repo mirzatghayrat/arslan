@@ -88,10 +88,10 @@ describe("a local command card, as the mock draws it", () => {
 });
 
 describe("Arslan's reason", () => {
-  it("leads when Arslan gave one, marked as its words; what it touches is still read from the command", () => {
+  it("leads when Arslan gave one (no label: the owner, 2026-12-14); what it touches is still read from the command", () => {
     render(<Card pretty="rm -rf ~/Documents/taxes" why="Clear the old build cache" />);
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("Clear the old build cache");
-    expect(screen.getByTestId("ask-purpose-from")).toHaveTextContent("In Arslan's words");
+    expect(screen.queryByText("In Arslan's words")).toBeNull();
     expect(screen.getByTestId("runcmd-reading")).toHaveTextContent("Delete 1 file or folder");
     expect(screen.getByTestId("ask-touches")).toHaveTextContent("~/Documents/taxes");
   });
