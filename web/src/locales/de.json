@@ -1344,8 +1344,14 @@
       "confirm": "Bestätigen",
       "cancel": "Abbrechen",
       "deleteOnce": "Dieses Mal löschen",
-      "deletes": "Wird gelöscht: ",
-      "showWhole": "Ganzen Befehl zeigen",
+      "list": {
+        "delete": "Wird gelöscht: ",
+        "send": "Wird gesendet an: ",
+        "publish": "Wird veröffentlicht auf: ",
+        "push": "Wird gepusht nach: ",
+        "upload": "Wird hochgeladen nach: ",
+        "other": "Betrifft: "
+      },
       "notePlaceholder": "Nein — sag Arslan, was es stattdessen tun soll…",
       "fromJob": "Hintergrundjob",
       "waiting_one": "{{count}} Schritt wartet auf dich",

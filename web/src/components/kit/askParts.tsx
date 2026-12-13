@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { appleScriptRisk } from "../../lib/scriptRisk";
 import { ArrowUp, Pencil } from "lucide-react";
 import { useAnswerGuard } from "./guard";
-import { useCardLook } from "./cardLook";
+import { cardDrafts, useCardLook } from "./cardLook";
 import { VERBATIM } from "../ComposerInput";
 
 /** A context line's icon, sized like the mock (15px, secondary label colour). */
@@ -109,6 +109,15 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   const noteScope = look.noteScope;
   const tickedWords = ticked ? words(ticked) : "";
   useEffect(() => { noteScope?.(tickedWords); }, [noteScope, tickedWords]);
+  // A card drawn again in another place (its step row appeared, the list opened) keeps the row it had ticked.
+  const draftId = look.look === "step" ? look.callId : undefined;
+  useEffect(() => {
+    const kept = draftId ? cardDrafts.get(draftId)?.scope : undefined;
+    if (kept && kept !== value && shown.includes(kept)) onChange(kept);
+  }, [draftId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (draftId && ticked) cardDrafts.set(draftId, { ...cardDrafts.get(draftId), scope: ticked });
+  }, [draftId, ticked]);
   if (shown.length < 2 && !shown.includes("always")) return null;
   if (look.look === "step") {
     // 0.1.66-final D3/D4 (board "卡 2"): one full-width row per choice; a click only selects it, nothing runs before "确认".
@@ -179,15 +188,22 @@ export function DeclineNote({ onDeclineWithNote, disabled = false, testId = "ask
 }) {
   const { t } = useTranslation();
   const guarded = useAnswerGuard();                           // a note sent right after its card came up in a queue is not for it
+  const look = useCardLook();
+  const draftId = look.look === "step" ? look.callId : undefined;
   const [open, setOpen] = useState(false);
-  const [note, setNote] = useState("");
+  // A card drawn again elsewhere keeps what was typed (cardDrafts).
+  const [note, setNoteState] = useState(() => (draftId ? cardDrafts.get(draftId)?.note ?? "" : ""));
+  const setNote = (text: string) => {
+    setNoteState(text);
+    if (draftId) cardDrafts.set(draftId, { ...cardDrafts.get(draftId), note: text });
+  };
   const link = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (wasOpen.current && !open) link.current?.focus();    // back where the user was
     wasOpen.current = open;
   }, [open]);
-  const step = useCardLook().look === "step";
+  const step = look.look === "step";
   const send = () => { if (!disabled && !guarded()) onDeclineWithNote(note.trim()); };
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;      // an input method's ⏎ / esc
