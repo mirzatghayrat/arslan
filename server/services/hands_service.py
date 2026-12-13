@@ -252,6 +252,221 @@ def app_identity(app: str) -> dict | None:
     return None
 
 
+#: #1138: where `desktop_open` takes an app from. `_APP_DIRS` without `~/Applications`: a command whose working folder is
+#: the home folder may write there, and an app it plants under a new name would then launch with no command card.
+#: #1138 (redesign after max round 2): where `desktop_open` takes an app from, an allow-list by location. Not
+#: CoreServices: Finder hands a file to its default app (Terminal for `.term`) and JavaLauncher runs `java -jar`; not
+#: ~/Applications, which this user's processes write.
+_OPEN_APP_DIRS = ("/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities")
+
+
+def installed_app(app: str) -> Path | None:
+    """#1138: the `.app` bundle an app NAME means, from the system's Applications folders only, for `open -a`: never a
+    path, a link or an HFS path, and never whatever copy LaunchServices would pick by that name (a bundle a sandboxed
+    command left in its working folder is registered too once Finder or Spotlight saw it). None when there is none."""
+    name = _plain_app_name(app)
+    if name is None:
+        return None
+    return _first_bundle([Path(folder) for folder in _OPEN_APP_DIRS], name)
+
+
+def _plain_app_name(app: str) -> str | None:
+    name = app.strip()
+    if name.lower().endswith(".app"):
+        name = name[:-4].strip()
+    if not name or "/" in name or ":" in name or name.startswith(("~", ".")):
+        return None
+    return name
+
+
+def _first_bundle(folders: list[Path], name: str) -> Path | None:
+    for folder in folders:
+        for bundle in _app_bundles_named(folder, name):
+            if bundle.is_symlink():
+                # Only into the system (round 2 P2: /Applications/Safari.app is a root-owned link into Safari's
+                # cryptex); a link anywhere else may point at what a process of this user wrote.
+                try:
+                    real = bundle.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    continue
+                if not _into_a_cryptex(real):
+                    continue
+                bundle = real
+            if (bundle / "Contents" / "Info.plist").is_file():
+                return bundle
+    return None
+
+
+#: The folders whose sub-folders hold apps installed apart (Setapp, Adobe): searched one level down.
+_NESTED_ROOTS = ("/Applications",)
+
+
+def other_app(app: str) -> Path | None:
+    """#1138 (owner 12-13): an app NAME found outside the system's Applications folders: in ~/Applications, one folder
+    down in it, or one folder down in /Applications (`/Applications/Setapp/X.app`). `desktop_open` opens such an app
+    only on a once-only card that says where it is. Never CoreServices; a link only into a cryptex. Blocking I/O."""
+    name = _plain_app_name(app)
+    if name is None:
+        return None
+    home_apps = Path.home() / "Applications"
+    folders = [home_apps]
+    for root in (home_apps, *(Path(r) for r in _NESTED_ROOTS)):
+        try:
+            folders += sorted(p for p in root.iterdir()
+                              if p.is_dir() and not p.is_symlink() and p.suffix.lower() != ".app"
+                              and str(p) not in _OPEN_APP_DIRS)
+        except OSError:
+            continue
+    return _first_bundle(folders, name)
+
+
+#: Where macOS keeps the apps it updates apart from the system volume (Safari): the only place a link in an Applications
+#: folder may lead (#1320 redesign review: not anywhere under /System, which holds /System/Volumes/Data, the user's
+#: own files).
+_CRYPTEXES = ("/System/Cryptexes/", "/System/Volumes/Preboot/Cryptexes/")
+
+
+def _into_a_cryptex(real: Path) -> bool:
+    return str(real).startswith(_CRYPTEXES)
+
+
+def installed_location(bundle: Path) -> bool:
+    """#1138 (owner 12-13): `bundle` (resolved) is where apps are installed: a system Applications folder (or a cryptex,
+    for Safari), ~/Applications, or one folder down in ~/Applications or /Applications (`other_app`'s places). A
+    `.app` anywhere else (downloaded, in a working folder) is a program to run, which run_command asks for."""
+    real = Path(os.path.realpath(bundle))
+    if _into_a_cryptex(real):
+        return True
+    parent = real.parent
+    home_apps = Path(os.path.realpath(Path.home() / "Applications"))
+    roots = [Path(os.path.realpath(d)) for d in (*_OPEN_APP_DIRS, *_NESTED_ROOTS)] + [home_apps]
+    return parent in roots or (parent.parent in [Path(os.path.realpath(r)) for r in _NESTED_ROOTS] + [home_apps]
+                               and parent.suffix.lower() != ".app")
+
+
+#: Where macOS's own apps live, read-only on the system volume (CoreServices' viewers and helpers among them).
+_SYSTEM_ROOTS = ("/System/",)
+#: Under /System but not the system volume: /System/Volumes/Data holds the user's own files (firmlinked to /Users,
+#: /private, /Applications…), and the other volumes there aren't the sealed system either. A cryptex is checked first.
+_NOT_SYSTEM = ("/System/Volumes/",)
+
+
+def system_app(bundle: Path) -> bool:
+    """#1138 (the max review of 7da64cdf0): `bundle` (resolved) is one of macOS's own apps, on the read-only system
+    volume or in a cryptex: no sandboxed command can have put it there."""
+    real = os.path.realpath(bundle)
+    if _into_a_cryptex(Path(real)):
+        return True
+    return real.startswith(_SYSTEM_ROOTS) and not real.startswith(_NOT_SYSTEM)
+
+
+# ── LaunchServices, read only (#1138, owner 12-13): ctypes into CoreFoundation and CoreServices, no extra package ──
+
+def _cf():
+    import ctypes
+    cf = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
+    cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long,
+                                                          ctypes.c_bool]
+    cf.CFURLGetFileSystemRepresentation.restype = ctypes.c_bool
+    cf.CFURLGetFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_char_p, ctypes.c_long]
+    cf.CFURLCopyResourcePropertyForKey.restype = ctypes.c_bool
+    cf.CFURLCopyResourcePropertyForKey.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                                   ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    cf.CFRelease.argtypes = [ctypes.c_void_p]
+    return cf
+
+
+def _cf_url(cf, path: Path, folder: bool):
+    raw = os.fsencode(str(path))
+    return cf.CFURLCreateFromFileSystemRepresentation(None, raw, len(raw), folder)
+
+
+def default_handler(path: Path) -> Path | None:
+    """The app macOS opens `path` with by default (`LSCopyDefaultApplicationURLForURL`: its type's app, or the one its
+    "Open with" attribute names, which a sandboxed command can set; measured, it follows that attribute). None when it
+    can't say (no app, a failed lookup, not macOS). Read only; blocking: run it off the event loop."""
+    import ctypes
+    import sys
+    if sys.platform != "darwin":
+        return None
+    try:
+        cf = _cf()
+        cs = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreServices.framework/CoreServices")
+        cs.LSCopyDefaultApplicationURLForURL.restype = ctypes.c_void_p
+        cs.LSCopyDefaultApplicationURLForURL.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+        url = _cf_url(cf, path, False)
+        if not url:
+            return None
+        try:
+            app = cs.LSCopyDefaultApplicationURLForURL(url, 0xFFFFFFFF, None)        # kLSRolesAll
+        finally:
+            cf.CFRelease(url)
+        if not app:
+            return None
+        try:
+            buf = ctypes.create_string_buffer(4096)
+            return Path(os.fsdecode(buf.value)) if cf.CFURLGetFileSystemRepresentation(app, True, buf, 4096) else None
+        finally:
+            cf.CFRelease(app)
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def display_name(bundle: Path) -> str | None:
+    """The app's name as Finder shows it (`kCFURLLocalizedNameKey`: localized, its `.app` hidden), or None (not macOS,
+    a failed lookup). Blocking."""
+    import ctypes
+    import sys
+    if sys.platform != "darwin":
+        return None
+    try:
+        cf = _cf()
+        key = ctypes.c_void_p.in_dll(cf, "kCFURLLocalizedNameKey")
+        url = _cf_url(cf, bundle, True)
+        if not url:
+            return None
+        out = ctypes.c_void_p()
+        try:
+            if not cf.CFURLCopyResourcePropertyForKey(url, key, ctypes.byref(out), None) or not out.value:
+                return None
+            buf = ctypes.create_string_buffer(1024)
+            ok = cf.CFStringGetCString(out, buf, 1024, 0x08000100)                     # kCFStringEncodingUTF8
+            cf.CFRelease(out)
+        finally:
+            cf.CFRelease(url)
+        name = buf.value.decode("utf-8", "replace").strip() if ok else ""
+        name = name[:-4] if name.lower().endswith(".app") else name
+        return name or None
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def app_info(bundle: Path) -> dict | None:
+    """`bundle`'s Info.plist as a dict, or None when it is absent, too big or malformed. Blocking I/O."""
+    try:
+        with (bundle / "Contents" / "Info.plist").open("rb") as fh:
+            if os.fstat(fh.fileno()).st_size > _MAX_INFO_PLIST:
+                return None
+            info = plistlib.load(fh)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def bundle_id_of(bundle: Path) -> str:
+    """The CFBundleIdentifier in `bundle`'s Info.plist, or "" when it can't be read."""
+    value = (app_info(bundle) or {}).get("CFBundleIdentifier")
+    return value if isinstance(value, str) else ""
+
+
+def runs_commands(bundle_id: str, name: str) -> bool:
+    """The policy's `click_only` tier (terminals, script and code editors): an app that runs what it is handed."""
+    return any(_matches(g, bundle_id, name) for g in policy()["click_only"])
+
+
 _PATH_PARTS = re.compile(r"[/:]")
 _MAX_INFO_PLIST = 1 << 20
 

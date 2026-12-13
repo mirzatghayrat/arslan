@@ -105,9 +105,10 @@ def _home_rel(path: Path) -> str:
     roots there is no single base to make it relative to, and ~ is what the user
     typed and will recognise."""
     try:
-        return "~/" + str(path.relative_to(Path.home()))
+        rel = path.relative_to(Path.home())
     except ValueError:
         return str(path)
+    return "~" if rel == Path(".") else f"~/{rel}"        # the home folder itself reads "~", never "~/."
 
 
 def _refusal(exc: Exception) -> dict:

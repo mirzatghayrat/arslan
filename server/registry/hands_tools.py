@@ -28,9 +28,12 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import os
 import re
+import stat
 import time
 import uuid
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from arslan.aio import within
@@ -64,7 +67,7 @@ def _conversation_and_job() -> tuple[str | None, str | None]:
 NOT_EXECUTED = frozenset({
     # cards (`_no`) and checks in this file
     "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background",
-    "bad_request", "no_such_file", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
+    "bad_request", "no_such_file", "path_refused", "runs_code", "not_openable", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
     "too_long", "append_unreadable", "window_not_found",
     "empties_trash",                 # SMART-8: refused before any card
     # Hands' refusals before the action (server.rs, borrow.rs, visit.rs, takeover.rs, argv.rs)
@@ -171,20 +174,23 @@ _STEP_HEADINGS = {"click": "click", "set_value": "type", "type": "type", "select
                   "press": "press", "menu": "menu"}
 
 
-def _app_heading(lang: str, name: str, step: str = "", act: tuple[str, str] | None = None) -> str:
+def _app_heading(lang: str, name: str, step: str = "", act: tuple[str, str] | None = None,
+                 once: bool = False) -> str:
     """ACM (P2, SMART-8): an app card's heading in `lang`: the first step and its element when the card is asked for
     one (`act`: the op and its label), else opening the app or reading its window; each says that a yes lets Arslan
-    go on acting there."""
+    go on acting there. A once-only open card keeps no grant, so its heading promises no acting (`appOpenOnce`)."""
     from server.services import card_purpose
     op, label = act or ("", "")
     if label and op in _STEP_HEADINGS:
         shown = card_purpose.heading(f"step_{_STEP_HEADINGS[op]}", lang, label=label)
         return card_purpose.heading("appAct", lang, app=name, step=shown)
-    return card_purpose.heading("appOpen" if step == "open" else "appLook", lang, app=name)
+    if step == "open":
+        return card_purpose.heading("appOpenOnce" if once else "appOpen", lang, app=name)
+    return card_purpose.heading("appLook", lang, app=name)
 
 
 def _app_request(app: dict, detail: str, *, step: str = "", frame_kind: str = "desktop_app",
-                 frame_target: str = "", act: tuple[str, str] | None = None, lang: str = "en"):
+                 frame_target: str = "", act: tuple[str, str] | None = None, lang: str = "en", once: bool = False):
     """Looking at and acting in one app is one `app` request (0.1.61 §A11): kept by bundle id, else by the name
     Hands gave (`_target`: two names that read the same never share a grant or a rule, ⓪Plan's review of #565),
     "for this task" first, "Always" unless the app reaches every other app. ACM: its heading names the step in the
@@ -195,19 +201,24 @@ def _app_request(app: dict, detail: str, *, step: str = "", frame_kind: str = "d
     bundle = _target(app)
     name = shown_name(app.get("name"), fallback=bundle)          # the card, "Always" and the ledger show it so
     return permissions.Request(
-        kind="app", target=bundle, title=_app_heading(lang, name, step, act), detail=detail,
-        model_title=_app_heading("en", name, step, act),
+        kind="app", target=bundle, title=_app_heading(lang, name, step, act, once), detail=detail,
+        model_title=_app_heading("en", name, step, act, once),
         # Cleaned too: with neither a bundle id nor a visible name, `always_label` falls back to Hands' raw name.
         always_label=shown_name(hands_service.always_label(bundle, name)),
         frame=protocol.propose_action(uuid.uuid4().hex, frame_kind, (frame_target or name)[:300], detail),
         extra={"app": name, "bundle_id": bundle, **({"step": step[:200]} if step else {})})
 
 
-async def _decide_app(app: dict, detail: str, *, step: str = "", act: tuple[str, str] | None = None):
+async def _decide_app(app: dict, detail: str, *, step: str = "", act: tuple[str, str] | None = None,
+                      once: bool = False, frame_target: str = ""):
+    """`once`: this card answers this time only (no grant or rule answers it, and its yes leaves none).
+    `frame_target`: what the phone shows as the card (its `target`, at most 300 characters; the app's name if empty)."""
+    from dataclasses import replace
     from server.services import card_purpose, hands_service, permissions
     await hands_service.migrate_always()          # the old Settings list becomes `app` rules, once
     lang = await card_purpose.language()
-    return await permissions.decide(_app_request(app, detail, step=step, act=act, lang=lang), _context())
+    req = _app_request(app, detail, step=step, act=act, lang=lang, frame_target=frame_target, once=once)
+    return await permissions.decide(replace(req, once_only=True) if once else req, _context())
 
 
 def _no(decision, what: str) -> dict:
@@ -1478,29 +1489,446 @@ class DesktopBatchExecutor:
         return out
 
 
+def _path_refused(raw: str) -> dict:
+    """#1138: the one answer for a path `desktop_open` may not open, whether or not anything is there."""
+    from server.services import hands_contract
+    shown = hands_contract.shown_name(raw, 200, fallback="that path")
+    return _not_run({"ok": False, "external": False, "code": "path_refused",
+                     "error": f"desktop_open doesn't open {shown}: it is a credential file, Arslan's own data, another "
+                              "app's private data or in a Trash, which Arslan never reads (or a relative path; give it "
+                              "as ~/… or absolute). Ask the user to open it."})
+
+
+#: #1138: the file types `desktop_open` opens on the app's own card, an ALLOW-list of plain documents and media that
+#: macOS opens for viewing and that run no code (redesign after max round 2; round 1 listed what runs instead, and
+#: missed `.term`, `.jar`, `.code-workspace`, the `*loc` pointers). The owner's decision of 2026-12-13: any other type
+#: (`.html`, `.doc`, `.json`, `.py`…), a plain folder, and an app outside the system's Applications folders get a
+#: once-only card that says so, rather than a refusal (`_EXECUTES`: what runs on open stays refused). 🔴 The risk named:
+#: a sandboxed command can write any file in its working folder, and `desktop_open` hands it to an app outside the
+#: sandbox. Each type with the content types (UTIs) an app's Info.plist may claim it by (`_claims`): its own and the
+#: plain parents it conforms to. Never the catch-alls (`public.data`, `public.item`, `public.content`) or a wildcard
+#: extension: an app that claims everything claims nothing here. iWork files only in their single-file form (a package
+#: is refused); Keynote's `.key` is refused by the read rules as a credential-shaped name.
+_TEXT, _IMAGE, _AUDIO, _MOVIE = ("public.plain-text", "public.text"), ("public.image",), \
+    ("public.audio", "public.audiovisual-content"), ("public.movie", "public.audiovisual-content")
+_SOURCE = ("public.source-code", *_TEXT)
+_TYPES: dict[str, tuple[str, ...]] = {
+    ".txt": ("public.utf8-plain-text", *_TEXT), ".text": _TEXT, ".log": ("com.apple.log", "public.log", *_TEXT),
+    ".md": ("net.daringfireball.markdown", *_TEXT), ".markdown": ("net.daringfireball.markdown", *_TEXT),
+    ".rtf": ("public.rtf", "public.text"),
+    ".csv": ("public.comma-separated-values-text", "public.delimited-values-text", *_TEXT),
+    ".tsv": ("public.tab-separated-values-text", "public.delimited-values-text", *_TEXT),
+    ".pdf": ("com.adobe.pdf",),
+    ".png": ("public.png", *_IMAGE), ".jpg": ("public.jpeg", *_IMAGE), ".jpeg": ("public.jpeg", *_IMAGE),
+    ".gif": ("com.compuserve.gif", *_IMAGE), ".heic": ("public.heic", "public.heif-standard", *_IMAGE),
+    ".heif": ("public.heif", "public.heif-standard", *_IMAGE), ".tif": ("public.tiff", *_IMAGE),
+    ".tiff": ("public.tiff", *_IMAGE), ".bmp": ("com.microsoft.bmp", *_IMAGE), ".webp": ("org.webmproject.webp", *_IMAGE),
+    ".mp3": ("public.mp3", *_AUDIO), ".m4a": ("com.apple.m4a-audio", "public.mpeg-4-audio", *_AUDIO),
+    ".aac": ("public.aac-audio", *_AUDIO), ".wav": ("com.microsoft.waveform-audio", *_AUDIO),
+    ".aif": ("public.aiff-audio", *_AUDIO), ".aiff": ("public.aiff-audio", *_AUDIO), ".flac": ("org.xiph.flac", *_AUDIO),
+    ".mp4": ("public.mpeg-4", *_MOVIE), ".m4v": ("com.apple.m4v-video", *_MOVIE),
+    ".mov": ("com.apple.quicktime-movie", *_MOVIE),
+    ".docx": ("org.openxmlformats.wordprocessingml.document",),
+    ".xlsx": ("org.openxmlformats.spreadsheetml.sheet",),
+    ".pptx": ("org.openxmlformats.presentationml.presentation",),
+    ".pages": ("com.apple.iwork.pages.sffpages", "com.apple.iwork.pages.pages"),
+    ".numbers": ("com.apple.iwork.numbers.sffnumbers", "com.apple.iwork.numbers.numbers")}
+_OPENABLE = frozenset(_TYPES)
+#: Types off the list, with the UTIs an app may claim them by (any other off-list type: by its extension only).
+_OFF_LIST_TYPES: dict[str, tuple[str, ...]] = {
+    ".html": ("public.html",), ".htm": ("public.html",), ".xhtml": ("public.xhtml", "public.html"),
+    ".svg": ("public.svg-image", *_IMAGE), ".xml": ("public.xml", *_TEXT), ".json": ("public.json", *_TEXT),
+    ".yaml": ("public.yaml", *_TEXT), ".yml": ("public.yaml", *_TEXT),
+    ".py": ("public.python-script", "public.script", *_SOURCE),
+    ".js": ("com.netscape.javascript-source", "public.script", *_SOURCE),
+    ".sh": ("public.shell-script", "public.script", *_SOURCE),
+    ".c": ("public.c-source", *_SOURCE), ".h": ("public.c-header", *_SOURCE),
+    ".swift": ("public.swift-source", *_SOURCE),
+    ".doc": ("com.microsoft.word.doc",), ".xls": ("com.microsoft.excel.xls",),
+    ".ppt": ("com.microsoft.powerpoint.ppt",),
+    # A web address (the owner, 12-13): a card like a web page's; the browser that opens it is checked like any app.
+    ".webloc": ("com.apple.web-internet-location",), ".url": ("com.microsoft.internet-shortcut",)}
+
+#: #1138 (owner 12-13): what LaunchServices RUNS, or follows to something it may run, when it opens it, whatever app is
+#: named: scripts and launchers (Terminal's, Java's), bundles, workflows, installers and profiles, location and link
+#: files. Refused with or without a card: that is running a command, which run_command asks for on its own card.
+#: Aliases (by their bookmark data) and files with an execute bit are refused too (`_look`).
+_EXECUTES = frozenset({
+    ".command", ".terminal", ".term", ".tool", ".jar", ".class", ".jnlp", ".war",
+    ".app", ".workflow", ".action", ".prefpane", ".saver", ".appex", ".plugin", ".bundle", ".xpc", ".kext",
+    ".qlgenerator", ".mdimporter", ".pkg", ".mpkg", ".mobileconfig", ".shortcut", ".scpt", ".scptd", ".applescript",
+    ".fileloc", ".inetloc", ".vncloc", ".mailloc", ".afploc", ".ftploc", ".newsloc", ".atloc", ".nslloc"})
+#: A Finder alias's bookmark data starts with this.
+_ALIAS_MAGIC = b"book\x00\x00\x00\x00mark"
+
+
+def _claims(info: dict | None, suffix: str) -> bool:
+    """#1320 redesign review P1: the app's own Info.plist claims files of this type (`CFBundleDocumentTypes`: by UTI
+    in `LSItemContentTypes`, or by extension in `CFBundleTypeExtensions`). Absent, malformed or claiming only a
+    wildcard: False. An app's open-file handler is what runs: XQuartz's runs `<login shell> -c <path>`, so a document
+    must go only to an app that says it reads that kind of document."""
+    wanted_utis = {u.casefold() for u in (_TYPES.get(suffix) or _OFF_LIST_TYPES.get(suffix) or ())}
+    wanted_ext = suffix.lstrip(".").casefold()
+    types = (info or {}).get("CFBundleDocumentTypes")
+    if not isinstance(types, list) or not wanted_ext:
+        return False
+    for entry in types:
+        if not isinstance(entry, dict):
+            continue
+        utis, exts = entry.get("LSItemContentTypes"), entry.get("CFBundleTypeExtensions")
+        if isinstance(utis, list) and any(isinstance(u, str) and u.casefold() in wanted_utis for u in utis):
+            return True
+        if isinstance(exts, list) and any(isinstance(e, str) and e.casefold() == wanted_ext for e in exts):
+            return True
+    return False
+
+
+#: #1320 redesign review: apps that run what they open or reopen, beyond Hands' click-only tier (terminals, script and
+#: code editors). desktop_open never opens them, with a file or without, on any card: that is what run_command's card
+#: is for. By bundle id where it is known, and by name. XQuartz's open-file handler runs the path as a shell command.
+#: The Codex app's bundle id, spelled in two parts: CAP8.1's guard (`test_cap8_1_import_connections`) holds that no
+#: module but the import route names Codex's config folder, and it reads the id's last dot-part as that name.
+_OPENAI_CODEX = "com.openai." "codex"
+_ALSO_RUNS_COMMANDS_IDS = frozenset({
+    "org.xquartz.x11", "org.macosforge.xquartz.x11", "com.apple.automator", "com.apple.shortcuts",
+    "com.apple.scripteditor2", "co.zeit.hyper", "com.openai.chat", _OPENAI_CODEX, "org.python.pythonlauncher",
+    "com.todesktop.230313mzl4w4u92"})                           # the last: Cursor's own id
+#: Whole families, by bundle-id prefix (#1320 delta review: an exact id misses a channel or a fork's build).
+_ALSO_RUNS_COMMANDS_PREFIXES = (
+    "com.anthropic.", _OPENAI_CODEX, "dev.zed.", "com.vscodium", "com.exafunction.windsurf", "com.jetbrains.",
+    "com.google.android.studio", "com.google.antigravity", "dev.kiro.", "com.trae.", "com.posit.positron",
+    "com.microsoft.vscode", "dev.warp.", "com.mitchellh.ghostty", "com.googlecode.iterm2")
+_ALSO_RUNS_COMMANDS_NAMES = frozenset({
+    "xquartz", "x11", "automator", "shortcuts", "script editor", "antigravity", "claude", "claude duet", "aibo", "hyper",
+    "windsurf", "vscodium", "kiro", "trae", "positron", "chatgpt", "codex", "android studio", "cursor",
+    "python launcher"})
+#: A file's DEFAULT app that RUNS the files it opens (the owner, 12-13: Terminal, iTerm, XQuartz, installers, Automator,
+#: Java):
+#: terminals, X11, installers and launchers, script runners. The file is then a program, whatever app is named: refused.
+#: An editor (Xcode, VS Code, Cursor) or a CoreServices viewer (Archive Utility, CalendarFileHandler) as the default
+#: app runs nothing it opens: the once-only card, naming it (the max review of 7da64cdf0). System Settings installs
+#: what it opens (a profile, a pane).
+_RUNS_FILES_IDS = frozenset({
+    "com.apple.terminal", "com.googlecode.iterm2", "org.xquartz.x11", "org.macosforge.xquartz.x11",
+    "com.apple.installer", "com.apple.automator", "com.apple.automator.runner", "com.apple.javalauncher",
+    "com.apple.scripteditor2", "com.apple.scriptmenu", "org.python.pythonlauncher", "com.apple.shortcuts",
+    "com.apple.systempreferences", "com.apple.settings", "co.zeit.hyper", "net.kovidgoyal.kitty",
+    "org.alacritty", "com.github.wez.wezterm",
+    # Installers that are some type's default app (measured in CoreServices): `.workflow`, `.mobileconfig`, `.ipa`.
+    "com.apple.automatorinstaller", "com.apple.mcx.profilehelper", "com.apple.ipainstaller"})
+#: Python Launcher by its own id above: IDLE (`org.python.IDLE`) is an editor.
+_RUNS_FILES_PREFIXES = ("com.googlecode.iterm2", "dev.warp.", "com.mitchellh.ghostty", "com.apple.automator.")
+_RUNS_FILES_NAMES = frozenset({
+    "terminal", "iterm", "iterm2", "xquartz", "x11", "installer", "automator", "automator application stub",
+    "script editor", "python launcher", "jar launcher", "javalauncher", "java", "hyper", "warp", "ghostty", "kitty",
+    "alacritty", "wezterm", "automator installer", "profilehelper", "profile installer", "ios app installer"})
+
+
+def _runs_commands(bundle_id: str, *names: str) -> bool:
+    from server.services import hands_service
+    bid = bundle_id.casefold()
+    if bid in _ALSO_RUNS_COMMANDS_IDS or (bid and bid.startswith(_ALSO_RUNS_COMMANDS_PREFIXES)):
+        return True
+    return any(n and (n.casefold() in _ALSO_RUNS_COMMANDS_NAMES or hands_service.runs_commands(bundle_id, n))
+               for n in names)
+
+
+def _app_names(bundle: Path, info: dict | None) -> list[str]:
+    from server.services import hands_service
+    names = [bundle.stem]
+    for key in ("CFBundleDisplayName", "CFBundleName"):
+        if isinstance(v := (info or {}).get(key), str) and v.strip():
+            names.append(v.strip())
+    if shown := hands_service.display_name(bundle):
+        names.append(shown)
+    return names
+
+
+def _default_app(handler: Path) -> tuple[str, str]:
+    """#1138 (owner 12-13; the max review of 7da64cdf0): what the file's default app (`hands_service.default_handler`)
+    means for opening it in another app, with that app's name as Finder shows it: "runs" (it runs the files it opens,
+    `_RUNS_FILES_*`), "outside" (not an installed app nor one of macOS's own: a `.app` in a working folder or a
+    download), "card" (an editor, a CoreServices viewer: the once-only card names it) or "ok". Blocking: run it off
+    the event loop."""
+    from server.services import hands_service
+    info = hands_service.app_info(handler)
+    bid = str((info or {}).get("CFBundleIdentifier") or "").casefold()
+    names = _app_names(handler, info)
+    if (bid in _RUNS_FILES_IDS or (bid and bid.startswith(_RUNS_FILES_PREFIXES))
+            or any(n.casefold() in _RUNS_FILES_NAMES for n in names)):
+        return "runs", names[-1]
+    if not hands_service.installed_location(handler) and not hands_service.system_app(handler):
+        return "outside", names[-1]
+    if hands_service.system_app(handler) and not hands_service.installed_location(handler):
+        return "card", names[-1]                        # CoreServices: Archive Utility, CalendarFileHandler
+    return ("card" if _runs_commands(bid, *names) else "ok"), names[-1]
+
+
+def _tail(text: str, limit: int) -> str:
+    """A path cut from its start, so its end (the app's own folder name) always shows."""
+    return text if len(text) <= limit else "…" + text[-(limit - 1):]
+
+
+def _default_app_refused(path: Path, verdict: str, name: str, handler: Path) -> dict:
+    """The default app runs the files it opens, or isn't installed: said as it is (`open -a` would open it in the app
+    named; it is refused because what the file is for, here, is to be run)."""
+    from server.services import hands_contract
+    shown = hands_contract.shown_name(path.name, 120, fallback="a file with no visible name")
+    from server.registry.file_tools import _home_rel
+    app = (f"{hands_contract.shown_name(name, 60, fallback='an app with no visible name')} "
+           f"({_tail(hands_contract.shown_name(_home_rel(handler), None, fallback='?'), 80)})")
+    if verdict == "runs":
+        why = (f"this Mac's default app for it is {app}, which runs the files it opens, so it is treated as a "
+               "program. To run it, use run_command, which asks on its own card; to read it, use read_file.")
+    else:
+        why = (f"this Mac's default app for it is {app}, an app that isn't installed (not in an Applications "
+               "folder nor one of macOS's own), so it is treated as that app's file. Read it with read_file.")
+    return _not_run({"ok": False, "external": False, "code": "runs_code",
+                     "error": f"desktop_open doesn't open {shown}: {why}"})
+
+
+def _not_openable(path: Path, why: str = "") -> dict:
+    from server.services import hands_contract
+    shown = hands_contract.shown_name(path.name, 120, fallback="a file with no visible name")
+    return _not_run({"ok": False, "external": False, "code": "not_openable",
+                     "error": f"desktop_open doesn't open {shown}{why}. It opens a file in an app, or shows a plain "
+                              "folder in Finder; never a package, a FIFO or a device. Read a file with read_file."})
+
+
+def _runs_code(path: Path, why: str = "") -> dict:
+    from server.services import hands_contract
+    shown = hands_contract.shown_name(path.name, 120, fallback="a file with no visible name")
+    return _not_run({"ok": False, "external": False, "code": "runs_code",
+                     "error": f"desktop_open doesn't open {shown}{why}: it is a program, a bundle or a pointer to "
+                              "something else (an alias, a location file), which opening it runs or follows. To run "
+                              "it, use run_command, which asks on its own card."})
+
+
+def _look(path: Path) -> str:
+    """#1138: what is at `path`, through a descriptor opened with no link on the path and non-blocking (round 2 P2: a
+    FIFO read on the event loop hung the server), as `workspace_paths.open_checked` opens: "file" (regular, no execute
+    bit, not an alias), "absent", "executes" (an execute bit, an alias, a bundle), "folder" (a plain one), "package"
+    (a folder with an extension, which macOS may treat as one item), "other" (a FIFO, a device, a link, unreadable).
+    Blocking I/O: run it off the event loop."""
+    from server.services import workspace_paths
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | workspace_paths._NOFOLLOW_OPEN)
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "other"
+    try:
+        info = os.fstat(fd)
+        if stat.S_ISDIR(info.st_mode):
+            try:
+                inside = set(os.listdir(fd))
+            except OSError:
+                return "other"
+            if "Contents" in inside or path.suffix.lower() in _EXECUTES:
+                return "executes"                       # an app or another bundle (`Contents/Info.plist`, `MacOS`)
+            return "package" if path.suffix else "folder"
+        if not stat.S_ISREG(info.st_mode):
+            return "other"
+        if info.st_mode & 0o111:
+            return "executes"                           # opened, it runs in Terminal
+        if os.pread(fd, len(_ALIAS_MAGIC), 0) == _ALIAS_MAGIC:
+            return "executes"                           # a Finder alias: opened, LaunchServices follows it
+        return "file"
+    except OSError:
+        return "other"
+    finally:
+        os.close(fd)
+
+
+def _verdict(path: Path, seen: str) -> dict | None:
+    if seen == "absent":
+        return _not_run({"ok": False, "external": False, "code": "no_such_file",
+                         "error": f"There is nothing at {path}. Check the path (list_dir shows a folder)."})
+    if seen == "executes":
+        return _runs_code(path)
+    if seen == "package":
+        return _not_openable(path, " (a package: macOS treats such a folder as one item)")
+    if seen == "other":
+        return _not_openable(path, " (it can't be opened as a file: a link, a FIFO or a device, or not readable)")
+    return None
+
+
+#: Files that hold a web address (the max review of 7da64cdf0, (a)): the card shows the address and `open` gets it.
+_WEB_ADDRESS_FILES = frozenset({".webloc", ".url"})
+_WEB_FILE_MAX = 64 * 1024
+#: The longest address opened: the card shows it whole (a tail cut off the card was still opened: the delta review).
+_WEB_ADDRESS_MAX = 2000
+
+
+def _web_address(path: Path) -> str | None:
+    """The address a `.webloc` (a property list's `URL`) or a `.url` (its `URL=` line) holds, read through a
+    descriptor opened as `_look` opens (no link, non-blocking), at most 64 KiB; None when there is none or it can't
+    be read. Blocking: run it off the event loop."""
+    import plistlib
+    from server.services import workspace_paths
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | workspace_paths._NOFOLLOW_OPEN)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = os.pread(fd, _WEB_FILE_MAX + 1, 0)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(data) > _WEB_FILE_MAX:
+        return None
+    if path.suffix.lower() == ".webloc":
+        try:
+            held = plistlib.loads(data)
+        except Exception:  # noqa: BLE001 — fails closed: a malformed plist (any parser error) is "no address", refused
+            return None
+        url = held.get("URL") if isinstance(held, dict) else None
+        return url if isinstance(url, str) else None
+    for line in data.decode("utf-8", "replace").splitlines():
+        if line[:4].casefold() == "url=":
+            return line[4:].strip()
+    return None
+
+
+def _web_address_refusal(path: Path, url: str | None) -> dict | None:
+    """Only an http or https address, in plain printable ASCII (a non-ASCII host only as its punycode), with a host
+    and no user part, no backslash, at most `_WEB_ADDRESS_MAX` characters, all shown on the card. `file://` would let a
+    browser show a file past the read rules; any other scheme can start an app (one Spotlight registered from a
+    working folder among them); a hidden or look-alike character, a user part or a backslash
+    (`https://evil.example\\@www.apple.com/`) could make the address read as another host than the one opened."""
+    from urllib.parse import urlsplit
+    if not url:
+        return _not_openable(path, " (it holds no web address)")
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        parts = None
+    plain = url.isascii() and all(33 <= ord(c) < 127 for c in url)
+    if (not plain or parts is None or parts.scheme.casefold() not in ("http", "https") or not parts.hostname
+            or "@" in parts.netloc or "\\" in url):
+        return _not_openable(path, " (it holds an address that isn't a plain http or https one: desktop_open opens "
+                                   "only web pages, never a file:// address or an address that starts an app)")
+    if len(url) > _WEB_ADDRESS_MAX:
+        return _not_openable(path, f" (its web address is longer than {_WEB_ADDRESS_MAX} characters, more than the "
+                                   "card shows)")
+    return None
+
+
+#: Names on an open card are never cut (the cloud audit of cc1d1311: three files cut alike gave one card, and each yes
+#: opened another path). The phone and the island show a desktop_open card for viewing only (#1343).
+
+
+async def _readable(raw: str):
+    """(resolved path, outside, refusal). Inside read_file's roots, read_file's own rules
+    (`workspace_paths.resolve_for_read`): (path, False, None) or a refusal. Outside them, as Claude Code asks for a read
+    outside its folders: (path, True, None), for a card of its own, unless it is closed to reads everywhere: a
+    credential-shaped name, Arslan's own data, the user's secrets, another app's listed data, a Trash or verify's area
+    (`command_sandbox.closed_to_reads`), judged by identity. Looks at nothing on disk but to resolve links, as read_file
+    does. Stricter than read_file in one way: another app's listed private data is refused rather than asked on
+    read_file's once-only card, since an app's grant here is kept per app (#1138)."""
+    from server.registry import file_tools
+    from server.services import command_sandbox, workspace_paths
+    roots, base = await file_tools._read_ctx()
+    try:
+        path = workspace_paths.resolve_for_read(raw, roots, base=base)
+    except (workspace_paths.AppData, workspace_paths.ArslanData, workspace_paths.SecretFile):
+        return None, False, _path_refused(raw)
+    except workspace_paths.PathEscape:
+        pass
+    else:
+        # The cloud audit of cc1d1311: a file the file tools give the model only as its masked view (#1322: a
+        # project's `.env`/`.env.*`, the user's credential files) would show whole in an app. Refused, by read_file's
+        # own test (`file_tools._hidden`), so the two can't drift.
+        if await asyncio.to_thread(file_tools._hidden, path, raw, base):
+            return None, False, _path_refused(raw)
+        return path, False, None
+    text = raw.strip()
+    if not (text.startswith("~") or text.startswith("/")):
+        return None, False, _path_refused(raw)
+    path = Path(text).expanduser().resolve()
+    closed = [*command_sandbox.closed_to_reads(), *command_sandbox.unread_secrets()]
+    if workspace_paths.is_secret_name(path.name) or any(workspace_paths._within(path, c) for c in closed):
+        return None, False, _path_refused(raw)
+    from server.services.sandbox_profile import is_trash
+    if is_trash(path):
+        return None, False, _path_refused(raw)
+    return path, True, None
+
+
 class DesktopOpenExecutor:
     """Hands v2 §5.2, §15 A18: open an app — or a file in an app — in the background (`open -g`:
     behind the user's windows, never activated). The never-list is refused before anything starts;
     opening asks once, and that answer is also the app's acting grant. A running app with no window
     is asked for one, still in the background (macOS' reopen). If the window lands on another
-    desktop, the next look or action goes there (with the user's borrow switch)."""
+    desktop, the next look or action goes there (with the user's borrow switch).
+
+    #1138 (owner 12-13): a plain document in an app of the system's Applications folders that claims its type asks
+    the app's card, as above. A file of another type, a plain folder (shown in Finder), a file outside the readable
+    folders and an app outside the system's Applications folders ask a once-only card that says which, which no
+    grant, mode or Full access answers (`hard_rules.never_auto`) and whose yes keeps no grant. What runs when it is
+    opened, and an app that runs commands, are refused on any card: run_command asks for those."""
     key = "desktop_open"
     timeout_s = CARD_S + 30
 
     async def execute(self, args: dict) -> dict:
-        from pathlib import Path
         from server.services import hands_contract, hands_service
         args = dict(args or {})
         name = _app_arg(args)
         if name is None:
             return _bad_request("app required (the app's name, as in /Applications)")
-        path = None
+        path = folder = None
+        outside = False
+        seen = None
+        unclaimed = no_handler = False
+        web = None                                      # the address a .webloc/.url holds: shown, and what opens
+        default_app = ""                                # an editor or a system viewer as the file's default app
+        finder = name.strip().removesuffix(".app").strip().casefold() == "finder"
         if args.get("path"):
-            path = Path(str(args["path"])).expanduser()
-            if not path.exists():
-                return _not_run({"ok": False, "external": False, "code": "no_such_file",
-                                 "error": f"There is no file or folder at {path}. Check the path (list_dir shows "
-                                          "a folder)."})
+            raw = str(args["path"])
+            # #1138: read_file's rules first, before anything looks at the disk (an app shows what it opens, so
+            # opening is reading). A closed path (credentials, Arslan's data, another app's data, a Trash) gets one
+            # answer whether it is there or not. One outside the readable folders asks a card of its own (`outside`).
+            path, outside, refused = await _readable(raw)
+            if refused is not None:
+                return refused
+            if path.suffix.lower() == ".app":
+                # The owner (12-13): an installed app is opened as itself, on its card; a `.app` anywhere else
+                # (downloaded, in a working folder) is a program to run, which run_command asks for.
+                found = (await asyncio.to_thread(hands_service.installed_app, path.stem)
+                         or await asyncio.to_thread(hands_service.other_app, path.stem))
+                if found is None or os.path.realpath(found) != os.path.realpath(path) or not await asyncio.to_thread(
+                        hands_service.installed_location, path):
+                    return _runs_code(path, " (an app that isn't installed in an Applications folder)")
+                name, path, outside, finder = path.stem, None, False, False
+        if path is not None:
+            if path.suffix.lower() in _EXECUTES:                # by name: an outside path too, before its card
+                return _runs_code(path)
+            if not outside:                                     # outside, the disk is looked at only after the card
+                seen = await asyncio.to_thread(_look, path)
+                if (refused := _verdict(path, seen)) is not None:
+                    return refused
+                if (seen == "folder") != finder:
+                    return _not_openable(path, " (a folder is shown in Finder: give app Finder)" if seen == "folder"
+                                         else " in Finder (give the app that opens it)")
+            elif finder and path.suffix:
+                return _not_openable(path, " in Finder (give the app that opens it)")
+            if path.suffix.lower() in _WEB_ADDRESS_FILES:
+                if outside:
+                    # Outside, nothing is read before the card, so the card couldn't show the address it opens.
+                    return _not_openable(path, " (a web address file outside the folders Arslan reads: the card "
+                                               "couldn't show its address)")
+                web = await asyncio.to_thread(_web_address, path)
+                if (refused := _web_address_refusal(path, web)) is not None:
+                    return refused
+            from server.registry.file_tools import _home_rel
+            folder = hands_contract.shown_name(_home_rel(path.parent), None,
+                                               fallback="a folder with no visible name")
+        elif finder:
+            return _not_run({"ok": False, "external": False, "code": "app_not_found",
+                             "error": "desktop_open opens Finder only to show a folder: give its path."})
         conversation_id, job_id = _conversation_and_job()
         if job_id is None and not _in_a_conversation():
             return _not_run({"ok": False, "external": False, "code": "no_one_to_ask",
@@ -1512,7 +1940,54 @@ class DesktopOpenExecutor:
             return stop
         if hands_service.never_touched(name):
             return _failed(hands_contract.Result(ok=False, code="app_denied", refused=True), app=name)
-        running, _ = await _resolve_app(name, job_id)
+        showing_folder = finder and path is not None
+        # #1138: the app is a NAME, never a path. From the system's Applications folders (`_OPEN_APP_DIRS`; a link
+        # there only into a cryptex), as before; else (owner 12-13) from ~/Applications or a folder one down in either
+        # (`other_app`: Setapp, Adobe), on a once-only card that says where it is. Never CoreServices (Finder hands a
+        # file to its default app; JavaLauncher runs `java -jar`): Finder only shows a plain folder, with `open -R`.
+        # `open` always gets `-a <bundle>`, so neither a default handler nor a file's OpenWith attribute picks the app.
+        bundle = info = None
+        standard = True
+        own_name = "Finder"
+        if not showing_folder:
+            bundle = await asyncio.to_thread(hands_service.installed_app, name)
+            if bundle is None:
+                bundle = await asyncio.to_thread(hands_service.other_app, name)
+                standard = False
+            if bundle is None:
+                return _not_run({"ok": False, "external": False, "code": "app_not_found",
+                                 "error": f"No app named {hands_contract.shown_name(name)} is in /Applications, "
+                                          "/System/Applications or ~/Applications. desktop_open takes an app's name, "
+                                          "never a path."})
+            info = await asyncio.to_thread(hands_service.app_info, bundle)
+            bundle_id = str((info or {}).get("CFBundleIdentifier") or "")
+            names = await asyncio.to_thread(_app_names, bundle, info)
+            own_name = names[-1]                  # as Finder shows it (localized), else its plist's, else the file's
+            if _runs_commands(bundle_id, *names):
+                # A terminal, a script or code editor, XQuartz: it runs what it is handed, or what it reopens.
+                return _not_run({"ok": False, "external": False, "code": "runs_code",
+                                 "error": f"desktop_open doesn't open {hands_contract.shown_name(own_name)}: it runs "
+                                          "commands. Use run_command, which asks on its own card."})
+            # The #1320 delta review: an app that doesn't list the type (Photos lists only `*`, Mail `public.item`)
+            # is asked on the once-only card, never refused for it alone.
+            unclaimed = path is not None and not _claims(info, path.suffix.lower())
+            if path is not None and not outside:
+                handler = await asyncio.to_thread(hands_service.default_handler, path)
+                verdict, handler_name = (await asyncio.to_thread(_default_app, handler) if handler is not None
+                                         else ("ok", ""))
+                if verdict in ("runs", "outside"):
+                    return _default_app_refused(path, verdict, handler_name, handler)
+                if verdict == "card":
+                    default_app = hands_contract.shown_name(handler_name, None, fallback="an unnamed app")
+                no_handler = handler is None
+        else:
+            bundle_id = "com.apple.finder"
+        running, _ = await _resolve_app(name, job_id) if not showing_folder else (None, None)
+        if running is not None and str(running.get("bundle_id") or "") != bundle_id:
+            # #1320 delta review: a running app is the one `open -a` gets only if it is that bundle's own id; a planted
+            # copy named like a granted app never inherits its grant.
+            running = None
+        identity = running or {"name": own_name, "bundle_id": bundle_id or f"path:{bundle}"}
         reopen = False
         if running is not None and path is None:
             # Its windows, without going anywhere for them (borrow off for this question).
@@ -1527,27 +2002,100 @@ class DesktopOpenExecutor:
                         "text": f"{running['name']} is already running with a window. Look at it with desktop_look."}
             reopen = True                       # running with no window: ask it for one
         started = time.monotonic()
-        shown = f"{path.name} in {name}" if path is not None else name
-        # Opening is using the app: the same `app` card and grant as a look or an action, kept by the
-        # bundle id (of the running app, else of the installed one), so the next step asks nothing.
-        identity = running or hands_service.app_identity(name) or {}
+        # P3-3: a name of only control or bidi characters is said as such, never as nothing.
+        file_shown = ""
+        if path is not None:                # whole: the card names the path that opens
+            file_shown = hands_contract.shown_name(path.name, None, fallback="a file with no visible name")
+        # The card says what happens: the app named is the app that opens it (`-a <bundle>`).
+        app_shown = hands_contract.shown_name(own_name, None, fallback="an app")
+        shown = f"{file_shown} in {app_shown}" if path is not None else app_shown
+        off_list = path is not None and not showing_folder and path.suffix.lower() not in _OPENABLE
+        once = outside or off_list or showing_folder or not standard or unclaimed or no_handler or bool(default_app)
+        if showing_folder:
+            what = f"show the folder {file_shown} (in {folder}) in Finder"
+        elif web is not None:
+            what = f"open {web} (the web address in {file_shown}) in {app_shown}"
+        elif path is not None:
+            what = f"open {file_shown} (in {folder}) in {app_shown}"
+        else:
+            what = f"open {app_shown}"
+        app_at = ""
+        if not standard:
+            # Where it is, as a path: a name its bundle gives itself never stands alone (the max review of 7da64cdf0).
+            from server.registry.file_tools import _home_rel
+            app_at = hands_contract.shown_name(_home_rel(bundle), None, fallback="an app folder with no visible name")
+        warnings = ([f"the app is at {app_at}" if app_at else None,
+                     "file outside the folders Arslan reads" if outside else None,
+                     "this type can run code" if off_list and web is None else None,
+                     "the app doesn't list this type" if unclaimed else None,
+                     "macOS names no default app for it" if no_handler else None,
+                     f"its default app here is {default_app}" if default_app else None])
+        warned = "; ".join(w for w in warnings if w)
+        # The detail is the whole card on the Mac, every name whole. The phone and the island show a desktop_open card
+        # for viewing only, answered on the Mac (#1343); its frame target is the text cut at 300 characters.
+        if once:
+            words = f"{what[:1].upper()}{what[1:]}?{f' Note: {warned}.' if warned else ''} This once; no grant is kept."
+        else:
+            words = (f"Arslan wants to {what} in the background (behind your windows) for this, and then look, "
+                     f"click, type and choose in it. Deleting, sending and paying still ask every time.")
         decision = await _decide_app(
             {"name": str(identity.get("name") or name), "bundle_id": str(identity.get("bundle_id") or name)},
-            f"Arslan wants to open {shown} in the background (behind your windows) for this, and then look, "
-            f"click, type and choose in it. Deleting, sending and paying still ask every time.", step="open")
+            words, step="open", once=once, frame_target=words if once else "")
         if not decision.allowed:
             _trace("open", name, "declined" if decision.by == "user" else decision.by, started)
             return _no(decision, f"opening {name}")
         if (stop := _stopped(job_id)) is not None:   # Stop while the card waited
             return stop
-        argv = ["/usr/bin/open", "-g", "-a", name] + ([str(path)] if path is not None else [])
+        if path is not None:
+            # #1138: judged again after the card, which can wait minutes: a file or a folder on its way swapped for a
+            # link meanwhile resolves elsewhere and is refused. What `open` gets is the checked path. Not closed: a
+            # swap after this, while `open`, LaunchServices and the app resolve it (SECURITY.md).
+            again, again_outside, refused = await _readable(raw)
+            if refused is None and (again != path or again_outside != outside):
+                refused = _path_refused(raw)
+            if refused is not None:
+                _trace("open", name, "path_changed", started)
+                return refused
+            seen = await asyncio.to_thread(_look, path)     # outside: told only now, after the user's yes
+            refused = _verdict(path, seen)
+            if refused is None and (seen == "folder") != showing_folder:
+                refused = _not_openable(path, " (it changed while the card waited)")
+            if refused is None and not showing_folder:
+                # Asked again: an "Open with" attribute set while the card waited counts (outside: asked only now).
+                handler = await asyncio.to_thread(hands_service.default_handler, path)
+                if handler is not None:
+                    verdict, handler_name = await asyncio.to_thread(_default_app, handler)
+                    if verdict in ("runs", "outside"):
+                        refused = _default_app_refused(path, verdict, handler_name, handler)
+                    elif verdict == "card" and not once:
+                        # The app's own card (whose yes is kept) said nothing of another default app.
+                        refused = _not_openable(path, " (its default app changed while the card waited)")
+            if refused is None and web is not None and await asyncio.to_thread(_web_address, path) != web:
+                refused = _not_openable(path, " (its web address changed while the card waited)")
+            if refused is not None:
+                _trace("open", name, "not_openable", started)
+                return refused
+        if showing_folder:
+            argv = ["/usr/bin/open", "-g", "-R", str(path)]        # reveal it: Finder opens nothing in it
+        else:
+            # A web address file: the address the card showed, checked as http(s), never the file (`open` takes
+            # neither as an option: a path is absolute, an address starts with its scheme).
+            argv = ["/usr/bin/open", "-g", "-a", str(bundle)] + (
+                [web] if web is not None else [str(path)] if path is not None else [])
+        # In `/`: `open` takes an argument that names a file relative to its working folder as that file (an
+        # address included), and the server's working folder may be one a command writes.
         process = await asyncio.create_subprocess_exec(
-            *argv, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            *argv, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, cwd="/")
         if await process.wait() != 0:
             _trace("open", name, "not_found", started)
             return _not_run({"ok": False, "external": False, "code": "app_not_found",
                              "error": f"macOS could not open {shown}. Check the app's name (desktop_apps lists "
                                       "running apps) and the path."})
+        if showing_folder:
+            _trace("open", name, "ok", started)
+            return {"ok": True, "external": False, "outcome": "done",
+                    "text": f"Showed {path.name} in Finder in the background. Look at it with desktop_look.",
+                    "summary": "open · Finder"}
         app = running
         for _ in range(40 if running is None else 0):     # up to ten seconds for a new app to start
             app, failure = await _resolve_app(name, job_id)
@@ -1559,10 +2107,10 @@ class DesktopOpenExecutor:
             return {"ok": True, "external": False, "outcome": "sent_unconfirmed",
                     "text": f"Asked macOS to open {shown}; it is not running yet. Look again in a moment."}
         _trace("open", app, "ok", started)
-        what = (f"Opened {path.name} in {app['name']}" if path is not None
+        done = (f"Opened {path.name} in {app['name']}" if path is not None
                 else f"Asked {app['name']} for a window" if reopen else f"Opened {app['name']}")
         return {"ok": True, "external": False, "outcome": "done",
-                "text": f"{what} in the background. Look at it with desktop_look before acting; if its window "
+                "text": f"{done} in the background. Look at it with desktop_look before acting; if its window "
                         "is on another desktop, Arslan goes there by itself (the screen edge glows) and comes back.",
                 "summary": f"open · {app['name']}"[:200]}
 

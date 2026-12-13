@@ -245,6 +245,22 @@ def hands(monkeypatch):
     fake = FakeHands()
     monkeypatch.setattr(hands_client, "call", fake.call)
     monkeypatch.setattr(hands_client, "available", lambda: True)
+    # #1138: desktop_open takes an app from the Applications folders, which CI's Linux doesn't have: any plain name
+    # is "installed" at /Applications/<name>.app here. tests/server/test_desktop_open_paths_1138.py tests the real one.
+    monkeypatch.setattr(hands_service, "installed_app",
+                        lambda name: None if "/" in name or ":" in name else Path("/Applications") / f"{name}.app")
+
+    def info(bundle):
+        """The stand-in bundle's Info.plist: the running app's own id when one of that name runs (as a real bundle
+        reports the id its running app has), else hands_service.app_identity's."""
+        running = next((a for a in fake.apps if a["name"] == bundle.stem), None)
+        bid = (running or hands_service.app_identity(bundle.stem) or {}).get("bundle_id") or f"com.example.{bundle.stem}"
+        return {"CFBundleIdentifier": bid, "CFBundleName": bundle.stem,
+                "CFBundleDocumentTypes": [{"LSItemContentTypes": ["public.plain-text"]}]}
+    monkeypatch.setattr(hands_service, "app_info", info)
+    monkeypatch.setattr(hands_service, "display_name", lambda bundle: None)
+    # macOS's default app for a file: a benign installed one (test_desktop_open_paths_1138.py tests the others).
+    monkeypatch.setattr(hands_service, "default_handler", lambda path: Path("/System/Applications/TextEdit.app"))
     return fake
 
 

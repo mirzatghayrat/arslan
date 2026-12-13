@@ -5,6 +5,8 @@ neither the step's detail, the footer, nor the window's frame."""
 from __future__ import annotations
 
 import json
+
+import pytest
 from datetime import datetime, timedelta
 
 from server.db.models import ArslanMessage, Run, RunStep
@@ -179,3 +181,17 @@ async def test_a_command_frame_carries_its_reason_cleaned_and_whole_for_the_runn
     assert _to_frame(frame)["why"] == frame["why"]
     assert "why" not in await _first_frame("run_command", {"command": "ls"})
     assert "why" not in await _first_frame("read_file", {"path": "a", "why": "read it"})
+
+
+@pytest.mark.parametrize("tool", ["run_command", "ssh_run", "verify", "run_python", "mcp_x_y", "some_other_tool"])
+def test_the_pills_count_and_the_rows_tag_agree_for_every_tool_after_a_reload(tool):
+    """Audit of #1338: a `verify` step the sandbox stopped read "被沙盒拦下" live but "没成" reloaded, because only the
+    command view kept the flag while the history row counted it. Whatever the tool, the reloaded row says so too."""
+    result = {"ok": False, "sandbox_denied": True, "error": "the sandbox stopped it"}
+    steps, _ = _recorded_steps(result, tool=tool)
+    assert steps[0]["ref"]["sandbox_denied"] is True                       # what summaries() counts (the pill)
+    row = RunStep(run_id=1, seq=0, kind="tool_call", ref=steps[0]["ref"], detail=steps[0]["detail"], duration_ms=5)
+    entry = run_process.entries([row], raw=False)[0]
+    assert entry["detail"].get("sandbox_denied") is True                  # what the row's tag reads
+    used = run_process.tools_used([(tool, False)], [True])
+    assert used[0]["sandbox"] is True

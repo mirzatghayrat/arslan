@@ -488,6 +488,12 @@ markers = 2
 cases = 2
 xfail = 0
 
+# desktop_open asks LaunchServices for a file's default app: a real lookup of a .command (Terminal) and a .txt (#1138).
+["server/test_desktop_open_paths_1138.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 ["server/test_e16_tool_cache_0166.py"]
 markers = 4
 cases = 4

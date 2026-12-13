@@ -11,6 +11,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 import ProcessList from "../components/reply/ProcessList";
+import { StepSlotContext, type StepSlotInfo } from "../components/reply/stepSlot";
 import LiveActivity from "../components/LiveActivity";
 import { planOf, planView } from "../lib/plan";
 import type { ProcessEntry } from "../lib/process";
@@ -254,5 +255,36 @@ describe("two items of one list are never the same item (#1096 audit)", () => {
       plan(["Fix test 1", "done"], ["collect jobs 7/10", "in_progress"])])!;
     expect(view.items.map((i) => [i.text, i.added, i.dropped])).toEqual([
       ["Fix test 1", false, false], ["collect jobs 7/10", false, false]]);
+  });
+});
+
+describe("a plan turn's steps get the step slot too (audit of #1338)", () => {
+  const slot = (info: StepSlotInfo) => info.tool === "run_command"
+    ? <div data-testid="slot-card">{`${info.stepKey} ${info.where} ${info.status}`}</div> : null;
+
+  it("live: the running command inside the item in progress has its card at its step, keyed as everywhere else", () => {
+    const steps = [
+      { tool: "update_plan", argsSummary: "", status: "ok" as const, plan: [{ text: "Clean", status: "in_progress" as const }] },
+      { tool: "read_file", argsSummary: '{"path":"a"}', status: "ok" as const },
+      { tool: "run_command", argsSummary: '{"command":"rm -rf build"}', status: "running" as const, call: 7 },
+    ];
+    render(<StepSlotContext.Provider value={slot}><LiveActivity steps={steps} startedAt={Date.now()} /></StepSlotContext.Provider>);
+    const row = screen.getAllByTestId("process-step").find((r) => r.dataset.tool === "run_command")!;
+    expect(row.dataset.stepKey).toBe("live/call:7");                 // no run id yet: runKeyOf(null)
+    expect(within(row).getByTestId("slot-card")).toHaveTextContent("live/call:7 live running");
+  });
+
+  // A step with no serial inside a plan item is keyed by its index among the whole turn's tool steps (update_plan 0,
+  // read_file 1, run_command 2), never by its place in the item's own slice (where it is the second step: i:1).
+  const inItem = [plan(["Clean", "in_progress"]), read("a"), run("rm -rf build")];
+  it("live: a step with no serial inside a plan item keys by its index over the whole turn", () => {
+    const steps = inItem.map((e) => ({ tool: e.tool!, argsSummary: e.argsSummary ?? "", status: e.status === "ok" && e.tool === "run_command" ? "running" as const : e.status, plan: e.plan }));
+    render(<StepSlotContext.Provider value={slot}><LiveActivity steps={steps} startedAt={Date.now()} /></StepSlotContext.Provider>);
+    expect(screen.getByTestId("slot-card")).toHaveTextContent("live/i:2 live running");
+  });
+
+  it("opened list: the same step keys the same way", () => {
+    render(<StepSlotContext.Provider value={slot}><ProcessList live={inItem} /></StepSlotContext.Provider>);
+    expect(screen.getByTestId("slot-card").textContent).toMatch(/\/i:2 list ok$/);
   });
 });

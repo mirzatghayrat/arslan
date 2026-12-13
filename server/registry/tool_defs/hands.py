@@ -130,9 +130,17 @@ HANDS = (
          "that brings the app to the front and does not give it back. If its window is on another "
          "desktop, looking or acting goes there by itself and comes back.",
          {"type": "object", "properties": {
-             "app": {"type": "string", "minLength": 1, "maxLength": 120, "description": "the app's name, e.g. TextEdit"},
+             "app": {"type": "string", "minLength": 1, "maxLength": 120,
+                     "description": "an app's name, e.g. TextEdit (Finder only to show a folder); apps that run "
+                                    "commands (terminals, code editors) are refused: use run_command"},
              "path": {"type": "string", "minLength": 1, "maxLength": 1000,
-                      "description": "a file or folder to open in that app (optional)"}},
+                      "description": "a file to open in that app, or a folder to show in Finder (optional). Plain "
+                                     "documents and media in an app that lists their type ask once for the app; "
+                                     "other types, folders, files outside the readable folders and apps outside "
+                                     "/Applications ask each time; an installed app's .app opens that app (on its "
+                                     "card, or each time outside /Applications); a .webloc/.url opens its http(s) "
+                                     "address; what runs when opened (scripts, .jar, other .app bundles, files whose "
+                                     "default app runs files, like Terminal) is refused: use run_command"}},
           "required": ["app"], "additionalProperties": False},
          offered=_available,
          traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),

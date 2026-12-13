@@ -75,6 +75,16 @@ describe("the opened list (New-7)", () => {
     expect(within(row).queryByTestId("step-reason")).toBeNull();
   });
 
+  it.each(["verify", "run_python", "mcp_x_y"])("a %s step the sandbox stopped reads 被沙盒拦下 reloaded too, as the pill counts it", (tool) => {
+    const entry: ProcessEntry = { kind: "tool", tool, status: "error", ms: 1000, argsSummary: "{}",
+      detail: { view: "generic", sandbox_denied: true, error: "the sandbox stopped it" } };
+    render(<ProcessList live={[entry]} />);
+    const row = screen.getByTestId("process-step");
+    expect(row).toHaveAttribute("data-state", "sandbox");
+    expect(within(row).getByTestId("step-tag")).toHaveTextContent("process.ra_tagSandbox");
+    expect(toolsOf([entry])[0]).toMatchObject({ tool, sandbox: true });
+  });
+
   it("a click opens a monospace box with the command as run and its exit code", () => {
     render(<ProcessList live={[run("pandoc a.md -o a.pdf", { status: "error" }, { exit_code: 127,
       said: "command not found: pandoc", head: { lines: ["x"], more: 0 } })]} />);

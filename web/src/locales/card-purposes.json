@@ -64,6 +64,7 @@
   "card": {
    "appLook": "Read the window of {{app}}, and click, type and choose in it",
    "appOpen": "Open {{app}} in the background, then click, type and choose in it",
+   "appOpenOnce": "Open {{app}} in the background, this once",
    "appAct": "{{step}} in {{app}}, then keep clicking, typing and choosing there",
    "appsAccess": "Read the windows of {{apps}}, and click, type and choose in them. Deleting, sending and paying still ask every time.",
    "step_click": "Click “{{label}}”",
@@ -153,6 +154,7 @@
   "card": {
    "appLook": "读取「{{app}}」窗口的内容，并在其中点击、输入和选择",
    "appOpen": "在后台打开「{{app}}」，然后在其中点击、输入和选择",
+   "appOpenOnce": "在后台打开「{{app}}」，仅此一次",
    "appAct": "在「{{app}}」里：{{step}}，之后继续在其中点击、输入和选择",
    "appsAccess": "读取 {{apps}} 窗口的内容，并在其中点击、输入和选择。删除、发送和付款仍会每次询问。",
    "step_click": "点击「{{label}}」",
@@ -242,6 +244,7 @@
   "card": {
    "appLook": "{{app}} のウインドウを読み取り、クリック・入力・選択する",
    "appOpen": "{{app}} をバックグラウンドで開き、クリック・入力・選択する",
+   "appOpenOnce": "{{app}} をバックグラウンドで開く（今回のみ）",
    "appAct": "{{app}} で：{{step}}（その後もここでクリック・入力・選択を続けます）",
    "appsAccess": "{{apps}} のウインドウを読み取り、クリック・入力・選択する。削除・送信・支払いは毎回確認します。",
    "step_click": "「{{label}}」をクリック",
@@ -331,6 +334,7 @@
   "card": {
    "appLook": "Leer la ventana de {{app}} y hacer clic, escribir y elegir en ella",
    "appOpen": "Abrir {{app}} en segundo plano y luego hacer clic, escribir y elegir en ella",
+   "appOpenOnce": "Abrir {{app}} en segundo plano, solo esta vez",
    "appAct": "{{step}} en {{app}} y seguir haciendo clic, escribiendo y eligiendo ahí",
    "appsAccess": "Leer las ventanas de {{apps}} y hacer clic, escribir y elegir en ellas. Borrar, enviar y pagar se siguen preguntando cada vez.",
    "step_click": "Hacer clic en «{{label}}»",
@@ -420,6 +424,7 @@
   "card": {
    "appLook": "Das Fenster von {{app}} lesen und darin klicken, tippen und auswählen",
    "appOpen": "{{app}} im Hintergrund öffnen und darin klicken, tippen und auswählen",
+   "appOpenOnce": "{{app}} einmalig im Hintergrund öffnen",
    "appAct": "{{step}} in {{app}}, danach dort weiter klicken, tippen und auswählen",
    "appsAccess": "Die Fenster von {{apps}} lesen und darin klicken, tippen und auswählen. Löschen, Senden und Bezahlen werden weiterhin jedes Mal gefragt.",
    "step_click": "„{{label}}“ klicken",
@@ -509,6 +514,7 @@
   "card": {
    "appLook": "Lire la fenêtre de {{app}}, et y cliquer, saisir et choisir",
    "appOpen": "Ouvrir {{app}} en arrière-plan, puis y cliquer, saisir et choisir",
+   "appOpenOnce": "Ouvrir {{app}} en arrière-plan, cette fois seulement",
    "appAct": "{{step}} dans {{app}}, puis continuer à y cliquer, saisir et choisir",
    "appsAccess": "Lire les fenêtres de {{apps}}, et y cliquer, saisir et choisir. Supprimer, envoyer et payer restent demandés à chaque fois.",
    "step_click": "Cliquer sur « {{label}} »",

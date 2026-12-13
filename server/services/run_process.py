@@ -122,9 +122,8 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                **({"left_running": result["left_running"], "left_running_more": result.get("left_running_more", 0)}
                   if isinstance(result.get("left_running"), list) and result["left_running"] else {}),
                **({"left_check": "unreadable"} if result.get("left_check") == "unreadable" else {}),
-               # v0.1.66 reply area: the sandbox stopped it (terminal_exec.explain), and what the opened list's
-               # reason line reads for a failed step: a time limit, and the program's own last stderr line.
-               **({"sandbox_denied": True} if result.get("sandbox_denied") else {}),
+               # v0.1.66 reply area: what the opened list's reason line reads for a failed step: a time limit, and
+               # the program's own last stderr line. (`sandbox_denied` is set below, for every view.)
                **({"time_limit": True} if result.get("code") == "time_limit" else {}),
                **({"said": said} if (said := _last_line(result.get("stderr"))) and not ok else {})}
     elif tool == "run_python":
@@ -147,6 +146,10 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
     else:
         out = {"view": "generic", "args": _kv(args), "head": _head(_generic_text(result, summary))}
     out["error"] = error
+    # v0.1.66 reply area: the sandbox stopped it (terminal_exec.explain, project_verify), whatever the tool, so the
+    # row's tag agrees with the history row's `sandboxed` count (the pill) after a reload (audit of #1338).
+    if result.get("sandbox_denied"):
+        out["sandbox_denied"] = True
     return out
 
 
