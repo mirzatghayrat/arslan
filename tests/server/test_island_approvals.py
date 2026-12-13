@@ -105,10 +105,14 @@ async def test_a_takeover_frame_with_no_permission_kind_is_still_answered_in_ars
     assert (await api.post("/api/v1/approvals/t1/answer", json={"approve": False, "source": "island"})).status_code == 200
 
 
-async def test_the_inbox_inside_arslan_may_approve_a_risky_card(api):
+async def test_a_yes_from_the_inbox_approves_nothing_and_its_no_counts(api):
+    # #1333: no Inbox shows a card since INB5b (its cards go back to their conversation), so its yes approves nothing.
     risky = approvals.open_card("c", protocol.propose_run_command("r2", "rm ~/old.txt", []), broadcast=False)
-    assert (await api.post("/api/v1/approvals/r2/answer", json={"approve": True, "source": "inbox"})).status_code == 200
-    assert risky.future.result() == {"approved": True, "remember": False, "scope": None, "note": "",
+    refused = await api.post("/api/v1/approvals/r2/answer", json={"approve": True, "source": "inbox"})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "open_in_arslan"
+    assert not risky.future.done()
+    assert (await api.post("/api/v1/approvals/r2/answer", json={"approve": False, "source": "inbox"})).status_code == 200
+    assert risky.future.result() == {"approved": False, "remember": False, "scope": None, "note": "",
                                      "by": "inbox"}
     await asyncio.sleep(0)
 

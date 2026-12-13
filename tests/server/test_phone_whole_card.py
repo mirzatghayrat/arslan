@@ -28,6 +28,14 @@ def _clean():
     approvals._reset_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _whole_command_shown(request, monkeypatch):
+    """The tests here are about which command line the phone shows whole, so they run with `PHONE_SHOWS_WHOLE_COMMAND`
+    on whatever it ships as; the test of its shipped value reads it as it is, and the switch-off test turns it off."""
+    if request.node.name != "test_the_switch_ships_on":
+        monkeypatch.setattr(approvals, "PHONE_SHOWS_WHOLE_COMMAND", True)
+
+
 def _command(command: str, argv=(), **kw) -> dict:
     return protocol.propose_run_command("c-" + str(abs(hash((command, tuple(argv), tuple(kw)))))[:12],
                                         command, list(argv), **kw)
@@ -204,6 +212,94 @@ def test_the_island_answers_only_a_command_line_it_shows_whole():
     assert approvals.island_may_answer(fits)
     cut = _command("echo " + "a" * (approvals.ISLAND_LINE_MAX - 4))
     assert not approvals.island_may_answer(cut)
-    wide = _command("echo " + "\u4e2d" * ((approvals.ISLAND_LINE_MAX - 4) // 2))   # wide characters take two columns
-    assert not approvals.island_may_answer(wide)
     assert not approvals.island_may_answer(_command("rm", ["my file"]))       # shown `rm my file`, runs `rm 'my file'`
+
+
+@pytest.mark.parametrize("text", [
+    "echo " + "\ufdfd" * 10 + " && touch notes.md",     # 33 characters, one glyph about 100 px wide (review 2)
+    "echo \u4e2d\u6587",                                 # a wide character
+    "echo caf\u00e9",                                     # any non-ASCII: its width in the island's font isn't known
+    "echo a\tb",
+])
+def test_the_island_answers_only_printable_ascii(text):
+    assert len(text) <= approvals.ISLAND_LINE_MAX
+    assert not approvals.island_may_answer(_command(text))
+
+
+INVISIBLE_OR_MOVING = {
+    "Hangul choseong filler": "\u115f", "Hangul jungseong filler": "\u1160", "Hangul filler": "\u3164",
+    "halfwidth Hangul filler": "\uffa0", "Braille blank": "\u2800", "combining grapheme joiner": "\u034f",
+    "variation selector 16": "\ufe0f", "variation selector 1": "\ufe00", "variation selector 17": "\U000e0100",
+    "Khmer inherent vowel": "\u17b4", "Mongolian free variation selector": "\u180b",
+    "Mongolian vowel separator": "\u180e", "Hebrew letter": "\u05d0", "Arabic letter": "\u0627",
+    "right-to-left mark": "\u200f", "right-to-left override": "\u202e", "left-to-right isolate": "\u2066",
+    "pop directional isolate": "\u2069", "soft hyphen": "\u00ad", "word joiner": "\u2060",
+    "line separator": "\u2028", "paragraph separator": "\u2029", "private use": "\ue000", "unassigned": "\u0378",
+}
+
+
+@pytest.mark.parametrize("name", INVISIBLE_OR_MOVING)
+def test_a_character_the_phone_line_hides_or_reorders_makes_the_card_view_only(name):
+    frame = _command(f"echo a{INVISIBLE_OR_MOVING[name]}b")
+    assert not approvals._whole_line(frame["pretty"], approvals.PHONE_TARGET_MAX), name
+    assert not approvals.phone_can_approve(frame), name
+
+
+def test_ordinary_letters_beyond_ascii_stay_approvable_on_the_phone():
+    for text in ("echo caf\u00e9", "echo \u4e2d\u6587", "echo \u043f\u0440\u0438\u0432\u0435\u0442"):
+        assert approvals.phone_can_approve(_command(text)), text
+
+
+# ── #1333 review P1: the switch for an iPhone app that doesn't show the whole command ─────────────────────────────
+
+def test_the_switch_ships_on():
+    """The owner's decision (2026-12-14): the phone keeps approving a command card that passes the check."""
+    assert approvals.PHONE_SHOWS_WHOLE_COMMAND is True
+
+
+async def test_with_the_switch_off_a_command_card_is_view_only_on_the_phone_but_the_island_still_answers_it(
+        _clean, monkeypatch):
+    monkeypatch.setattr(approvals, "PHONE_SHOWS_WHOLE_COMMAND", False)
+    frame = _command("ls -la")
+    assert approvals._phone_shows_whole(frame)                   # the line itself would do
+    assert _phone_yes(copy.deepcopy(frame)) == (False, False)
+    assert _phone_no(copy.deepcopy(frame))["approved"] is False   # a no counts
+    assert approvals.island_may_answer(frame)
+
+
+async def test_with_the_switch_on_the_same_card_takes_a_phone_yes(_clean):
+    assert _phone_yes(_command("ls -la")) == (True, True)
+
+
+# ── #1333 review P3: the Inbox route and the island's socket route ──────────────────────────────────────────────
+
+async def test_a_yes_from_the_inbox_approves_nothing_and_its_no_counts(_clean):
+    frame = _command("ls -la")
+    pending = approvals.open_card("conv-w", frame, broadcast=False)
+    try:
+        with pytest.raises(approvals.OpenInArslan):
+            approvals.answer_by_id(frame["call_id"], True, source="inbox")
+        assert approvals.answer({"type": "confirm_run_command", "call_id": frame["call_id"], "source": "inbox"})
+        assert not pending.future.done()
+        assert approvals.answer_by_id(frame["call_id"], False, source="inbox")
+        assert pending.future.result()["approved"] is False
+    finally:
+        approvals.close_card(pending)
+
+
+@pytest.mark.parametrize("name", ["301 characters in the sandbox", "a push's destination and CI files"])
+async def test_the_islands_rule_holds_on_the_socket_too(_clean, name):
+    frame = VIEW_ONLY[name]()
+    pending = approvals.open_card("conv-w", frame, broadcast=False)
+    try:
+        assert approvals.answer({"type": "confirm_run_command", "call_id": frame["call_id"], "source": "island"})
+        assert not pending.future.done(), name
+    finally:
+        approvals.close_card(pending)
+    frame = _command("ls -la")                                   # one the island shows whole: its yes counts
+    pending = approvals.open_card("conv-w", frame, broadcast=False)
+    try:
+        approvals.answer({"type": "confirm_run_command", "call_id": frame["call_id"], "source": "island"})
+        assert pending.future.result()["approved"] is True
+    finally:
+        approvals.close_card(pending)

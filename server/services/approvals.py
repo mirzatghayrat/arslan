@@ -73,6 +73,13 @@ def window_only(frame: dict) -> bool:
     return capability_card(frame) or _runs_bare(frame)
 
 
+#: #1333 (max review P1): whether the phone may approve a command card that passes the whole-card check. Known gap: the
+#: shipped iPhone app doesn't yet show that line wherever its Allow is live (arslan-ios ApprovalSheet: the list card's
+#: inline Approve never shows `target`; the sheet cuts it at 4 lines while Approve is live), so the rule is not yet met
+#: on the phone for commands. The owner kept it True (2026-12-14: that build is in App Store review, and its behaviour
+#: is not changed underneath it); the fix is in the iOS app, after which nothing changes here. False makes every command
+#: card view-only on the phone (it can still say no; the island is not affected), for an iOS build that regresses.
+PHONE_SHOWS_WHOLE_COMMAND = True
 #: The longest `target` line the Bridge sends the phone (FrameMapper.swift: `.prefix(300)`); past it the phone's line is
 #: cut. tests/server/test_phone_whole_card.py reads the Swift and keeps the two equal.
 PHONE_TARGET_MAX = 300
@@ -81,8 +88,6 @@ PHONE_TARGET_MAX = 300
 #: target) are listed for `phone_target`, but no line of theirs is what runs (`_phone_shows_whole`).
 _PHONE_TARGET_KEYS = {"propose_run_command": ("pretty", "command"), "propose_workspace_write": ("path",),
                       "propose_schedule": ("when",), "propose_action": ("target",)}
-#: Rules whose command card leads with a consequence line (`command_confirm.with_consequence`, `card_purpose.consequence`).
-_CONSEQUENCE_RULES = frozenset({"publish", "secret-write"})
 
 
 def phone_target(frame: dict) -> str:
@@ -95,19 +100,34 @@ def phone_target(frame: dict) -> str:
     return ""
 
 
-def _whole_line(text: str, limit: int, *, columns: bool = False) -> bool:
-    """Whether a one-line surface shows `text` whole and as written: at most `limit` characters (code points, never
-    fewer than the Swift grapheme count, so it never passes a line the Bridge cuts; with `columns`, East Asian wide
-    characters count two, for a monospace line cut by its width), and no character a line drops, moves or hides: a
-    control character (a newline, a tab, an escape), a format one (bidi, zero-width) or a line/paragraph separator."""
+#: Bidi classes that reorder a line: right-to-left letters and every embedding, override and isolate (#1333 review 4).
+_BIDI_MOVES = frozenset({"R", "AL", "RLE", "RLO", "LRE", "LRO", "PDF", "RLI", "LRI", "FSI", "PDI"})
+#: Characters that show as nothing, or change how the one before them shows, outside the categories `_whole_line`
+#: refuses: Hangul fillers, the Braille blank, the combining grapheme joiner, Khmer's inherent vowels, Mongolian's
+#: free variation selectors and vowel separator, and the variation selectors.
+_INVISIBLE = frozenset({0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x034F, 0x17B4, 0x17B5, *range(0x180B, 0x1810),
+                        *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)})
+
+
+def _whole_line(text: str, limit: int) -> bool:
+    """Whether the phone's line shows `text` whole and as written: at most `limit` characters (code points, never fewer
+    than the Swift grapheme count, so it never passes a line the Bridge cuts), and no character a line drops, moves or
+    hides: a control, format, private-use, surrogate or unassigned one (a newline, a tab, an escape, a bidi or
+    zero-width mark), a line or paragraph separator, one that reorders the line (`_BIDI_MOVES`: Hebrew and Arabic
+    letters too) or one that shows as nothing (`_INVISIBLE`)."""
     import unicodedata
-    width = 0
     for ch in text:
-        category = unicodedata.category(ch)
-        if category[0] == "C" or category in ("Zl", "Zp"):
+        if (unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp")
+                or unicodedata.bidirectional(ch) in _BIDI_MOVES or ord(ch) in _INVISIBLE):
             return False
-        width += 2 if columns and unicodedata.east_asian_width(ch) in ("W", "F") else 1
-    return width <= limit
+    return len(text) <= limit
+
+
+def _island_line(text: str) -> bool:
+    """Whether the island's one command line shows `text` whole: printable ASCII only (0x20-0x7E; any other
+    character's width in the island's font is not known here, and one wide glyph can push the tail past the
+    ellipsis, #1333 review 2) and at most ISLAND_LINE_MAX columns."""
+    return len(text) <= ISLAND_LINE_MAX and all(" " <= ch <= "~" for ch in text)
 
 
 def _runs_line(frame: dict) -> str | None:
@@ -140,22 +160,22 @@ def _phone_shows_whole(frame: dict) -> bool:
 
 
 def _window_lines(frame: dict, shell: str) -> bool:
-    """Whether a local command card carries lines only the Mac card shows (in `summary.touches` and `reason`, which the
-    Bridge doesn't send), read from the card's own command as `command_confirm` reads it: a publish, deploy or
-    secret-write consequence (`with_consequence`), a LaunchAgent that keeps starting at login (`with_consequence`, by
-    `card_purpose.launch_agent`), a push's destination and CI files (`_with_ci`), or a delete's mode (Trash or
-    permanent) and entries (`_delete_keys`). A remote card carries none of them. Stricter than a phone that shows only
-    the command line (Claude Code's remote approval): each of these is what the Mac card says Allow does beyond the
-    command's own words (where code is pushed and what CI it starts, what gets published or keeps running), so a yes
-    on the phone would agree to what it was never shown."""
-    if frame.get("remote_host"):
-        return False
-    from server.services import terminal_policy
-    rules = set(frame.get("rules") or ())
-    return bool(frame.get("delete_mode")
-                or "git-push" in rules
-                or (_CONSEQUENCE_RULES & rules and terminal_policy.consequence(shell) is not None)
-                or terminal_policy.launch_agent(terminal_policy.run_later_targets(shell)) is not None)
+    """Whether a command card carries lines only the Mac card shows (in `summary.touches` and `reason`, which the Bridge
+    doesn't send), decided by `command_confirm`'s own deciders so the two can't drift: a publish, deploy or secret-write
+    consequence or a LaunchAgent (`command_confirm.consequence_line`, which `with_consequence` puts on the card; the
+    run-later targets as the gate reads them, `terminal_policy.run_later_targets`, a superset of what the card names),
+    a push's destination and CI files (`command_confirm.lists_push`, `_with_ci`), or a delete (`_delete_keys`'s
+    `delete_mode`). A remote card carries none of them.
+    Stricter than a phone that shows only the command line (Claude Code's remote approval), each for a named risk:
+    where code is pushed and what CI it starts, what gets published or keeps starting at login, are what Allow does
+    beyond the command's words; and a delete's entries never reach the phone, while the iPhone app labels a delete
+    "recoverable from Trash" even when the Mac card says it is permanent."""
+    from server.services import command_confirm, terminal_policy
+    rules = list(frame.get("rules") or ())
+    remote = frame.get("remote_host") or None
+    return bool(frame.get("delete_mode") or command_confirm.lists_push(rules, remote)
+                or command_confirm.consequence_line(shell, rules, remote_host=remote,
+                                                    run_later=terminal_policy.run_later_targets(shell)))
 
 
 def capability_card(frame: dict) -> bool:
@@ -171,8 +191,9 @@ def phone_can_approve(frame: dict) -> bool:
     can't show whole (#1333: a command past 300 characters, on several lines, not the string that runs, or with a
     consequence only the Mac card shows; `_phone_shows_whole`). `status.high_risk_mac_only`
     folds in here once that switch exists; until then it is always false (`server/api/phone.py`), so it adds nothing.
-    `answer` refuses a phone yes by the Mac's own copy of the card, never by anything the phone sends."""
-    return not window_only(frame) and _phone_shows_whole(frame)
+    `answer` refuses a phone yes by the Mac's own copy of the card, never by anything the phone sends.
+    #1333 review P1: and only while PHONE_SHOWS_WHOLE_COMMAND says the iPhone app shows the whole command line."""
+    return not window_only(frame) and PHONE_SHOWS_WHOLE_COMMAND and _phone_shows_whole(frame)
 
 
 def skips_phone(frame: dict) -> bool:
@@ -333,6 +354,10 @@ def answer(data: dict) -> bool:
         return True                        # swallowed (CAP11): the Mac's card says a phone yes doesn't count here
     if ANSWERS[kind] and window_only(pending.frame) and by not in ("mac", "phone"):
         return True                         # swallowed: only the asking window approves this one
+    if ANSWERS[kind] and by == "inbox":
+        return True                         # swallowed (#1333): no Inbox shows a card since INB5b, so none approves one
+    if ANSWERS[kind] and by == "island" and not island_may_answer(pending.frame):
+        return True                         # swallowed (#1333): the island's rule holds on every route, the socket too
     if not pending.future.done() and remaining(pending) > 0:      # none after the card's time
         options = [o for o in pending.frame.get("options") or [] if isinstance(o, str)]
         scope, remember = data.get("scope"), bool(data.get("remember"))
@@ -446,7 +471,7 @@ def island_may_answer(frame: dict) -> bool:
         # #1333, the owner's rule: the island shows the command as one line, cut by its width (`askLine`, island.css
         # `.code`: nowrap, ellipsis), so it answers only a line it shows whole and that is the string that runs.
         runs = _runs_line(frame)
-        if str(frame.get("pretty") or "").strip() != runs or not _whole_line(runs, ISLAND_LINE_MAX, columns=True):
+        if str(frame.get("pretty") or "").strip() != runs or not _island_line(runs):
             return False
         # S2a-3 step 4b: from the run's working folder, as the gate and the card read it (`card_folder`)
         verdict = terminal_policy.assess(runs, cwd=card_folder(frame))
@@ -479,7 +504,9 @@ def answer_by_id(call_id: str, approve: bool, *, source: str, remember: bool = F
     pending = _pending.get(call_id)
     if pending is None or (not pending.future.done() and remaining(pending) == 0):
         return False                            # gone, or its time is up: "answered or expired"
-    if approve and window_only(pending.frame):
+    if approve and (window_only(pending.frame) or source == "inbox"):
+        # #1333: the Inbox shows no card of its own since INB5b (cards go back to their conversation), so a yes from
+        # there (the route's default source) approves nothing it showed; a no still counts.
         raise OpenInArslan(call_id)
     if source == "island" and approve and not island_may_answer(pending.frame):
         # Enforced here, not only by hiding the buttons: the island page is a client.

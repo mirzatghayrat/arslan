@@ -220,7 +220,7 @@ def test_the_island_answers_every_existing_case_as_before():
         verdict = tp.assess(text)
         before = verdict.level != "forbid" and verdict.rule not in old
         # #1333: and only a line the island shows whole (one line, within its width), that is the string that runs
-        shown_whole = approvals._whole_line(text, approvals.ISLAND_LINE_MAX, columns=True)
+        shown_whole = approvals._island_line(text)
         frame = {"type": "propose_run_command", "command": text, "argv": [], "pretty": text, "perm_kind": "command"}
         assert approvals.island_may_answer(frame) is (before and shown_whole), text
 

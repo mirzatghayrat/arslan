@@ -120,11 +120,8 @@ class Confirmations:
             rules = rules | {terminal_policy.UNREADABLE}
         rules = sorted(rules)
         unreadable = UNREADABLE.get(verdict.reason, "") if verdict.rule == terminal_policy.UNREADABLE else ""
-        pushed = await _pushed_ci(shell, cwd) if "git-push" in rules and not remote_host else []     # HR-2b
-        outcome = (card_purpose.consequence(shell, lang)
-                   if {"publish", "secret-write"} & set(rules) and not remote_host else "")
-        # a LaunchAgent's indirect writer (`brew services start`): what keeps starting at every login leads the card
-        outcome = outcome or (card_purpose.launch_agent(run_later, lang) if run_later and not remote_host else "")
+        pushed = await _pushed_ci(shell, cwd) if lists_push(rules, remote_host) else []     # HR-2b
+        outcome = consequence_line(shell, rules, remote_host=remote_host, run_later=run_later, lang=lang)
         net = " It will use the network, this time." if network else ""      # the model's own text keeps the command
         from server.services import delete_to_trash
         deletes = delete_to_trash.card_note(delete)       # SMART-8: how allow deletes, in the model's English text
@@ -216,6 +213,27 @@ class Confirmations:
             permissions.CARD_WORK_FOLDER.reset(folder)
             approvals.CARD_FOLDER.reset(token)
         return decision.allowed
+
+
+#: The rules whose card leads with a consequence line (`card_purpose.consequence`, `with_consequence`).
+CONSEQUENCE_RULES = frozenset({"publish", "secret-write"})
+
+
+def consequence_line(shell: str, rules, *, remote_host=None, run_later=(), lang: str = "en") -> str:
+    """The line `with_consequence` puts on a command card: a publish, deploy or secret-write card's consequence, else
+    what keeps starting at every login for a LaunchAgent's indirect writer (`brew services start`); "" for none, and
+    always for another machine. `approvals._window_lines` asks the same question for the phone (#1333)."""
+    if remote_host:
+        return ""
+    from server.services import card_purpose
+    outcome = card_purpose.consequence(shell, lang) if CONSEQUENCE_RULES & set(rules) else ""
+    return outcome or (card_purpose.launch_agent(run_later, lang) if run_later else "")
+
+
+def lists_push(rules, remote_host=None) -> bool:
+    """Whether a command card gets `_with_ci`'s lines (HR-2b, HR-3: always at least where it pushes): a push from this
+    Mac. `approvals._window_lines` reads the same answer for the phone (#1333)."""
+    return "git-push" in rules and not remote_host
 
 
 #: HR-2b: what the push card says when the outgoing files couldn't be read (the card still shows: fails closed).

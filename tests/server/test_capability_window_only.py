@@ -108,14 +108,14 @@ async def test_the_inbox_route_says_open_in_arslan_and_nothing_is_decided(api):
 
 @pytest.mark.parametrize("perm_kind", ["app", "site", "shortcut", "command", "money", "Capability", " capability", ["capability"], None, ""])
 async def test_only_the_capability_kind_is_window_only(perm_kind):
-    """Every other kind is not window-only: the Inbox answers, and a kind that merely looks like the name (another case, spaces,
-    a list) is not it. #1333: the phone no longer approves an action card of any kind (it shows the target, not what the
-    grant lets run); its yes is swallowed there, not "open in Arslan" (tests/server/test_phone_whole_card.py)."""
+    """Every other kind is not window-only: any Mac window answers, and a kind that merely looks like the name (another case,
+    spaces, a list) is not it. #1333: the phone, the island and the Inbox no longer approve an action card of any kind (they
+    show the target, not what the grant lets run, or nothing): tests/server/test_phone_whole_card.py."""
     approvals._reset_for_tests()
     frame = FRAMES["action"]("k1") | {"perm_kind": perm_kind, "options": ["task", "conversation"]}
     assert not approvals.window_only(frame), perm_kind
     pending = approvals.open_card("conv", frame, broadcast=False)
-    assert approvals.answer_by_id("k1", True, source="inbox") is True
+    assert approvals.answer(_reply("action", True)) is True          # a Mac window
     assert pending.future.done() and pending.future.result()["approved"] is True, perm_kind
 
 

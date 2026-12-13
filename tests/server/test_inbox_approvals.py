@@ -57,10 +57,10 @@ def test_a_window_card_is_listed_and_approved_from_the_inbox(app_client, shell):
         assert listed["call_id"] == card["call_id"] and listed["conversation_id"] == "main"
         assert listed["frame"]["type"] == "propose_run_command"
         assert listed["expires_at"] - listed["opened_at"] == approvals.TIMEOUT_S
+        # #1333: no Inbox shows a card since INB5b, so a yes from there approves nothing; the window answers it.
         r = app_client.post(f"/api/v1/approvals/{card['call_id']}/answer", json={"approve": True})
-        assert r.status_code == 200
-        resolved = _collect_until(window, "card_resolved")[-1]
-        assert resolved == {"type": "card_resolved", "call_id": card["call_id"], "outcome": "approved", "by": "inbox"}
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "open_in_arslan"
+        window.send_json({"type": "confirm_run_command", "call_id": card["call_id"]})
         _collect_until(window, "stream_end")
         seen = _collect_until(other, "stream_end")
         assert "propose_run_command" not in _types(seen) and "card_resolved" not in _types(seen)
@@ -103,9 +103,10 @@ def test_only_the_cards_own_kind_can_answer_it():
 
     async def go():
         pending = approvals.open_card("c", {"type": "propose_schedule", "call_id": "s1"}, broadcast=False)
-        assert approvals.answer_by_id("s1", True, source="inbox")
+        # #1333: neither the island nor the Inbox approves a schedule card; a Mac window's reply by id is built the same way.
+        assert approvals.answer_by_id("s1", True, source="mac")
         # 0.1.61: a decision carries a scope (none here: this card offers no choices) and a note.
         assert pending.future.result() == {"approved": True, "remember": False, "scope": None,
-                                           "note": "", "by": "inbox"}
+                                           "note": "", "by": "mac"}
         approvals.close_card(pending)
     asyncio.run(go())

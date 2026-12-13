@@ -90,8 +90,11 @@ def test_the_inbox_answers_with_a_scope_and_a_note(client, monkeypatch):
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
     p = _open(client, "c", {"type": "propose_action", "call_id": "k1", "kind": "app",
                             "target": "Notes", "detail": "", "options": ["task", "conversation"]})
+    # #1333: a yes from the Inbox (the route's default source) approves nothing; its no and note still count.
     r = client.post("/api/v1/approvals/k1/answer", json={"approve": True, "scope": "conversation"})
-    assert r.status_code == 200 and _close(client, p)["scope"] == "conversation"
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "open_in_arslan"
+    client.post("/api/v1/approvals/k1/answer", json={"approve": False})
+    assert _close(client, p)["approved"] is False
     q = _open(client, "c", {"type": "propose_action", "call_id": "k2", "kind": "app",
                             "target": "Mail", "detail": "", "options": ["task"], "dedupe": "m"})
     client.post("/api/v1/approvals/k2/answer", json={"approve": False, "note": "not Mail"})

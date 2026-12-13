@@ -61,12 +61,14 @@ async def test_a_yes_without_a_scope_gets_the_cards_first_choice_only(monkeypatc
 
 # #1333: the phone takes no yes on an action, write or schedule card (it never shows what runs); its first-choice clamp
 # on a command card it can approve: tests/server/test_phone_whole_card.py.
+# The island's own clamp on a card it answers (#1333: a command card it shows whole; it answers no action card).
 @pytest.mark.parametrize("source", ["island"])
 async def test_phone_and_island_answers_are_once_only(monkeypatch, source):
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
-    p = approvals.open_card("conv", frame())
-    approvals.answer({"type": "confirm_action", "call_id": "c1", "scope": "always", "source": source})
-    assert approvals.close_card(p)["scope"] == "task"
+    p = approvals.open_card("conv", {**protocol.propose_run_command("c1", "ls -la", []), "perm_kind": "command",
+                                     "options": ["once", "conversation", "always"]})
+    approvals.answer({"type": "confirm_run_command", "call_id": "c1", "scope": "always", "source": source})
+    assert approvals.close_card(p)["scope"] == "once"
 
 
 async def test_identical_requests_share_one_card(monkeypatch):
@@ -129,8 +131,11 @@ async def test_a_job_card_shows_its_options_and_records_the_scope(monkeypatch):
 async def test_the_inbox_answers_with_any_scope_the_card_offered_and_a_note(monkeypatch):
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
     p = approvals.open_card("conv", frame("c1"), broadcast=False)
-    assert approvals.answer_by_id("c1", True, source="inbox", scope="always")
-    assert approvals.close_card(p)["scope"] == "always"         # the Inbox honours every choice
+    # #1333: no Inbox shows a card since INB5b, so a yes from there approves nothing; its no (and note) still counts.
+    with pytest.raises(approvals.OpenInArslan):
+        approvals.answer_by_id("c1", True, source="inbox", scope="always")
+    assert not p.future.done()
+    approvals.close_card(p)
     q = approvals.open_card("conv", frame("c2", dedupe="q"), broadcast=False)
     assert approvals.answer_by_id("c2", False, source="inbox", note="  open Mail first ")
     assert approvals.close_card(q) == {"approved": False, "remember": False, "scope": None,
@@ -316,8 +321,9 @@ async def test_two_identical_asks_from_two_jobs_share_one_card_and_one_answer(jo
 @pytest.mark.parametrize("source", ["island"])
 async def test_a_phone_or_island_answer_carries_no_remember(monkeypatch, source):
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
-    p = approvals.open_card("conv", frame(options=("once", "conversation", "always")))
-    approvals.answer({"type": "confirm_action", "call_id": "c1", "remember": True, "scope": "always",
+    p = approvals.open_card("conv", {**protocol.propose_run_command("c1", "ls -la", []), "perm_kind": "command",
+                                     "options": ["once", "conversation", "always"]})     # #1333: a card it answers
+    approvals.answer({"type": "confirm_run_command", "call_id": "c1", "remember": True, "scope": "always",
                       "source": source})
     d = approvals.close_card(p)
     assert (d["approved"], d["scope"], d["remember"]) == (True, "once", False)
@@ -338,7 +344,8 @@ async def test_decide_takes_only_the_first_choice_from_a_phone_or_the_island(job
     assert [(g.task_id, g.target) for g in grants] == [("turn-1", "com.apple.Notes")]   # never the conversation
 
 
-@pytest.mark.parametrize("source", ["phone", "island"])
+# #1333: the island's rule now holds on the socket too, and it doesn't answer a command with no sandbox around it.
+@pytest.mark.parametrize("source", ["phone"])
 @pytest.mark.parametrize("reply", [{"scope": "always"}, {"scope": "conversation"}, {"remember": True}],
                          ids=["always", "conversation", "remember"])
 async def test_a_phone_or_island_yes_on_a_job_card_stores_no_rule_and_no_grant(job_db, monkeypatch,
@@ -678,7 +685,7 @@ def _bare_yes(pending: approvals.Pending, source: str, **extra) -> None:
                       "call_id": pending.call_id, **({} if source == "mac" else {"source": source}), **extra})
 
 
-@pytest.mark.parametrize("source", ["mac", "inbox"])
+@pytest.mark.parametrize("source", ["mac"])         # #1333: a yes from the Inbox approves nothing
 @pytest.mark.parametrize("kind,first", sorted(FIRST_CHOICE.items()))
 async def test_a_bare_yes_on_any_card_is_its_first_choice(monkeypatch, source, kind, first):
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
@@ -689,17 +696,21 @@ async def test_a_bare_yes_on_any_card_is_its_first_choice(monkeypatch, source, k
 
 # #1333: the phone takes no yes on an action, write or schedule card (it never shows what runs); its first-choice clamp
 # on a command card it can approve: tests/server/test_phone_whole_card.py.
-@pytest.mark.parametrize("source", ["island"])
+@pytest.mark.parametrize("source", ["phone", "island", "inbox"])
 @pytest.mark.parametrize("kind", ["write", "schedule"])
-async def test_a_phone_or_island_yes_on_a_write_or_schedule_card_is_once(monkeypatch, source, kind):
+async def test_a_phone_island_or_inbox_yes_on_a_write_or_schedule_card_approves_nothing(monkeypatch, source, kind):
+    """#1333: none of them shows the content or the prompt that runs."""
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
     p = _open(kind)
-    _bare_yes(p, source)                                        # the clamp comes first
-    d = approvals.close_card(p)
-    assert (d["scope"], d["remember"]) == ("once", False)
+    try:
+        _bare_yes(p, source)
+    except approvals.OpenInArslan:
+        pass
+    assert not p.future.done()
+    approvals.close_card(p)
 
 
-@pytest.mark.parametrize("source", ["mac", "inbox"])
+@pytest.mark.parametrize("source", ["mac"])         # #1333: a yes from the Inbox approves nothing
 @pytest.mark.parametrize("kind,forged", [
     ("write", "always"), ("schedule", "always"), ("command", "task"), ("app", "once"), ("app", "forever"),
     # a once-only card offers nothing but "once": a forged wider scope stays "once"
@@ -714,7 +725,7 @@ async def test_an_unoffered_scope_on_any_card_is_its_first_choice(monkeypatch, s
     assert (d["scope"], d["remember"]) == (FIRST_CHOICE[kind], False)
 
 
-@pytest.mark.parametrize("source", ["mac", "inbox"])
+@pytest.mark.parametrize("source", ["mac"])         # #1333: a yes from the Inbox approves nothing
 @pytest.mark.parametrize("kind", ["write", "schedule"])
 async def test_a_yes_with_its_scope_on_a_write_or_schedule_card_keeps_it(monkeypatch, source, kind):
     """What PR 2b's window and Inbox send: the scope the user picked on the card."""
