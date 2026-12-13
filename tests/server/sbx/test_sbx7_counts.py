@@ -70,7 +70,7 @@ def test_the_code_reaches_the_run_step_of_its_own_tool_however_long_the_output()
         steps = [{"kind": "tool_call", "ref": {"tool": tool}, "detail": {}}
                  for tool in ("run_command", "web_search", "run_command")]
         run_recorder.RunRecorder._merge_tool_trace(None, steps)
-    assert steps[0]["ref"] == {"tool": "run_command", "ok": False, "denial": "eperm"}
+    assert steps[0]["ref"] == {"tool": "run_command", "ok": False, "denial": "eperm", "sandbox_denied": True}
     assert steps[1]["ref"] == {"tool": "web_search", "ok": False}       # paired by order, another tool: no code
     assert steps[2]["ref"] == {"tool": "run_command", "ok": True}
 

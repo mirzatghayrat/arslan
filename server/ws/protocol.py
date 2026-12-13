@@ -67,13 +67,23 @@ def fact_saved(content: str, sensitive: bool, entry_id: str | None = None,
     return frame
 
 
-def tool_call(tool: str, args_summary: str) -> dict[str, Any]:
-    return {"type": "tool_call", "tool": tool, "args_summary": args_summary}
+def tool_call(tool: str, args_summary: str, call: int | None = None, why: str | None = None) -> dict[str, Any]:
+    frame: dict[str, Any] = {"type": "tool_call", "tool": tool, "args_summary": args_summary}
+    if isinstance(call, int):
+        frame["call"] = call          # v0.1.66 reply area: Arslan's serial for this call (run_trace), the row's key
+    if isinstance(why, str) and why:
+        frame["why"] = why            # v0.1.66 reply area: a command's reason, the running block's top line
+    return frame
 
 
 def tool_result(tool: str, ok: bool, summary: str, artifact: dict | None = None,
-                artifacts: list[dict] | None = None) -> dict[str, Any]:
+                artifacts: list[dict] | None = None, *, call: int | None = None,
+                sandbox_denied: bool = False) -> dict[str, Any]:
     frame: dict[str, Any] = {"type": "tool_result", "tool": tool, "ok": ok, "summary": summary}
+    if isinstance(call, int):
+        frame["call"] = call
+    if sandbox_denied:
+        frame["sandbox_denied"] = True    # v0.1.66 reply area: the sandbox stopped this command (terminal_exec)
     if artifact is not None:
         frame["artifact"] = artifact
     if artifacts:

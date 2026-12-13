@@ -7,6 +7,8 @@ import RunCompareChart from "./RunCompareChart";
 import ArtifactDownloads from "./ArtifactDownloads";
 import { triggerDownload } from "./MessageBody";
 import { Notice, confirmSheet } from "./kit";
+import { fetchProcess, waitedMs } from "./reply/ProcessList";
+import { fmtDuration } from "../lib/process";
 
 const STATUS_ICON: Record<string, string> = { pass: "✓", warn: "⚠", fail: "✗" };
 const BADGE_KEY: Record<string, string> = { good: "replay.badge_good", ok: "replay.badge_ok", bad: "replay.badge_bad" };
@@ -91,6 +93,19 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
   const [clearing, setClearing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelledRef = useRef(false);
+  // v0.1.66 reply area (owner, 2026-12-13): the time the turn waited for the user's click lives here, not in the
+  // opened list under the reply. Only a card's measured wait counts (#1096 audit), as the list counted it before.
+  // Read once the run's steps are final (recorded or ended), so a run opened live never shows a stale total.
+  const [waited, setWaited] = useState(0);
+  const stepsFinal = run != null && (run.status === "recorded" || isTerminalRunStatus(run.status));
+  useEffect(() => {
+    if (!stepsFinal) return;
+    let alive = true;
+    try {
+      fetchProcess(runId).then((out) => { if (alive) setWaited(waitedMs(out)); }).catch(() => {});
+    } catch { /* no process view for this run: no line */ }
+    return () => { alive = false; };
+  }, [runId, stepsFinal]);
 
   function toggleStep(seq: number) {
     setOpenSteps((prev) => {
@@ -201,6 +216,7 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
         <div className="kpi">
           <div className="kpi__label">{t("replay.total_ms")}</div>
           <div className="kpi__value">{run.totalMs != null ? `${(run.totalMs / 1000).toFixed(1)}s` : "—"}</div>
+          {waited > 0 && <div className="kpi__label" data-testid="replay-waited">{t("process.waitedTotal", { time: fmtDuration(waited) })}</div>}
         </div>
         <div className="kpi">
           <div className="kpi__label">{t("replay.model")}</div>
