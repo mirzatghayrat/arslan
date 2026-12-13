@@ -1248,8 +1248,8 @@ def _evidence_kept(state: TurnState) -> bool:
 #: "I need to save my progress before context clears" notes of up to 1,900 characters into the reply. Said once per
 #: turn in the status block, as the evidence rules are (kept while the block is in the trajectory).
 CLEARED_NOTE = ("Older tool results may be cleared from this conversation to save room. That needs no message or save "
-                "for the user: text you write next to tool calls shows in the steps, not in the reply (the reply is "
-                "your last step's text).")
+                "for the user: text you write next to tool calls usually shows in the steps, not in the reply (the "
+                "reply is your last step's text).")
 _CLEARED_PLAN = " Keep interim findings in your plan (update_plan): its results are never cleared."
 
 

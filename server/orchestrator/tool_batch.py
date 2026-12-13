@@ -97,7 +97,8 @@ def _read_steers(steers: list, convo: list[dict], pending: list) -> None:
 
 
 #: v0.1.66 step list (user, 2026-12-02): what Arslan says before a step is shown whole, never cut mid-sentence at 400.
-#: This bounds a runaway reply only; run_recorder.NARRATION_CAP keeps the same with the step.
+#: This bounds a runaway note only (a progress update, a step's text that never went out). #1128: a tool step's text
+#: that went out and was folded is not cut: it was reply text, and the steps are where it stays.
 NOTE_CAP = 4000
 
 
@@ -135,14 +136,16 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
     # window, the Bridge and the run record already join) and goes out as this note, what the user saw of it, so the
     # step list keeps it after a reload. Until then it stayed in the stored answer, in front of the reply.
     narration = agent_status.strip_echo((resp.content or "").strip())
+    cap = NOTE_CAP
     if stream is not None and stream.released:
         from server.orchestrator.turn_stream import _label_locale
         from server.services import runtime_messages
         shown = state.turn_text.step_text.strip()
         locale = (_label_locale(shown) if shown else None) or await runtime_messages.selected_locale()
         narration = state.turn_text.fold_step(runtime_messages.render("stream_working_notes", locale))
+        cap = None      # #1128 review: whole, as main kept it in the reply (a 5,429-char answer kept only 4,000)
     if narration:
-        emit({"type": "note", "text": narration[:NOTE_CAP]})
+        emit({"type": "note", "text": narration[:cap]})
     # A reply cut by the output limit may carry incomplete arguments in
     # ANY of its calls: execute none of them (0.1.49 S6).
     cut_off = getattr(resp, "finish_reason", None) == "length"

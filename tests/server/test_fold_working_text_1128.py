@@ -260,3 +260,33 @@ async def test_t9_a_stream_cut_after_working_text_that_fails_the_checks_ends_int
     result, log, _ = await turn([_reply(PROMISE_CUT, tool=SEARCH), _reply(cut, stop=None, done=False)])
     assert result["stop_reason"] == "model_error_after_text" and result["final"] == shown(log)
     assert result["final"] == INTERRUPTED and len(restarts(log)) == 1
+
+
+# ── #1128 review (P1): folded text is never cut, in the live note or in the step ────────────────────────────────────
+
+#: A whole answer written in a tool-calling step, longer than any note cap (the review's probe: 5,429 characters).
+LONG = "Gauge %d sits below the weir on the upper river and reports every fifteen minutes. "
+LONG = "".join(LONG % i for i in range(70))
+
+
+async def test_a_long_answer_in_a_tool_step_is_kept_whole_in_the_steps(turn):
+    """Main kept all of it in the reply; head moves it to the step, so it must arrive there whole, live and saved."""
+    from server.orchestrator import tool_batch
+    assert len(LONG) > tool_batch.NOTE_CAP
+    result, log, _ = await turn([_reply(LONG, size=200, tool=SEARCH), _reply("Done, saved.")])
+    assert result["final"] == shown(log) == "Done, saved."
+    assert notes(log) == [LONG.strip()] and narrations(log) == [LONG.strip()]
+
+
+def test_progress_updates_never_crowd_a_folded_text_out_of_its_step():
+    """K8b's progress updates ride on the same step as the folded text; each is bounded on its own, the step keeps
+    every one of them and the folded text whole."""
+    from server.orchestrator import tool_batch
+    updates = ["Reading the gauge list. " * 160, "Comparing the two tables. " * 150]
+    assert all(len(u) <= tool_batch.NOTE_CAP for u in updates)
+    log = [*({"type": "note", "text": u.strip()} for u in updates), {"type": "note", "text": LONG.strip()},
+           {"type": "tool_call", "tool": "web_search", "args_summary": "{}"},
+           {"type": "tool_result", "tool": "web_search", "ok": True, "summary": "ok"}]
+    [narration] = narrations(log)
+    assert narration == "\n\n".join([*(u.strip() for u in updates), LONG.strip()])
+    assert len(narration) > 3 * tool_batch.NOTE_CAP

@@ -78,6 +78,16 @@ describe('a replaced answer', () => {
     expect(store().items[0].drafts).toBeUndefined();
   });
 
+  it('a line the host added after folded text stays a draft; the folded text does not (#1128 review)', () => {
+    const work = 'Both reports are open; the next read is the raw file.';
+    const links = 'Not verified: /api/v1/runs/5/artifacts/a.md';
+    turn({ type: 'stream_chunk', content: work }, { type: 'note', text: work },
+         { type: 'stream_chunk', content: '\n\n' + links },
+         { type: 'stream_restart', label: 'Working notes, moved to the steps.', keep: '' },
+         { type: 'stream_chunk', content: 'the answer' });
+    expect(store().streamingDrafts.map((d) => d.text)).toEqual([links]);
+  });
+
   it('a restart with nothing shown adds no draft', () => {
     turn({ type: 'stream_restart', label: LABEL }, { type: 'stream_chunk', content: 'answer' },
          { type: 'stream_end', message_id: 9 });
