@@ -40,9 +40,6 @@ export interface AskCardProps {
   touchesLabel?: string;
   /** D7: the machine the step runs on, said apart from the action's own targets ("在 deploy@host 上"). */
   touchesHost?: string;
-  /** In the step look: the code's own reading of the step, under the title when the title is the model's words (PR 688 review 2:
-   *  the model's words are never the only description). */
-  reading?: ReactNode;
   /** SMART-8: the raw command (or the text to be sent), folded under "Show command" and shown whole when opened. */
   folded?: { body: ReactNode; showLabel?: string; hideLabel?: string; testId?: string };
   /** SMART-8: more choices, as secondary buttons after the primary one. */
@@ -173,7 +170,6 @@ export function AskCard(p: AskCardProps) {
             {riskText ? <span data-testid={p.riskRow ? "ask-risk-row" : "ask-risk"} data-level={p.riskRow?.level}
               className={`text-[13px] ${irreversible ? "text-danger" : p.riskRow?.level === "info" ? "text-muted-foreground" : "text-ask"}`}>
               {riskText}</span> : null}
-            {p.reading ? <span className="text-[12.5px] text-muted-foreground">{p.reading}</span> : null}
             {p.said ? <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="text-[12.5px] text-muted-foreground [overflow-wrap:anywhere]">
               <span data-testid="ask-said-label" className="font-medium">{t("kit.arslanSays")}</span>{p.said}</p> : null}
           </div>

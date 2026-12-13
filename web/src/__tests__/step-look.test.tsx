@@ -64,10 +64,13 @@ describe("D3/D4: the card in the conversation", () => {
     expect(screen.getByTestId("ask-step-command").className).not.toContain("overflow-y-auto");
   });
 
-  it("never labels the title as Arslan's words (the owner, 2026-12-14)", () => {
+  it("never labels the title as Arslan's words, and draws no grey reading line under it (the owner, 2026-12-14)", () => {
     card({ why: "Publish the fix" });
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("Publish the fix");
     expect(screen.queryByText("kit.purposeFromArslan")).toBeNull();
+    expect(screen.queryByTestId("runcmd-reading")).toBeNull();
+    expect(screen.queryByText(/^runcmd\.purpose\./)).toBeNull();
+    expect(screen.getByTestId("ask-step-command")).toHaveTextContent("git push origin main");
   });
 
   it("keeps a typed note and a ticked row when the card is drawn again elsewhere (same call id)", () => {
