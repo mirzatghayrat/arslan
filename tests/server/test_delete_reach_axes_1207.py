@@ -139,7 +139,8 @@ def test_d_glob_walks_are_bounded_and_never_list_outside(tree, monkeypatch):
     assert found == dt.Reach((), (), True)                       # past the listing budget: unsure (main's card)
     for command in (f"rm -rf {home}/outdir/*/x", f"find {home}/outdir/* -name x -delete", "rm -rf link/*/x",
                     "find ~/* -delete"):
-        assert dt.reach(command, ws).outside, command            # outside, from the pattern alone
+        found = dt.reach(command, ws)                            # outside, from the pattern alone; `~/*` may
+        assert found.outside or found.protected, command         # match `.arslan`: refused (#1266 review 3, B2)
     real = os.path.realpath(ws)
     assert [p for p in listed if not (p == real or p.startswith(real + "/"))] == []
 
