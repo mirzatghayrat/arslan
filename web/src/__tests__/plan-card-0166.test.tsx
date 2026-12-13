@@ -146,13 +146,13 @@ describe("the audit's points", () => {
     expect(within(added).getByTestId("plan-added")).toBeTruthy();
   });
 
-  it("keeps the total wait for a click under the list; a step with a card says only that you confirmed it", () => {
+  it("a step with a card says only that you confirmed it; the total wait is not under the list", () => {
     // v0.1.66 reply area (board New-7): no per-step time on the rows (the times live in the full trace)
     render(<ProcessList live={[{ ...run("rm -rf build"), ms: 9000, runMs: 1200, waitMs: 7800 },
       { ...run("ls"), ms: 300, runMs: 250, waitMs: 50 }]} />);
     expect(screen.queryAllByTestId("step-time")).toHaveLength(0);
     expect(screen.getAllByTestId("step-tag").map((e) => e.textContent)).toEqual(["process.ra_tagConfirmed", "process.ra_tagConfirmed"]);
-    expect(screen.getByTestId("process-waited")).toHaveTextContent("process.waitedTotal");     // a 50 ms round trip isn't counted
+    expect(screen.queryByTestId("process-waited")).toBeNull();      // owner 2026-12-13: the total lives in the full run view
   });
 });
 
