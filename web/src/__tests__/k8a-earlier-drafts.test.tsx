@@ -64,6 +64,20 @@ describe('a replaced answer', () => {
     expect(reply.drafts).toEqual([{ label: LABEL, text: 'The chart is ready.' }]);
   });
 
+  it('a tool step\'s working text folded into a note is not also a draft (#1128)', () => {
+    const work = 'Both reports are open; the next read is the raw file.';
+    turn({ type: 'stream_chunk', content: work + ' ' }, { type: 'note', text: work },
+         { type: 'tool_call', tool: 'web_search', args_summary: '{}' },
+         { type: 'tool_result', tool: 'web_search', ok: true, summary: 'ok' },
+         { type: 'stream_restart', label: 'Working notes, moved to the steps.', keep: '' },
+         { type: 'stream_chunk', content: 'the answer' });
+    expect(store().streamingDrafts).toEqual([]);
+    expect(store().activitySteps.filter((s) => s.kind === 'note').map((s) => s.text)).toEqual([work]);
+    store().handleFrame({ type: 'stream_end', message_id: 9 } as never);
+    expect(store().items[0].content).toBe('the answer');
+    expect(store().items[0].drafts).toBeUndefined();
+  });
+
   it('a restart with nothing shown adds no draft', () => {
     turn({ type: 'stream_restart', label: LABEL }, { type: 'stream_chunk', content: 'answer' },
          { type: 'stream_end', message_id: 9 });

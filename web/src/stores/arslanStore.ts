@@ -621,8 +621,12 @@ function makeActions(set: SetState, get: GetState) {
           const keep = frame.keep ?? "";
           const shown = state.streamingText;
           const draft = (shown.startsWith(keep) ? shown.slice(keep.length) : shown).trim();
+          // #1128: a tool step's working text, taken back here, already went out as a note row in the steps (the
+          // server sends the note before the restart); it stays there only, as after a reload, never also as a draft.
+          const noted = state.activitySteps.some((s) => s.kind === "note" && s.text === draft);
           set({ streamingText: keep,
-                streamingDrafts: draft ? [...state.streamingDrafts, { label: frame.label, text: draft }] : state.streamingDrafts });
+                streamingDrafts: draft && !noted ? [...state.streamingDrafts, { label: frame.label, text: draft }]
+                  : state.streamingDrafts });
           break;
         }
         case "stream_end": {
