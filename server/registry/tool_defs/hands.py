@@ -131,12 +131,15 @@ HANDS = (
          "desktop, looking or acting goes there by itself and comes back.",
          {"type": "object", "properties": {
              "app": {"type": "string", "minLength": 1, "maxLength": 120,
-                     "description": "the name of an app in /Applications or /System/Applications, e.g. TextEdit"},
+                     "description": "an app's name, e.g. TextEdit (Finder only to show a folder); apps that run "
+                                    "commands (terminals, code editors) are refused: use run_command"},
              "path": {"type": "string", "minLength": 1, "maxLength": 1000,
-                      "description": "a document to open in that app (optional): text, Markdown, RTF, CSV, PDF, an "
-                                     "image, audio, video, a .docx/.xlsx/.pptx, or a single-file .pages/.numbers; "
-                                     "the app must read that type; outside the readable folders the user is asked "
-                                     "each time"}},
+                      "description": "a file to open in that app, or a folder to show in Finder (optional). Plain "
+                                     "documents and media in an app that lists their type ask once for the app; "
+                                     "other types, folders, files outside the readable folders and apps outside "
+                                     "/Applications ask each time; an installed app's .app opens that app; what "
+                                     "runs when opened (scripts, .jar, other .app bundles, files whose default app "
+                                     "runs commands) is refused: use run_command"}},
           "required": ["app"], "additionalProperties": False},
          offered=_available,
          traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),

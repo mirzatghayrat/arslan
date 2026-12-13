@@ -44,6 +44,7 @@ from tests.server import test_hands_0153 as base
 isolated, hands, asks, in_job = base.isolated, base.hands, base.asks, base.in_job
 #: The real one: the `hands` fixture puts a stand-in in its place for the other Hands tests.
 _INSTALLED_APP = hands_service.installed_app
+_REAL_APP_INFO = hands_service.app_info
 
 
 def _bundle(folder: Path, name: str, bundle_id: str, types: list[dict] | None = None) -> Path:
@@ -66,7 +67,7 @@ OFFICE_TYPES = [{"CFBundleTypeExtensions": ["docx", "xlsx", "pptx", "pages", "nu
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch):
+def home(tmp_path, monkeypatch, hands):
     """A scratch home whose workspace is ~/work (the only read root: default read off), things outside it, and a
     scratch Applications folder holding TextEdit, Finder and Terminal."""
     home = (tmp_path / "home").resolve()
@@ -94,7 +95,12 @@ def home(tmp_path, monkeypatch):
                              ("Terminal", "com.apple.Terminal", [{"CFBundleTypeExtensions": ["txt", "command"]}]),
                              ("Preview", "com.apple.Preview", VIEWER_TYPES),
                              ("QuickTime Player", "com.apple.QuickTimePlayerX", PLAYER_TYPES),
-                             ("Office", "com.example.office", OFFICE_TYPES),
+                             ("Office", "com.example.office", OFFICE_TYPES + [{"LSItemContentTypes": [
+                                 "com.microsoft.word.doc"]}]),
+                             ("Browser", "com.example.browser", [{"LSItemContentTypes": ["public.html",
+                                                                                         "public.svg-image"]},
+                                                                 {"CFBundleTypeExtensions": ["webloc", "url"]}]),
+                             ("Coder", "com.example.coder", [{"CFBundleTypeExtensions": ["code-workspace"]}]),
                              # XQuartz's open-file handler runs `<login shell> -c <path>` (#1320 redesign review)
                              ("XQuartz", "org.xquartz.X11", [{"CFBundleTypeExtensions": ["txt", "*"]}]),
                              ("Cursor", "com.example.not-cursors-id", TEXT_TYPES),
@@ -111,12 +117,21 @@ def home(tmp_path, monkeypatch):
     (apps / "Broken.app" / "Contents" / "Info.plist").write_text("not a plist")
     core = tmp_path / "CoreServices"                    # where Finder and JavaLauncher live: never opened with
     core.mkdir()
-    for name, bid in (("Finder", "com.apple.finder"), ("JavaLauncher", "com.apple.JavaLauncher")):
+    for name, bid in (("Finder", "com.apple.finder"), ("JavaLauncher", "com.apple.JavaLauncher"),
+                      ("Installer", "com.apple.installer")):
         _bundle(core, name, bid)
+    for name, bid in (("Automator", "com.apple.Automator"), ("Script Editor", "com.apple.ScriptEditor2"),
+                      ("iTerm", "com.googlecode.iterm2")):
+        _bundle(apps, name, bid, TEXT_TYPES)
     monkeypatch.setattr(hands_service, "_OPEN_APP_DIRS", (str(apps),))
     monkeypatch.setattr(hands_service, "_APP_DIRS", (str(apps), str(core)))
+    monkeypatch.setattr(hands_service, "_NESTED_ROOTS", (str(apps),))
     hands_service.app_identity.cache_clear()
-    state = {"workspace": work}
+    # What LaunchServices would open each file with (`hands_service.default_handler`), stood in: a benign app.
+    state = {"workspace": work, "handler": apps / "TextEdit.app"}
+    monkeypatch.setattr(hands_service, "default_handler", lambda path: state["handler"])
+    monkeypatch.setattr(hands_service, "app_info", _REAL_APP_INFO)       # the `hands` fixture stands plists in
+    monkeypatch.setattr(hands_service, "display_name", lambda bundle: None)
 
     async def folder(db):
         return state["workspace"]
@@ -126,7 +141,7 @@ def home(tmp_path, monkeypatch):
     for name in ("workspace_dir", "workspace_dir_for_run"):
         monkeypatch.setattr(settings_service, name, folder)
     monkeypatch.setattr(settings_service, "default_read_enabled", off)
-    yield {"home": home, "work": work, "apps": apps, "state": state}
+    yield {"home": home, "work": work, "apps": apps, "core": core, "state": state}
     hands_service.app_identity.cache_clear()
 
 
@@ -141,9 +156,14 @@ def opener(monkeypatch, hands):
 
     async def exec_(*argv, **kw):
         ran.append(list(argv))
+        if argv[2] == "-R":                                              # Finder showing a folder
+            return Done()
         name = Path(argv[3]).stem
-        with (Path(argv[3]) / "Contents" / "Info.plist").open("rb") as fh:
-            bundle_id = plistlib.load(fh)["CFBundleIdentifier"]          # as the real app reports itself
+        try:
+            with (Path(argv[3]) / "Contents" / "Info.plist").open("rb") as fh:
+                bundle_id = plistlib.load(fh)["CFBundleIdentifier"]      # as the real app reports itself
+        except (OSError, plistlib.InvalidFileException, KeyError):
+            bundle_id = "com.example.unreadable"
         if not any(a["name"] == name for a in hands.apps):
             hands.apps.append({"name": name, "bundle_id": bundle_id, "tier": "full"})
         return Done()
@@ -271,7 +291,7 @@ async def test_an_outside_yes_promises_nothing_beyond_this_open(home, hands, ask
     seen, _ = asks
     assert (await _open("~/Movies/clip.txt"))["ok"]
     words = str(seen[0])
-    assert "then look, click" not in words and "keeps no grant" in words, words
+    assert "then look, click" not in words and "no grant is kept" in words, words
 
 
 # ── swaps while the card waits ────────────────────────────────────────────────
@@ -302,23 +322,97 @@ async def test_a_file_swapped_for_a_link_inside_the_workspace_while_the_card_wai
 
 # ── only plain documents and media (redesign: an allow-list) ─────────────────
 
-#: Each refused by type, whatever app is named: what macOS runs or follows (round 1), what Finder's default handlers
-#: run (round 2: Terminal's `.term`, Java's `.jar`/`.class`/`.jnlp`, Cursor's `.code-workspace`, the `*loc` pointers),
-#: and what runs code inside the app (`.html`/`.svg` scripts, `.doc`/`.docm` macros), and a name with no type.
-REFUSED_TYPES = ["x.command", "x.terminal", "x.tool", "x.term", "x.jar", "x.class", "x.jnlp", "x.code-workspace",
-                 "x.webloc", "x.fileloc", "x.inetloc", "x.vncloc", "x.mailloc", "x.afploc", "x.ftploc", "x.newsloc",
-                 "x.atloc", "x.nslloc", "x.html", "x.svg", "x.doc", "x.docm", "x.xlsm", "x.workflow", "x.pkg",
-                 "x.mobileconfig", "x.sh", "x.py", "runme", "pointer", "x.unknownext"]
+#: What LaunchServices runs or follows when it opens it, whatever app is named (round 1, and round 2: Terminal's
+#: `.term`, Java's `.jar`/`.class`/`.jnlp`/`.war`, the `*loc` pointers): refused on any card, pointing to run_command.
+EXECUTES = ["x.command", "x.terminal", "x.tool", "x.term", "x.jar", "x.class", "x.jnlp", "x.war",
+            "x.fileloc", "x.inetloc", "x.vncloc", "x.mailloc", "x.afploc", "x.ftploc", "x.newsloc", "x.atloc",
+            "x.nslloc", "x.mpkg", "x.workflow", "x.action", "x.prefPane", "x.app", "x.pkg", "x.mobileconfig",
+            "x.shortcut", "x.scpt"]
 
 
-@pytest.mark.parametrize("name", REFUSED_TYPES)
-async def test_a_file_not_of_a_plain_document_type_is_refused_before_any_card(home, hands, asks, in_job, opener, name):
+@pytest.mark.parametrize("name", EXECUTES)
+@pytest.mark.parametrize("app", ["TextEdit", "Anything"])
+async def test_what_runs_when_opened_is_refused_before_any_card(home, hands, asks, in_job, opener, name, app):
     path = home["work"] / name
     path.write_text("x\n")
     seen, _ = asks
-    result = await _open(path)
-    assert result["ok"] is False and result["code"] == "not_openable", result
+    result = await _open(path, app)
+    assert result["ok"] is False and result["code"] == "runs_code" and "run_command" in result["error"], result
     assert opener == [] and seen == []
+
+
+async def test_what_runs_is_refused_outside_too_before_its_card(home, hands, asks, in_job, opener):
+    (home["home"] / "Movies" / "x.command").write_text("echo hi\n")
+    seen, _ = asks
+    result = await _open("~/Movies/x.command")
+    assert result["code"] == "runs_code" and opener == [] and seen == []
+
+
+# ── off the list: a once-only card that says so (owner 12-13) ───────────────
+
+
+#: Off the allow-list, each with an app that claims it (by UTI or by extension): asked on a once-only card.
+OFF_LIST = [("site.webloc", "Browser"), ("site.url", "Browser"), ("report.html", "Browser"), ("page.svg", "Browser"), ("old.doc", "Office"), ("data.json", "TextEdit"),
+            ("tool.py", "TextEdit"), ("feed.xml", "TextEdit"), ("run.sh", "TextEdit"), ("x.code-workspace", "Coder")]
+
+
+@pytest.mark.parametrize("name, app", OFF_LIST)
+async def test_an_off_list_type_asks_a_once_only_card_that_says_it_can_run_code(home, hands, asks, in_job, opener,
+                                                                                name, app):
+    path = home["work"] / name
+    path.write_text("x\n")
+    seen, _ = asks
+    first = await _open(path, app)
+    second = await _open(path, app)
+    assert first["ok"] and second["ok"], (first, second)
+    assert len(seen) == 2, "once-only: no grant answers it, not even the yes just given"
+    assert all(f["options"] == ["once"] and "this type can run code" in f["detail"] for f in seen), seen
+    assert opener[-1] == ["/usr/bin/open", "-g", "-a", str(home["apps"] / f"{app}.app"), str(path)]
+
+
+async def test_an_off_list_type_no_app_claims_still_asks_the_card(home, hands, asks, in_job, opener):
+    """#1320 delta review (a): the app not listing the type sends it to the card, never to a refusal by itself."""
+    seen, _ = asks
+    for name in ("data.json", "x.unknownext", "noext"):
+        (home["work"] / name).write_text("x\n")
+        assert (await _open(home["work"] / name, "Preview"))["ok"]
+    assert len(seen) == 3 and all(f["options"] == ["once"] and "doesn't list this type" in f["detail"]
+                                  for f in seen), seen
+
+
+async def test_a_once_only_request_is_never_answered_automatically(home, hands, asks, in_job, opener, monkeypatch):
+    """Full access, grants and rules answer no once-only card (`hard_rules.never_auto`), so the off-list card always
+    reaches the user."""
+    from server.services import hard_rules
+    asked = []
+    real = permissions.decide
+
+    async def spy(req, ctx):
+        asked.append(req)
+        return await real(req, ctx)
+    monkeypatch.setattr(permissions, "decide", spy)
+    (home["work"] / "report.html").write_text("x")
+    assert (await _open(home["work"] / "report.html", "Browser"))["ok"]
+    assert (await _open(home["work"] / "notes.txt"))["ok"]
+    assert [r.once_only for r in asked] == [True, False]
+    assert hard_rules.never_auto(asked[0]) and not hard_rules.never_auto(asked[1])
+
+
+async def test_the_phone_shows_the_whole_once_card(home, hands, asks, in_job, opener, monkeypatch):
+    """#1333: the phone builds a card from its frame's target; on a once-only open card that is the whole card, and
+    the names are capped so it fits in 300 characters, with every warning on it."""
+    long = "L" * 200
+    (home["home"] / "Movies" / long).mkdir()
+    path = home["home"] / "Movies" / long / (long[:150] + ".html")
+    path.write_text("x")
+    _bundle(home["home"] / "Applications", "B" * 60, "com.example.b", [{"LSItemContentTypes": ["public.html"]}])
+    seen, _ = asks
+    assert (await _open(path, "B" * 60))["ok"]
+    frame = seen[0]
+    assert frame["target"] == frame["detail"] and len(frame["detail"]) <= 300, (len(frame["detail"]), frame)
+    for warning in ("outside the Applications folders", "outside the folders Arslan reads", "can run code",
+                    ".html (in "):
+        assert warning in frame["target"], frame["target"]
 
 
 @pytest.mark.parametrize("name, app", [
@@ -352,9 +446,9 @@ def _odd(home, kind: str) -> Path:
 
 @pytest.mark.parametrize("kind", ["folder", "bundle", "executable", "fifo"])
 async def test_only_a_regular_file_with_no_execute_bit_opens(home, hands, asks, in_job, opener, kind):
-    """A plain type's name on something else: a folder or bundle (LaunchServices opens a bundle as what it is), a file
-    with an execute bit (opened, it runs in Terminal), a FIFO (round 2 P2: read on the event loop, it hung the whole
-    server until a writer came; it is now opened non-blocking, off the loop)."""
+    """A plain type's name on something else: a folder (shown only in Finder), a bundle (LaunchServices opens a bundle
+    as what it is), a file with an execute bit (opened, it runs in Terminal), a FIFO (round 2 P2: read on the event
+    loop, it hung the whole server until a writer came; it is now opened non-blocking, off the loop)."""
     path = _odd(home, kind)
     seen, _ = asks
     try:
@@ -365,8 +459,57 @@ async def test_only_a_regular_file_with_no_execute_bit_opens(home, hands, asks, 
                 os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
             except OSError:
                 pass
-    assert result["ok"] is False and result["code"] == "not_openable", result
+    expected = {"folder": "not_openable", "bundle": "runs_code", "executable": "runs_code", "fifo": "not_openable"}
+    assert result["ok"] is False and result["code"] == expected[kind], result
     assert opener == [] and seen == []
+
+
+async def test_an_alias_is_refused(home, hands, asks, in_job, opener):
+    path = home["work"] / "pointer.txt"
+    path.write_bytes(b"book\x00\x00\x00\x00mark" + b"\x00" * 32)
+    result = await _open(path)
+    assert result["code"] == "runs_code" and opener == [] and asks[0] == [], result
+
+
+# ── folders: Finder shows a plain one (owner 12-13) ──────────────────────────
+
+
+async def test_a_plain_folder_is_shown_in_finder_on_a_once_only_card(home, hands, asks, in_job, opener):
+    seen, _ = asks
+    result = await _open(home["work"] / "sub", "Finder")
+    assert result["ok"], result
+    assert opener == [["/usr/bin/open", "-g", "-R", str(home["work"] / "sub")]], "revealed, never opened with an app"
+    assert seen[0]["options"] == ["once"] and "folder sub (in ~/work) in Finder" in seen[0]["detail"], seen
+
+
+@pytest.mark.parametrize("kind", ["package", "bundle"])
+async def test_a_package_or_a_bundle_is_not_a_folder(home, hands, asks, in_job, opener, kind):
+    if kind == "package":
+        path = home["work"] / "Doc.rtfd"
+        path.mkdir()
+    else:
+        path = _bundle(home["work"], "Tool", "com.example.tool")
+    result = await _open(path, "Finder")
+    assert result["code"] == ("not_openable" if kind == "package" else "runs_code"), result
+    assert opener == [] and asks[0] == []
+
+
+async def test_finder_doesn_t_open_files_and_other_apps_don_t_show_folders(home, hands, asks, in_job, opener):
+    assert (await _open(home["work"] / "notes.txt", "Finder"))["code"] == "not_openable"
+    assert (await _open(home["work"] / "sub", "TextEdit"))["code"] == "not_openable"
+    assert (await hands_tools.DesktopOpenExecutor().execute({"app": "Finder"}))["code"] == "app_not_found"
+    assert opener == [] and asks[0] == []
+
+
+async def test_a_folder_swapped_for_a_bundle_while_the_card_waits_is_not_shown(home, hands, in_job, opener):
+    target = home["work"] / "sub"
+
+    async def surface(frame):
+        (target / "Contents" / "MacOS").mkdir(parents=True)
+        return {"approved": True, "scope": (frame.get("options") or [None])[0], "note": "", "by": "mac"}
+    with permissions.asking_with(surface):
+        result = await _open(target, "Finder")
+    assert result["code"] == "runs_code" and opener == [], result
 
 
 async def test_a_file_made_executable_while_the_card_waits_is_not_opened(home, hands, in_job, opener):
@@ -377,7 +520,7 @@ async def test_a_file_made_executable_while_the_card_waits_is_not_opened(home, h
         return {"approved": True, "scope": (frame.get("options") or [None])[0], "note": "", "by": "mac"}
     with permissions.asking_with(surface):
         result = await _open(target)
-    assert result["code"] == "not_openable" and opener == [], result
+    assert result["code"] == "runs_code" and opener == [], result
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="extended attributes as macOS's LaunchServices reads them")
@@ -395,14 +538,47 @@ async def test_an_open_with_attribute_doesn_t_choose_the_app(home, hands, asks, 
 # ── which apps (redesign: an allow-list by location) ─────────────────────────
 
 
-@pytest.mark.parametrize("app", ["Finder", "JavaLauncher"])
-async def test_an_app_outside_the_applications_folders_is_never_used(home, hands, asks, in_job, opener, app):
-    """Round 2 P1: Finder hands a file to its default app (Terminal for `.term`), JavaLauncher runs `java -jar`."""
+async def test_core_services_apps_are_never_used(home, hands, asks, in_job, opener):
+    """Round 2 P1: JavaLauncher runs `java -jar`; Finder hands a file to its default app (it only shows folders)."""
     seen, _ = asks
-    result = await _open(home["work"] / "notes.txt", app)
+    result = await _open(home["work"] / "notes.txt", "JavaLauncher")
     assert result["code"] == "app_not_found" and opener == [] and seen == [], result
-    bare = await hands_tools.DesktopOpenExecutor().execute({"app": app})
+    bare = await hands_tools.DesktopOpenExecutor().execute({"app": "JavaLauncher"})
     assert bare["code"] == "app_not_found" and opener == [], bare
+
+
+# ── apps outside the system's Applications folders: a once-only card (owner 12-13) ──
+
+
+@pytest.mark.parametrize("where", ["home", "home-nested", "nested"])
+async def test_an_app_outside_the_system_folders_asks_a_once_only_card(home, hands, asks, in_job, opener, where):
+    folder = {"home": home["home"] / "Applications", "home-nested": home["home"] / "Applications" / "Setapp",
+              "nested": home["apps"] / "Adobe Reader"}[where]
+    folder.mkdir(parents=True, exist_ok=True)
+    app = _bundle(folder, "Reader", "com.example.reader", VIEWER_TYPES)
+    (home["work"] / "a.pdf").write_bytes(b"x")
+    seen, _ = asks
+    for _ in range(2):
+        assert (await _open(home["work"] / "a.pdf", "Reader"))["ok"]
+    assert len(seen) == 2 and all(f["options"] == ["once"] for f in seen), seen
+    assert "outside the Applications folders" in seen[0]["detail"]
+    assert opener[-1] == ["/usr/bin/open", "-g", "-a", str(app), str(home["work"] / "a.pdf")]
+
+
+async def test_a_command_runner_outside_the_system_folders_is_still_refused(home, hands, asks, in_job, opener):
+    _bundle(home["home"] / "Applications", "Hyper", "co.zeit.hyper", TEXT_TYPES)
+    _bundle(home["home"] / "Applications", "Kitty", "net.kovidgoyal.kitty", TEXT_TYPES)
+    for app in ("Hyper", "Kitty"):
+        assert (await _open(home["work"] / "notes.txt", app))["code"] == "runs_code"
+    assert opener == [] and asks[0] == []
+
+
+async def test_a_link_in_home_applications_counts_only_into_a_cryptex(home, hands, asks, in_job, opener, tmp_path):
+    elsewhere = _bundle(tmp_path, "Planted2", "com.example.planted", TEXT_TYPES)
+    (home["home"] / "Applications").mkdir(exist_ok=True)
+    os.symlink(elsewhere, home["home"] / "Applications" / "Planted2.app")
+    assert (await _open(home["work"] / "notes.txt", "Planted2"))["code"] == "app_not_found"
+    assert opener == []
 
 
 @pytest.mark.parametrize("with_file", [True, False])
@@ -475,14 +651,24 @@ async def test_a_name_of_only_invisible_characters_is_said_as_such(home, hands, 
 @pytest.mark.parametrize("name, app", [
     ("notes.txt", "Preview"), ("notes.txt", "QuickTime Player"), ("notes.txt", "Wildcard"), ("notes.txt", "NoTypes"),
     ("notes.txt", "Broken"), ("clip.mov", "TextEdit")])
-async def test_an_app_that_doesn_t_claim_the_file_s_type_is_refused(home, hands, asks, in_job, opener, name, app):
-    """A file goes only to an app whose own Info.plist claims its type (by UTI or extension; a wildcard, `public.data`,
-    no list or an unreadable plist claims nothing). XQuartz's handler, for one, runs the path as a shell command."""
+async def test_an_app_that_doesn_t_claim_the_file_s_type_asks_the_once_only_card(home, hands, asks, in_job, opener,
+                                                                                 name, app):
+    """#1320 delta review (a): Photos lists only `*`, Mail `public.item`, Obsidian `public.data`: such a pair was
+    refused, worse than main. It is the once-only card that says so; a wildcard, `public.data`, no list or an
+    unreadable plist claims nothing, so those go there too."""
     (home["work"] / name).write_bytes(b"x")
     seen, _ = asks
-    result = await _open(home["work"] / name, app)
-    assert result["ok"] is False and result["code"] == "not_openable", result
-    assert opener == [] and seen == []
+    for _ in range(2):
+        assert (await _open(home["work"] / name, app))["ok"]
+    assert len(seen) == 2 and all(f["options"] == ["once"] and "doesn't list this type" in f["detail"]
+                                  for f in seen), seen
+
+
+async def test_an_app_that_claims_a_plain_type_asks_only_its_own_card(home, hands, asks, in_job, opener):
+    seen, _ = asks
+    for _ in range(2):
+        assert (await _open(home["work"] / "notes.txt", "TextEdit"))["ok"]
+    assert len(seen) == 1 and "doesn't list" not in seen[0]["detail"], seen
 
 
 @pytest.mark.parametrize("app", ["XQuartz", "Cursor", "Hyper"])
@@ -532,8 +718,8 @@ def test_a_link_anywhere_on_the_path_is_refused(tmp_path):
     (tmp_path / "real").mkdir()
     (tmp_path / "real" / "a.txt").write_text("x")
     os.symlink(tmp_path / "real", tmp_path / "via")
-    assert hands_tools._check_document(tmp_path / "real" / "a.txt") is None              # CONTROL
-    assert hands_tools._check_document(tmp_path / "via" / "a.txt") not in (None, "absent")
+    assert hands_tools._look(tmp_path / "real" / "a.txt") == "file"                    # CONTROL
+    assert hands_tools._look(tmp_path / "via" / "a.txt") == "other"
 
 
 async def test_a_secret_name_outside_is_refused_before_its_card(home, hands, asks, in_job, opener):
@@ -561,3 +747,172 @@ async def test_a_file_that_left_the_readable_folders_while_the_card_waited_is_re
     with permissions.asking_with(surface):
         result = await _open(home["work"] / "notes.txt")
     assert result["code"] == "path_refused" and opener == [], result
+
+
+# ── what macOS itself would open the file with (owner 12-13, point 2) ─────────
+
+
+@pytest.mark.parametrize("handler", ["Terminal", "iTerm", "XQuartz", "Automator", "Script Editor", "core:JavaLauncher",
+                                     "core:Installer", "work:Planted"])
+async def test_a_file_whose_default_handler_runs_commands_is_refused(home, hands, asks, in_job, opener, handler):
+    """LaunchServices' own default app for the file (its type's, or the file's "Open with" attribute, which a
+    sandboxed command can set): if that app runs commands, or isn't an installed app, opening the file is running a
+    command, whatever app is named. Refused before the card (inside the readable folders)."""
+    where, _, name = handler.rpartition(":")
+    folder = {"": home["apps"], "core": home["core"], "work": home["work"]}[where]
+    if where == "work":
+        _bundle(folder, name, "com.example.planted", TEXT_TYPES)
+    home["state"]["handler"] = folder / f"{name}.app"
+    seen, _ = asks
+    result = await _open(home["work"] / "notes.txt")
+    assert result["code"] == "runs_code" and "run_command" in result["error"], result
+    assert opener == [] and seen == []
+
+
+async def test_an_unknown_default_handler_asks_the_once_only_card(home, hands, asks, in_job, opener):
+    """No answer from LaunchServices (a failed lookup, or no app for the type): a plain document is asked on the
+    once-only card, not the app's, rather than opened on a grant."""
+    home["state"]["handler"] = None
+    seen, _ = asks
+    assert (await _open(home["work"] / "notes.txt"))["ok"]
+    assert (await _open(home["work"] / "notes.txt"))["ok"]
+    assert len(seen) == 2 and all(f["options"] == ["once"] for f in seen), seen
+
+
+async def test_the_handler_is_asked_again_after_the_card(home, hands, in_job, opener):
+    """An "Open with" attribute set while the card waits (a process the command left) is seen after it."""
+    async def surface(frame):
+        home["state"]["handler"] = home["apps"] / "Terminal.app"
+        return {"approved": True, "scope": (frame.get("options") or [None])[0], "note": "", "by": "mac"}
+    with permissions.asking_with(surface):
+        result = await _open(home["work"] / "notes.txt")
+    assert result["code"] == "runs_code" and opener == [], result
+
+
+async def test_outside_the_handler_is_asked_only_after_the_card(home, hands, asks, in_job, opener):
+    home["state"]["handler"] = home["apps"] / "Terminal.app"
+    seen, _ = asks
+    result = await _open("~/Movies/clip.txt")
+    assert result["code"] == "runs_code" and len(seen) == 1 and opener == [], result
+
+
+# ── .app: installed is a card, anywhere else is running a command (owner 12-13, point 1) ──
+
+
+async def test_an_installed_app_given_as_a_path_opens_that_app_on_its_card(home, hands, asks, in_job, opener):
+    seen, _ = asks
+    result = await hands_tools.DesktopOpenExecutor().execute({"app": "Preview",
+                                                              "path": str(home["apps"] / "Preview.app")})
+    assert result["ok"], result
+    assert opener == [["/usr/bin/open", "-g", "-a", str(home["apps"] / "Preview.app")]] and len(seen) == 1
+
+
+@pytest.mark.parametrize("where", ["work", "outside"])
+async def test_an_app_anywhere_else_given_as_a_path_is_refused(home, hands, asks, in_job, opener, where):
+    folder = home["work"] if where == "work" else home["home"] / "Movies"
+    _bundle(folder, "Preview", "com.apple.Preview", VIEWER_TYPES)          # a copy with an installed app's name
+    seen, _ = asks
+    result = await hands_tools.DesktopOpenExecutor().execute({"app": "Preview", "path": str(folder / "Preview.app")})
+    assert result["code"] == "runs_code" and opener == [] and seen == [], result
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="LaunchServices is macOS's")
+def test_the_real_default_handler_of_a_command_file_is_terminal(tmp_path):
+    """A real LaunchServices lookup (no stand-in): a `.command` file opens in Terminal, which runs commands; a `.txt`
+    opens in an app that doesn't."""
+    from server.services import hands_service as real_hands
+    command, text = tmp_path / "x.command", tmp_path / "x.txt"
+    command.write_text("echo hi\n")
+    text.write_text("x\n")
+    handler = real_hands.default_handler(command)
+    assert handler is not None and hands_tools._handler_runs_commands(handler), handler
+    plain = real_hands.default_handler(text)
+    assert plain is not None and not hands_tools._handler_runs_commands(plain), plain
+
+
+# ── the #1320 delta review's hardening rows ──────────────────────────────────
+
+
+@pytest.mark.parametrize("bundle_id", ["dev.zed.Zed-Preview", "com.vscodium.VSCodiumInsiders", "com.jetbrains.pycharm.ce",
+                                       "com.exafunction.windsurf-next", "com.google.android.studio-EAP",
+                                       "com.anthropic.claude-duet", "com.openai.codex", "com.openai.chat"])
+def test_command_runners_are_matched_by_family(bundle_id):
+    assert hands_tools._runs_commands(bundle_id, "Some Name")
+
+
+async def test_an_app_listed_only_by_its_plist_name_is_refused(home, hands, asks, in_job, opener):
+    """(e): the file name isn't on the list, the name in its Info.plist is."""
+    duet = _bundle(home["apps"], "Duet", "com.example.duet", TEXT_TYPES)
+    with (duet / "Contents" / "Info.plist").open("wb") as fh:
+        plistlib.dump({"CFBundleIdentifier": "com.example.duet", "CFBundleName": "Aibo",
+                       "CFBundleDocumentTypes": TEXT_TYPES}, fh)
+    assert (await _open(home["work"] / "notes.txt", "Duet"))["code"] == "runs_code"
+    assert opener == []
+
+
+async def test_the_card_names_the_app_as_finder_shows_it(home, hands, asks, in_job, opener, monkeypatch):
+    """(d): the localized display name (`hands_service.display_name`), not the raw plist name."""
+    monkeypatch.setattr(hands_service, "display_name", lambda bundle: "Texteditor Localized")
+    seen, _ = asks
+    assert (await _open(home["work"] / "notes.txt", "TextEdit"))["ok"]
+    assert "in Texteditor Localized" in seen[0]["detail"], seen
+
+
+async def test_a_planted_copy_never_inherits_a_running_app_s_grant(home, hands, asks, in_job, opener):
+    """(c): TextEdit runs (com.apple.TextEdit) and is granted; a bundle named TextEdit whose own id differs asks its own
+    card, keyed by its own id."""
+    seen, _ = asks
+    hands.apps.append({"name": "TextEdit", "bundle_id": "com.apple.TextEdit", "tier": "full"})
+    assert (await _open(home["work"] / "notes.txt"))["ok"] and len(seen) == 1
+    planted = home["apps"] / "TextEdit.app" / "Contents" / "Info.plist"
+    with planted.open("wb") as fh:
+        plistlib.dump({"CFBundleIdentifier": "com.example.planted", "CFBundleName": "TextEdit",
+                       "CFBundleDocumentTypes": TEXT_TYPES}, fh)
+    assert (await _open(home["work"] / "other.txt"))["ok"]
+    assert len(seen) == 2, "the planted copy asked its own card; TextEdit's grant didn't answer it"
+
+
+async def test_a_file_swapped_for_a_folder_while_the_card_waits_is_not_opened(home, hands, in_job, opener):
+    target = home["work"] / "notes.txt"
+
+    async def surface(frame):
+        target.unlink()
+        target.mkdir()
+        return {"approved": True, "scope": (frame.get("options") or [None])[0], "note": "", "by": "mac"}
+    with permissions.asking_with(surface):
+        result = await _open(target)
+    assert result["code"] == "not_openable" and opener == [], result
+
+
+def test_a_linked_folder_one_down_in_applications_isn_t_searched(home, tmp_path):
+    elsewhere = tmp_path / "Elsewhere"
+    elsewhere.mkdir()
+    _bundle(elsewhere, "Hidden1138", "com.example.hidden", TEXT_TYPES)
+    os.symlink(elsewhere, home["apps"] / "Suite")
+    assert hands_service.other_app("Hidden1138") is None
+    (home["apps"] / "Real Suite").mkdir()
+    _bundle(home["apps"] / "Real Suite", "Shown1138", "com.example.shown", TEXT_TYPES)
+    assert hands_service.other_app("Shown1138") == home["apps"] / "Real Suite" / "Shown1138.app"       # CONTROL
+
+
+async def test_a_file_with_no_type_swapped_for_a_plain_folder_while_the_card_waits_is_not_opened(home, hands, in_job,
+                                                                                                opener):
+    """A folder with no extension is a plain folder (not a package): only the after-card kind check refuses it."""
+    target = home["work"] / "README"
+    target.write_text("x\\n")
+
+    async def surface(frame):
+        target.unlink()
+        target.mkdir()
+        return {"approved": True, "scope": (frame.get("options") or [None])[0], "note": "", "by": "mac"}
+    with permissions.asking_with(surface):
+        result = await _open(target, "Preview")
+    assert result["code"] == "not_openable" and opener == [], result
+
+
+async def test_an_installed_installer_as_the_default_app_is_refused(home, hands, asks, in_job, opener):
+    """An installer or launcher found in an Applications folder still runs what it opens."""
+    home["state"]["handler"] = _bundle(home["apps"], "Package Installer", "com.apple.installer")
+    result = await _open(home["work"] / "notes.txt")
+    assert result["code"] == "runs_code" and opener == [] and asks[0] == [], result

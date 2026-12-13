@@ -104,8 +104,6 @@ async def test_a_file_is_opened_in_its_app_in_the_background(hands, asks, in_job
     for name in ("workspace_dir", "workspace_dir_for_run"):
         monkeypatch.setattr(settings_service, name, workspace)
     # #1138: the app must claim the file's type in its Info.plist (the stand-in bundles have none on disk).
-    monkeypatch.setattr(hands_service, "app_info", lambda bundle: {
-        "CFBundleName": bundle.stem, "CFBundleDocumentTypes": [{"LSItemContentTypes": ["public.plain-text"]}]})
     tmp_path = tmp_path.resolve()
     draft = tmp_path / "draft.txt"
     draft.write_text("hello\n")
