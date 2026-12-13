@@ -9,6 +9,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 import RunCommandCard from "../components/RunCommandCard";
+import ActionApprovalCard from "../components/ActionApprovalCard";
 import { CardLookScope, type CardLook } from "../components/kit/cardLook";
 import { unread } from "../lib/commandRisk";
 
@@ -49,15 +50,50 @@ describe("D3/D4: the card in the conversation", () => {
     expect(screen.getByTestId("runcmd-cancel")).toHaveTextContent("runcmd.cancel");
   });
 
-  it("a long command folds to one line and opens whole on a click; one that runs outside the sandbox is never folded", () => {
-    card({ summary: { ...unread("git push origin main"), unsure: false } });   // read by the server: it may fold
+  it("never flattens a command: every line as sent, wrapped; a long one scrolls in its box; an outside one is whole", () => {
+    card({ pretty: "echo done\ngit push --force origin main", summary: { ...unread("echo done"), unsure: false } });
     const box = screen.getByTestId("ask-step-command");
-    expect(box).not.toHaveAttribute("data-whole");
-    fireEvent.click(box);
-    expect(screen.getByTestId("ask-step-command")).toHaveAttribute("data-whole", "true");
+    expect(box.tagName).toBe("PRE");
+    expect(box.textContent).toBe("echo done\ngit push --force origin main");      // the newline is kept, not a space
+    expect(box.className).toContain("whitespace-pre-wrap");
+    expect(box.className).not.toContain("truncate");
+    expect(box.className).toContain("overflow-y-auto");
     cleanup();
     card({ sandbox: "outside", permKind: "outside", options: ["once"] });
     expect(screen.getByTestId("ask-step-command")).toHaveAttribute("data-whole", "true");
+    expect(screen.getByTestId("ask-step-command").className).not.toContain("overflow-y-auto");
+  });
+
+  it("says the title is Arslan's words when it is", () => {
+    card({ why: "Publish the fix" });
+    expect(screen.getByTestId("ask-purpose-from")).toHaveTextContent("kit.purposeFromArslan");
+  });
+
+  it("keeps a typed note and a ticked row when the card is drawn again elsewhere (same call id)", () => {
+    card({}, { ...STEP, callId: "draft-1" });
+    fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "half typed" } });
+    fireEvent.click(screen.getByTestId("runcmd-scope-conversation"));
+    cleanup();
+    card({}, { ...STEP, callId: "draft-1" });
+    expect(screen.getByTestId("runcmd-note-input")).toHaveValue("half typed");
+    expect((screen.getByTestId("runcmd-scope-conversation") as HTMLInputElement).checked).toBe(true);
+    cleanup();
+    card({}, { ...STEP, callId: "other" });
+    expect(screen.getByTestId("runcmd-note-input")).toHaveValue("");
+  });
+
+  it("P1: a key aimed at a card not wholly on screen brings it into view and answers nothing", () => {
+    const reveal = vi.fn();
+    let seen = false;
+    const { onConfirm, onCancel } = card({}, { ...STEP, inView: () => seen, reveal });
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(reveal).toHaveBeenCalledTimes(2);
+    seen = true;
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(onConfirm).toHaveBeenCalledWith("c1", "once");
   });
 
   it("the input row: Enter declines with the note, as today's decline note does; it takes no focus by itself", () => {
@@ -70,8 +106,14 @@ describe("D3/D4: the card in the conversation", () => {
     expect(onCancel).toHaveBeenCalledWith("c1", "push to a branch");
   });
 
-  it("answers ⌘⏎ and esc only when it holds the keys (the oldest waiting card)", () => {
+  it("answers ⌘⏎ and esc only when it holds the keys (the oldest waiting card), and shows the key hints only then", () => {
+    card();
+    expect(screen.getByTestId("runcmd-run")).toHaveTextContent("⌘⏎");
+    expect(screen.getByTestId("runcmd-cancel")).toHaveTextContent("esc");
+    cleanup();
     const { onConfirm, onCancel } = card({}, { ...STEP, keys: false });
+    expect(screen.getByTestId("runcmd-run")).not.toHaveTextContent("⌘⏎");
+    expect(screen.getByTestId("runcmd-cancel")).not.toHaveTextContent("esc");
     fireEvent.keyDown(window, { key: "Enter", metaKey: true });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onConfirm).not.toHaveBeenCalled();
@@ -99,6 +141,7 @@ describe("D7: a delete that cannot be taken back", () => {
     expect(screen.getByTestId("ask-step-command")).toHaveAttribute("data-whole", "true");
     expect(screen.getByTestId("ask-step-command")).toHaveTextContent(`rm -rf ${many.join(" ")}`);
     for (const target of many) expect(screen.getByTestId("ask-step-deletes")).toHaveTextContent(target);
+    expect(screen.getByTestId("ask-step-deletes")).toHaveTextContent("kit.step.list.delete");
     expect(screen.getByTestId("runcmd-cancel")).toHaveFocus();
     fireEvent.keyDown(window, { key: "Enter", metaKey: true });
     expect(onConfirm).not.toHaveBeenCalled();
@@ -108,11 +151,33 @@ describe("D7: a delete that cannot be taken back", () => {
     expect(onConfirm).toHaveBeenCalledWith("c1", "once");                  // this time only: Always is never sent unpicked
   });
 
-  it("an irreversible step that is not a delete (a mail) keeps its own button name, red, with the rest of D7", () => {
-    card({ pretty: "mail -s hi a@example.com", rules: ["send-mail"] });
+  it("an irreversible step that is not a delete (a mail) keeps its own button name, red, with the rest of D7; its list says where it sends", () => {
+    const { onConfirm } = card({ pretty: "mail -s hi boss@example.com", rules: ["send-mail"], summary: { ...unread("mail"), touches: ["boss@example.com"], unsure: false } });
     expect(screen.getByTestId("runcmd-card")).toHaveAttribute("data-irreversible", "true");
     expect(screen.getByTestId("runcmd-run")).toHaveTextContent("runcmd.run");
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.getByTestId("ask-step-deletes")).toHaveTextContent("kit.step.list.sendboss@example.com");
+    expect(screen.getByTestId("ask-step-deletes")).not.toHaveTextContent("kit.step.list.delete");
+    expect(screen.getByTestId("runcmd-cancel")).toHaveFocus();
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("a money command and a red action card (send, pay) are D7 too, each keeping its own button name", () => {
+    const { onConfirm } = card({ pretty: "pay 10", rules: [], permKind: "money", options: ["once"] });
+    expect(screen.getByTestId("runcmd-card")).toHaveAttribute("data-irreversible", "true");
+    expect(screen.getByTestId("runcmd-cancel")).toHaveFocus();
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(onConfirm).not.toHaveBeenCalled();
+    cleanup();
+    const onAction = vi.fn();
+    render(<CardLookScope value={STEP}><ActionApprovalCard kind="app" target="Bank" detail="" title="Pay 10 to Li?"
+      options={["once"]} permKind="money" onConfirm={onAction} onCancel={vi.fn()} /></CardLookScope>);
+    expect(screen.getByTestId("action-card")).toHaveAttribute("data-irreversible", "true");
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.getByTestId("action-deny")).toHaveFocus();
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(onAction).not.toHaveBeenCalled();
   });
 });
 

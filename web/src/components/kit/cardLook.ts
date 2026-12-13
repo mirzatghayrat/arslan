@@ -14,6 +14,9 @@ export interface CardLook {
   noteScope?: (words: string) => void;
   /** The card's title as drawn, told after each render, for the same row. */
   noteTitle?: (title: string) => void;
+  /** Whether the card is wholly on screen now, and the way to bring it there (P1: a key never answers a card not fully seen). */
+  inView?: () => boolean;
+  reveal?: () => void;
 }
 
 const FLOAT: CardLook = { look: "float", keys: true };
@@ -21,3 +24,7 @@ const LookContext = createContext<CardLook>(FLOAT);
 
 export const CardLookScope = LookContext.Provider;
 export const useCardLook = (): CardLook => useContext(LookContext);
+
+/** What was typed or ticked on a card, by its call id, so a card that is drawn again elsewhere (its step row appears, the list opens
+ *  or closes) keeps it. Taken out when the card ends (AskSlot). */
+export const cardDrafts = new Map<string, { note?: string; scope?: string }>();

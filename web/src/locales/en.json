@@ -1344,8 +1344,14 @@
       "confirm": "Confirm",
       "cancel": "Cancel",
       "deleteOnce": "Delete this once",
-      "deletes": "Will delete: ",
-      "showWhole": "Show the whole command",
+      "list": {
+        "delete": "Will delete: ",
+        "send": "Will send to: ",
+        "publish": "Will publish to: ",
+        "push": "Will push to: ",
+        "upload": "Will upload to: ",
+        "other": "Will act on: "
+      },
       "notePlaceholder": "No — tell Arslan what to do instead…",
       "fromJob": "Background job",
       "waiting_one": "{{count}} step is waiting for you",
