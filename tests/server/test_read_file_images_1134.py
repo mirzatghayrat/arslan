@@ -116,9 +116,12 @@ async def test_a_text_file_still_reads_as_text_whatever_its_name(ws, name, text)
 
 
 async def test_the_secret_and_root_rules_still_apply_first(ws, tmp_path):  # noqa: F811
-    (ws / ".env").write_bytes(_png())
-    refused = await read(".env")
+    (ws / "cert.pem").write_bytes(_png())
+    refused = await read("cert.pem")
     assert refused["ok"] is False and "images" not in refused
+    (ws / ".env").write_bytes(_png())                  # #1113: a .env is masked: an image there is never shown
+    masked = await read(".env")
+    assert masked["ok"] is True and masked["kind"] == "masked" and "images" not in masked
     outside = tmp_path / "outside.png"
     outside.write_bytes(_png())
     refused = await read(str(outside))
@@ -566,6 +569,9 @@ async def test_an_image_that_grows_after_its_fstat_is_capped_and_refused(home, m
             data = self.handle.read(n)
             read.append(len(data))
             return data
+
+        def fileno(self):
+            return self.handle.fileno()
 
     @contextmanager
     def growing(path, *a, **kw):

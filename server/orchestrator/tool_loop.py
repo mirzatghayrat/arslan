@@ -171,6 +171,12 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     image_label = str(result.get("image_label") or tool_key)
     if "images" in result or "image_label" in result:
         result = {k: v for k, v in result.items() if k not in ("images", "image_label")}
+    # #1113: the one exit's gate. A value a credential file's masked view hid (`masked_view.remember`) is replaced
+    # wherever it turns up (a command that printed the file, an MCP server's echo) before anything below sees it: the
+    # model, the window, the phone's review, the trace, the kept long output. Best effort above a floor
+    # (`masked_view._too_common`); the masked view itself is the wall.
+    from server.services import masked_view
+    result, args = masked_view.scrub(result), masked_view.scrub(args)
     web_feedback = _web_read_feedback(tool_key, args, result)
     if web_feedback is not None:
         result, raw_payload = web_feedback
@@ -503,11 +509,16 @@ async def _read_saved(rel: str) -> str | None:
     """The file an edit_file just changed, read back inside the workspace boundary."""
     from server.db import session as db_session
     from server.services import settings_service
-    from server.services.workspace_paths import resolve_in_workspace
+    from server.services import masked_view, workspace_paths
     try:
         async with db_session.AsyncSessionLocal() as db:
             root = await settings_service.workspace_dir_for_run(db)       # SUB5c: where `rel` was written
-        return resolve_in_workspace(rel, root).read_text(encoding="utf-8", errors="replace")[:200_000]
+        path = workspace_paths.resolve_in_workspace(rel, root)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        # #1113: the link check's hint quotes links, so a credential file is read back as its masked view only
+        if workspace_paths.masked(path) or workspace_paths.is_env_name(rel.rsplit("/", 1)[-1]):
+            text = masked_view.mask_file(text, whitespace_keys=workspace_paths.whitespace_keys(path)).text or ""
+        return text[:200_000]
     except Exception:  # noqa: BLE001 — a check that cannot read simply does not run
         return None
 

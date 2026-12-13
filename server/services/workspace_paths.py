@@ -101,6 +101,77 @@ def is_secret_name(name: str) -> bool:
     return any(fnmatch.fnmatch(n, pat) for pat in _SECRET_GLOBS)
 
 
+#: #1113 (the owner's decision of 2026-12-13): a project's `.env` and `.env.*` are shown as their masked view
+#: (`masked`), no longer refused. The other names above stay refused by the file tools; every other reader of
+#: `is_secret_name` (listings of Arslan's window, checkpoints, the Changes view, attach_file) keeps the whole list.
+_ENV_GLOBS = (".env", ".env.*")
+
+
+def is_env_name(name: str) -> bool:
+    n = (name or "").lower()
+    return any(fnmatch.fnmatch(n, pat) for pat in _ENV_GLOBS)
+
+
+def is_refused_name(name: str) -> bool:
+    """A name the file tools refuse to read or write: key and certificate files (`*.key`, `*.pem`, `*.p12`, `*.pfx`,
+    `id_rsa*` and the other ssh key names). Not `.env`, which is masked (#1113)."""
+    return is_secret_name(name) and not is_env_name(name)
+
+
+def masked(path: Path, *, secrets=None) -> bool:
+    """#1113: whether the file tools give `path` (resolved) to the model only as its masked view
+    (`masked_view`): a project's `.env` or `.env.*` by name, or a credential or settings file on the commands' list,
+    by `_credential`, the one predicate a file tool's write asks its own card by (#1131). A path whose identity can't
+    be read counts as masked (closed)."""
+    if is_env_name(path.name):
+        return True
+    try:
+        return _credential(path, secrets)
+    except PathEscape:
+        return True
+
+
+def whitespace_keys(path: Path) -> bool:
+    """Whether a masked file's lines are `Keyword value` (an ssh config, a .netrc), as `masked_view.mask` reads them."""
+    folded = _folded(path.parts)
+    return ".ssh" in folded[:-1] or folded[-1:] in ((".netrc",), ("_netrc",), ("netrc",))
+
+
+class CredentialList:
+    """#1113: `masked` for the many files of one search, with the commands' list read once (`user_secrets`, which
+    resolves every name, is too slow to read again per file) and each file's identity and its folders' read once. For a
+    file that exists this is `_credential`'s own test: a listed secret is among the file's folders by identity, or the
+    home folder is and the names below it are on `terminal_policy.protected_home_name`'s list; for one that doesn't,
+    `_credential` itself."""
+
+    def __init__(self):
+        from server.services import command_sandbox
+        self.secrets = command_sandbox.user_secrets()
+        self.ids = {found for secret in self.secrets if (found := _identity(secret)) is not None}
+        self.home = _identity(Path.home())
+
+    def masked(self, path: Path) -> bool:
+        from server.services import terminal_policy
+        if is_env_name(path.name):
+            return True
+        try:
+            chain = [(above, _identity(above)) for above in (path, *path.parents)]
+            if chain[0][1] is None:
+                return _credential(path, self.secrets)
+        except PathEscape:
+            return True
+        if any(found in self.ids for _, found in chain):
+            return True
+        if self.home is None:
+            return False
+        names: list[str] = []
+        for above, found in chain:
+            if found == self.home:
+                return terminal_policy.protected_home_name("/".join(_folded(reversed(names))))
+            names.append(above.name)
+        return False
+
+
 def resolve_in_workspace(user_path, ws_root: Path | None, *, for_write: bool = False,
                          make_parents: bool = False, pin=None, run_later_ok: Path | None = None,
                          walk_root: Path | None = None, app_data_ok: Path | None = None) -> Path:
@@ -196,7 +267,7 @@ def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
             # 0.1.62 F4b (R1): the last segment may itself be a link (is_symlink, not exists: a
             # dangling one would still create its target outside). Judge, and write, its target;
             # a credential name on either side is refused.
-            if is_secret_name(resolved.name):
+            if is_refused_name(resolved.name):
                 raise SecretFile(f"refusing to touch a credential-shaped file: {resolved.name}")
             resolved = resolved.resolve()
             if not _contained(resolved, root):
@@ -207,7 +278,7 @@ def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
         if not _contained(resolved, root):
             raise PathEscape(f"path is outside the workspace: {user_path}")
 
-    if is_secret_name(resolved.name):
+    if is_refused_name(resolved.name):        # #1113: a project's .env is masked, not refused (`masked`)
         raise SecretFile(f"refusing to touch a credential-shaped file: {resolved.name}")
     # SBX-5b (#877 review): the file tools' write path (write_file, edit_file) never honours a click: another app's
     # listed data is read-only once, as for commands (`open_once`), so `app_data_ok` is ignored here and a write or
@@ -298,14 +369,14 @@ def _refuse_run_later(path: Path, candidate: Path, root: Path, user_path, approv
         raise CredentialFile(user_path, path)
 
 
-def _credential(path: Path) -> bool:
+def _credential(path: Path, secrets=None) -> bool:
     """#1131: whether `path` is a credential or settings file: one the commands sandbox closes as the user's secrets
     (by real path), or at the home folder's top by the commands' own list (`terminal_policy.protected_home_name`). The home folder is found by identity among `path`'s ancestors (another
     letter case, NFD, /System/Volumes/Data's spelling); what follows it is folded (casefold, NFC) as written."""
     from server.services import command_sandbox, terminal_policy
     # #1131 max review: the sandbox closes each user secret by its real path (`user_secrets()` resolves links), so a
     # write by that real name (~/.kube -> ~/dotfiles/kube, then ~/dotfiles/kube/config) is one too.
-    if any(_within(path, secret) for secret in command_sandbox.user_secrets()):
+    if any(_within(path, secret) for secret in (command_sandbox.user_secrets() if secrets is None else secrets)):
         return True
     home = _identity(Path.home())
     if home is None:
@@ -803,7 +874,8 @@ def resolve_for_read(user_path: str, roots: list[Path], *, base: Path | None = N
         refused rather than guessed.
 
     A path inside none of the roots is a PathEscape (this is the whole boundary);
-    a credential-shaped name is a SecretFile even inside a root. SBX-5b: another app's listed private data is AppData
+    a key or certificate name (`is_refused_name`) is a SecretFile even inside a root; a credential file the caller
+    shows masked (`masked`, #1113). SBX-5b: another app's listed private data is AppData
     unless it is `app_data_ok`, the path this call's card was clicked for (`_refuse_app_data`)."""
     if not roots:
         raise PathEscape("nothing is readable — default read is off and no workspace is set")
@@ -821,7 +893,7 @@ def resolve_for_read(user_path: str, roots: list[Path], *, base: Path | None = N
             "ambiguous across your folders")
     if not any(_contained(resolved, r) for r in roots):
         raise PathEscape(f"path is outside the readable folders: {user_path}")
-    if is_secret_name(resolved.name):
+    if is_refused_name(resolved.name):        # #1113: a project's .env is masked, not refused (`masked`)
         raise SecretFile(f"refusing to read a credential-shaped file: {resolved.name}")
     _refuse_arslan_data(resolved, user_path, roots, verb="read", allowed=allowed)
     _refuse_app_data(resolved, user_path, app_data_ok, app_data)

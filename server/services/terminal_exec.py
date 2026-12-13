@@ -654,10 +654,12 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["offline"] = True        # a network error here is the wrap-up rule, not the site
     if cut_out or cut_err:
         # 0.1.49 S9: the middle is not gone, it is on disk.
-        from server.services import tool_outputs
+        from server.services import masked_view, tool_outputs
         try:
-            saved = tool_outputs.save(f"$ {command}\n--- stdout ---\n{full_out}\n--- stderr ---\n{full_err}",
-                                      label="command")
+            # #1113: the whole output is kept before the tool-result gate sees it, so the gate's replacement is made
+            # here too (`masked_view.scrub`): a value a credential file's masked view hid is never written to the copy
+            saved = tool_outputs.save(masked_view.scrub(f"$ {command}\n--- stdout ---\n{full_out}\n--- stderr ---\n"
+                                                        f"{full_err}"), label="command")
             result["full_output_path"] = str(saved)
         except OSError:
             pass
