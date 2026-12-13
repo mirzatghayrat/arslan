@@ -132,7 +132,7 @@ sandbox = [
 requires-dist = [
     { name = "aiosqlite", marker = "extra == 'server'", specifier = ">=0.19" },
     { name = "asgi-lifespan", marker = "extra == 'dev'", specifier = ">=2.1" },
-    { name = "charset-normalizer", specifier = ">=3.4" },
+    { name = "charset-normalizer", specifier = ">=3.4,<3.5" },
     { name = "cryptography", marker = "extra == 'server'", specifier = ">=42.0" },
     { name = "dmgbuild", marker = "sys_platform == 'darwin' and extra == 'build'", specifier = "==1.6.7" },
     { name = "fastapi", specifier = ">=0.110" },

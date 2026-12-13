@@ -268,3 +268,25 @@ async def test_a_marker_written_into_a_clean_file_stays_text(ws):  # noqa: F811
     result = await edit("clean.txt", "8080", "8080 \u27e80xFF\u27e9")
     assert result["ok"]
     assert (ws / "clean.txt").read_bytes() == "port = 8080 \u27e80xFF\u27e9\n".encode("utf-8")
+
+
+# Cloud audit on #1317: write_file learns the old file's encoding from a bounded head, never the whole file.
+
+async def test_write_file_reads_only_a_bounded_head_of_the_old_file(ws, monkeypatch):  # noqa: F811
+    (ws / "big.ini").write_bytes((CONF_ZH * 40_000).encode("gbk"))          # about 2.6 MB of GBK
+    read_sizes, real = [], file_tools._read_inside
+    monkeypatch.setattr(file_tools, "_read_inside",
+                        lambda *a, **k: (lambda data: read_sizes.append(len(data)) or data)(real(*a, **k)))
+    result = await file_tools.WriteFileExecutor().execute({"path": "big.ini", "content": CONF_ZH})
+    assert result["ok"] and result["encoding"].startswith("GB18030"), result
+    assert (ws / "big.ini").read_bytes() == CONF_ZH.encode("gbk")
+    assert read_sizes and max(read_sizes) <= file_tools._DETECT_BYTES
+
+
+@pytest.mark.parametrize("bom, codec", [(b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"), (b"", "utf-16-le")],
+                         ids=["le-bom", "be-bom", "le-no-bom"])
+async def test_write_file_over_a_long_utf16_file_keeps_its_byte_order(ws, bom, codec):  # noqa: F811
+    (ws / "long.txt").write_bytes(bom + ("line of text\n" * 8000).encode(codec))      # past the 64 KB head
+    result = await file_tools.WriteFileExecutor().execute({"path": "long.txt", "content": "new\n"})
+    assert result["ok"], result
+    assert (ws / "long.txt").read_bytes() == bom + "new\n".encode(codec)

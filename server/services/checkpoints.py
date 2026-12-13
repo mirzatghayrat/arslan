@@ -1682,12 +1682,38 @@ def _index_extensions(rest: bytes) -> list[bytes]:
     return names
 
 
+#: The largest `.git/index` read to tell a refresh from a change (#1317 audit); a bigger one counts as changed.
+MAX_INDEX_BYTES = 256 * 1024 * 1024
+
+
+def _index_bytes(path: Path) -> bytes | None:
+    """`path`'s bytes if it is a regular file no bigger than MAX_INDEX_BYTES, else None. Opened with no link followed
+    and without blocking (a FIFO swapped in since the walk opens at once and is refused), and read through that one
+    descriptor, at most one byte past the cap (#1317 audit)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_INDEX_BYTES:
+            return None
+        os.set_blocking(fd, True)
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            data = f.read(MAX_INDEX_BYTES + 1)
+        return data if len(data) <= MAX_INDEX_BYTES else None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
 def _same_index(saved: Path, now: Path) -> bool:
     """Whether two `.git/index` files hold the same entries (#1259); False when either can't be read as one."""
-    try:
-        one, two = _index_entries(saved.read_bytes()), _index_entries(now.read_bytes())
-    except OSError:
+    one_raw, two_raw = _index_bytes(saved), _index_bytes(now)
+    if one_raw is None or two_raw is None:
         return False
+    one, two = _index_entries(one_raw), _index_entries(two_raw)
     return one is not None and one == two
 
 

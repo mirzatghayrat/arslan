@@ -95,3 +95,23 @@ def test_index_entries_ignore_stat_data_and_read_every_version(tmp_path):
     git(repo, "status", "--porcelain")
     assert checkpoints._index_entries((repo / ".git" / "index").read_bytes()) == one
     assert checkpoints._index_entries(b"not an index") is None
+
+
+def test_an_index_that_isnt_a_regular_file_or_is_too_big_is_no_match(tmp_path, monkeypatch):
+    # Cloud audit on #1317: the index is read by path after the walk, so what is there now could be a FIFO (a read would
+    # block for ever) or something endless. Neither is read: the index then counts as changed, as before #1259.
+    import threading
+    fifo, plain = tmp_path / "fifo", tmp_path / "index"
+    os.mkfifo(fifo)
+    plain.write_bytes(b"DIRC")
+    out = []
+    worker = threading.Thread(target=lambda: out.append(checkpoints._same_index(plain, fifo)), daemon=True)
+    worker.start()
+    worker.join(5)
+    assert out == [False]
+    big = tmp_path / "big"
+    big.write_bytes(b"x" * 2048)
+    monkeypatch.setattr(checkpoints, "MAX_INDEX_BYTES", 1024)
+    calls = []
+    monkeypatch.setattr(checkpoints, "_index_entries", lambda data: calls.append(len(data)) or [])
+    assert checkpoints._same_index(big, big) is False and calls == []

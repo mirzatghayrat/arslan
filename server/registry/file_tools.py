@@ -294,10 +294,10 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok
         os.close(folder)
 
 
-def _read_inside(pin: root_pin.Pin, path: Path) -> bytes:
+def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1) -> bytes:
     """#1131 max review: edit_file's read of the file it just checked, through the pinned working folder one name at a
     time (`open_inside`: a link on the way is refused, never followed) and the file itself opened with no link: a
-    folder or the file swapped since the check is never read."""
+    folder or the file swapped since the check is never read. `limit`: at most that many bytes (the head)."""
     folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
     try:
         # O_NONBLOCK: a FIFO swapped in after the check opens at once and S_ISREG refuses it, instead of blocking the
@@ -313,7 +313,7 @@ def _read_inside(pin: root_pin.Pin, path: Path) -> bytes:
             raise PathEscape(f"not a file: {path.name}")
         workspace_paths.blocking(fd)
         with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read()
+            return f.read(limit)
     finally:
         os.close(fd)
 
@@ -617,6 +617,20 @@ def _decode_text(raw: bytes, head: bytes) -> tuple[str, dict]:
     result says about its encoding."""
     text, about, _ = _decoded(raw, head)
     return text, about
+
+
+def _write_encoding(pin: root_pin.Pin, path: Path) -> tuple[_Encoding, dict]:
+    """The encoding write_file keeps for the file at `path`, from its first _DETECT_BYTES (#1317 audit): a head that
+    stops short is cut on its last line break (in UTF-16, to whole code units) so no character is split."""
+    head = _read_inside(pin, path, _DETECT_BYTES)
+    if len(head) == _DETECT_BYTES:
+        cut = head.rfind(b"\n")
+        if cut > 0:
+            head = head[:cut + 1]
+        even = head[:len(head) // 2 * 2]
+        if head.startswith(_UTF16_BOMS) or _utf16_order(even, even):
+            head = even
+    return _encoding_of(head, head[:_SNIFF_BYTES])
 
 
 class NotWritable(Exception):
@@ -1230,13 +1244,14 @@ class WriteFileExecutor:
             return {"ok": False, "error": f"cannot create folder {_rel(path.parent, root)}: {exc}"}
         # #1317 review P1: overwriting a legacy-encoded file keeps its encoding, as Claude Code's Write keeps an existing
         # file's; one that can't hold the new text is refused. A new file, or one that isn't legacy-encoded, is UTF-8.
+        # #1317 audit: learnt from the old file's head only (the detector's own 64 KB), off the event loop; one that
+        # can't be read, or whose head tells nothing, is written as UTF-8, as before.
         found, about = _UTF8, {}
-        try:
-            old_raw = _read_inside(pin, path) if os.path.isfile(path) else None
-        except (PathEscape, SecretFile, OSError):
-            old_raw = None                  # the write's own checks below answer for it
-        if old_raw:
-            old_found, old_about = _encoding_of(old_raw, old_raw[:_SNIFF_BYTES])
+        if os.path.isfile(path):
+            try:
+                old_found, old_about = await asyncio.to_thread(_write_encoding, pin, path)
+            except (PathEscape, SecretFile, OSError, MemoryError):
+                old_found, old_about = _UTF8, {}       # the write's own checks below answer for it
             if old_found.codec != "utf-8":
                 found, about = old_found, {k: v for k, v in old_about.items() if k == "encoding"}
         try:

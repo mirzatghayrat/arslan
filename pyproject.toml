@@ -78,7 +78,9 @@ dependencies = [
     "tld>=0.13.2",
     # RUNTIME, #1141: read_file's charset detector for text files that aren't UTF-8 (GBK, Big5, Shift-JIS, EUC-KR,
     # Windows-1252). requests and trafilatura bring it in already; named here so it can't go when they change. MIT.
-    "charset-normalizer>=3.4",
+    # Capped below 3.5 (#1317 audit): read_file's "as good in two encodings, so no guess" rule leans on this
+    # detector's scores, and 3.5.3 reads a short EUC-KR/GBK-ambiguous file as Korean. Lift the cap with the tests.
+    "charset-normalizer>=3.4,<3.5",
     # FLOOR IS A SECURITY FLOOR, not a preference. 6.15.0 (2026-08-06) limits
     # ToUnicode token length (#3944) and CID font width ranges (#3946); both are
     # reached by ingest.py's PdfReader over caller-supplied bytes, so a crafted
