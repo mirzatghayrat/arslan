@@ -18,7 +18,8 @@ this into `docs/releases/v0.1.66.md`.
   and the like whole, though the sandbox closes them to commands, and `search_files` found text in them. Now these
   files, and a project's `.env` and `.env.*` (which were refused), are shown with every value hidden except empty and
   true/false-style ones; a file that isn't recognisable settings (a key without an extension, an image) shows only
-  its name and size. A file such a file links to, or a hard link of one, is masked by any name. Search matches what
+  its name and size. A file such a file links to, or a hard link of one, is masked by its own name too (SECURITY.md
+  lists what that misses). Search matches what
   is shown, and an edit that would touch a hidden value is refused. This applies to Arslan's file tools only: commands
   outside the sandbox (and, for a project's `.env`, any command) still print these files whole, and Arslan Hands can
   still show them, as before. Files named `*.key`, `*.pem`, `*.p12`,

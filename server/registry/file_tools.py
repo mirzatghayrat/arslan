@@ -827,6 +827,10 @@ class ReadFileExecutor:
             # note is returned for a masked file, so nothing is told about the bytes of what is hidden.
             text, about = view.text or "", {"masked": True,
                                                "note": _masked_note(path, shown=True, asked=args.get("path"))}
+            if _UNREAD.search(text):
+                # a shown part (a quoted key, a URL's host) holds a byte no codec reads: said without naming a charset
+                about["note"] += (" Bytes that aren't valid text are shown as \u27e80xNN\u27e9; edit_file keeps them "
+                                  "as they are.")
         else:
             text, about = _decode_text(raw, head)                    # #1141
         offset, limit = args.get("offset"), args.get("limit")
@@ -1206,7 +1210,7 @@ def _search_file(path: Path, query: str, roots, app_data, creds) -> tuple[list[t
             real = workspace_paths.fd_path(handle.fileno())
             data = handle.read()
         if creds.masked(path) or creds.masked(checked) or real is None or creds.masked(real):
-            text = _masked_of(data, real or checked).text or ""
+            text = _shown(_masked_of(data, real or checked).text or "")   # a byte no codec read: its marker
         else:
             text = data.decode("utf-8", errors="replace")
     except (OSError, PathEscape, SecretFile, UnicodeDecodeError):
@@ -1424,6 +1428,8 @@ class EditFileExecutor:
             # of this same text, so every hidden byte (a legacy codec's, one no codec reads) is written back as it was
             # (`_as_written`); no encoding name is returned for it.
             about = {}
+            if _UNREAD.search(text):
+                old, new = _unshown(old), _unshown(new)      # a marker copied from the view is the byte it names
             done = masked_view.edit(_masked_of(raw, path), text, old, new)
             if isinstance(done, str):
                 return {"ok": False, "code": "masked", "error": f"{_rel(path, root)}: {done}",
@@ -1447,6 +1453,12 @@ class EditFileExecutor:
         try:
             data = _as_written(updated, found, _rel(path, root))
         except NotWritable as exc:
+            if hide:
+                # #1113: no encoding name for a masked file (it would tell the hidden values' charset)
+                return {"ok": False, "code": "masked",
+                        "error": f"{_rel(path, root)}: its encoding can't hold some characters of new_string; nothing "
+                                 "was changed. Use plain ASCII characters, or ask the user to make this change",
+                        "note": _masked_note(path, shown=True, asked=asked)}
             return {"ok": False, "error": str(exc)}
         try:
             # #1131 max review: the write's final check before anything is saved or snapshotted

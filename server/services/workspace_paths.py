@@ -498,7 +498,7 @@ def warm_secret_identities() -> None:
     """Scan (or check) the listed secrets' identities, for `asyncio.to_thread` before a file tool judges paths."""
     from server.services import command_sandbox
     try:
-        _secret_identities(command_sandbox.user_secrets())
+        _secret_identities(_judgeable(command_sandbox.user_secrets()))     # the list `masked` judges by
     except Exception:  # noqa: BLE001 — a warm-up that fails leaves the judging to scan (or fail) on its own
         pass
 

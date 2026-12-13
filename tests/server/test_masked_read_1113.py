@@ -655,3 +655,55 @@ async def test_the_note_for_a_link_named_env_says_any_command_can_read_it(home):
     out = await _read(home / "proj/sub/.env")
     assert out.get("masked") is True and "sandboxed ones included" in out["note"], out
     assert "sandboxed commands can't" not in out["note"]
+
+
+# ── delta review of ea027ec43: bytes no codec reads in a shown part (P3-1..P3-4) ──────────────────────────────────
+
+#: Mostly UTF-8 (so read as UTF-8, #1317), with one byte that isn't, in a quoted key the view shows.
+ODD_KEY = b'# caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9\n"k\xffey" = FAKE-odd-1113\nDEBUG=true\n'
+
+
+async def test_a_masked_search_result_always_encodes_as_utf8(home):
+    (home / "proj/.env").write_bytes(ODD_KEY)
+    found = await _search("ey", home / "proj")
+    assert found["ok"] and found["matches"], found
+    json.dumps(found, ensure_ascii=False).encode("utf-8")          # no lone surrogate
+    assert "⟨0xFF⟩" in found["matches"][0]["text"] and "FAKE" not in json.dumps(found)
+
+
+async def test_a_masked_read_explains_a_byte_marker_and_an_edit_can_copy_it(home):
+    env = home / "proj/.env"
+    env.write_bytes(ODD_KEY)
+    out = await _read(env)
+    assert "⟨0xFF⟩" in out["content"] and "⟨0xNN⟩" in out["note"], out
+    edited = await _edit(env, '"k⟨0xFF⟩ey" = <hidden>\nDEBUG=true', '"k⟨0xFF⟩ey" = <hidden>\nDEBUG=no',
+                         card=False)
+    assert edited["ok"] is False and edited.get("code") == "masked"     # touching the hidden line: refused, as ever
+    edited = await _edit(env, "DEBUG=true", "DEBUG=no", card=False)
+    assert edited["ok"] is True and env.read_bytes() == ODD_KEY.replace(b"DEBUG=true", b"DEBUG=no")
+    env.write_bytes(ODD_KEY.replace(b"FAKE-odd-1113", b""))            # the marker's line shown in full
+    edited = await _edit(env, '"k⟨0xFF⟩ey" = \n', '"k⟨0xFF⟩ey" = \nNEW=\n', card=False)
+    assert edited["ok"] is True, edited
+    assert env.read_bytes() == ODD_KEY.replace(b"FAKE-odd-1113", b"").replace(b'= \n', b'= \nNEW=\n')
+
+
+async def test_a_masked_edit_the_encoding_cant_hold_names_no_encoding(home):
+    env = home / "proj/.env"
+    env.write_bytes("API_KEY=FAKE-1113-值\n# 注释\nDEBUG=true\n".encode("gbk"))
+    out = await _edit(env, "DEBUG=true", "DEBUG=\U0001F600", card=False)
+    assert out["ok"] is False and "GB" not in out["error"] and "GBK" not in json.dumps(out), out
+
+
+def test_the_warm_up_and_the_judgement_share_one_cached_scan(home, monkeypatch):
+    """With a listed secret that can't be stat'ed, the warm-up scans the same list the judgement uses, so the second
+    judgement doesn't scan again."""
+    import os
+    (home / ".kube").symlink_to(home / ".kube")
+    walked = []
+    real_walk = os.walk
+    monkeypatch.setattr(os, "walk", lambda *a, **k: (walked.append(a[0]), real_walk(*a, **k))[1])
+    workspace_paths.warm_secret_identities()
+    first = len(walked)
+    assert not workspace_paths.masked(home / "proj/notes.md")
+    assert not workspace_paths.masked(home / "proj/notes.md")
+    assert len(walked) == first
