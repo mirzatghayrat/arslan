@@ -710,44 +710,59 @@ def test_the_warm_up_and_the_judgement_share_one_cached_scan(home, monkeypatch):
 
 
 # ── cost (cloud audit of #1322, P2): masking is linear in the file's size, off the event loop, and capped ─────────
-#: Lines a regex with overlapping runs would backtrack on, each at the real limit (the cap), between two settings.
-_N = masked_view.MAX_BYTES // 2 - 16
+#: Lines a regex with overlapping runs would backtrack on, each built at a given size in bytes (`n`), between two
+#: settings, and whether the file is an ssh config / .netrc (`Keyword value` lines).
 SLOW_LINES = {
-    "section": ("[" + " " * _N + "x", False),
-    "double section": ("[[" + " " * _N + "]x", False),
-    "spaces around a bracket": (" " * _N + "[" + " " * _N, False),
-    "KEY=value with a space run": ("A=x" + " " * _N + "y", False),
-    "key: value with a space run": ("a: x" + " " * _N + "y", False),
-    "Keyword value (ssh config, .netrc)": (" " * _N + "x y" + " " * _N + "z", True),
-    "many short settings": ("".join(f"K{n}=v{n}\n" for n in range(masked_view.MAX_BYTES // 16)).rstrip("\n"), False),
+    "section": ('"[" + " " * n + "x"', False),
+    "double section": ('"[[" + " " * n + "]x"', False),
+    "spaces around a bracket": ('" " * (n // 2) + "[" + " " * (n // 2)', False),
+    "KEY=value with a space run": ('"A=x" + " " * n + "y"', False),
+    "key: value with a space run": ('"a: x" + " " * n + "y"', False),
+    "Keyword value (ssh config, .netrc)": ('" " * (n // 2) + "x y" + " " * (n // 2) + "z"', True),
+    "many short settings": ('"".join(f"K{i}=v{i}\\n" for i in range(n // 16)).rstrip("\\n")', False),
 }
 _TIMED = """
 import json, sys, time
 from server.services import masked_view
-line, keys = json.loads(sys.stdin.read())
-text = "A=1\\n" + line + "\\nB=2\\n"
-assert len(text.encode()) <= masked_view.MAX_BYTES + 64
-start = time.perf_counter()
-masked_view.mask(text, whitespace_keys=keys)
-print(time.perf_counter() - start)
+shape, keys = json.loads(sys.stdin.read())
+
+def best(n):
+    text = "A=1\\n" + eval(shape) + "\\nB=2\\n"
+    times = []
+    for _ in range(3):
+        start = time.perf_counter()
+        masked_view.mask(text, whitespace_keys=keys)
+        times.append(time.perf_counter() - start)
+    return min(times), len(text.encode())
+
+small, size_small = best(250_000)
+large, size_large = best(1_000_000)
+cap, size_cap = best(masked_view.MAX_BYTES - 64)
+assert size_cap <= masked_view.MAX_BYTES, size_cap
+print(json.dumps({"small": small, "large": large, "cap": cap}))
 """
 
 
 @pytest.mark.parametrize("name", SLOW_LINES)
-def test_masking_a_file_at_the_cap_takes_under_a_second_whatever_its_lines(name, tmp_path):
-    """Before: a backtracking pattern took time quadratic in a line's length (`[` + 8 000 spaces + `x`: 5 s; at the 2 MB
-    cap, hours), on the event loop. Timed in a child process so a regression fails by its time limit, not a hang."""
+def test_masking_time_grows_linearly_with_the_file_whatever_its_lines(name, tmp_path):
+    """Before (cloud audit of #1322): a backtracking pattern took time quadratic in a line's length (`[` + 8 000 spaces
+    + `x`: 5 s; at the 2 MB cap, hours), on the event loop. Judged by growth, not a runner's speed: 4x the bytes takes
+    under 8x the time (linear ~4x, quadratic ~16x), and the cap itself masks in under 10 s. Timed in a child process
+    (best of 3 at each size) so a regression fails by its time limit, not a hang."""
     import subprocess
     import sys
     root = Path(__file__).resolve().parents[2]
     env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(root)}
     try:
         done = subprocess.run([sys.executable, "-c", _TIMED], input=json.dumps(SLOW_LINES[name]), cwd=root, env=env,
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
-        pytest.fail(f"{name}: masking ran over 30 s")
+        pytest.fail(f"{name}: masking ran over 120 s")
     assert done.returncode == 0, done.stderr
-    assert float(done.stdout) < 1.0, (name, done.stdout)
+    took = json.loads(done.stdout)
+    # a floor of 5 ms on the small run: below it, the ratio is timer noise, and 4x of 5 ms is still linear-fast
+    assert took["large"] / max(took["small"], 0.005) < 8, (name, took)
+    assert took["cap"] < 10, (name, took)
 
 
 def _off_the_loop(monkeypatch):
