@@ -207,7 +207,7 @@ def test_a_cache_folder_locked_with_a_flag_is_refused_by_name(tmp_path, unlock, 
     with pytest.raises(OSError) as caught:
         command_sandbox.cache_environment(area)
     text = str(caught.value)
-    assert str(area) in text and f"the {name} flag" in text and f"chflags no{name}" in text, text
+    assert str(area) in text and f"the {name} flag" in text and f"chflags -h no{name}" in text, text
     os.chflags(area, 0)                                       # what the message says to do, then the next run works
     command_sandbox.cache_environment(area)
     assert _mode(area) == 0o700
@@ -225,7 +225,7 @@ def test_a_cache_folder_whose_acl_denies_listing_is_refused_naming_the_acl(tmp_p
     with pytest.raises(OSError) as caught:
         command_sandbox.cache_environment(area)
     text = str(caught.value)
-    assert str(area) in text and "ACL" in text and "chmod -N" in text, text
+    assert str(area) in text and "ACL" in text and "chmod -h -N" in text, text
     assert os.system(f"/bin/chmod -N '{area}'") == 0
     command_sandbox.cache_environment(area)
 
@@ -240,7 +240,130 @@ async def test_a_command_that_locks_its_cache_area_with_uchg_gets_a_named_refusa
         assert "LOCKED" in first["stdout"], first                               # CONTROL: seatbelt lets it
         later = await _command(box["a"], 9812, "echo LATER-RAN")
         assert later.get("code") == "cache_unusable", later
-        assert str(area) in later["error"] and "chflags nouchg" in later["error"], later
+        assert str(area) in later["error"] and "chflags -h nouchg" in later["error"], later
         assert "[Errno 1]" not in later["error"], later
     finally:
         os.chflags(area, 0)
+
+
+# ── the max review on 95a7ca945: advice that never follows a link, and only for what it is about ─────────────────
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(not CHFLAGS or ROOT, reason="file flags are macOS's; root changes a flagged folder's mode anyway")
+def test_the_advice_never_follows_a_link_planted_at_the_folder_s_name(tmp_path, unlock):
+    """`chflags nouchg <link>` and `chmod -N <link>` act on the link's target (measured): a link planted at the cache
+    area's name, swapped in after the refusal, would turn the user's own command on a file of the command's choosing.
+    The `-h` forms act on the link itself (measured: the target keeps its flag and ACL)."""
+    root = tmp_path / "root"
+    root.mkdir(mode=0o700)
+    area = root / "area"
+    area.mkdir()
+    os.chmod(area, 0o500)
+    os.chflags(area, stat.UF_IMMUTABLE)
+    unlock.append(area)
+    with pytest.raises(OSError) as caught:
+        command_sandbox.cache_environment(area)
+    advice = str(caught.value).split("`")[1]
+    target = tmp_path / "target"
+    target.mkdir()
+    os.chflags(target, stat.UF_IMMUTABLE)
+    unlock.append(target)
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    assert os.system(advice.replace(str(area), str(link))) == 0
+    assert os.stat(target).st_flags & stat.UF_IMMUTABLE, "the advice reached through the link"
+
+
+@pytest.mark.skipif(ROOT, reason="root writes a read-only folder anyway")
+def test_a_chmod_failure_that_isn_t_a_permission_error_gets_no_unlock_advice(tmp_path, loose, monkeypatch):
+    import errno
+    root = tmp_path / "root"
+    root.mkdir(mode=0o700)
+    area = root / "area"
+    area.mkdir()
+    os.chmod(area, 0o500)
+    loose.append(area)
+
+    def broken(fd, mode):
+        raise OSError(errno.EIO, "I/O error")
+    monkeypatch.setattr(command_sandbox.os, "fchmod", broken)
+    with pytest.raises(OSError) as caught:
+        command_sandbox.cache_environment(area)
+    text = str(caught.value)
+    assert str(area) in text and "I/O error" in text and "chflags" not in text and "ACL" not in text, text
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(not CHFLAGS or ROOT, reason="file flags are macOS's")
+def test_the_cause_is_read_again_where_the_chmod_failed(tmp_path, unlock, monkeypatch):
+    """A flag set after the first look (a leftover process, right then) is what the refusal names, not "an ACL"."""
+    import errno
+    root = tmp_path / "root"
+    root.mkdir(mode=0o700)
+    area = root / "area"
+    area.mkdir()
+    os.chmod(area, 0o500)
+    unlock.append(area)
+
+    def flag_then_fail(fd, mode):
+        os.chflags(area, stat.UF_IMMUTABLE)
+        raise OSError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(command_sandbox.os, "fchmod", flag_then_fail)
+    with pytest.raises(OSError) as caught:
+        command_sandbox.cache_environment(area)
+    assert "the uchg flag" in str(caught.value), str(caught.value)
+
+
+@pytest.mark.skipif(ROOT, reason="root writes a read-only folder anyway")
+def test_a_refused_chmod_with_no_flag_doesn_t_blame_an_acl(tmp_path, loose, monkeypatch):
+    """An ACL never refuses its owner's fchmod (the max review measured `writesecurity` denied: fchmod still works)."""
+    import errno
+    root = tmp_path / "root"
+    root.mkdir(mode=0o700)
+    area = root / "area"
+    area.mkdir()
+    os.chmod(area, 0o500)
+    loose.append(area)
+
+    def refused(fd, mode):
+        raise OSError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(command_sandbox.os, "fchmod", refused)
+    with pytest.raises(OSError) as caught:
+        command_sandbox.cache_environment(area)
+    text = str(caught.value)
+    assert str(area) in text and "ACL" not in text, text
+
+
+# ── hard links into the cache area, under real seatbelt (the reviewer's `ln` rows) ───────────────────────────────
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+async def test_a_command_can_t_hard_link_a_file_from_outside_into_its_areas(box, tmp_path):
+    """`_reopen_unreadable`'s docstring says seatbelt refuses a sandboxed command making a hard link to a file it may
+    not write; that was read, not measured (#1264 audit). Measured here: a readable 0600 file from outside, linked
+    into the cache area, into the work folder and onto the area's own name, is refused; so is a file of the read-only
+    shared cache; a file of the work folder linked into the area is allowed (CONTROL)."""
+    home = Path(os.environ["HOME"])
+    outside = home / "outside.txt"
+    outside.write_text("O\n")
+    os.chmod(outside, 0o600)
+    shared = home / ".cache" / "pkg.txt"
+    shared.parent.mkdir(parents=True, exist_ok=True)
+    shared.write_text("S\n")
+    (box["a"] / "mine.txt").write_text("M\n")
+    area = run_temp.cache_area(box["a"])
+    line = (f'A="$(dirname "$XDG_CACHE_HOME")"; '
+            f'ln "{outside}" "$A/x" 2>/dev/null; echo "AREA=$?"; '
+            f'ln "{outside}" ./y 2>/dev/null; echo "WORK=$?"; '
+            f'ln "{shared}" "$A/s" 2>/dev/null; echo "SHARED=$?"; '
+            f'ln ./mine.txt "$A/m" 2>/dev/null; echo "CONTROL=$?"')
+    out = (await _command(box["a"], 9821, line))["stdout"]
+    assert "CONTROL=0" in out, out
+    assert "AREA=1" in out and "WORK=1" in out and "SHARED=1" in out, out
+    swap = await _command(box["a"], 9822, f'A="$(dirname "$XDG_CACHE_HOME")"; mv "$A" "$A.gone" && '
+                                          f'ln "{outside}" "$A" 2>/dev/null; echo "NAME=$?"')
+    assert "NAME=1" in swap["stdout"] or "NAME=" not in swap["stdout"], swap
+    assert os.stat(outside).st_nlink == 1 and os.stat(shared).st_nlink == 1
+    assert area.exists() or (area.parent / (area.name + ".gone")).exists()

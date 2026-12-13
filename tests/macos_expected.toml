@@ -428,10 +428,12 @@ cases = 9
 xfail = 0
 
 # v0.1.66 (#1264): a command that chmods its own cache area to 000 doesn't stop the next one, under real seatbelt;
-# a cache area locked with uchg/uappnd (8 rows) or a deny-list ACL is refused by name, also after a real command.
+# a cache area locked with uchg/uappnd (8 rows) or a deny-list ACL is refused by name, also after a real command;
+# the advice never follows a link, the cause is read where the chmod failed, and a command can't hard-link a file from
+# outside into its areas (the #1307 max review's `ln` rows).
 ["server/test_cache_mode_1264.py"]
-markers = 4
-cases = 11
+markers = 7
+cases = 14
 xfail = 0
 
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
