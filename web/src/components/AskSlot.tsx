@@ -198,7 +198,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   ) : null;
   // 0.1.66-final D1/D6: every waiting card at once, each where it belongs (at its step, else at the end of the conversation), oldest
   // first. ⌘⏎ / esc belong to the oldest only. A card that ended leaves one folded row at the end of the conversation it was asked in
-  // (one at a step is U1's row, from `ToolStep.confirmed`).
+  // (one that ended at its step folds there instead: the step row draws its FoldedCardRow, reply/ProcessList `answeredAt`).
   // A card keeps its place while it waits: one sent again (a replay after a reconnect) does not jump to the end under the pointer.
   const placedOrder = [...items].sort((a, b) => (records[a.callId]?.seq ?? a.seq) - (records[b.callId]?.seq ?? b.seq));
   const cards: PlacedCard[] = placedOrder.map((item, i) => {
