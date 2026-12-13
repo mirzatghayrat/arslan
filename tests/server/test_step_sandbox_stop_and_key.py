@@ -128,6 +128,24 @@ def test_the_live_result_frame_says_the_sandbox_stopped_it():
     assert "sandbox_denied" not in _to_frame(next(e for e in seen if e["type"] == "tool_result"))
 
 
+def test_the_live_result_frame_carries_a_commands_exit_code_only_when_it_ran():
+    """v0.1.66 reply area (review of #1350): the window hides a step's "didn't work" only with proof it never ran. A
+    command that ran has its exit code on the frame (exit 1 after a declined site card still ran); one a card's No kept
+    from running has none; another tool never carries one."""
+    from server.orchestrator import tool_loop
+    from server.ws.arslan import _to_frame
+
+    def frame_for(tool, result):
+        seen: list[dict] = []
+        tool_loop._record_tool_result(tool, {"command": "ls"}, result, seen.append, [], "{}", [])
+        return _to_frame(next(e for e in seen if e["type"] == "tool_result"))
+    assert frame_for("run_command", {"ok": False, "exit_code": 1})["exit_code"] == 1
+    assert frame_for("ssh_run", {"ok": True, "exit_code": 0})["exit_code"] == 0
+    assert "exit_code" not in frame_for("run_command", {"ok": False, "error": "user declined this command"})
+    assert "exit_code" not in frame_for("run_python", {"ok": False, "exit_code": 1})
+    assert "exit_code" not in frame_for("run_command", {"ok": False, "exit_code": True})
+
+
 def test_the_window_frames_carry_the_call_serial_and_the_record_stays_as_it_was():
     from server.orchestrator import run_trace
     from server.ws.arslan import _to_frame

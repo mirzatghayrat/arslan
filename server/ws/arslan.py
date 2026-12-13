@@ -805,5 +805,6 @@ def _to_frame(ev: dict) -> dict:
     if t == "tool_result":
         return protocol.tool_result(ev.get("tool", ""), bool(ev.get("ok")),
                                     ev.get("summary", ""), ev.get("artifact"), ev.get("artifacts"),
-                                    call=ev.get("call"), sandbox_denied=bool(ev.get("sandbox_denied")))
+                                    call=ev.get("call"), sandbox_denied=bool(ev.get("sandbox_denied")),
+                                    exit_code=ev.get("exit_code"))
     return ev  # stream_chunk / stream_end / error already match the wire shape
