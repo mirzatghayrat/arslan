@@ -4,6 +4,7 @@ import { announceProactiveChange } from "../api/proactive";
 import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { createSpeaker } from "../lib/speech";
+import { runningStepKey, stepKeyOf, useCardRecords, type CardOutcome } from "./cardRecords";
 import type { ActionKind, ArslanServerMessage, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep } from "../api/client.types";
 import type { MessageAttachment } from "../types";
 
@@ -252,6 +253,26 @@ function _withoutCard(state: CardLists & { cardApply: Record<string, CardApply> 
   return { ...out, ..._dropApply(state, [id]) } as Partial<CardLists & { cardApply: Record<string, CardApply> }>;
 }
 
+/** 0.1.66-final D1: a card that arrives is placed — at the one tool step running now when it is this window's own turn's, else at the end of
+ *  the conversation (cardRecords.ts). Its frame is never changed. */
+function _place(steps: ToolStep[], callId: string, frame: { background?: unknown; sub_session?: unknown }) {
+  const own = frame.background !== true && frame.sub_session !== true;
+  useCardRecords.getState().arrived(callId, { stepKey: own ? runningStepKey(steps) : null, background: frame.background === true });
+}
+
+/** D6: how a card ended, for its folded row; and a yes marks its step `confirmed` (U1's step row reads it: "你确认过"). */
+export function recordCardEnd(callId: string, outcome: CardOutcome, extra?: { scopeText?: string; by?: string }) {
+  const records = useCardRecords.getState();
+  records.ended(callId, outcome, extra);
+  const key = records.records[callId]?.stepKey;
+  if (outcome !== "approved" || !key) return;
+  const steps = useArslanStore.getState().activitySteps;
+  const at = steps.findIndex((_, i) => stepKeyOf(steps, i) === key);
+  if (at >= 0 && !steps[at].confirmed) {
+    useArslanStore.setState({ activitySteps: steps.map((step, i) => (i === at ? { ...step, confirmed: true } : step)) });
+  }
+}
+
 /** The fallback when the server cannot be asked: how long after a (re)connect's `history` frame the server's replay of the waiting cards is taken to be
  *  over. The replay is sent right behind it (ws/arslan.py: history, the journaled frames, the jobs, then `approvals.pending_cards`), in one burst;
  *  there is no frame that ends it. */
@@ -450,7 +471,7 @@ function makeActions(set: SetState, get: GetState) {
     },
     expireCard: (callId: string) => {
       const s = get();
-      if (_shows(s, callId)) set({ ..._withoutCard(s, callId), ..._ranOut(s, callId) });
+      if (_shows(s, callId)) { set({ ..._withoutCard(s, callId), ..._ranOut(s, callId) }); recordCardEnd(callId, "expired"); }
     },
     dismissCardExpired: () => set({ cardExpired: false, cardExpiredKind: null }),
     clearError: () => set({ error: null, errorTranslations: null, errorCall: null }),
@@ -903,6 +924,7 @@ function makeActions(set: SetState, get: GetState) {
                                   ..._cardV2(frame),
                                   ..._arrived() }),
                ...(frame.background ? _approvalNotice(state) : {}) });
+          _place(state.activitySteps, frame.call_id, frame);
           break;
         case "propose_enroll_node":
           // A proposal is journaled and replayed to a socket that re-attaches: one whose apply the person hid is not brought back (it would be a card
@@ -911,17 +933,20 @@ function makeActions(set: SetState, get: GetState) {
           set({ pendingEnrollNodes: _added(state.pendingEnrollNodes, { callId: frame.call_id, name: frame.name,
                                      host: frame.host, user: frame.user,
                                      fingerprints: frame.fingerprints || [], ..._arrived() }) });
+          _place(state.activitySteps, frame.call_id, {});
           break;
         case "propose_schedule":
           set({ pendingSchedules: _added(state.pendingSchedules, { callId: frame.call_id, name: frame.name,
                                    when: frame.when, prompt: frame.prompt, background: frame.background === true, ..._cardV2(frame),
                                    ..._arrived() }),
                ...(frame.background ? _approvalNotice(state) : {}) });
+          _place(state.activitySteps, frame.call_id, frame);
           break;
         case "propose_capability": {
           const { type: _t, call_id, ...card } = frame;
           void _t;
           set({ pendingCapabilities: _added(state.pendingCapabilities, { callId: call_id, ...card, ..._arrived() }) });
+          _place(state.activitySteps, call_id, {});
           break;
         }
         case "capability_result":
@@ -935,6 +960,7 @@ function makeActions(set: SetState, get: GetState) {
           set({ pendingActions: _added(state.pendingActions, { callId: frame.call_id, kind: frame.kind, target: frame.target, detail: frame.detail,
                                  background: frame.background === true, ..._cardV2(frame), ..._arrived() }),
                 ..._approvalNotice(state) });
+          _place(state.activitySteps, frame.call_id, frame);
           break;
         case "card_resolved": {
           // Whoever answered first (another window, the phone, the Inbox, the island, a message
@@ -942,6 +968,9 @@ function makeActions(set: SetState, get: GetState) {
           // never another of its kind. 0.1.61 §A4: one that ran out says "waiting for you".
           const id = frame.call_id;
           set({ ..._withoutCard(state, id), ...(frame.outcome === "expired" && _shows(state, id) ? _ranOut(state, id) : {}) });
+          if (frame.outcome === "approved" || frame.outcome === "declined" || frame.outcome === "expired") {
+            recordCardEnd(id, frame.outcome, typeof frame.by === "string" ? { by: frame.by } : undefined);
+          }
           announceProactiveChange();                 // #605 review F4: a card answered anywhere can clear what waits on you
           break;
         }
@@ -952,6 +981,7 @@ function makeActions(set: SetState, get: GetState) {
             ...(frame.no_undo === true ? { noUndo: true } : {}), ..._cardV2(frame),
             ..._arrived() }),
                ...(frame.background ? _approvalNotice(state) : {}) });
+          _place(state.activitySteps, frame.call_id, frame);
           break;
         case "error":
           set({

@@ -334,6 +334,8 @@ export interface ToolStep {
   tool: string;
   argsSummary: string;
   status: "running" | "ok" | "error";
+  /** 0.1.66-final D6: a card asked at this step and it was confirmed (live only; the record says it with `wait_ms`). */
+  confirmed?: boolean;
   resultSummary?: string;
   /** v0.1.66 plan card: an accepted update_plan's whole list, from its tool_result frame. */
   plan?: { text: string; status: "pending" | "in_progress" | "done" }[];

@@ -32,3 +32,8 @@ vi.stubGlobal("Worker", class {
   postMessage() { this.onmessage?.({ data: null }); }
   terminate() {}
 });
+
+// 0.1.66-final: where each card sits and how it ended is kept by call id across renders; a test's cards never meet another test's.
+import { beforeEach } from "vitest";
+import { useCardRecords } from "../stores/cardRecords";
+beforeEach(() => { useCardRecords.getState().reset(); });
