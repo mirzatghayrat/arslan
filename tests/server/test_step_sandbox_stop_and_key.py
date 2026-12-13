@@ -71,6 +71,12 @@ def test_a_failed_command_view_carries_its_own_words_and_a_time_limit():
     assert "said" not in ok and "time_limit" not in ok           # a step that worked has no reason line
 
 
+def test_a_failed_steps_own_words_are_its_last_line_cut_at_200():
+    long = "E" * 500
+    view = run_process.plain("run_command", {"command": "x"}, {"exit_code": 1, "stderr": f"first\n{long}\n\n"}, ok=False)
+    assert view["said"] == "E" * 200 + "…"
+
+
 def test_tools_used_are_each_once_in_order_with_what_went_wrong():
     used = run_process.tools_used(
         [("list_dir", True), ("read_file", True), ("run_command", False), ("read_file", True),

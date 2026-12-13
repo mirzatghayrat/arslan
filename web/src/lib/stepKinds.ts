@@ -69,10 +69,26 @@ export function kindsUsed(tools: ToolUse[]): KindUse[] {
 
 type T = (k: string, o?: Record<string, unknown>) => string;
 
-function programOf(command: string): string {
-  const parts = command.split(/&&|\|\||;|\n/).map((p) => p.trim()).filter(Boolean);
+/** Words that run the program after them: a reason line names that program ("sudo pandoc" → pandoc). */
+const WRAPPERS = new Set(["sudo", "env", "nice", "command", "time", "xargs", "nohup", "exec", "timeout", "caffeinate", "arch"]);
+/** A wrapper's option that takes a value ("nice -n 5", "sudo -u x", "timeout 30"). */
+const TAKES_VALUE = /^-(n|u|g|C|E|I|L|s|k|P)$/;
+
+export function programOf(command: string): string {
+  const parts = command.split(/&&|\|\||;|\n|\|/).map((p) => p.trim()).filter(Boolean);
   const first = parts.find((p) => !/^cd(\s|$)/.test(p)) ?? parts[0] ?? "";
-  const word = first.split(/\s+/).find((w) => w && !/^[A-Z_]+=/.test(w)) ?? "";
+  const words = first.split(/\s+/).filter(Boolean);
+  let i = 0;
+  let wrapped = false;
+  while (i < words.length) {
+    const w = words[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { i += 1; continue; }                          // VAR=value
+    if (WRAPPERS.has(w.slice(w.lastIndexOf("/") + 1))) { wrapped = true; i += 1; continue; }
+    if (wrapped && w.startsWith("-")) { i += TAKES_VALUE.test(w) ? 2 : 1; continue; }       // the wrapper's options
+    if (wrapped && /^\d+(\.\d+)?[smhd]?$/.test(w)) { i += 1; continue; }                // timeout's duration
+    break;
+  }
+  const word = words[i] ?? "";
   return word.slice(word.lastIndexOf("/") + 1);
 }
 
