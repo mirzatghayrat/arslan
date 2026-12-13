@@ -76,6 +76,7 @@ describe("edit step", () => {
     fireEvent.click(screen.getByLabelText("jobs.goal.removeN:2"));
     expect(screen.getByText("jobs.goal.start").closest("button")).not.toBeDisabled();
     fireEvent.click(screen.getByText("jobs.goal.add"));
+    expect(["spellcheck", "autocorrect", "autocapitalize"].map((a) => screen.getByLabelText("jobs.goal.check:2").getAttribute(a))).toEqual(["false", "off", "off"]);  // #1253: typed text reaches the model as typed
     fireEvent.change(screen.getByLabelText("jobs.goal.check:2"), { target: { value: "totals add up" } });
     expect(screen.getByText("jobs.goal.start").closest("button")).toBeDisabled();
     fireEvent.click(screen.getByText("jobs.goal.cancel"));
@@ -111,6 +112,7 @@ describe("goal card", () => {
     fireEvent.click(screen.getByText("jobs.goal.pause"));
     expect(onSend).toHaveBeenLastCalledWith("/goal pause");
     fireEvent.click(screen.getByText("jobs.goal.note"));
+    expect(["spellcheck", "autocorrect", "autocapitalize"].map((a) => screen.getByLabelText("jobs.goal.noteLabel").getAttribute(a))).toEqual(["false", "off", "off"]);  // #1253: typed text reaches the model as typed
     fireEvent.change(screen.getByLabelText("jobs.goal.noteLabel"), { target: { value: "credits are in credits/" } });
     fireEvent.click(screen.getByText("jobs.goal.sendNote"));
     expect(onSend).toHaveBeenLastCalledWith("/goal note credits are in credits/");

@@ -205,6 +205,7 @@ class Task:
     group: int | None = None
     mode: str | None = None          # its sandbox, as terminal_exec reports it
     note: str | None = None          # HR-1's git note on its result (`git_told`): in the end note
+    left_note: str | None = None     # #1275: what its command left holding its output or running (`left_told`)
     group_started: float | None = None
     cursor: int = 0
     future: asyncio.Future | None = field(default=None, repr=False)
@@ -428,6 +429,7 @@ async def _ended(task: Task) -> None:
         result = future.result() or {}
         task.exit_code = result.get("exit_code")
         task.note = git_told(result)     # #1267 review 10: HR-1's git note, told as beside a foreground command
+        task.left_note = left_told(result, logged=task.log.path is not None)
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
     task.log.close()
@@ -476,10 +478,40 @@ def git_told(result: dict) -> str | None:
                  if told in note), None)
 
 
+#: #1275: a background task ends with its process group; a process it started that left the group (a session of its
+#: own: setsid, a double fork) and still holds its output may still be running. The call's note (HELD_OUTPUT_NOTE) is
+#: written for a call that returns, so the end note says it in its own words.
+HELD_AT_END_NOTE = ("Something it started outside its process group still holds its output, so that process may still "
+                    "be running: the task's end isn't its end. Arslan doesn't stop it, and what it prints from now on "
+                    "isn't saved.")
+#: #1275: #1208's list of what the command left, in the end note's words (the user reads this message itself).
+LEFT_AT_END_NOTE = ("This command left {what} running: {which}. Arslan didn't stop it; it can go on doing what this "
+                    "command could. Tell the user if they didn't ask for something to keep running.")
+
+
+def left_told(result: dict, *, logged: bool) -> str | None:
+    """#1275: the held-output notice and #1208's list of what the command left (pids only, as the call's own note:
+    the commands, which the processes chose, stay off the model's text), from fixed texts. Not the result's `note`,
+    which also holds notes written for a call that returns and some that name files or hosts unframed (`git_told`).
+    `logged`: its log is on disk. Only then does the task wait while its group holds the output, so output still held
+    when it ends is held from outside the group; with no log file the call returned as a foreground one does, and what
+    holds the output is in its group, stopped at the call's limit (`terminal_exec._hold`), which the list names."""
+    from server.services import terminal_exec
+    told = [HELD_AT_END_NOTE] if result.get("output_held") and logged else []
+    if left := result.get("left_running"):
+        more = int(result.get("left_running_more") or 0)
+        which = ", ".join(f"pid {int(p['pid'])}" for p in left) + (", …" if more else "")
+        what = "a process" if len(left) + more == 1 else f"{len(left) + more} processes"
+        told.append(LEFT_AT_END_NOTE.format(what=what, which=which))
+    elif result.get("left_check") == "unreadable":
+        told.append(terminal_exec.LEFT_UNCHECKED_NOTE)
+    return " ".join(told) or None
+
+
 def ended_note(task: Task) -> str:
     where = (f"Its whole output is in {task.log.path} (read it with read_file)." if task.log.path is not None
              else "Its output wasn't saved to a file.")
-    said = f" {task.note}" if task.note else ""
+    said = "".join(f" {told}" for told in (task.note, task.left_note) if told)
     return f"Background command {task.id} (`{task.summary}`): {how_it_ended(task)}.{said} {where}"
 
 
@@ -616,7 +648,12 @@ def read(task: Task) -> dict:
         out["ended"] = how_it_ended(task)
     path = task.log.path
     if path is None:
-        return out | {"output": ""}
+        # #1275: its log couldn't be written; what it printed is kept in memory (its head and its end), as the moved
+        # call's result showed (`started_result`). No cursor there, so each read gives its latest part and says so.
+        kept = task.log.memory().decode("utf-8", errors="replace")[-READ_CHARS:]
+        return out | {"output": terminal_exec.fold_repeats(kept),
+                      "more": "its output couldn't be saved to a file: this is the latest of what it printed, kept in "
+                              "memory, not only what is new since the last read"}
     try:
         size = path.stat().st_size
         with open(path, "rb") as handle:
