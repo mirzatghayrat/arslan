@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { appleScriptRisk } from "../../lib/scriptRisk";
 import { useAnswerGuard } from "./guard";
+import { VERBATIM } from "../ComposerInput";
 
 /** A context line's icon, sized like the mock (15px, secondary label colour). */
 export const lineIcon = (Icon: (p: { className?: string; "aria-hidden"?: boolean }) => ReactNode) =>
@@ -175,7 +176,7 @@ export function DeclineNote({ onDeclineWithNote, disabled = false, testId = "ask
   }
   return (
     <form data-testid={testId} className="flex gap-2" onKeyDown={onKey} onSubmit={(e) => { e.preventDefault(); send(); }}>
-      <input autoFocus value={note} onChange={(e) => setNote(e.target.value)} maxLength={500}
+      <input autoFocus {...VERBATIM} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500}
         aria-label={t("kit.notePlaceholder")} placeholder={t("kit.notePlaceholder")} data-testid={`${testId}-input`}
         className="min-w-0 flex-1 rounded-lg border border-border bg-surface-raised px-2.5 py-1.5 text-[13px]" />
       <button type="submit" disabled={disabled} data-testid={`${testId}-send`}

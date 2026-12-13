@@ -1,6 +1,7 @@
 """CRUD for multi-key BYOK provider configs. One row is always is_primary."""
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from sqlalchemy import select
@@ -10,6 +11,8 @@ from server import crypto
 from server.db.models import ProviderConfig
 from server.services.secret_state import secret_state
 from server.services.settings_service import _looks_masked, mask_secret
+
+logger = logging.getLogger(__name__)
 
 
 def _safe(enc: str) -> str:
@@ -92,16 +95,20 @@ async def note_every_endpoint(session: AsyncSession) -> None:
     from server.db.models import MCPServer, Setting
     for provider, base_url in (await session.execute(select(ProviderConfig.provider, ProviderConfig.base_url))).all():
         note_endpoint(provider, base_url)
+    from server.services import settings_service
+    settings_service.note_endpoints(dict((await session.execute(select(Setting.key, Setting.value).where(
+        Setting.key.in_(("llm_provider", "llm_base_url", "search_base_url"))))).all()))
     # #1274: `supervisor.start_all` starts servers concurrently, so a stdio server with network could otherwise start
     # (under a profile without this port's deny) before the HTTP server's connect notes its URL (`mcp/session.py`).
+    # Last, and each server on its own: one that can't be read never keeps another endpoint from being noted.
     from arslan.llm.locality import note_local_endpoint
     from server.mcp.discovery import runtime_dict
     for server in (await session.execute(select(MCPServer).where(
             MCPServer.transport == "http", MCPServer.host_allowed.is_(True)))).scalars():
-        note_local_endpoint(runtime_dict(server)["url"] or "")     # a `${NAME}` placeholder filled, as at connect
-    from server.services import settings_service
-    settings_service.note_endpoints(dict((await session.execute(select(Setting.key, Setting.value).where(
-        Setting.key.in_(("llm_provider", "llm_base_url", "search_base_url"))))).all()))
+        try:
+            note_local_endpoint(runtime_dict(server)["url"] or "")     # a `${NAME}` placeholder filled, as at connect
+        except Exception as exc:  # noqa: BLE001 — its connect notes it (`mcp/session.py`)
+            logger.warning("MCP server %s: its URL was not read at start (%s)", server.id, type(exc).__name__)
 
 
 async def add_config(session: AsyncSession, *, label: str, provider: str, model: str,

@@ -429,7 +429,7 @@ async def _ended(task: Task) -> None:
         result = future.result() or {}
         task.exit_code = result.get("exit_code")
         task.note = git_told(result)     # #1267 review 10: HR-1's git note, told as beside a foreground command
-        task.left_note = left_told(result)
+        task.left_note = left_told(result, logged=task.log.path is not None)
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
     task.log.close()
@@ -484,19 +484,25 @@ def git_told(result: dict) -> str | None:
 HELD_AT_END_NOTE = ("Something it started outside its process group still holds its output, so that process may still "
                     "be running: the task's end isn't its end. Arslan doesn't stop it, and what it prints from now on "
                     "isn't saved.")
+#: #1275: #1208's list of what the command left, in the end note's words (the user reads this message itself).
+LEFT_AT_END_NOTE = ("This command left {what} running: {which}. Arslan didn't stop it; it can go on doing what this "
+                    "command could. Tell the user if they didn't ask for something to keep running.")
 
 
-def left_told(result: dict) -> str | None:
+def left_told(result: dict, *, logged: bool) -> str | None:
     """#1275: the held-output notice and #1208's list of what the command left (pids only, as the call's own note:
     the commands, which the processes chose, stay off the model's text), from fixed texts. Not the result's `note`,
-    which also holds notes written for a call that returns and some that name files or hosts unframed (`git_told`)."""
+    which also holds notes written for a call that returns and some that name files or hosts unframed (`git_told`).
+    `logged`: its log is on disk. Only then does the task wait while its group holds the output, so output still held
+    when it ends is held from outside the group; with no log file the call returned as a foreground one does, and what
+    holds the output is in its group, stopped at the call's limit (`terminal_exec._hold`), which the list names."""
     from server.services import terminal_exec
-    told = [HELD_AT_END_NOTE] if result.get("output_held") else []
+    told = [HELD_AT_END_NOTE] if result.get("output_held") and logged else []
     if left := result.get("left_running"):
         more = int(result.get("left_running_more") or 0)
         which = ", ".join(f"pid {int(p['pid'])}" for p in left) + (", …" if more else "")
         what = "a process" if len(left) + more == 1 else f"{len(left) + more} processes"
-        told.append(terminal_exec.LEFT_NOTE.format(what=what, which=which))
+        told.append(LEFT_AT_END_NOTE.format(what=what, which=which))
     elif result.get("left_check") == "unreadable":
         told.append(terminal_exec.LEFT_UNCHECKED_NOTE)
     return " ".join(told) or None

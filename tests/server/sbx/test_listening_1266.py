@@ -375,6 +375,31 @@ async def test_the_boot_pass_records_every_enabled_remote_mcp_servers_loopback_p
         await provider_config_service.note_every_endpoint(db)
     assert locality.local_ports() == (9123, 9125)
 
+
+async def test_an_mcp_server_that_cant_be_read_keeps_no_other_endpoint_from_being_noted(execution_db, monkeypatch):
+    """#1274 review: the MCP part of the boot pass is last and per server, so one whose config raises keeps neither the
+    legacy model and search settings nor another MCP server from being noted."""
+    from arslan.llm import locality
+    from server.db.models import MCPServer, Setting
+    from server.mcp import discovery
+    from server.services import provider_config_service
+    real = discovery.runtime_dict
+
+    def runtime_dict(server):
+        if server.label == "broken":
+            raise ValueError("unreadable")
+        return real(server)
+    monkeypatch.setattr(discovery, "runtime_dict", runtime_dict)
+    async with execution_db() as db:
+        db.add_all([MCPServer(label="broken", transport="http", command="", url="http://127.0.0.1:9126/mcp"),
+                    MCPServer(label="fine", transport="http", command="", url="http://127.0.0.1:9127/mcp"),
+                    Setting(key="llm_base_url", value="http://127.0.0.1:4001/v1"),
+                    Setting(key="search_base_url", value="http://localhost:8889")])
+        await db.commit()
+    async with execution_db() as db:
+        await provider_config_service.note_every_endpoint(db)
+    assert locality.local_ports() == (4001, 8889, 9127)
+
 # ── end to end: the product's own profile and proxy, a listener up ──────────
 
 LISTEN_AND_FETCH = r"""

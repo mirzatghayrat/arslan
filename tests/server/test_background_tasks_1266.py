@@ -480,14 +480,33 @@ def test_the_end_note_carries_what_the_command_left_running():
     def ended(result):
         task = background_tasks.Task("bg-1", CONV, "serve", "/w", None, False, state="exited", exit_code=0,
                                      ended=time.time())
-        task.left_note = background_tasks.left_told(result)
+        task.left_note = background_tasks.left_told(result, logged=True)
         return background_tasks.ended_note(task)
     left = ended({"exit_code": 0, "output_held": True, "left_running": [{"pid": 4242, "command": "server"}],
                   "note": "This command left a process running: pid 4242. … unframed text"})
     assert "pid 4242" in left and background_tasks.HELD_AT_END_NOTE in left
+    assert "on the step" not in left        # #1275 review: the user reads the posted message, not a step
     assert "server" not in left.split("`serve`")[1] and "unframed" not in left     # the command line stays on the step
     assert "left" not in ended({"exit_code": 0}).split("`serve`")[1]
     assert terminal_exec.LEFT_UNCHECKED_NOTE in ended({"exit_code": 0, "left_check": "unreadable"})
+
+
+async def test_with_no_log_file_the_end_note_doesnt_say_a_held_output_is_outside_arslans_reach(
+        wired, monkeypatch, tmp_path):
+    """#1275 review: with no log file the call returns as a foreground one does, so what holds its output is in its
+    group and is stopped at the call's limit: the end note doesn't say it is outside the group or not stopped."""
+    shut = tmp_path / "read-only"
+    shut.mkdir()
+    shut.chmod(0o500)
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: shut)
+    try:
+        out = await _run({"command": "sleep 3 & echo started", "run_in_background": True})
+        task = await _ended(out["background_task"], within=10)
+        assert task.log.path is None and task.state == "exited"
+        note = wired["posted"][0][1]
+        assert note == background_tasks.ended_note(task) and background_tasks.HELD_AT_END_NOTE not in note, note
+    finally:
+        shut.chmod(0o700)
 
 
 def test_a_reaped_shells_reused_pid_is_never_signalled(monkeypatch):
