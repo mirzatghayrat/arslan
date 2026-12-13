@@ -29,6 +29,11 @@ export function fetchProcess(runId: number): Promise<RunProcessOut> {
 }
 export function _resetProcessCache() { cache.clear(); }
 
+/** How long a recorded turn waited for the user's click: only cards' measured waits of a second or more. */
+export function waitedMs(out: RunProcessOut): number {
+  return out.entries.reduce((sum, e) => sum + (typeof e.wait_ms === "number" && e.wait_ms >= WAIT_SHOWN_MS ? e.wait_ms : 0), 0);
+}
+
 export function toEntries(out: RunProcessOut): ProcessEntry[] {
   return out.entries.map((e) => e.kind === "note"
     ? { kind: "note", text: e.text ?? "", status: "ok" }
@@ -388,7 +393,6 @@ export default function ProcessList({ runId, live, onReplay }: {
   }, [runId, live]);
   const shown = entries ?? live;
   const plan = planView(shown);
-  const waited = shown.reduce((sum, e) => sum + (e.waitMs != null && e.waitMs >= WAIT_SHOWN_MS ? e.waitMs : 0), 0);
   return (
     <div className="ml-5 mt-1.5 flex max-w-2xl flex-col gap-2 py-1" data-testid="process-list">
       {entries == null && !live.length && <span className="text-[11.5px] text-subtle-foreground">{t("process.loading")}</span>}
@@ -397,8 +401,6 @@ export default function ProcessList({ runId, live, onReplay }: {
         <PlanCard view={plan} ended={ended} />
         <StepItems entries={plan.loose} />
       </> : <Timeline entries={shown} />}
-      {waited > 0 && <span className="text-[11.5px] text-subtle-foreground" data-testid="process-waited">
-        {t("process.waitedTotal", { time: fmtDuration(waited) })}</span>}
       {runId && onReplay && <button type="button" onClick={() => onReplay(runId)} data-testid="process-replay"
         className="ml-7 inline-flex min-h-[30px] items-center self-start text-[12.5px] text-muted-foreground hover:text-foreground">{t("process.viewProcess")} ›</button>}
     </div>
