@@ -121,7 +121,7 @@ def test_ssh_family_is_invoked_by_absolute_path():
     """Not a style rule. The packaged .app runs with a minimal PATH — that is how
     `npx` broke for MCP servers — and /usr/bin/ssh is in the base system, so the
     whole class of failure is avoidable by never doing a PATH lookup."""
-    for path in (ssh_exec.SSH, ssh_exec.SSH_KEYSCAN, ssh_exec.SSH_KEYGEN):
+    for path in (ssh_exec.SSH, ssh_exec.SSH_KEYSCAN, ssh_exec.SSH_KEYGEN, ssh_exec.SSH_AGENT, ssh_exec.SSH_ADD):
         assert path.startswith("/"), path
 
 

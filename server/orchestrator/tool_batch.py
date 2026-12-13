@@ -97,7 +97,8 @@ def _read_steers(steers: list, convo: list[dict], pending: list) -> None:
 
 
 #: v0.1.66 step list (user, 2026-12-02): what Arslan says before a step is shown whole, never cut mid-sentence at 400.
-#: This bounds a runaway reply only; run_recorder.NARRATION_CAP keeps the same with the step.
+#: This bounds a runaway note only (a progress update, a step's text that never went out). #1128: a tool step's text
+#: that went out and was folded is not cut: it was reply text, and the steps are where it stays.
 NOTE_CAP = 4000
 
 
@@ -127,13 +128,24 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
     # answer, never spoken, not on the phone (the Bridge maps no `note`).
     for update in _progress_updates(a, resp):
         emit({"type": "note", "text": update[:NOTE_CAP]})
-    # resp.content is narration — surface it as an ephemeral note ONLY, never final. K8a: unless it
-    # passed the window and went out as the answer, where it stays (and in the stored answer).
+    # resp.content is narration — surface it as an ephemeral note ONLY, never final.
     # v0.1.66: before the calls it introduces, not after the batch ran: "I'll check X first" reads before
     # "Ran X", live and in the run record (run_recorder._derive_steps puts a note on the next call).
+    # #1128 (the owner's decision, 2026-12-13: FOLD): text that passed the window went out live as it was written; it
+    # is working text too. It is taken back when the next text is shown (`stream_restart`, empty keep, a frame the
+    # window, the Bridge and the run record already join) and goes out as this note, what the user saw of it, so the
+    # step list keeps it after a reload. Until then it stayed in the stored answer, in front of the reply.
     narration = agent_status.strip_echo((resp.content or "").strip())
-    if narration and not (stream is not None and stream.released):
-        emit({"type": "note", "text": narration[:NOTE_CAP]})
+    cap = NOTE_CAP
+    if stream is not None and stream.released:
+        from server.orchestrator.turn_stream import _label_locale
+        from server.services import runtime_messages
+        shown = state.turn_text.step_text.strip()
+        locale = (_label_locale(shown) if shown else None) or await runtime_messages.selected_locale()
+        narration = state.turn_text.fold_step(runtime_messages.render("stream_working_notes", locale))
+        cap = None      # #1128 review: whole, as main kept it in the reply (a 5,429-char answer kept only 4,000)
+    if narration:
+        emit({"type": "note", "text": narration[:cap]})
     # A reply cut by the output limit may carry incomplete arguments in
     # ANY of its calls: execute none of them (0.1.49 S6).
     cut_off = getattr(resp, "finish_reason", None) == "length"

@@ -160,6 +160,7 @@ describe("ScheduledTasksCard — create form", () => {
     // 0.1.44 one Arslan: no expert to choose — Arslan runs scheduled tasks.
     expect(screen.queryByRole("button", { name: "spawn" })).toBeNull();
     fireEvent.change(screen.getByTestId("sched-form-name"), { target: { value: "My task" } });
+    expect(["spellcheck", "autocorrect", "autocapitalize"].map((a) => screen.getByTestId("sched-form-prompt").getAttribute(a))).toEqual(["false", "off", "off"]);  // #1253: typed text reaches the model as typed
     fireEvent.change(screen.getByTestId("sched-form-prompt"), { target: { value: "do things" } });
   }
 

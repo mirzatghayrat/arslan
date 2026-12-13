@@ -427,10 +427,13 @@ markers = 9
 cases = 9
 xfail = 0
 
-# v0.1.66 (#1264): a command that chmods its own cache area to 000 doesn't stop the next one, under real seatbelt.
+# v0.1.66 (#1264): a command that chmods its own cache area to 000 doesn't stop the next one, under real seatbelt;
+# a cache area locked with uchg/uappnd (8 rows) or a deny-list ACL is refused by name, also after a real command;
+# the advice never follows a link, the cause is read where the chmod failed, and a command can't hard-link a file from
+# outside into its areas (the #1307 max review's `ln` rows).
 ["server/test_cache_mode_1264.py"]
-markers = 1
-cases = 1
+markers = 7
+cases = 14
 xfail = 0
 
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
@@ -719,6 +722,14 @@ xfail = 0
 ["server/test_ssh_exec.py"]
 markers = 3
 cases = 3
+xfail = 0
+
+# v0.1.66 (#1216): a real ssh_run (a local sshd, real seatbelt) never puts the private key on disk, and another
+# conversation's command under the outside floor can't use the run's agent (with its controls). Needs /usr/sbin/sshd.
+# The agent ends when the server is SIGKILLed or its keeper is killed first, and Stop during ssh-add ends ssh-add.
+["server/test_ssh_key_off_disk_1216.py"]
+markers = 4
+cases = 4
 xfail = 0
 
 # 0.1.64 SUB5c: a sub-session's command, run by the job runner under the real seatbelt with an outside grant on

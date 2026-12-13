@@ -399,11 +399,14 @@ def test_a_replayed_card_frame_or_an_answer_over_the_socket_trusts_nothing(porta
     frame = portal.call(functools.partial(_card, "main", hosts=["192.168.1.20"]))
     with client.websocket_connect("/ws/arslan/main") as ws:
         assert ws.receive_json()["type"] == "history"
-        for sent in (frame, {**frame, "type": "confirm_sandbox_card", "trust": True},
-                     {"type": "confirm_action", "call_id": frame["card_id"]}):
-            ws.send_json(sent)
+        for sent in (frame, {**frame, "type": "confirm_sandbox_card", "trust": True}):
+            ws.send_json(sent)                       # no card answer at all: the error
             assert ws.receive_json()["type"] == "error"
-    assert frame["card_id"] in trusted_devices._cards
+        # #1260: a card answer that resolves no waiting card is dropped quietly; the window is told its copy (if any)
+        # closed, declined, never approved. It reaches no device card.
+        ws.send_json({"type": "confirm_action", "call_id": frame["card_id"]})
+        assert ws.receive_json() == {"type": "card_resolved", "call_id": frame["card_id"], "outcome": "declined"}
+    assert frame["card_id"] in trusted_devices._cards                         # the device card still waits, unanswered
 
     async def stored():
         async with client.db_maker() as db:

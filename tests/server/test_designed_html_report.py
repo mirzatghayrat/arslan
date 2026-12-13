@@ -37,6 +37,8 @@ async def test_seeds_with_real_body_and_is_assignable(tmp_path):
 # skill, `arslan._skill_index`) and then the skill's Trigger section; there is no keyword router. These pin the words it
 # chooses from. Runs 754 ("explain this screenshot") and 878 ("explain what this says, in detail") read this skill and
 # wrote an HTML report the user never asked for.
+# #1144 (the user's decision, 12-04) makes html-report the skill a plain report ask reads, so T2's words move to it;
+# designed-html-report is read only when the user asks for the designed style (tests/server/test_html_report_1144.py).
 EXPLICIT = "only when the user asks for a report, page or document"
 
 
@@ -50,13 +52,16 @@ async def test_the_skill_list_line_says_it_is_for_an_explicit_report_request(tmp
     async with m() as db:
         await seeder.seed_registry_with(db)
     monkeypatch.setattr(db_session, "AsyncSessionLocal", m)
-    [line] = [x for x in (await arslan._skill_index()).splitlines() if x.startswith("- designed-html-report")]
+    lines = (await arslan._skill_index()).splitlines()
+    [line] = [x for x in lines if x.startswith("- html-report")]
     assert EXPLICIT in line                       # inside the 100 characters the list shows
     assert "analys" not in line.lower()
+    [designed] = [x for x in lines if x.startswith("- designed-html-report")]
+    assert "only when the user asks for a designed or styled page" in designed and "analys" not in designed.lower()
 
 
 def test_the_trigger_names_explicit_requests_and_keeps_analysis_in_the_chat():
-    body = seeder._skill_body("designed-html-report")
+    body = seeder._skill_body("html-report")
     trigger = body.split("## Trigger", 1)[1].split("\n## ", 1)[0]
     activate = trigger.strip().split("\n\n", 1)[0]
     assert "Activate only when the user explicitly asks for" in activate

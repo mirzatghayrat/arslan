@@ -98,8 +98,62 @@ def _is_non_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     `is_global` fails closed on every block nobody has thought of yet. `is_multicast`
     needs its own term because multicast addresses report is_global=True (a TCP connect
     to one fails at the OS level anyway, but the guard should not depend on that).
+
+    IPv6 (#1150) is an allow-list of its own on top of that, because Python 3.11 calls some IPv6
+    spellings global that embed or alias a non-public address: the IPv4-compatible `::a.b.c.d`,
+    the IPv4-translated `::ffff:0:a.b.c.d`, NAT64's `64:ff9b::/96` with a private IPv4 inside, and
+    the deprecated site-local `fec0::/10`. An IPv6 address is public only when it is
+    - v4-mapped (`::ffff:a.b.c.d`), or under the NAT64 well-known prefix `64:ff9b::/96`, and the
+      IPv4 inside is public (a DNS64 network answers every IPv4-only site this way, so a public
+      one must keep working; RFC 6052 says a translator must drop a private one, but a
+      translator that doesn't would reach the LAN); or
+    - global unicast (`2000::/3`, the only block IANA hands out) and `is_global`, and, for 6to4
+      (`2002::/16`) and Teredo (`2001::/32`), with every embedded IPv4 public.
+    Everything else is refused. Stricter than `is_global` on purpose, with a named risk: the
+    other blocks `is_global` passes are either an embedded IPv4 in a spelling a stack or a
+    translator may map back to it, or unallocated space with no public host in it.
     """
+    if isinstance(ip, ipaddress.IPv6Address):
+        return not _is_public_v6(ip)
     return (not ip.is_global) or ip.is_multicast
+
+
+def _on_this_mac(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """#1306 max review: one of this Mac's own addresses, or on one of its links (`sandbox_proxy.own_networks`). A global
+    address of this Mac's passes `_is_non_public` (it is global unicast), and a server bound to `::` or 0.0.0.0 answers
+    on it: measured, `pinned_get` to this Mac's temporary en0 IPv6 address reached a local listener. Its link's other
+    hosts are the LAN. An IPv4 inside a v4-mapped or NAT64 address is judged as itself."""
+    from server.services import sandbox_proxy          # here, not at the top: sandbox_proxy imports this module
+    candidates = [ip]
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            candidates.append(ip.ipv4_mapped)
+        elif ip in _V6_NAT64_WKP:
+            candidates.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    # Its addresses too (#1306 delta review): a line `own_networks` can't read still names an address of this Mac's.
+    own = sandbox_proxy.own_addresses()
+    if any(str(c) in own for c in candidates):
+        return True
+    nets = sandbox_proxy.own_networks()
+    return any(c in n for c in candidates for n in nets if n.version == c.version)
+
+
+_V6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+_V6_NAT64_WKP = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _is_public_v6(ip: ipaddress.IPv6Address) -> bool:
+    """The IPv6 allow-list of `_is_non_public` (#1150)."""
+    if ip.ipv4_mapped is not None:
+        return not _is_non_public(ip.ipv4_mapped)
+    if ip in _V6_NAT64_WKP:
+        return not _is_non_public(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    if ip not in _V6_GLOBAL_UNICAST or not ip.is_global or ip.is_multicast:
+        return False
+    embedded = [ip.sixtofour] if ip.sixtofour is not None else []
+    if ip.teredo is not None:
+        embedded.extend(ip.teredo)
+    return not any(_is_non_public(v4) for v4 in embedded)
 
 
 #: RFC 2544's benchmarking block. No real host lives here; fake-IP DNS (Clash, Surge,
@@ -372,7 +426,7 @@ def _resolve_pinned(url: str, *, allow_host: str | None = None,
 
     pinned = None
     for ip in ips:
-        if not exempt and _is_non_public(ip):
+        if not exempt and (_is_non_public(ip) or _on_this_mac(ip)):
             raise _BlockedHost(f"{host} resolves to a private or internal address")
         if pinned is None:
             pinned = str(ip)
@@ -404,7 +458,9 @@ def _judge_proxied_name(url: str) -> None:
     as another address than this Mac does. A public literal in plain form passes.
 
     🔴 Nothing here touches DNS, literals included: this runs on the sandbox proxy's event loop, and macOS reads a
-    literal with a trailing dot as a NAME, a lookup with no timeout that stalled every connection (review F1).
+    literal with a trailing dot as a NAME, a lookup with no timeout that stalled every connection (review F1). The
+    one thing it does run is `/sbin/ifconfig` (`_on_this_mac`, #1306), synchronously on that loop, at most once a
+    minute (cached): 4 to 7 ms measured, with a 2 s timeout.
 
     Every other path (no system proxy, a tunnel to another port, plain http) connects to the one address Arslan
     checked and keeps `_resolve_pinned`."""
@@ -418,7 +474,8 @@ def _judge_proxied_name(url: str) -> None:
         if _is_local_name(canon):
             raise _BlockedHost(f"{host} is a local network name")
         return
-    if _is_non_public(_plain_literal(host, canon)):
+    literal = _plain_literal(host, canon)
+    if _is_non_public(literal) or _on_this_mac(literal):
         raise _BlockedHost(f"{host} is a private or internal address")
 
 

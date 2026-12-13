@@ -25,11 +25,26 @@ def test_own_folder_says_no_asking_and_names_only_wired_writers():
     assert "edit_file" not in out
 
 
-def test_a_chosen_folder_says_writes_are_approved_once():
+def test_a_chosen_folder_says_the_mode_decides_whether_a_write_asks():
+    """#1277 item 4: since #1266 row 5 a write in a folder the user chose asks no card in "Ask only when risky" and
+    Full access (undo covers it), and asks in "Ask every step". The block says what the write_file description says,
+    never that the user approves every write."""
     out = _render(workspace="~/proj", writers=["write_file", "edit_file"], own_folder=False)
-    # 0.1.61: a write card offers this write once or the rest of the conversation, not "per session"
-    assert "approves writes" in out and "once per session" not in out and "rest of the conversation" in out
+    assert "Depending on the mode, the user may be asked first." in out
+    assert "approves writes" not in out and "rest of the conversation" not in out and "once per session" not in out
     assert "without asking" not in out
+
+
+def test_the_block_and_the_write_file_description_agree_on_asking():
+    from server.registry.tool_defs.files import FILES
+    [write_file] = [t for t in FILES if t.name == "write_file"]
+
+    class Offer:
+        own_folder = False
+    described = write_file.description(Offer())
+    out = _render(workspace="~/proj", writers=["write_file"], own_folder=False)
+    sentence = "Depending on the mode, the user may be asked first."
+    assert sentence in described and sentence in out
 
 
 def test_no_writers_means_no_workspace_line():

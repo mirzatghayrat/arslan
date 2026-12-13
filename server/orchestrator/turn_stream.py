@@ -82,13 +82,20 @@ class _TurnText:
     it replaced, kept there as a collapsed earlier draft.
 
     A replaced step goes only when the text that replaces it is shown (`replace_step` waits): a turn that ends with
-    nothing better keeps what the user saw (#694 review, finding 2)."""
+    nothing better keeps what the user saw (#694 review, finding 2).
+
+    #1128 (the owner's decision, 2026-12-13: FOLD): a step whose text went out and that then calls tools wrote working
+    text. It goes the same way (`fold_step`): taken back when the next text is shown, kept in `folded` and in the
+    steps (the step's `note`), so the reply is the last step's text. A turn that ends with nothing after it keeps the
+    latest folded text that passes the answer checks (`settle`), never less than it showed before the fold."""
 
     def __init__(self, on_chunk: Callable[[str], None], on_restart: Callable[[str, str], None] | None = None):
         self.on_chunk, self.on_restart, self.parts = on_chunk, on_restart, []
         self.listed: set[str] = set()       # links already said to be unverified
         self.step_at = 0                    # where the current step's text begins in `parts`
         self.pending: tuple[str, int] | None = None     # a replaced step waiting for its replacement: (label, at)
+        self.folded: list[str] = []         # #1128: each tool step's text that went out, in order
+        self.folding = False                # `pending` is a folded tool step's (not a guard's correction)
 
     def begin_step(self) -> None:
         self.step_at = len(self.parts)
@@ -109,14 +116,42 @@ class _TurnText:
 
     def keep_shown(self) -> None:
         """Nothing replaces it after all: what was shown stays."""
-        self.pending = None
+        self.pending, self.folding = None, False
+
+    def fold_step(self, label: str) -> str:
+        """#1128: this step's text went out and the step calls tools: working text, not the reply. It is taken back
+        when the next text is shown (as a replaced step is); returns it, for the step's note ("" when none showed)."""
+        text = self.step_text.strip()
+        if text:
+            self.folded.append(text)
+            if self.pending is None:
+                self.replace_step(label)
+                self.folding = True
+        return text
+
+    def settle(self, ok: Callable[[str], bool]) -> bool:
+        """#1128: the turn ends with nothing after a folded step (synthesis gave nothing, a budget stop, a stream cut
+        before the next text showed). The latest folded text that passes `ok` (the answer checks) stays as the reply's
+        text, and True; with none, what went out is taken back, and False. A guard's correction waiting is left as
+        it is (False)."""
+        if not self.folding or self.pending is None:
+            return False
+        current = "".join(self.parts[self.pending[1]:]).strip()
+        chosen = next((text for text in reversed(self.folded) if ok(text)), None)
+        if chosen is not None and chosen == current:
+            self.keep_shown()
+            return True
+        self._restart()
+        if chosen is not None:
+            self.append(chosen)
+        return chosen is not None
 
     def _restart(self) -> None:
         label, at = self.pending
         keep = "".join(self.parts[:at])
         if self.on_restart is not None:
             self.on_restart(label, keep)
-        self.parts, self.listed, self.pending = ([keep] if keep else []), set(), None
+        self.parts, self.listed, self.pending, self.folding = ([keep] if keep else []), set(), None, False
         self.step_at = len(self.parts)
 
     def show(self, text: str) -> None:

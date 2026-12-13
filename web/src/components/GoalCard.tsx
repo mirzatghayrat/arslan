@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import { backgroundJobsApi } from "../api/tasks";
 import type { GoalCheckState, JobCard as Job } from "../api/client.types";
 import { useArslanStore } from "../stores/arslanStore";
+import { VERBATIM } from "./ComposerInput";
 
 // L7-6: a goal's card, its edit step and the composer chip, as the mock the user approved on 2026-11-11 shows them
 // (docs/plans/0164/L7-goal-mode.md, UI). The card only shows the server's `goal_state`; every control is a `/goal`
@@ -78,7 +79,7 @@ function GoalForm({ job, started, onSend, onClose }: { job: Job; started: boolea
     <div className="mt-2 text-[10px] text-muted-foreground">{t("jobs.doneWhen")}</div>
     <div className="mt-1 grid gap-1.5">{rows.map((r, i) => <div key={i} className="grid gap-1">
       <div className="flex flex-wrap items-center gap-1.5">
-        <input type="text" className={input} aria-label={t("jobs.goal.check", { n: String(i + 1) })} value={r.text}
+        <input type="text" {...VERBATIM} className={input} aria-label={t("jobs.goal.check", { n: String(i + 1) })} value={r.text}
           onChange={(e) => set(i, { text: e.target.value })} />
         <span className="whitespace-nowrap text-[10px] text-muted-foreground">{t(`jobs.goal.kind.${r.kind}`)}
           {r.outputs.length > 0 && ` · ${t("jobs.goal.outputs", { outputs: r.outputs.join(", ") })}`}</span>
@@ -162,7 +163,7 @@ export default function GoalCard({ job, onSend }: { job: Job; onSend?: SendLine 
       <button type="button" className={btn} onClick={stop}><Square size={10} aria-hidden />{t("jobs.goal.stop")}</button>
     </div>}
     {running && noting && <div className="mt-2 flex gap-1.5">
-      <input type="text" className={input} aria-label={t("jobs.goal.noteLabel")} value={note} onChange={(e) => setNote(e.target.value)} />
+      <input type="text" {...VERBATIM} className={input} aria-label={t("jobs.goal.noteLabel")} value={note} onChange={(e) => setNote(e.target.value)} />
       <button type="button" className={btn} disabled={!note.trim() || !onSend}
         onClick={() => { onSend?.(`/goal note ${note.trim()}`); setNote(""); setNoting(false); }}>{t("jobs.goal.sendNote")}</button>
     </div>}

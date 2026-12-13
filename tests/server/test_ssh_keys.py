@@ -5,9 +5,6 @@ called: someone reading the settings table must not find a usable private key
 there. Asserting "encrypt() was called" would pass just as happily if encrypt
 returned its input.
 """
-import os
-import stat
-import sys
 
 import pytest
 import pytest_asyncio
@@ -17,10 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 import server.db.session as db_session
 from server.db.models import Base, Setting
 from server.services import ssh_keys
-
-pytestmark = pytest.mark.skipif(
-    not os.path.exists("/usr/bin/ssh-keygen"), reason="needs the system ssh-keygen")
-
 
 #: A PEM header, assembled rather than written out.
 #:
@@ -114,33 +107,5 @@ async def test_no_identity_reports_absence_rather_than_failing(sessionmaker_):
         assert await ssh_keys.has_identity(s) is False
 
 
-# ── the disclosed on-disk window ───────────────────────────────────────────────
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
-def test_materialised_key_is_private_and_then_gone():
-    """The window is real and disclosed; what is asserted is that it is as small
-    as we say — 0600 in a 0700 directory, removed on exit."""
-    pem = PEM_HEADER + "\nabc\n-----END OPENSSH PRIVATE KEY-----"
-    with ssh_keys.materialize(pem) as path:
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-        assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
-        assert path.read_text().startswith(PEM_HEADER)
-        leaked = path
-    assert not leaked.exists()
-    assert not leaked.parent.exists()
-
-
-def test_the_key_file_is_cleaned_up_even_when_the_body_raises():
-    pem = "x"
-    with pytest.raises(ValueError):
-        with ssh_keys.materialize(pem) as path:
-            leaked = path
-            raise ValueError("boom")
-    assert not leaked.exists()
-
-
-def test_a_pem_without_a_trailing_newline_is_still_written_usably():
-    """ssh refuses a key file it cannot parse, and the stored text may or may not
-    have kept its final newline through encrypt/decrypt."""
-    with ssh_keys.materialize(PEM_HEADER + "\nabc") as path:
-        assert path.read_text().endswith("\n")
+# The on-disk window these rows measured is gone (#1216): the key is generated in memory and handed to a run's own
+# ssh-agent on a pipe; tests/server/test_ssh_key_off_disk_1216.py holds the rows for that.

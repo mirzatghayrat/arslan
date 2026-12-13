@@ -550,3 +550,62 @@ async def test_a_lost_hash_file_is_healed_at_the_next_read_of_the_folder(api, ho
     assert agent_skills.entries()["pdf-notes"] == {"by": "other", "files": None}
     await _approve(api)
     assert (await ReadSkillExecutor().execute({"key": "pdf-notes"}))["ok"]
+
+
+# ── a key Arslan seeds later (review of #1147): another tool's folder under `html-report` stays that tool's ──────────
+
+HTML_MD = SKILL_MD.replace("name: pdf-notes", "name: html-report")
+
+
+async def _upgrade(execution_db) -> None:
+    from server.registry import seeder
+    async with execution_db() as db:
+        await seeder.seed_registry_with(db)
+
+
+async def _from_before(home, execution_db, monkeypatch) -> Path:
+    """The folder skill as it stood before the key was seeded: read while `html-report` was a free key."""
+    folder = _place(home, key="html-report", text=HTML_MD)
+    monkeypatch.setattr(agent_skills, "SEEDED", agent_skills.SEEDED - {"html-report"})
+    await capability_list.capabilities()
+    monkeypatch.setattr(agent_skills, "SEEDED", agent_skills.SEEDED | {"html-report"})
+    assert (await _pack("html-report")).category == "other-tool"
+    return folder
+
+
+async def test_a_never_approved_folder_skill_under_a_seeded_key_stays_and_needs_its_card(api, home, execution_db,
+                                                                                          monkeypatch):
+    await _from_before(home, execution_db, monkeypatch)
+    await _upgrade(execution_db)
+    status = await agent_skills.sync()
+    pack = await _pack("html-report")
+    assert (pack.category, pack.enabled, status["html-report"]) == ("other-tool", False, "new")
+    assert "Take notes from a PDF" in pack.description
+    row = await _row("html-report")
+    assert row["origin"] == "other_tool" and row["reason"] == "skill_needs_card"
+    await _approve(api, "html-report")
+    assert (await _pack("html-report")).enabled is True
+
+
+async def test_an_approved_folder_skill_under_a_seeded_key_keeps_its_change_check(api, home, execution_db,
+                                                                                    monkeypatch):
+    folder = await _from_before(home, execution_db, monkeypatch)
+    await _approve(api, "html-report")
+    await _upgrade(execution_db)
+    assert (await agent_skills.sync())["html-report"] == "ok" and (await _pack("html-report")).enabled is True
+    (folder / "SKILL.md").write_text(HTML_MD + "\nOne more line.\n")
+    assert (await agent_skills.sync())["html-report"] == "changed"
+    assert (await _pack("html-report")).enabled is False
+
+
+async def test_a_folder_skill_under_a_seeded_key_that_its_tool_removed_gives_the_key_back(home, execution_db,
+                                                                                          monkeypatch):
+    import shutil
+    folder = await _from_before(home, execution_db, monkeypatch)
+    await _upgrade(execution_db)
+    shutil.rmtree(folder)
+    await agent_skills.sync()
+    assert await _pack("html-report") is None and "html-report" not in agent_skills.entries()
+    await _upgrade(execution_db)                          # the next start seeds Arslan's own
+    pack = await _pack("html-report")
+    assert pack.category == "creative" and "max-width:760px" in pack.body

@@ -12,6 +12,7 @@ import Select from "./Select";
 import EmptyState, { EmptyStateAction } from "./EmptyState";
 import { confirmSheet } from "./kit";
 import { Escaped, isolate } from "../lib/outsideText";
+import { VERBATIM } from "./ComposerInput";
 
 /**
  * S3-M4 Diagnostics 定时任务卡 — list + create/edit form + execution history.
@@ -220,6 +221,7 @@ function TaskForm({
         <textarea
           className={`${INPUT_CLS} min-h-[64px] resize-y`}
           data-testid="sched-form-prompt"
+          {...VERBATIM}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
         />

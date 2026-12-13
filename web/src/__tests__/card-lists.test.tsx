@@ -185,6 +185,7 @@ describe("a window's card and a job's card of the same kind", () => {
     frame(RULE("j1", { background: true }));
     settle();
     fireEvent.click(screen.getByTestId("runcmd-note-open"));
+    expect(["spellcheck", "autocorrect", "autocapitalize"].map((a) => screen.getByTestId("runcmd-note-input").getAttribute(a))).toEqual(["false", "off", "off"]);  // #1253: typed text reaches the model as typed
     fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "not this one" } });
     fireEvent.click(screen.getByTestId("runcmd-note-send"));
     expect(send).toHaveBeenLastCalledWith({ type: "cancel_run_command", call_id: "w1", note: "not this one" });
