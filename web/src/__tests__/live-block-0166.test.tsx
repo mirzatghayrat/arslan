@@ -168,23 +168,43 @@ describe("which cards the running turn waits on (review of #1338)", () => {
   const enroll = (call_id: string, background?: boolean) => ({ type: "propose_enroll_node", call_id, name: "n", host: "h",
     user: "u", fingerprints: ["f"], ...(background ? { background: true } : {}) });
 
-  it("a background job's enroll card is not this turn's wait; the window's own is", () => {
+  const command = (call_id: string, background?: boolean) => ({ type: "propose_run_command", call_id, command: "rm -rf build",
+    ...(background ? { background: true } : {}) });
+
+  it("an enroll card never blocks the turn (the tool shows it and returns), so it is no wait, the window's own or a job's", () => {
     act(() => store().handleFrame(enroll("job-1", true) as never));
     expect(store().pendingEnrollNodes[0].background).toBe(true);
-    expect(turnWaitingSince(store())).toBeNull();
     act(() => store().handleFrame(enroll("own-1") as never));
-    expect(turnWaitingSince(store())).toBe(store().pendingEnrollNodes.find((c) => c.callId === "own-1")!.firstAt);
+    expect(store().pendingEnrollNodes).toHaveLength(2);
+    expect(turnWaitingSince(store())).toBeNull();
+  });
+
+  it("a card the turn is blocked on is its wait; a background job's is not", () => {
+    act(() => store().handleFrame(command("job-1", true) as never));
+    expect(turnWaitingSince(store())).toBeNull();
+    act(() => store().handleFrame(command("own-1") as never));
+    act(() => store().handleFrame(enroll("own-2") as never));
+    expect(turnWaitingSince(store())).toBe(store().pendingCommands.find((c) => c.callId === "own-1")!.firstAt);
+  });
+
+  it("a capability card blocks the turn, so it is the turn's wait", () => {
+    let now = 2_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    act(() => store().handleFrame({ type: "propose_capability", call_id: "cap-1", name: "pdf" } as never));
+    now += 5_000;
+    act(() => store().handleFrame(command("own-1") as never));
+    expect(turnWaitingSince(store())).toBe(2_000_000);               // the capability card, the older of the two
   });
 
   it("a card replayed after a reconnect keeps its first arrival, so the wait does not restart at 0", () => {
     let now = 1_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
-    act(() => store().handleFrame(enroll("replayed-1") as never));
+    act(() => store().handleFrame(command("replayed-1") as never));
     now += 40_000;
-    act(() => store().handleFrame(enroll("replayed-1") as never));
-    expect(store().pendingEnrollNodes).toHaveLength(1);
+    act(() => store().handleFrame(command("replayed-1") as never));
+    expect(store().pendingCommands).toHaveLength(1);
     expect(turnWaitingSince(store())).toBe(1_000_000);
-    expect(store().pendingEnrollNodes[0].receivedAt).toBe(1_040_000);          // its countdown restarts, as before
+    expect(store().pendingCommands[0].receivedAt).toBe(1_040_000);          // its countdown restarts, as before
   });
 
   it("each wait starts folded again", () => {

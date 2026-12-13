@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../../api/client";
@@ -11,6 +11,8 @@ import PlanCard from "./PlanCard";
 import { failReason, rowKeys, runKeyOf, sandboxStopped } from "../../lib/stepKinds";
 export { rowKeys };
 import { useStepSlot } from "./stepSlot";
+import { FoldedCardRow } from "../cards/placement";
+import { useCardRecords, type CardRecord } from "../../stores/cardRecords";
 
 /** #1194: the name Activity Monitor lists a process by (its program, without the path). */
 function programName(command: string): string {
@@ -230,20 +232,52 @@ export function groupWords(entries: ProcessEntry[], t: (k: string, o?: Record<st
   return [...counts].map(([family, count]) => t(`process.group_${family}`, { count })).join(t("process.group_join"));
 }
 
+/** A plan turn's step rows (StepItems, in and around the plan card) get the same step slot as the rail's rows (audit
+ *  of #1338): the keys are counted over the whole turn, so a step keeps the key it has live and in the opened list. */
+const PlanStepKeys = createContext<{ keys: Map<ProcessEntry, string>; where: "live" | "list" } | null>(null);
+export function PlanStepSlots({ entries, runKey, where, children }: {
+  entries: ProcessEntry[]; runKey: string; where: "live" | "list"; children: ReactNode;
+}) {
+  // The whole turn's list, never a plan item's slice: an `i:N` key counts the tool steps over the turn (lib/stepKinds).
+  const keys = new Map<ProcessEntry, string>();
+  rowKeys(entries, runKey).forEach((k, i) => { if (k) keys.set(entries[i], k); });
+  return <PlanStepKeys.Provider value={{ keys, where }}>{children}</PlanStepKeys.Provider>;
+}
+/** The card that ended at this step (it was drawn here, so the end block keeps no row for it): the latest one. */
+function answeredAt(records: Record<string, CardRecord>, stepKey: string | undefined): CardRecord | undefined {
+  if (!stepKey) return undefined;
+  let last: CardRecord | undefined;
+  for (const r of Object.values(records)) {
+    if (r.stepKey === stepKey && r.outcome && r.placedAt === "step" && (!last || r.seq > last.seq)) last = r;
+  }
+  return last;
+}
+
 /** One step line; finished ones open to their detail. */
 export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?: boolean; onToggle?: () => void }) {
   const { t } = useTranslation();
   const canOpen = !!entry.detail && !!onToggle;
+  const plan = useContext(PlanStepKeys);
+  const stepKey = plan?.keys.get(entry);
+  // In a plan turn (audit of #1346): the card waiting at this step, drawn under it with the rail's amber ring as its mark,
+  // and once it ended, U2's folded row for it (its words from the record), as the end block would have drawn it.
+  const slot = useStepSlot({ stepKey: stepKey ?? "", tool: entry.tool, status: entry.status, where: plan?.where ?? "list" });
+  const card = plan && stepKey ? slot : null;
+  const answered = useCardRecords((s) => answeredAt(s.records, plan ? stepKey : undefined));
   return (
-    <div data-testid="process-step" data-tool={entry.tool}>
+    <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey} data-state={card ? "card" : undefined}>
       <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? !!open : undefined}
         className="flex w-full min-w-0 items-center gap-2 text-left text-[13px] disabled:cursor-default">
-        <Mark status={entry.status} refused={!!entry.refused} />
+        {card ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-background ring-2 ring-warning" data-mark="card" role="img"
+          aria-label={t("process.ra_waiting")} />
+          : <Mark status={entry.status} refused={!!entry.refused} />}
         <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
         {entry.ms != null && entry.status !== "running" && <span className="shrink-0 font-mono text-[10.5px] text-subtle-foreground"
           data-testid="step-time">{stepTime(entry, t)}</span>}
       </button>
       {open && <StepDetailView detail={entry.detail} raw={entry.raw} />}
+      {card}
+      {answered && <FoldedCardRow record={answered} />}
     </div>
   );
 }
@@ -402,11 +436,11 @@ export default function ProcessList({ runId, live, onReplay }: {
   return (
     <div className="ml-5 mt-1.5 flex max-w-2xl flex-col gap-2 py-1" data-testid="process-list">
       {entries == null && !live.length && <span className="text-[11.5px] text-subtle-foreground">{t("process.loading")}</span>}
-      {plan ? <>
+      {plan ? <PlanStepSlots entries={shown} runKey={runKey} where="list">
         <StepItems entries={plan.before} />
         <PlanCard view={plan} ended={ended} />
         <StepItems entries={plan.loose} />
-      </> : <Timeline entries={shown} runKey={runKey} />}
+      </PlanStepSlots> : <Timeline entries={shown} runKey={runKey} />}
       {runId && onReplay && <button type="button" onClick={() => onReplay(runId)} data-testid="process-replay"
         className="ml-7 inline-flex min-h-[30px] items-center self-start text-[12.5px] text-muted-foreground hover:text-foreground">{t("process.viewProcess")} ›</button>}
     </div>

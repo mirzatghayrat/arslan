@@ -11,7 +11,8 @@ vi.mock("react-i18next", () => ({
 
 import ConversationStage from "../components/conversation/ConversationStage";
 import LiveActivity, { turnWaitingSince } from "../components/LiveActivity";
-import { Timeline } from "../components/reply/ProcessList";
+import ProcessList, { Timeline, _resetProcessCache } from "../components/reply/ProcessList";
+import { api } from "../api/client";
 import { fromSteps } from "../lib/process";
 import { runKeyOf } from "../lib/stepKinds";
 import { useCardStepSlot } from "../components/cards/placement";
@@ -364,5 +365,114 @@ describe("wired to U1's rows: the running block and an opened list", () => {
     frame(PUSH("p13"));
     expect(row("12/call:1")!.querySelector("[data-waiting-card]")).toBeNull();
     expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="p13"]')).not.toBeNull();
+  });
+});
+
+describe("a turn that keeps a plan: the card sits at its step there too (audit of #1338, U1 follow-up)", () => {
+  const PLAN = [{ text: "Clean the build", status: "in_progress" }, { text: "Push", status: "pending" }];
+  const planned = () => {
+    frame({ type: "tool_call", tool: "update_plan", args_summary: "{}", call: 1 });
+    frame({ type: "tool_result", tool: "update_plan", ok: true, summary: "", call: 1, plan: PLAN });
+    frame({ type: "tool_call", tool: "read_file", args_summary: '{"path":"a"}', call: 2 });
+    frame({ type: "tool_result", tool: "read_file", ok: true, summary: "", call: 2 });
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 3 });
+    frame(PUSH("p1"));
+  };
+  const row = (key: string) => document.querySelector<HTMLElement>(`[data-testid="process-step"][data-step-key="${key}"]`);
+  function Stage({ children }: { children: React.ReactNode }) {
+    return <ConversationStage send={vi.fn()} conversationId="c1" temporary onOpenConversation={vi.fn()} onOpenModelSettings={vi.fn()}>
+      {({ footer }) => <div>{children}{footer}</div>}</ConversationStage>;
+  }
+  function Live() {
+    const steps = useArslanStore((s) => s.activitySteps);
+    const runId = useArslanStore((s) => s.activeRunId);
+    return <LiveActivity steps={steps} startedAt={0} waitingSince={useArslanStore(turnWaitingSince)} runId={runId} />;
+  }
+
+  it("live: inside the plan item in progress, at the running command, keyed by the run", () => {
+    useArslanStore.setState({ activeRunId: 12 });
+    render(<Stage><Live /></Stage>);
+    planned();
+    expect(screen.getByTestId("plan-card")).toBeInTheDocument();
+    expect(row("12/call:3")!.querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    expect(screen.getByTestId("cards-end").querySelector("[data-waiting-card]")).toBeNull();
+  });
+
+  it("opened list of the recorded run: the same key, so the card sits at its step there, not at the end", async () => {
+    _resetProcessCache();
+    vi.spyOn(api, "runProcess").mockResolvedValue({ run_id: 12, status: "recording", entries: [
+      { kind: "tool", tool: "update_plan", ok: true, call: 1, args_summary: "{}", detail: { view: "plan", items: PLAN } },
+      { kind: "tool", tool: "read_file", ok: true, call: 2, args_summary: '{"path":"a"}' },
+      { kind: "tool", tool: "run_command", ok: true, call: 3, args_summary: "{}" },
+    ] } as never);
+    useArslanStore.setState({ activeRunId: 12 });
+    render(<Stage><ProcessList runId={12} live={[]} /></Stage>);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    planned();
+    expect(screen.getByTestId("plan-card")).toBeInTheDocument();
+    expect(row("12/call:3")!.querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    expect(screen.getByTestId("cards-end").querySelector("[data-waiting-card]")).toBeNull();
+  });
+
+  it("a card at a step inside a finished, folded plan item waits at the end, then moves to its step when the item opens", async () => {
+    _resetProcessCache();
+    vi.spyOn(api, "runProcess").mockResolvedValue({ run_id: 12, status: "recording", entries: [
+      { kind: "tool", tool: "update_plan", ok: true, call: 1, args_summary: "{}", detail: { view: "plan", items: [
+        { text: "Clean the build", status: "in_progress" }, { text: "Push", status: "pending" }] } },
+      { kind: "tool", tool: "run_command", ok: true, call: 2, args_summary: "{}" },
+      { kind: "tool", tool: "update_plan", ok: true, call: 3, args_summary: "{}", detail: { view: "plan", items: [
+        { text: "Clean the build", status: "done" }, { text: "Push", status: "in_progress" }] } },
+      { kind: "tool", tool: "read_file", ok: true, call: 4, args_summary: '{"path":"a"}' },
+    ] } as never);
+    useArslanStore.setState({ activeRunId: 12 });
+    render(<Stage><ProcessList runId={12} live={[]} /></Stage>);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 2 });
+    frame(PUSH("p1"));
+    expect(row("12/call:2")).toBeNull();                                          // its item is folded
+    expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    const item = screen.getAllByTestId("plan-item").find((el) => el.dataset.status === "done")!;
+    fireEvent.click(item.querySelector("button")!);
+    expect(row("12/call:2")!.querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="p1"]')).toBeNull();
+  });
+
+  // Audit of #1346 (P2): a card answered at its step in a plan turn leaves its folded row there, for every outcome, live and
+  // in the opened list, after the turn moved on (one more step), and after the approved command then failed.
+  const ANSWERS: [string, (id: string) => void, string, boolean?][] = [
+    ["approved here", (id) => { settle(); fireEvent.click(within(row("12/call:3")!).getByTestId("runcmd-run")); void id; },
+      'kit.step.approvedWith:{"scope":"kit.step.scope.once"}'],
+    ["approved here, then the command failed", (id) => { settle(); fireEvent.click(within(row("12/call:3")!).getByTestId("runcmd-run")); void id; },
+      'kit.step.approvedWith:{"scope":"kit.step.scope.once"}', true],
+    ["approved on the phone", (id) => frame({ type: "card_resolved", call_id: id, outcome: "approved", by: "phone" }), "kit.step.approvedByPhone"],
+    ["declined", (id) => frame({ type: "card_resolved", call_id: id, outcome: "declined", by: "mac" }), "kit.step.declined"],
+    ["expired", (id) => frame({ type: "card_resolved", call_id: id, outcome: "expired" }), "kit.step.expired"],
+  ];
+  it.each(ANSWERS)("%s: the step keeps the answer's folded row, live and in the opened list", async (_name, answer, words, fails) => {
+    const id = `ans-${_name.replace(/\W+/g, "-")}`;
+    useArslanStore.setState({ activeRunId: 12 });
+    const { rerender } = render(<Stage><Live /></Stage>);
+    frame({ type: "tool_call", tool: "update_plan", args_summary: "{}", call: 1 });
+    frame({ type: "tool_result", tool: "update_plan", ok: true, summary: "", call: 1, plan: PLAN });
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 3 });
+    frame(PUSH(id));
+    expect(row("12/call:3")!.querySelector("[data-mark=card]")).not.toBeNull();       // the rail's amber ring while it waits
+    answer(id);
+    frame({ type: "tool_result", tool: "run_command", ok: !fails, summary: "", call: 3 });
+    frame({ type: "tool_call", tool: "read_file", args_summary: '{"path":"a"}', call: 4 });   // the turn moves on
+    const live = row("12/call:3")!;
+    expect(live.querySelector("[data-mark=card]")).toBeNull();
+    expect(within(live).getByTestId("card-folded-result")).toHaveTextContent(words);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);                  // there, not also in the end block
+    _resetProcessCache();
+    vi.spyOn(api, "runProcess").mockResolvedValue({ run_id: 12, status: "recorded", entries: [
+      { kind: "tool", tool: "update_plan", ok: true, call: 1, args_summary: "{}", detail: { view: "plan", items: PLAN } },
+      { kind: "tool", tool: "run_command", ok: !fails, call: 3, args_summary: "{}" },
+      { kind: "tool", tool: "read_file", ok: true, call: 4, args_summary: '{"path":"a"}' },
+    ] } as never);
+    rerender(<Stage><ProcessList runId={12} live={[]} /></Stage>);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(within(row("12/call:3")!).getByTestId("card-folded-result")).toHaveTextContent(words);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);
   });
 });
