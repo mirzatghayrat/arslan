@@ -334,7 +334,7 @@ async def test_a_correction_in_the_users_words_becomes_a_lesson(execution_db, mo
         async def chat(self, *, system, user):
             class R:
                 content = ('{"new_facts": [], "practices": [{"situation": "Adding reminders", '
-                           '"advice": "AppleScript", "avoid": true}]}')
+                           '"advice": "AppleScript", "avoid": true, "kind": "correction"}]}')
             return R()
 
     async def adapter():
@@ -365,10 +365,14 @@ async def test_a_correction_in_the_users_words_becomes_a_lesson(execution_db, mo
 
 def test_practices_parse_is_bounded_and_strict():
     from server.services import turn_facts
-    content = ('{"practices": [{"situation": "a", "advice": "b"}, {"situation": "c"}, '
-               '{"situation": "d", "advice": "e", "avoid": "yes"}, {"situation": "f", "advice": "g"}]}')
+    # #1257: a practice names its kind (a correction, "remember" or a standing request); one without is not kept.
+    content = ('{"practices": [{"situation": "z", "advice": "y"}, {"situation": "a", "advice": "b", "kind": "correction"}, '
+               '{"situation": "c", "kind": "standing"}, {"situation": "x", "advice": "w", "kind": "one_off"}, '
+               '{"situation": "d", "advice": "e", "avoid": "yes", "kind": "remember"}, '
+               '{"situation": "f", "advice": "g", "kind": "standing"}]}')
     assert turn_facts.parse_practices(content) == [
-        {"situation": "a", "advice": "b", "avoid": False}, {"situation": "d", "advice": "e", "avoid": False}]
+        {"situation": "a", "advice": "b", "avoid": False, "kind": "correction"},
+        {"situation": "d", "advice": "e", "avoid": False, "kind": "remember"}]
 
 
 # -- Brain API -------------------------------------------------------------------
@@ -487,7 +491,8 @@ async def test_turn_facts_marks_a_first_message(execution_db, monkeypatch):
     class Adapter:
         async def chat(self, *, system, user):
             class R:
-                content = ('{"new_facts": [], "practices": [{"situation": "%s", "advice": "%s"}]}' % FINDER)
+                content = ('{"new_facts": [], "practices": [{"situation": "%s", "advice": "%s", '
+                           '"kind": "correction"}]}' % FINDER)
             return R()
 
     async def adapter():

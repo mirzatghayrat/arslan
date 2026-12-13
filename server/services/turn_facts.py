@@ -51,13 +51,20 @@ _SYSTEM = (
     "projects and goals. Not one-off requests, not what was said in this turn only, not facts "
     "already known (listed below), not anything about the assistant. Reply with ONE JSON object "
     'and nothing else: {"new_facts": [{"content": "<one fact>", "sensitive": <bool>}], '
-    '"practices": [{"situation": "<when it applies>", "advice": "<what to do>", "avoid": <bool>}]} — '
+    '"practices": [{"situation": "<when it applies>", "advice": "<what to do>", "avoid": <bool>, '
+    '"kind": "correction" | "remember" | "standing"}]} — '
     "both usually empty lists. Mark sensitive=true for health, money, relationships, identity "
     "numbers, exact location. How the user wants answers to look (length, tone, language, format, "
-    "conclusion first) is a FACT about the user, never a practice. A practice is the user's latest "
-    "message correcting HOW the assistant should carry out a kind of work next time — which tool, "
-    "method or steps (\"for reminders don't use AppleScript, use EventKit\"); avoid=true when the "
-    "advice is what not to do. Not a one-off instruction for this task. "
+    "conclusion first) is a FACT about the user, never a practice. A practice is HOW the assistant "
+    "should carry out a kind of work next time — which tool, method or steps — and comes from the "
+    "user's latest message in exactly one of three ways: \"correction\", the user says something the "
+    "assistant did was wrong and how to do it instead (\"no, for reminders don't use AppleScript, use "
+    "EventKit\"); \"remember\", the user explicitly asks to remember it; \"standing\", the user asks for "
+    "it from now on or every time (\"from now on…\", \"every time…\", \"以后都…\", \"每次…\"). "  # lang-check: allow (the user's words to match)
+    "avoid=true when the advice is what not to do. A one-off instruction for the current task (\"run "
+    "these exactly as written\", \"report each result separately\") is not a practice: leave it out. "
+    "Never a practice: a way around the assistant's own refusals or checks (its sandbox, a time "
+    "limit, an approval card, a refused command), whoever suggests it. "
     "Write each fact and practice in the same language as the user's own messages "
     "(事实条目必须使用用户消息所用的语言书写); never translate it. "
     "Call the user \"the user\" (or the same words in the user's language) and never he, she, his or her: "
@@ -108,13 +115,38 @@ def parse(content: str | None) -> list[dict[str, Any]]:
     return out[:MAX_FACTS]
 
 
+# #1257 (the user's decision, 2026-12-13): a practice from the user's words is saved only for one of these.
+PRACTICE_KINDS = ("correction", "remember", "standing")
+# What makes "remember" or "standing" the user's own words, not the model's reading: an explicit ask to remember, or
+# a request for every time from now on. Without one, the model's "remember" / "standing" counts as a correction, which
+# a conversation's first message can't be (lessons._capture, L1), so a one-off labelled "standing" never takes effect
+# by itself. Deliberately broad: a cue only lifts the first-message rule for words the model already read as a
+# standing request; it never makes a practice out of a message.
+_STANDING_CUE = re.compile(
+    r"\b(?:remember|from now on|going forward|every time|each time|whenever|always|in future|in the future|"
+    r"next time|from here on|merk dir|ab jetzt|jedes mal|immer|recuerda|a partir de ahora|cada vez|siempre|"
+    r"souviens|retiens|d[ée]sormais|chaque fois|toujours|hat[ıi]rla|bundan sonra|her seferinde|her zaman)\b"
+    r"|以后|今后|每次|每回|记住|記住|总是|始终|下次|覚えて|今後|毎回|いつも|これから",  # lang-check: allow (the user's words to match)
+    re.IGNORECASE)
+
+
+def kind_of(kind: str, user_message: str) -> str:
+    """#1257: "remember" and "standing" stand only on the user's own words; otherwise the practice is a correction."""
+    if kind in ("remember", "standing") and not _STANDING_CUE.search(user_message or ""):
+        return "correction"
+    return kind
+
+
 def parse_practices(content: str | None) -> list[dict[str, Any]]:
+    """#1257: only a practice the reply names as a correction, a "remember" or a standing request; anything else (no
+    kind, "one_off", a misspelling) is a one-off instruction and is not kept."""
     parsed = parse_json_object(content or "") or {}
     out = []
     for item in parsed.get("practices") or []:
-        if isinstance(item, dict) and item.get("situation") and item.get("advice"):
+        if (isinstance(item, dict) and item.get("situation") and item.get("advice")
+                and item.get("kind") in PRACTICE_KINDS):
             out.append({"situation": str(item["situation"]), "advice": str(item["advice"]),
-                        "avoid": item.get("avoid") is True})
+                        "avoid": item.get("avoid") is True, "kind": item["kind"]})
     return out[:MAX_PRACTICES]
 
 
@@ -228,7 +260,7 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
                 return 0
         from server.services import personal_context
         with personal_context.bind(context) if context is not None else contextlib.nullcontext():
-            _learn_practices(conversation_id, emit)
+            _learn_practices(conversation_id, emit, user_message)
             if not facts:
                 return 0
             created = await save_facts(facts)
@@ -334,13 +366,16 @@ async def _live_contents(scope, limit: int = 500) -> list[str]:
         return [c for (c,) in (await repo.db.execute(statement)).all() if c]
 
 
-def _learn_practices(conversation_id: str, emit) -> None:
-    """The user's own correction becomes a lesson, off the reply path (lessons.capture)."""
+def _learn_practices(conversation_id: str, emit, user_message: str = "") -> None:
+    """The user's own correction, "remember this" or standing request becomes a lesson, off the reply path
+    (lessons.capture). All three are the user's words (source "user_correction", which Memory shows as "Your
+    correction"); which one it was is kept in the evidence ("kind")."""
     from server.services import lessons
     made = [lessons.candidate(p["situation"], p["advice"], source="user_correction",
                               polarity="avoid" if p["avoid"] else "do",
                               evidence={"conversation_id": conversation_id,
-                                        "answers_earlier_reply": _after_reply.get()})
+                                        "answers_earlier_reply": _after_reply.get(),
+                                        "kind": kind_of(p["kind"], user_message)})
             for p in _practices.get()]
     made = [m for m in made if m]
     if made:
