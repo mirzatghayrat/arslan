@@ -11,6 +11,7 @@ import ScheduleGrantCard from "./ScheduleGrantCard";
 import SkillSaveCard from "./capabilities/SkillSaveCard";
 import WorkspaceWriteCard from "./WorkspaceWriteCard";
 import { AnswerGuardScope, CARD_MS, Notice, scopeToSend } from "./kit";
+import { cardDrafts } from "./kit/cardLook";
 import { CardHostsProvider, FoldedCardRow, PlacedCards, WaitingJump, useCardHosts, type PlacedCard } from "./cards/placement";
 import { recordCardEnd } from "../stores/arslanStore";
 import { useCardRecords } from "../stores/cardRecords";
@@ -87,7 +88,8 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   const scopeWords = useRef(new Map<string, string>());
   const records = useCardRecords((s) => s.records);
   const openConversation = useCardRecords((s) => s.conversationId);
-  const hosted = useCardHosts() !== null;
+  const hostsApi = useCardHosts();
+  const hosted = hostsApi !== null;
 
   // 0.1.61 §A4: the countdown is the server's own expiry (the frame's expires_at, so a reload
   // shows the time really left). A frame without one waits approvals.TIMEOUT_S like every card
@@ -142,7 +144,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     ...pendingEnrollNodes.map((n) => ({ seq: n.seq ?? 0, key: `node:${n.callId}`, callId: n.callId, render: (queue: undefined) => (
       <EnrollNodeCard callId={n.callId} name={n.name} host={n.host}
         user={n.user} fingerprints={n.fingerprints}
-        expiresAt={expires(n)} queue={queue} onHide={() => hideCard(n.callId)} onDone={() => clearPendingEnrollNode(n.callId)} />) })),
+        expiresAt={expires(n)} queue={queue} onHide={() => hideCard(n.callId)} onDone={() => { recordCardEnd(n.callId, "approved"); clearPendingEnrollNode(n.callId); }} />) })),
     ...pendingWorkspaceWrites.map((w) => ({ seq: w.seq ?? 0, key: `ws:${w.callId}`, callId: w.callId, background: w.background, render: (queue: undefined) => (
       <WorkspaceWriteCard callId={w.callId} workspace={w.workspace}
         action={w.action} path={w.path} background={w.background} noUndo={w.noUndo}
@@ -209,6 +211,9 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     };
   });
   const waiting = new Set(items.map((item) => item.callId));
+  // What was typed or ticked on a card is kept while it waits (it may be drawn again elsewhere), and dropped when it ends.
+  const waitingIds = [...waiting].sort().join(" ");
+  useEffect(() => { for (const id of [...cardDrafts.keys()]) if (!waiting.has(id)) cardDrafts.delete(id); }, [waitingIds]); // eslint-disable-line react-hooks/exhaustive-deps
   const folded = hosted ? Object.values(records)
     .filter((r) => r.outcome && !waiting.has(r.callId) && r.placedAt === "end" && r.conversationId === openConversation)
     .sort((a, b) => a.seq - b.seq) : [];
@@ -216,12 +221,14 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     {folded.map((r) => <FoldedCardRow key={r.callId} record={r} />)}
     {expiredNotice}
   </> : null;
+  // Where each card is drawn now: the off-screen line looks at the cards again whenever one is mounted somewhere else.
+  const placementKey = cards.map((c) => `${c.callId}@${c.stepKey && hostsApi?.hosts.steps.get(c.stepKey)?.length ? c.stepKey : "end"}`).join("|");
   if (!cards.length && !endExtra) return null;
   return (
     <>
       <PlacedCards cards={cards} endExtra={endExtra} />
       {/* D2: nothing floats above the composer, except this one line while a waiting card is off screen. */}
-      {hosted && cards.length ? <div className="ask-slot" data-testid="ask-slot"><WaitingJump callIds={cards.map((c) => c.callId)} /></div> : null}
+      {hosted && cards.length ? <div className="ask-slot" data-testid="ask-slot"><WaitingJump callIds={cards.map((c) => c.callId)} placement={placementKey} /></div> : null}
       {!hosted ? <span hidden data-testid="ask-slot" /> : null}
     </>
   );

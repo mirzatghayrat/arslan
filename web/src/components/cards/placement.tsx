@@ -81,7 +81,8 @@ export function useCardStepSlot(): (info: StepSlotInfo) => ReactNode {
 
 /** The step keys a card waits at. A card is waiting while it has a record without an end. */
 function useWaitingStepKeys(records: Record<string, CardRecord>): Set<string> {
-  const keys = Object.values(records).flatMap((r) => (r.stepKey && !r.outcome ? [r.stepKey] : [])).sort().join("\n");
+  // Not one that left this window with no end known here (dropped on a reconnect, another conversation opened).
+  const keys = Object.values(records).flatMap((r) => (r.stepKey && !r.outcome && !r.gone ? [r.stepKey] : [])).sort().join("\n");
   return useMemo(() => new Set(keys ? keys.split("\n") : []), [keys]);
 }
 
@@ -124,10 +125,51 @@ export function PlacedCards({ cards, endExtra }: { cards: PlacedCard[]; endExtra
   const endRef = useRef<HTMLElement | null>(null);
   endRef.current = api?.hosts.end?.el ?? null;
   useScrollHold(endRef, own);
+  // Each card's own element, to see where it is on screen.
+  const els = useRef(new Map<string, HTMLElement>());
+  const keep = (callId: string) => (el: HTMLElement | null) => { if (el) els.current.set(callId, el); else els.current.delete(callId); };
+  // P2 (review): a card pushed down or up by what changes above it (a reply streaming in while the conversation is scrolled up) moved
+  // under the pointer as surely as one that came up the list: every frame while cards wait, a card whose place on screen changed holds
+  // them all for 500 ms. A scroll moves them too, and holds them as a scroll does.
+  const ids = cards.map((c) => c.callId).join(" ");
+  useEffect(() => {
+    if (!ids || typeof requestAnimationFrame === "undefined") return;
+    const last = new Map<string, number>();
+    let frame = requestAnimationFrame(function look() {
+      for (const [id, el] of els.current) {
+        const top = el.getBoundingClientRect().top;
+        const was = last.get(id);
+        if (was !== undefined && Math.abs(top - was) >= 1) own.hold();
+        last.set(id, top);
+      }
+      frame = requestAnimationFrame(look);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ids, own]);
+  // P1 (review, the owner's rule): what is not wholly on screen can be looked at, not allowed. The keys ask first; a key aimed at a
+  // card that is partly hidden scrolls it into view (a move: held again) and does nothing else.
+  const inView = useCallback((callId: string) => {
+    const el = els.current.get(callId);
+    if (!el) return true;
+    const r = el.getBoundingClientRect();
+    if (!r.width && !r.height) return true;                  // not laid out (a test page): nothing to tell
+    let top = 0, bottom = window.innerHeight;
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const o = getComputedStyle(p).overflowY;
+      if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight) {
+        const b = p.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); break;
+      }
+    }
+    return r.top >= top - 1 && r.bottom <= bottom + 1;
+  }, []);
+  const reveal = useCallback((callId: string) => {
+    els.current.get(callId)?.scrollIntoView?.({ block: "nearest" });
+    own.hold();
+  }, [own]);
   const draw = (card: PlacedCard) => (
-    <div key={card.key} data-waiting-card={card.callId} className="w-full">
+    <div key={card.key} ref={keep(card.callId)} data-waiting-card={card.callId} className="w-full">
       <CardLookScope value={{ look: "step", keys: card.keys, callId: card.callId, tag: card.tag, noteScope: card.noteScope,
-        noteTitle: card.noteTitle }}>
+        noteTitle: card.noteTitle, inView: () => inView(card.callId), reveal: () => reveal(card.callId) }}>
         {card.node}
       </CardLookScope>
     </div>
@@ -164,7 +206,7 @@ export function FoldedCardRow({ record }: { record: CardRecord }) {
 }
 
 /** D2: when a waiting card is off screen, one line above the composer: "有 N 步在等你确认"; a click scrolls to the oldest. */
-export function WaitingJump({ callIds }: { callIds: string[] }) {
+export function WaitingJump({ callIds, placement }: { callIds: string[]; placement?: string }) {
   const { t } = useTranslation();
   const [off, setOff] = useState<string[]>([]);
   const ids = callIds.join(" ");
@@ -177,7 +219,7 @@ export function WaitingJump({ callIds }: { callIds: string[] }) {
     });
     document.querySelectorAll<HTMLElement>("[data-waiting-card]").forEach((el) => io.observe(el));
     return () => io.disconnect();
-  }, [ids]);
+  }, [ids, placement]);                // a card mounted somewhere else is a new element: look at it again
   const shown = off.filter((id) => callIds.includes(id));
   if (!shown.length) return null;
   const toOldest = () => [...document.querySelectorAll<HTMLElement>("[data-waiting-card]")]

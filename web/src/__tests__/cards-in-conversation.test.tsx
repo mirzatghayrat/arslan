@@ -25,10 +25,11 @@ const state = () => useArslanStore.getState();
 function Steps({ shown = true }: { shown?: boolean }) {
   const slot = useCardStepSlot();
   const steps = useArslanStore((s) => s.activitySteps);
+  const run = useArslanStore((s) => s.activeRunId);
   if (!shown) return null;
   return <div data-testid="steps">{steps.map((s, i) => s.kind === "note" ? null : (
-    <div key={i} data-testid={`step-${stepKeyOf(steps, i)}`}>
-      {s.tool}{slot({ stepKey: stepKeyOf(steps, i), tool: s.tool, status: s.status, where: "live" })}
+    <div key={i} data-testid={`step-${stepKeyOf(steps, i, run)}`}>
+      {s.tool}{slot({ stepKey: stepKeyOf(steps, i, run), tool: s.tool, status: s.status, where: "live" })}
     </div>))}</div>;
 }
 function Stage({ send = vi.fn(), steps = true }: { send?: (f: Record<string, unknown>) => void; steps?: boolean }) {
@@ -48,7 +49,7 @@ describe("D1: where a card is drawn", () => {
     render(<Stage />);
     toolCall();
     frame(PUSH("p1"));
-    expect(within(screen.getByTestId("step-i:0")).getByTestId("runcmd-card")).toBeInTheDocument();
+    expect(within(screen.getByTestId("step-live/i:0")).getByTestId("runcmd-card")).toBeInTheDocument();
     expect(endBlock().queryByTestId("runcmd-card")).toBeNull();
   });
 
@@ -58,7 +59,7 @@ describe("D1: where a card is drawn", () => {
     frame(PUSH("job", { background: true }));
     toolCall();                                                          // two running now: which one asked is not certain
     frame(PUSH("two"));
-    expect(screen.getByTestId("step-i:0")).not.toHaveTextContent("git push");
+    expect(screen.getByTestId("step-live/i:0")).not.toHaveTextContent("git push");
     const end = screen.getByTestId("cards-end");
     expect([...end.querySelectorAll<HTMLElement>("[data-waiting-card]")].map((el) => el.dataset.waitingCard)).toEqual(["job", "two"]);
     expect(within(end.querySelector<HTMLElement>('[data-waiting-card="job"]')!).getByTestId("ask-step-tag")).toHaveTextContent("kit.step.fromJob");
@@ -70,8 +71,8 @@ describe("D1: where a card is drawn", () => {
     toolCall(); frame(PUSH("p1"));
     frame({ type: "tool_result", tool: "run_command", ok: true, summary: "" });
     toolCall(); frame(PUSH("p2"));
-    expect(screen.getByTestId("step-i:0").querySelector('[data-waiting-card="p1"]')).not.toBeNull();
-    expect(screen.getByTestId("step-i:1").querySelector('[data-waiting-card="p2"]')).not.toBeNull();
+    expect(screen.getByTestId("step-live/i:0").querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    expect(screen.getByTestId("step-live/i:1").querySelector('[data-waiting-card="p2"]')).not.toBeNull();
   });
 
   it("moving into the step list counts as moving: 500 ms after it lands at its step nothing answers it", () => {
@@ -81,7 +82,7 @@ describe("D1: where a card is drawn", () => {
     expect(endBlock().getByTestId("runcmd-card")).toBeInTheDocument();
     settle();
     rerender(<Stage send={send} steps />);                               // the list opens: the card moves to its step
-    const run = () => fireEvent.click(within(screen.getByTestId("step-i:0")).getByTestId("runcmd-run"));
+    const run = () => fireEvent.click(within(screen.getByTestId("step-live/i:0")).getByTestId("runcmd-run"));
     run();
     expect(send).not.toHaveBeenCalled();
     settle();
@@ -175,5 +176,75 @@ describe("D6: after the answer the card folds into one row, from the record", ()
     expect(state().activitySteps[0].confirmed).toBe(true);
     expect(useCardRecords.getState().records.p1).toMatchObject({ outcome: "approved", scopeText: "kit.step.scope.once", placedAt: "step" });
     expect(screen.queryByTestId("card-folded")).toBeNull();
+  });
+});
+
+describe("review P1/P2: a card is answered only where it is seen, and holds when it moves", () => {
+  const rect = (top: number, height = 120) => ({ top, bottom: top + height, left: 0, right: 600, width: 600, height, x: 0, y: top, toJSON: () => ({}) });
+  const placeAt = (callId: string, top: () => number) => {
+    const el = document.querySelector<HTMLElement>(`[data-waiting-card="${callId}"]`)!;
+    el.getBoundingClientRect = () => rect(top()) as DOMRect;
+    return el;
+  };
+
+  it("⌘⏎ / esc on an oldest card not wholly on screen scroll it into view and answer nothing; seen, after the hold, they answer", () => {
+    const send = vi.fn();
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    render(<Stage send={send} />);
+    toolCall(); frame(PUSH("p1"));
+    let top = window.innerHeight - 40;                                    // its lower part is below the window
+    placeAt("p1", () => top);
+    settle();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(send).not.toHaveBeenCalled();
+    expect(scrolled).toHaveBeenCalled();
+    top = 100;                                                            // now wholly in view (it moved: held again)
+    act(() => { vi.advanceTimersByTime(50); });
+    settle();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(send).toHaveBeenCalledWith({ type: "cancel_run_command", call_id: "p1" });
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it("the key hints are drawn on the oldest card only", () => {
+    render(<Stage />);
+    frame(PUSH("end", { background: true }));
+    toolCall(); frame(PUSH("step"));
+    const card = (id: string) => within(document.querySelector<HTMLElement>(`[data-waiting-card="${id}"]`)!);
+    expect(card("end").getByTestId("runcmd-cancel")).toHaveTextContent("esc");
+    expect(card("step").getByTestId("runcmd-cancel")).not.toHaveTextContent("esc");
+  });
+
+  it("a card pushed down by what streams in above it is held for 500 ms, as one that moved up the list", () => {
+    const send = vi.fn();
+    render(<Stage send={send} />);
+    toolCall(); frame(PUSH("p1"));
+    let top = 200;
+    placeAt("p1", () => top);
+    act(() => { vi.advanceTimersByTime(50); });                            // a few frames: it stays put
+    settle();
+    top = 260;                                                            // a reply streams in above it
+    act(() => { vi.advanceTimersByTime(50); });
+    const run = () => fireEvent.click(within(screen.getByTestId("step-live/i:0")).getByTestId("runcmd-run"));
+    run();
+    expect(send).not.toHaveBeenCalled();
+    settle();
+    run();
+    expect(send).toHaveBeenCalledWith({ type: "confirm_run_command", call_id: "p1", scope: "once" });
+  });
+
+  it("the off-screen line looks again at a card mounted somewhere else", () => {
+    const observed: Element[] = [];
+    vi.stubGlobal("IntersectionObserver", class { observe(el: Element) { observed.push(el); } disconnect() {} });
+    const { rerender } = render(<Stage steps={false} />);
+    toolCall(); frame(PUSH("p1"));
+    const first = document.querySelector('[data-waiting-card="p1"]');
+    expect(observed).toContain(first);
+    rerender(<Stage steps />);                                            // it moves to its step: a new element
+    const second = document.querySelector('[data-waiting-card="p1"]');
+    expect(second).not.toBe(first);
+    expect(observed).toContain(second);
   });
 });
