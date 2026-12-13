@@ -437,6 +437,29 @@ describe("a turn that keeps a plan: the card sits at its step there too (audit o
     expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="p1"]')).toBeNull();
   });
 
+  it("a card answered in the end block (its item was folded) keeps its one row there when the item opens", async () => {
+    _resetProcessCache();
+    vi.spyOn(api, "runProcess").mockResolvedValue({ run_id: 12, status: "recording", entries: [
+      { kind: "tool", tool: "update_plan", ok: true, call: 1, args_summary: "{}", detail: { view: "plan", items: [
+        { text: "Clean the build", status: "in_progress" }, { text: "Push", status: "pending" }] } },
+      { kind: "tool", tool: "run_command", ok: true, call: 2, args_summary: "{}" },
+      { kind: "tool", tool: "update_plan", ok: true, call: 3, args_summary: "{}", detail: { view: "plan", items: [
+        { text: "Clean the build", status: "done" }, { text: "Push", status: "in_progress" }] } },
+    ] } as never);
+    useArslanStore.setState({ activeRunId: 12 });
+    render(<Stage><ProcessList runId={12} live={[]} /></Stage>);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 2 });
+    frame(PUSH("endp"));
+    frame({ type: "card_resolved", call_id: "endp", outcome: "declined", by: "mac" });
+    expect(useCardRecords.getState().records.endp.placedAt).toBe("end");
+    const item = screen.getAllByTestId("plan-item").find((el) => el.dataset.status === "done")!;
+    fireEvent.click(item.querySelector("button")!);
+    expect(row("12/call:2")).not.toBeNull();
+    expect(screen.getAllByTestId("card-folded")).toHaveLength(1);
+    expect(within(row("12/call:2")!).queryByTestId("card-folded")).toBeNull();
+  });
+
   // Audit of #1346 (P2): a card answered at its step in a plan turn leaves its folded row there, for every outcome, live and
   // in the opened list, after the turn moved on (one more step), and after the approved command then failed.
   const ANSWERS: [string, (id: string) => void, string, boolean?][] = [
@@ -474,5 +497,62 @@ describe("a turn that keeps a plan: the card sits at its step there too (audit o
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(within(row("12/call:3")!).getByTestId("card-folded-result")).toHaveTextContent(words);
     expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);
+  });
+});
+
+describe("a plain turn's step keeps the answered card's folded row (owner 12-14 wording, U1 follow-up)", () => {
+  const row = (key: string) => document.querySelector<HTMLElement>(`[data-testid="process-step"][data-step-key="${key}"]`);
+  function List() {
+    const steps = useArslanStore((s) => s.activitySteps);
+    const runId = useArslanStore((s) => s.activeRunId);
+    return <Timeline entries={fromSteps(steps)} runKey={runKeyOf(runId)} />;
+  }
+  function Stage({ children }: { children: React.ReactNode }) {
+    return <ConversationStage send={vi.fn()} conversationId="c1" temporary onOpenConversation={vi.fn()} onOpenModelSettings={vi.fn()}>
+      {({ footer }) => <div>{children}{footer}</div>}</ConversationStage>;
+  }
+  const ANSWERS: [string, (id: string) => void, string, "ok" | "error" | "refused"][] = [
+    ["approved here", () => { settle(); fireEvent.click(within(row("12/call:3")!).getByTestId("runcmd-run")); },
+      'kit.step.approvedWith:{"scope":"kit.step.scope.once"}', "ok"],
+    ["approved here, then the command failed", () => { settle(); fireEvent.click(within(row("12/call:3")!).getByTestId("runcmd-run")); },
+      'kit.step.approvedWith:{"scope":"kit.step.scope.once"}', "error"],
+    ["approved on the phone", (id) => frame({ type: "card_resolved", call_id: id, outcome: "approved", by: "phone" }), "kit.step.approvedByPhone", "ok"],
+    ["declined on the phone", (id) => frame({ type: "card_resolved", call_id: id, outcome: "declined", by: "phone" }), "kit.step.declinedByPhone", "refused"],
+    ["declined", (id) => frame({ type: "card_resolved", call_id: id, outcome: "declined", by: "mac" }), "kit.step.declined", "refused"],
+    ["expired", (id) => frame({ type: "card_resolved", call_id: id, outcome: "expired" }), "kit.step.expired", "refused"],
+  ];
+  it.each(ANSWERS)("%s: the step's row says how it ended, once, and its tag doesn't repeat it", (name, answer, words, ended) => {
+    const id = `plain-${name.replace(/\W+/g, "-")}`;
+    useArslanStore.setState({ activeRunId: 12 });
+    render(<Stage><List /></Stage>);
+    frame({ type: "tool_call", tool: "read_file", args_summary: '{"path":"a"}', call: 2 });
+    frame({ type: "tool_result", tool: "read_file", ok: true, summary: "", call: 2 });
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 3 });
+    frame(PUSH(id));
+    expect(within(row("12/call:3")!).queryByTestId("card-folded")).toBeNull();     // waiting: no row yet (never "expired")
+    answer(id);
+    frame({ type: "tool_result", tool: "run_command", ok: ended === "ok", summary: "", call: 3,
+      ...(ended === "refused" ? { refused: "declined" } : {}) });
+    frame({ type: "tool_call", tool: "read_file", args_summary: '{"path":"b"}', call: 4 });   // the turn moves on
+    const step = row("12/call:3")!;
+    expect(within(step).getByTestId("card-folded-result")).toHaveTextContent(words);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);                   // not also in the end block
+    const tag = within(step).getByTestId("step-tag").textContent ?? "";
+    expect(tag).not.toContain("process.ra_tagConfirmed");                            // the row says it, with its scope
+    expect(tag).not.toContain("process.stepRefused");                                // the row says why it didn't run
+    if (ended === "error") expect(tag).toContain("process.ra_tagFailed");           // it ran and failed: both are true
+    if (ended === "refused") expect(tag).toBe("");                                   // it never ran: the row says why
+    expect(step).toHaveAttribute("data-state", ended === "ok" ? "ok" : "error");     // a step that didn't run is never green
+  });
+
+  it("the latest card that ended at a step is the one its row tells", () => {
+    useArslanStore.setState({ activeRunId: 12 });
+    render(<Stage><List /></Stage>);
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 3 });
+    frame(PUSH("first"));
+    frame({ type: "card_resolved", call_id: "first", outcome: "declined", by: "mac" });
+    frame(PUSH("second"));
+    frame({ type: "card_resolved", call_id: "second", outcome: "approved", by: "phone" });
+    expect(within(row("12/call:3")!).getAllByTestId("card-folded-result").map((r) => r.textContent)).toEqual(["kit.step.approvedByPhone"]);
   });
 });

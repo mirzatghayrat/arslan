@@ -243,14 +243,19 @@ export function PlanStepSlots({ entries, runKey, where, children }: {
   rowKeys(entries, runKey).forEach((k, i) => { if (k) keys.set(entries[i], k); });
   return <PlanStepKeys.Provider value={{ keys, where }}>{children}</PlanStepKeys.Provider>;
 }
-/** The card that ended at this step (it was drawn here, so the end block keeps no row for it): the latest one. */
-function answeredAt(records: Record<string, CardRecord>, stepKey: string | undefined): CardRecord | undefined {
+/** The card that ended at this step, for its folded row (U2's FoldedCardRow, the owner's 12-14 wording): the latest one that
+ *  ended and was drawn here. One drawn in the end block keeps its row there (never two rows); one still waiting has none. */
+export function answeredAt(records: Record<string, CardRecord>, stepKey: string | undefined): CardRecord | undefined {
   if (!stepKey) return undefined;
   let last: CardRecord | undefined;
   for (const r of Object.values(records)) {
     if (r.stepKey === stepKey && r.outcome && r.placedAt === "step" && (!last || r.seq > last.seq)) last = r;
   }
   return last;
+}
+/** Every step row's answered card (the rail's RailStep and a plan turn's StepLine): one helper for both. */
+export function useAnsweredAt(stepKey: string | undefined): CardRecord | undefined {
+  return useCardRecords((s) => answeredAt(s.records, stepKey));
 }
 
 /** One step line; finished ones open to their detail. */
@@ -263,7 +268,7 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
   // and once it ended, U2's folded row for it (its words from the record), as the end block would have drawn it.
   const slot = useStepSlot({ stepKey: stepKey ?? "", tool: entry.tool, status: entry.status, where: plan?.where ?? "list" });
   const card = plan && stepKey ? slot : null;
-  const answered = useCardRecords((s) => answeredAt(s.records, plan ? stepKey : undefined));
+  const answered = useAnsweredAt(plan ? stepKey : undefined);
   return (
     <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey} data-state={card ? "card" : undefined}>
       <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? !!open : undefined}
@@ -365,12 +370,16 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
 }) {
   const { t } = useTranslation();
   const card = useStepSlot({ stepKey, tool: entry.tool, status: entry.status, where });
+  const answered = useAnsweredAt(stepKey);
   const walled = sandboxStopped(entry);
-  const failed = entry.status === "error" && !walled;
-  const confirmed = entry.status === "ok" && (entry.confirmed || entry.waitMs != null);
+  // A card answered here says how it ended on its own row (with its scope), so the tag repeats neither the yes nor the
+  // "didn't run" a No or no answer caused; a command that ran after a yes and then failed still says it failed.
+  const refusedByCard = !!answered && answered.outcome !== "approved" && entry.status === "error";
+  const failed = entry.status === "error" && !walled && !refusedByCard;
+  const confirmed = !answered && entry.status === "ok" && (entry.confirmed || entry.waitMs != null);
   const reason = failReason(entry, t);
   const canOpen = !!entry.detail;
-  const tone = card ? "card" : walled ? "sandbox" : failed ? "error" : entry.status === "running" ? "running" : "ok";
+  const tone = card ? "card" : walled ? "sandbox" : failed || refusedByCard ? "error" : entry.status === "running" ? "running" : "ok";
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey} data-state={tone}>
@@ -391,6 +400,7 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
       {open && entry.detail && (entry.detail.view === "command" ? <CommandBox detail={entry.detail} />
         : <div className={`${box} font-sans`} data-testid="step-box"><StepDetailView detail={entry.detail} raw={entry.raw} /></div>)}
       {card}
+      {answered && <FoldedCardRow record={answered} />}
     </div>
   );
 }
