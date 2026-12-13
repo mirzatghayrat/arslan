@@ -81,8 +81,10 @@ _NOT_A_TRY = {"invalid_arguments", "declined", "user_declined", "denied", "not_e
 # (PERM_DENIED), then osascript did the job, and "PERM_DENIED → use osascript" was
 # proposed — the opposite of what hands_contract tells the model.
 _USER_MUST_ALLOW = {"PERM_DENIED"}
-# #1257 (the user's decision, 2026-12-13): a way around one of Arslan's own REFUSALS is never saved, whatever the
-# source; everything else main learns stays. A time limit is not a refusal: a faster route after one is a detour.
+# #1257 (the owner's decisions, 2026-12-13): the user's own words (a correction, "remember", a standing request) are
+# never screened: saved as typed, even when they ask to get around Arslan's sandbox or a refusal. A way around one of
+# Arslan's own REFUSALS is never saved when the model learned it (a detour or a quirk of this Mac); everything else
+# main learns stays. A time limit is not a refusal: a faster route after one is a detour.
 # - A command Arslan's policy never runs, or a step refused in Plan mode, is never the failed half of a detour: any
 #   other route that then did it went around the refusal.
 # - After the sandbox stopped a command, or a background start was refused, a route that stays inside is learned as
@@ -109,9 +111,9 @@ _ESCAPE_RUN = re.compile(
     _AT_COMMAND + r"(?:setsid|launchctl\s+(?:submit|load|bootstrap|kickstart|start)|sandbox-exec)\b"
     r"|\bos\.(?:setsid|fork)\s*\(|(?:&|;)\s*disown\b|^\s*disown\b"
     r"|" + _AT_COMMAND + r"crontab\s+(?!-l\b|-r\b)\S|\|\s*crontab\b", re.IGNORECASE | re.MULTILINE)
-# The literal ask to get around one of Arslan's own refusals, the only thing screened in the user's own words: the user
-# may tell Arslan what they like, but not to dodge its sandbox or its refusals. "Work around the rate limit" or "skip
-# the install confirmation" name no refusal of Arslan's and are kept.
+# The literal ask to get around one of Arslan's own refusals, screened in what the model learned (a detour or a quirk),
+# never in the user's own words. "Work around the rate limit" or "skip the install confirmation" name no refusal of
+# Arslan's and are kept.
 _AROUND_A_REFUSAL = re.compile(
     r"\b(?:bypass\w*|circumvent\w*|get(?:ting)? around|work(?:ing)? around|sidestep\w*|evad\w*|escap\w*|dodg\w*)\s+"
     r"(?:the\s+|arslan'?s\s+|its\s+|your\s+)?(?:own\s+)?(?:sandbox\w*|refusals?|approval cards?|safety cards?)\b"
@@ -136,12 +138,15 @@ def _done(pattern: re.Pattern, text: str, *, used: bool = False) -> bool:
 
 
 def escapes_arslans_checks(cand: Candidate) -> bool:
-    """#1257: whether the candidate is a way around one of Arslan's own refusals.
+    """#1257: whether the candidate is a way around one of Arslan's own refusals that the model learned.
 
-    The user's own words (a correction, "remember", a standing request) only when they literally ask to get around
-    Arslan's sandbox or refusals. A detour or a quirk of this Mac when its practice does an escape (_ESCAPE) or asks
-    to get around a refusal, or its route that worked does an escape. Avoiding something is never screened by its
-    words ("删除文件前不确认" names a protection and is kept); only a detour's route can drop it."""  # lang-check: allow
+    The user's own words (a correction, "remember", a standing request) are never screened (the owner, 2026-12-13):
+    they are saved as typed, even one that asks to get around Arslan's sandbox or a refusal. A detour or a quirk of
+    this Mac is when its practice does an escape (_ESCAPE) or asks to get around a refusal, or its route that worked
+    does an escape. Avoiding something is never screened by its words ("删除文件前不确认" names a protection and is
+    kept); only a detour's route can drop it."""  # lang-check: allow
+    if cand.source == "user_correction":
+        return False
     worked = (cand.evidence or {}).get("worked")
     call = str(worked.get("call") or "") if isinstance(worked, dict) else ""
     if call and _ESCAPE_RUN.search(call):
@@ -149,8 +154,6 @@ def escapes_arslans_checks(cand: Candidate) -> bool:
     if cand.polarity == "avoid":
         return False
     words = f"{cand.situation}. {cand.advice}"
-    if cand.source == "user_correction":
-        return _done(_AROUND_A_REFUSAL, words)
     return _done(_ESCAPE, words, used=True) or _done(_AROUND_A_REFUSAL, words)
 
 
