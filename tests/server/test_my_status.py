@@ -64,7 +64,12 @@ ASKS, FULL = self_status.OUTSIDE["asks"], self_status.OUTSIDE["full_access"]
     ("false", "ask_risky", "true", {"command_sandbox": "off", "approvals": "every command asks", "local_network_scan": "on",
                                     "commands_outside_sandbox": self_status.OUTSIDE["off"]}),
     (None, "full_access", None, {"command_sandbox": "on", "local_network_scan": "off", "commands_outside_sandbox": FULL,
-                                 "approvals": "full access: only money, sending, the network and the hard rules ask"}),
+                                 "approvals": "full access: most commands run whatever their rules; money, launchctl, "
+                                              "deletes it can't place inside the working folder, open, crontab and login items, AppleScript and "
+                                              "Shortcuts, credential "
+                                              "files, outside the sandbox files that run later and unreadable "
+                                              "commands, Hands' sending, sites, the network after outside content "
+                                              "and the hard rules ask"}),
 ])
 async def test_the_safety_settings_are_the_stored_ones(client, monkeypatch, tmp_path, sandbox, policy, lan, expected):
     from server.services import command_sandbox, settings_service

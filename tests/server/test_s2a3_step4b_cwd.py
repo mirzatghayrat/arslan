@@ -100,9 +100,11 @@ async def test_a_change_of_folder_out_of_the_working_folder_asks_delete_outside(
     assert approvals.CARD_FOLDER.get() is None                   # set only while the card is decided
 
 
-async def test_under_full_access_the_outside_card_still_asks_delete_outside(folders, execution_db, monkeypatch):
-    """S5a (#893 review 1): full access answers an outside card only where the card's own rules, read from the working
-    folder, have no layer ② rule. The same change of folder out of it, asked to run outside, is still the user's."""
+async def test_under_full_access_the_outside_card_keeps_a_delete_whose_target_is_a_variable(
+        folders, execution_db, monkeypatch):
+    """S5a (#893 review 1) read an outside card's rules from the working folder; #1266 row 4 has Full access answer
+    them, but audit P1 keeps the card for a delete whose target holds a variable (`"$DIR"/*` with DIR unset is `/*`),
+    as Claude Code keeps its prompt for a "dangerous rm operation not ruled out"."""
     work, elsewhere = folders
     _work_folder(monkeypatch, work)
 
@@ -128,8 +130,8 @@ async def test_under_full_access_the_outside_card_still_asks_delete_outside(fold
                     confirm_command=command_confirm.Confirmations("c1").command, conversation_id="c1"))
     finally:
         untrusted.end_turn(turn)
-    assert isinstance(result, dict) and result["ok"] is False, result        # a card, answered no: not a run
-    assert len(frames) == 1 and "delete-outside" in frames[0]["rules"], frames
+    # #1266 row 4, audit P1: the card is asked (and answered no here), not the mode's to answer
+    assert isinstance(result, dict) and result.get("executed") is False and len(frames) == 1, (result, frames)
 
 
 async def test_the_card_frame_keys_are_unchanged(folders, risky_with_grant, shown, monkeypatch):
