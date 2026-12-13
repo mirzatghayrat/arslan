@@ -120,8 +120,8 @@ trust decisions; see THIRD_PARTY_NOTICES.md and docs/RELIABILITY.md.
 | Source | SHA-256 |
 | --- | --- |
 | `server/registry/executors.py` | `2ff46907719f686f074bd3b2cd1347cbeae7c500c061451f08eff9437d286280` |
-| `server/registry/file_tools.py` | `f840cc7c8baf15ebbd5adf71105f1c2a2805bce5eecb6bea227520870d0ab7c2` |
-| `server/registry/hands_tools.py` | `2faf2fcc5a9a693c0d97fb31a13fc7579ed060908115a321574c18b7cb9bc478` |
+| `server/registry/file_tools.py` | `11811b359f12c78d9969595c4c2174c43fef6740f6ce6aff5e43b2b50b6e466d` |
+| `server/registry/hands_tools.py` | `bc6eb1b9e0848ba96cd329053f52378e73a7856eb17e365057bb508e48ba47a1` |
 | `server/registry/lan_tools.py` | `34778593e80f8276d545f4ab569803a208a290d5fe4e8d52402f7a876b6f63b1` |
 | `server/registry/memory_executors.py` | `28d7d62543e613f3c8b3bb3e298b8ebef0e4a1a58039ddc3a73cb3aaab96b737` |
 | `server/registry/schedule_tools.py` | `cfb8f9cf239682ad8e9da2c6963c81a59c7d02fe1566d2d53f2e17af86070736` |
