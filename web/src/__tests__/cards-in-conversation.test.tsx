@@ -279,6 +279,13 @@ describe("an enrol card's end is recorded as it ended", () => {
     expect(state().activitySteps[0].confirmed).toBeFalsy();
   });
 
+  it("a background job's enrol card sits at the end with the 'from a job' tag", () => {
+    render(<Stage />);
+    toolCall(); frame({ ...ENROL, call_id: "jn", background: true });
+    const card = screen.getByTestId("cards-end").querySelector<HTMLElement>('[data-waiting-card="jn"]')!;
+    expect(within(card).getByTestId("ask-step-tag")).toHaveTextContent("kit.step.fromJob");
+  });
+
   it("an enrol card hidden while it works no longer waits at its step (it may then fail with nowhere to show it)", () => {
     render(<Stage />);
     toolCall(); frame(ENROL);

@@ -141,7 +141,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
         expiresAt={expires(c)} queue={queue}
         onConfirm={(callId, scope) => { yes('confirm_run_command', callId, c, scope); clearPendingCommand(c.callId); }}
         onCancel={(callId, note) => { no('cancel_run_command', callId, note); clearPendingCommand(c.callId); }} />) })),
-    ...pendingEnrollNodes.map((n) => ({ seq: n.seq ?? 0, key: `node:${n.callId}`, callId: n.callId, render: (queue: undefined) => (
+    ...pendingEnrollNodes.map((n) => ({ seq: n.seq ?? 0, key: `node:${n.callId}`, callId: n.callId, background: n.background, render: (queue: undefined) => (
       <EnrollNodeCard callId={n.callId} name={n.name} host={n.host}
         user={n.user} fingerprints={n.fingerprints}
         expiresAt={expires(n)} queue={queue} onHide={() => { hideCard(n.callId); useCardRecords.getState().gone([n.callId]); }}

@@ -54,8 +54,7 @@ export function stepKeyOf(steps: ToolStep[], index: number, runId: number | null
 export function stepAtKey(steps: ToolStep[], key: string): number {
   const run = key.slice(0, key.lastIndexOf("/"));
   let toolIndex = -1;
-  const keyOf = (s: ToolStep & { call?: number }, i: number) => (typeof s.call === "number" ? `${run}/call:${s.call}` : `${run}/i:${i}`);
-  return steps.findIndex((s) => s.kind !== "note" && keyOf(s, ++toolIndex) === key);
+  return steps.findIndex((s) => s.kind !== "note" && rowStepKey(s, ++toolIndex, run) === key);   // the one key builder
 }
 
 /** The step a card that arrives now belongs to: exactly one tool step running, or null (never a guess between several). */
