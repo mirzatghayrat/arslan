@@ -33,6 +33,27 @@ _HEARTBEAT_INTERVAL_S = 30
 # said "Interrupted" while the server was working — run 160). Module-level so tests can shrink it.
 _WORKING_BEAT_S = 15
 
+def _window_copy_after(pending, decision: dict, *, mine: int, typed: bool, stopped: bool) -> str | None:
+    """What becomes of a window's own card once one of its waits there is done (`approvals.close_card` already ran):
+    "share" it, "close" this window's copy (`card_resolved`), or None (leave it as it is). `mine` is how many of this
+    window's own asks still wait on it."""
+    if not pending.private:
+        return None
+    if not pending.future.done() and pending.waiters > mine and approvals.remaining(pending) > 0:
+        # Someone else still waits on this window's own card (an identical ask from a job): it must not vanish with
+        # this window's copy (the turn ended, a message was typed). Everyone sees it now, as on #154, unless its time
+        # is up: the others' wait ends with it, and a card is never shown as it expires.
+        return "share"
+    if decision["by"] in approvals.SOURCES or typed:
+        return "close"             # answered from the Inbox or the island, or by typing: close this window's copy
+    if stopped and pending.call_id not in approvals.known_ids():
+        # #1260: Stop ended the turn while the card waited and nothing waits on it any more: its buttons must not stay
+        # live in the window (an answer to it would reach no turn). One still registered (another ask of this window
+        # waits on it) stays.
+        return "close"
+    return None
+
+
 # 0.1.59: one turn at a time per conversation. A message that arrives while another turn runs —
 # on the same socket or another window's — waits here and runs next ("queued"), instead of
 # starting a second turn that the task layer refuses as a conflict (and the message is lost).
@@ -441,6 +462,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         typed = loop.create_future()
         typed_while_waiting.setdefault(pending.call_id, []).append(typed)
         watching = asyncio.ensure_future(gone.wait())
+        stopped = False
         try:
             if joined and broadcast and pending.private:
                 pending.private = False            # a phone turn's ask: everyone must see the card
@@ -468,6 +490,9 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                         continue
                     await asyncio.wait({pending.future, watching, typed}, timeout=deadline - loop.time(),
                                        return_when=asyncio.FIRST_COMPLETED)
+        except asyncio.CancelledError:
+            stopped = True                     # #1260: Stop (or shutdown) ended the turn while the card waited
+            raise
         finally:
             watching.cancel()
             my_cards[pending.call_id] -= 1
@@ -483,17 +508,12 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                 # with the message; the card stays the job's.
                 decision = {"approved": False, "remember": False, "scope": None,
                             "note": str(typed.result()[0]).strip()[:500], "by": typed.result()[2]}
-            if (pending.private and not pending.future.done()
-                    and pending.waiters > my_cards.get(pending.call_id, 0)
-                    and approvals.remaining(pending) > 0):
-                # Someone else still waits on this window's own card (an identical ask from a
-                # job): it must not vanish with this window's copy (the turn ended, a message was
-                # typed). Everyone sees it now, as on #154 — unless its time is up: the others'
-                # wait ends with it, and a card is never shown as it expires.
+            after = _window_copy_after(pending, decision, mine=my_cards.get(pending.call_id, 0),
+                                       typed=typed.done(), stopped=stopped)
+            if after == "share":
                 pending.private = False
                 emit(pending.frame)
-            elif pending.private and (decision["by"] in approvals.SOURCES or typed.done()):
-                # Answered from the Inbox or the island, or by typing: close this window's copy.
+            elif after == "close":
                 try:
                     await ws.send_json(protocol.card_resolved(pending.call_id,
                                                               "approved" if decision["approved"] else "declined",
@@ -634,6 +654,16 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                 continue
             if msg_type in approvals.ANSWERS and data.get("source") == "phone":
                 continue    # the phone answered a card the Mac had already decided; it got card_resolved
+            if msg_type in approvals.ANSWERS:
+                # #1260: an answer to a card that no longer waits (its turn was stopped or ended, another surface
+                # answered first) is dropped quietly, never "Unknown message type", which the window shows as a
+                # model error and which wipes the turn's steps. Its copy here is closed, unless a card of another
+                # kind waits under that id (a mismatched reply must not hide a live card).
+                call_id = data.get("call_id")
+                logger.debug("answer to a card that no longer waits: %s", msg_type)
+                if isinstance(call_id, str) and call_id and call_id not in approvals.known_ids():
+                    await ws.send_json(protocol.card_resolved(call_id, "declined"))
+                continue
 
             from server.services import task_context, temporary_turn
             if await task_context.is_temporary(conversation_id):
