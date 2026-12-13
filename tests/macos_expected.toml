@@ -721,6 +721,13 @@ markers = 3
 cases = 3
 xfail = 0
 
+# v0.1.66 (#1216): a real ssh_run (a local sshd, real seatbelt) never puts the private key on disk, and another
+# conversation's command under the outside floor can't use the run's agent (with its controls). Needs /usr/sbin/sshd.
+["server/test_ssh_key_off_disk_1216.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # 0.1.64 SUB5c: a sub-session's command, run by the job runner under the real seatbelt with an outside grant on
 # the sub-session, writes only in its own folder and still reads the workspace. Counted on this Mac; take the
 # runner's numbers if they differ.

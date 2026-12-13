@@ -301,11 +301,9 @@ def test_ssh_s_profile_reads_only_its_own_folders_in_the_area(box):
 
 def test_key_generation_and_a_backup_still_work_with_their_temp_in_the_area(box, tmp_path):
     from server.services import backup, ssh_keys
-    if not Path(ssh_keys._SSH_KEYGEN).exists():
-        pytest.skip("no ssh-keygen")
-    private, public = asyncio.run(ssh_keys._generate())
+    private, public = asyncio.run(ssh_keys._generate())        # #1216: in memory, nothing in the area at all
     assert "PRIVATE KEY" in private and public.startswith("ssh-ed25519")
-    assert not [p for p in box["area"].iterdir() if p.name.startswith("arslan-keygen-")]       # wiped after
+    assert not list(box["area"].iterdir())
     import sqlite3
     data = tmp_path / "bk"
     data.mkdir()
@@ -763,8 +761,7 @@ def test_run_python_s_scratch_holding_a_flagged_file_is_removed_and_the_tool_ans
 KNOWN_NO_DIR = {
     ("registry/hands_tools.py", "arslan-shortcut-"), ("services/ssh_exec.py", "arslan-sshprobe-"),
     ("services/ssh_exec.py", "arslan-sshrun-"), ("services/video_input.py", "arslan-frames-"),
-    ("services/backup.py", "arslan-backup-"), ("services/ssh_keys.py", "arslan-keygen-"),
-    ("services/ssh_keys.py", "arslan-ssh-"), ("services/input_formats.py", "arslan-media-"),
+    ("services/backup.py", "arslan-backup-"), ("services/input_formats.py", "arslan-media-"),
     ("services/git_read.py", "arslan-git-view-"),             # #1266: the push card's readers
     ("services/managed_browser.py", "arslan-browser-setup-"), ("services/command_sandbox.py", "arslan-sandbox-probe-"),
     ("services/code_sandbox.py", "arslan-sbx-"), ("services/artifact_validation.py", "arslan-validate-"),

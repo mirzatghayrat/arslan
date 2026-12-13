@@ -32,6 +32,7 @@ property of the code rather than a promise.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import shlex
@@ -41,7 +42,7 @@ from pathlib import Path
 
 from server.services import ssh_keys
 from server.services.code_sandbox import _seatbelt_wrapper
-from server.services.sandbox_profile import Profile, close_private, close_trash, remote_tcp
+from server.services.sandbox_profile import Profile, close_private, close_trash, real, remote_tcp, sbpl_string
 from arslan.aio import within
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,14 @@ logger = logging.getLogger(__name__)
 SSH = "/usr/bin/ssh"
 SSH_KEYSCAN = "/usr/bin/ssh-keyscan"
 SSH_KEYGEN = "/usr/bin/ssh-keygen"
+SSH_AGENT = "/usr/bin/ssh-agent"
+SSH_ADD = "/usr/bin/ssh-add"
+
+#: #1216: the run's agent socket, by a name relative to the run's folder, which is every agent, ssh-add and ssh
+#: process's working folder. Relative because a socket's path must fit in 104 bytes, and the server's temp area alone
+#: takes 88 of them on a real Mac (`test_private_temp_1190`), before the run's own folder.
+AGENT_SOCKET = "agent"
+AGENT_START_S = 5.0
 
 SSH_PORT = 22
 CONNECT_TIMEOUT_S = 10
@@ -87,14 +96,18 @@ def is_valid_user(user) -> bool:
     return isinstance(user, str) and bool(_USER.match(user.strip()))
 
 
-def ssh_profile(own: Iterable[Path] = ()) -> str:
+def ssh_profile(own: Iterable[Path] = (), agent: Path | None = None) -> str:
     """Deny all network except outbound tcp/22. See the module docstring for the
     measurement behind the `*` — a literal address here is a hard sandbox-exec
     error, not a stricter policy. #1190: `own`, this run's folders in the server's
-    temp area (its home and the key's folder), the only ones there it reads."""
+    temp area (its home), the only ones there it reads. #1216: `agent`, the run's
+    agent socket, the one socket it may connect to (measured: without this rule
+    ssh can't reach the agent and the login is refused)."""
     rules = Profile("allow")
     rules.deny("network*")
     rules.allow("network-outbound", remote_tcp("*", SSH_PORT))
+    if agent is not None:
+        rules.allow("network-outbound", f"(remote unix-socket (path-literal {sbpl_string(str(real(agent)))}))")
     close_private(rules, own_server=own)     # #1188, #1190: the per-user temp folder's roots, but for its own folders
     close_trash(rules)                      # #1162: the Trash is closed in every profile Arslan writes, this one too
     return rules.text()
@@ -136,9 +149,10 @@ def _bounded(text: str) -> str:
     return text if len(text) <= MAX_OUTPUT_CHARS else text[:MAX_OUTPUT_CHARS] + "\n[truncated]"
 
 
-async def _sandboxed(argv: list[str], *, timeout_s: float, home: Path, key: Path | None = None) -> dict:
-    """Run one ssh-family binary under the port-confined profile, `home` (and the folder of `key`) its own."""
-    wrapper = _seatbelt_wrapper(ssh_profile([home, *([key.parent] if key is not None else [])]))
+async def _sandboxed(argv: list[str], *, timeout_s: float, home: Path, agent: bool = False) -> dict:
+    """Run one ssh-family binary under the port-confined profile, `home` its own, and with `agent` the run's agent
+    socket in it (`AGENT_SOCKET`) the one socket it may reach."""
+    wrapper = _seatbelt_wrapper(ssh_profile([home], agent=home / AGENT_SOCKET if agent else None))
     if wrapper is None:
         return {"ok": False, "exit_code": None,
                 "error": "the command sandbox is unavailable (macOS seatbelt required); "
@@ -228,12 +242,21 @@ async def run(host: str, user: str, command: str, argv: list[str], *,
     try:
         known = tmp / "known_hosts"
         known.write_text("\n".join(keys) + "\n")
-        with ssh_keys.materialize(private_pem) as key_path:
+        try:
+            public = ssh_keys.public_line(private_pem)
+        except (ValueError, TypeError, UnicodeError):
+            return {"ok": False, "error": "Arslan's SSH identity can't be read; create it again in Settings"}
+        selector = tmp / "identity.pub"         # the PUBLIC half: picks our key out of the agent
+        selector.write_text(public + "\n")
+        async with _agent(tmp, private_pem, lifetime_s=int(timeout_s) + 30) as failed:
+            if failed:
+                return {"ok": False, "host": host, "error": failed}
             res = await _sandboxed([
                 SSH,
                 "-F", "/dev/null",              # ignore any user ssh_config
-                "-i", str(key_path),
+                "-i", str(selector),
                 "-o", "IdentitiesOnly=yes",     # our key or nothing
+                "-o", f"IdentityAgent={AGENT_SOCKET}",   # #1216: the run's own agent, relative to `tmp`
                 "-o", "BatchMode=yes",          # never prompt for anything
                 "-o", "PasswordAuthentication=no",
                 "-o", "KbdInteractiveAuthentication=no",
@@ -243,8 +266,59 @@ async def run(host: str, user: str, command: str, argv: list[str], *,
                 "-p", str(SSH_PORT),
                 f"{user}@{host}",
                 remote_command_line(command, argv),
-            ], timeout_s=timeout_s, home=tmp, key=key_path)
+            ], timeout_s=timeout_s, home=tmp, agent=True)
         res["host"] = host
         return res
     finally:
         ssh_keys._wipe(tmp)
+
+
+@contextlib.asynccontextmanager
+async def _agent(home: Path, private_pem: str, *, lifetime_s: int):
+    """#1216: an ssh-agent of this run's own, listening on `home/AGENT_SOCKET`, holding the key, which reaches it on
+    a pipe (`ssh-add -`) and never on disk. Yields None when it holds the key, or why it doesn't. Ended (SIGTERM, which
+    removes its socket; SIGKILL after 2 s) when the run is done, however it ends; `-t` also drops the key after
+    `lifetime_s` should it outlive the run. Started outside seatbelt, as ssh-keygen was: it is Apple's binary, given no
+    network but its own socket, and it denies being traced (`PT_DENY_ATTACH`), so another process of this user can't
+    read the key out of its memory by attaching to it."""
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"}
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            SSH_AGENT, "-D", "-a", AGENT_SOCKET, "-t", str(lifetime_s), cwd=str(home), env=env,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True)
+    except OSError as exc:
+        yield f"could not start ssh-agent: {exc}"
+        return
+    try:
+        try:
+            # It prints this line once its socket is listening (measured; -D: in the foreground, never forking).
+            ready = await within(proc.stdout.readline(), timeout=AGENT_START_S)
+        except TimeoutError:
+            ready = b""
+        if not ready.startswith(b"SSH_AUTH_SOCK="):
+            yield "ssh-agent did not start"
+            return
+        add = await asyncio.create_subprocess_exec(
+            SSH_ADD, "-q", "-", cwd=str(home), env={**env, "SSH_AUTH_SOCK": AGENT_SOCKET},
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        pem = private_pem if private_pem.endswith("\n") else private_pem + "\n"
+        try:
+            _, err = await within(add.communicate(pem.encode("ascii")), timeout=AGENT_START_S)
+        except TimeoutError:
+            add.kill()
+            await add.wait()
+            yield "ssh-add timed out"
+            return
+        if add.returncode != 0:
+            yield f"ssh-add failed: {err.decode('utf-8', 'replace')[:200]}"
+            return
+        yield None
+    finally:
+        if proc.returncode is None:
+            proc.terminate()
+            try:
+                await within(proc.wait(), timeout=2)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
