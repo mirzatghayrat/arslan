@@ -82,10 +82,11 @@ _NOT_A_TRY = {"invalid_arguments", "declined", "user_declined", "denied", "not_e
 # proposed — the opposite of what hands_contract tells the model.
 _USER_MUST_ALLOW = {"PERM_DENIED"}
 # #1257 (the user's decision, 2026-12-13): a way around one of Arslan's own refusals or checks is never saved, whatever
-# the source. A step Arslan itself stopped (the sandbox, its time limit, a background start it refuses, a command its
-# policy never runs) is never the failed half of a detour: what worked after it went around the check (#1252: a 120 s
-# time limit, then a python double fork with setsid that left the command's group and #1208's left-running check).
-_ARSLANS_OWN_STOP = {"time_limit", "no_background", "plan_mode"}
+# the source. A step Arslan itself refused (the sandbox, a background start it refuses, Plan mode, a command its policy
+# never runs) is never the failed half of a detour: what worked after it went around the refusal. A time limit is not a
+# refusal: a faster route after one is a detour, as before. #1252's route after its time limit (a python double fork
+# with setsid that left the command's group and #1208's left-running check) is caught by the screen below instead.
+_ARSLANS_OWN_STOP = {"no_background", "plan_mode"}
 _ARSLANS_OWN_REFUSAL = re.compile(r"^Arslan never runs this\b|^the sandbox stopped this command\b")
 # ... and the practice itself, in any source's words, and the route that worked for a detour. Deliberately narrow, as
 # MEM1's screens are: a practice that only names one of these (keep watchers in the sandbox, don't use launchctl) is

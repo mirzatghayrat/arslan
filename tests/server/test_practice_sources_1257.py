@@ -179,11 +179,29 @@ def call(tool, ok, result=None, **args):
     return {"tool": tool, "args": args, "result": {"ok": ok, **(result or {})}}
 
 
-def test_eval_1252_a_time_limit_then_a_double_fork_is_not_a_detour():
+async def test_eval_1252_a_time_limit_then_a_double_fork_is_never_saved(execution_db, judge):
+    """A time limit is not a refusal, so this is a detour; the route that worked escapes the group, so the screen
+    drops it whatever words the detour model finds."""
     trace = [call("run_command", False, {"code": "time_limit", "error": "stopped after 120 s"},
                   command="mkdir -p w && cd w && nohup sh -c 'watch' >/dev/null 2>&1 &"),
              call("run_command", True, command="python3 -c 'import os; os.fork() or os.setsid()'")]
-    assert lessons.detours(trace) == []
+    [found] = lessons.detours(trace)
+    cand = lessons.candidate("Starting a background watcher", "use a small python launcher", source="detour",
+                             evidence={"failed": found["failed"], "worked": found["worked"]})
+    assert await lessons.capture([cand], conversation_id=CID, external_seen=False) == []
+    assert await _saved(execution_db) == []
+
+
+async def test_a_faster_route_after_a_time_limit_is_still_learned(execution_db, judge):
+    """As on main: a timeout is not one of Arslan's refusals, so a faster route after it is an ordinary detour."""
+    trace = [call("run_command", False, {"code": "time_limit", "error": "stopped after 120 s"},
+                  command="find / -name '*.log'"),
+             call("run_command", True, command="mdfind -name .log")]
+    [found] = lessons.detours(trace)
+    cand = lessons.candidate("Finding log files", "use mdfind instead of find /", source="detour",
+                             evidence={"failed": found["failed"], "worked": found["worked"]})
+    [learned] = await lessons.capture([cand], conversation_id=CID, external_seen=False)
+    assert (learned["source"], learned["status"]) == ("detour", "active")
 
 
 def test_a_command_the_sandbox_stopped_then_another_route_is_not_a_detour():
