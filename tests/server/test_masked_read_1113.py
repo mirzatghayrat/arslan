@@ -707,3 +707,115 @@ def test_the_warm_up_and_the_judgement_share_one_cached_scan(home, monkeypatch):
     assert not workspace_paths.masked(home / "proj/notes.md")
     assert not workspace_paths.masked(home / "proj/notes.md")
     assert len(walked) == first
+
+
+# ── cost (cloud audit of #1322, P2): masking is linear in the file's size, off the event loop, and capped ─────────
+#: Lines a regex with overlapping runs would backtrack on, each at the real limit (the cap), between two settings.
+_N = masked_view.MAX_BYTES // 2 - 16
+SLOW_LINES = {
+    "section": ("[" + " " * _N + "x", False),
+    "double section": ("[[" + " " * _N + "]x", False),
+    "spaces around a bracket": (" " * _N + "[" + " " * _N, False),
+    "KEY=value with a space run": ("A=x" + " " * _N + "y", False),
+    "key: value with a space run": ("a: x" + " " * _N + "y", False),
+    "Keyword value (ssh config, .netrc)": (" " * _N + "x y" + " " * _N + "z", True),
+    "many short settings": ("".join(f"K{n}=v{n}\n" for n in range(masked_view.MAX_BYTES // 16)).rstrip("\n"), False),
+}
+_TIMED = """
+import json, sys, time
+from server.services import masked_view
+line, keys = json.loads(sys.stdin.read())
+text = "A=1\\n" + line + "\\nB=2\\n"
+assert len(text.encode()) <= masked_view.MAX_BYTES + 64
+start = time.perf_counter()
+masked_view.mask(text, whitespace_keys=keys)
+print(time.perf_counter() - start)
+"""
+
+
+@pytest.mark.parametrize("name", SLOW_LINES)
+def test_masking_a_file_at_the_cap_takes_under_a_second_whatever_its_lines(name, tmp_path):
+    """Before: a backtracking pattern took time quadratic in a line's length (`[` + 8 000 spaces + `x`: 5 s; at the 2 MB
+    cap, hours), on the event loop. Timed in a child process so a regression fails by its time limit, not a hang."""
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(root)}
+    try:
+        done = subprocess.run([sys.executable, "-c", _TIMED], input=json.dumps(SLOW_LINES[name]), cwd=root, env=env,
+                              capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        pytest.fail(f"{name}: masking ran over 30 s")
+    assert done.returncode == 0, done.stderr
+    assert float(done.stdout) < 1.0, (name, done.stdout)
+
+
+def _off_the_loop(monkeypatch):
+    import threading
+    seen = []
+    real = masked_view.mask
+
+    def mask(*a, **k):
+        seen.append(threading.current_thread() is threading.main_thread())
+        return real(*a, **k)
+    monkeypatch.setattr(masked_view, "mask", mask)
+    return seen
+
+
+async def test_read_file_masks_off_the_event_loop(home, monkeypatch):
+    seen = _off_the_loop(monkeypatch)
+    out = await _read(home / "proj/.env")
+    assert out["ok"] is True and out.get("masked") is True, out
+    assert seen and not any(seen), seen
+
+
+async def test_edit_file_masks_off_the_event_loop(home, monkeypatch):
+    seen = _off_the_loop(monkeypatch)
+    assert (await _edit(home / "proj/.env", "DEBUG=true", "DEBUG=false", card=False))["ok"] is True
+    assert seen and not any(seen), seen
+
+
+async def test_write_file_over_a_masked_file_masks_off_the_event_loop(home, monkeypatch):
+    seen = _off_the_loop(monkeypatch)
+    assert (await _write(home / "proj/.env", "REPLACED=1\n", card=False))["ok"] is False
+    assert seen and not any(seen), seen
+
+
+async def test_search_masks_off_the_event_loop(home, monkeypatch):
+    seen = _off_the_loop(monkeypatch)
+    await file_tools.SearchFilesExecutor().execute({"query": "DEBUG", "path": str(home / "proj")})
+    assert seen and not any(seen), seen
+
+
+async def test_the_link_check_masks_off_the_event_loop(home, monkeypatch):
+    seen = _off_the_loop(monkeypatch)
+    assert await tool_loop._read_saved(str(home / "proj/.env")) == "API_KEY=<hidden>\nDEBUG=true\nEMPTY=\n"
+    assert seen and not any(seen), seen
+
+
+def _over_the_cap(home):
+    env = home / "proj/.env"
+    env.write_text(f"API_KEY={ENVV}\nDEBUG=true\n" + "# filler\n" * (masked_view.MAX_BYTES // 9 + 1))
+    assert env.stat().st_size > masked_view.MAX_BYTES
+    return env
+
+
+async def test_a_masked_file_over_the_cap_is_shown_by_name_and_size_and_says_why(home, monkeypatch):
+    env = _over_the_cap(home)
+    seen = _off_the_loop(monkeypatch)
+    out = await _read(env)
+    assert out["ok"] is True and out["kind"] == "masked" and "content" not in out, out
+    assert out["size"] == env.stat().st_size and "2 MB" in out["note"], out
+    assert not seen, "a file over the cap is never parsed"
+    _no_secret(out)
+
+
+async def test_a_masked_file_over_the_cap_is_never_edited_or_overwritten(home):
+    env = _over_the_cap(home)
+    before = env.read_bytes()
+    out = await _edit(env, "DEBUG=true", "DEBUG=false", card=False)
+    assert out["ok"] is False and out.get("code") == "masked" and "2 MB" in out["error"], out
+    out = await _write(env, "REPLACED=1\n", card=False)
+    assert out["ok"] is False and out.get("code") == "masked" and "2 MB" in out["error"], out
+    assert env.read_bytes() == before
+    _no_secret(out)

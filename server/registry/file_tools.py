@@ -714,7 +714,7 @@ async def _read_image(handle, head: bytes, size: int, rel: str, kind: str) -> di
 def _masked_of(data: bytes, path: Path) -> masked_view.View:
     """#1113: a masked file's view (`masked_view`), from its bytes: one that isn't text (an image, a PDF, any binary,
     by `_sniff`, never by its name) is shown by its name and size only, as is text that doesn't read as settings."""
-    if _sniff(data[:_SNIFF_BYTES]) is not None:
+    if len(data) > masked_view.MAX_BYTES or _sniff(data[:_SNIFF_BYTES]) is not None:
         return masked_view.View(None)
     text, _about, _found = _decoded(data, data[:_SNIFF_BYTES])      # #1317: the text edit_file writes back byte for byte
     return masked_view.mask(text, whitespace_keys=workspace_paths.whitespace_keys(path))
@@ -728,7 +728,12 @@ def _hidden(path: Path, asked, base: Path | None) -> bool:
             or (isinstance(asked, str) and workspace_paths.is_env_name(Path(asked).name)))
 
 
-def _masked_note(path: Path, *, shown: bool, asked=None) -> str:
+#: Said of a masked file over `masked_view.MAX_BYTES` (cloud audit of #1322): not parsed at all, so never a stall.
+_TOO_LARGE = (f"it is larger than {masked_view.MAX_BYTES // 1_000_000} MB, the most Arslan reads with its values hidden, "
+              "so only its name and size are shown and the file tools can't change it")
+
+
+def _masked_note(path: Path, *, shown: bool, asked=None, too_large: bool = False) -> str:
     """What the model is told about a masked file: what is hidden, and what still reads the file (the owner's words
     rule, property 7). A file reached as a `.env` (by its name or the name asked for: a link named `.env`) is told as one:
     any command can read it, sandboxed ones included."""
@@ -746,6 +751,8 @@ def _masked_note(path: Path, *, shown: bool, asked=None) -> str:
         what = (f"so read_file shows it with every value hidden ({masked_view.HIDDEN}) except empty and "
                 "true/false-style ones, and lines it can't read as settings, comments included, hidden whole "
                 f"({masked_view.HIDDEN_LINE}). edit_file can change only lines shown in full")
+    elif too_large:
+        what = f"and {_TOO_LARGE}"
     else:
         what = ("and it isn't a format Arslan can show with its values hidden, so only its name and size are shown")
     return (f"{kind}, {what}. {readers}. Don't try to get the hidden values another way; a program that needs them "
@@ -798,10 +805,14 @@ class ReadFileExecutor:
                 hide = hide or real is None or workspace_paths.masked(real)    # and judged on what was opened
                 head = handle.read(_SNIFF_BYTES)
                 if hide:
-                    view = _masked_of(head + handle.read(), real or path)
+                    # cloud audit of #1322: never more than the cap is read or parsed, and the parse runs off the loop
+                    data = head + handle.read(max(0, masked_view.MAX_BYTES + 1 - len(head)))
+                    large = len(data) > masked_view.MAX_BYTES
+                    view = masked_view.View(None) if large else await asyncio.to_thread(_masked_of, data, real or path)
                     if view.lines is None:          # an image too (#1135): never shown, only its name and size
                         return {"ok": True, "path": rel, "kind": "masked", "size": info.st_size,
-                                "note": f"{_size_text(info.st_size)}. " + _masked_note(path, shown=False, asked=args.get("path"))}
+                                "note": f"{_size_text(info.st_size)}. " + _masked_note(
+                                    path, shown=False, asked=args.get("path"), too_large=large)}
                     raw = None
                 kind = None if hide else _sniff(head)
                 if kind in _IMAGE_KINDS:
@@ -1313,7 +1324,8 @@ class WriteFileExecutor:
                      approved: Path | None, walk: Path | None = None, other_app: Path | None = None,
                      asked=None) -> dict:
         hide = _hidden(path, asked, root)
-        if hide and (refused := _overwrites_hidden(pin, path, root, asked)) is not None:
+        # cloud audit of #1322: the masking pass runs off the event loop, as an ordinary read does
+        if hide and (refused := await asyncio.to_thread(_overwrites_hidden, pin, path, root, asked)) is not None:
             return refused
         # 0.1.63 S3: the run's first change saves the folder first, before any folder is made.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
@@ -1369,6 +1381,10 @@ def _overwrites_hidden(pin: root_pin.Pin, path: Path, root: Path, asked=None) ->
         return _refusal(exc)
     except OSError as exc:
         return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
+    if len(data) > masked_view.MAX_BYTES:
+        return {"ok": False, "code": "masked",
+                "error": f"{_rel(path, root)} can't be written whole: {_TOO_LARGE}. Ask the user to make this change",
+                "note": _masked_note(path, shown=False, asked=asked, too_large=True)}
     if data and _masked_of(data, path).any_hidden:
         return {"ok": False, "code": "masked",
                 "error": f"{_rel(path, root)} holds values that are hidden from you, and writing the whole file would "
@@ -1430,7 +1446,11 @@ class EditFileExecutor:
             about = {}
             if _UNREAD.search(text):
                 old, new = _unshown(old), _unshown(new)      # a marker copied from the view is the byte it names
-            done = masked_view.edit(_masked_of(raw, path), text, old, new)
+            if len(raw) > masked_view.MAX_BYTES:
+                return {"ok": False, "code": "masked", "error": f"{_rel(path, root)}: {_TOO_LARGE}",
+                        "note": _masked_note(path, shown=False, asked=asked, too_large=True)}
+            # cloud audit of #1322: the masking pass (and the edit's re-parses) run off the event loop
+            done = await asyncio.to_thread(lambda: masked_view.edit(_masked_of(raw, path), text, old, new))
             if isinstance(done, str):
                 return {"ok": False, "code": "masked", "error": f"{_rel(path, root)}: {done}",
                         "note": _masked_note(path, shown=True, asked=asked)}

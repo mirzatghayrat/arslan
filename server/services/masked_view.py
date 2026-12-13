@@ -34,17 +34,25 @@ from server.mcp import spawn_env
 #: What a hidden value reads as in the view, and a line hidden whole.
 HIDDEN = "<hidden>"
 HIDDEN_LINE = "<hidden line>"
+#: The largest file masked (cloud audit of #1322): one larger is shown by its name and size only, and never edited or
+#: overwritten by the file tools. A credential file is a few KB; 2 MB is search's own cap on a file it reads.
+MAX_BYTES = 2_000_000
 
 _STRUCTURAL = re.compile(r"^[\[\]{}(),]+$|^---$|^\.\.\.$")
-_SECTION = re.compile(r"^[ \t]*\[\[?[ \t]*[A-Za-z0-9_.\- \"']{1,100}[ \t]*\]\]?[ \t]*$")
+# Matched on a line with its leading and trailing spaces and tabs cut. Every run is possessive (`*+`, `{1,100}+`): runs that may hold the same characters
+# (spaces) never trade them back and forth, so a line costs time linear in its length (cloud audit of #1322: `[` + 8 000
+# spaces + `x` took 5 s).
+_SECTION = re.compile(r"^\[\[?+[ \t]*+[A-Za-z0-9_.\- \"']{1,100}+[ \t]*+\]\]?$")
+# The key rules are matched on a line with its trailing spaces and tabs cut (`cut` in `mask`), so a value runs to the line's end:
+# no lazy value checked against a trailing run at each step, which was quadratic in a run of spaces inside the value.
 # `KEY=value`, `export KEY=value`, `"key" = value` (TOML), npm's `//registry.npmjs.org/:_authToken=...`
 _KEY_EQ = re.compile(r"^(?P<lead>[ \t]*(?:export[ \t]+)?)(?P<key>\"[^\"\n]{1,100}\"|'[^'\n]{1,100}'"
-                     r"|@?[A-Za-z0-9_.\-/:]{1,100})(?P<sep>[ \t]*=[ \t]*)(?P<value>.*?)[ \t]*$")
+                     r"|@?[A-Za-z0-9_.\-/:]{1,100})(?P<sep>[ \t]*=[ \t]*)(?P<value>.*)$")
 # `key: value` (YAML, a JSON line), `- key: value`
 _KEY_COLON = re.compile(r"^(?P<lead>[ \t]*(?:-[ \t]+)?)(?P<key>\"[^\"\n]{1,100}\"|'[^'\n]{1,100}'"
-                        r"|[A-Za-z0-9_.\-]{1,100})(?P<sep>[ \t]*:(?:[ \t]+|$))(?P<value>.*?)[ \t]*$")
+                        r"|[A-Za-z0-9_.\-]{1,100})(?P<sep>[ \t]*:(?:[ \t]+|$))(?P<value>.*)$")
 # `Keyword value` (ssh config, .netrc): only for those files (`whitespace_keys`), never for prose
-_KEY_SPACE = re.compile(r"^(?P<lead>[ \t]*)(?P<key>[A-Za-z][A-Za-z0-9_\-]{0,39})(?P<sep>[ \t]+)(?P<value>\S.*?)[ \t]*$")
+_KEY_SPACE = re.compile(r"^(?P<lead>[ \t]*)(?P<key>[A-Za-z][A-Za-z0-9_\-]{0,39})(?P<sep>[ \t]+)(?P<value>\S.*)$")
 # YAML block scalars: `|`, `>-`, `|2`, `|2-`, `>+1`, with an optional comment
 _BLOCK = re.compile(r"^[|>](?:[+-]?[1-9]?|[1-9][+-])(?:[ \t]+#.*)?$")
 # `scheme://userinfo@host…` on a line of its own: the userinfo is hidden
@@ -156,7 +164,7 @@ def mask(text: str, *, whitespace_keys: bool = False, any_format: bool = False) 
         if line is None:
             if not stripped:
                 line = Line(offset, real, real, False)
-            elif _STRUCTURAL.match(stripped) or (_SECTION.match(body) and _key_ok(stripped.strip("[] \t"))):
+            elif _STRUCTURAL.match(stripped) or (_SECTION.match(body.strip(" \t")) and _key_ok(stripped.strip("[] \t"))):
                 line, parsed = Line(offset, real, real, False), parsed + 1
             elif found := _USERINFO.match(body):
                 line, parsed = Line(offset, real, found["lead"] + found["scheme"] + HIDDEN + "@" + found["rest"] + end,
@@ -164,8 +172,9 @@ def mask(text: str, *, whitespace_keys: bool = False, any_format: bool = False) 
                 values.append(found["info"])
             else:
                 match = None
+                cut = body.rstrip(" \t")
                 for rule in (_KEY_EQ, _KEY_COLON, *((_KEY_SPACE,) if whitespace_keys else ())):
-                    found = rule.match(body)
+                    found = rule.match(cut)
                     if found and _key_ok(found["key"]):
                         match = found
                         break
