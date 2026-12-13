@@ -130,6 +130,10 @@ def _on_this_mac(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
             candidates.append(ip.ipv4_mapped)
         elif ip in _V6_NAT64_WKP:
             candidates.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    # Its addresses too (#1306 delta review): a line `own_networks` can't read still names an address of this Mac's.
+    own = sandbox_proxy.own_addresses()
+    if any(str(c) in own for c in candidates):
+        return True
     nets = sandbox_proxy.own_networks()
     return any(c in n for c in candidates for n in nets if n.version == c.version)
 
@@ -454,7 +458,9 @@ def _judge_proxied_name(url: str) -> None:
     as another address than this Mac does. A public literal in plain form passes.
 
     🔴 Nothing here touches DNS, literals included: this runs on the sandbox proxy's event loop, and macOS reads a
-    literal with a trailing dot as a NAME, a lookup with no timeout that stalled every connection (review F1).
+    literal with a trailing dot as a NAME, a lookup with no timeout that stalled every connection (review F1). The
+    one thing it does run is `/sbin/ifconfig` (`_on_this_mac`, #1306), synchronously on that loop, at most once a
+    minute (cached): 4 to 7 ms measured, with a 2 s timeout.
 
     Every other path (no system proxy, a tunnel to another port, plain http) connects to the one address Arslan
     checked and keeps `_resolve_pinned`."""
