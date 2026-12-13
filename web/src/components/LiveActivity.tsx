@@ -1,85 +1,184 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import WorkingPulse from './WorkingPulse';
-import MatrixSpinner from './MatrixSpinner';
-import { Mark, NoteLine, StepItems, StepLine, groupWords } from './reply/ProcessList';
+import { RailStep, StepItems, Timeline, rowKeys } from './reply/ProcessList';
 import PlanCard from './reply/PlanCard';
 import { planView } from '../lib/plan';
-import { fromSteps, group, type ProcessItem } from '../lib/process';
+import { fromSteps, stepWords, type ProcessEntry } from '../lib/process';
+import { fmtSpan, runKeyOf, sandboxStopped } from '../lib/stepKinds';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import type { ToolStep } from '../api/client.types';
+import type { useArslanStore } from '../stores/arslanStore';
 
-/** Only the latest lines show while working; the rest is one quiet "N earlier steps". */
-export const LIVE_LINES = 6;
+/** Finished lines the window shows under the top row (board New-4); older ones roll up under the fade. */
+export const LIVE_LINES = 3;
+
+/** While a card waits: the latest steps the rail shows, the rest folded as "前面 N 步 ›" (board Combined-1). */
+export const WAIT_LINES = 2;
 
 /** 0.1.59: this long without a new step, the row says a long answer can take a few minutes. */
 export const LONG_QUIET_MS = 60_000;
 
-/**
- * LiveActivity — the "never a void" block while a turn runs (0.1.58 §1).
- * Where the "…" was, and without a box: one line per step (plain words, ✓/✗, seconds),
- * Arslan's narration between them, reads and searches folded together, the latest few
- * shown — then the pulse line with the timer. When the turn ends this becomes the one
- * footer row under the answer (ReplyFooter), with the same words.
- * 0.1.59: the pulse line says only what is true — "Thinking…", and after a minute without a
- * new step "Still working — a long answer can take a few minutes" (no timed phrases).
- */
-function fmtElapsed(startedAt: number | null, now: number): string {
-  if (!startedAt) return '0s';
-  const s = Math.max(0, Math.floor((now - startedAt) / 1000));
-  return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+const LINE_PX = 28;
+
+type CardLists = Pick<ReturnType<typeof useArslanStore.getState>, 'pendingCommands' | 'pendingWorkspaceWrites'
+  | 'pendingSchedules' | 'pendingActions' | 'pendingCapabilities' | 'pendingEnrollNodes'>;
+
+/** When the oldest card the running turn waits on arrived (board Combined-1); null when none waits. A background job's
+ *  card (`background`, every kind) is not this turn's. */
+export function turnWaitingSince(s: CardLists): number | null {
+  return [...s.pendingCommands, ...s.pendingWorkspaceWrites, ...s.pendingSchedules, ...s.pendingActions,
+    ...s.pendingCapabilities, ...s.pendingEnrollNodes]
+    .map((p) => ({ at: p.firstAt ?? p.receivedAt, background: (p as { background?: boolean }).background }))
+    .filter((p) => !p.background && typeof p.at === 'number')
+    .reduce<number | null>((a, p) => (a == null || p.at! < a ? p.at! : a), null);
 }
 
-function GroupRow({ item }: { item: Extract<ProcessItem, { kind: 'group' }> }) {
+/** The 3x3 dot matrix that pulses while a turn runs (still under reduced motion). */
+function Dots({ still }: { still: boolean }) {
+  return <span aria-hidden data-testid="live-dots" className={`ra-dots justify-self-center text-foreground ${still ? 'ra-dots--still' : ''}`}>
+    {Array.from({ length: 9 }, (_, i) => <i key={i} />)}
+  </span>;
+}
+
+/** The amber clock of the waiting row (board Combined-1). */
+function Clock() {
+  return <svg aria-hidden width={14} height={14} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth={1.8}
+    strokeLinecap="round" className="justify-self-center text-warning"><circle cx="7" cy="7" r="5" /><path d="M7 4.5V7l1.8 1.2" /></svg>;
+}
+
+/** A finished step's mark in the window: a green check, a red ✕, or amber for one the sandbox stopped; each named. */
+function LineMark({ entry }: { entry: ProcessEntry }) {
   const { t } = useTranslation();
-  return <div className="flex items-center gap-2 text-[13px]" data-testid="live-group">
-    <Mark status={item.entries.some((e) => e.status === 'error') ? 'error' : 'ok'} />
-    <span className="truncate">{groupWords(item.entries, t)}</span>
-  </div>;
+  if (sandboxStopped(entry)) {
+    return <span role="img" aria-label={t('process.ra_tagSandbox')} data-mark="sandbox"
+      className="w-3 shrink-0 text-center text-[11px] font-semibold leading-none text-warning">!</span>;
+  }
+  if (entry.status === 'error') {
+    return <span role="img" aria-label={t(entry.refused ? 'process.stepRefused' : 'process.stepFailed')} data-mark="error"
+      className="w-3 shrink-0 text-center text-[11px] font-semibold leading-none text-danger">✕</span>;
+  }
+  return <svg role="img" aria-label={t('process.ra_stepDone')} data-mark="ok" width={12} height={12} viewBox="0 0 14 14" fill="none"
+    stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-success">
+    <path d="M3 7.5l2.6 2.6L11 4.5" /></svg>;
+}
+
+/**
+ * LiveActivity — the block while a turn runs (v0.1.66 reply area, board New-4; spec section A).
+ * A fixed top row: the pulsing dot matrix, the current step as one sentence with a light sweep, "第 N 步 · S 秒".
+ * Under it a fixed-height window: each finished step one smaller grey line (its mark, sentence, seconds), at most
+ * three, older ones rolling up under a top fade. A turn just started shows the top row alone. A click opens the full
+ * list (board New-7). While a card waits for the user (board Combined-1) the top row is the amber clock, "等你确认" and how
+ * long it has waited, over the rail with the latest two steps; the card itself is drawn at its step by lane U2
+ * (StepSlotContext). At the turn's end the block is swapped for the reply's pill (ReplyFooter): no fold animation.
+ * Reduced motion: nothing moves and the title is plain text.
+ */
+function fmtElapsed(startedAt: number | null, now: number, t: (k: string, o?: Record<string, unknown>) => string): string {
+  return fmtSpan(startedAt ? Math.floor(Math.max(0, now - startedAt) / 1000) * 1000 : 0, t);   // a counter: whole seconds gone
 }
 
 export default function LiveActivity({
   steps,
   startedAt,
   quietSince,
+  waitingSince = null,
+  runId = null,
 }: {
   steps: ToolStep[];
   startedAt: number | null;
   /** When the turn last moved (a step, a token); null = unknown, counts from startedAt. */
   quietSince?: number | null;
+  /** When the oldest card of this turn still waiting for the user arrived; null = none waits. */
+  waitingSince?: number | null;
+  /** The running turn's run (the store's `activeRunId`): the first part of its rows' keys, as the cards' (lib/stepKinds). */
+  runId?: number | null;
 }) {
   const { t } = useTranslation();
+  const still = usePrefersReducedMotion();
   const [now, setNow] = useState(() => Date.now());
+  const [open, setOpen] = useState(false);
+  const [unfolded, setUnfolded] = useState(false);
+  const [openRow, setOpenRow] = useState<number | null>(null);
   useEffect(() => {
     const iv = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(iv);
   }, []);
+  // Each wait starts folded: "前面 N 步" opened for one card stays shut for the next.
+  useEffect(() => { setUnfolded(false); }, [waitingSince]);
   const entries = fromSteps(steps);
   // v0.1.66: a turn that keeps a plan shows the plan card, its item in progress open with its latest steps.
   const plan = planView(entries);
-  const items = plan ? [] : group(entries);
-  const hidden = Math.max(0, items.length - LIVE_LINES);
-  const shown = items.slice(hidden);
-  const calls = entries.filter((e) => e.kind === 'tool').length;
+  if (plan) {
+    return <div className="flex max-w-xl flex-col gap-1.5" data-testid="live-activity">
+      <StepItems entries={plan.before} /><PlanCard view={plan} live /><StepItems entries={plan.loose} />
+    </div>;
+  }
+  const runKey = runKeyOf(runId);
+  const keys = rowKeys(entries, runKey);
+  const tools = entries.map((e, i) => ({ e, i })).filter(({ e }) => e.kind === 'tool');
+  const running = [...tools].reverse().find(({ e }) => e.status === 'running')?.e;
+  // Owner, 2026-12-13: the top line is Arslan's own reason for a command (as in the mock), else the step's words.
+  const runningWhy = [...steps].reverse().find((x) => x.kind !== 'note' && x.status === 'running')?.why;
+  const done = tools.filter(({ e }) => e.status !== 'running').map(({ e }) => e);
   const since = quietSince ?? startedAt;
-  const label = t(since != null && now - since > LONG_QUIET_MS ? 'working.long' : 'working.thinking');
+  const title = running ? (runningWhy || stepWords(running, t))
+    : t(since != null && now - since > LONG_QUIET_MS ? 'working.long' : 'working.thinking');
+  const time = fmtElapsed(startedAt, now, t);
+  const waiting = waitingSince != null;
 
-  return (
-    <div className="flex max-w-xl flex-col gap-1.5" data-testid="live-activity">
-      {plan && <><StepItems entries={plan.before} /><PlanCard view={plan} live /><StepItems entries={plan.loose} /></>}
-      {hidden > 0 && <span className="text-[11px] text-subtle-foreground" data-testid="live-older">
-        {t('process.older', { count: hidden })}</span>}
-      {shown.map((item, i) => item.kind === 'note'
-        ? <NoteLine key={i} text={item.text ?? ''} testid="live-note" />
-        : item.kind === 'group' ? <GroupRow key={i} item={item} />
-        : <StepLine key={i} entry={item} />)}
-      <div className="flex items-center gap-2">
-        <MatrixSpinner size={14} className="text-primary-text shrink-0" />
-        <WorkingPulse className="text-[11px] text-muted-foreground" phrases={[label]} />
-        <span className="text-[10px] font-mono text-subtle-foreground shrink-0">
-          · {fmtElapsed(startedAt, now)}
-          {calls > 0 ? ` · ${t('process.steps', { count: calls })}` : ''}
-        </span>
+  if (waiting) {
+    const hidden = unfolded ? 0 : Math.max(0, tools.length - WAIT_LINES);
+    return (
+      <div className="flex max-w-xl flex-col gap-1" data-testid="live-activity" data-state="waiting">
+        <div className="grid min-h-8 grid-cols-[22px_1fr_auto] items-center gap-x-3" data-testid="live-top">
+          <Clock />
+          <span className="truncate text-[14px] text-foreground" data-testid="live-title">{t('process.ra_waiting')}</span>
+          <span className="whitespace-nowrap text-[12.5px] tabular-nums text-warning" data-testid="live-time">
+            {t('process.ra_waited', { time: fmtSpan(now - waitingSince, t) })}</span>
+        </div>
+        <div className="relative flex flex-col pl-7" data-testid="step-timeline">
+          <span aria-hidden className="absolute bottom-5 left-2 top-5 w-px bg-border" />
+          {hidden > 0 && <button type="button" onClick={() => setUnfolded(true)} data-testid="live-earlier"
+            className="relative flex min-h-[30px] items-center text-left text-[12.5px] text-muted-foreground hover:text-foreground">
+            <span aria-hidden className="absolute -left-[22px] top-1/2 -mt-[2.5px] h-[5px] w-[5px] rounded-full bg-subtle-foreground shadow-[0_0_0_3px_var(--background)]" />
+            {t('process.ra_earlier', { count: hidden })} ›</button>}
+          {tools.slice(hidden).map(({ e, i }) => <RailStep key={keys[i]!} entry={e} stepKey={keys[i]!} where="live"
+            open={openRow === i} onToggle={() => setOpenRow(openRow === i ? null : i)} />)}
+        </div>
       </div>
+    );
+  }
+
+  const shown = Math.min(done.length, LIVE_LINES);
+  // One line more than the window holds, so the oldest rolls up and out under the fade when a new one comes in.
+  const lines = done.slice(-(LIVE_LINES + 1));
+  return (
+    <div className="flex max-w-xl flex-col gap-1" data-testid="live-activity" data-state="running">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-testid="live-top"
+        className="grid min-h-8 w-full grid-cols-[22px_1fr_auto] items-center gap-x-3 text-left">
+        <Dots still={still} />
+        <span className="min-w-0 truncate text-[14px]" data-testid="live-title">
+          <span className={still ? 'text-foreground' : 'ra-sweep'} data-sweep={still ? undefined : ''}>{title}</span></span>
+        <span className="whitespace-nowrap text-[12.5px] tabular-nums text-subtle-foreground" data-testid="live-time">
+          {tools.length ? t('process.ra_stepOf', { n: tools.length, time }) : time}</span>
+      </button>
+      {open ? <div className="ml-[34px]" data-testid="live-full"><Timeline entries={entries} runKey={runKey} /></div>
+        : shown > 0 && (
+          <button type="button" onClick={() => setOpen(true)} data-testid="live-window" aria-label={t('process.viewProcess')}
+            className="ra-window relative ml-[34px] overflow-hidden text-left" style={{ height: shown * LINE_PX }}>
+            <div key={done.length} className={`absolute inset-x-0 bottom-0 flex flex-col ${still ? '' : 'ra-roll'}`}>
+              {lines.map((e, j) => (
+                <div key={done.length - lines.length + j} data-testid="live-line" data-hidden={j < lines.length - shown ? '' : undefined}
+                  className="flex h-7 items-center gap-2 text-[13px] text-muted-foreground">
+                  <LineMark entry={e} />
+                  <span className="min-w-0 flex-1 truncate">{stepWords(e, t)}</span>
+                  <span className="shrink-0 text-[12px] tabular-nums text-subtle-foreground" data-testid="live-line-time">
+                    {e.confirmed ? t('process.ra_tagConfirmed') : e.ms != null ? fmtSpan(e.ms, t) : ''}</span>
+                </div>
+              ))}
+            </div>
+            {done.length > LIVE_LINES && <span aria-hidden data-testid="live-fade" className="ra-fade pointer-events-none absolute inset-x-0 top-0 h-[22px]" />}
+          </button>
+        )}
     </div>
   );
 }

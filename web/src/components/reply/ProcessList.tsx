@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../../api/client";
 import type { RunProcessOut } from "../../api/client.types";
 import MarkdownLink from "../MarkdownLink";
@@ -7,31 +8,46 @@ import MatrixSpinner from "../MatrixSpinner";
 import { familyOf, fmtDuration, group, leftRunning, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
 import { planView } from "../../lib/plan";
 import PlanCard from "./PlanCard";
+import { failReason, rowKeys, runKeyOf, sandboxStopped } from "../../lib/stepKinds";
+export { rowKeys };
+import { useStepSlot } from "./stepSlot";
 
 /** #1194: the name Activity Monitor lists a process by (its program, without the path). */
 function programName(command: string): string {
   return (command.trim().split(/\s+/)[0] || command).split("/").pop() || command;
 }
 
-/** One fetch per run per window: a finished reply's steps do not change. */
+/** One fetch per run per window: a finished reply's steps do not change. A run still being recorded is not kept, so a
+ *  view opened on it while it ran (RunReplay from the task panel) never leaves its partial steps for a later list. */
 const cache = new Map<number, Promise<RunProcessOut>>();
 export function fetchProcess(runId: number): Promise<RunProcessOut> {
   let p = cache.get(runId);
   if (!p) {
-    p = api.runProcess(runId);
-    cache.set(runId, p);
-    p.catch(() => cache.delete(runId));
+    const q = api.runProcess(runId);
+    p = q;
+    cache.set(runId, q);
+    q.then((out) => { if (stillRecording(out) && cache.get(runId) === q) cache.delete(runId); },
+      () => { if (cache.get(runId) === q) cache.delete(runId); });
   }
   return p;
 }
+function stillRecording(out: RunProcessOut): boolean {
+  return out.ended === "working" || out.status === "recording" || out.status === "running";
+}
 export function _resetProcessCache() { cache.clear(); }
+
+/** How long a recorded turn waited for the user's click: only cards' measured waits of a second or more. */
+export function waitedMs(out: RunProcessOut): number {
+  return out.entries.reduce((sum, e) => sum + (typeof e.wait_ms === "number" && e.wait_ms >= WAIT_SHOWN_MS ? e.wait_ms : 0), 0);
+}
 
 export function toEntries(out: RunProcessOut): ProcessEntry[] {
   return out.entries.map((e) => e.kind === "note"
     ? { kind: "note", text: e.text ?? "", status: "ok" }
     : { kind: "tool", tool: e.tool, status: e.ok ? "ok" : "error", ms: e.ms ?? null, argsSummary: e.args_summary,
         summary: e.summary, detail: e.detail, raw: e.raw, refused: e.refused,
-        ...(typeof e.run_ms === "number" ? { runMs: e.run_ms } : {}), ...(typeof e.wait_ms === "number" ? { waitMs: e.wait_ms } : {}) });
+        ...(typeof e.run_ms === "number" ? { runMs: e.run_ms } : {}), ...(typeof e.wait_ms === "number" ? { waitMs: e.wait_ms } : {}),
+        ...(typeof e.call === "number" ? { call: e.call } : {}) });
 }
 
 const mono = "font-mono text-[11px] leading-relaxed";
@@ -264,6 +280,101 @@ export function StepItems({ entries, openStep: shared, setOpenStep: setShared }:
     : <StepLine key={i} entry={item} open={openStep === i} onToggle={() => setOpenStep(openStep === i ? null : i)} />)}</>;
 }
 
+
+/** The rail's dot for a step: green done, red failed, amber stopped by the sandbox, an amber ring where a card is
+ * drawn at it (lane U2), grey while running. Words always ride beside it (the row's tag), so colour is never alone. */
+export function RailDot({ tone, small }: { tone: "ok" | "error" | "sandbox" | "card" | "running" | "say"; small?: boolean }) {
+  const fill = { ok: "bg-success", error: "bg-danger", sandbox: "bg-warning", card: "bg-background ring-2 ring-warning",
+    running: "bg-subtle-foreground", say: "bg-subtle-foreground" }[tone];
+  const size = small ? "h-[5px] w-[5px] -left-[22px] -mt-[2.5px]" : "h-[9px] w-[9px] -left-6 -mt-[4.5px]";
+  return <span aria-hidden data-dot={tone}
+    className={`absolute top-1/2 rounded-full shadow-[0_0_0_3px_var(--background)] ${size} ${fill}`} />;
+}
+
+/** What Arslan wrote between steps (#1323 folded notes): one grey line, whole, with a small grey dot on the rail. */
+function RailNote({ text }: { text: string }) {
+  return (
+    <div className="relative py-[7px] text-[13px] leading-relaxed text-muted-foreground" data-testid="process-note">
+      <RailDot tone="say" small />
+      <p className="m-0 whitespace-pre-wrap">{text}</p>
+    </div>
+  );
+}
+
+const box = `${mono} mb-2 mt-0.5 flex flex-col gap-0.5 rounded-[10px] bg-foreground/[0.04] px-3.5 py-2.5 text-[12px] leading-relaxed`;
+
+/** A command step, opened: the command as it ran and its exit code (with the program's own words), then its output. */
+function CommandBox({ detail }: { detail: StepDetail }) {
+  const { t } = useTranslation();
+  const d = detail as Record<string, unknown>;
+  const said = typeof d.said === "string" ? d.said : "";
+  const code = typeof d.exit_code === "number" ? t("process.ra_exit", { code: d.exit_code }) : "";
+  const head = d.head as { lines?: string[]; more?: number } | undefined;
+  return (
+    <div className={box} data-testid="step-box">
+      <span className="whitespace-pre-wrap break-words text-foreground" data-testid="step-command">{String(d.command ?? "")}</span>
+      {(code || said) && <span className="text-muted-foreground" data-testid="step-exit">{[code, said].filter(Boolean).join(" · ")}</span>}
+      {!!head?.lines?.length && <pre className="m-0 mt-1 overflow-x-auto whitespace-pre text-muted-foreground" data-testid="step-output">{head.lines.join("\n")}</pre>}
+      {!!head?.more && <span className="text-subtle-foreground">{t("process.moreLines", { count: head.more })}</span>}
+      {d.outside && typeof d.why === "string" && d.why ? <span className="font-sans text-muted-foreground" data-testid="step-why">{d.why}</span> : null}
+      {leftRunning(d as StepDetail).length > 0 && <span className="font-sans text-muted-foreground" data-testid="step-left-running">
+        {t("process.leftRunningDetail", { list: leftRunning(d as StepDetail).map((p) => `${p.command} (pid ${p.pid})`).join(", "),
+          name: programName(leftRunning(d as StepDetail)[0].command), pid: leftRunning(d as StepDetail)[0].pid })}</span>}
+      {d.left_check === "unreadable" && <span className="font-sans text-muted-foreground" data-testid="step-left-unchecked">{t("process.leftUnchecked")}</span>}
+    </div>
+  );
+}
+
+/** One step of the opened list (board New-7): its sentence, a word only where something happened, opening to its box. */
+export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
+  entry: ProcessEntry; stepKey: string; open: boolean; onToggle: () => void; where?: "live" | "list";
+}) {
+  const { t } = useTranslation();
+  const card = useStepSlot({ stepKey, tool: entry.tool, status: entry.status, where });
+  const walled = sandboxStopped(entry);
+  const failed = entry.status === "error" && !walled;
+  const confirmed = entry.status === "ok" && (entry.confirmed || entry.waitMs != null);
+  const reason = failReason(entry, t);
+  const canOpen = !!entry.detail;
+  const tone = card ? "card" : walled ? "sandbox" : failed ? "error" : entry.status === "running" ? "running" : "ok";
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey} data-state={tone}>
+      <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? open : undefined}
+        className="relative grid min-h-10 w-full grid-cols-[1fr_auto_12px] items-center gap-x-2.5 rounded-lg text-left text-[13.5px] hover:bg-foreground/[0.03] disabled:cursor-default disabled:hover:bg-transparent">
+        <RailDot tone={tone} />
+        <span className={`flex min-w-0 flex-col ${reason ? "py-1.5" : ""}`}>
+          <span className="truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
+          {reason && <span className="truncate text-[12.5px] text-muted-foreground" data-testid="step-reason">{reason}</span>}
+        </span>
+        <span className="whitespace-nowrap text-[12.5px]" data-testid="step-tag">
+          {walled ? <span className="text-warning">{t("process.ra_tagSandbox")}</span>
+            : failed ? <span className="text-danger">{entry.refused ? t("process.stepRefused") : t("process.ra_tagFailed")}</span>
+            : confirmed ? <span className="text-subtle-foreground">{t("process.ra_tagConfirmed")}</span> : null}
+        </span>
+        {canOpen ? <Chevron className="h-3 w-3 text-subtle-foreground" aria-hidden /> : <span />}
+      </button>
+      {open && entry.detail && (entry.detail.view === "command" ? <CommandBox detail={entry.detail} />
+        : <div className={`${box} font-sans`} data-testid="step-box"><StepDetailView detail={entry.detail} raw={entry.raw} /></div>)}
+      {card}
+    </div>
+  );
+}
+
+/** The opened list as one line of steps (board New-7): every step in order on a vertical rail, Arslan's notes between
+ * them, no per-step time (the times live in the full trace), one step open at a time. */
+export function Timeline({ entries, runKey }: { entries: ProcessEntry[]; runKey: string }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const keys = rowKeys(entries, runKey);
+  return (
+    <div className="relative flex flex-col pl-7" data-testid="step-timeline">
+      <span aria-hidden className="absolute bottom-5 left-2 top-5 w-px bg-border" />
+      {entries.map((e, i) => e.kind === "note" ? <RailNote key={i} text={e.text ?? ""} />
+        : <RailStep key={keys[i] ?? i} entry={e} stepKey={keys[i]!} open={open === i} onToggle={() => setOpen(open === i ? null : i)} />)}
+    </div>
+  );
+}
+
 /**
  * The opened list under a reply's footer row: narration and steps in order, reads and
  * searches folded together, each step opening to plain details. A recorded reply always
@@ -275,7 +386,6 @@ export default function ProcessList({ runId, live, onReplay }: {
   const { t } = useTranslation();
   const [entries, setEntries] = useState<ProcessEntry[] | null>(runId ? null : live);
   const [ended, setEnded] = useState<RunProcessOut["ended"]>(undefined);
-  const [openStep, setOpenStep] = useState<number | null>(null);
   useEffect(() => {
     if (!runId) { setEntries(live); return; }
     let alive = true;
@@ -285,7 +395,10 @@ export default function ProcessList({ runId, live, onReplay }: {
   }, [runId, live]);
   const shown = entries ?? live;
   const plan = planView(shown);
-  const waited = shown.reduce((sum, e) => sum + (e.waitMs != null && e.waitMs >= WAIT_SHOWN_MS ? e.waitMs : 0), 0);
+  // The rows' keys start with this reply's run; a reply with no run id (a temporary conversation) gets a key of its own, so a
+  // card of the live turn is never drawn in an older reply's list.
+  const own = useId();
+  const runKey = runId != null ? runKeyOf(runId) : `reply${own}`;
   return (
     <div className="ml-5 mt-1.5 flex max-w-2xl flex-col gap-2 py-1" data-testid="process-list">
       {entries == null && !live.length && <span className="text-[11.5px] text-subtle-foreground">{t("process.loading")}</span>}
@@ -293,11 +406,9 @@ export default function ProcessList({ runId, live, onReplay }: {
         <StepItems entries={plan.before} />
         <PlanCard view={plan} ended={ended} />
         <StepItems entries={plan.loose} />
-      </> : <StepItems entries={shown} openStep={openStep} setOpenStep={setOpenStep} />}
-      {waited > 0 && <span className="text-[11.5px] text-subtle-foreground" data-testid="process-waited">
-        {t("process.waitedTotal", { time: fmtDuration(waited) })}</span>}
+      </> : <Timeline entries={shown} runKey={runKey} />}
       {runId && onReplay && <button type="button" onClick={() => onReplay(runId)} data-testid="process-replay"
-        className="self-start text-[11.5px] text-subtle-foreground hover:text-foreground">{t("process.viewProcess")} ›</button>}
+        className="ml-7 inline-flex min-h-[30px] items-center self-start text-[12.5px] text-muted-foreground hover:text-foreground">{t("process.viewProcess")} ›</button>}
     </div>
   );
 }

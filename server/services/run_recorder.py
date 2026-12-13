@@ -154,6 +154,9 @@ class RunRecorder:
                 call = run_trace.current_call()
                 if call is not None:
                     self._event_calls[len(self._events) - 1] = call
+                    # v0.1.66 reply area: the window keys a step's row by it (a card drawn at its step). The recorded
+                    # event stays as it was; only the frame passed on carries it.
+                    ev = {**ev, "call": call}
             if (ev.get("type") == "stream_chunk" and not self._finalizing
                     and not self._finalized
                     and (self._checkpoint_task is None or self._checkpoint_task.done())):
@@ -528,5 +531,11 @@ class RunRecorder:
             # RL1: a call that never ran says so, with the refusal's code: no `tool_call` before its result, or R5's
             # `executed: False` on it.
             refused = (entry.get("code") or "refused") if id(s) in refused_steps or entry.get("not_run") else None
+            if entry.get("call") is not None:
+                s["detail"]["call"] = entry["call"]         # v0.1.66 reply area: the step's key for a card at its row
+            sandboxed = bool(entry.get("sandbox_denied")) and same
+            if sandboxed:
+                s["detail"]["sandbox_denied"] = True        # v0.1.66 reply area: run_trace.record
             s["ref"] = {**s["ref"], "ok": entry["ok"], **({"denial": denial} if denial else {}),
+                        **({"sandbox_denied": True} if sandboxed else {}),
                         **({"offline": offline} if offline else {}), **({"refused": refused} if refused else {})}

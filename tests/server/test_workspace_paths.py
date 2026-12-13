@@ -161,9 +161,11 @@ def test_ordinary_names_not_secret():
 
 
 def test_resolve_refuses_secret_on_read(ws):
-    (ws / ".env").write_text("SECRET=1")
+    (ws / "server.key").write_text("SECRET=1")
     with pytest.raises(SecretFile):
-        resolve_in_workspace(".env", ws)
+        resolve_in_workspace("server.key", ws)
+    (ws / ".env").write_text("SECRET=1")             # #1113: masked by the file tools, no longer refused here
+    assert resolve_in_workspace(".env", ws) == ws / ".env"
 
 
 def test_secret_refusal_is_distinct_from_escape(ws):
@@ -199,13 +201,13 @@ def test_write_through_a_link_inside_lands_on_its_target(ws):
 
 
 def test_a_link_with_a_harmless_name_to_a_secret_is_refused(ws):
-    (ws / ".env").write_text("SECRET=1")
-    (ws / "notes.txt").symlink_to(ws / ".env")
+    (ws / "server.pem").write_text("SECRET=1")
+    (ws / "notes.txt").symlink_to(ws / "server.pem")
     with pytest.raises(SecretFile):
         resolve_in_workspace("notes.txt", ws, for_write=True)
 
 
 def test_a_link_named_like_a_secret_is_refused_even_to_a_harmless_target(ws):
-    (ws / ".env").symlink_to(ws / "notes.md")
+    (ws / "id_ed25519").symlink_to(ws / "notes.md")
     with pytest.raises(SecretFile):
-        resolve_in_workspace(".env", ws, for_write=True)
+        resolve_in_workspace("id_ed25519", ws, for_write=True)

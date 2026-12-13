@@ -29,6 +29,7 @@ from contextlib import contextmanager
 import fnmatch
 import os
 import stat
+import threading
 import unicodedata
 from pathlib import Path
 
@@ -101,6 +102,96 @@ def is_secret_name(name: str) -> bool:
     return any(fnmatch.fnmatch(n, pat) for pat in _SECRET_GLOBS)
 
 
+#: #1113 (the owner's decision of 2026-12-13): a project's `.env` and `.env.*` are shown as their masked view
+#: (`masked`), no longer refused. The other names above stay refused by the file tools; every other reader of
+#: `is_secret_name` (listings of Arslan's window, checkpoints, the Changes view, attach_file) keeps the whole list.
+_ENV_GLOBS = (".env", ".env.*")
+
+
+def is_env_name(name: str) -> bool:
+    n = (name or "").lower()
+    return any(fnmatch.fnmatch(n, pat) for pat in _ENV_GLOBS)
+
+
+def is_refused_name(name: str) -> bool:
+    """A name the file tools refuse to read or write: key and certificate files (`*.key`, `*.pem`, `*.p12`, `*.pfx`,
+    `id_rsa*` and the other ssh key names). Not `.env`, which is masked (#1113)."""
+    return is_secret_name(name) and not is_env_name(name)
+
+
+def masked(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
+    """#1113: whether the file tools give `path` (resolved) to the model only as its masked view
+    (`masked_view`): a project's `.env` or `.env.*` by name, or one of the user's credential files
+    (`_secret_file`: the commands sandbox's list of the user's secrets, judged by the same identity machinery as
+    `_credential`'s, which #1131's write card uses). Not the files that list adds for writes only (shell startup
+    files, launch agents, other agents' settings and instructions such as ~/.claude/CLAUDE.md): they run things later,
+    they aren't credentials, and they read whole as on main (the coordinator's ruling on audit property 2). Judged on
+    the path as resolved and, when given, as asked (`asked`, absolute, links not followed: `~/.kube/config` that links
+    out of ~/.kube is still in ~/.kube). A path whose identity can't be read counts as masked (closed); a listed secret
+    whose own can't be read (a link to itself, a folder above it that can't be searched) is passed over, so ordinary
+    files read as on main (`_judgeable`)."""
+    if is_env_name(path.name) or (asked is not None and is_env_name(asked.name)):
+        return True
+    if secrets is None:
+        from server.services import command_sandbox
+        secrets = command_sandbox.user_secrets()
+    secrets = _judgeable(secrets)
+    try:
+        identities = _secret_identities(secrets)
+        judged = [path]
+        if asked is not None:
+            # as asked, and at every link on the way, as a write is (`_link_hops`; round 2, P3-1)
+            judged += [asked, *(read for _, read in _link_hops(asked, Path(asked.anchor)))]
+        return any(_secret_file(p, secrets, identities) for p in judged)
+    except PathEscape:
+        return True
+
+
+def _judgeable(secrets) -> list[Path]:
+    """The listed secrets whose identity, and their folders', can be read (missing is fine). One that can't (a link to
+    itself, an unsearchable folder above it) can't be matched against anything, and would make every judgement fail;
+    it is passed over on the read side (max review of the redesign, (a)). The write card keeps refusing as on main."""
+    usable = []
+    for secret in secrets:
+        try:
+            for above in (secret, *secret.parents):
+                _identity(above)
+        except PathEscape:
+            continue
+        usable.append(secret)
+    return usable
+
+
+def whitespace_keys(path: Path) -> bool:
+    """Whether a masked file's lines are `Keyword value` (an ssh config, a .netrc), as `masked_view.mask` reads them."""
+    folded = _folded(path.parts)
+    return ".ssh" in folded[:-1] or folded[-1:] in ((".netrc",), ("_netrc",), ("netrc",))
+
+
+class CredentialList:
+    """#1113: `masked` for the many files of one search, with the user's secrets read once (`user_secrets`, which
+    resolves every name, is too slow to read again per file) and each file's identity and its folders' read once. For a
+    file that exists this is `_secret_file`'s own test (`_within` by identity: a listed secret is among the file's
+    folders); for one that doesn't, `_secret_file` itself."""
+
+    def __init__(self):
+        from server.services import command_sandbox
+        self.secrets = _judgeable(command_sandbox.user_secrets())
+        self.ids = {found for secret in self.secrets if (found := _identity(secret)) is not None}
+        self.identities = _secret_identities(self.secrets)
+
+    def masked(self, path: Path) -> bool:
+        if is_env_name(path.name):
+            return True
+        try:
+            chain = [_identity(above) for above in (path, *path.parents)]
+            if chain[0] is None:
+                return _secret_file(path, self.secrets, self.identities)
+        except PathEscape:
+            return True
+        return any(found in self.ids for found in chain) or chain[0] in self.identities
+
+
 def resolve_in_workspace(user_path, ws_root: Path | None, *, for_write: bool = False,
                          make_parents: bool = False, pin=None, run_later_ok: Path | None = None,
                          walk_root: Path | None = None, app_data_ok: Path | None = None) -> Path:
@@ -161,6 +252,19 @@ def _home_expanded(raw: str) -> Path:
     return Path(raw)
 
 
+def as_asked(user_path, base: Path | None) -> Path | None:
+    """#1113: the path the model asked for, absolute, its links not followed (`..` taken by name), for `masked`'s
+    as-asked test; None when it can't be made absolute."""
+    if not isinstance(user_path, str) or not user_path.strip():
+        return None
+    raw = _home_expanded(user_path.strip())
+    if not raw.is_absolute():
+        if base is None:
+            return None
+        raw = base / raw
+    return Path(os.path.normpath(raw))
+
+
 def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
              run_later_ok: Path | None = None, walk_root: Path | None = None,
              app_data_ok: Path | None = None) -> Path:
@@ -196,7 +300,7 @@ def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
             # 0.1.62 F4b (R1): the last segment may itself be a link (is_symlink, not exists: a
             # dangling one would still create its target outside). Judge, and write, its target;
             # a credential name on either side is refused.
-            if is_secret_name(resolved.name):
+            if is_refused_name(resolved.name):
                 raise SecretFile(f"refusing to touch a credential-shaped file: {resolved.name}")
             resolved = resolved.resolve()
             if not _contained(resolved, root):
@@ -207,7 +311,7 @@ def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
         if not _contained(resolved, root):
             raise PathEscape(f"path is outside the workspace: {user_path}")
 
-    if is_secret_name(resolved.name):
+    if is_refused_name(resolved.name):        # #1113: a project's .env is masked, not refused (`masked`)
         raise SecretFile(f"refusing to touch a credential-shaped file: {resolved.name}")
     # SBX-5b (#877 review): the file tools' write path (write_file, edit_file) never honours a click: another app's
     # listed data is read-only once, as for commands (`open_once`), so `app_data_ok` is ignored here and a write or
@@ -298,14 +402,130 @@ def _refuse_run_later(path: Path, candidate: Path, root: Path, user_path, approv
         raise CredentialFile(user_path, path)
 
 
-def _credential(path: Path) -> bool:
+#: The most entries `_secret_identities` reads; past it the rest of the listed folders' files are judged only by where
+#: they are (`_within`), not also by what links to them (stated in SECURITY.md). Bounded so a large listed folder can't
+#: slow every read.
+SECRET_SCAN_CAP = 4096
+#: Listed secrets too large to scan, and not settings a file tool would show: browser profiles, keychains, Safari's and
+#: the cookies folder. Judged only by where they are. (glab-cli, Dart's pub and wrangler's files under ~/Library are
+#: scanned.)
+_UNSCANNED = ("Library/Keychains", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+              "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
+              "Library/Application Support/Arc", "Library/Safari", "Library/Cookies")
+_scan_lock = threading.Lock()
+#: The last scan: (the secrets it read, each folder it walked with its identity and mtime, the identities found).
+_scan: tuple[tuple, tuple[tuple[str, int, int, int], ...], frozenset[tuple[int, int]]] | None = None
+
+
+def _folder_stamp(folder: str) -> tuple[str, int, int, int] | None:
+    try:
+        st = os.stat(folder)
+    except OSError:
+        return None
+    return folder, st.st_dev, st.st_ino, st.st_mtime_ns
+
+
+def _secret_identities(secrets) -> frozenset[tuple[int, int]]:
+    """The identities `(st_dev, st_ino)` of every file at or inside a listed secret, links followed: so a file a listed
+    one links to (`~/.kube/config -> ~/Downloads/k3s.yaml`, a stow farm) or that shares its inode (a hard link into
+    ~/.aws) is a credential file under any name (max review of #1322, P2). Not `_UNSCANNED`. At most `SECRET_SCAN_CAP`
+    entries. Kept until a listed secret or a folder walked changes (its identity or mtime: a link added, removed or
+    pointed elsewhere changes its folder's), so a read stats the folders, not every file (round 2, P3-2); the file tools
+    warm it off the event loop first (`warm_secret_identities`)."""
+    global _scan
+    secrets = tuple(secrets)
+    key = (secrets, SECRET_SCAN_CAP)
+    with _scan_lock:
+        cached = _scan
+    if cached is not None and cached[0] == key and all(_folder_stamp(stamp[0]) == stamp for stamp in cached[1]):
+        return cached[2]
+    found: set[tuple[int, int]] = set()
+    home = Path.home().resolve()
+    skipped = {home / name for name in _UNSCANNED}
+    stamps: list[tuple[str, int, int, int]] = []
+    budget = SECRET_SCAN_CAP
+    for secret in secrets:
+        if budget <= 0:
+            break
+        if secret in skipped or any(above in skipped for above in secret.parents):
+            continue
+        parent = _folder_stamp(str(secret.parent))
+        if parent is not None:
+            stamps.append(parent)                       # the listed name made, removed or relinked
+        try:
+            st = os.stat(secret)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            found.add((st.st_dev, st.st_ino))
+            budget -= 1
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            continue
+        seen_dirs = {(st.st_dev, st.st_ino)}
+        for top, dirs, files in os.walk(secret, followlinks=True):
+            if (stamp := _folder_stamp(top)) is not None:
+                stamps.append(stamp)
+            kept = []
+            for name in dirs:
+                try:
+                    inner = os.stat(os.path.join(top, name))
+                except OSError:
+                    continue
+                if (inner.st_dev, inner.st_ino) not in seen_dirs:      # a link loop is walked once
+                    seen_dirs.add((inner.st_dev, inner.st_ino))
+                    kept.append(name)
+            dirs[:] = kept
+            for name in files:
+                budget -= 1
+                if budget <= 0:
+                    break
+                try:
+                    inner = os.stat(os.path.join(top, name))
+                except OSError:
+                    continue
+                if stat.S_ISREG(inner.st_mode):
+                    found.add((inner.st_dev, inner.st_ino))
+            if budget <= 0:
+                break
+    result = frozenset(found)
+    with _scan_lock:
+        _scan = (key, tuple(dict.fromkeys(stamps)), result)
+    return result
+
+
+def warm_secret_identities() -> None:
+    """Scan (or check) the listed secrets' identities, for `asyncio.to_thread` before a file tool judges paths."""
+    from server.services import command_sandbox
+    try:
+        _secret_identities(_judgeable(command_sandbox.user_secrets()))     # the list `masked` judges by
+    except Exception:  # noqa: BLE001 — a warm-up that fails leaves the judging to scan (or fail) on its own
+        pass
+
+
+def _secret_file(path: Path, secrets=None, identities=None) -> bool:
+    """#1113: whether `path` is one of the user's credential files: at or inside a path the commands sandbox closes as
+    the user's secrets (`command_sandbox.user_secrets()`, real paths), judged by identity (`_within`: a link, another
+    letter case, NFD, /System/Volumes/Data's spelling), or a file one of them is a link or hard link to
+    (`_secret_identities`). The read side of `_credential`, which adds the write-only names."""
+    from server.services import command_sandbox
+    secrets = command_sandbox.user_secrets() if secrets is None else secrets
+    if any(_within(path, secret) for secret in secrets):
+        return True
+    st = _stat(path)
+    if st is None or not stat.S_ISREG(st.st_mode):
+        return False
+    return (st.st_dev, st.st_ino) in (_secret_identities(secrets) if identities is None else identities)
+
+
+def _credential(path: Path, secrets=None) -> bool:
     """#1131: whether `path` is a credential or settings file: one the commands sandbox closes as the user's secrets
     (by real path), or at the home folder's top by the commands' own list (`terminal_policy.protected_home_name`). The home folder is found by identity among `path`'s ancestors (another
     letter case, NFD, /System/Volumes/Data's spelling); what follows it is folded (casefold, NFC) as written."""
-    from server.services import command_sandbox, terminal_policy
+    from server.services import terminal_policy
     # #1131 max review: the sandbox closes each user secret by its real path (`user_secrets()` resolves links), so a
     # write by that real name (~/.kube -> ~/dotfiles/kube, then ~/dotfiles/kube/config) is one too.
-    if any(_within(path, secret) for secret in command_sandbox.user_secrets()):
+    if _secret_file(path, secrets):
         return True
     home = _identity(Path.home())
     if home is None:
@@ -803,7 +1023,8 @@ def resolve_for_read(user_path: str, roots: list[Path], *, base: Path | None = N
         refused rather than guessed.
 
     A path inside none of the roots is a PathEscape (this is the whole boundary);
-    a credential-shaped name is a SecretFile even inside a root. SBX-5b: another app's listed private data is AppData
+    a key or certificate name (`is_refused_name`) is a SecretFile even inside a root; a credential file the caller
+    shows masked (`masked`, #1113). SBX-5b: another app's listed private data is AppData
     unless it is `app_data_ok`, the path this call's card was clicked for (`_refuse_app_data`)."""
     if not roots:
         raise PathEscape("nothing is readable — default read is off and no workspace is set")
@@ -821,7 +1042,7 @@ def resolve_for_read(user_path: str, roots: list[Path], *, base: Path | None = N
             "ambiguous across your folders")
     if not any(_contained(resolved, r) for r in roots):
         raise PathEscape(f"path is outside the readable folders: {user_path}")
-    if is_secret_name(resolved.name):
+    if is_refused_name(resolved.name):        # #1113: a project's .env is masked, not refused (`masked`)
         raise SecretFile(f"refusing to read a credential-shaped file: {resolved.name}")
     _refuse_arslan_data(resolved, user_path, roots, verb="read", allowed=allowed)
     _refuse_app_data(resolved, user_path, app_data_ok, app_data)

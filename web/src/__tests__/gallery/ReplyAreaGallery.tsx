@@ -1,0 +1,74 @@
+import { useEffect, type ReactNode } from "react";
+import i18n from "../../i18n";
+import LiveActivity from "../../components/LiveActivity";
+import ProcessList from "../../components/reply/ProcessList";
+import StepPill from "../../components/reply/StepPill";
+import { StepSlotContext } from "../../components/reply/stepSlot";
+import type { ToolStep } from "../../api/client.types";
+import type { ProcessEntry } from "../../lib/process";
+
+/**
+ * Dev-only gallery of the v0.1.66 reply area (boards New-4, New-5 variant 4, New-7, Combined-1) with sample steps, for
+ * screenshots (kept under __tests__/: never shipped): `npm run dev`, then /#reply-area-gallery (`&dark`, `&en`,
+ * `&still` for reduced-motion-like still frames). main.tsx gates it on import.meta.env.DEV.
+ */
+const now = Date.now();
+const s = (tool: string, args: Record<string, unknown>, status: ToolStep["status"], ms = 3000, extra: Partial<ToolStep> = {}): ToolStep =>
+  ({ tool, argsSummary: JSON.stringify(args), status, ms, ...extra });
+const FIVE: ToolStep[] = [
+  s("list_dir", { path: "reports" }, "ok"), s("read_file", { path: "reports/w49.md" }, "ok"),
+  s("search_files", { query: "2026-12" }, "ok"), s("write_file", { path: "上周摘要.md" }, "ok", 2000),
+];
+const cmd = (command: string, status: ProcessEntry["status"], detail: Record<string, unknown> = {}, extra: Partial<ProcessEntry> = {}): ProcessEntry => ({
+  kind: "tool", tool: "run_command", status, ms: 1000, argsSummary: JSON.stringify({ command }),
+  detail: { view: "command", command, exit_code: status === "ok" ? 0 : 1, ...detail }, ...extra });
+const LIST: ProcessEntry[] = [
+  { kind: "tool", tool: "read_file", status: "ok", argsSummary: '{"path":"季度报告.md"}', detail: { view: "file", path: "季度报告.md", chars: 4200 } },
+  cmd("which pandoc", "ok", { why: "看电脑上有没有 pandoc" }),
+  cmd("pandoc 季度报告.md -o 季度报告.pdf", "error", { exit_code: 127, said: "zsh: command not found: pandoc", error: "exit code 127" }),
+  { kind: "note", status: "ok", text: "pandoc 没装。系统自带的工具也能导出 PDF，我改用它。" },
+  cmd("cupsfilter 季度报告.md > 季度报告.pdf", "ok", { why: "用系统自带的工具导出 PDF" }),
+  cmd("ls -l 季度报告.pdf", "ok", { why: "确认「季度报告.pdf」已经生成" }),
+  cmd("cp 季度报告.pdf ~/Shared/", "error", { sandbox_denied: true, said: "cp: Operation not permitted" }),
+  cmd("cp 季度报告.pdf ~/Shared/", "ok", { why: "在沙盒外复制过去", outside: true }, { waitMs: 8000 }),
+  cmd("stat -f %z 季度报告.pdf ~/Shared/季度报告.pdf", "ok", { why: "核对两边的文件大小一样" }),
+];
+
+function Card({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="flex flex-col gap-2" data-shot={title}>
+    <div className="text-[11px] font-semibold tracking-wider text-subtle-foreground">{title}</div>
+    {children}
+  </section>;
+}
+
+export default function ReplyAreaGallery() {
+  useEffect(() => { void i18n.changeLanguage(location.hash.includes("&en") ? "en" : "zh"); }, []);
+  const failedTools = [{ tool: "list_dir", failed: false, sandbox: false }, { tool: "read_file", failed: false, sandbox: false },
+    { tool: "run_command", failed: true, sandbox: false }, { tool: "web_search", failed: false, sandbox: false }, { tool: "write_file", failed: false, sandbox: false }];
+  return (
+    <div className="min-h-screen bg-background p-8 font-sans text-foreground">
+      <div className="mx-auto flex max-w-2xl flex-col gap-7">
+        <Card title="A3 just started"><LiveActivity steps={[]} startedAt={now - 1000} /></Card>
+        <Card title="A1-2 running, 2 lines"><LiveActivity steps={[...FIVE.slice(0, 2), s("search_files", { query: "2026-12" }, "running")]} startedAt={now - 8000} /></Card>
+        <Card title="A2 running, overflow fade"><LiveActivity steps={[...FIVE, s("run_command", { command: "wc -l 上周摘要.md" }, "error", 1000),
+          s("run_command", { command: "cp a ~/Shared" }, "error", 1000, { sandboxDenied: true }), s("read_file", { path: "上周摘要.md" }, "running")]} startedAt={now - 41000} /></Card>
+        <Card title="合1 waiting for a card">
+          <StepSlotContext.Provider value={(info) => info.stepKey === "call:9" ? <div className="my-2 rounded-xl border border-border bg-surface p-3 text-[12px] text-muted-foreground">(lane U2 card here)</div> : null}>
+            <LiveActivity steps={[...FIVE, s("run_command", { command: "git push origin main" }, "running", 0, { call: 9 })]} startedAt={now - 30000} waitingSince={now - 12000} />
+          </StepSlotContext.Provider>
+        </Card>
+        <Card title="B pill: all done"><div><StepPill summary={{ steps: 5, failed: 0, ms: 41000 }} tools={failedTools.map((t) => ({ ...t, failed: false }))} open={false} onToggle={() => {}} /></div></Card>
+        <Card title="B pill: one failed"><div><StepPill summary={{ steps: 5, failed: 1, ms: 41000 }} tools={failedTools} open={false} onToggle={() => {}} /></div></Card>
+        <Card title="B pill: sandbox stopped"><div><StepPill summary={{ steps: 5, failed: 1, sandboxed: 1, ms: 41000 }}
+          tools={[{ tool: "list_dir", failed: false, sandbox: false }, { tool: "run_command", failed: false, sandbox: true }]} open={false} onToggle={() => {}} /></div></Card>
+        <Card title="B pill: every icon kind">
+          <div className="flex flex-wrap gap-2">{[["list_dir", "read_file", "write_file"], ["run_command", "run_python", "web_search"],
+            ["desktop_click", "remember", "update_plan"], ["find_capability", "mcp_1_x", "unknown_tool"]].map((group) => (
+              <StepPill key={group[0]} summary={{ steps: 3, failed: 0, ms: 9000 }} tools={group.map((tool) => ({ tool, failed: false, sandbox: false }))}
+                open={false} onToggle={() => {}} />))}</div>
+        </Card>
+        <Card title="C opened list"><ProcessList live={LIST} runId={null} /></Card>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,30 @@
+import { createContext, useContext } from "react";
+
+/**
+ * 0.1.66-final (spec D, board "卡 2"): how a card is drawn where it is. The Mac window draws its cards in the conversation ("step"):
+ * at their step, or at the end as a block of their own. The island, the phone and the Inbox keep their cards ("float", the
+ * default): nothing here changes them.
+ *
+ * `keys`: whether this card answers to ⌘⏎ / esc. Several cards can be on screen at once in the conversation, and the keys
+ * belong to one only: the oldest waiting (MUST NOT REGRESS). `callId`: the card's identity. `tag`: where a card with no step came from ("后台作业").
+ */
+export interface CardLook {
+  look: "float" | "step"; keys: boolean; callId?: string; tag?: string;
+  /** The ticked "how long" row's words, told as they change: a yes records them for its folded row (D6). */
+  noteScope?: (words: string) => void;
+  /** The card's title as drawn, told after each render, for the same row. */
+  noteTitle?: (title: string) => void;
+  /** Whether the card is wholly on screen now, and the way to bring it there (P1: a key never answers a card not fully seen). */
+  inView?: () => boolean;
+  reveal?: () => void;
+}
+
+const FLOAT: CardLook = { look: "float", keys: true };
+const LookContext = createContext<CardLook>(FLOAT);
+
+export const CardLookScope = LookContext.Provider;
+export const useCardLook = (): CardLook => useContext(LookContext);
+
+/** What was typed or ticked on a card, by its call id, so a card that is drawn again elsewhere (its step row appears, the list opens
+ *  or closes) keeps it. Taken out when the card ends (AskSlot). */
+export const cardDrafts = new Map<string, { note?: string; scope?: string }>();

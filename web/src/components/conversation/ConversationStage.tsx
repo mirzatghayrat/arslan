@@ -1,7 +1,9 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import AskSlot from "../AskSlot";
 import { AnswerGuardScope, useAnswerGuardState } from "../kit";
 import { AwayEntries, StoppedJobCards } from "./WhileAway";
+import { CardHostsProvider, CardStepSlots, CardsEnd } from "../cards/placement";
+import { useCardRecords } from "../../stores/cardRecords";
 
 /**
  * INB5b (v0.1.64): the ask slot and the conversation under it, in ONE answer guard. This is App's composition, made a component of
@@ -21,14 +23,26 @@ export default function ConversationStage({ send, conversationId, temporary, onO
   children: (pieces: { header?: ReactNode; footer?: ReactNode }) => ReactNode;
 }) {
   const guard = useAnswerGuardState();
+  // 0.1.66-final D1: the window's cards are drawn in the conversation, at their step or at its end (cards/placement.tsx); a card's
+  // folded row stays in the conversation it was asked in.
+  const setConversation = useCardRecords((s) => s.setConversation);
+  useEffect(() => { setConversation(conversationId); }, [conversationId, setConversation]);
+  const cardsEnd = <CardsEnd conversationId={conversationId} />;
   return (
     <AnswerGuardScope value={guard}>
-      <AskSlot send={send} />
-      {children(temporary ? {} : {
-        header: <AwayEntries conversationId={conversationId} />,
-        footer: <StoppedJobCards conversationId={conversationId} onOpenConversation={onOpenConversation}
-          onOpenModelSettings={onOpenModelSettings} />,
-      })}
+      <CardHostsProvider>
+        <CardStepSlots>
+        <AskSlot send={send} />
+        {children(temporary ? { footer: cardsEnd } : {
+          header: <AwayEntries conversationId={conversationId} />,
+          footer: <>
+            <StoppedJobCards conversationId={conversationId} onOpenConversation={onOpenConversation}
+              onOpenModelSettings={onOpenModelSettings} />
+            {cardsEnd}
+          </>,
+        })}
+        </CardStepSlots>
+      </CardHostsProvider>
     </AnswerGuardScope>
   );
 }

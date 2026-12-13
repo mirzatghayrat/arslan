@@ -197,6 +197,8 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
           "artifacts": result.get("artifacts") or [],
           # The phone's quick review (mobile bridge): recorded with the step, never framed.
           "review": tool_review.capture(tool_key, args, result),
+          # v0.1.66 reply area: the sandbox stopped this command; the window's step says so ("被沙盒拦下")
+          **({"sandbox_denied": True} if result.get("sandbox_denied") else {}),
           # v0.1.66 plan card: an accepted plan, whole, for the window's live list (args_summary is cut at 200).
           # The Bridge reads only `tool` and `args_summary` from these frames, so the phone is unchanged.
           **({"plan": turn_plan.items_of(args)} if tool_key == "update_plan" and result.get("ok") else {})})
@@ -504,11 +506,19 @@ async def _read_saved(rel: str) -> str | None:
     """The file an edit_file just changed, read back inside the workspace boundary."""
     from server.db import session as db_session
     from server.services import settings_service
-    from server.services.workspace_paths import resolve_in_workspace
+    from server.services import masked_view, workspace_paths
     try:
         async with db_session.AsyncSessionLocal() as db:
             root = await settings_service.workspace_dir_for_run(db)       # SUB5c: where `rel` was written
-        return resolve_in_workspace(rel, root).read_text(encoding="utf-8", errors="replace")[:200_000]
+        path = workspace_paths.resolve_in_workspace(rel, root)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        # #1113: the link check's hint quotes links, so a credential file is read back as its masked view only
+        if workspace_paths.masked(path) or workspace_paths.is_env_name(rel.rsplit("/", 1)[-1]):
+            if len(text) > masked_view.MAX_BYTES:     # too large to mask (cloud audit of #1322): the check doesn't run
+                return None
+            keys = workspace_paths.whitespace_keys(path)
+            text = (await asyncio.to_thread(masked_view.mask, text, whitespace_keys=keys)).text or ""
+        return text[:200_000]
     except Exception:  # noqa: BLE001 — a check that cannot read simply does not run
         return None
 
@@ -564,8 +574,13 @@ async def _admit(tool_key, args, assistant_content, budget, turn: ToolTurn) -> d
         return _record_tool_result(tool_key, {}, result, emit, tool_trace, safe_call, convo,
                                    mcp_fail_counts=mcp_fail_counts)
     from server.services import desktop_status
+    why = args.get("why") if tool_key in ("run_command", "ssh_run") and isinstance(args, dict) else None
     emit({"type": "tool_call", "tool": tool_key,
           "args_summary": card_purpose.args_summary(args),
+          # v0.1.66 reply area (owner, 2026-12-13): the running block's top line is Arslan's own reason for the command,
+          # cleaned as the recorded step's title is (run_process._command_title), whole however long args_summary's
+          # 200-character cut is.
+          **({"why": card_purpose.shown_name(why, 200)} if isinstance(why, str) and why.strip() else {}),
           # The one short thing that names the step (a host, a file, a command): a job's
           # "now doing" line and the phone's step titles. Never framed to a window.
           "target": desktop_status.step_target(tool_key, args)})

@@ -110,12 +110,16 @@ async def test_a_call_that_ran_and_failed_is_not_labelled_refused(monkeypatch, e
     assert steps[0]["ref"] == {"tool": "fixture_write", "ok": False}
 
 
-async def test_no_frame_carries_the_serial(monkeypatch, execution_db):
-    """The window's and the phone's frames are unchanged: the recorder reads the serial as each event passes."""
+async def test_only_the_step_frames_carry_the_serial(monkeypatch, execution_db):
+    """The recorder reads the serial as each event passes. Since the v0.1.66 reply area the window's step frames carry
+    it as `call` (the key of the step's row, a card drawn at its step), one serial per call; no other frame does.
+    The phone's Bridge reads only `tool` and `args_summary` from a tool_call frame (FrameMapper.swift)."""
     _, frames = await _run(monkeypatch, [_call("c0", "read_file", {"path": "A"}), _call("c1", "list_dir", "{x")])
-    assert frames and not any("call" in frame for frame in frames)
+    assert frames and not any("call" in frame for frame in frames if frame.get("type") not in ("tool_call", "tool_result"))
+    steps = [f for f in frames if f.get("type") in ("tool_call", "tool_result")]
+    assert steps and all(isinstance(f.get("call"), int) for f in steps)
     assert {frozenset(f) for f in frames if f.get("type") == "tool_result"} == {
-        frozenset({"type", "tool", "ok", "summary", "artifact", "artifacts", "review"})}
+        frozenset({"type", "tool", "ok", "summary", "artifact", "artifacts", "review", "call"})}
 
 
 def test_entries_without_a_serial_pair_by_order():
