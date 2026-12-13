@@ -2,7 +2,7 @@
  *  with, a card answered by a typed message, and a card that runs out — "waiting for you". */
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, act, cleanup, within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k) }),
@@ -18,6 +18,8 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 const frame = (f: Record<string, unknown>) => act(() => { useArslanStore.getState().handleFrame(f as never); });
 /** the card on top changed — one left, or one came up where none was (final review, I3): it answers once the answer guard (500 ms) has run out */
 const settle = () => act(() => { vi.advanceTimersByTime(500); });
+/** 0.1.66-final D1: every waiting card is on screen, oldest first; the one at `i`. */
+const at = (i: number) => within(document.querySelectorAll<HTMLElement>("[data-waiting-card]")[i]);
 const RULE = { type: "propose_run_command", call_id: "c1", command: "rm", argv: ["-rf", "build"], pretty: "rm -rf build",
   reason: "deletes files", options: ["once", "conversation", "always"], always_label: "deletes files",
   title: "Run `rm -rf build`?", perm_kind: "command" };
@@ -28,7 +30,7 @@ describe("card v2 in the chat", () => {
     render(<AskSlot send={send} />);
     frame({ ...RULE, expires_at: Date.now() / 1000 + 1800 });
     settle();
-    fireEvent.click(screen.getByLabelText('kit.scope.always:{"label":"deletes files"}'));
+    fireEvent.click(screen.getByLabelText('kit.step.scope.always:{"label":"deletes files"}'));
     fireEvent.keyDown(window, { key: "Enter", metaKey: true });
     expect(send.mock.calls).toStrictEqual([[{ type: "confirm_run_command", call_id: "c1", scope: "always" }]]);
   });
@@ -49,7 +51,6 @@ describe("card v2 in the chat", () => {
     render(<AskSlot send={send} />);
     frame({ type: "propose_schedule", call_id: "s1", name: "digest", when: "every: 86400", options: ["once", "conversation"] });
     settle();
-    fireEvent.click(screen.getByText("kit.noteLink"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "weekly is enough" } });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", metaKey: true });
     expect(send.mock.calls.at(-1)).toStrictEqual([{ type: "cancel_schedule", call_id: "s1", note: "weekly is enough" }]);
@@ -78,7 +79,9 @@ describe("card v2 in the chat", () => {
     settle();
     fireEvent.click(screen.getByTestId("runcmd-scope-always"));
     frame({ ...RULE, call_id: "c2" });                                   // waits behind c1: a second card never replaces the first
-    fireEvent.click(screen.getByTestId("runcmd-run"));
+    settle();                                                            // c2 appeared: both are held a moment
+    expect((at(1).getByTestId("runcmd-scope-once") as HTMLInputElement).checked).toBe(true);      // c2 starts fresh
+    fireEvent.click(at(0).getByTestId("runcmd-run"));
     expect(send.mock.calls.at(-1)).toStrictEqual([{ type: "confirm_run_command", call_id: "c1", scope: "always" }]);
     expect((screen.getByTestId("runcmd-scope-once") as HTMLInputElement).checked).toBe(true);     // c2 moved up, fresh
     settle();
@@ -256,22 +259,17 @@ describe("a choice never carries from one ask to another", () => {
       options: ["task", "conversation", "always"], always_label: "x" }), "action-scope", "always", "task", "action-allow", "confirm_action"],
   ];
 
-  it.each(TWO)("%s: what was picked on one ask is not picked on the ask that moves up, or on one paged to", (_name, make, prefix, picked, fresh, allow, type) => {
+  it.each(TWO)("%s: what was picked on one ask is not picked on the other, or on the ask that moves up", (_name, make, prefix, picked, fresh, allow, type) => {
     const send = vi.fn();
     render(<AskSlot send={send} />);
     frame(make("k1"));
-    frame(make("k2"));                                                   // waits behind k1
-    settle();                                                            // k1 came up where none was: it can be picked on 500 ms later
-    fireEvent.click(screen.getByTestId(`${prefix}-${picked}`));
-    expect((screen.getByTestId(`${prefix}-${picked}`) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByLabelText("kit.next"));                  // paged to k2
-    expect((screen.getByTestId(`${prefix}-${fresh}`) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByTestId(`${prefix}-${picked}`) as HTMLInputElement).checked).toBe(false);
-    fireEvent.click(screen.getByLabelText("kit.previous"));              // and back: k1 starts fresh too
-    expect((screen.getByTestId(`${prefix}-${picked}`) as HTMLInputElement).checked).toBe(false);
-    settle();                                                            // the card came up: now it can be picked on and answered
-    fireEvent.click(screen.getByTestId(`${prefix}-${picked}`));
-    fireEvent.click(screen.getByTestId(allow));                          // k1 answered: k2 takes its place
+    frame(make("k2"));                                                   // waits below k1
+    settle();                                                            // they came up where none was: they can be picked on 500 ms later
+    fireEvent.click(at(0).getByTestId(`${prefix}-${picked}`));
+    expect((at(0).getByTestId(`${prefix}-${picked}`) as HTMLInputElement).checked).toBe(true);
+    expect((at(1).getByTestId(`${prefix}-${fresh}`) as HTMLInputElement).checked).toBe(true);
+    expect((at(1).getByTestId(`${prefix}-${picked}`) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(at(0).getByTestId(allow));                           // k1 answered: k2 moves up
     expect(send.mock.calls.at(-1)).toStrictEqual([{ type, call_id: "k1", scope: picked }]);
     expect((screen.getByTestId(`${prefix}-${fresh}`) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByTestId(`${prefix}-${picked}`) as HTMLInputElement).checked).toBe(false);
@@ -281,12 +279,9 @@ describe("a choice never carries from one ask to another", () => {
     render(<AskSlot send={vi.fn()} />);
     frame({ ...RULE, call_id: "c1" });
     frame({ ...RULE, call_id: "c2" });
-    fireEvent.click(screen.getByTestId("runcmd-note-open"));
-    fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "for the first one" } });
-    fireEvent.click(screen.getByLabelText("kit.next"));                  // paged to c2
-    expect(screen.queryByTestId("runcmd-note-input")).toBeNull();
-    fireEvent.click(screen.getByTestId("runcmd-note-open"));
-    expect(screen.getByTestId("runcmd-note-input")).toHaveValue("");
+    settle();
+    fireEvent.change(at(0).getByTestId("runcmd-note-input"), { target: { value: "for the first one" } });
+    expect(at(1).getByTestId("runcmd-note-input")).toHaveValue("");
   });
 
   /** Two commands of one kind in one queue: answering the first moves the second up into the same place. */
@@ -302,7 +297,7 @@ describe("a choice never carries from one ask to another", () => {
     render(<Queue />);
     settle();                                                            // the queue's first card came up where none was
     fireEvent.click(screen.getByTestId("runcmd-scope-always"));
-    fireEvent.click(screen.getByTestId("runcmd-note-open"));
+    fireEvent.click(screen.getByTestId("runcmd-note-open"));             // the Inbox's queue keeps the note behind its link
     fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "for c1" } });
     expect(screen.getByTestId("runcmd-card")).toHaveTextContent("rm c1");
     fireEvent.click(screen.getByTestId("runcmd-run"));                    // c1 answered; c2 takes its place in the queue
@@ -332,7 +327,7 @@ describe("each card is given its frame's fields by the slot", () => {
     render(<AskSlot send={send} />);
     frame(make);
     settle();
-    fireEvent.click(screen.getByLabelText(`kit.scope.always:{"label":"${label}"}`));
+    fireEvent.click(screen.getByLabelText(`kit.step.scope.always:{"label":"${label}"}`));
     fireEvent.click(screen.getByTestId(allow));
     expect(send.mock.calls).toStrictEqual([[{ type, call_id: "k", scope: "always" }]]);
     expect(screen.queryByTestId("ask-slot")).toBeNull();                      // answered: it leaves
@@ -343,7 +338,6 @@ describe("each card is given its frame's fields by the slot", () => {
     render(<AskSlot send={send} />);
     frame(make);
     settle();
-    fireEvent.click(screen.getByTestId(`${note}-open`));
     fireEvent.change(screen.getByTestId(`${note}-input`), { target: { value: "use the other one" } });
     fireEvent.click(screen.getByTestId(`${note}-send`));
     expect(send.mock.calls.at(-1)).toStrictEqual([{ type: cancel, call_id: "k", note: "use the other one" }]);
@@ -379,10 +373,9 @@ describe("the model's why is the question (§A4)", () => {
     frame({ ...ACTION, why: "把你写的笔记发给小李" });
     expect(screen.getByTestId("action-title")).toHaveTextContent("把你写的笔记发给小李");
     expect(screen.getByTestId("action-title")).not.toHaveAttribute("lang");    // the model writes in the person's language
-    frame({ ...ACTION, call_id: "a2" });                                       // no why: the server's English title (waits behind a1)
-    fireEvent.click(screen.getByLabelText("kit.next"));
-    expect(screen.getByTestId("action-title")).toHaveTextContent("Use WeChat?");
-    expect(screen.getByTestId("action-title")).toHaveAttribute("lang", "en");
+    frame({ ...ACTION, call_id: "a2" });                                       // no why: the server's English title (below a1)
+    expect(at(1).getByTestId("action-title")).toHaveTextContent("Use WeChat?");
+    expect(at(1).getByTestId("action-title")).toHaveAttribute("lang", "en");
   });
 
   it("a why of nothing but spaces asks the title", () => {
@@ -398,8 +391,7 @@ describe("the model's why is the question (§A4)", () => {
     expect(screen.getByTestId("action-title")).toHaveTextContent("Use WeChat?");
     expect(screen.getByTestId("action-said")).toHaveTextContent("Tidy the notes");
     frame({ ...ACTION, call_id: "a2", kind: "desktop_app", target: "Notes", why: "   " });
-    fireEvent.click(screen.getByLabelText("kit.next"));                        // a2 waits behind a1
-    expect(screen.queryByTestId("action-said")).toBeNull();
+    expect(at(1).queryByTestId("action-said")).toBeNull();                    // a2 waits below a1
   });
 
   it("the model's line never stands alone: the frame's own title is said under it, in the server's words", () => {
@@ -408,9 +400,8 @@ describe("the model's why is the question (§A4)", () => {
     expect(screen.getByTestId("action-title")).toHaveTextContent("Tidy the notes");
     expect(screen.getByTestId("action-subject")).toHaveTextContent("Delete ~/Notes/2025");
     frame({ ...ACTION, call_id: "a2", target: "~/Notes/2025", title: "Delete ~/Notes/2025" });     // no why: said once, as the heading
-    fireEvent.click(screen.getByLabelText("kit.next"));                                              // a2 waits behind a1
-    expect(screen.getAllByText("Delete ~/Notes/2025")).toHaveLength(1);
-    expect(screen.queryByTestId("action-subject")).toBeNull();
+    expect(at(1).getAllByText("Delete ~/Notes/2025")).toHaveLength(1);                             // a2 waits below a1
+    expect(at(1).queryByTestId("action-subject")).toBeNull();
   });
 });
 
@@ -459,11 +450,10 @@ describe("an answer given in the chat is never in flight", () => {
     const cards = [["runcmd-card", "runcmd-run", "runcmd-note"], ["wswrite-card", "wswrite-allow", "wswrite-note"],
                    ["schedule-card", "schedule-allow", "schedule-note"], ["action-card", "action-allow", "action-note"]];
     for (let answered = 0; answered < cards.length; answered++) {
-      const [, allow, note] = cards.find(([card]) => screen.queryByTestId(card))!;
-      expect(screen.getByTestId(allow)).toBeEnabled();
-      fireEvent.click(screen.getByTestId(`${note}-open`));
-      expect(screen.getByTestId(`${note}-send`)).toBeEnabled();
-      fireEvent.click(screen.getByTestId(allow));
+      const [, allow, note] = cards.find(([card]) => at(0).queryByTestId(card))!;
+      expect(at(0).getByTestId(allow)).toBeEnabled();
+      expect(at(0).getByTestId(`${note}-send`)).toBeEnabled();
+      fireEvent.click(at(0).getByTestId(allow));
       settle();                                                          // the next card answers once the guard has run out
     }
     expect(send).toHaveBeenCalledTimes(4);
@@ -484,7 +474,6 @@ describe("after the note answers a card", () => {
       render(<><AskSlot send={send} /><input id={id} data-testid="composer" /></>);
       frame({ ...RULE });
       settle();
-      fireEvent.click(screen.getByTestId("runcmd-note-open"));
       screen.getByTestId("runcmd-note-input").focus();
       fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "use git rm" } });
       answer();
@@ -514,7 +503,6 @@ describe("after the note answers a card", () => {
     render(<AskSlot send={send} />);
     frame({ ...RULE });
     settle();
-    fireEvent.click(screen.getByTestId("runcmd-note-open"));
     fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "no" } });
     fireEvent.click(screen.getByTestId("runcmd-note-send"));
     expect(send).toHaveBeenCalledWith({ type: "cancel_run_command", call_id: "c1", note: "no" });

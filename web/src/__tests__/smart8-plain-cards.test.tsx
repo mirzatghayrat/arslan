@@ -199,7 +199,8 @@ describe("#688 review: the server's rules on every card", () => {
     // reading is the title (the effect line); elsewhere it opens 「涉及」.
     expect(screen.getByTestId(_name === "outside" ? "runcmd-purpose" : "runcmd-reading"))
       .toHaveTextContent("Delete 1 file or folder");
-    expect(screen.getByTestId("ask-touches")).toHaveTextContent("~/Documents/taxes");
+    // 0.1.66-final D7: in the window's conversation an irreversible delete lists what it deletes under the command, whole.
+    expect(screen.getByTestId("ask-step-deletes")).toHaveTextContent("~/Documents/taxes");
   });
 
   it("names every rule and takes the worst colour (3)", () => {

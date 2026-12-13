@@ -2,7 +2,7 @@
  *  the same confirm / cancel frames as before for a frame without choices, a countdown from the
  *  frame's arrival (its own expires_at when it has one: card-v2.test.tsx). */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, act, cleanup , within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string, o?: Record<string, unknown>) => (o ? `${key}:${JSON.stringify(o)}` : key) }),
@@ -16,19 +16,20 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 const frame = (f: Record<string, unknown>) => act(() => { useArslanStore.getState().handleFrame(f as never); });
 
+const at = (i: number) => within(document.querySelectorAll<HTMLElement>("[data-waiting-card]")[i]);
 describe("the ask slot", () => {
-  it("two waiting asks show as ONE card, oldest first, and ⌘⏎ answers it with the same frame as before", () => {
+  it("0.1.66-final: two waiting asks are both on screen, oldest first, and ⌘⏎ answers the oldest with the same frame as before", () => {
     vi.useFakeTimers();                                                  // the card that moves up answers after the answer guard (500 ms)
     const send = vi.fn();
     render(<AskSlot send={send} />);
     frame({ type: "propose_run_command", call_id: "c1", command: "git", argv: ["status"], pretty: "git status", reason: "" });
     frame({ type: "propose_action", call_id: "a1", kind: "mac_script", target: "Notes",
             detail: 'tell application "Notes"\n  delete (notes whose name = "x")\nend tell' });
-    expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
-    expect(screen.getByTestId("runcmd-card")).toBeInTheDocument();
-    expect(screen.getByTestId("ask-queue")).toHaveTextContent('"index":1,"total":2');
+    expect(screen.getAllByRole("alertdialog")).toHaveLength(2);
+    expect(at(0).getByTestId("runcmd-card")).toBeInTheDocument();
+    expect(at(1).getByTestId("action-card")).toBeInTheDocument();
     // 0.1.61: a frame without expires_at waits the Mac's 30 minutes (approvals.TIMEOUT_S), not 5.
-    expect(screen.getByTestId("ask-countdown")).toHaveAccessibleName(/^(30:00|29:\d\d)$/);
+    expect(at(0).getByTestId("ask-countdown")).toHaveAccessibleName(/^(30:00|29:\d\d)$/);
     act(() => { vi.advanceTimersByTime(500); });                         // c1 came up where none was: it answers once the guard has run out
     fireEvent.keyDown(window, { key: "Enter", metaKey: true });
     expect(send).toHaveBeenCalledWith({ type: "confirm_run_command", call_id: "c1" });
@@ -51,8 +52,8 @@ describe("the ask slot", () => {
     frame({ type: "propose_run_command", call_id: "c0", command: "ls", argv: [], pretty: "ls", reason: "" });
     now.mockRestore();
     render(<AskSlot send={vi.fn()} />);
-    expect(screen.getByTestId("action-card")).toBeInTheDocument();
-    expect(screen.queryByTestId("runcmd-card")).toBeNull();
+    expect(at(0).getByTestId("action-card")).toBeInTheDocument();
+    expect(at(1).getByTestId("runcmd-card")).toBeInTheDocument();
   });
 
   it("plain ⏎ while typing never answers", () => {

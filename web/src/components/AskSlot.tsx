@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, type ReactElement, type ReactNode } from "react";
 import { announceProactiveChange } from "../api/proactive";
 import { useTranslation } from "react-i18next";
 import { useArslanStore } from "../stores/arslanStore";
@@ -10,7 +10,10 @@ import RunCommandCard from "./RunCommandCard";
 import ScheduleGrantCard from "./ScheduleGrantCard";
 import SkillSaveCard from "./capabilities/SkillSaveCard";
 import WorkspaceWriteCard from "./WorkspaceWriteCard";
-import { AnswerGuardScope, AskQueue, CARD_MS, Notice, scopeToSend, type AskQueuePosition, type QueuedAsk } from "./kit";
+import { AnswerGuardScope, CARD_MS, Notice, scopeToSend } from "./kit";
+import { CardHostsProvider, FoldedCardRow, PlacedCards, WaitingJump, useCardHosts, type PlacedCard } from "./cards/placement";
+import { recordCardEnd } from "../stores/arslanStore";
+import { useCardRecords } from "../stores/cardRecords";
 import { useQueueGuard } from "./kit/guard";
 
 /** A window's own card gets no word from the server when it runs out; it leaves this slot
@@ -80,6 +83,11 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   const dismissCardExpired = useArslanStore((s) => s.dismissCardExpired);
   // CAP8b: what each import card has ticked, by call id. Paging re-mounts a card, and a line unticked must stay unticked.
   const importTicks = useRef(new Map<string, string[]>());
+  // D6: the words of the "how long" row each card has ticked, for the row a yes folds into.
+  const scopeWords = useRef(new Map<string, string>());
+  const records = useCardRecords((s) => s.records);
+  const openConversation = useCardRecords((s) => s.conversationId);
+  const hosted = useCardHosts() !== null;
 
   // 0.1.61 §A4: the countdown is the server's own expiry (the frame's expires_at, so a reload
   // shows the time really left). A frame without one waits approvals.TIMEOUT_S like every card
@@ -107,19 +115,22 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   const yes = (type: string, callId: string, card: { options?: string[]; alwaysLabel?: string }, scope: string | undefined) => {
     const s = scope === undefined ? undefined : scopeToSend(card.options, scope, card.alwaysLabel);
     send(s !== undefined ? { type, call_id: callId, scope: s } : { type, call_id: callId });
+    const words = s !== undefined ? scopeWords.current.get(callId) : undefined;
+    recordCardEnd(callId, "approved", words ? { scopeText: words } : undefined);
   };
   /** A No: with the user's note when there is one, else exactly as before. A note is typed in a field on the
    *  card, which leaves with the card: the composer takes the focus the field held. */
   const no = (type: string, callId: string, note?: string) => {
     send(note ? { type, call_id: callId, note } : { type, call_id: callId });
+    recordCardEnd(callId, "declined");
     if (note) focusComposer();
   };
 
   // 0.1.55 S2: the pending asks, oldest first, for the one AskQueue slot. Keyed by the ask (kind and call id). Oldest is exact:
   // by the sequence number each card got on arrival, so two that arrive in one millisecond keep their order whatever their
   // kinds.
-  const items: (QueuedAsk & { seq: number })[] = [
-    ...pendingCommands.map((c) => ({ seq: c.seq ?? 0, key: `cmd:${c.callId}`, render: (queue: AskQueuePosition) => (
+  const items: { seq: number; key: string; callId: string; background?: boolean; render: (queue: undefined) => ReactElement }[] = [
+    ...pendingCommands.map((c) => ({ seq: c.seq ?? 0, key: `cmd:${c.callId}`, callId: c.callId, background: c.background, render: (queue: undefined) => (
       <RunCommandCard callId={c.callId} pretty={c.pretty} reason={c.reason}
         remoteHost={c.remoteHost} fingerprints={c.fingerprints}
         background={c.background} sandbox={c.sandbox} why={c.why} rule={c.rule} rules={c.rules} summary={c.summary} unreadable={c.unreadable} deleteMode={c.deleteMode} deleteTargets={c.deleteTargets} network={c.network}
@@ -128,68 +139,92 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
         expiresAt={expires(c)} queue={queue}
         onConfirm={(callId, scope) => { yes('confirm_run_command', callId, c, scope); clearPendingCommand(c.callId); }}
         onCancel={(callId, note) => { no('cancel_run_command', callId, note); clearPendingCommand(c.callId); }} />) })),
-    ...pendingEnrollNodes.map((n) => ({ seq: n.seq ?? 0, key: `node:${n.callId}`, render: (queue: AskQueuePosition) => (
+    ...pendingEnrollNodes.map((n) => ({ seq: n.seq ?? 0, key: `node:${n.callId}`, callId: n.callId, render: (queue: undefined) => (
       <EnrollNodeCard callId={n.callId} name={n.name} host={n.host}
         user={n.user} fingerprints={n.fingerprints}
         expiresAt={expires(n)} queue={queue} onHide={() => hideCard(n.callId)} onDone={() => clearPendingEnrollNode(n.callId)} />) })),
-    ...pendingWorkspaceWrites.map((w) => ({ seq: w.seq ?? 0, key: `ws:${w.callId}`, render: (queue: AskQueuePosition) => (
+    ...pendingWorkspaceWrites.map((w) => ({ seq: w.seq ?? 0, key: `ws:${w.callId}`, callId: w.callId, background: w.background, render: (queue: undefined) => (
       <WorkspaceWriteCard callId={w.callId} workspace={w.workspace}
         action={w.action} path={w.path} background={w.background} noUndo={w.noUndo}
         options={w.options} alwaysLabel={w.alwaysLabel} subSession={w.subSession}
         expiresAt={expires(w)} queue={queue}
         onConfirm={(callId, scope) => { yes('confirm_workspace_write', callId, w, scope); clearPendingWorkspaceWrite(w.callId); }}
         onCancel={(callId, note) => { no('cancel_workspace_write', callId, note); clearPendingWorkspaceWrite(w.callId); }} />) })),
-    ...pendingActions.map((a) => ({ seq: a.seq ?? 0, key: `act:${a.callId}`, render: (queue: AskQueuePosition) => (
+    ...pendingActions.map((a) => ({ seq: a.seq ?? 0, key: `act:${a.callId}`, callId: a.callId, background: a.background, render: (queue: undefined) => (
       <ActionApprovalCard kind={a.kind} target={a.target} detail={a.detail}
         options={a.options} alwaysLabel={a.alwaysLabel} title={a.title} why={a.why}
         permKind={a.permKind} background={a.background} subSession={a.subSession}
         expiresAt={expires(a)} queue={queue}
         onConfirm={(scope) => { yes('confirm_action', a.callId, a, scope); clearPendingAction(a.callId); }}
         onCancel={(note) => { no('cancel_action', a.callId, note); clearPendingAction(a.callId); }} />) })),
-    ...pendingSchedules.map((s) => ({ seq: s.seq ?? 0, key: `sched:${s.callId}`, render: (queue: AskQueuePosition) => (
+    ...pendingSchedules.map((s) => ({ seq: s.seq ?? 0, key: `sched:${s.callId}`, callId: s.callId, background: s.background, render: (queue: undefined) => (
       <ScheduleGrantCard callId={s.callId} name={s.name} when={s.when} prompt={s.prompt}
         background={s.background} options={s.options} alwaysLabel={s.alwaysLabel} subSession={s.subSession}
         expiresAt={expires(s)} queue={queue}
         onConfirm={(callId, scope) => { yes('confirm_schedule', callId, s, scope); clearPendingSchedule(s.callId); }}
         onCancel={(callId, note) => { no('cancel_schedule', callId, note); clearPendingSchedule(s.callId); }} />) })),
-    ...pendingCapabilities.map((k) => ({ seq: k.seq ?? 0, key: `cap:${k.callId}`, render: (queue: AskQueuePosition) => k.kind === "memory_import" ? (
+    ...pendingCapabilities.map((k) => ({ seq: k.seq ?? 0, key: `cap:${k.callId}`, callId: k.callId, render: (queue: undefined) => k.kind === "memory_import" ? (
       // v0.1.64 CAP8b: what the user pasted; the yes names the lines it keeps.
       <MemoryImportCard card={k} callId={k.callId} ticks={importTicks.current.get(k.callId)}
         onTicks={(kept) => importTicks.current.set(k.callId, kept)}
         expiresAt={expires(k)} queue={queue}
-        onConfirm={(callId, kept) => { send({ type: 'confirm_capability', call_id: callId, kept }); clearPendingCapability(k.callId); }}
-        onCancel={(callId) => { send({ type: 'cancel_capability', call_id: callId }); clearPendingCapability(k.callId); }} />
+        onConfirm={(callId, kept) => { send({ type: 'confirm_capability', call_id: callId, kept }); recordCardEnd(callId, 'approved'); clearPendingCapability(k.callId); }}
+        onCancel={(callId) => { send({ type: 'cancel_capability', call_id: callId }); recordCardEnd(callId, 'declined'); clearPendingCapability(k.callId); }} />
     ) : k.kind === "authored" ? (
       // v0.1.64 CAP2a: a skill Arslan wrote, to save; the same frame and answers, with nothing to carry.
       <SkillSaveCard card={k} callId={k.callId}
         expiresAt={expires(k)} queue={queue}
-        onConfirm={(callId) => { send({ type: 'confirm_capability', call_id: callId }); clearPendingCapability(k.callId); }}
-        onCancel={(callId) => { send({ type: 'cancel_capability', call_id: callId }); clearPendingCapability(k.callId); }} />
+        onConfirm={(callId) => { send({ type: 'confirm_capability', call_id: callId }); recordCardEnd(callId, 'approved'); clearPendingCapability(k.callId); }}
+        onCancel={(callId) => { send({ type: 'cancel_capability', call_id: callId }); recordCardEnd(callId, 'declined'); clearPendingCapability(k.callId); }} />
     ) : (
       <CapabilityProposeCard card={k} callId={k.callId}
         expiresAt={expires(k)} queue={queue}
-        onConfirm={(callId, keys, folders) => { send({ type: 'confirm_capability', call_id: callId, keys, folders }); clearPendingCapability(k.callId); }}
-        onCancel={(callId) => { send({ type: 'cancel_capability', call_id: callId }); clearPendingCapability(k.callId); }} />) })),
+        onConfirm={(callId, keys, folders) => { send({ type: 'confirm_capability', call_id: callId, keys, folders }); recordCardEnd(callId, 'approved'); clearPendingCapability(k.callId); }}
+        onCancel={(callId) => { send({ type: 'cancel_capability', call_id: callId }); recordCardEnd(callId, 'declined'); clearPendingCapability(k.callId); }} />) })),
   ].sort((a, b) => a.seq - b.seq);
 
-  if (!items.length) {
-    // 0.1.61 §A4: a card that ran out unanswered is "waiting for you", never "declined". A proposal to enrol a machine never waited
-    // on the server, so "it was not done… Arslan will tell you what is waiting" is not true of it: it has its own line.
-    if (!cardExpired) return null;
-    const body = cardExpiredKind === "enroll" ? "kit.expiredEnrollBody" : "kit.expiredBody";
-    return (
-      <div className="ask-slot" data-testid="ask-slot">
-        <Notice testId="ask-expired" title={t("kit.expiredTitle")}
-          action={<button type="button" onClick={dismissCardExpired} data-testid="ask-expired-close"
-            className="text-[13px] text-muted-foreground hover:text-foreground">{t("kit.close")}</button>}>
-          {t(body)}
-        </Notice>
-      </div>
-    );
-  }
+  // 0.1.61 §A4: a card that ran out unanswered is "waiting for you", never "declined". A proposal to enrol a machine never waited
+  // on the server, so "it was not done… Arslan will tell you what is waiting" is not true of it: it has its own line.
+  // Said once nothing waits any more, as before.
+  const expiredNotice = cardExpired && !items.length ? (
+    <Notice testId="ask-expired" title={t("kit.expiredTitle")}
+      action={<button type="button" onClick={dismissCardExpired} data-testid="ask-expired-close"
+        className="text-[13px] text-muted-foreground hover:text-foreground">{t("kit.close")}</button>}>
+      {t(cardExpiredKind === "enroll" ? "kit.expiredEnrollBody" : "kit.expiredBody")}
+    </Notice>
+  ) : null;
+  // 0.1.66-final D1/D6: every waiting card at once, each where it belongs (at its step, else at the end of the conversation), oldest
+  // first. ⌘⏎ / esc belong to the oldest only. A card that ended leaves one folded row at the end of the conversation it was asked in
+  // (one at a step is U1's row, from `ToolStep.confirmed`).
+  // A card keeps its place while it waits: one sent again (a replay after a reconnect) does not jump to the end under the pointer.
+  const placedOrder = [...items].sort((a, b) => (records[a.callId]?.seq ?? a.seq) - (records[b.callId]?.seq ?? b.seq));
+  const cards: PlacedCard[] = placedOrder.map((item, i) => {
+    const record = records[item.callId];
+    return {
+      key: item.key, callId: item.callId, seq: item.seq, stepKey: record?.stepKey, keys: i === 0,
+      tag: item.background ? t("kit.step.fromJob") : undefined,
+      noteScope: (words: string) => { scopeWords.current.set(item.callId, words); },
+      noteTitle: (title: string) => { useCardRecords.getState().titled(item.callId, title); },
+      node: item.render(undefined),
+    };
+  });
+  const waiting = new Set(items.map((item) => item.callId));
+  const folded = hosted ? Object.values(records)
+    .filter((r) => r.outcome && !waiting.has(r.callId) && r.placedAt === "end" && r.conversationId === openConversation)
+    .sort((a, b) => a.seq - b.seq) : [];
+  const endExtra: ReactNode = folded.length || expiredNotice ? <>
+    {folded.map((r) => <FoldedCardRow key={r.callId} record={r} />)}
+    {expiredNotice}
+  </> : null;
+  if (!cards.length && !endExtra) return null;
   return (
-    <div className="ask-slot" data-testid="ask-slot">
-      <AskQueue items={items} />
-    </div>
+    <>
+      <PlacedCards cards={cards} endExtra={endExtra} />
+      {/* D2: nothing floats above the composer, except this one line while a waiting card is off screen. */}
+      {hosted && cards.length ? <div className="ask-slot" data-testid="ask-slot"><WaitingJump callIds={cards.map((c) => c.callId)} /></div> : null}
+      {!hosted ? <span hidden data-testid="ask-slot" /> : null}
+    </>
   );
 }
+
+export { CardHostsProvider };
