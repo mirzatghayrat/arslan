@@ -92,7 +92,8 @@ describe("Arslan's reason", () => {
     render(<Card pretty="rm -rf ~/Documents/taxes" why="Clear the old build cache" />);
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("Clear the old build cache");
     expect(screen.queryByText("In Arslan's words")).toBeNull();
-    expect(screen.getByTestId("runcmd-reading")).toHaveTextContent("Delete 1 file or folder");
+    expect(screen.queryByTestId("runcmd-reading")).toBeNull();                      // the owner (2026-12-14): no grey reading line
+    expect(screen.getByTestId("runcmd-command")).toHaveTextContent("rm -rf ~/Documents/taxes");
     expect(screen.getByTestId("ask-touches")).toHaveTextContent("~/Documents/taxes");
   });
 
@@ -196,9 +197,9 @@ describe("#688 review: the server's rules on every card", () => {
     expect(row).toHaveTextContent("Deletes files outside the work folder; they don't go to the Trash");
     expect(row).toHaveAttribute("data-level", "irreversible");
     // LOOP1 d1: the frame's `summary` reaches the card through the store. v0.1.66: on the card to leave the sandbox the
-    // reading is the title (the effect line); elsewhere it opens 「涉及」.
-    expect(screen.getByTestId(_name === "outside" ? "runcmd-purpose" : "runcmd-reading"))
-      .toHaveTextContent("Delete 1 file or folder");
+    // reading is the title (the effect line); elsewhere Arslan's words are, and the command is shown whole.
+    if (_name === "outside") expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("Delete 1 file or folder");
+    else expect(screen.getByTestId("runcmd-command")).toHaveTextContent("rm -rf ~/Documents/taxes");
     expect(screen.getByTestId("ask-touches")).toHaveTextContent("~/Documents/taxes");
   });
 
@@ -225,19 +226,20 @@ describe("#688 review: the server's rules on every card", () => {
   });
 });
 
-describe("#688 review 2: Arslan's words are never the only description", () => {
-  it("the code's reading starts the 'Touches' row when Arslan's words lead", () => {
+describe("#688 review 2: Arslan's words are never the only description (2026-12-14: the whole command, not a reading line)", () => {
+  it("when Arslan's words lead, the command is shown whole, never folded, and what it touches is still read by code", () => {
     render(<Card pretty="rm -rf src" why="List the files in the project" />);
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("List the files in the project");
-    expect(screen.getByTestId("runcmd-reading")).toHaveTextContent("Delete 1 file or folder");
-    expect(within(screen.getByTestId("ask-touches")).getByTestId("runcmd-reading")).toBeInTheDocument();
+    expect(screen.queryByTestId("runcmd-reading")).toBeNull();
+    expect(screen.getByTestId("runcmd-command")).toHaveTextContent("rm -rf src");
+    expect(screen.queryByTestId("runcmd-show-command")).toBeNull();
     expect(screen.getByTestId("ask-touches")).toHaveTextContent("src");
   });
 
-  it("a network card with Arslan's reason still shows the code's reading of it", () => {
+  it("a network card with Arslan's reason shows the whole command and the code's red line", () => {
     render(<Card pretty="curl -sS https://api.example.com/sync" why="Check the weather" />);
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("Check the weather");
-    expect(screen.getByTestId("runcmd-reading")).toHaveTextContent("Uses the network (curl): may send or receive data");
+    expect(screen.getByTestId("runcmd-command")).toHaveTextContent("curl -sS https://api.example.com/sync");
     expect(screen.getByTestId("ask-risk-row")).toHaveTextContent("Arslan can't fully read what this sends; it may send local data");
   });
 

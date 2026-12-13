@@ -1333,7 +1333,6 @@
     "hideHint": "Cela continue. La conversation dira comment cela s’est terminé.",
     "hiddenEnrolled": "{{name}} est mémorisée.",
     "hiddenEnrollFailed": "Impossible de mémoriser {{name}}. {{why}}",
-    "purposeFromArslan": "Selon Arslan",
     "purposeFromCommand": "Lu dans la commande",
     "touches": "Concerne",
     "riskLabel": "Risque",
