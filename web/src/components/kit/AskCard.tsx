@@ -38,6 +38,8 @@ export interface AskCardProps {
   irreversible?: boolean;
   /** D7: what the list under the command is ("会删掉：", "会发给：" …), named for the action. */
   touchesLabel?: string;
+  /** D7: the machine the step runs on, said apart from the action's own targets ("在 deploy@host 上"). */
+  touchesHost?: string;
   /** In the step look: the code's own reading of the step, under the title when the title is the model's words (PR 688 review 2:
    *  the model's words are never the only description). */
   reading?: ReactNode;
@@ -171,8 +173,6 @@ export function AskCard(p: AskCardProps) {
             {riskText ? <span data-testid={p.riskRow ? "ask-risk-row" : "ask-risk"} data-level={p.riskRow?.level}
               className={`text-[13px] ${irreversible ? "text-danger" : p.riskRow?.level === "info" ? "text-muted-foreground" : "text-ask"}`}>
               {riskText}</span> : null}
-            {p.purposeFrom === "arslan" ? <span data-testid="ask-purpose-from" className="text-[11px] text-muted-foreground">
-              {t("kit.purposeFromArslan")}</span> : null}
             {p.reading ? <span className="text-[12.5px] text-muted-foreground">{p.reading}</span> : null}
             {p.said ? <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="text-[12.5px] text-muted-foreground [overflow-wrap:anywhere]">
               <span data-testid="ask-said-label" className="font-medium">{t("kit.arslanSays")}</span>{p.said}</p> : null}
@@ -187,7 +187,9 @@ export function AskCard(p: AskCardProps) {
           <pre data-testid="ask-step-command" data-whole={p.commandWhole || irreversible ? "true" : undefined} tabIndex={0}
             className={`m-0 whitespace-pre-wrap rounded-lg bg-surface-raised px-3 py-2 font-mono text-[12.5px] leading-[1.7] [overflow-wrap:anywhere] ${
               p.commandWhole || irreversible ? "" : "max-h-[8.5rem] overflow-y-auto"}`}>
-            {p.command}{irreversible && p.touches ? <span data-testid="ask-step-deletes" className="block text-muted-foreground">
+            {p.command}{irreversible && p.touchesHost ? <span data-testid="ask-step-host" className="block text-muted-foreground">
+              {t("kit.step.onHost", { host: p.touchesHost })}</span> : null}
+            {irreversible && p.touches ? <span data-testid="ask-step-deletes" className="block text-muted-foreground">
               {p.touchesLabel ?? t("kit.step.list.other")}{p.touches}</span> : null}</pre>
         ) : p.folded ? <div className="rounded-lg bg-surface-raised px-3 py-2">{p.folded.body}</div> : null}
         {p.detail}
@@ -234,8 +236,9 @@ export function AskCard(p: AskCardProps) {
       </header> : null}
       <div className="flex flex-col gap-1">
         <h3 id={titleId} className="text-[16px] font-semibold leading-[1.45] [overflow-wrap:anywhere]">{p.title}</h3>
-        {p.purposeFrom ? <span data-testid="ask-purpose-from" className="text-[11px] text-muted-foreground">
-          {t(p.purposeFrom === "arslan" ? "kit.purposeFromArslan" : "kit.purposeFromCommand")}</span> : null}
+        {/* The owner (2026-12-14): no "Arslan's words" label on any card; the guard is the whole command and the code's red line. */}
+        {p.purposeFrom === "command" ? <span data-testid="ask-purpose-from" className="text-[11px] text-muted-foreground">
+          {t("kit.purposeFromCommand")}</span> : null}
       </div>
       {p.said ? (
         <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="-mt-1.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">

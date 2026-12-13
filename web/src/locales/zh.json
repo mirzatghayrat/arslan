@@ -1343,7 +1343,14 @@
     "step": {
       "confirm": "确认",
       "cancel": "取消",
-      "deleteOnce": "删除这一次",
+      "do": {
+        "delete": "删除这一次",
+        "send": "发送",
+        "publish": "发布",
+        "push": "推送",
+        "pay": "付款"
+      },
+      "onHost": "在 {{host}} 上",
       "list": {
         "delete": "会删掉：",
         "send": "会发给：",

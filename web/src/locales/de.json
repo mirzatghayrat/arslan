@@ -1343,7 +1343,14 @@
     "step": {
       "confirm": "Bestätigen",
       "cancel": "Abbrechen",
-      "deleteOnce": "Dieses Mal löschen",
+      "do": {
+        "delete": "Dieses Mal löschen",
+        "send": "Senden",
+        "publish": "Veröffentlichen",
+        "push": "Pushen",
+        "pay": "Bezahlen"
+      },
+      "onHost": "Auf {{host}}",
       "list": {
         "delete": "Wird gelöscht: ",
         "send": "Wird gesendet an: ",
