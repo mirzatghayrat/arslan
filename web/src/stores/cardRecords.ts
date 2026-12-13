@@ -31,24 +31,31 @@ export interface CardRecord {
   scopeText?: string;
   /** Who answered, when the server said (`card_resolved.by`). */
   by?: string;
+  /** The end recorded is the server's. */
+  fromServer?: boolean;
   /** Arrival order. */
   seq: number;
+  /** It left this window with no end known here (a reconnect's replay no longer lists it, another conversation was opened):
+   *  not waiting any more, and no folded row. Sent again, it waits again. */
+  gone?: boolean;
   /** Where it was last drawn: at its step (U1's row then says how it ended) or in the end block (its folded row is there). */
   placedAt?: "step" | "end";
 }
 
-/** The key U1's step rows use for a tool step: `call:<serial>` when the step carries Arslan's call serial, else `i:<index of the
- *  tool step in the turn>` (notes are not tool steps). Kept equal to U1's `stepKeyOf` (web/src/components/reply/stepSlot.tsx). */
-export function stepKeyOf(steps: ToolStep[], index: number): string {
+/** A step's key: its run, then `call:<serial>` when the step carries Arslan's call serial, else `i:<index of the tool step in the
+ *  turn>` (notes are not tool steps). With the run in it, an older reply's first step never takes a card of the live turn, and a
+ *  serial that starts again (a server restart) is another run. U1's step rows must use the same key (`stepKeyOf`). */
+export function stepKeyOf(steps: ToolStep[], index: number, runId: number | null | undefined): string {
   const step = steps[index] as ToolStep & { call?: number };
-  if (typeof step?.call === "number") return `call:${step.call}`;
-  return `i:${steps.slice(0, index).filter((s) => s.kind !== "note").length}`;
+  const run = runId ?? "live";
+  if (typeof step?.call === "number") return `${run}/call:${step.call}`;
+  return `${run}/i:${steps.slice(0, index).filter((s) => s.kind !== "note").length}`;
 }
 
-/** The step a card that arrives now belongs to: the one tool step running, or null when there is not exactly one. */
-export function runningStepKey(steps: ToolStep[]): string | null {
+/** The step a card that arrives now belongs to: exactly one tool step running, or null (never a guess between several). */
+export function soleRunningStepKey(steps: ToolStep[], runId: number | null | undefined): string | null {
   const running = steps.flatMap((s, i) => (s.kind !== "note" && s.status === "running" ? [i] : []));
-  return running.length === 1 ? stepKeyOf(steps, running[0]) : null;
+  return running.length === 1 ? stepKeyOf(steps, running[0], runId) : null;
 }
 
 let _seq = 0;
@@ -63,8 +70,11 @@ interface CardRecordsState {
   placed: (callId: string, at: "step" | "end") => void;
   /** The card was drawn with this title. */
   titled: (callId: string, title: string) => void;
-  /** It ended. The first ending recorded stands: a `card_resolved` echoing an answer given here does not overwrite its scope. */
-  ended: (callId: string, outcome: CardOutcome, extra?: { scopeText?: string; by?: string }) => void;
+  /** It ended. The server's `card_resolved` is the authority: it overrides an end recorded here (an answer here, then the island's
+   *  No that won), keeping the scope's words only when it says the same. An answer recorded here after the server's is ignored. */
+  ended: (callId: string, outcome: CardOutcome, extra?: { scopeText?: string; by?: string }, fromServer?: boolean) => void;
+  /** These left this window with no end known here. */
+  gone: (callIds: string[]) => void;
   reset: () => void;
 }
 
@@ -75,7 +85,10 @@ export const useCardRecords = create<CardRecordsState>((set, get) => ({
   arrived: (callId, at) => {
     if (!callId) return;
     const was = get().records[callId];
-    if (was && !was.outcome) return;                     // the same card sent again (a replay): it stays where it is
+    if (was && !was.outcome) {                           // the same card sent again (a replay): it stays where it is, waiting
+      if (was.gone) set((s) => ({ records: { ...s.records, [callId]: { ...was, gone: false } } }));
+      return;
+    }
     set((s) => ({ records: { ...s.records, [callId]: {
       callId, seq: ++_seq, conversationId: s.conversationId,
       ...(at.stepKey && !at.background ? { stepKey: at.stepKey } : {}),
@@ -90,10 +103,17 @@ export const useCardRecords = create<CardRecordsState>((set, get) => ({
     const r = get().records[callId];
     if (r && r.title !== title) set((s) => ({ records: { ...s.records, [callId]: { ...r, title } } }));
   },
-  ended: (callId, outcome, extra) => {
+  ended: (callId, outcome, extra, fromServer) => {
     const r = get().records[callId];
-    if (!r || r.outcome) return;                         // not a card of this window, or its end is already recorded
-    set((s) => ({ records: { ...s.records, [callId]: { ...r, outcome, ...extra } } }));
+    if (!r || (r.outcome && (!fromServer || r.fromServer))) return;   // not this window's card, or its end is settled
+    const keep = r.outcome === outcome ? { scopeText: r.scopeText } : { scopeText: undefined };
+    set((s) => ({ records: { ...s.records, [callId]: { ...r, ...(fromServer ? keep : {}), outcome, gone: false, fromServer: !!fromServer, ...extra } } }));
+  },
+  gone: (callIds) => {
+    const records = get().records;
+    const hit = callIds.filter((id) => records[id] && !records[id].outcome && !records[id].gone);
+    if (!hit.length) return;
+    set((s) => ({ records: { ...s.records, ...Object.fromEntries(hit.map((id) => [id, { ...s.records[id], gone: true }])) } }));
   },
   reset: () => set({ records: {}, conversationId: undefined }),
 }));

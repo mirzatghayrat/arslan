@@ -34,6 +34,10 @@ export interface AskCardProps {
    *  a long one folds and opens whole on a click. `commandWhole`: never folded (a card whose click is the boundary, D7). */
   command?: string;
   commandWhole?: boolean;
+  /** D7: the step cannot be taken back (a send, a payment), whatever its risk row says. */
+  irreversible?: boolean;
+  /** D7: what the list under the command is ("会删掉：", "会发给：" …), named for the action. */
+  touchesLabel?: string;
   /** In the step look: the code's own reading of the step, under the title when the title is the model's words (PR 688 review 2:
    *  the model's words are never the only description). */
   reading?: ReactNode;
@@ -97,7 +101,7 @@ export function AskCard(p: AskCardProps) {
   const step = look.look === "step";
   // D7: a step that cannot be taken back. In the window's conversation it offers no "how long" (this time only), starts on
   // Cancel and ⌘⏎ does nothing: only a click on its red button does it.
-  const irreversible = step && p.riskRow?.level === "irreversible";
+  const irreversible = step && (p.irreversible === true || p.riskRow?.level === "irreversible");
   // MUST NOT REGRESS: with several cards on screen, ⌘⏎ / esc are the oldest waiting card's only (`look.keys`).
   const top = useLayer(p.keys !== false && look.keys);
   const root = useRef<HTMLElement>(null);
@@ -114,13 +118,17 @@ export function AskCard(p: AskCardProps) {
     const text = titleRef.current?.textContent?.trim();
     if (step && text) look.noteTitle?.(text);
   });
-  const [commandOpen, setCommandOpen] = useState(false);
   // D3/D5: a card that offers "how long" rows answers "确认" / "取消"; one with none keeps its buttons named for the action.
   const rowsRef = useRef<HTMLDivElement>(null);
   const [hasRows, setHasRows] = useState(false);
   useLayoutEffect(() => { setHasRows(!!rowsRef.current?.querySelector('[role="radiogroup"]')); });
-  useAnswerKeys(top && !p.busy, { onAllow: allowKey ? () => { if (!p.allowDisabled && !guarded()) p.onAllow(); } : undefined,
-                                  onDecline: () => { if (!guarded()) p.onDecline(); } }, root);
+  // The owner's rule: what is not fully on screen can be looked at, never allowed. A key aimed at a card that is not wholly in
+  // view brings it into view (a move: the answer guard holds it again) and answers nothing.
+  const inView = () => { if (!look.inView || look.inView()) return true; look.reveal?.(); return false; };
+  useAnswerKeys(top && !p.busy, { onAllow: allowKey ? () => { if (!p.allowDisabled && !guarded() && inView()) p.onAllow(); } : undefined,
+                                  onDecline: () => { if (!guarded() && inView()) p.onDecline(); } }, root);
+  // The key hints are drawn only on the card the keys act on.
+  const hints = !step || look.keys;
   useEffect(() => {
     if (!safeDefault) return;
     const active = document.activeElement;
@@ -139,13 +147,13 @@ export function AskCard(p: AskCardProps) {
     const tag = look.tag ?? (p.who !== t("kit.whoArslan") ? p.who : undefined);
     const allowButton = (
       <Button key="allow" tone={p.destructive || irreversible ? "destructive" : "primary"} grow={safeDefault ? 1 : 1.4}
-        kbd={allowKey ? "⌘⏎" : undefined} disabled={p.busy || p.allowDisabled} aria-disabled={held || undefined}
+        kbd={allowKey && hints ? "⌘⏎" : undefined} disabled={p.busy || p.allowDisabled} aria-disabled={held || undefined}
         onClick={() => { if (!guarded()) p.onAllow(); }} data-testid={p.allowTestId ?? "ask-allow"}>
         {hasRows && !irreversible ? t("kit.step.confirm") : p.allowLabel ?? t("kit.allow")}
       </Button>
     );
     const declineButton = (
-      <Button key="decline" tone="secondary" grow={1} kbd="esc" disabled={p.busy} aria-disabled={held || undefined}
+      <Button key="decline" tone="secondary" grow={1} kbd={hints ? "esc" : undefined} disabled={p.busy} aria-disabled={held || undefined}
         onClick={() => { if (!guarded()) p.onDecline(); }} data-testid={p.declineTestId ?? "ask-decline"}>
         {hasRows && !irreversible ? t("kit.step.cancel") : p.declineLabel ?? t("kit.decline")}
       </Button>
@@ -163,6 +171,8 @@ export function AskCard(p: AskCardProps) {
             {riskText ? <span data-testid={p.riskRow ? "ask-risk-row" : "ask-risk"} data-level={p.riskRow?.level}
               className={`text-[13px] ${irreversible ? "text-danger" : p.riskRow?.level === "info" ? "text-muted-foreground" : "text-ask"}`}>
               {riskText}</span> : null}
+            {p.purposeFrom === "arslan" ? <span data-testid="ask-purpose-from" className="text-[11px] text-muted-foreground">
+              {t("kit.purposeFromArslan")}</span> : null}
             {p.reading ? <span className="text-[12.5px] text-muted-foreground">{p.reading}</span> : null}
             {p.said ? <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="text-[12.5px] text-muted-foreground [overflow-wrap:anywhere]">
               <span data-testid="ask-said-label" className="font-medium">{t("kit.arslanSays")}</span>{p.said}</p> : null}
@@ -171,19 +181,14 @@ export function AskCard(p: AskCardProps) {
             {tag}</span> : null}
           {p.expiresAt ? <Countdown expiresAt={p.expiresAt} totalMs={p.totalMs ?? CARD_MS} /> : null}
         </div>
+        {/* The command is never flattened or cut: every line as sent, wrapped. A long one scrolls inside its box (the whole text
+            is there); one whose click is the boundary (D7, outside the sandbox) is drawn whole with no scroll. */}
         {p.command !== undefined ? (
-          p.commandWhole || irreversible || commandOpen ? (
-            <pre data-testid="ask-step-command" data-whole="true"
-              className="m-0 whitespace-pre-wrap rounded-lg bg-surface-raised px-3 py-2 font-mono text-[12.5px] leading-[1.7] [overflow-wrap:anywhere]">
-              {p.command}{irreversible && p.touches ? <span data-testid="ask-step-deletes" className="block text-muted-foreground">
-                {t("kit.step.deletes")}{p.touches}</span> : null}</pre>
-          ) : (
-            <button type="button" data-testid="ask-step-command" aria-expanded={false} title={t("kit.step.showWhole")}
-              onClick={() => setCommandOpen(true)}
-              className="flex w-full items-center rounded-lg bg-surface-raised px-3 py-2 text-left font-mono text-[12.5px]">
-              <span className="min-w-0 flex-1 truncate">{p.command}</span>
-            </button>
-          )
+          <pre data-testid="ask-step-command" data-whole={p.commandWhole || irreversible ? "true" : undefined} tabIndex={0}
+            className={`m-0 whitespace-pre-wrap rounded-lg bg-surface-raised px-3 py-2 font-mono text-[12.5px] leading-[1.7] [overflow-wrap:anywhere] ${
+              p.commandWhole || irreversible ? "" : "max-h-[8.5rem] overflow-y-auto"}`}>
+            {p.command}{irreversible && p.touches ? <span data-testid="ask-step-deletes" className="block text-muted-foreground">
+              {p.touchesLabel ?? t("kit.step.list.other")}{p.touches}</span> : null}</pre>
         ) : p.folded ? <div className="rounded-lg bg-surface-raised px-3 py-2">{p.folded.body}</div> : null}
         {p.detail}
         {p.context && p.context.length > 0 && (

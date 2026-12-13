@@ -1344,8 +1344,14 @@
       "confirm": "确认",
       "cancel": "取消",
       "deleteOnce": "删除这一次",
-      "deletes": "会删掉：",
-      "showWhole": "显示完整命令",
+      "list": {
+        "delete": "会删掉：",
+        "send": "会发给：",
+        "publish": "会发布到：",
+        "push": "会推到：",
+        "upload": "会传到：",
+        "other": "会作用于："
+      },
       "notePlaceholder": "不行，告诉 Arslan 该怎么做…",
       "fromJob": "后台作业",
       "waiting_one": "有 {{count}} 步在等你确认",
