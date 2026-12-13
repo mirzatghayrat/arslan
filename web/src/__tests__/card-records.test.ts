@@ -47,6 +47,21 @@ describe("D1: a card is bound to its step only when that is certain", () => {
     expect(soleRunningStepKey(useArslanStore.getState().activitySteps, null)).toBeNull();
   });
 
+  it("a background job's enrol card is never bound to the turn's running step", () => {
+    call();
+    frame({ type: "propose_enroll_node", call_id: "job-node", name: "m", host: "h", user: "u", fingerprints: [], background: true });
+    expect(rec("job-node").stepKey).toBeUndefined();
+    expect(rec("job-node").background).toBe(true);
+  });
+
+  it("a yes marks the step 你确认过 by the key the card was bound with, even after the server named the run", () => {
+    call(); frame(cmd("early"));                                   // bound before the run had its id: "live/i:0"
+    expect(rec("early").stepKey).toBe("live/i:0");
+    useArslanStore.setState({ activeRunId: 12 });
+    recordCardEnd("early", "approved");
+    expect(useArslanStore.getState().activitySteps[0].confirmed).toBe(true);
+  });
+
   it("a card sent again while it waits (a replay) keeps its place and its step", () => {
     call();
     frame(cmd("c1"));

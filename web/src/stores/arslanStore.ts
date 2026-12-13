@@ -4,7 +4,7 @@ import { announceProactiveChange } from "../api/proactive";
 import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { createSpeaker } from "../lib/speech";
-import { soleRunningStepKey, stepKeyOf, useCardRecords, type CardOutcome } from "./cardRecords";
+import { soleRunningStepKey, stepAtKey, useCardRecords, type CardOutcome } from "./cardRecords";
 import type { ActionKind, ArslanServerMessage, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep } from "../api/client.types";
 import type { MessageAttachment } from "../types";
 
@@ -285,8 +285,8 @@ export function recordCardEnd(callId: string, outcome: CardOutcome, extra?: { sc
   const record = useCardRecords.getState().records[callId];
   const key = record?.stepKey;
   if (!key) return;
-  const { activitySteps: steps, activeRunId } = useArslanStore.getState();
-  const at = steps.findIndex((_, i) => stepKeyOf(steps, i, activeRunId) === key);
+  const steps = useArslanStore.getState().activitySteps;
+  const at = stepAtKey(steps, key);                               // by the key the card was bound with, not today's run id
   const confirmed = record.outcome === "approved";               // what the record says now (the server's word wins)
   if (at >= 0 && !!steps[at].confirmed !== confirmed) {
     useArslanStore.setState({ activitySteps: steps.map((step, i) => (i === at ? { ...step, confirmed: confirmed || undefined } : step)) });
