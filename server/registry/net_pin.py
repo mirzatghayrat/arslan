@@ -98,8 +98,42 @@ def _is_non_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     `is_global` fails closed on every block nobody has thought of yet. `is_multicast`
     needs its own term because multicast addresses report is_global=True (a TCP connect
     to one fails at the OS level anyway, but the guard should not depend on that).
+
+    IPv6 (#1150) is an allow-list of its own on top of that, because Python 3.11 calls some IPv6
+    spellings global that embed or alias a non-public address: the IPv4-compatible `::a.b.c.d`,
+    the IPv4-translated `::ffff:0:a.b.c.d`, NAT64's `64:ff9b::/96` with a private IPv4 inside, and
+    the deprecated site-local `fec0::/10`. An IPv6 address is public only when it is
+    - v4-mapped (`::ffff:a.b.c.d`), or under the NAT64 well-known prefix `64:ff9b::/96`, and the
+      IPv4 inside is public (a DNS64 network answers every IPv4-only site this way, so a public
+      one must keep working; RFC 6052 says a translator must drop a private one, but a
+      translator that doesn't would reach the LAN); or
+    - global unicast (`2000::/3`, the only block IANA hands out) and `is_global`, and, for 6to4
+      (`2002::/16`) and Teredo (`2001::/32`), with every embedded IPv4 public.
+    Everything else is refused. Stricter than `is_global` on purpose, with a named risk: the
+    other blocks `is_global` passes are either an embedded IPv4 in a spelling a stack or a
+    translator may map back to it, or unallocated space with no public host in it.
     """
+    if isinstance(ip, ipaddress.IPv6Address):
+        return not _is_public_v6(ip)
     return (not ip.is_global) or ip.is_multicast
+
+
+_V6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+_V6_NAT64_WKP = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _is_public_v6(ip: ipaddress.IPv6Address) -> bool:
+    """The IPv6 allow-list of `_is_non_public` (#1150)."""
+    if ip.ipv4_mapped is not None:
+        return not _is_non_public(ip.ipv4_mapped)
+    if ip in _V6_NAT64_WKP:
+        return not _is_non_public(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    if ip not in _V6_GLOBAL_UNICAST or not ip.is_global or ip.is_multicast:
+        return False
+    embedded = [ip.sixtofour] if ip.sixtofour is not None else []
+    if ip.teredo is not None:
+        embedded.extend(ip.teredo)
+    return not any(_is_non_public(v4) for v4 in embedded)
 
 
 #: RFC 2544's benchmarking block. No real host lives here; fake-IP DNS (Clash, Surge,
