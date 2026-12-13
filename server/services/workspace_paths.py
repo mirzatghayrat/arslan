@@ -29,6 +29,7 @@ from contextlib import contextmanager
 import fnmatch
 import os
 import stat
+import threading
 import unicodedata
 from pathlib import Path
 
@@ -134,7 +135,11 @@ def masked(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
             from server.services import command_sandbox
             secrets = command_sandbox.user_secrets()
         identities = _secret_identities(secrets)
-        return any(_secret_file(p, secrets, identities) for p in (path, *((asked,) if asked is not None else ())))
+        judged = [path]
+        if asked is not None:
+            # as asked, and at every link on the way, as a write is (`_link_hops`; round 2, P3-1)
+            judged += [asked, *(read for _, read in _link_hops(asked, Path(asked.anchor)))]
+        return any(_secret_file(p, secrets, identities) for p in judged)
     except PathEscape:
         return True
 
@@ -380,24 +385,55 @@ def _refuse_run_later(path: Path, candidate: Path, root: Path, user_path, approv
 
 
 #: The most entries `_secret_identities` reads; past it the rest of the listed folders' files are judged only by where
-#: they are (`_within`), not also by what links to them. Bounded so a large listed folder can't slow every read.
+#: they are (`_within`), not also by what links to them (stated in SECURITY.md). Bounded so a large listed folder can't
+#: slow every read.
 SECRET_SCAN_CAP = 4096
+#: Listed secrets too large to scan, and not settings a file tool would show: browser profiles, keychains, Safari's and
+#: the cookies folder. Judged only by where they are. (glab-cli, Dart's pub and wrangler's files under ~/Library are
+#: scanned.)
+_UNSCANNED = ("Library/Keychains", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+              "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
+              "Library/Application Support/Arc", "Library/Safari", "Library/Cookies")
+_scan_lock = threading.Lock()
+#: The last scan: (the secrets it read, each folder it walked with its identity and mtime, the identities found).
+_scan: tuple[tuple, tuple[tuple[str, int, int, int], ...], frozenset[tuple[int, int]]] | None = None
+
+
+def _folder_stamp(folder: str) -> tuple[str, int, int, int] | None:
+    try:
+        st = os.stat(folder)
+    except OSError:
+        return None
+    return folder, st.st_dev, st.st_ino, st.st_mtime_ns
 
 
 def _secret_identities(secrets) -> frozenset[tuple[int, int]]:
     """The identities `(st_dev, st_ino)` of every file at or inside a listed secret, links followed: so a file a listed
     one links to (`~/.kube/config -> ~/Downloads/k3s.yaml`, a stow farm) or that shares its inode (a hard link into
-    ~/.aws) is a credential file under any name (max review of #1322, P2). Not the folders under ~/Library on the list
-    (browser profiles, keychains, Safari, cookies: large, and not settings a file tool would show), which are judged
-    only by where they are. At most `SECRET_SCAN_CAP` entries."""
+    ~/.aws) is a credential file under any name (max review of #1322, P2). Not `_UNSCANNED`. At most `SECRET_SCAN_CAP`
+    entries. Kept until a listed secret or a folder walked changes (its identity or mtime: a link added, removed or
+    pointed elsewhere changes its folder's), so a read stats the folders, not every file (round 2, P3-2); the file tools
+    warm it off the event loop first (`warm_secret_identities`)."""
+    global _scan
+    secrets = tuple(secrets)
+    key = (secrets, SECRET_SCAN_CAP)
+    with _scan_lock:
+        cached = _scan
+    if cached is not None and cached[0] == key and all(_folder_stamp(stamp[0]) == stamp for stamp in cached[1]):
+        return cached[2]
     found: set[tuple[int, int]] = set()
-    library = Path.home().resolve() / "Library"
+    home = Path.home().resolve()
+    skipped = {home / name for name in _UNSCANNED}
+    stamps: list[tuple[str, int, int, int]] = []
     budget = SECRET_SCAN_CAP
     for secret in secrets:
         if budget <= 0:
             break
-        if secret == library or library in secret.parents:
+        if secret in skipped or any(above in skipped for above in secret.parents):
             continue
+        parent = _folder_stamp(str(secret.parent))
+        if parent is not None:
+            stamps.append(parent)                       # the listed name made, removed or relinked
         try:
             st = os.stat(secret)
         except OSError:
@@ -410,6 +446,8 @@ def _secret_identities(secrets) -> frozenset[tuple[int, int]]:
             continue
         seen_dirs = {(st.st_dev, st.st_ino)}
         for top, dirs, files in os.walk(secret, followlinks=True):
+            if (stamp := _folder_stamp(top)) is not None:
+                stamps.append(stamp)
             kept = []
             for name in dirs:
                 try:
@@ -432,7 +470,19 @@ def _secret_identities(secrets) -> frozenset[tuple[int, int]]:
                     found.add((inner.st_dev, inner.st_ino))
             if budget <= 0:
                 break
-    return frozenset(found)
+    result = frozenset(found)
+    with _scan_lock:
+        _scan = (key, tuple(dict.fromkeys(stamps)), result)
+    return result
+
+
+def warm_secret_identities() -> None:
+    """Scan (or check) the listed secrets' identities, for `asyncio.to_thread` before a file tool judges paths."""
+    from server.services import command_sandbox
+    try:
+        _secret_identities(command_sandbox.user_secrets())
+    except Exception:  # noqa: BLE001 — a warm-up that fails leaves the judging to scan (or fail) on its own
+        pass
 
 
 def _secret_file(path: Path, secrets=None, identities=None) -> bool:

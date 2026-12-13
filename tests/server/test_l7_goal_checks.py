@@ -1617,35 +1617,3 @@ def test_a_process_carrying_a_finished_earlier_runs_tmpdir_is_the_goals(monkeypa
     assert [p.pid for p in ours] == [55502] and unknown == []
     assert lp.find({}, [], root=root, keys=()) == ([], [])
 
-
-
-async def test_a_checks_printed_output_has_a_masked_value_replaced(_a_mac_with_a_sandbox, monkeypatch, tmp_path):
-    """#1113: the host's check runs through `_run_tool`, so the output it frames into the worker's prompt is the result
-    the tool-result gate returned: a value a credential file's masked view hid is replaced there too."""
-    from server.services import masked_view
-    masked_view._reset_for_tests()
-    masked_view.remember(["FAKE-goal-1113-value"])
-    calls = _Calls(monkeypatch, True)
-
-    async def execute(args):
-        return {"ok": True, "exit_code": 0, "stdout": "API_KEY=FAKE-goal-1113-value", "stderr": ""}
-    monkeypatch.setitem(executors.EXECUTORS, "run_command", types.SimpleNamespace(key="run_command", execute=execute))
-    line = _line("ls")
-    goal = GoalSpec(objective="Make the check pass", checks=(line,),
-                    protected=goal_mode.record_protected(tmp_path, (line,)))
-
-    async def folder():
-        return tmp_path
-    monkeypatch.setattr(goal_checks, "_working_folder", folder)
-    request = types.SimpleNamespace(goal=goal, emit=calls.frames.append, tool_timeout_s=5, confirm_command=calls.card,
-                                    confirm_workspace_write=None, confirm_schedule=None, conversation_id="c1",
-                                    log_events=False, caller=None)
-    state = types.SimpleNamespace(resolve_tools=calls.resolve, tool_trace=[], convo=[], mcp_fail_counts={},
-                                  mcp_hint_logged=set(), adapter=None, resolve_callable=None,
-                                  acceptance_runtime=types.SimpleNamespace(progress=types.SimpleNamespace(goal=None)))
-    try:
-        with scope(Budget()):
-            host = await goal_checks.run(request, state)
-    finally:
-        masked_view._reset_for_tests()
-    assert "API_KEY=****" in host.printed and "FAKE-goal-1113-value" not in host.printed

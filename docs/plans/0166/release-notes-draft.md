@@ -19,9 +19,9 @@ this into `docs/releases/v0.1.66.md`.
   files, and a project's `.env` and `.env.*` (which were refused), are shown with every value hidden except empty and
   true/false-style ones; a file that isn't recognisable settings (a key without an extension, an image) shows only
   its name and size. A file such a file links to, or a hard link of one, is masked by any name. Search matches what
-  is shown, an edit that would touch a hidden value is refused, and a token-like value hidden this way is replaced by
-  `****` if it turns up in a later tool result in the same conversation. Commands outside the sandbox (and, for a
-  project's `.env`, any command) and Arslan Hands can still read these files. Files named `*.key`, `*.pem`, `*.p12`,
+  is shown, and an edit that would touch a hidden value is refused. This applies to Arslan's file tools only: commands
+  outside the sandbox (and, for a project's `.env`, any command) still print these files whole, and Arslan Hands can
+  still show them, as before. Files named `*.key`, `*.pem`, `*.p12`,
   `*.pfx`, `id_rsa*`, `id_dsa*`, `id_ecdsa*` or `id_ed25519*` stay refused; other key files read as before (#1330).
   Writing over an existing `.env` asks the card that says undo can't put it back. Shell startup files, launch agents
   and other AI tools' settings read whole, as before.

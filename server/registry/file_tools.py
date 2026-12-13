@@ -458,7 +458,7 @@ def _masked_of(data: bytes, path: Path) -> masked_view.View:
     if _sniff(data[:_SNIFF_BYTES]) is not None:
         return masked_view.View(None)
     text = data.decode("utf-16" if data.startswith(_UTF16_BOMS) else "utf-8", errors="replace")
-    return masked_view.mask_file(text, whitespace_keys=workspace_paths.whitespace_keys(path))
+    return masked_view.mask(text, whitespace_keys=workspace_paths.whitespace_keys(path))
 
 
 def _hidden(path: Path, asked, base: Path | None) -> bool:
@@ -504,6 +504,7 @@ class ReadFileExecutor:
     async def execute(self, args: dict) -> dict:
         approved = _take_app_data()            # first: an early return leaves no click for a later call (SBX-5b)
         roots, ws = await _read_ctx()
+        await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         # Saved long tool outputs (0.1.49 S9) are always readable, never listable. So are the pictures pasted into
         # this conversation (D4, v0.1.66 beta.4; a side chat: and the chat it branched from), whose stored messages name
         # where each was saved, for the model to open again. Never another conversation's.
@@ -1032,6 +1033,7 @@ class WriteFileExecutor:
         content = args.get("content")
         if not isinstance(content, str):
             return {"ok": False, "error": "content must be a string"}
+        await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         root, walk, pin, path, err = await _pinned(args, for_write=True, make_parents=True, run_later_ok=approved,
                                                    app_data_ok=other_app)
         if err:
@@ -1115,6 +1117,7 @@ class EditFileExecutor:
             return {"ok": False, "error": "'new_string' must be a string"}
         # #1131 max review: resolved with the write's own checks (Arslan's data, credential files, run-later files), so
         # nothing is read, counted or snapshotted before they pass; before, only the write refused, after the read.
+        await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         root, walk, pin, path, err = await _pinned(args, for_write=True, run_later_ok=approved, app_data_ok=other_app)
         if err:
             return err

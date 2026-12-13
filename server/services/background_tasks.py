@@ -501,12 +501,9 @@ async def _post(task: Task, note: str) -> None:
     """One message in its conversation: Arslan's words, then the last lines framed as the command's output (outside
     content when the command reaches the network, as `untrusted.counts_as_external` reads `run_command`)."""
     from server.orchestrator import memory, untrusted
-    from server.services import masked_view, run_registry
+    from server.services import run_registry
     from server.ws import protocol
-    # #1113: this message goes into the conversation (the model, the window, the phone) by its own path, not through
-    # the tool-result gate, so the gate's replacement is made here (`masked_view.scrub`). The log file itself is local;
-    # the model reads it only through background_status, whose result passes the gate.
-    tail = masked_view.scrub(task.log.tail_text(), conversation=task.conversation_id or None)
+    tail = task.log.tail_text()
     shown = f"{note}\n\n```\n{tail}\n```" if tail else note
     if _online(task):
         # Review round 1: framed as a job's result is (S64-0b), so a later turn, and a summary folding it, count it

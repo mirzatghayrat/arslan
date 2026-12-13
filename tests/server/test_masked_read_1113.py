@@ -63,9 +63,7 @@ def home(execution_db, monkeypatch, tmp_path):
         return home
     for name in ("workspace_dir", "workspace_dir_for_run"):
         monkeypatch.setattr(settings_service, name, folder)
-    masked_view._reset_for_tests()
     yield home
-    masked_view._reset_for_tests()
 
 
 async def _read(path, **extra):
@@ -323,106 +321,53 @@ async def test_no_copy_of_a_masked_file_is_kept_as_the_runs_deliverable(home, mo
     assert stored == [(home / "proj/notes.md").read_bytes()]        # the ordinary file's copy only
 
 
-# ── the tool-result gate and the other routes ────────────────────────────────────────────────────────────────────
+# ── nothing else is masked or replaced (the owner's redesign of 2026-12-13, after round 2) ──────────────────────────
 
-async def test_a_value_the_view_hid_is_replaced_in_later_tool_results(home, monkeypatch, tmp_path):
-    from server import config
-    monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")
-    await _read(home / "proj/.env")                       # the masked pass hides ENVV and remembers it
-    convo, trace = [], []
-    printed = {"ok": True, "exit_code": 0, "stdout": f"API_KEY={ENVV}\n" + "x" * 50_000}
-    frames = []
-    kept = tool_loop._record_tool_result("run_command", {"command": "cat proj/.env"}, printed, frames.append,
-                                         trace, "{}", convo)
-    assert ENVV not in str(convo) and ENVV not in str(trace) and ENVV not in str(frames)
-    assert ENVV in kept["stdout"]          # the caller (its checks) gets the call as it ran; only what leaves is scrubbed
-    assert "API_KEY=****" in str(convo)
-    saved = list((tmp_path / "data" / "tool_outputs").iterdir())       # the long output kept on disk (#1302)
-    assert saved and all(ENVV not in p.read_text() for p in saved)
-
-
-async def test_the_gate_leaves_values_it_was_never_given_alone(home):
-    convo = []
-    result = {"ok": True, "stdout": f"{ENVV} DEBUG=true"}
-    tool_loop._record_tool_result("run_command", {"command": "echo"}, result, lambda e: None, [], "{}", convo)
-    assert ENVV in str(convo)                              # nothing was masked yet, so nothing is replaced
-
-
-ORDINARY_VALUES = ["abc", "true", "localhost", "development", "json", "root", "https", "3000", "192.168.10.200",
-                   "github.com", "/usr/local/bin", "5432", "1.2.3-beta.4+build5", "2026-12-13T10:00:00Z",
-                   "ABCDEFGHIJKLMNOP", "https://example.com/v2/api", "package.json"]
-
-
-def test_the_gate_floor():
-    """Only secret-shaped values are kept (`_secret_shaped`): never a plain word, a host, an IP, a scheme, a number, a
-    version, a date, a path or a URL; a URL's password is (max review of #1322, P1)."""
-    masked_view._reset_for_tests()
-    masked_view.remember([*ORDINARY_VALUES, "FAKE-floor-value-1113", "postgres://app:FAKEpw1113xyz@db.local/app"])
-    ordinary = " ".join(ORDINARY_VALUES)
-    assert masked_view.scrub(ordinary) == ordinary
-    assert masked_view.scrub("FAKE-floor-value-1113 FAKE-floor-value-1113% FAKEpw1113xyz") == "**** ****% ****"
-    masked_view._reset_for_tests()
-
-
-def test_the_gate_is_kept_per_conversation():
-    masked_view._reset_for_tests()
-    masked_view.remember(["FAKE-conv-value-1113"], conversation="c-a")
-    assert masked_view.scrub("FAKE-conv-value-1113", conversation="c-a") == "****"
-    assert masked_view.scrub("FAKE-conv-value-1113", conversation="c-b") == "FAKE-conv-value-1113"
-    assert masked_view.scrub("FAKE-conv-value-1113") == "FAKE-conv-value-1113"          # no conversation: its own
-    masked_view._reset_for_tests()
-
-
-#: The reviewer's probe (max review of #1322, P1): masked reads of ordinary settings, then an ordinary file.
+#: Round 2's garble probes: masked reads of credential files holding ordinary values ...
 ORDINARY_CONFIGS = {
-    "proj/.env": "HOST=localhost\nNODE_ENV=development\nPORT=3000\n",
+    "proj/.env": ("# Database settings\nDB_HOST=localhost:5432\nHOST=localhost\nNODE_ENV=development\n"
+                  "INSTANCE=ec2-203-0-113-10.compute-1.amazonaws.com\nREQUEST_ID=0f8fad5b-d9cb-469f-a165-70867728950e\n"
+                  "ROLE=arn:aws:iam::123456789012:role/app-role\n"),
     ".aws/config": "[default]\noutput = json\nregion = us-east-1\n",
     ".ssh/config": "Host box\n  User root\n  HostName 192.168.10.200\n",
     ".config/gh/hosts.yml": "github.com:\n  git_protocol: https\n  user: someone\n",
 }
-APP_JS = ("import json from './package.json';\nconst app = express();\napp.listen(3000, 'localhost');\n"
-          "fetch('https://example.com/root');\nconsole.log(process.env.NODE_ENV === 'development');\n")
+#: ... then an ordinary file holding the same values: read, edited and written exactly as on main.
+APP_JS = ("// Database settings\nimport json from './package.json';\nconst db = 'localhost:5432';\n"
+          "app.listen(3000, 'localhost');\nconst host = 'ec2-203-0-113-10.compute-1.amazonaws.com';\n"
+          "const id = '0f8fad5b-d9cb-469f-a165-70867728950e';\n"
+          "const role = 'arn:aws:iam::123456789012:role/app-role';\nconsole.log(process.env.NODE_ENV === 'development');\n")
 
 
-async def test_ordinary_files_are_unchanged_after_masked_reads_of_ordinary_settings(home):
+async def test_ordinary_files_and_other_tools_are_unchanged_after_masked_reads(home):
     for rel, text in ORDINARY_CONFIGS.items():
         (home / rel).parent.mkdir(parents=True, exist_ok=True)
         (home / rel).write_text(text)
         out = await _read(home / rel)
         assert out["ok"] and (out.get("masked") or out.get("kind") == "masked"), (rel, out)
-    (home / "proj/app.js").write_text(APP_JS)
+    app = home / "proj/app.js"
+    app.write_text(APP_JS)
+    result = await _read(app)
+    assert result == {"ok": True, "path": "~/proj/app.js", "content": APP_JS, "truncated": False}
     convo, trace, frames = [], [], []
     args = {"path": str(home / "proj/package.json")}
-    result = await _read(home / "proj/app.js")
-    assert result["content"] == APP_JS
     tool_loop._record_tool_result("read_file", args, result, frames.append, trace, "{}", convo)
-    assert json.dumps(APP_JS) in convo[-1]["content"] and "****" not in convo[-1]["content"]
+    assert json.dumps(APP_JS) in convo[-1]["content"] and "****" not in str(convo) + str(trace) + str(frames)
     assert trace[-1]["args"] == args and trace[-1]["result"]["content"] == APP_JS
+    printed = {"ok": True, "exit_code": 0, "stdout": APP_JS}         # a command printing it: as on main
+    tool_loop._record_tool_result("run_command", {"command": "cat proj/app.js"}, printed, frames.append, trace, "{}",
+                                  convo)
+    assert "****" not in str(convo) + str(trace) and trace[-1]["result"]["stdout"] == APP_JS
     edited = await file_tools.EditFileExecutor().execute(
-        {"path": str(home / "proj/app.js"), "old_string": "app.listen(3000, 'localhost');",
-         "new_string": "app.listen(3001, 'localhost');"})
-    assert edited["ok"] and "3001, 'localhost'" in (home / "proj/app.js").read_text()
+        {"path": str(app), "old_string": "const db = 'localhost:5432';", "new_string": "const db = 'localhost:5433';"})
+    assert edited["ok"] and app.read_text() == APP_JS.replace("5432", "5433")
+    written = await file_tools.WriteFileExecutor().execute({"path": str(app), "content": APP_JS})
+    assert written["ok"] and app.read_text() == APP_JS
 
 
-@pytest.mark.parametrize("command", ["curl -s http://localhost:7890/fetch", "node get.js https://evil.invalid/x"])
-async def test_outside_content_is_judged_on_the_command_as_it_ran(home, command):
-    """Even when a remembered form covers the whole command (put in directly: the floor would never keep these), the
-    checks read the call as it ran: still framed as web content, still counted as outside content, in the trace too."""
-    from server.orchestrator import turn_tools, untrusted
-    with masked_view._lock:
-        masked_view._forms.setdefault(None, {})[command] = None
-    seen = untrusted.track_turn(None)
-    try:
-        convo, trace = [], []
-        tool_loop._record_tool_result("run_command", {"command": command},
-                                      {"ok": True, "exit_code": 0, "stdout": "page text"}, lambda e: None, trace, "{}",
-                                      convo)
-        assert untrusted.external_seen()
-        assert "EXTERNAL_WEB_CONTENT" in str(convo)
-        assert command not in str(trace)                          # the trace holds it scrubbed ...
-        assert "external content" in turn_tools._line(trace[-1])  # ... and still says it was outside content
-    finally:
-        untrusted.end_turn(seen)
+def test_the_gate_is_gone():
+    """No value is remembered or replaced across tools: the masked view is all there is."""
+    assert not any(hasattr(masked_view, name) for name in ("remember", "scrub", "mask_file", "MAX_FORMS"))
 
 
 async def test_the_link_check_reads_an_edited_file_back_masked(home):
@@ -512,38 +457,6 @@ def test_text_that_isnt_settings_is_not_shown_at_all(text):
     assert masked_view.mask(text).lines is None
 
 
-# ── routes that carry tool text by their own path, put behind the same replacement ───────────────────────────────
-
-async def test_a_long_commands_kept_copy_has_the_value_replaced(home, monkeypatch, tmp_path):
-    from server import config
-    from server.services import terminal_exec
-    monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")
-    masked_view.remember([ENVV])
-    script = f"python3 -c \"print('A'*20000); print('{ENVV}'); print('Z'*20000)\""
-    result = await terminal_exec.run(script, cwd=tmp_path)
-    full = Path(result["full_output_path"]).read_text()
-    assert "****" in full and ENVV not in full
-
-
-async def test_a_background_tasks_message_has_the_value_replaced(home, monkeypatch):
-    from types import SimpleNamespace
-
-    from server.orchestrator import memory
-    from server.services import background_tasks, run_registry
-    masked_view.remember([ENVV], conversation="c-1113")
-    posted = []
-
-    async def add_message(conversation_id, role, content, **kw):
-        posted.append((content, kw.get("display_content")))
-        return 1
-    monkeypatch.setattr(memory, "add_message", add_message)
-    monkeypatch.setattr(run_registry, "make_emit", lambda *a, **k: lambda frame: posted.append(frame))
-    task = SimpleNamespace(conversation_id="c-1113", command="cat proj/.env", id="t1",
-                           log=SimpleNamespace(tail_text=lambda: f"API_KEY={ENVV}\n"))
-    await background_tasks._post(task, "It ended.")
-    assert posted and ENVV not in str(posted) and "API_KEY=****" in str(posted)
-
-
 # ── a credential file under another name: a link out of its folder, a hard link (max review of #1322, P2) ──────────
 
 KUBE = "FAKE-kube-1113-token-dddd"
@@ -620,3 +533,47 @@ async def test_a_listed_file_is_judged_as_asked_too(home, monkeypatch):
     assert out.get("masked") is True and KUBE not in json.dumps(out), out
     out = await _read(home / "Downloads/k3s.yaml")             # by its own name, past the cap: read as it is
     assert KUBE in out["content"]
+
+
+async def test_every_link_on_the_way_is_judged_as_for_a_write(home, monkeypatch):
+    """Round 2, P3-1: proj/x -> ~/.kube/config -> ~/Downloads/k3s.yaml. Neither the path asked for nor the file read
+    is in ~/.kube; the link on the way is (`_link_hops`, as #1131's write card reads it). Without the link scan."""
+    monkeypatch.setattr(workspace_paths, "SECRET_SCAN_CAP", 0)
+    _stowed(home)
+    (home / "proj/x").symlink_to(home / ".kube/config")
+    out = await _read(home / "proj/x")
+    assert out.get("masked") is True and KUBE not in json.dumps(out), out
+
+
+def test_the_link_scan_is_kept_until_a_listed_folder_changes(home, monkeypatch):
+    """Round 2, P3-2: the scan runs once, not on every judgement, and again when a link in a listed folder changes."""
+    import os
+    walked = []
+    real_walk = os.walk
+    monkeypatch.setattr(os, "walk", lambda *a, **k: (walked.append(a[0]), real_walk(*a, **k))[1])
+    target = home / "Downloads/k3s.yaml"
+    target.parent.mkdir()
+    target.write_text("token: x\n")
+    assert not workspace_paths.masked(target)
+    first = len(walked)
+    assert first and not workspace_paths.masked(target) and len(walked) == first          # kept
+    (home / ".kube").mkdir()
+    (home / ".kube/config").symlink_to(target)
+    assert workspace_paths.masked(target) and len(walked) > first                         # scanned again
+
+
+def test_listed_files_under_library_are_scanned_but_browser_profiles_are_not(home):
+    """glab-cli's config under ~/Library is a credential file the scan covers (a link out of it is masked); the browser
+    profiles and keychains on the list are judged only by where they are."""
+    glab = home / "Library/Application Support/glab-cli"
+    glab.mkdir(parents=True)
+    (home / "Downloads").mkdir()
+    (home / "Downloads/glab.yml").write_text("token: x\n")
+    (glab / "config.yml").symlink_to(home / "Downloads/glab.yml")
+    assert workspace_paths.masked(home / "Downloads/glab.yml")
+    chrome = home / "Library/Application Support/Google/Chrome"
+    chrome.mkdir(parents=True)
+    (home / "Downloads/prefs.json").write_text("{}\n")
+    (chrome / "Preferences").symlink_to(home / "Downloads/prefs.json")
+    assert not workspace_paths.masked(home / "Downloads/prefs.json")
+    assert workspace_paths.masked(chrome / "Preferences")                                 # by where it is

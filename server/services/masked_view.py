@@ -12,7 +12,7 @@ goes to a cloud provider and into the conversation's kept history (the tool resu
 and a turn that read web content can be steered to read a token file and send it on. The commands sandbox already
 closes these home files to every command, so the file tools were the one way in.
 
-The rules (the cloud audit's properties 1-6 and 10):
+The rules (the cloud audit's properties 1-6):
   - Fail closed by file, not by value shape. Every value is hidden unless it is plainly harmless (empty, or a
     true/false/yes/no/on/off/null/none word: `spawn_env`'s floor). A line this module can't read as `key = value`,
     `key: value`, a section header or a bracket is hidden whole, comments included. A file whose lines are mostly not
@@ -20,13 +20,13 @@ The rules (the cloud audit's properties 1-6 and 10):
   - Hidden spans come from this pass over the real bytes (`Line.hidden`), never from looking for the placeholder.
   - An edit matches the view; one that touches a hidden line, or would change one (its key, its place at a line's
     start), is refused, never merged back (`edit`).
-  - The values hidden here are remembered in memory only and replaced wherever they turn up in a later tool result
-    (`scrub`, at the front of `tool_loop._record_tool_result`), with `spawn_env.secret_forms` and `mask`, reused.
+  - Only the file tools apply it (the owner's redesign of 2026-12-13, after round 2 of the max review): nothing is
+    remembered or replaced in other tools' results. A command that prints the file, Arslan Hands, or a value the model
+    already saw elsewhere behave as on main, as in Claude Code, which masks nothing.
 """
 from __future__ import annotations
 
 import re
-import threading
 from dataclasses import dataclass
 
 from server.mcp import spawn_env
@@ -275,105 +275,3 @@ def edit(view: View, real: str, old: str, new: str) -> tuple[str, int] | str:
             return ("this edit would change a line whose value is hidden (its key, or where it starts); Arslan never "
                     "changes, moves or removes a hidden value. Edit only lines read_file shows in full")
     return updated, shown[:begin].count("\n") + 1
-
-
-def mask_file(text: str, *, whitespace_keys: bool) -> View:
-    """`mask`, with the values it hid remembered for the tool-result gate (`remember`)."""
-    view = mask(text, whitespace_keys=whitespace_keys)
-    remember(view.values)
-    return view
-
-
-# ── The tool-result gate: the exact values the masked view hid (the audit's property 10) ──────────────────────────
-
-#: The most forms kept per conversation; the oldest go first. In memory only: a restart forgets them (no file ever holds
-#: them). Kept per conversation (`tool_outputs.conversation`, the turn's), so a value read in one conversation never
-#: changes another's output.
-MAX_FORMS = 4096
-MIN_SECRET = 12
-_forms: dict[str | None, dict[str, None]] = {}
-_lock = threading.Lock()
-_PIECES = re.compile(r"[\s\"'`,;()<>\[\]{}]+")
-_PARTS = re.compile(r"[:@/?&=#|]+")
-_NUMERIC = re.compile(r"^[\d.:+\-_TZ ]+$")
-_VERSION = re.compile(r"^v?\d+\.\d+")
-
-
-def _secret_shaped(piece: str) -> bool:
-    """Whether the gate keeps `piece`: at least `MIN_SECRET` characters, with letters and digits, or letters of both
-    cases and a symbol (three kinds of character in all), and not a date, a number, a version, a path or a URL
-    (its parts are judged one by one). So a plain word, a
-    host name, `localhost`, an IP address, a URL's scheme, a path or a number is never kept, and ordinary output (a
-    project's code, a command's text) is never garbled by a value an ordinary config happened to hold (max review of
-    #1322, P1). The masked view still hides every value; the gate is against accident, not the wall. Its limit: a
-    shorter or one-kind secret (an 11-character password, a long all-letters word used as one) is not replaced when a
-    command prints it."""
-    if (len(piece) < MIN_SECRET or _NUMERIC.match(piece) or _VERSION.match(piece) or "://" in piece
-            or piece.startswith(("/", "~/", "./", "../")) or "." in piece and not any(c.isdigit() for c in piece)):
-        return False
-    kinds = (any(c.islower() for c in piece), any(c.isupper() for c in piece), any(c.isdigit() for c in piece),
-             any(not c.isalnum() for c in piece))
-    letters = kinds[0] or kinds[1]
-    return letters and (kinds[2] or sum(kinds) >= 3)
-
-
-def _pieces(value: str) -> list[str]:
-    """The secret-shaped pieces of one hidden value: the value itself, its words, and each word's parts between `:@/?&=`
-    (a URL's password, a `user:token` pair), when they are secret-shaped."""
-    found: dict[str, None] = {}
-    for word in [value.strip(), *_PIECES.split(value)]:
-        for piece in (word, *_PARTS.split(word)):
-            piece = piece.strip()
-            if piece and _secret_shaped(piece):
-                found[piece] = None
-    return list(found)
-
-
-def _conversation(conversation: str | None) -> str | None:
-    if conversation is not None:
-        return conversation
-    from server.services import tool_outputs
-    return tool_outputs.conversation.get()
-
-
-def remember(values, *, conversation: str | None = None) -> None:
-    """Keep, for this conversation (the turn's unless named), the forms in which the secret-shaped parts of these hidden
-    values could turn up (`spawn_env.secret_forms`: as written and URL-encoded three ways), for `scrub`."""
-    single = {str(n): piece for n, piece in enumerate(p for value in values for p in _pieces(str(value)))}
-    if not single:
-        return
-    forms = spawn_env.secret_forms({"env": single})
-    key = _conversation(conversation)
-    with _lock:
-        kept = _forms.setdefault(key, {})
-        for form in forms:
-            kept.pop(form, None)
-            kept[form] = None
-        while len(kept) > MAX_FORMS:
-            kept.pop(next(iter(kept)))
-
-
-def scrub(value, *, conversation: str | None = None):
-    """`value` (a tool result, its arguments, a text: dicts, lists, strings) with every form remembered in this
-    conversation (the turn's unless named) replaced by `****` (`spawn_env.mask`). Only for what is shown or kept: every
-    check reads the call as it ran."""
-    key = _conversation(conversation)
-    with _lock:
-        forms = sorted(_forms.get(key, ()), key=len, reverse=True)
-    if not forms:
-        return value
-
-    def walk(item):
-        if isinstance(item, str):
-            return spawn_env.mask(item, forms) if any(form in item for form in forms) else item
-        if isinstance(item, dict):
-            return {key: walk(inner) for key, inner in item.items()}
-        if isinstance(item, (list, tuple)):
-            return type(item)(walk(inner) for inner in item)
-        return item
-    return walk(value)
-
-
-def _reset_for_tests() -> None:
-    with _lock:
-        _forms.clear()
