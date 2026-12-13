@@ -1,5 +1,5 @@
-"""C9a (docs/plans/0162/C9-bundled-skills-mcp-catalog.md, U13 item 3): Arslan ships two skills,
-designed-html-report and skill-creator, from arslan/skills/bundled/. An upgraded database loses the
+"""C9a (docs/plans/0162/C9-bundled-skills-mcp-catalog.md, U13 item 3): Arslan ships its own skills,
+designed-html-report and skill-creator, and html-report since #1144, from arslan/skills/bundled/. An upgraded database loses the
 other bundled rows on boot and keeps a user's skill under a retired key (D7)."""
 from pathlib import Path
 
@@ -13,7 +13,7 @@ from server.db.models import Base, SkillPack
 from server.registry import seeder
 from server.registry.seed_catalog import SKILLS
 
-BUNDLED = {"designed-html-report", "skill-creator"}
+BUNDLED = {"designed-html-report", "html-report", "skill-creator"}
 
 
 @pytest_asyncio.fixture
@@ -31,7 +31,7 @@ def _row(key: str, category: str) -> SkillPack:
                      body="## Trigger\nx")
 
 
-def test_two_skills_ship_and_each_has_its_files():
+def test_the_bundled_skills_ship_and_each_has_its_files():
     assert {row[0] for row in SKILLS} == BUNDLED
     bundled = Path(arslan.skills.__file__).parent / "bundled"
     assert {p.name for p in bundled.iterdir() if p.is_dir()} == BUNDLED
@@ -48,7 +48,7 @@ def test_every_skill_that_used_to_ship_is_retired():
 
 
 @pytest.mark.asyncio
-async def test_an_upgraded_database_keeps_two_bundled_skills_and_the_users_own(db):
+async def test_an_upgraded_database_keeps_the_bundled_skills_and_the_users_own(db):
     db.add_all([_row("humanizer", "creative"), _row("plan", "software-development"),   # old bundled rows
                 _row("brainstorming", "imported")])                                  # the user's, same key
     await db.commit()
