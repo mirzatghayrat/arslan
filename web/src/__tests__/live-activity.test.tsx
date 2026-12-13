@@ -12,6 +12,9 @@ vi.mock('react-i18next', () => ({
         'activity.read_fail': '有个网页没打开,换个来源',
         'process.t_render_deck': '做了幻灯片',
         'process.steps': '{{count}} 步',
+        'process.ra_stepOf': '第 {{n}} 步 · {{time}}',
+        'process.ra_sec': '{{s}} 秒',
+        'process.ra_minSec': '{{m}} 分 {{s}} 秒',
       };
       let s = zh[k] ?? k;
       for (const [key, v] of Object.entries(o ?? {})) s = s.replace(`{{${key}}}`, String(v));
@@ -38,12 +41,12 @@ describe('LiveActivity', () => {
     expect(screen.getByText('有个网页没打开,换个来源')).toBeTruthy(); // calm line, not the raw error
     expect(screen.queryByText(/http 403/)).toBeNull();                // internal error text never shown
     expect(screen.getByText('做了幻灯片')).toBeTruthy();              // running step visible immediately
-    expect(screen.getByText(/1m 5s · 3 步/)).toBeTruthy();            // timer + count footer
+    expect(screen.getByText('第 3 步 · 1 分 5 秒')).toBeTruthy();      // v0.1.66 (New-4): step and time, top right
   });
 
   it('shows just the pulse footer before any tool fires (no empty box)', () => {
     const { container } = render(<LiveActivity startedAt={Date.now()} steps={[]} />);
-    expect(screen.getByText(/0s/)).toBeTruthy();
+    expect(screen.getByText('0 秒')).toBeTruthy();
     expect(container.querySelectorAll('.border').length).toBe(0);  // no steps → no steps box
   });
 
