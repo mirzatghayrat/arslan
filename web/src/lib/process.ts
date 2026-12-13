@@ -8,6 +8,7 @@ import type { ProcessSummary, StreamUsage, ToolStep } from "../api/client.types"
 import toolWords from "./toolWords.json";
 import { humanizeStep } from "./toolHumanize";
 import { purposeText, type Purpose } from "./commandRisk";
+import { sandboxStopped, toolsOf } from "./stepKinds";
 
 export type Family = "read" | "search" | "web" | "write" | "command" | "code" | "memory" | "hands" | "plan"
   | "capability" | "mcp" | "other";
@@ -36,6 +37,11 @@ export interface ProcessEntry {
   /** v0.1.66: the command's own run time, and the rest of the step's span (waiting for the user's click). */
   runMs?: number;
   waitMs?: number;
+  /** v0.1.66 reply area: Arslan's serial for this call (the row's key), the sandbox stopped it (live frame), and a
+   *  card for it was answered yes (live; a recorded step reads its measured wait). */
+  call?: number;
+  sandboxDenied?: boolean;
+  confirmed?: boolean;
 }
 
 export type ProcessItem = ProcessEntry | { kind: "group"; family: Family; entries: ProcessEntry[] };
@@ -192,14 +198,16 @@ export function fromSteps(steps: ToolStep[] | undefined): ProcessEntry[] {
   return (steps ?? []).map((s) => s.kind === "note"
     ? { kind: "note", text: s.text ?? "", status: "ok" }
     : { kind: "tool", tool: s.tool, status: s.status, ms: s.ms ?? null, argsSummary: s.argsSummary, summary: s.resultSummary,
-        ...(s.plan ? { plan: s.plan } : {}) });
+        ...(s.plan ? { plan: s.plan } : {}), ...(typeof s.call === "number" ? { call: s.call } : {}),
+        ...(s.sandboxDenied ? { sandboxDenied: true } : {}), ...(s.confirmed ? { confirmed: true } : {}) });
 }
 
 /** The footer row from entries (live) — the same count the server gives a reloaded reply. */
 export function summarize(entries: ProcessEntry[], ms: number | null, usage?: StreamUsage | null): ProcessSummary {
   const tools = entries.filter((e) => e.kind === "tool");
   return { steps: tools.length, failed: tools.filter((e) => e.status === "error").length, ms, usage: usage ?? null,
-    plan: tools.some((e) => e.tool === "update_plan" && e.status === "ok") };
+    plan: tools.some((e) => e.tool === "update_plan" && e.status === "ok"),
+    tools: toolsOf(entries), sandboxed: tools.filter(sandboxStopped).length };
 }
 
 /** Consecutive finished steps of a reading/searching family fold into one expandable line. */

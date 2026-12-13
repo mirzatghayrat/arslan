@@ -121,7 +121,12 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                # #1194: what it left running (detect only), or that Arslan couldn't check, never "nothing"
                **({"left_running": result["left_running"], "left_running_more": result.get("left_running_more", 0)}
                   if isinstance(result.get("left_running"), list) and result["left_running"] else {}),
-               **({"left_check": "unreadable"} if result.get("left_check") == "unreadable" else {})}
+               **({"left_check": "unreadable"} if result.get("left_check") == "unreadable" else {}),
+               # v0.1.66 reply area: the sandbox stopped it (terminal_exec.explain), and what the opened list's
+               # reason line reads for a failed step: a time limit, and the program's own last stderr line.
+               **({"sandbox_denied": True} if result.get("sandbox_denied") else {}),
+               **({"time_limit": True} if result.get("code") == "time_limit" else {}),
+               **({"said": said} if (said := _last_line(result.get("stderr"))) and not ok else {})}
     elif tool == "run_python":
         out = {"view": "code", "head": _head(result.get("stdout") or result.get("output") or ""),
                "files": [a.get("title") or a.get("filename") for a in (result.get("artifacts") or []) if isinstance(a, dict)]}
@@ -143,6 +148,12 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         out = {"view": "generic", "args": _kv(args), "head": _head(_generic_text(result, summary))}
     out["error"] = error
     return out
+
+
+def _last_line(text: Any) -> str:
+    """The last line a program printed that says something, cut at 200 (a failed step's reason, in its own words)."""
+    lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+    return _cut(lines[-1], 200) if lines else ""
 
 
 def _shell(args: dict) -> str:
@@ -265,7 +276,10 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
                  **_wait_and_run(detail.get("card_wait_ms"), detail.get("ran")),
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
                  "detail": plain(tool, _args(detail), _result(detail) | ({"_plan": detail["plan"]} if isinstance(
-                     detail.get("plan"), list) else {}), ok=ok, summary=detail.get("summary") or "")}
+                     detail.get("plan"), list) else {}) | ({"sandbox_denied": True} if detail.get("sandbox_denied")
+                                                          else {}), ok=ok, summary=detail.get("summary") or "")}
+        if isinstance(detail.get("call"), int):
+            entry["call"] = detail["call"]                  # v0.1.66 reply area: the step's key (run_trace serial)
         if ref.get("refused"):
             entry["refused"] = str(ref["refused"])          # RL1: refused before it ran, with the refusal's code
         if raw:
@@ -273,6 +287,22 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
                             "result": detail.get("result_raw") or detail.get("summary") or ""}
         out.append(entry)
     return out
+
+
+def tools_used(tool_steps: list[tuple[str | None, bool]], sandboxed: list[bool]) -> list[dict]:
+    """Each tool the turn used, once, in order of first use, with whether any of its steps failed or was stopped by
+    the sandbox (a step the footer counts: a successful job tool is not one). `_n` (popped by the caller): how many of
+    its steps the sandbox stopped."""
+    out: dict[str, dict] = {}
+    for (tool, ok), walled in zip(tool_steps, sandboxed + [False] * (len(tool_steps) - len(sandboxed))):
+        if not tool or (tool in JOB_TOOLS and ok):
+            continue
+        row = out.setdefault(tool, {"tool": tool, "failed": False, "sandbox": False, "_n": 0})
+        if walled:
+            row["sandbox"], row["_n"] = True, row["_n"] + 1
+        elif not ok:
+            row["failed"] = True
+    return list(out.values())
 
 
 async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
@@ -285,16 +315,23 @@ async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
         return {}
     runs = {r.id: r for r in (await db.execute(select(Run).where(Run.id.in_(ids)))).scalars()}
     per: dict[int, list[tuple[str | None, bool]]] = {}
+    walled: dict[int, list[bool]] = {}
     for run_id, ref in (await db.execute(select(RunStep.run_id, RunStep.ref).where(
             RunStep.run_id.in_(ids), RunStep.kind == "tool_call").order_by(RunStep.run_id, RunStep.seq))).all():
         per.setdefault(run_id, []).append(((ref or {}).get("tool"), bool((ref or {}).get("ok"))))
+        walled.setdefault(run_id, []).append(bool((ref or {}).get("sandbox_denied")))
     out: dict[int, dict] = {}
     for run_id, run in runs.items():
         steps, failed = counts(per.get(run_id, []))
         usd = item_usd(run.model, run.tokens_in, run.tokens_out, bool(run.tokens_estimated), run.provider,
                        stored=run.usd, priced=run.priced)     # #1299: its price by cache tier, where it kept one
+        used = tools_used(per.get(run_id, []), walled.get(run_id, []))
+        sandboxed = sum(t.pop("_n") for t in used)
         out[run_id] = {
             "steps": steps, "failed": failed, "ms": run.total_ms,
+            # v0.1.66 reply area: the pill's icons (each tool once, in order of first use) and the steps the
+            # sandbox stopped, which the pill names apart from the ones that failed ("1 步被沙盒拦下")
+            "tools": used, "sandboxed": sandboxed,
             # v0.1.66: the turn kept a plan, so its reply opens with the plan card showing (the approved mock)
             "plan": any(tool == "update_plan" and ok for tool, ok in per.get(run_id, [])),
             "usage": {"tokens_in": run.tokens_in, "tokens_out": run.tokens_out, "tokens_total": run.task_tokens or 0,

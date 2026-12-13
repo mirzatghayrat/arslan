@@ -35,7 +35,7 @@ import SFSymbol from './SFSymbol';
 import { SpawnAvatar } from './SpawnAvatar';
 import MessageBody, { HtmlDocCard } from './MessageBody';
 import CopyButton from './CopyButton';
-import LiveActivity from './LiveActivity';
+import LiveActivity, { turnWaitingSince } from './LiveActivity';
 import ReplyArtifacts from './reply/ReplyArtifacts';
 import ReplyFooter from './reply/ReplyFooter';
 import { COMPOSER_INSERT_EVENT } from './workbench/Reader';
@@ -91,7 +91,10 @@ function EarlierDrafts({ drafts }: { drafts?: Message['drafts'] }) {
 /** FMT1 (0.1.64): every frame moves lastStepAt. Read in the chat, that rendered the whole history once per token. */
 function TurnActivity({ steps, startedAt }: { steps: ToolStep[]; startedAt: number | null }) {
   const quietSince = useArslanStore((s) => s.lastStepAt);
-  return <LiveActivity steps={steps} startedAt={startedAt} quietSince={quietSince} />;
+  // v0.1.66 reply area (board Combined-1): a card this turn waits on turns the top row into "等你确认 · 已等 N 秒". A
+  // background job's card is not this turn's.
+  const waitingSince = useArslanStore(turnWaitingSince);
+  return <LiveActivity steps={steps} startedAt={startedAt} quietSince={quietSince} waitingSince={waitingSince} />;
 }
 
 // Composer drafts by conversation — module scope so they outlive the component.

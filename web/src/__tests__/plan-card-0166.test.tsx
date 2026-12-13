@@ -146,13 +146,13 @@ describe("the audit's points", () => {
     expect(within(added).getByTestId("plan-added")).toBeTruthy();
   });
 
-  it("shows the wait for a click apart from the run, on the step and in the total", () => {
+  it("a step with a card says only that you confirmed it; the total wait is not under the list", () => {
+    // v0.1.66 reply area (board New-7): no per-step time on the rows (the times live in the full trace)
     render(<ProcessList live={[{ ...run("rm -rf build"), ms: 9000, runMs: 1200, waitMs: 7800 },
       { ...run("ls"), ms: 300, runMs: 250, waitMs: 50 }]} />);
-    const times = screen.getAllByTestId("step-time").map((e) => e.textContent ?? "");
-    expect(times[0]).toContain("process.waitRun");
-    expect(times[1]).not.toContain("process.waitRun");                             // a 50 ms round trip isn't a wait
-    expect(screen.getByTestId("process-waited")).toHaveTextContent("process.waitedTotal");
+    expect(screen.queryAllByTestId("step-time")).toHaveLength(0);
+    expect(screen.getAllByTestId("step-tag").map((e) => e.textContent)).toEqual(["process.ra_tagConfirmed", "process.ra_tagConfirmed"]);
+    expect(screen.queryByTestId("process-waited")).toBeNull();      // owner 2026-12-13: the total lives in the full run view
   });
 });
 
@@ -224,12 +224,12 @@ describe("an item whose count moves is the same item (#1096 audit)", () => {
 
 
 describe("a wait is measured, never inferred (#1096 audit)", () => {
-  it("splits only where a card's wait was recorded; a long run with no card keeps one time", () => {
+  it("says you confirmed a step only where a card's wait was recorded; a long run with no card says nothing", () => {
     render(<ProcessList live={[{ ...run("make"), ms: 9000, runMs: 1200 },                 // no card: 7.8 s of setup
       { ...run("rm -rf build"), ms: 9000, waitMs: 7400 }]} />);                         // a card, no run window
-    const times = screen.getAllByTestId("step-time").map((e) => e.textContent ?? "");
-    expect(times[0]).not.toContain("process.wait");
-    expect(times[1]).toContain("process.waitTotal");
+    const tags = screen.getAllByTestId("step-tag").map((e) => e.textContent ?? "");
+    expect(tags[0]).toBe("");
+    expect(tags[1]).toBe("process.ra_tagConfirmed");
   });
 });
 
