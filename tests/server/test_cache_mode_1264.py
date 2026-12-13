@@ -165,3 +165,82 @@ async def test_a_command_that_chmods_its_own_cache_area_to_000_doesn_t_stop_the_
     later = await _command(box["a"], 9802, 'echo X > "$(dirname "$XDG_CACHE_HOME")/f" && echo LATER-RAN')
     assert "LATER-RAN" in later["stdout"], later                                 # main 6aedc1e74: cache_unusable
     assert _mode(run_temp.cache_area(box["a"])) == 0o700
+
+
+# ── #1264 residual: a lock the owner's chmod can't undo is named, with what unlocks it ─────────────────────────────
+
+CHFLAGS = sys.platform == "darwin" and hasattr(os, "chflags") and hasattr(stat, "UF_IMMUTABLE")
+
+
+@pytest.fixture
+def unlock(tmp_path):
+    """Clears the flags and ACLs a row set, so tmp_path can be removed whatever the row left."""
+    locked: list[Path] = []
+    yield locked
+    for path in locked:
+        try:
+            os.chflags(path, 0, follow_symlinks=False)
+        except OSError:
+            pass
+        os.system(f"/bin/chmod -N '{path}' 2>/dev/null")
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(not CHFLAGS or ROOT, reason="file flags are macOS's; root changes a flagged folder's mode anyway")
+@pytest.mark.parametrize("mode", [0o000, 0o400, 0o500, 0o600])
+@pytest.mark.parametrize("flag, name", [(getattr(stat, "UF_IMMUTABLE", 0), "uchg"),
+                                        (getattr(stat, "UF_APPEND", 0), "uappnd")])
+def test_a_cache_folder_locked_with_a_flag_is_refused_by_name(tmp_path, unlock, mode, flag, name):
+    """origin/main db0933c5a: the fchmod raised a bare `[Errno 1] Operation not permitted` naming neither the folder
+    nor the cause. Now the refusal names both, and the command that unlocks it."""
+    root = tmp_path / "root"
+    root.mkdir(mode=0o700)
+    area = root / "area"
+    area.mkdir()
+    os.chmod(area, mode)
+    os.chflags(area, flag)
+    unlock.append(area)
+    with pytest.raises(OSError) as caught:
+        command_sandbox.cache_environment(area)
+    text = str(caught.value)
+    assert str(area) in text and f"the {name} flag" in text and f"chflags no{name}" in text, text
+    os.chflags(area, 0)                                       # what the message says to do, then the next run works
+    command_sandbox.cache_environment(area)
+    assert _mode(area) == 0o700
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin" or ROOT, reason="extended ACLs as chmod +a writes them are macOS's")
+def test_a_cache_folder_whose_acl_denies_listing_is_refused_naming_the_acl(tmp_path, unlock):
+    root = tmp_path / "root"
+    root.mkdir(mode=0o700)
+    area = root / "area"
+    area.mkdir()
+    assert os.system(f"/bin/chmod +a 'everyone deny list' '{area}'") == 0
+    unlock.append(area)
+    with pytest.raises(OSError) as caught:
+        command_sandbox.cache_environment(area)
+    text = str(caught.value)
+    assert str(area) in text and "ACL" in text and "chmod -N" in text, text
+    assert os.system(f"/bin/chmod -N '{area}'") == 0
+    command_sandbox.cache_environment(area)
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS-only")
+async def test_a_command_that_locks_its_cache_area_with_uchg_gets_a_named_refusal_next_time(box):
+    first = await _command(box["a"], 9811, 'A="$(dirname "$XDG_CACHE_HOME")"; chmod 500 "$A" && chflags uchg "$A" '
+                                           '&& echo LOCKED')
+    area = run_temp.cache_area(box["a"])
+    try:
+        assert "LOCKED" in first["stdout"], first                               # CONTROL: seatbelt lets it
+        later = await _command(box["a"], 9812, "echo LATER-RAN")
+        assert later.get("code") == "cache_unusable", later
+        assert str(area) in later["error"] and "chflags nouchg" in later["error"], later
+        assert "[Errno 1]" not in later["error"], later
+    finally:
+        os.chflags(area, 0)
