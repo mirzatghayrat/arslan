@@ -764,7 +764,8 @@ function makeActions(set: SetState, get: GetState) {
             activitySteps: [
               ...state.activitySteps,
               { tool: frame.tool, argsSummary: frame.args_summary, status: "running", startedAt: Date.now(),
-                ...(typeof frame.call === "number" ? { call: frame.call } : {}) },
+                ...(typeof frame.call === "number" ? { call: frame.call } : {}),
+                ...(typeof frame.why === "string" && frame.why ? { why: frame.why } : {}) },
             ],
           });
           break;

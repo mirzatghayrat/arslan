@@ -58,6 +58,22 @@ describe("the running block (New-4)", () => {
     expect(screen.getByTestId("live-time")).toHaveTextContent('process.ra_stepOf:{"n":3,"time":"process.ra_sec:{\\"s\\":14}"}');
   });
 
+  it("titles a running command by Arslan's own reason, as the mock does; without one, by the step's words", () => {
+    const { rerender } = render(<LiveActivity steps={[step("run_command", "running", { argsSummary: '{"command":"pandoc a.md"}',
+      why: "把报告转成 PDF" })]} startedAt={Date.now()} />);
+    expect(screen.getByTestId("live-title")).toHaveTextContent("把报告转成 PDF");
+    rerender(<LiveActivity steps={[step("run_command", "running", { argsSummary: '{"command":"pandoc a.md"}' })]} startedAt={Date.now()} />);
+    expect(screen.getByTestId("live-title")).toHaveTextContent("process.t_run_command_x");
+  });
+
+  it("the store keeps a command's reason from its frame", () => {
+    act(() => {
+      useArslanStore.getState().handleFrame({ type: "stream_start", source: "arslan", run_id: 1 } as never);
+      useArslanStore.getState().handleFrame({ type: "tool_call", tool: "run_command", args_summary: "{}", why: "生成周报" } as never);
+    });
+    expect(useArslanStore.getState().activitySteps[0].why).toBe("生成周报");
+  });
+
   it.each([1, 2, 3])("shows %i finished step(s) as grey lines with their seconds, no fade", (n) => {
     render(<LiveActivity steps={[...done(n), step("run_command", "running")]} startedAt={Date.now()} />);
     const lines = screen.getAllByTestId("live-line");

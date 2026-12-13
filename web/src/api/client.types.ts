@@ -345,6 +345,9 @@ export interface ToolStep {
   plan?: { text: string; status: "pending" | "in_progress" | "done" }[];
   /** v0.1.66 reply area: Arslan's serial for this call (the frames' `call`), the key of the step's row. */
   call?: number;
+  /** v0.1.66 reply area: a command's own reason (its tool_call frame's `why`, cleaned by the server): the running
+   *  block's top line while it runs (owner, 2026-12-13). */
+  why?: string;
   /** v0.1.66 reply area: the sandbox stopped this command (its tool_result frame's `sandbox_denied`). */
   sandboxDenied?: boolean;
   /** v0.1.66 reply area: a card for this step was answered yes (set by the card's code): "你确认过" on its row. */
@@ -915,7 +918,7 @@ export type ArslanServerMessage =
       phase: "queued" | "running" | "finished"; step: string; outcome: JobOutcome | null;
       detail: string; budget?: JobBudgetStop | null; criteria: JobCriterion[]; goal_state?: GoalState }
   | { type: "job_spoken"; job_id: string; outcome: JobOutcome | null; goal: string }
-  | { type: "tool_call"; tool: string; args_summary: string; call?: number }
+  | { type: "tool_call"; tool: string; args_summary: string; call?: number; why?: string }
   | {
       type: "tool_result";
       tool: string;

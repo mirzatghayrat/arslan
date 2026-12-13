@@ -141,3 +141,41 @@ def test_the_window_frames_carry_the_call_serial_and_the_record_stays_as_it_was(
     assert all("call" not in ev for _, ev in rec._events)                           # the recorded events unchanged
     assert json.loads(json.dumps(_to_frame(sent[0]))) == {"type": "tool_call", "tool": "read_file",
                                                           "args_summary": "{}", "call": call}
+
+
+class _Stop(Exception):
+    pass
+
+
+async def _first_frame(tool: str, args: dict) -> dict:
+    """What `_admit` emits first for a call (the tool_call frame), then stop before any gate runs."""
+    from server.orchestrator import tool_loop
+    from server.orchestrator.turn_state import ToolTurn
+    seen: list[dict] = []
+
+    def emit(ev):
+        seen.append(ev)
+        raise _Stop
+
+    async def tools():
+        return []
+    turn = ToolTurn(resolve_tools=tools, emit=emit, tool_timeout_s=5, tool_trace=[], convo=[])
+    try:
+        await tool_loop._admit(tool, args, "{}", None, turn)
+    except _Stop:
+        pass
+    return seen[0]
+
+
+async def test_a_command_frame_carries_its_reason_cleaned_and_whole_for_the_running_line():
+    """Owner, 2026-12-13: the running block's top line is Arslan's `why` live. args_summary is cut at 200, so a long
+    command would lose it there; the frame carries it whole, cleaned as the recorded title is."""
+    from server.services import card_purpose
+    from server.ws.arslan import _to_frame
+    why = "把报告转成 PDF​"
+    frame = await _first_frame("run_command", {"command": "pandoc " + "x" * 300, "why": why})
+    assert '"why"' not in frame["args_summary"]                      # cut off at 200 there
+    assert frame["why"] == card_purpose.shown_name(why, 200) and "​" not in frame["why"]
+    assert _to_frame(frame)["why"] == frame["why"]
+    assert "why" not in await _first_frame("run_command", {"command": "ls"})
+    assert "why" not in await _first_frame("read_file", {"path": "a", "why": "read it"})

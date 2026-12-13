@@ -112,9 +112,11 @@ export default function LiveActivity({
   const keys = rowKeys(entries);
   const tools = entries.map((e, i) => ({ e, i })).filter(({ e }) => e.kind === 'tool');
   const running = [...tools].reverse().find(({ e }) => e.status === 'running')?.e;
+  // Owner, 2026-12-13: the top line is Arslan's own reason for a command (as in the mock), else the step's words.
+  const runningWhy = [...steps].reverse().find((x) => x.kind !== 'note' && x.status === 'running')?.why;
   const done = tools.filter(({ e }) => e.status !== 'running').map(({ e }) => e);
   const since = quietSince ?? startedAt;
-  const title = running ? stepWords(running, t)
+  const title = running ? (runningWhy || stepWords(running, t))
     : t(since != null && now - since > LONG_QUIET_MS ? 'working.long' : 'working.thinking');
   const time = fmtElapsed(startedAt, now, t);
   const waiting = waitingSince != null;

@@ -785,7 +785,7 @@ def _to_frame(ev: dict) -> dict:
                                    entry_id=ev.get("entry_id"), version=ev.get("version"),
                                    reply_message_id=ev.get("reply_message_id"))
     if t == "tool_call":
-        return protocol.tool_call(ev.get("tool", ""), ev.get("args_summary", ""), call=ev.get("call"))
+        return protocol.tool_call(ev.get("tool", ""), ev.get("args_summary", ""), call=ev.get("call"), why=ev.get("why"))
     if t == "tool_result":
         return protocol.tool_result(ev.get("tool", ""), bool(ev.get("ok")),
                                     ev.get("summary", ""), ev.get("artifact"), ev.get("artifacts"),

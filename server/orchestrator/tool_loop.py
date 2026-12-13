@@ -566,8 +566,13 @@ async def _admit(tool_key, args, assistant_content, budget, turn: ToolTurn) -> d
         return _record_tool_result(tool_key, {}, result, emit, tool_trace, safe_call, convo,
                                    mcp_fail_counts=mcp_fail_counts)
     from server.services import desktop_status
+    why = args.get("why") if tool_key in ("run_command", "ssh_run") and isinstance(args, dict) else None
     emit({"type": "tool_call", "tool": tool_key,
           "args_summary": card_purpose.args_summary(args),
+          # v0.1.66 reply area (owner, 2026-12-13): the running block's top line is Arslan's own reason for the command,
+          # cleaned as the recorded step's title is (run_process._command_title), whole however long args_summary's
+          # 200-character cut is.
+          **({"why": card_purpose.shown_name(why, 200)} if isinstance(why, str) and why.strip() else {}),
           # The one short thing that names the step (a host, a file, a command): a job's
           # "now doing" line and the phone's step titles. Never framed to a window.
           "target": desktop_status.step_target(tool_key, args)})
