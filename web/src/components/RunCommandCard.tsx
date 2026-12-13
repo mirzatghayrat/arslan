@@ -140,11 +140,11 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
         {isRemote ? <Fingerprints label={t("runcmd.fingerprint")} list={fingerprints ?? []} testId="runcmd-fingerprints" /> : null}
       </span> : null}
       context={context}
-      // A command card's "In this conversation" is a grant for its kind of command (the rules it matched: every `rm`, every
-      // `git push`), not for this one text — the same set "Always" names (approvals._command_request). It says so.
-      // v0.1.66-beta.4 (D2): the card to leave the sandbox is this time only (ONCE_ONLY_KINDS), so it offers no such choice.
+      // #1266 row 6: a command card's "Always" is this exact command in this project (`alwaysLabel` says so); its "In this
+      // conversation" keeps its own plain words. v0.1.66-beta.4 (D2): the card to leave the sandbox is this time only
+      // (ONCE_ONLY_KINDS), so it offers no such choice.
       options={v2 ? <ScopeChoice options={offered} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
-        conversationLabel={permKind === "command" ? alwaysLabel : undefined} subSession={subSession} testId="runcmd-scope" />
+        subSession={subSession} testId="runcmd-scope" />
         : null}
       extra={v2 ? <DeclineNote testId="runcmd-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(callId, note) : onCancel(callId))} /> : undefined}

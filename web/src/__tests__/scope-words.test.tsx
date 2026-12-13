@@ -15,12 +15,13 @@ afterEach(() => { cleanup(); });
 const conversationChoice = (scope: string) => screen.getByTestId(`${scope}-conversation`).closest("label")!;
 
 describe("In this conversation says what it covers", () => {
-  it.each(LANGS)("%s: on a command card it names the kind of command, as Always does", async (lang) => {
+  it.each(LANGS)("%s: on a command card Always names the exact command (#1266 row 6) and In this conversation doesn't borrow it", async (lang) => {
     await i18n.changeLanguage(lang);
-    render(<RunCommandCard callId="c" pretty="rm -rf build" reason="deletes files" permKind="command"
-      options={["once", "conversation", "always"]} alwaysLabel="deletes files, recursive delete" onConfirm={() => {}} onCancel={() => {}} />);
-    expect(conversationChoice("runcmd-scope")).toHaveTextContent("deletes files, recursive delete");
-    expect(conversationChoice("runcmd-scope")).toHaveTextContent(String(i18n.t("kit.scope.conversationFor", { label: "deletes files, recursive delete" })));
+    const always = "\u201cnpm publish\u201d, exactly as written, in proj";
+    render(<RunCommandCard callId="c" pretty="npm publish" reason="publishes" permKind="command"
+      options={["once", "conversation", "always"]} alwaysLabel={always} onConfirm={() => {}} onCancel={() => {}} />);
+    expect(conversationChoice("runcmd-scope")).not.toHaveTextContent("exactly as written");
+    expect(conversationChoice("runcmd-scope")).toHaveTextContent(String(i18n.t("kit.scope.conversation")));
   });
 
   it("a command card with nothing to name (it matched no rule: the grant is for this text) keeps the plain words", async () => {
