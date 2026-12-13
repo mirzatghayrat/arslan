@@ -244,9 +244,10 @@ async def _pushed_ci(shell: str, cwd) -> list[str]:
 
 
 def _with_ci(frame: dict, lines: list[str]) -> None:
-    """HR-2b, no new frame key: the lines lead the Mac card's touches row (`summary.touches`, which the Bridge doesn't
-    read) and end the `reason` the phone shows (the first 10 there). HR-3: through `card_purpose.shown`, as the
-    reading's own touches."""
+    """HR-2b, no new frame key: the lines lead the Mac card's touches row (`summary.touches`) and end the card's `reason`
+    (the first 10 there). Neither reaches the phone: the Bridge sends only the card's heading and command line, and
+    reads `reason` for its risk word alone (#1333). So a push card is window-only (`approvals._window_lines`): the
+    phone shows it view-only. HR-3: through `card_purpose.shown`, as the reading's own touches."""
     if lines:
         from server.services import card_purpose
         lines = card_purpose.shown(lines)
@@ -258,7 +259,8 @@ def _with_ci(frame: dict, lines: list[str]) -> None:
 def with_consequence(frame: dict, line: str) -> None:
     """The deploy rule's condition (⓪Plan, 2026-11-14): a publish, deploy or secret-write card states what happens
     (`card_purpose.consequence`); so does a run-later card for a LaunchAgent (`card_purpose.launch_agent`). No new
-    frame key: it leads the Mac card's touches row and the phone's `reason`."""
+    frame key: it leads the Mac card's touches row and the card's `reason`. The phone never gets either (#1333), so a
+    card with such a line is window-only (`approvals._window_lines`): the phone shows it view-only."""
     if line:
         frame["summary"] = {**frame["summary"], "touches": [line, *frame["summary"].get("touches", [])]}
         frame["reason"] = "; ".join([line, *([frame["reason"]] if frame.get("reason") else [])])
