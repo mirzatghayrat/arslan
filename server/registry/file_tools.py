@@ -351,6 +351,7 @@ _IMAGE_KINDS = frozenset(_PILLOW_FORMAT)
 _IMAGES_NOT_SHOWN = frozenset({"ico", "tiff"})
 _BMP_HEADERS = {12, 40, 52, 56, 64, 108, 124}          # the BITMAPINFOHEADER family's sizes
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+REPLACEMENT_CHAR = "\ufffd"
 # A share of control bytes (not tab, newlines, form feed, backspace, escape, nor NUL) above which a head is binary.
 # NUL alone never decides it: a log padded with NULs is still text (#1135 review L2).
 _CONTROL = frozenset(range(32)) - {8, 9, 10, 11, 12, 13, 27} | {127}
@@ -386,6 +387,74 @@ def _sniff(head: bytes) -> str | None:
         return "binary"                 # nothing but NUL
     controls = sum(byte in _CONTROL for byte in rest)
     return "binary" if rest and controls / len(rest) > _BINARY_SHARE else None
+
+
+# #1141: a text file that isn't valid UTF-8 is most often a legacy East Asian export (GBK/GB18030, Big5, Shift-JIS,
+# EUC-KR, from Windows tools in those locales) or Windows-1252. Like a browser or an editor with encoding guessing on,
+# read_file runs a charset detector (charset-normalizer, the one requests uses) over the file's head, limited to those
+# encodings, and decodes with its pick. Short CJK text is often as good in two of them (GBK bytes decode as rare
+# Hangul in CP949; Shift-JIS bytes as rare hanzi in GB18030), so a tie goes to the encoding whose everyday repertoire
+# the text stays in; a tie that is still a tie is no guess: the UTF-8 reading is kept and the result says so.
+_DETECT_BYTES = 65536
+_LEGACY = ("gb18030", "big5", "cp932", "cp949", "cp1252")
+_LEGACY_NAME = {"gb18030": "GB18030 (GBK)", "big5": "Big5", "cp932": "Shift-JIS (CP932)", "cp949": "EUC-KR (CP949)",
+                "cp1252": "Windows-1252 (Latin-1)"}
+# Per encoding: the strict codec of its core repertoire and the lead bytes of the rows in everyday use (GB2312's
+# symbols and level-1/2 hanzi; Big5's symbols and frequent hanzi; JIS X 0208's symbols, kana and level-1 kanji;
+# KS X 1001's symbols and Hangul, without Hanja).
+_EVERYDAY = {"gb18030": ("gb2312", ((0xA1, 0xA9), (0xB0, 0xF7))), "big5": ("big5", ((0xA1, 0xC6),)),
+             "cp932": ("shift_jis", ((0x81, 0x84), (0x88, 0x98))), "cp949": ("euc_kr", ((0xA1, 0xAC), (0xB0, 0xC8)))}
+
+
+def _everyday_share(text: str, encoding: str) -> float:
+    if encoding not in _EVERYDAY:
+        return 1.0
+    codec, rows = _EVERYDAY[encoding]
+    wide = [ch for ch in text if ord(ch) > 127]
+    if not wide:
+        return 1.0
+    fits = 0
+    for ch in wide:
+        try:
+            encoded = ch.encode(codec)
+        except UnicodeEncodeError:
+            continue
+        fits += len(encoded) == 2 and any(low <= encoded[0] <= high for low, high in rows)
+    return fits / len(wide)
+
+
+def _legacy_encoding(raw: bytes) -> str | None:
+    """The legacy encoding `raw` is clearly in, or None."""
+    from charset_normalizer import from_bytes
+    matches = list(from_bytes(raw[:_DETECT_BYTES], cp_isolation=list(_LEGACY)))
+    if not matches:
+        return None
+    least = min(match.chaos for match in matches)
+    ranked = sorted(((_everyday_share(str(match), match.encoding), match.encoding)
+                     for match in matches if match.chaos <= least + 0.01), reverse=True)
+    if ranked[0][0] < 0.9 or (len(ranked) > 1 and ranked[1][0] > ranked[0][0] - 0.2):
+        return None
+    return ranked[0][1]
+
+
+def _decode_text(raw: bytes, head: bytes) -> tuple[str, dict]:
+    """The file's text, and what the result says about its encoding (nothing for UTF-8 and UTF-16)."""
+    if head.startswith(_UTF16_BOMS):
+        return raw.decode("utf-16", errors="replace"), {}
+    try:
+        return raw.decode("utf-8"), {}
+    except UnicodeDecodeError:
+        pass
+    text = raw.decode("utf-8", errors="replace")
+    bad = text.count(REPLACEMENT_CHAR)
+    if sum(ord(ch) > 127 for ch in text) - bad > bad:
+        # Mostly valid UTF-8 (a cut log, a pasted fragment): a stray byte doesn't send the file through a legacy codec.
+        return text, {"note": f"{bad} byte(s) that aren't valid UTF-8 are shown as U+FFFD."}
+    encoding = _legacy_encoding(raw)
+    if encoding is None:
+        return text, {"note": "This file isn't valid UTF-8 and its encoding couldn't be told for sure: it is shown as "
+                              "UTF-8 with U+FFFD for the bytes that don't fit, and may use another encoding."}
+    return raw.decode(encoding, errors="replace"), {"encoding": _LEGACY_NAME[encoding]}
 
 
 def _image_payload(data: bytes, kind: str) -> tuple[bytes, str, tuple[int, int], tuple[int, int], bool]:
@@ -511,7 +580,7 @@ class ReadFileExecutor:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {rel}: {exc}"}
-        text = raw.decode("utf-16" if head.startswith(_UTF16_BOMS) else "utf-8", errors="replace")
+        text, about = _decode_text(raw, head)                    # #1141
         offset, limit = args.get("offset"), args.get("limit")
         if offset is not None or limit is not None:
             if (offset is not None and (type(offset) is not int or offset < 0)) or \
@@ -524,10 +593,10 @@ class ReadFileExecutor:
             truncated = len(page) > MAX_READ_CHARS
             return {"ok": True, "path": _home_rel(path), "content": page[:MAX_READ_CHARS],
                     "offset": start, "lines_returned": len(lines[start:end]), "total_lines": len(lines),
-                    "truncated": truncated or end < len(lines)}
+                    "truncated": truncated or end < len(lines), **about}
         truncated = len(text) > MAX_READ_CHARS
         return {"ok": True, "path": _home_rel(path),
-                "content": text[:MAX_READ_CHARS], "truncated": truncated}
+                "content": text[:MAX_READ_CHARS], "truncated": truncated, **about}
 
 
 def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set, apps: list[Path]) -> dict | None:

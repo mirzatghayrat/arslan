@@ -910,7 +910,7 @@
   },
   "runcmd": {
     "sandboxOutsideLabel": "Exécuter ceci hors du bac à sable ?",
-    "sandboxOutsideNote": "Les commandes n’écrivent normalement que dans le dossier de travail d’Arslan et ne peuvent pas lire les fichiers protégés. Celle-ci demande à s’exécuter sans ces limites. Si elle a déjà essayé dans le bac à sable, elle repart du début, et ce qu’elle a déjà fait reste en place.",
+    "sandboxOutsideNote": "Les commandes n’écrivent normalement que dans le dossier de travail d’Arslan et ne peuvent pas lire les fichiers protégés. Celle-ci demande à s’exécuter sans ces limites. Si elle a déjà essayé dans le bac à sable, elle repart du début, et ce qu’elle a déjà fait reste en place. L’annulation ne peut pas rétablir ce qu’elle modifie en dehors du dossier de travail.",
     "runOutside": "Exécuter hors du bac à sable",
     "label": "Exécuter cette commande ?",
     "run": "Exécuter",

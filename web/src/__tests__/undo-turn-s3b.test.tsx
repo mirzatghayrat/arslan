@@ -60,6 +60,21 @@ describe("undo this turn", () => {
     expect(screen.queryByTestId("undo-conversation")).toBeNull();     // afterwards the menu, and its files, are gone
   });
 
+  it("#1258: says which later runs ran in another conversation, and that undo covers only the work folder", async () => {
+    await openSheet({ ...BOTH, later: [9, 8], later_elsewhere: 1 });
+    expect(screen.getByText('process.undoLaterRuns:{"count":2}')).toBeTruthy();
+    expect(screen.getByTestId("undo-later-elsewhere").textContent).toBe('process.undoLaterElsewhere:{"count":1}');
+    expect(screen.getByTestId("undo-work-folder-only").textContent).toBe("process.undoWorkFolderOnly");
+    cleanup();
+    await openSheet(BOTH);                                     // every later run in this conversation: no such line
+    expect(screen.queryByTestId("undo-later-elsewhere")).toBeNull();
+    cleanup();
+    // No files saved (the turn wrote only outside the work folder): the sheet still says why nothing goes back.
+    await openSheet({ exists: false, conversation: true, reason: null, messages_after: 2, later_turns: 0, facts: 0 });
+    expect(screen.getByText("process.undoNoFiles")).toBeTruthy();
+    expect(screen.getByTestId("undo-work-folder-only").textContent).toBe("process.undoWorkFolderOnly");
+  });
+
   it("offers only what can happen, and says why the rest can't", async () => {
     await openSheet({ ...BOTH, conversation: false, reason: "summarised" });
     expect(screen.getByTestId("undo-why").textContent).toBe("process.undoWhy_summarised");

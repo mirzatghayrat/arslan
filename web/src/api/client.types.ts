@@ -101,6 +101,8 @@ export interface RunCheckpoint {
   skipped?: { path: string; reason: string }[];
   excluded?: string[];
   later?: number[];
+  /** #1258: how many of `later` ran in another conversation (a scheduled task's included). */
+  later_elsewhere?: number;
   running?: boolean;
   restored_at?: number | null;
   conversation: boolean;

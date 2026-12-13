@@ -764,6 +764,9 @@ def _finish_root(run_id: int, entry: dict) -> None:
         if before is not None and after is not None and before.st_size == after.st_size \
                 and before.st_mtime_ns == after.st_mtime_ns:
             continue
+        if rel == ".git/index" and before is not None and after is not None \
+                and _same_index(clone / rel, root / rel):
+            continue                    # #1259: a read-only git command's refresh, not a change of the turn
         # 🔴2: "made by the run" means absent when the folder was saved. What existed but is not in the copy
         # is never that: unchanged, it is nothing; changed or deleted, it is listed as not saved.
         if before is None and rel in entry["unsaved"]:
@@ -1163,6 +1166,7 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
                 "folder": entry["path"], "path": ".git" if _in_git(rel) else rel, "kind": kind, "by": by.get(rel, "changed"),
                 **({"unit": unit_of[rel][0], "unit_kind": unit_of[rel][1]} if rel in unit_of else {})})
     saved = {entry["path"] for entry in roots if entry["skipped"] is None}
+    later = [] if data.get("restored_at") else _later(run_id, saved)
     return {
         "exists": True,
         "legacy": legacy,
@@ -1174,7 +1178,9 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
         "skipped": [{"path": entry["path"], "reason": entry["skipped"]} for entry in roots if entry["skipped"]],
         "excluded": sorted({name for entry in roots for name in entry["excluded"]}),
         "overlap": data["overlap"],
-        "later": [] if data.get("restored_at") else [rid for rid, _ in _later(run_id, saved)],
+        "later": [rid for rid, _ in later],
+        # #1258: how many of them ran in another conversation (a scheduled task's included), which the sheet names.
+        "later_elsewhere": sum(1 for _, other in later if other.get("conversation_id") != data.get("conversation_id")),
         "running": run_id in _live,
         "restored_at": data.get("restored_at"),
         "expires_at": datetime.fromtimestamp(data["created_at"] + KEEP_S, timezone.utc)
@@ -1602,6 +1608,87 @@ def _git_hashes(git: Path) -> dict | None:
     return None if odd else hashes
 
 
+# #1259: `.git/index` as git reads it, without the stat data it caches. A read-only git command (`git status`, `git diff`)
+# rewrites the index when a file's cached stat no longer matches, with every entry the same; that is no change of the
+# turn, so it is neither listed nor put back. Claude Code's rewind restores only its own file edits and never `.git`;
+# Arslan keeps undoing a turn's real repository changes (`git add`, a commit), so only the refresh is told apart here.
+def _index_entries(data: bytes) -> list[tuple] | None:
+    """Each entry's (path, mode, object id, flags without the name length, extended flags), in order; None when
+    `data` isn't an index this reads (a split index, an unknown version, a short or odd one): then it counts as changed,
+    as before."""
+    import struct
+    if len(data) < 12 or data[:4] != b"DIRC":
+        return None
+    version, count = struct.unpack(">II", data[4:12])
+    if version not in (2, 3, 4):
+        return None
+    for oid_len, digest in ((20, hashlib.sha1), (32, hashlib.sha256)):
+        trailer = data[-oid_len:]
+        if trailer != digest(data[:-oid_len]).digest() and trailer != bytes(oid_len):
+            continue
+        entries, at, previous = [], 12, b""
+        try:
+            for _ in range(count):
+                start = at
+                mode = data[at + 24:at + 28]
+                oid = data[at + 40:at + 40 + oid_len]
+                at += 40 + oid_len
+                flags, = struct.unpack(">H", data[at:at + 2])
+                at += 2
+                extended = 0
+                if flags & 0x4000:
+                    if version < 3:
+                        raise ValueError("extended flag in a version 2 index")
+                    extended, = struct.unpack(">H", data[at:at + 2])
+                    at += 2
+                if version == 4:
+                    strip, shift = 0, 0
+                    while True:          # git's offset varint: 7 bits a byte, each continuation adds one
+                        byte = data[at]
+                        at += 1
+                        strip = (strip << 7) | (byte & 0x7F) if shift else byte & 0x7F
+                        if not byte & 0x80:
+                            break
+                        strip += 1
+                        shift = 1
+                    end = data.index(b"\0", at)
+                    if strip > len(previous):
+                        raise ValueError("bad prefix")
+                    path = previous[:len(previous) - strip] + data[at:end]
+                    at = end + 1
+                else:
+                    end = data.index(b"\0", at)
+                    path = data[at:end]
+                    at = start + ((end - start) // 8 + 1) * 8          # 1 to 8 NULs, to a multiple of 8
+                if at > len(data) - oid_len:
+                    raise ValueError("past the end")
+                entries.append((path, mode, oid, flags & 0xB000, extended))
+                previous = path
+        except (ValueError, IndexError, struct.error):
+            continue
+        if b"link" in _index_extensions(data[at:len(data) - oid_len]):
+            return None                  # a split index: its entries are in another file
+        return entries
+    return None
+
+
+def _index_extensions(rest: bytes) -> list[bytes]:
+    names, at = [], 0
+    while at + 8 <= len(rest):
+        names.append(rest[at:at + 4])
+        at += 8 + int.from_bytes(rest[at + 4:at + 8], "big")
+    return names
+
+
+def _same_index(saved: Path, now: Path) -> bool:
+    """Whether two `.git/index` files hold the same entries (#1259); False when either can't be read as one."""
+    try:
+        one, two = _index_entries(saved.read_bytes()), _index_entries(now.read_bytes())
+    except OSError:
+        return False
+    return one is not None and one == two
+
+
 def _git_as_left(root: Path, clone: Path, finished: dict) -> bool:
     """Every file of `.git` but objects as the run left it (listed by `finish`, else as saved). A git
     command holding the index (`index.lock`) or any other new file there is a change since the run."""
@@ -1617,7 +1704,8 @@ def _git_as_left(root: Path, clone: Path, finished: dict) -> bool:
             if _fingerprint(root / rel) != finished[rel]["now"]:
                 return False
         elif rel not in now or rel not in saved \
-                or (now[rel].st_size, now[rel].st_mtime_ns) != (saved[rel].st_size, saved[rel].st_mtime_ns):
+                or (now[rel].st_size, now[rel].st_mtime_ns) != (saved[rel].st_size, saved[rel].st_mtime_ns) \
+                and not (rel == ".git/index" and _same_index(clone / rel, root / rel)):
             return False
     return True
 

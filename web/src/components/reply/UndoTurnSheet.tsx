@@ -210,6 +210,8 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
         {files ? <>
           <p className={line} data-testid="undo-files-line">{t("process.undoFiles", tally)}</p>
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}
+          {(info.later_elsewhere ?? 0) > 0 && <p className={line} data-testid="undo-later-elsewhere">
+            {t("process.undoLaterElsewhere", { count: info.later_elsewhere })}</p>}
           <p className={line} data-testid="undo-replaced-trash">{t("process.undoReplacedTrash")}</p>
           {info.legacy && <p className={line} data-testid="undo-legacy">{t("process.undoLegacy")}</p>}
           {info.partly && <p className={line} data-testid="undo-partly">{t("process.undoPartly")}</p>}
@@ -224,6 +226,9 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
             <p className={line}>{t("process.undoSkipped", { names: info.skipped!.map((s) => s.path).join(", ") })}</p>
           )}
         </> : <p className={line}>{info.running ? why("running") : info.restored_at ? why("already") : t("process.undoNoFiles")}</p>}
+        {/* #1258: a file written outside the work folder (a command let out of the sandbox) is never saved, so say so
+            rather than leave a 0/0 to explain itself. */}
+        <p className={line} data-testid="undo-work-folder-only">{t("process.undoWorkFolderOnly")}</p>
         {notBack && <p className="text-[13.5px] font-semibold text-warning" data-testid="undo-not-back">
           {t("process.undoFilesFailed", { paths: notBack.join(", ") })}</p>}
         <div className="mt-1.5 flex flex-wrap gap-2">
