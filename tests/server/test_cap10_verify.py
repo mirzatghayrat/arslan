@@ -103,6 +103,25 @@ def test_package_json_comes_before_pytest_and_make(tmp_path):
     assert project_verify.discover(tmp_path).command == "npm test"
     (tmp_path / "package.json").unlink()
     assert project_verify.discover(tmp_path).runner == "pytest"
+    (tmp_path / "tests" / "test_a.py").unlink()
+    assert project_verify.discover(tmp_path).command == "make test"
+
+
+def test_the_description_and_the_result_say_which_runner_wins(tmp_path):
+    """#1261: a project with package.json, pytest and a Makefile ran pytest, and nothing told the model or the user why.
+    The tool description states the order verify checks in, the one `discover` uses (the test above pins it), and
+    that only the first found runs; the result says it again beside where the command was found."""
+    from server.registry.tool_defs.capability import CAPABILITY
+    [verify] = [t for t in CAPABILITY if t.name == "verify"]
+    described = verify.description if isinstance(verify.description, str) else verify.description(None)
+    order = ["package.json's test script", "pytest", "a Makefile's test target", "its check target"]
+    at = [described.find(name) for name in order]
+    assert -1 not in at and at == sorted(at), described
+    assert "first one found" in described
+    plan = project_verify.discover(_write(tmp_path, {"Makefile": "test:\n\tx\n", "tests/test_a.py": ""}))
+    result = project_verify._result(plan, {"ok": True, "exit_code": 0}, online=False)
+    assert result["found_in"] == "pytest"
+    assert result["runner_order"] == project_verify.ORDER and "first one found" in result["runner_order"]
 
 
 def test_test_files_behind_a_link_are_not_looked_at(tmp_path):

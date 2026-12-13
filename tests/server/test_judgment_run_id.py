@@ -69,7 +69,7 @@ async def test_a_lesson_the_after_turn_job_weighs_names_the_turn_it_came_from(ex
 
     async def extract(conversation_id, user_message):        # the user corrected Arslan: a practice, no facts
         turn_facts._practices.set([{"situation": "Asked for a summary", "advice": "Keep it to three lines",
-                                    "avoid": False}])
+                                    "avoid": False, "kind": "correction"}])
         return []
     monkeypatch.setattr(turn_facts, "extract", extract)
     run_id = await _a_turn("c1", "No, keep summaries to three lines", monkeypatch)
@@ -89,7 +89,7 @@ async def test_two_turns_whose_after_turn_jobs_chain_each_name_their_own_turn(ex
         if turn == "first":
             await asyncio.wait_for(second_ran.wait(), 20)     # the second job waits behind this one (K2b)
         turn_facts._practices.set([{"situation": f"The {turn} turn asked for a summary",
-                                    "advice": "Keep it to three lines", "avoid": False}])
+                                    "advice": "Keep it to three lines", "avoid": False, "kind": "correction"}])
         return []
     monkeypatch.setattr(turn_facts, "extract", extract)
     first = await _a_turn("c1", "first: no, keep summaries to three lines", monkeypatch)

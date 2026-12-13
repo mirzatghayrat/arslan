@@ -2,11 +2,13 @@
 
 Before, with the home folder as the working folder, `read_file` returned `~/.npmrc`, `~/.aws/credentials`,
 `~/.ssh/config` and the rest whole, and `search_files` found text in them, though the commands sandbox closes them to
-every command; a project's `.env` was refused outright. Now each listed file (`workspace_paths._credential`, the one
-predicate a file tool's write asks its card by) and each `.env` / `.env.*` is shown with its values hidden; one that
-isn't a recognised text format (a key without an extension, an image) by its name and size only; key and certificate
-names stay refused. An edit that touches a hidden line is refused; the values hidden are replaced in later tool
-results. Driven through the real executors against real files in a scratch HOME that is also the working folder.
+every command; a project's `.env` was refused outright. Now each of the user's credential files
+(`workspace_paths._secret_file`: the sandbox's secrets, by the same identity machinery as #1131's write card) and each
+`.env` / `.env.*` is shown by the file tools with its values hidden; one that isn't a recognised text format (a key
+without an extension, an image) by its name and size only; key and certificate names stay refused. An edit that touches
+a hidden line is refused. Nothing else is masked or replaced (the owner's redesign of 2026-12-13): commands and other
+tools behave as on main. Driven through the real executors against real files in a scratch HOME that is also the
+working folder.
 """
 import json
 from pathlib import Path
@@ -577,3 +579,79 @@ def test_listed_files_under_library_are_scanned_but_browser_profiles_are_not(hom
     (chrome / "Preferences").symlink_to(home / "Downloads/prefs.json")
     assert not workspace_paths.masked(home / "Downloads/prefs.json")
     assert workspace_paths.masked(chrome / "Preferences")                                 # by where it is
+
+
+# ── #1317's encodings: a masked edit keeps every hidden byte (max review of the redesign, B1/B2) ───────────────────
+
+ODD_BYTES = {
+    "a value that isn't UTF-8 and a GBK comment": (b"API_KEY=FAKE-p\xe9ss-1113\n# \xd7\xa2\xca\xcd note\n"
+                                                   b"DEBUG=true\n"),
+    "a GBK file": "API_KEY=FAKE-1113-值\n# 注释\nDEBUG=true\n".encode("gbk"),
+    "UTF-16 with a mark": "﻿API_KEY=FAKE-1113-value\n# note\nDEBUG=true\n".encode("utf-16-le"),
+}
+
+
+@pytest.mark.parametrize("case", ODD_BYTES)
+async def test_a_masked_edit_keeps_every_hidden_byte(home, case):
+    env = home / "proj/.env"
+    env.write_bytes(ODD_BYTES[case])
+    out = await _edit(env, "DEBUG=true", "DEBUG=false", card=False)
+    assert out["ok"] is True and "encoding" not in out, out
+    before = ODD_BYTES[case]
+    if case == "UTF-16 with a mark":
+        expected = before.decode("utf-16").replace("DEBUG=true", "DEBUG=false").encode("utf-16-le")
+        expected = expected if expected.startswith(b"\xff\xfe") else b"\xff\xfe" + expected
+    else:
+        expected = before.replace(b"DEBUG=true", b"DEBUG=false")
+    assert env.read_bytes() == expected
+
+
+@pytest.mark.parametrize("case", ODD_BYTES)
+async def test_a_masked_read_says_nothing_about_hidden_bytes(home, case):
+    env = home / "proj/.env"
+    env.write_bytes(ODD_BYTES[case])
+    out = await _read(env)
+    assert out["ok"] and out.get("masked") is True, out
+    assert "encoding" not in out and "0x" not in out["content"] and "⟨" not in json.dumps(out), out
+    assert out["content"].endswith("DEBUG=true\n") and "FAKE" not in json.dumps(out)
+
+
+async def test_a_listed_secret_that_cant_be_read_is_passed_over(home):
+    """A listed name that is a link to itself can't be stat'ed: ordinary files still read and search as on main, and
+    the other credential files are still masked."""
+    (home / ".kube").symlink_to(home / ".kube")                    # ELOOP
+    assert not workspace_paths.masked(home / "proj/notes.md")
+    out = await _read(home / "proj/notes.md")
+    assert out == {"ok": True, "path": "~/proj/notes.md", "content": FILES["proj/notes.md"], "truncated": False}
+    found = await _search("second line", home / "proj")
+    assert found["ok"] and found["matches"], found
+    assert (await _read(home / ".npmrc")).get("masked") is True
+
+
+async def test_read_file_judges_the_file_it_opened_too(home, monkeypatch):
+    """Defence in depth: should the judgement by name miss a file (swapped after the check), the file actually opened
+    is judged again by its own path (`fd_path`)."""
+    monkeypatch.setattr(file_tools, "_hidden", lambda path, asked, base: False)
+    out = await _read(home / ".npmrc")
+    assert out.get("masked") is True and NPM not in json.dumps(out), out
+
+
+async def test_search_judges_the_checked_and_opened_file_not_only_the_walked_path(home, monkeypatch):
+    """proj/link -> ~/.npmrc: should the walked path's judgement miss it, the resolved and opened file are judged."""
+    (home / "proj/link").symlink_to(home / ".npmrc")
+    real_masked = workspace_paths.CredentialList.masked
+    monkeypatch.setattr(workspace_paths.CredentialList, "masked",
+                        lambda self, path: False if path.name == "link" else real_masked(self, path))
+    found = await _search(NPM, home / "proj")
+    assert found["ok"] and not found["matches"] and NPM not in json.dumps(found["matches"]), found
+
+
+async def test_the_note_for_a_link_named_env_says_any_command_can_read_it(home):
+    """A link named `.env` to a file named otherwise is told as a `.env` (sandboxed commands can read it), not as a home
+    credential file that sandboxed commands can't."""
+    (home / "proj/settings.txt").write_text(f"API_KEY={ENVV}\nDEBUG=true\n")
+    (home / "proj/sub").mkdir()
+    (home / "proj/sub/.env").symlink_to(home / "proj/settings.txt")
+    out = await _read(home / "proj/sub/.env")
+    assert out.get("masked") is True and "sandboxed ones included" in out["note"], out
+    assert "sandboxed commands can't" not in out["note"]

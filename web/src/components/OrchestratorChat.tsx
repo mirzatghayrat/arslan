@@ -1013,9 +1013,6 @@ export default function OrchestratorChat({
               <ComposerInput
                 id="chat-message-input"
                 autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
                 value={inputValue}
                 onChange={(e) => { setInputValue(e.target.value); attach.onInputChange(e.target.value); }}
                 onPaste={attach.onPaste}

@@ -620,9 +620,15 @@ function makeActions(set: SetState, get: GetState) {
           if (!state.streaming) break;
           const keep = frame.keep ?? "";
           const shown = state.streamingText;
-          const draft = (shown.startsWith(keep) ? shown.slice(keep.length) : shown).trim();
+          let draft = (shown.startsWith(keep) ? shown.slice(keep.length) : shown).trim();
+          // #1128: a tool step's working text, taken back here, already went out as a note row in the steps (the
+          // server sends the note before the restart); it stays there only, as after a reload, never also as a draft.
+          // Matched on the note's own text: a line the host added after it (unverified links) stays a draft.
+          const note = state.activitySteps.find((s) => s.kind === "note" && s.text && draft.startsWith(s.text));
+          if (note?.text) draft = draft.slice(note.text.length).trim();
           set({ streamingText: keep,
-                streamingDrafts: draft ? [...state.streamingDrafts, { label: frame.label, text: draft }] : state.streamingDrafts });
+                streamingDrafts: draft ? [...state.streamingDrafts, { label: frame.label, text: draft }]
+                  : state.streamingDrafts });
           break;
         }
         case "stream_end": {

@@ -201,13 +201,16 @@ async def test_a_long_bookkeeping_block_is_held_until_it_closes(turn):
     assert "agent_status" not in joined and "looked at the folder" not in joined and joined == result["final"]
 
 
-async def test_text_that_went_out_before_a_tool_call_stays_in_the_answer_not_a_note(turn):
+async def test_text_that_went_out_before_a_tool_call_is_folded_into_a_note(turn):
+    """#1128 (2026-12-13, FOLD): it went out live, and then into the steps; the reply is the last step's text. Until
+    then it stayed in the answer, in front of the reply (test_1128_fold_working_text has the other rows)."""
     result, chunks, events, _ = await turn([_reply(PROSE, tool=("web_search", {"query": "q"})),
                                             _reply("And the search agrees. " * 8)],
                                            tools=("web_search",), executors={"web_search": _Search()})
-    joined = "".join(chunks)
-    assert joined.startswith(PROSE[:100]) and joined == result["final"]
-    assert not any(e.get("type") == "note" and "river" in e.get("text", "") for e in events)
+    assert "".join(chunks).startswith(PROSE[:100])                      # it went out
+    assert [e["keep"] for e in events if e["type"] == "stream_restart"] == [""]
+    assert result["final"].strip() == ("And the search agrees. " * 8).strip() and "river" not in result["final"]
+    assert any(e.get("type") == "note" and e.get("text") == PROSE.strip() for e in events)
 
 
 async def test_an_error_that_is_not_retried_after_text_went_out_also_ends_interrupted(turn, monkeypatch):

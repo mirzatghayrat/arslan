@@ -910,7 +910,7 @@
   },
   "runcmd": {
     "sandboxOutsideLabel": "Diesen Befehl außerhalb der Sandbox ausführen?",
-    "sandboxOutsideNote": "Befehle schreiben normalerweise nur in Arslans Arbeitsordner und können geschützte Dateien nicht lesen. Dieser möchte ohne diese Grenzen laufen. Hat er es schon in der Sandbox versucht, beginnt er wieder von vorn, und was er bereits getan hat, bleibt bestehen.",
+    "sandboxOutsideNote": "Befehle schreiben normalerweise nur in Arslans Arbeitsordner und können geschützte Dateien nicht lesen. Dieser möchte ohne diese Grenzen laufen. Hat er es schon in der Sandbox versucht, beginnt er wieder von vorn, und was er bereits getan hat, bleibt bestehen. Was er außerhalb der Ordner ändert, die Arslan für diese Runde sichert, kann Rückgängig nicht zurückholen.",
     "runOutside": "Außerhalb der Sandbox ausführen",
     "label": "Diesen Befehl ausführen?",
     "run": "Ausführen",
@@ -1529,7 +1529,7 @@
     "askRisky": "Nur bei Risiko fragen",
     "askRiskyLine": "Änderungen im Arbeitsordner und sichere Befehle laufen ohne Nachfrage. Alles Riskante fragt dich zuerst.",
     "fullAccess": "Vollzugriff",
-    "fullAccessLine": "Läuft ohne Nachfrage: Befehle (auch außerhalb der Sandbox), Änderungen, Zeitpläne, MCP-Werkzeuge (auch löschende) und Apps. Geld, Senden, Websites, Kurzbefehle, später ausgeführte Dateien, git, Daten anderer Apps, das Netzwerk und die festen Regeln fragen weiter oder bleiben gesperrt.",
+    "fullAccessLine": "Läuft ohne Nachfrage: die meisten Befehle (auch außerhalb der Sandbox), Änderungen, Zeitpläne, MCP-Werkzeuge (auch löschende) und Apps. Geld, launchctl, Löschen, das Arslan nicht im Arbeitsordner verorten kann, Dateien und Apps mit open öffnen, crontab und Anmeldeobjekte, AppleScript und Kurzbefehle, Zugangsdaten-Dateien, außerhalb der Sandbox später ausgeführte Dateien und Befehle, die Arslan nicht lesen kann, Senden über Apps, Websites, git-Einstellungen, Daten anderer Apps, das Netzwerk nach fremden Inhalten und die festen Regeln fragen weiter oder bleiben gesperrt.",
     "current": "Aktuell",
     "footnote": "Nur für dieses Gespräch. Die Vorgabe für neue steht in den Einstellungen.",
     "narrowed": "Eingeschränkt durch die Sitzung, die diese gestartet hat.",

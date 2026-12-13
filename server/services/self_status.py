@@ -28,12 +28,15 @@ SOURCE = {
 APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands too: read-only and offline)",
              "ask": "every command asks",
              "ask_risky": "harmless commands run, the rest ask",
-             "full_access": "full access: only money, sending, the network and the hard rules ask"}
+             "full_access": "full access: most commands run whatever their rules; money, launchctl, deletes it "
+                            "can't place inside the working folder, open, crontab and login items, AppleScript and Shortcuts, credential files, outside the sandbox files that "
+                            "run later and unreadable commands, Hands' sending, sites, the network after outside "
+                            "content and the hard rules ask"}
 #: v0.1.66-beta.4 (D2): whether a command leaves the sandbox, said as it is: per call, never for a whole conversation.
 OUTSIDE = {"asks": "asks each time: only a command the model runs with outside_sandbox leaves it, after the user's "
                    "click on that command's card",
            "full_access": "Full access: runs outside unasked when the model asks for it (outside_sandbox), one call at "
-                          "a time; a command a rule asks about still asks",
+                          "a time; what Full access still asks about (approvals) still asks",
            "plan": "never: in plan mode commands run in the sandbox, read-only and offline",
            "off": "always: the command sandbox is switched off",
            "unavailable": "always: the sandbox can't start on this Mac",

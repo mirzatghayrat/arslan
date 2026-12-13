@@ -23,7 +23,8 @@ this into `docs/releases/v0.1.66.md`.
   outside the sandbox (and, for a project's `.env`, any command) still print these files whole, and Arslan Hands can
   still show them, as before. Files named `*.key`, `*.pem`, `*.p12`,
   `*.pfx`, `id_rsa*`, `id_dsa*`, `id_ecdsa*` or `id_ed25519*` stay refused; other key files read as before (#1330).
-  Writing over an existing `.env` asks the card that says undo can't put it back. Shell startup files, launch agents
+  Under "Ask only when risky" and Full access, writing over an existing `.env` asks the card that says undo can't
+  put it back. Shell startup files, launch agents
   and other AI tools' settings read whole, as before.
 - A command in the sandbox could read the secrets Arslan's server process was given in its environment, such as its
   secret key and access token when a source install or the shell that started it sets them, off the running server;
@@ -205,6 +206,9 @@ this into `docs/releases/v0.1.66.md`.
   the Mac's answer and leaves the name to the proxy. With only a Web Proxy (HTTP), a SOCKS proxy or an automatic (PAC)
   setup, commands still go direct and are judged as before. The trade-off: a name that really points into your local network, such as an intranet, VPN or
   tailnet name, is the system proxy's to stop on that path, not Arslan's (SECURITY.md) (#1148).
+- Reports and HTML pages now come out as one compact page by default: a title, a line on scope and a table per
+  finding. Ask for a designed report to get the full design; a `design.md` in your project, a report skill of your
+  own, or telling Arslan once that you prefer designed reports changes the default (#1144).
 - Arslan no longer checks git around every command. It used to record each repository's settings and hooks before a
   command in the sandbox, put changed settings back, move new hooks into a quarantine folder and rename a new `.git`
   aside; that took seconds per command in a work folder with many repositories (8.1 s with 290 repositories) and much

@@ -76,6 +76,11 @@ dependencies = [
     # app gets the file from packaging/arslan-server.spec, and its selftest asks it. tld is GPL-2.0, LGPL-2.1 or
     # MPL-1.1 at the user's option (its LICENSE.rst at tag 0.13.2); the list is MPL-2.0 (THIRD_PARTY_NOTICES.md).
     "tld>=0.13.2",
+    # RUNTIME, #1141: read_file's charset detector for text files that aren't UTF-8 (GBK, Big5, Shift-JIS, EUC-KR,
+    # Windows-1252). requests and trafilatura bring it in already; named here so it can't go when they change. MIT.
+    # Capped below 3.5 (#1317 audit): read_file's "as good in two encodings, so no guess" rule leans on this
+    # detector's scores, and 3.5.3 reads a short EUC-KR/GBK-ambiguous file as Korean. Lift the cap with the tests.
+    "charset-normalizer>=3.4,<3.5",
     # FLOOR IS A SECURITY FLOOR, not a preference. 6.15.0 (2026-08-06) limits
     # ToUnicode token length (#3944) and CID font width ranges (#3946); both are
     # reached by ingest.py's PdfReader over caller-supplied bytes, so a crafted

@@ -524,8 +524,8 @@ STARTERS = {
     "server/services/managed_browser.py": (2, "the runtime's npm/playwright install; the page preview's browser"),
     "server/services/plugin_hook_runner.py": (1, "plugin hooks: the commands profile, offline"),
     "server/services/sandbox_proxy.py": (3, "lsof, scutil, ifconfig: fixed readers"),
-    "server/services/ssh_exec.py": (1, "/usr/bin/ssh with its own profile (network only)"),
-    "server/services/ssh_keys.py": (1, "ssh-keygen: a fixed tool"),
+    "server/services/ssh_exec.py": (3, "/usr/bin/ssh with its own profile (network only); the run's own "
+                                       "ssh-agent and ssh-add, fixed tools (#1216)"),
     "server/services/task_service.py": (1, "osacompile (compiles, runs nothing)"),
     "server/services/terminal_exec.py": (1, "run_command and verify: the commands profile; the floor outside it; no "
                                             "profile where seatbelt can't start, for an approved plain osascript or "

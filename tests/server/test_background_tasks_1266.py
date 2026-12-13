@@ -98,6 +98,17 @@ async def test_a_command_that_backgrounds_work_returns_when_its_shell_ends(tmp_p
     assert not terminal_exec._draining
 
 
+
+async def test_a_backgrounded_and_list_returns_when_its_shell_ends_and_points_at_run_in_background(wired):
+    """#1252 as found (beta.2 C7): `a && b &` backgrounds the whole list in a subshell that holds the step's pipes. Run
+    as the model runs it (the executor, the sandbox where there is one), the call returns when the shell ends and the
+    model is pointed at run_in_background, not left to escape the group (setsid, a double fork, launchd)."""
+    began = time.monotonic()
+    out = await _run({"command": "mkdir -p w && cd w && nohup sh -c 'sleep 8' >/dev/null 2>&1 &", "timeout_s": 30})
+    assert time.monotonic() - began < 5, out           # it waited to the time limit (120 s by default) before #1252
+    assert out.get("output_held") is True and "run_in_background" in out["note"], out
+    assert (wired["ws"] / "w").is_dir()
+
 async def test_a_plain_command_keeps_all_its_output(tmp_path):
     """The shell's exit doesn't cut what is still in the pipe: the grace reads it to the end."""
     out = await terminal_exec.run("python3 -c \"import sys; sys.stdout.write('x' * 300000)\"", cwd=tmp_path,
@@ -394,6 +405,10 @@ async def test_a_log_that_cant_be_written_still_leaves_the_task_listed_and_stopp
         assert task is not None and task.state == "running" and out["moved"] is True
         assert out["log"] is None and task.log.path is None and "so-far" in out["stdout"]
         assert list(shut.iterdir()) == []
+        # #1275 (1): `process read` gives what is kept in memory and says the output wasn't saved, not "" with no note
+        from server.registry.executors import ProcessExecutor
+        got = await ProcessExecutor().execute({"action": "read", "id": task.id})
+        assert "so-far" in got["output"] and "couldn't be saved" in got["more"], got
         assert await background_tasks.stop(task, by="user") is True
         task = await _ended(task.id)
         assert task.state == "stopped" and _group_gone(task.group)
@@ -450,9 +465,48 @@ async def test_a_background_task_lets_go_of_output_held_outside_its_group(wired)
         task = await _ended(out["background_task"], within=10)
         assert task.state == "exited" and _group_gone(task.group)
         assert os.kill(int(pid_file.read_text()), 0) is None        # still running: not ours to stop
+        # #1275 (2): the end note says something it started still holds its output, so the model doesn't read the
+        # task's end as that process's end
+        note = wired["posted"][0][1]
+        assert note == background_tasks.ended_note(task) and background_tasks.HELD_AT_END_NOTE in note, note
     finally:
         if pid_file.exists():
             os.kill(int(pid_file.read_text()), signal.SIGKILL)       # started by this test
+
+
+def test_the_end_note_carries_what_the_command_left_running():
+    """#1275 (2): #1208's list of what a background command left (pids only, as the call's note) is in its end note;
+    a result that left nothing adds nothing, and one whose check failed says so."""
+    def ended(result):
+        task = background_tasks.Task("bg-1", CONV, "serve", "/w", None, False, state="exited", exit_code=0,
+                                     ended=time.time())
+        task.left_note = background_tasks.left_told(result, logged=True)
+        return background_tasks.ended_note(task)
+    left = ended({"exit_code": 0, "output_held": True, "left_running": [{"pid": 4242, "command": "server"}],
+                  "note": "This command left a process running: pid 4242. … unframed text"})
+    assert "pid 4242" in left and background_tasks.HELD_AT_END_NOTE in left
+    assert "on the step" not in left        # #1275 review: the user reads the posted message, not a step
+    assert "server" not in left.split("`serve`")[1] and "unframed" not in left     # the command line stays on the step
+    assert "left" not in ended({"exit_code": 0}).split("`serve`")[1]
+    assert terminal_exec.LEFT_UNCHECKED_NOTE in ended({"exit_code": 0, "left_check": "unreadable"})
+
+
+async def test_with_no_log_file_the_end_note_doesnt_say_a_held_output_is_outside_arslans_reach(
+        wired, monkeypatch, tmp_path):
+    """#1275 review: with no log file the call returns as a foreground one does, so what holds its output is in its
+    group and is stopped at the call's limit: the end note doesn't say it is outside the group or not stopped."""
+    shut = tmp_path / "read-only"
+    shut.mkdir()
+    shut.chmod(0o500)
+    monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: shut)
+    try:
+        out = await _run({"command": "sleep 3 & echo started", "run_in_background": True})
+        task = await _ended(out["background_task"], within=10)
+        assert task.log.path is None and task.state == "exited"
+        note = wired["posted"][0][1]
+        assert note == background_tasks.ended_note(task) and background_tasks.HELD_AT_END_NOTE not in note, note
+    finally:
+        shut.chmod(0o700)
 
 
 def test_a_reaped_shells_reused_pid_is_never_signalled(monkeypatch):

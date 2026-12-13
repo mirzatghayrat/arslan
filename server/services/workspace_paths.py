@@ -127,13 +127,16 @@ def masked(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
     files, launch agents, other agents' settings and instructions such as ~/.claude/CLAUDE.md): they run things later,
     they aren't credentials, and they read whole as on main (the coordinator's ruling on audit property 2). Judged on
     the path as resolved and, when given, as asked (`asked`, absolute, links not followed: `~/.kube/config` that links
-    out of ~/.kube is still in ~/.kube). A path whose identity can't be read counts as masked (closed)."""
+    out of ~/.kube is still in ~/.kube). A path whose identity can't be read counts as masked (closed); a listed secret
+    whose own can't be read (a link to itself, a folder above it that can't be searched) is passed over, so ordinary
+    files read as on main (`_judgeable`)."""
     if is_env_name(path.name) or (asked is not None and is_env_name(asked.name)):
         return True
+    if secrets is None:
+        from server.services import command_sandbox
+        secrets = command_sandbox.user_secrets()
+    secrets = _judgeable(secrets)
     try:
-        if secrets is None:
-            from server.services import command_sandbox
-            secrets = command_sandbox.user_secrets()
         identities = _secret_identities(secrets)
         judged = [path]
         if asked is not None:
@@ -142,6 +145,21 @@ def masked(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
         return any(_secret_file(p, secrets, identities) for p in judged)
     except PathEscape:
         return True
+
+
+def _judgeable(secrets) -> list[Path]:
+    """The listed secrets whose identity, and their folders', can be read (missing is fine). One that can't (a link to
+    itself, an unsearchable folder above it) can't be matched against anything, and would make every judgement fail;
+    it is passed over on the read side (max review of the redesign, (a)). The write card keeps refusing as on main."""
+    usable = []
+    for secret in secrets:
+        try:
+            for above in (secret, *secret.parents):
+                _identity(above)
+        except PathEscape:
+            continue
+        usable.append(secret)
+    return usable
 
 
 def whitespace_keys(path: Path) -> bool:
@@ -158,7 +176,7 @@ class CredentialList:
 
     def __init__(self):
         from server.services import command_sandbox
-        self.secrets = command_sandbox.user_secrets()
+        self.secrets = _judgeable(command_sandbox.user_secrets())
         self.ids = {found for secret in self.secrets if (found := _identity(secret)) is not None}
         self.identities = _secret_identities(self.secrets)
 
