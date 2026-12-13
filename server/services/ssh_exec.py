@@ -34,8 +34,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import re
 import shlex
+import signal
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
@@ -319,19 +321,18 @@ async def _agent(home: Path, private_pem: str, *, lifetime_s: int):
             return
         yield None
     finally:
+        if proc.stdin is not None:
+            proc.stdin.close()                              # first: the keeper ends the agent (SIGTERM: its socket goes)
         if add is not None and add.returncode is None:      # a time-out, or Stop while it waited (#1318 review)
             add.kill()
             await add.wait()
         if proc.returncode is None:
-            if proc.stdin is not None:
-                proc.stdin.close()                          # the keeper ends the agent (SIGTERM: its socket goes)
-            try:
-                await within(proc.wait(), timeout=2)
-            except TimeoutError:
-                import os
-                import signal
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)     # the keeper and the agent: start_new_session's group
-                except ProcessLookupError:
-                    pass
-                await proc.wait()
+            with contextlib.suppress(TimeoutError):
+                await within(proc.wait(), timeout=2)        # the keeper waits for the agent to end
+        # Always, the keeper gone or not (#1318 delta review): a process of this user can SIGKILL the keeper, leaving
+        # the agent and `cat` holding the key. Its group (start_new_session) still has them as members, so its id can't
+        # have been given to another group; once they are gone this is a no-op.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(TimeoutError):
+            await within(proc.wait(), timeout=2)

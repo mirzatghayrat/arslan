@@ -299,3 +299,46 @@ async def test_stop_during_ssh_add_ends_ssh_add(tmp_path, monkeypatch):
     if alive:
         os.kill(pid, 9)
     assert not alive, "ssh-add outlived the Stop"
+
+
+@pytest.mark.macos
+@MAC
+async def test_the_agent_ends_even_when_its_keeper_was_killed_first(tmp_path, monkeypatch):
+    """#1318 delta review: a process of this user may SIGKILL the keeper shell. Its agent and `cat` live on, holding
+    the key, so the run's end must end the keeper's whole group whether or not the keeper is still there."""
+    if not Path("/usr/bin/ssh-agent").exists():
+        pytest.skip("no ssh-agent")
+    private, _ = await ssh_keys._generate()
+    folder = tmp_path / "run"
+    folder.mkdir(mode=0o700)
+    started = []
+    real = asyncio.create_subprocess_exec
+
+    async def watch(*args, **kwargs):
+        proc = await real(*args, **kwargs)
+        started.append(proc)
+        return proc
+    monkeypatch.setattr(ssh_exec.asyncio, "create_subprocess_exec", watch)
+    env = {"PATH": "/usr/bin:/bin", "SSH_AUTH_SOCK": SOCKET}
+    try:
+        async with ssh_exec._agent(folder, private, lifetime_s=600) as failed:
+            assert failed is None
+            keeper = started[0]
+            os.kill(keeper.pid, 9)                              # the outside process
+            for _ in range(200):                                # its exit is seen; its pipes stay open (the agent)
+                if keeper.returncode is not None:
+                    break
+                await asyncio.sleep(0.02)
+            assert keeper.returncode is not None
+            held = subprocess.run(["/usr/bin/ssh-add", "-L"], cwd=folder, env=env, capture_output=True, text=True)
+            assert held.returncode == 0, held                   # CONTROL: the agent outlived its keeper
+        deadline = time.monotonic() + 3
+        after = None
+        while time.monotonic() < deadline:
+            after = subprocess.run(["/usr/bin/ssh-add", "-L"], cwd=folder, env=env, capture_output=True, text=True)
+            if after.returncode != 0:
+                break
+            await asyncio.sleep(0.05)
+        assert after.returncode != 0, after
+    finally:
+        subprocess.run(["/usr/bin/pkill", "-f", "ssh-agent -D -a agent -t 600"], capture_output=True)
