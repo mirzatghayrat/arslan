@@ -96,7 +96,14 @@ def opener(monkeypatch, hands):
     return ran
 
 
-async def test_a_file_is_opened_in_its_app_in_the_background(hands, asks, in_job, opener, tmp_path):
+async def test_a_file_is_opened_in_its_app_in_the_background(hands, asks, in_job, opener, tmp_path, monkeypatch):
+    from server.services import settings_service
+
+    async def workspace(db):                  # #1138: a file opens only where read_file reads; tmp_path is the workspace
+        return tmp_path.resolve()
+    for name in ("workspace_dir", "workspace_dir_for_run"):
+        monkeypatch.setattr(settings_service, name, workspace)
+    tmp_path = tmp_path.resolve()
     draft = tmp_path / "draft.txt"
     draft.write_text("hello\n")
     opened = await hands_tools.DesktopOpenExecutor().execute({"app": "TextEdit", "path": str(draft)})

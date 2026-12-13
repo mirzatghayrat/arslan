@@ -64,7 +64,7 @@ def _conversation_and_job() -> tuple[str | None, str | None]:
 NOT_EXECUTED = frozenset({
     # cards (`_no`) and checks in this file
     "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background",
-    "bad_request", "no_such_file", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
+    "bad_request", "no_such_file", "path_refused", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
     "too_long", "append_unreadable", "window_not_found",
     "empties_trash",                 # SMART-8: refused before any card
     # Hands' refusals before the action (server.rs, borrow.rs, visit.rs, takeover.rs, argv.rs)
@@ -1478,6 +1478,30 @@ class DesktopBatchExecutor:
         return out
 
 
+def _path_refused(raw: str) -> dict:
+    """#1138: the one answer for a path `desktop_open` may not open, whether or not anything is there."""
+    from server.services import hands_contract
+    shown = hands_contract.shown_name(raw, 200)
+    return _not_run({"ok": False, "external": False, "code": "path_refused",
+                     "error": f"desktop_open opens files only where read_file may read: {shown} is not such a file "
+                              "(outside the readable folders, a credential file, Arslan's own data or another app's "
+                              "private data). Open a file in a readable folder, or ask the user to open it."})
+
+
+async def _readable(raw: str):
+    """(resolved path, None) when read_file's rules (`workspace_paths.resolve_for_read`, with read_file's roots) let
+    `raw` be read, else (None, the refusal). Looks at nothing on disk but to resolve links, as read_file does.
+    Stricter than read_file in one way: another app's listed private data is refused rather than asked on a card of its
+    own, since that card is read_file's and an app's grant here is kept per app (#1138)."""
+    from server.registry import file_tools
+    from server.services import workspace_paths
+    roots, base = await file_tools._read_ctx()
+    try:
+        return workspace_paths.resolve_for_read(raw, roots, base=base), None
+    except (workspace_paths.PathEscape, workspace_paths.SecretFile):
+        return None, _path_refused(raw)
+
+
 class DesktopOpenExecutor:
     """Hands v2 §5.2, §15 A18: open an app — or a file in an app — in the background (`open -g`:
     behind the user's windows, never activated). The never-list is refused before anything starts;
@@ -1488,19 +1512,25 @@ class DesktopOpenExecutor:
     timeout_s = CARD_S + 30
 
     async def execute(self, args: dict) -> dict:
-        from pathlib import Path
         from server.services import hands_contract, hands_service
         args = dict(args or {})
         name = _app_arg(args)
         if name is None:
             return _bad_request("app required (the app's name, as in /Applications)")
-        path = None
+        path = folder = None
         if args.get("path"):
-            path = Path(str(args["path"])).expanduser()
+            raw = str(args["path"])
+            # #1138: read_file's rules first, before anything looks at the disk (an app shows what it opens, so
+            # opening is reading): a refused path gets one answer whether it is there or not.
+            path, refused = await _readable(raw)
+            if refused is not None:
+                return refused
             if not path.exists():
                 return _not_run({"ok": False, "external": False, "code": "no_such_file",
                                  "error": f"There is no file or folder at {path}. Check the path (list_dir shows "
                                           "a folder)."})
+            from server.registry.file_tools import _home_rel
+            folder = hands_contract.shown_name(_home_rel(path.parent), None)
         conversation_id, job_id = _conversation_and_job()
         if job_id is None and not _in_a_conversation():
             return _not_run({"ok": False, "external": False, "code": "no_one_to_ask",
@@ -1528,18 +1558,27 @@ class DesktopOpenExecutor:
             reopen = True                       # running with no window: ask it for one
         started = time.monotonic()
         shown = f"{path.name} in {name}" if path is not None else name
+        # #1138: the card names the folder too, cleaned like a name (one line, no control or bidi characters).
+        carded = f"{hands_contract.shown_name(path.name, None)} (in {folder}) in {name}" if path is not None else name
         # Opening is using the app: the same `app` card and grant as a look or an action, kept by the
         # bundle id (of the running app, else of the installed one), so the next step asks nothing.
         identity = running or hands_service.app_identity(name) or {}
         decision = await _decide_app(
             {"name": str(identity.get("name") or name), "bundle_id": str(identity.get("bundle_id") or name)},
-            f"Arslan wants to open {shown} in the background (behind your windows) for this, and then look, "
+            f"Arslan wants to open {carded} in the background (behind your windows) for this, and then look, "
             f"click, type and choose in it. Deleting, sending and paying still ask every time.", step="open")
         if not decision.allowed:
             _trace("open", name, "declined" if decision.by == "user" else decision.by, started)
             return _no(decision, f"opening {name}")
         if (stop := _stopped(job_id)) is not None:   # Stop while the card waited
             return stop
+        if path is not None:
+            # #1138: judged again after the card, which can wait minutes: a file or a folder on its way swapped for a
+            # link to a closed file meanwhile resolves elsewhere and is refused. What `open` gets is the checked path.
+            again, refused = await _readable(raw)
+            if refused is not None or again != path:
+                _trace("open", name, "path_changed", started)
+                return refused or _path_refused(raw)
         argv = ["/usr/bin/open", "-g", "-a", name] + ([str(path)] if path is not None else [])
         process = await asyncio.create_subprocess_exec(
             *argv, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
