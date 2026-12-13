@@ -64,9 +64,10 @@ describe("D3/D4: the card in the conversation", () => {
     expect(screen.getByTestId("ask-step-command").className).not.toContain("overflow-y-auto");
   });
 
-  it("says the title is Arslan's words when it is", () => {
+  it("never labels the title as Arslan's words (the owner, 2026-12-14)", () => {
     card({ why: "Publish the fix" });
-    expect(screen.getByTestId("ask-purpose-from")).toHaveTextContent("kit.purposeFromArslan");
+    expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("Publish the fix");
+    expect(screen.queryByText("kit.purposeFromArslan")).toBeNull();
   });
 
   it("keeps a typed note and a ticked row when the card is drawn again elsewhere (same call id)", () => {
@@ -145,16 +146,16 @@ describe("D7: a delete that cannot be taken back", () => {
     expect(screen.getByTestId("runcmd-cancel")).toHaveFocus();
     fireEvent.keyDown(window, { key: "Enter", metaKey: true });
     expect(onConfirm).not.toHaveBeenCalled();
-    expect(screen.getByTestId("runcmd-run")).toHaveTextContent("kit.step.deleteOnce");
+    expect(screen.getByTestId("runcmd-run")).toHaveTextContent("kit.step.do.delete");
     expect(screen.getByTestId("runcmd-run").className).toContain("danger");
     fireEvent.click(screen.getByTestId("runcmd-run"));
     expect(onConfirm).toHaveBeenCalledWith("c1", "once");                  // this time only: Always is never sent unpicked
   });
 
-  it("an irreversible step that is not a delete (a mail) keeps its own button name, red, with the rest of D7; its list says where it sends", () => {
+  it("an irreversible step that is not a delete (a mail): its button is the action's name, red, with the rest of D7; its list says where it sends", () => {
     const { onConfirm } = card({ pretty: "mail -s hi boss@example.com", rules: ["send-mail"], summary: { ...unread("mail"), touches: ["boss@example.com"], unsure: false } });
     expect(screen.getByTestId("runcmd-card")).toHaveAttribute("data-irreversible", "true");
-    expect(screen.getByTestId("runcmd-run")).toHaveTextContent("runcmd.run");
+    expect(screen.getByTestId("runcmd-run")).toHaveTextContent("kit.step.do.send");
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
     expect(screen.getByTestId("ask-step-deletes")).toHaveTextContent("kit.step.list.sendboss@example.com");
     expect(screen.getByTestId("ask-step-deletes")).not.toHaveTextContent("kit.step.list.delete");
@@ -166,6 +167,7 @@ describe("D7: a delete that cannot be taken back", () => {
   it("a money command and a red action card (send, pay) are D7 too, each keeping its own button name", () => {
     const { onConfirm } = card({ pretty: "pay 10", rules: [], permKind: "money", options: ["once"] });
     expect(screen.getByTestId("runcmd-card")).toHaveAttribute("data-irreversible", "true");
+    expect(screen.getByTestId("runcmd-run")).toHaveTextContent("kit.step.do.pay");
     expect(screen.getByTestId("runcmd-cancel")).toHaveFocus();
     fireEvent.keyDown(window, { key: "Enter", metaKey: true });
     expect(onConfirm).not.toHaveBeenCalled();
@@ -190,5 +192,16 @@ describe("outside the window's conversation a card keeps today's look", () => {
     expect(screen.getByTestId("runcmd-note-open")).toBeInTheDocument();
     expect(screen.queryByTestId("ask-step-command")).toBeNull();
     expect(screen.getByTestId("runcmd-run")).toHaveTextContent("runcmd.run");
+  });
+
+});
+
+describe("D7 on another machine", () => {
+  it("a remote command that sends: the machine is said apart, the list holds only the action's own targets", () => {
+    card({ pretty: "mail -s hi team@example.com", rules: ["send-mail"], remoteHost: "deploy@10.0.0.5", fingerprints: ["SHA256:x"],
+           options: ["once"], summary: { ...unread("mail"), touches: ["team@example.com"], unsure: false } });
+    expect(screen.getByTestId("ask-step-host")).toHaveTextContent('kit.step.onHost:{"host":"deploy@10.0.0.5"}');
+    expect(screen.getByTestId("ask-step-deletes")).toHaveTextContent("kit.step.list.sendteam@example.com");
+    expect(screen.getByTestId("ask-step-deletes")).not.toHaveTextContent("deploy@10.0.0.5");
   });
 });

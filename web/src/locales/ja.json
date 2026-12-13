@@ -1343,7 +1343,14 @@
     "step": {
       "confirm": "確認",
       "cancel": "キャンセル",
-      "deleteOnce": "今回だけ削除",
+      "do": {
+        "delete": "今回だけ削除",
+        "send": "送信",
+        "publish": "公開",
+        "push": "プッシュ",
+        "pay": "支払う"
+      },
+      "onHost": "{{host}} 上で",
       "list": {
         "delete": "削除されるもの：",
         "send": "送信先：",
