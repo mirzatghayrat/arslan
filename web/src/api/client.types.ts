@@ -111,15 +111,18 @@ export interface RunCheckpoint {
   messages_after?: number;
   later_turns?: number;
   facts?: number;
-  /** v0.1.66: `changed`/`created` count what "Undo this turn" puts back with nothing unticked: everything that changed
-   *  while the turn ran. `listed` names the paths by group (at most 200 of each; `counts` has the totals), each row one
-   *  tick, a move or `.git` one row with its `unit`. `legacy`: recorded before v0.1.66 (no list, undo takes all). */
+  /** D1 (2026-12-12): `changed`/`created` count what "Undo this turn" puts back by default: what the turn certainly
+   *  wrote. `listed` names the paths by group (at most 200 rows of each; `counts` has the totals), each row one tick, a
+   *  move or `.git` one row with its `unit`, a large new folder one row (`dir/`, `count`). `legacy`: recorded before
+   *  v0.1.66 (no list, undo takes all). */
   legacy?: boolean;
   /** v0.1.66: an earlier undo of this turn left some paths; the counts and lists are what's still undoable. */
   partly?: boolean;
   listed?: Record<"certain" | "changed", { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
     /** A change of several paths (a move, the repository): one tick, back whole or not at all. */
-    unit?: string; unit_kind?: "repository" | "move" | "unsorted" }[]>;
+    unit?: string; unit_kind?: "repository" | "move" | "unsorted";
+    /** A large folder made during the turn (a fresh clone), one row: `path` is `dir/`, `count` its new files. */
+    count?: number }[]>;
   counts?: Record<"certain" | "changed", number>;
 }
 
@@ -871,7 +874,9 @@ export type ArslanServerMessage =
   | { type: "propose_invite"; spawn_id: number; reason: string }
   | ({ type: "propose_run_command"; call_id: string; command?: string; argv?: string[]; pretty: string; reason?: string; remote_host?: string; fingerprints?: string[]; background?: boolean; sandbox?: "outside"; why?: string; rule?: string; rules?: string[]; summary?: unknown; unreadable?: string; delete_mode?: string; delete_targets?: string[]; network?: boolean; unsandboxed?: boolean } & CardV2Fields)
   | { type: "propose_enroll_node"; call_id: string; name: string; host: string; user: string; fingerprints: string[] }
-  | ({ type: "propose_workspace_write"; call_id: string; workspace: string; action: string; path: string; background?: boolean } & CardV2Fields)
+  | ({ type: "propose_workspace_write"; call_id: string; workspace: string; action: string; path: string; background?: boolean;
+      /** #1266: it replaces this file where undo can't put it back (the card says so). */
+      no_undo?: boolean } & CardV2Fields)
   | ({ type: "propose_schedule"; call_id: string; name: string; when: string; prompt?: string; background?: boolean } & CardV2Fields)
   // 0.1.57 §3.1: add a capability and retry — answered only in this window (it may carry a key).
   | ({ type: "propose_capability"; call_id: string } & (CapabilityCard | AuthoredSkillCard | MemoryImportCard))
@@ -883,6 +888,8 @@ export type ArslanServerMessage =
   | { type: "memory_proposed"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number;
       proposal_id?: number | null; reason?: string | null; waits_because?: string | null }
   | { type: "plan_proposed"; project_id: string; proposal_id: string; diff: import("./projects").PlanDiffLine[]; reason: string; cleared: number }
+  // #1266 (audit P2 on #1270): undo can't save this conversation's folder (or can again), learnt mid-turn before the change.
+  | { type: "permission_mode_changed"; undo_off: boolean }
   | { type: "lesson_learned"; lesson: { id: number; text: string; status: string; not_in_effect?: string | null } }
   // source "phone": the paired iPhone's message, shown live in a window open on its conversation.
   | { type: "message"; message_id: number; content: string; role: string; job_id?: string; outcome?: JobOutcome | null;

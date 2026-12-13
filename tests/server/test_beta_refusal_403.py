@@ -484,12 +484,13 @@ async def test_a_learned_refusal_starts_the_next_turn_at_todays_limits(monkeypat
         return adapter
     monkeypatch.setattr(tool_loop, "_adapter_for_turn", this_adapter)
     assert memory.limits_for_adapter(adapter) == context_window.limits_for(200_000)
-    assert await memory.turn_budget("c-403") == 48_000
+    assert await memory.turn_budget("c-403") == 80_000
     await _turn(adapter)                               # one strike: nothing learned, the next turn is still raised
     assert memory.limits_for_adapter(adapter) == context_window.limits_for(200_000)
     await _turn(adapter)                               # the second: learned
     assert memory.limits_for_adapter(adapter) == context_window.Limits()
-    assert await memory.turn_budget("c-403") == 24_000
+    # T1: the history budget is by the window whoever trims (the in-turn bound then trims locally, by the same window)
+    assert await memory.turn_budget("c-403") == 80_000
     assert context_window.current() == context_window.Limits()
 
 

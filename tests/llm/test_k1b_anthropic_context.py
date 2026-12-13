@@ -19,11 +19,12 @@ from server.orchestrator import model_step, tool_loop
 from server.registry import executors
 
 CONTEXT_BETA = "context-management-2025-06-27"
-# E22's values as the user set them after K3's Claude run (K3b, 2026-10-20): 100k / 40k, keep 6. A first
-# clearing rewrites everything after the system prompt once, so clear only in long tasks and a lot at once.
+# T1 (the user's decision, 2026-12-12): by Claude's 200k window, trigger 80% of it, keep the newest 10, clear at least
+# a quarter of the trigger at once (were E22's 100k / keep 6 / 40k, K3b). A clearing rewrites everything after the
+# system prompt once, so it still clears only near the window and a lot at once.
 CLEAR = {"type": "clear_tool_uses_20250919",
-         "trigger": {"type": "input_tokens", "value": 100_000},
-         "keep": {"type": "tool_uses", "value": 6},
+         "trigger": {"type": "input_tokens", "value": 160_000},
+         "keep": {"type": "tool_uses", "value": 10},
          "clear_at_least": {"type": "input_tokens", "value": 40_000}}
 
 

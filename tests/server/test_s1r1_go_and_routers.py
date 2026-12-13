@@ -237,13 +237,13 @@ class _Asker:
 async def test_a_routed_card_offers_this_time_only(execution_db, gate, routed):
     """The audit's property: a card reached by routing a rule offers no scope wider than that rule's own card (once-only
     for keychain-write and system-settings): no "In this conversation", which would store S4a's grant for every later
-    command. The model's own outside card keeps it (the control)."""
+    command. Since v0.1.66-beta.4 (D2) the model's own outside card is this time only too."""
     from server.services import command_confirm
     asker = _Asker()
     with permissions.asking_with(asker):
         await command_confirm.Confirmations("c-s1r1").command(ROUTERS["keychain-write"], [], sandbox="outside",
                                                              once=routed)
-    assert asker.frames[0]["options"] == (["once"] if routed else ["once", "conversation"])
+    assert asker.frames[0]["options"] == ["once"]
 
 
 @pytest.mark.parametrize("rule,answered", [("keychain-write", True), ("system-settings", True),
@@ -266,8 +266,12 @@ def _note(stderr: str, **kw) -> str:
 @pytest.mark.parametrize("stderr", ["curl: (23) /tmp/x.json: Operation not permitted",
                                     "/bin/bash: /private/tmp/out.txt: Operation not permitted"])
 def test_a_refused_write_to_tmp_names_the_runs_own_temp_folder(stderr):
+    """v0.1.66-beta.4 (D3): /tmp and /var/tmp are writable in the sandbox, so the note no longer says /tmp is closed;
+    in plan mode's read-only sandbox it says only the run's temp folder is writable, not even /tmp."""
     note = _note(stderr)
-    assert "/tmp is closed in the sandbox" in note and "/var/zz-run-temp ($TMPDIR)" in note and "mktemp -d" in note
+    assert "/tmp is closed" not in note and "(/var/zz-run-temp, $TMPDIR), /tmp, /var/tmp" in note
+    plan = _note(stderr, read_only=True)
+    assert "not even /tmp" in plan and "/var/zz-run-temp" in plan
 
 
 @pytest.mark.parametrize("entry", [".config/gh", ".aws", ".kube", ".npmrc"])

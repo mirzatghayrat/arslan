@@ -52,15 +52,21 @@ async def test_no_model_configured_says_so(client):
     assert (await self_status.snapshot())["models"]["chat"] is None
 
 
+ASKS, FULL = self_status.OUTSIDE["asks"], self_status.OUTSIDE["full_access"]
+
+
 @pytest.mark.parametrize("sandbox, policy, lan, expected", [
     (None, None, None, {"command_sandbox": "on", "approvals": "harmless commands run, the rest ask",   # ASK1-a
-                        "local_network_scan": "off"}),
-    (None, "ask", None, {"command_sandbox": "on", "approvals": "every command asks", "local_network_scan": "off"}),
+                        "commands_outside_sandbox": ASKS, "local_network_scan": "off"}),
+    (None, "ask", None, {"command_sandbox": "on", "approvals": "every command asks", "local_network_scan": "off",
+                         "commands_outside_sandbox": ASKS}),
     # S5a: "Ask only when risky" with the sandbox off runs as "Ask every step" (its fallback).
-    ("false", "ask_risky", "true", {"command_sandbox": "off", "approvals": "every command asks", "local_network_scan": "on"}),
-    (None, "full_access", None, {"command_sandbox": "on", "local_network_scan": "off",
+    ("false", "ask_risky", "true", {"command_sandbox": "off", "approvals": "every command asks", "local_network_scan": "on",
+                                    "commands_outside_sandbox": self_status.OUTSIDE["off"]}),
+    (None, "full_access", None, {"command_sandbox": "on", "local_network_scan": "off", "commands_outside_sandbox": FULL,
                                  "approvals": "full access: most commands run whatever their rules; money, launchctl, "
-                                              "deletes outside the working folder, open, crontab and login items, AppleScript and Shortcuts, credential "
+                                              "deletes it can't place inside the working folder, open, crontab and login items, AppleScript and "
+                                              "Shortcuts, credential "
                                               "files, outside the sandbox files that run later and unreadable "
                                               "commands, Hands' sending, sites, the network after outside content "
                                               "and the hard rules ask"}),
@@ -76,6 +82,80 @@ async def test_the_safety_settings_are_the_stored_ones(client, monkeypatch, tmp_
                                                    ("lan_discovery_enabled", lan)) if v is not None]
     await _add(client, rows)
     assert (await self_status.snapshot())["safety"] == expected
+
+
+async def test_leaving_the_sandbox_is_said_per_call_whatever_a_conversation_stored(client, monkeypatch, tmp_path):
+    """v0.1.66-beta.4 (D2): a grant to run outside stored before D2 changes nothing here (before, the switch said "on"
+    while that conversation's every command ran outside it); plan mode never leaves; no seatbelt means always outside."""
+    from server.db.companion_models import ConversationContext
+    from server.services import command_sandbox, permission_store, settings_service
+
+    async def folder(db):
+        return tmp_path
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    monkeypatch.setattr(settings_service, "workspace_dir_for_run", folder)
+    async with client.db_maker() as db:
+        await permission_store.add_grant(db, "c-old", "", "outside", "*", call_id="card-1")
+        db.add(ConversationContext(id="c-plan", permission_mode="plan"))
+        await db.commit()
+    assert (await self_status.snapshot("c-old"))["safety"]["commands_outside_sandbox"] == ASKS
+    assert (await self_status.snapshot("c-plan"))["safety"]["commands_outside_sandbox"] == self_status.OUTSIDE["plan"]
+    monkeypatch.setattr(command_sandbox, "available", lambda: False)
+    assert (await self_status.snapshot())["safety"]["commands_outside_sandbox"] == self_status.OUTSIDE["unavailable"]
+
+
+@pytest.mark.parametrize("mode", ["ask_risky", "full_access"])
+async def test_a_scheduled_run_and_a_sub_session_are_told_they_never_leave(client, monkeypatch, mode):
+    """The max review of #1303 (P3): in a scheduled task's fire the outside card has nobody to click it, in every mode,
+    so the gate refuses such a command (checked here too); a sub-session's commands never leave, whatever the switch."""
+    from server.db.companion_models import ConversationContext
+    from server.orchestrator import command_gate
+    from server.orchestrator.turn_state import ToolTurn
+    from server.services import command_sandbox, personal_context as pc
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    async with client.db_maker() as db:
+        db.add(ConversationContext(id="c-fire", permission_mode=mode))
+        await db.commit()
+    with command_gate.scheduled_fire("c-fire"):
+        said = (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"]
+        refused = await command_gate.check("run_command", {"command": "ls", "outside_sandbox": True, "why": "x"},
+                                           ToolTurn(resolve_tools=None, emit=lambda e: None, tool_timeout_s=20.0,
+                                                    tool_trace=[], convo=[], conversation_id="c-fire"))
+    assert said == self_status.OUTSIDE["scheduled"] and isinstance(refused, dict) and not refused.get("ok"), refused
+    assert (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"] != said     # not in a fire
+    ctx = pc.TaskMemoryContext(task_id="t", run_id="r", conversation_id="c-fire", sub_folder=("kid",))
+    with pc.bind(ctx):
+        assert (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"] == \
+            self_status.OUTSIDE["sub_session"]
+
+
+@pytest.mark.parametrize("how", ["switched off", "seatbelt can't start"])
+async def test_a_scheduled_run_with_no_sandbox_runs_no_command_and_says_so(client, monkeypatch, how):
+    """The cloud audit of #1303: with the switch off or no seatbelt, a scheduled task's fire runs no command at all (the
+    gate refuses it, nobody can be asked: checked here), so my_status says never, not "always" as for a chat."""
+    from server.db.companion_models import ConversationContext
+    from server.orchestrator import command_gate
+    from server.orchestrator.turn_state import ToolTurn
+    from server.services import command_sandbox, settings_service
+
+    async def off(db=None):
+        return False
+    monkeypatch.setattr(command_sandbox, "available", lambda: how == "switched off")
+    if how == "switched off":
+        monkeypatch.setattr(settings_service, "terminal_sandbox_enabled", off)
+        monkeypatch.setattr(command_gate, "_sandbox_enabled", off)
+    async with client.db_maker() as db:
+        db.add(ConversationContext(id="c-fire", permission_mode="full_access"))
+        await db.commit()
+    with command_gate.scheduled_fire("c-fire"):
+        said = (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"]
+        refused = await command_gate.check("run_command", {"command": "ls"},
+                                           ToolTurn(resolve_tools=None, emit=lambda e: None, tool_timeout_s=20.0,
+                                                    tool_trace=[], convo=[], conversation_id="c-fire"))
+    assert said == self_status.OUTSIDE["scheduled_no_sandbox"] and isinstance(refused, dict), refused
+    assert refused.get("ok") is False, refused
+    outside = (await self_status.snapshot("c-fire"))["safety"]["commands_outside_sandbox"]     # a chat: always
+    assert outside == self_status.OUTSIDE["off" if how == "switched off" else "unavailable"]
 
 
 async def test_reach_is_the_paired_phones_and_the_ssh_hosts(client, monkeypatch):
@@ -134,13 +214,16 @@ async def test_no_bridge_says_not_connected(client):
     assert reach == {"iphone_bridge": "not connected", "phones": [], "ssh_hosts": []}
 
 
-async def test_its_own_source_is_github_main_never_a_local_folder(client):
+async def test_its_own_source_is_github_main_unless_the_user_points_at_a_local_folder(client):
     source = (await self_status.snapshot())["source"]
     assert source["repository"] == "https://github.com/mirzatghayrat/arslan"
     assert source["branch"] == "main"
     assert source["plans"].startswith("docs/plans/")
     text = json.dumps(source)
     assert "/Users/" not in text and "~/" not in text
+    # beta.4 (toolcall): the note no longer forbids a local folder; one the user points at comes first
+    assert "not a folder on this Mac" not in source["note"]
+    assert "unless the user points at a local folder or repository" in source["note"]
 
 
 async def test_my_status_is_a_tool_arslan_can_call(client):

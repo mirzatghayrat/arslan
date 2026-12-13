@@ -911,7 +911,6 @@
   "runcmd": {
     "sandboxOutsideLabel": "Exécuter ceci hors du bac à sable ?",
     "sandboxOutsideNote": "Les commandes n’écrivent normalement que dans le dossier de travail d’Arslan et ne peuvent pas lire les fichiers protégés. Celle-ci demande à s’exécuter sans ces limites. Si elle a déjà essayé dans le bac à sable, elle repart du début, et ce qu’elle a déjà fait reste en place.",
-    "sandboxConversation": "les commandes, y compris celles des tâches en arrière-plan, peuvent s’exécuter hors du bac à sable",
     "runOutside": "Exécuter hors du bac à sable",
     "label": "Exécuter cette commande ?",
     "run": "Exécuter",
@@ -1241,12 +1240,15 @@
   },
   "wswrite": {
     "label": "Accès à l'espace de travail",
+    "noUndoLabel": "Remplacer un fichier que l’annulation ne pourra pas restaurer",
+    "noUndoBody": "Arslan souhaite remplacer ce fichier de votre dossier. L’annulation ne pourra pas le restaurer : Arslan n’a pas pu enregistrer de point de contrôle de ce dossier.",
     "body": "Arslan souhaite écrire dans votre espace de travail :",
     "allow": "Autoriser",
     "deny": "Pas maintenant",
     "action": {
       "write": "créer ou écraser",
-      "edit": "modifier"
+      "edit": "modifier",
+      "replace": "remplacer"
     },
     "anyFile": "n’importe quel fichier de ce dossier"
   },
@@ -1527,7 +1529,7 @@
     "askRisky": "Demander seulement si risqué",
     "askRiskyLine": "Les modifications dans le dossier de travail et les commandes sûres s’exécutent. Tout ce qui est risqué vous demande d’abord.",
     "fullAccess": "Accès complet",
-    "fullAccessLine": "Agit sans demander : la plupart des commandes (y compris hors du bac à sable), modifications, planifications, outils MCP (même ceux qui suppriment) et apps. L’argent, launchctl, les suppressions hors du dossier de travail, l’ouverture de fichiers et d’apps avec open, crontab et les éléments d’ouverture, AppleScript et Raccourcis, les fichiers d’identifiants, hors du bac à sable les fichiers exécutés plus tard et les commandes qu’Arslan ne sait pas lire, l’envoi via les apps, les sites, les réglages git, les données des autres apps, le réseau après un contenu externe et les règles fixes demandent toujours ou restent bloqués.",
+    "fullAccessLine": "Agit sans demander : la plupart des commandes (y compris hors du bac à sable), modifications, planifications, outils MCP (même ceux qui suppriment) et apps. L’argent, launchctl, les suppressions qu’Arslan ne peut pas situer dans le dossier de travail, l’ouverture de fichiers et d’apps avec open, crontab et les éléments d’ouverture, AppleScript et Raccourcis, les fichiers d’identifiants, hors du bac à sable les fichiers exécutés plus tard et les commandes qu’Arslan ne sait pas lire, l’envoi via les apps, les sites, les réglages git, les données des autres apps, le réseau après un contenu externe et les règles fixes demandent toujours ou restent bloqués.",
     "current": "Actuel",
     "footnote": "Pour cette conversation seulement. Le mode par défaut des nouvelles est dans les Paramètres.",
     "narrowed": "Restreint par la session qui a lancé celle-ci.",
@@ -1535,7 +1537,7 @@
     "askForNow": "Demander à chaque étape (pour l’instant)",
     "fallbackBanner": "Demande à chaque étape pour l’instant : {{reason}} Revient tout seul à « Demander seulement si risqué ».",
     "reasonSandboxOff": "le bac à sable ne tourne pas.",
-    "undoOffBanner": "Les modifications dans ce dossier ne peuvent pas être annulées : Arslan ne peut pas en enregistrer de point de contrôle (trop de fichiers ou trop volumineux, un autre disque, ou peu d’espace libre). Les étapes s’exécutent toujours selon votre mode.",
+    "undoOffBanner": "Les modifications dans ce dossier ne peuvent pas être annulées : Arslan ne peut pas en enregistrer de point de contrôle (trop de fichiers ou trop volumineux, un autre disque, ou peu d’espace libre). Les étapes s’exécutent toujours selon votre mode, sauf que les outils de fichiers d’Arslan vous demandent avant d’écraser un fichier en dehors de son propre dossier.",
     "reasonHomeFolder": "le dossier de travail est tout votre dossier personnel.",
     "start": "Démarrer",
     "startsIn": "Démarre en {{mode}}",

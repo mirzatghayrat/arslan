@@ -89,7 +89,6 @@ def _requests(work: Path) -> dict[str, Request]:
         "shortcut": r("shortcut", "Do it"),
         "run_later": r("run_later", "/x/.envrc", once_only=True),
         "git_config": r("git_config"),
-        "git_include": r("git_include"),
         "git_refused": r("git_refused", once_only=True),
         "app_data": r("app_data", "/x/Library/Mail", once_only=True),
         "remote": r("remote", "remote:box"),

@@ -208,7 +208,7 @@ async def test_a_request_that_isnt_well_formed_still_asks(req):
 
 
 @pytest.mark.parametrize("kind", ["money", "send", "site", "shortcut", "network", "run_later", "git_config",
-                                  "git_include", "remote", "app_data"])
+                                  "remote", "app_data"])
 async def test_money_and_every_kind_that_isnt_a_command_still_asks(kind):
     decision, frames = await _decide(Request(kind=kind, target="x", title="t", detail="npm publish", once_only=True))
     assert decision.by != "mode" and frames, kind

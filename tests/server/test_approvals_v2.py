@@ -229,7 +229,8 @@ async def test_a_job_schedule_card_goes_through_decide_and_a_no_keeps_its_note(j
 
 async def test_a_jobs_remote_and_sandbox_cards_are_decided_and_never_always(job_db, monkeypatch):
     """S4a: decided through permissions.decide like every other job card. Another machine is answered this
-    time only; leaving the sandbox this time or in this conversation; neither ever "Always"."""
+    time only; leaving the sandbox too, since v0.1.66-beta.4 (D2: before, this time or in this conversation); neither
+    ever "Always"."""
     from server.db.models import PermissionRule
     windows = Windows(("yes", "always"), ("yes", "always"))
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: windows)
@@ -239,7 +240,7 @@ async def test_a_jobs_remote_and_sandbox_cards_are_decided_and_never_always(job_
     assert [c.get("remote_host") for c in windows.cards] == ["box", None]
     assert windows.cards[1]["sandbox"] == "outside"
     assert [(c["perm_kind"], c["options"]) for c in windows.cards] == [
-        ("remote", ["once"]), ("outside", ["once", "conversation"])]
+        ("remote", ["once"]), ("outside", ["once"])]
     assert [(r.kind, r.decided_by, r.scope, r.job_id) for r in await _ledger(job_db)] == [
         ("remote", "user", "once", "job-1"), ("outside", "user", "once", "job-1")]
     async with job_db() as db:

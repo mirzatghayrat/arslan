@@ -27,6 +27,9 @@ async def _run(monkeypatch, steps):
     adapter = status_requests.NativeRecorder(replies)                # no _provider: does not clear server-side
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: adapter)
     monkeypatch.setattr(tool_loop, "_IN_TURN_CHARS", 9_000)
+    # The character bound (an 8k local server, an unknown model); the bound by the window is T1's
+    # (test_keep_tool_context.py), trimmed in chunks the same way.
+    monkeypatch.setattr(tool_loop, "_in_turn_tokens", lambda state, floor: None)
     golden._pin_workspace(monkeypatch)
     from server.registry import executors
     monkeypatch.setitem(executors.EXECUTORS, "web_search", _Big())

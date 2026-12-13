@@ -217,7 +217,8 @@ async def test_search_prunes_traversal_bombs(tmp_path, monkeypatch):
     (desk / "real" / "notes.txt").write_text("NEEDLE in my own note\n")
     monkeypatch.setattr("server.services.workspace_paths._home", lambda: home)
     from server.registry import file_tools
-    out = await file_tools.SearchFilesExecutor().execute({"query": "NEEDLE"})
+    # beta.4: no path searches only the working folder (as Claude Code's Grep); the Desktop is asked for by path.
+    out = await file_tools.SearchFilesExecutor().execute({"query": "NEEDLE", "path": str(desk)})
     await eng.dispose()
     paths = [h["path"] for h in out["matches"]]
     assert any("real/notes.txt" in p for p in paths), paths

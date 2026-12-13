@@ -5,8 +5,8 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { asMode, isSideChat } from "./modes";
 
 /**
- * S5a: one conversation's permission mode, for the pill and the strip above the composer. The server pushes nothing
- * when the mode or its fallback changes, so the window asks again: on a conversation switch, when a turn ends (a
+ * S5a: one conversation's permission mode, for the pill and the strip above the composer. The server pushes only that
+ * undo is off or back (#1266, `permission_mode_changed`); for the rest the window asks again: on a conversation switch, when a turn ends (a
  * sandbox that failed to start is only learnt then), when this window's settings change what the fallback reads,
  * and when the window comes back into view. No polling.
  */
@@ -45,6 +45,17 @@ export function usePermissionMode(conversationId: string) {
     if (wasStreaming.current && !streaming) askAgain();
     wasStreaming.current = streaming;
   }, [streaming, askAgain]);
+
+  // #1266 (audit P2 on #1270): the server says mid-turn that undo is off (or back), before the change it learnt it for;
+  // shown at once, then asked again so the rest of the state is the server's.
+  const pushed = useArslanStore((s) => s.undoOffPush);
+  const seen = useRef(pushed?.n ?? 0);
+  useEffect(() => {
+    if (!pushed || pushed.n === seen.current) return;
+    seen.current = pushed.n;
+    setHeld((h) => (h && h.id === conversationId ? { id: h.id, state: { ...h.state, undo_off: pushed.undoOff } } : h));
+    askAgain();
+  }, [pushed, conversationId, askAgain]);
 
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === "visible") askAgain(); };

@@ -189,6 +189,9 @@ async def test_a_childs_outside_grant_or_the_sandbox_switch_doesnt_let_its_comma
     monkeypatch.setattr("server.orchestrator.tool_loop._get_adapter", lambda: model)
     kid = await _held(model)
     if lever == "outside grant":
+        # D2 (v0.1.66-beta.4): no stored grant lets a command out now; the lever is read as before (pre_d2.py)
+        from tests.server.pre_d2 import outside_grants_read_as_before_d2
+        outside_grants_read_as_before_d2(monkeypatch)
         await _grant_outside(kid, ROOT)
     model.hold[OUTLINE].set()
     await _wait(_settled, _SLOW)
@@ -329,11 +332,14 @@ def _turn(confirm_command=None):
 
 
 @pytest.mark.parametrize("names, commander", [((), True), (("kid",), False)], ids=["commander", "sub-session"])
-async def test_the_gate_never_lets_a_sub_sessions_command_out_under_its_grant(ws, unread, names, commander):  # noqa: F811
+async def test_the_gate_never_lets_a_sub_sessions_command_out_under_its_grant(ws, unread, names, commander,  # noqa: F811
+                                                                            monkeypatch):
     """Under the same grant: the commander's command runs outside, and an unread one asks (here nobody can be asked,
     so it is refused). The sub-session's runs in the sandbox, and an unread one runs offline there with no card, as for
     a conversation with no grant. Asked to leave the sandbox, it is refused."""
     from server.services import permissions, personal_context as pc, terminal_policy
+    from tests.server.pre_d2 import outside_grants_read_as_before_d2      # D2: the grant read as before (pre_d2.py)
+    outside_grants_read_as_before_d2(monkeypatch)
     await _grant_outside("sub-kid")
     with pc.bind(_ctx(names)), permissions.asking_with(_no_card):
         plan = await command_gate.check("run_command", {"command": "ls"}, _turn())

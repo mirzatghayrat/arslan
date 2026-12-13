@@ -1,6 +1,6 @@
 # Generated capability inventory
 
-Desktop configuration version: `0.1.66-beta.2`.
+Desktop configuration version: `0.1.66-beta.4`.
 
 Generated in the release PR; between two releases it may not match the code.
 
@@ -71,6 +71,7 @@ enrolment executor deliberately refuses execution; the UI owns enrolment.
 | `mac_list_shortcuts` | [server/registry/hands_tools.py](../server/registry/hands_tools.py) |
 | `mac_run_shortcut` | [server/registry/hands_tools.py](../server/registry/hands_tools.py) |
 | `my_status` | [server/registry/executors.py](../server/registry/executors.py) |
+| `process` | [server/registry/executors.py](../server/registry/executors.py) |
 | `progress_report` | [server/registry/executors.py](../server/registry/executors.py) |
 | `run_command` | [server/registry/executors.py](../server/registry/executors.py) |
 | `scan_local_network` | [server/registry/lan_tools.py](../server/registry/lan_tools.py) |
@@ -118,13 +119,13 @@ trust decisions; see THIRD_PARTY_NOTICES.md and docs/RELIABILITY.md.
 
 | Source | SHA-256 |
 | --- | --- |
-| `server/registry/executors.py` | `ed77ebf947875f443ca5cb0869a33af743388d698802e4eee96290600b6573bc` |
-| `server/registry/file_tools.py` | `879b40caa59eee6868ab4bd2b0576021881dd183c25bed97eca1569b81ce7c0b` |
+| `server/registry/executors.py` | `2ff46907719f686f074bd3b2cd1347cbeae7c500c061451f08eff9437d286280` |
+| `server/registry/file_tools.py` | `e9cf631e5498dd284b5ba4ed26fef0dcb035d2f329a44c495558b7326ab20595` |
 | `server/registry/hands_tools.py` | `2faf2fcc5a9a693c0d97fb31a13fc7579ed060908115a321574c18b7cb9bc478` |
 | `server/registry/lan_tools.py` | `34778593e80f8276d545f4ab569803a208a290d5fe4e8d52402f7a876b6f63b1` |
 | `server/registry/memory_executors.py` | `28d7d62543e613f3c8b3bb3e298b8ebef0e4a1a58039ddc3a73cb3aaab96b737` |
 | `server/registry/schedule_tools.py` | `cfb8f9cf239682ad8e9da2c6963c81a59c7d02fe1566d2d53f2e17af86070736` |
-| `server/registry/seed_catalog.py` | `528bf915fe604a465a5d3c5b33b4dfbcbf9bee6e00e117f54a394e77aef78e49` |
+| `server/registry/seed_catalog.py` | `afe425419b6ff1e25686fa057bf2431a2bcc72eff2747abdf399de0f1cacd4b2` |
 | `server/registry/ssh_tools.py` | `a31f56ef47fb8559e0595ab7e0365a3582f3e5b417071bee9b4c072cebd9ce5a` |
 | `server/registry/task_tools.py` | `4fd11320166357862ae11db47fba7ea23f7ebd38986537ef25612841b8a977bf` |
 | `server/resources/browser_runtime/package-lock.json` | `6b772b55920dfd4e4aa81b55e6721d7ffb80dc0ea59579d86906fb1f6a9b8de1` |

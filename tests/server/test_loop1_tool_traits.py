@@ -19,7 +19,8 @@ def test_the_derived_sets_are_the_ones_before_a6():
         "update_plan", "desktop_apps", "desktop_look", "progress_report"}    # INB7-f
     assert task_service._LOCAL_WRITE_TOOLS == {
         "write_file", "edit_file", "run_python", "remember", "create_skill", "import_memories",
-        "start_background_work", "stop_background_work", "attach_file", "verify"}   # CAP10: verify writes only its copy
+        "start_background_work", "stop_background_work", "attach_file", "verify",   # CAP10: verify writes only its copy
+        "process"}      # L6 (#1266): it may stop a background command
     assert tool_loop.WRAP_UP_TOOLS == {"write_file", "edit_file"}
     assert tool_loop.FINISH_TOOLS == {"write_file", "edit_file", "run_command"}
     # Before a6 a tuple without the browser tools, which `counts_as_external` matched by their prefix instead.

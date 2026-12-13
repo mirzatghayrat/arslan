@@ -1,8 +1,13 @@
 """S4a: the card that lets a command out of the sandbox (kind `outside`) and the card for another
 machine (kind `remote`) are decided by `permissions.decide`: each writes a ledger row and a scheduled
-run's refusal is listed in the Inbox. "In this conversation" on the outside card is a stored
-conversation grant (it was a set in memory): it survives a restart, and a background job of that
-conversation honours it — a scheduled run does not (S1)."""
+run's refusal is listed in the Inbox.
+
+v0.1.66-beta.4 (the user's decision D2, as in Claude Code): the outside card is this time only. Its old
+"In this conversation" stored a conversation grant that let every later command out with no card, a
+background job's too; a grant stored before is ignored where it is read (never deleted, no longer listed).
+The path such a grant took (`by_grant`: read again at execute, its row written after the executor) is still
+in the code, unreachable; the tests marked `_pre_d2` turn the old reading back on to keep it tested until it
+is removed."""
 from __future__ import annotations
 
 import asyncio
@@ -91,6 +96,12 @@ async def _grants():
                 for g in (await db.execute(select(PermissionGrant))).scalars().all()]
 
 
+def _pre_d2(monkeypatch):
+    """S4a's reading of a stored outside grant as it was before D2 (see the module's docstring)."""
+    from tests.server.pre_d2 import outside_grants_read_as_before_d2
+    outside_grants_read_as_before_d2(monkeypatch)
+
+
 async def _give_outside_grant(cid="c1"):
     async with db_session.AsyncSessionLocal() as db:
         await permission_store.add_grant(db, cid, "", "outside", "*", call_id="card-1")
@@ -99,17 +110,18 @@ async def _give_outside_grant(cid="c1"):
 
 # ── the outside card is a decide() card ──────────────────────────────────────
 
-async def test_the_outside_card_offers_this_time_or_this_conversation_and_writes_a_row(execution_db):
+async def test_the_outside_card_offers_this_time_only_and_writes_a_row(execution_db):
+    """D2: an answer of "In this conversation" (an old client's) is read as this time, and stores nothing."""
     asker = _Asker(scope="conversation")
     with permissions.asking_with(asker):
         assert await command_confirm.Confirmations("c1").command("mv a ~/b", [], sandbox="outside", why="w") is True
     frame = asker.frames[0]
-    assert frame["perm_kind"] == "outside" and frame["options"] == ["once", "conversation"]
+    assert frame["perm_kind"] == "outside" and frame["options"] == ["once"]
     assert frame["sandbox"] == "outside" and frame["always_label"] == ""
-    assert await _grants() == [("c1", "", "outside", "*")]
+    assert await _grants() == []
     [row] = await _rows()
     assert (row.kind, row.target, row.decided_by, row.decision, row.scope) == (
-        "outside", "*", "user", "allow", "conversation")
+        "outside", "*", "user", "allow", "once")
 
 
 async def test_once_stores_nothing(execution_db):
@@ -136,31 +148,52 @@ async def test_an_unanswered_outside_card_is_expired_not_refused(execution_db):
     assert approvals.LAST_OUTCOME.get() == "expired"
 
 
-async def test_a_jobs_outside_card_offers_this_conversation_and_its_answer_is_the_conversations(
-        execution_db, monkeypatch):
+async def test_a_jobs_outside_card_is_this_time_only_too(execution_db, monkeypatch):
     job = approvals.JobConfirmations("c1", job_id="job-1")
     asker = _Asker(scope="conversation")
     monkeypatch.setattr(job, "asker", asker)
     assert await job.command("mv a ~/b", [], sandbox="outside") is True
-    assert asker.frames[0]["options"] == ["once", "conversation"]
-    assert await _grants() == [("c1", "", "outside", "*")]
+    assert asker.frames[0]["options"] == ["once"]
+    assert await _grants() == []
     [row] = await _rows()
     assert row.job_id == "job-1"
 
 
-# ── the stored grant ─────────────────────────────────────────────────────────
+# ── a grant stored before D2 ─────────────────────────────────────────────────
 
-async def test_the_grant_lets_the_next_command_out_with_no_card_and_a_grant_row(execution_db, monkeypatch):
+async def test_a_stored_grant_no_longer_lets_the_next_command_out(execution_db, monkeypatch):
+    """Before D2 `ls` ran outside with no card and an ("outside", "grant") row; now it starts in the sandbox."""
     await _give_outside_grant("c1")
     asker = _Asker()
     ex = _Exec()
     with permissions.asking_with(asker):
         r = await _dispatch(monkeypatch, {"command": "ls"}, executor=ex,
                             cards=command_confirm.Confirmations("c1").command, cid="c1")
-    assert ex.outside == [True] and r["ran_outside_sandbox"] is True and asker.frames == []
-    [row] = await _rows()
-    assert (row.kind, row.target, row.decided_by, row.decision, row.scope, row.conversation_id, row.detail) == (
-        "outside", "*", "grant", "allow", "conversation", "c1", "ls")
+    assert ex.outside == [False] and "ran_outside_sandbox" not in r and asker.frames == []
+    assert await _rows() == []
+
+
+async def test_a_stored_grant_stays_dead_even_if_outside_is_no_longer_once_only(execution_db, monkeypatch):
+    """The cloud audit of #1303: D2's grants stay retired on their own (`permission_store.RETIRED_KINDS`), not only
+    because "outside" is once only. A later version that lets "outside" be answered for a conversation again (as
+    before D2: out of `_ONCE_ONLY`, into `_ALWAYS_ASKS` and the live targets) still never reads the old rows, nor lists
+    them; they stay in the database (nothing is deleted)."""
+    await _give_outside_grant("c1")
+    monkeypatch.setattr(permissions, "_ONCE_ONLY", permissions._ONCE_ONLY - {"outside"})
+    monkeypatch.setattr(permissions, "_ALWAYS_ASKS", frozenset({"outside"}))
+    monkeypatch.setitem(permissions._LIVE_GRANT_TARGETS, "outside", lambda t: t == "*")
+    asker = _Asker()
+    ex = _Exec()
+    with permissions.asking_with(asker):
+        r = await _dispatch(monkeypatch, {"command": "ls"}, executor=ex,
+                            cards=command_confirm.Confirmations("c1").command, cid="c1")
+        assert await permissions.standing(permissions.Request(kind="outside", target="*", title="t"),
+                                          permissions.Context("c1")) is None
+    assert ex.outside == [False] and "ran_outside_sandbox" not in r and asker.frames == []
+    async with db_session.AsyncSessionLocal() as db:
+        assert await permission_store.list_conversation_grants(db) == []
+        kept = (await db.execute(select(PermissionGrant).where(PermissionGrant.kind == "outside"))).scalars().all()
+    assert [(g.conversation_id, g.target) for g in kept] == [("c1", "*")]
 
 
 async def test_the_grant_is_one_conversations(execution_db, monkeypatch):
@@ -173,7 +206,7 @@ async def test_the_grant_is_one_conversations(execution_db, monkeypatch):
     assert ex.outside == [False] and asker.frames == []
 
 
-async def test_the_grant_survives_a_restart(execution_db, monkeypatch):
+async def test_a_conversation_answer_lets_nothing_out_after_a_restart_either(execution_db, monkeypatch):
     with permissions.asking_with(_Asker(scope="conversation")):
         await command_confirm.Confirmations("c1").command("mv a ~/b", [], sandbox="outside")
     # A restart: every in-memory registry starts empty; the database stays.
@@ -184,10 +217,10 @@ async def test_the_grant_survives_a_restart(execution_db, monkeypatch):
     with permissions.asking_with(_Asker(approved=False)):
         await _dispatch(monkeypatch, {"command": "ls"}, executor=ex,
                         cards=command_confirm.Confirmations("c1").command, cid="c1")
-    assert ex.outside == [True]
+    assert ex.outside == [False]
 
 
-async def test_a_background_job_honours_its_conversations_grant(execution_db, monkeypatch):
+async def test_a_background_job_asks_each_time_whatever_its_conversation_stored(execution_db, monkeypatch):
     from server.services import background_jobs
     await _give_outside_grant("c1")
     job = approvals.JobConfirmations("c1", job_id="job-1")
@@ -197,13 +230,13 @@ async def test_a_background_job_honours_its_conversations_grant(execution_db, mo
     try:
         with permissions.asking_with(asker):
             ex = _Exec()
-            r = await _dispatch(monkeypatch, {"command": "ls", "outside_sandbox": True}, executor=ex,
+            r = await _dispatch(monkeypatch, {"command": "ls", "outside_sandbox": True, "why": "w"}, executor=ex,
                                 cards=job.command, cid="c1")
     finally:
         background_jobs._inside_job.reset(token)
-    assert ex.outside == [True] and r["ran_outside_sandbox"] is True and asker.frames == []
-    [row] = await _rows()
-    assert (row.decided_by, row.job_id) == ("grant", "job-1")
+    assert [f["perm_kind"] for f in asker.frames] == ["outside"]          # D2: its card, declined here
+    assert ex.outside == [] and r["ok"] is False and "ran_outside_sandbox" not in r
+    assert [(x.decided_by, x.decision, x.job_id) for x in await _rows()] == [("user", "deny", "job-1")]
 
 
 async def test_a_scheduled_run_never_honours_the_grant_and_its_refusal_is_listed(execution_db, monkeypatch):
@@ -233,6 +266,7 @@ async def test_under_the_grant_the_network_card_is_this_time_only_and_a_network_
     the network card after outside content is once only, and a `network:*` conversation grant is no
     answer to it."""
     from server.orchestrator import untrusted
+    _pre_d2(monkeypatch)
     await _give_outside_grant("c1")
     async with db_session.AsyncSessionLocal() as db:
         await permission_store.add_grant(db, "c1", "", "network", "network:*", call_id="card-2")
@@ -266,6 +300,7 @@ class _Cards:
 @pytest.mark.parametrize("yes", [True, False])
 async def test_a_layer_two_card_still_asks_under_the_grant_and_a_no_writes_no_grant_row(
         execution_db, monkeypatch, yes):
+    _pre_d2(monkeypatch)
     await _give_outside_grant("c1")
     cards, ex = _Cards(yes), _Exec(stop=False)
     with permissions.asking_with(_Asker()):
@@ -276,13 +311,13 @@ async def test_a_layer_two_card_still_asks_under_the_grant_and_a_no_writes_no_gr
 
 
 async def test_nothing_stands_with_nobody_to_ask_whatever_is_stored(execution_db):
-    """The S1b invariant through the new door: a scheduled run reads no grant, however it asks."""
+    """The S1b invariant through the new door: a scheduled run reads no grant, however it asks. Since D2 nothing stands
+    for a chat turn either (before: the grant, by "grant", for the conversation)."""
     await _give_outside_grant("c1")
     req = permissions.Request(kind="outside", target="*", title="t")
     assert await permissions.standing(req, permissions.Context("c1")) is None
     with permissions.asking_with(_Asker()):
-        found = await permissions.standing(req, permissions.Context("c1"))
-    assert found is not None and (found.decision.by, found.decision.scope) == ("grant", "conversation")
+        assert await permissions.standing(req, permissions.Context("c1")) is None
     assert await _rows() == []                                         # a lookup writes nothing
 
 
@@ -295,7 +330,7 @@ async def test_an_outside_rule_is_never_read(execution_db):
         assert await permissions.standing(permissions.Request(kind="outside", target="*", title="t"),
                                           permissions.Context("c1")) is None
     assert permissions.options_for(permissions.Request(kind="outside", target="*", title="t",
-                                                       always_label="every command")) == ["once", "conversation"]
+                                                       always_label="every command")) == ["once"]
 
 
 # ── with the sandbox switched off (⓪Plan, S4a Q3) ────────────────────────────
@@ -306,14 +341,15 @@ async def _sandbox_off(monkeypatch):
     monkeypatch.setattr(command_gate, "_sandbox_enabled", off)
 
 
-async def test_with_the_sandbox_off_the_grant_answers_the_layer_three_card(execution_db, monkeypatch):
+async def test_with_the_sandbox_off_a_stored_grant_no_longer_answers_the_layer_three_card(execution_db, monkeypatch):
+    """D2: before, the grant answered it (no card, an ("outside", "grant") row)."""
     await _sandbox_off(monkeypatch)
     await _give_outside_grant("c1")
     cards, ex = _Cards(False), _Exec(stop=False)
     with permissions.asking_with(_Asker()):
         r = await _dispatch(monkeypatch, {"command": "ls"}, executor=ex, cards=cards, cid="c1")
-    assert cards.calls == [] and r["ok"] is True
-    assert [(x.kind, x.decided_by) for x in await _rows()] == [("outside", "grant")]
+    assert len(cards.calls) == 1 and ex.outside == [] and r["ok"] is False
+    assert await _rows() == []
     # Without the grant, the same command asks (layer ③ with no sandbox to run it in).
     cards, ex = _Cards(False), _Exec(stop=False)
     with permissions.asking_with(_Asker()):
@@ -388,7 +424,8 @@ async def api(execution_db, monkeypatch):
         yield client
 
 
-async def test_the_outside_grants_are_listed_by_conversation_and_can_be_taken_back(api, execution_db, monkeypatch):
+async def test_a_stored_outside_grant_is_no_longer_listed(api, execution_db, monkeypatch):
+    """D2: Remembered answers lists only grants a request reads; an outside grant stored before is not one."""
     from server.db.models import ArslanMessage
     async with db_session.AsyncSessionLocal() as db:
         db.add_all([ArslanMessage(conversation_id="c1", role="assistant", content="Hello"),
@@ -398,19 +435,14 @@ async def test_the_outside_grants_are_listed_by_conversation_and_can_be_taken_ba
         await permission_store.add_grant(db, "c1", "", "network", "network:*", call_id="card-2")
         await permission_store.add_grant(db, "c1", "turn-1", "outside", "*", call_id="card-3")  # a task's
         await db.commit()
-    listed = (await api.get("/api/v1/permissions/grants", params={"kind": "outside"})).json()
-    assert [(g["conversation_id"], g["title"], g["kind"], g["target"]) for g in listed] == [
-        ("c1", "tidy my Downloads", "outside", "*")]
-    assert {g["kind"] for g in (await api.get("/api/v1/permissions/grants")).json()} == {"outside", "network"}
-    # Taken back: the next command of that conversation starts in the sandbox again.
-    assert (await api.delete(f"/api/v1/permissions/grants/{listed[0]['id']}")).json() == {"ok": True}
+    assert (await api.get("/api/v1/permissions/grants", params={"kind": "outside"})).json() == []
+    listed = (await api.get("/api/v1/permissions/grants")).json()
+    assert [(g["conversation_id"], g["title"], g["kind"]) for g in listed] == [("c1", "tidy my Downloads", "network")]
     ex, asker = _Exec(), _Asker(approved=False)
     with permissions.asking_with(asker):
         await _dispatch(monkeypatch, {"command": "ls"}, executor=ex,
                         cards=command_confirm.Confirmations("c1").command, cid="c1")
     assert ex.outside == [False] and asker.frames == []
-    assert (await api.get("/api/v1/permissions/grants", params={"kind": "outside"})).json() == []
-    assert (await api.delete(f"/api/v1/permissions/grants/{listed[0]['id']}")).status_code == 404
 
 
 async def test_a_tasks_grant_is_not_taken_back_here(api, execution_db):
@@ -460,7 +492,8 @@ async def test_review_2_a_grant_taken_back_while_a_card_waits_lets_nothing_out(e
 
     async def take_back_then_yes(command, argv, **kw):
         async with db_session.AsyncSessionLocal() as db:
-            [grant] = await permission_store.list_conversation_grants(db, "outside")
+            [grant] = (await db.execute(select(PermissionGrant).where(          # retired: never listed (D2)
+                PermissionGrant.kind == "outside"))).scalars().all()
             await permission_store.delete_conversation_grant(db, grant.id)
             await db.commit()
         return True
@@ -480,7 +513,8 @@ async def test_review_2_after_falling_back_into_the_sandbox_a_stop_goes_back_to_
         answers.append(kw.get("sandbox"))
         if kw.get("sandbox") is None:
             async with db_session.AsyncSessionLocal() as db:
-                [grant] = await permission_store.list_conversation_grants(db, "outside")
+                [grant] = (await db.execute(select(PermissionGrant).where(          # retired: never listed (D2)
+                PermissionGrant.kind == "outside"))).scalars().all()
                 await permission_store.delete_conversation_grant(db, grant.id)
                 await db.commit()
         return True
@@ -493,13 +527,15 @@ async def test_review_2_after_falling_back_into_the_sandbox_a_stop_goes_back_to_
 
 
 async def test_review_2_with_no_sandbox_to_fall_back_to_a_taken_back_grant_runs_nothing(execution_db, monkeypatch):
+    _pre_d2(monkeypatch)
     await _sandbox_off(monkeypatch)
     await _give_outside_grant("c1")
     real = command_gate._network_after_outside_content
 
     async def taken_back_meanwhile(*a, **kw):
         async with db_session.AsyncSessionLocal() as db:
-            [grant] = await permission_store.list_conversation_grants(db, "outside")
+            [grant] = (await db.execute(select(PermissionGrant).where(          # retired: never listed (D2)
+                PermissionGrant.kind == "outside"))).scalars().all()
             await permission_store.delete_conversation_grant(db, grant.id)
             await db.commit()
         return await real(*a, **kw)
@@ -680,6 +716,7 @@ class _LoggedExec(_Exec):
 
 async def test_followup_b_the_grant_is_read_before_admission_and_its_row_written_after_the_executor(
         execution_db, monkeypatch):
+    _pre_d2(monkeypatch)
     await _give_outside_grant("c1")
     log = []
     await _traced(monkeypatch, log)
@@ -692,6 +729,7 @@ async def test_followup_b_the_grant_is_read_before_admission_and_its_row_written
 async def test_followup_b_a_stop_during_the_reread_admits_nothing(execution_db, monkeypatch):
     """Nothing is awaited inside the admission fence: a stop while the grant is read again leaves no action
     admitted (so none marked uncertain), nothing run and no row."""
+    _pre_d2(monkeypatch)
     await _give_outside_grant("c1")
     log = []
     await _traced(monkeypatch, log, cancel_on_read=2)
@@ -702,11 +740,13 @@ async def test_followup_b_a_stop_during_the_reread_admits_nothing(execution_db, 
 
 
 async def test_followup_b_a_fall_back_into_the_sandbox_tells_the_model(execution_db, monkeypatch):
+    _pre_d2(monkeypatch)
     await _give_outside_grant("c1")
 
     async def take_back_then_yes(command, argv, **kw):
         async with db_session.AsyncSessionLocal() as db:
-            [grant] = await permission_store.list_conversation_grants(db, "outside")
+            [grant] = (await db.execute(select(PermissionGrant).where(          # retired: never listed (D2)
+                PermissionGrant.kind == "outside"))).scalars().all()
             await permission_store.delete_conversation_grant(db, grant.id)
             await db.commit()
         return True

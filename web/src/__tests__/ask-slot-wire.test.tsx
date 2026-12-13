@@ -55,3 +55,15 @@ describe("the slot sends only a scope the frame offered", () => {
   });
 });
 
+describe("#1266: a write undo can't put back", () => {
+  it("reaches the write card marked, and an ordinary write unmarked", () => {
+    frame({ type: "propose_workspace_write", call_id: "k", workspace: "/w", action: "write_file", path: "a", no_undo: true });
+    render(<AskSlot send={vi.fn()} />);
+    expect((shown.write as unknown as { noUndo?: boolean }).noUndo).toBe(true);
+    cleanup();
+    useArslanStore.setState(initialArslanState(), true);
+    frame({ type: "propose_workspace_write", call_id: "j", workspace: "/w", action: "write_file", path: "b" });
+    render(<AskSlot send={vi.fn()} />);
+    expect((shown.write as unknown as { noUndo?: boolean }).noUndo).toBeUndefined();
+  });
+});

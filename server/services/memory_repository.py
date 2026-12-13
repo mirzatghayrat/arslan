@@ -856,6 +856,9 @@ class MemoryRepository:
         stale = await self._summaries_that_may_hold(entry_id, suppressions)
         if stale:
             await self.db.execute(delete(ArslanSummary).where(ArslanSummary.id.in_(stale)))
+        # T1b: and every turn kept for native replay whose context carried it or one of those summaries, at rest
+        from server.orchestrator import turn_replay
+        await turn_replay.forget(self.db, entries=[entry_id], summaries=stale)
         await self._erase_v1_copy(entry_id)
         await self._sync_index(entry_id)
 
@@ -950,6 +953,10 @@ class MemoryRepository:
                                   .values(candidate=None, status="dismissed", reason="turn_undone"))
             await self.db.execute(delete(Judgment).where(Judgment.ref == f"memory:{entry.id}"))
             await self._sync_index(entry.id)
+        if taught:
+            # T1b: the turns kept for native replay whose context carried what the undone turns taught, at rest
+            from server.orchestrator import turn_replay
+            await turn_replay.forget(self.db, entries=[entry.id for entry, _ in taught])
         for _entry, sources in trimmed:
             await self.db.execute(delete(MemorySource).where(MemorySource.id.in_([s.id for s in sources])))
         await self.db.flush()

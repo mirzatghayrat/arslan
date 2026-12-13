@@ -88,15 +88,15 @@ TOOLSETS: list[dict] = [
         "key": "second_brain",
         "name": "Second Brain",
         "description": "recall — search the user's memory; remember — write to it "
-                       "(append/supersede/mark_stale; deletes propose for human confirm).",
+                       "(append/supersede; marking stale and deleting are the user's, in Memory).",
         "tier": "safe",
         "status": "wired",
         "tools": [
             ("recall", "Search the user's memory (facts about them, learned notes) and their "
              "notes and materials; return active matches with provenance.", "safe", "wired"),
             ("remember", "Write to the user's memory: save a fact, a learned note or a preference, "
-             "supersede an outdated entry, or mark one stale. Deletes are proposed for the "
-             "user to confirm, not executed.", "safe", "wired"),
+             "or supersede an outdated entry. Marking stale and deleting are the user's, "
+             "in Memory.", "safe", "wired"),
             ("conversation_search", "Search earlier conversations and return original snippets "
              "with date and an in-app link (0.1.52).", "safe", "wired"),
             ("memory_note", "Edit the always-in-view memory by entry id: \"About you\" and Arslan's "
@@ -128,5 +128,6 @@ SKILLS: list[tuple[str, str, str, str, str, str]] = [
      "Package a reusable method into a high-quality SKILL.md; lets users/Arslan self-author skills.", _S, _REG),
     # CREATIVE (Arslan's own)
     ("designed-html-report", "designed-html-report", "creative",
-     "Designed HTML report: reports, briefs, proposals and other long deliverables come out as a single-file HTML document with its own design system, not a wall of Markdown.", _S, _REG),
+     # beta.4 (the user's T2, 2026-12-12): the list shows 100 characters; the condition leads them.
+     "HTML report, only when the user asks for a report, page or document: one designed single-file HTML document. An analysis or explanation stays in the chat.", _S, _REG),
 ]
