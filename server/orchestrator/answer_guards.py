@@ -152,6 +152,12 @@ def _embeds_protocol(text: str) -> bool:
                 or obj.get("functionCall") or isinstance(obj.get("escalate"), dict))
 
 
+def _stands(text: str, tool_trace: list, wired_keys: set[str]) -> bool:
+    """#1128: whether an earlier tool step's text may stand as the reply, by finish()'s own checks (no tool call
+    written as text, no short promise, no claim without its receipt)."""
+    return not (_embeds_protocol(text) or _is_deferral_stub(text) or _unverified_claim(text, tool_trace, wired_keys))
+
+
 def _unverified_claim(text: str, tool_trace: list, wired_keys: set[str]) -> str | None:
     """Claims are not receipts. Check this before displaying a proposed answer."""
     if "<!doctype html" in text.lower() and "</html>" in text.lower():

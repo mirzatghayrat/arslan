@@ -13,7 +13,7 @@ import json
 
 from arslan.llm import trajectory
 
-from server.orchestrator.answer_guards import _embeds_protocol, _is_deferral_stub, _unverified_claim
+from server.orchestrator.answer_guards import _embeds_protocol, _is_deferral_stub, _stands, _unverified_claim
 from server.orchestrator.answer_salvage import (
     _chat_miss_message, _fallback_with_digest, _salvage_plain, _synthesize_from_findings)
 from server.orchestrator.turn_state import StepMode, StepReply, TurnRequest, TurnState
@@ -94,8 +94,11 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
             replacement = None
         if replacement:
             final_text = replacement
-        elif turn_text is not None and turn_text.pending is not None:
-            # K8a (#694 review): nothing usable replaces what the user saw, so it stays, with one note.
+        elif turn_text is not None and (turn_text.settle(lambda text: _stands(text, tool_trace, state.wired_keys))
+                                        or turn_text.pending is not None):
+            # K8a (#694 review): nothing usable replaces what the user saw, so it stays, with one note. #1128: after
+            # a folded tool step, what stays is the latest such text that passes the checks above (`settle`; none:
+            # it was taken back, and the digest follows as before).
             turn_text.keep_shown()
             final_text = await _kept_note(turn_text)
         else:
