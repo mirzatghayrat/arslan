@@ -95,14 +95,17 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
   const cancelledRef = useRef(false);
   // v0.1.66 reply area (owner, 2026-12-13): the time the turn waited for the user's click lives here, not in the
   // opened list under the reply. Only a card's measured wait counts (#1096 audit), as the list counted it before.
+  // Read once the run's steps are final (recorded or ended), so a run opened live never shows a stale total.
   const [waited, setWaited] = useState(0);
+  const stepsFinal = run != null && (run.status === "recorded" || isTerminalRunStatus(run.status));
   useEffect(() => {
+    if (!stepsFinal) return;
     let alive = true;
     try {
       fetchProcess(runId).then((out) => { if (alive) setWaited(waitedMs(out)); }).catch(() => {});
     } catch { /* no process view for this run: no line */ }
     return () => { alive = false; };
-  }, [runId]);
+  }, [runId, stepsFinal]);
 
   function toggleStep(seq: number) {
     setOpenSteps((prev) => {
