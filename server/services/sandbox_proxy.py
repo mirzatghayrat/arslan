@@ -177,29 +177,64 @@ def _ip(address: str):
 
 
 _OWN_TTL = 60.0
-_own: tuple[float, frozenset[str]] = (-_OWN_TTL, frozenset())
+#: (time.monotonic() of the read, ifconfig's output), or None before the first read.
+_own_cache: tuple[float, str] | None = None
+
+
+def _ifconfig() -> str:
+    """ifconfig's output, read at most once a minute (shared by `own_addresses` and `own_networks`)."""
+    global _own_cache
+    import time
+    now = time.monotonic()
+    if _own_cache is not None and now - _own_cache[0] < _OWN_TTL:
+        return _own_cache[1]
+    try:
+        out = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    _own_cache = (now, out)
+    return out
 
 
 def own_addresses() -> frozenset[str]:
     """This Mac's own interface addresses (ifconfig), cached for a minute. Trusting one would expose every service
     this Mac listens on all interfaces to sandboxed commands (#668 review)."""
-    global _own
-    import time
-    now = time.monotonic()
-    if now - _own[0] < _OWN_TTL:
-        return _own[1]
-    try:
-        out = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=2).stdout
-    except (OSError, subprocess.SubprocessError):
-        out = ""
     found = set()
-    for word in re.findall(r"^\s+inet6? (\S+)", out, re.M):
+    for word in re.findall(r"^\s+inet6? (\S+)", _ifconfig(), re.M):
         try:
             found.add(str(_ip(word)))
         except ValueError:
             continue
-    _own = (now, frozenset(found))
-    return _own[1]
+    return frozenset(found)
+
+
+#: The widest network taken as one link: a wider prefix (a tunnel's /0, a VPN's route) stands for its own address only,
+#: or the whole internet would be "this Mac's link".
+_LINK_MIN_PREFIX = {4: 16, 6: 48}
+
+
+def _networks(text: str) -> frozenset:
+    """Each address in ifconfig's `text` with the network of its link (`inet A netmask 0x…`, `inet6 A prefixlen N`)."""
+    found = set()
+    for word, mask in re.findall(r"^\s+inet (\S+) netmask (0x[0-9a-fA-F]+)", text, re.M):
+        try:
+            prefix = bin(int(mask, 16)).count("1")
+            found.add(ipaddress.ip_network(f"{word}/{prefix if prefix >= _LINK_MIN_PREFIX[4] else 32}", strict=False))
+        except ValueError:
+            continue
+    for word, prefix in re.findall(r"^\s+inet6 (\S+) prefixlen (\d+)", text, re.M):
+        try:
+            bits = int(prefix)
+            address = word.split("%")[0]
+            found.add(ipaddress.ip_network(f"{address}/{bits if bits >= _LINK_MIN_PREFIX[6] else 128}", strict=False))
+        except ValueError:
+            continue
+    return frozenset(found)
+
+
+def own_networks() -> frozenset:
+    """#1306 review: this Mac's addresses and the networks on its links, from ifconfig, cached for a minute."""
+    return _networks(_ifconfig())
 
 
 def _private(address: str) -> bool:

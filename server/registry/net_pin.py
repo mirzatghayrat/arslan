@@ -118,6 +118,22 @@ def _is_non_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return (not ip.is_global) or ip.is_multicast
 
 
+def _on_this_mac(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """#1306 max review: one of this Mac's own addresses, or on one of its links (`sandbox_proxy.own_networks`). A global
+    address of this Mac's passes `_is_non_public` (it is global unicast), and a server bound to `::` or 0.0.0.0 answers
+    on it: measured, `pinned_get` to this Mac's temporary en0 IPv6 address reached a local listener. Its link's other
+    hosts are the LAN. An IPv4 inside a v4-mapped or NAT64 address is judged as itself."""
+    from server.services import sandbox_proxy          # here, not at the top: sandbox_proxy imports this module
+    candidates = [ip]
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            candidates.append(ip.ipv4_mapped)
+        elif ip in _V6_NAT64_WKP:
+            candidates.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    nets = sandbox_proxy.own_networks()
+    return any(c in n for c in candidates for n in nets if n.version == c.version)
+
+
 _V6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
 _V6_NAT64_WKP = ipaddress.ip_network("64:ff9b::/96")
 
@@ -406,7 +422,7 @@ def _resolve_pinned(url: str, *, allow_host: str | None = None,
 
     pinned = None
     for ip in ips:
-        if not exempt and _is_non_public(ip):
+        if not exempt and (_is_non_public(ip) or _on_this_mac(ip)):
             raise _BlockedHost(f"{host} resolves to a private or internal address")
         if pinned is None:
             pinned = str(ip)
@@ -452,7 +468,8 @@ def _judge_proxied_name(url: str) -> None:
         if _is_local_name(canon):
             raise _BlockedHost(f"{host} is a local network name")
         return
-    if _is_non_public(_plain_literal(host, canon)):
+    literal = _plain_literal(host, canon)
+    if _is_non_public(literal) or _on_this_mac(literal):
         raise _BlockedHost(f"{host} is a private or internal address")
 
 
