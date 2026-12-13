@@ -337,7 +337,8 @@ async def test_the_link_check_reads_an_edited_file_back_masked(home):
 
 
 def test_one_predicate_for_reads_and_writes(home):
-    """`CredentialList` (a search's, read once) answers as `_credential` (the write card's) on every row."""
+    """`CredentialList` (a search's, read once) answers as `_secret_file` (the read side of the write card's
+    `_credential`, the same identity machinery) on every row; the write-only names aren't masked."""
     (home / ".zshrc").write_text("export A=1\n")                     # on the list by name only (protected_home_name)
     (home / "Library/LaunchAgents").mkdir(parents=True)
     (home / "Library/LaunchAgents/x.plist").write_text("<plist/>\n")
@@ -345,10 +346,33 @@ def test_one_predicate_for_reads_and_writes(home):
     rows = [*FILES, *REFUSED, ".aws/photo.png", "proj", ".ssh", "Library/LaunchAgents/x.plist", ".zshrc", "nope/new.txt"]
     for rel in rows:
         path = home / rel
-        expected = workspace_paths.is_env_name(path.name) or workspace_paths._credential(path)
+        expected = workspace_paths.is_env_name(path.name) or workspace_paths._secret_file(path)
         assert creds.masked(path) == expected == workspace_paths.masked(path), rel
-    assert all(workspace_paths.masked(home / rel) for rel in (".npmrc", ".zshrc", "Library/LaunchAgents/x.plist"))
-    assert not workspace_paths.masked(home / "proj/notes.md")
+    assert workspace_paths.masked(home / ".npmrc") and workspace_paths.masked(home / ".aws/credentials")
+    for rel in (".zshrc", "Library/LaunchAgents/x.plist", "proj/notes.md"):
+        assert not workspace_paths.masked(home / rel), rel
+        assert workspace_paths._credential(home / rel) == (rel != "proj/notes.md")    # the write card still holds them
+
+
+#: Files on #1131's write list that aren't credentials: read exactly as on main (whole, plain text), with home as the
+#: working folder. This test passes on main too; that is its point (the coordinator's ruling on audit property 2).
+NOT_CREDENTIALS = {
+    ".zshrc": "export PATH=$HOME/bin:$PATH\nalias ll='ls -la'\n",
+    "Library/LaunchAgents/x.plist": "<?xml version=\"1.0\"?>\n<plist><dict><key>Label</key></dict></plist>\n",
+    ".claude/CLAUDE.md": "# My rules\nUse tabs for indentation.\n",
+    ".claude/skills/demo/SKILL.md": "---\nname: demo\n---\nDo the demo thing.\n",
+}
+
+
+@pytest.mark.parametrize("rel", NOT_CREDENTIALS)
+async def test_run_later_and_settings_files_read_exactly_as_on_main(home, rel):
+    (home / rel).parent.mkdir(parents=True, exist_ok=True)
+    (home / rel).write_text(NOT_CREDENTIALS[rel])
+    out = await _read(home / rel)
+    assert out == {"ok": True, "path": "~/" + rel, "content": NOT_CREDENTIALS[rel], "truncated": False}
+    word = NOT_CREDENTIALS[rel].split()[1]
+    found = await _search(word, home / rel)
+    assert found["ok"] is True and found["matches"], (rel, found)
 
 
 async def test_ripgreps_finding_never_orders_a_masked_file(home, search_mode):

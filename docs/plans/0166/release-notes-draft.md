@@ -13,6 +13,15 @@ this into `docs/releases/v0.1.66.md`.
 
 ### Security fixes
 
+- **Credential files reach the model only with their values hidden (#1113).** With your home folder (or a folder
+  holding it) as the working folder, `read_file` returned `~/.npmrc`, `~/.netrc`, `~/.aws/credentials`, `~/.ssh/config`
+  and the like whole, though the sandbox closes them to commands, and `search_files` found text in them. Now these
+  files, and a project's `.env` and `.env.*` (which were refused), are shown with every value hidden except empty and
+  true/false-style ones; a file that isn't recognisable settings (a key without an extension, an image) shows only
+  its name and size. Search matches what is shown, an edit that would touch a hidden value is refused, and a value
+  hidden this way is replaced by `****` if it turns up in a later tool result. Commands outside the sandbox (and,
+  for a project's `.env`, any command) can still read these files. Key and certificate files (`id_rsa`, `*.pem`,
+  `*.key`…) stay refused. Shell startup files, launch agents and other AI tools' settings read whole, as before.
 - A command in the sandbox could read the secrets Arslan's server process was given in its environment, such as its
   secret key and access token when a source install or the shell that started it sets them, off the running server;
   and git and gh, which Arslan runs for the changes view, were given them too. The server process now overwrites them
@@ -306,12 +315,6 @@ this into `docs/releases/v0.1.66.md`.
   works, or set it as the Mac's proxy in System Settings (the port set there is closed to commands; a proxy app's
   other ports, and a proxy set only through an automatic proxy configuration file, are not). How to fix it
   is being decided (#1111).
-- With your home folder (or a folder holding it) as the working folder, Arslan's file tools can read credential
-  files its commands can't: `read_file` reads `~/.npmrc`, `~/.netrc`, `~/.aws/credentials`, `~/.ssh/config` and the
-  like, in every mode, with no card, and `search_files` finds text in those at the top of your home folder. An
-  image in such a folder is shown to Arslan as an image, as `read_file` now shows images (#1135). Files named like
-  keys (`id_rsa`, `*.pem`, `.env`) stay refused. Editing one asks on its own card first. Arslan's own data is refused. Meanwhile, use a project folder rather than your
-  whole home folder as the working folder. How to fix it is being decided (#1113).
 - Outside the sandbox, `rsync --delete` into a folder outside the working folder deletes files there with no card
   that says so: under Full access with no card at all, and under "Ask only when risky" once the conversation may
   run commands outside the sandbox. In the sandbox it can't. A separate `mv` of files out of such a folder isn't

@@ -1,8 +1,9 @@
 """#1113 (v0.1.66, the owner's decisions of 2026-12-13): the masked view of a credential file.
 
-A file on the credential list (`workspace_paths.masked`: the list the commands sandbox closes and a file tool's write
-asks a card for, `workspace_paths._credential`, plus a project's `.env` and `.env.*`) reaches the model only through
-this view. Every route that hands such a file's text to the model goes through it: read_file (offset and limit too),
+A file on the credential list (`workspace_paths.masked`: the user's secrets the commands sandbox closes, judged by the
+same identity machinery as #1131's write card, `workspace_paths._secret_file`, plus a project's `.env` and `.env.*`)
+reaches the model only through this view. Files that list holds for writes only (shell startup files, launch agents,
+other agents' settings and instructions) aren't credentials and read whole, as before. Every route that hands such a file's text to the model goes through it: read_file (offset and limit too),
 search_files (matched on the view), edit_file (matched on the view; an edit touching a hidden line is refused),
 write_file over such a file, and the link check that reads an edited file back (`tool_loop._read_saved`).
 

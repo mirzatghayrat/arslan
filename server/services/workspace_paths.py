@@ -120,13 +120,16 @@ def is_refused_name(name: str) -> bool:
 
 def masked(path: Path, *, secrets=None) -> bool:
     """#1113: whether the file tools give `path` (resolved) to the model only as its masked view
-    (`masked_view`): a project's `.env` or `.env.*` by name, or a credential or settings file on the commands' list,
-    by `_credential`, the one predicate a file tool's write asks its own card by (#1131). A path whose identity can't
-    be read counts as masked (closed)."""
+    (`masked_view`): a project's `.env` or `.env.*` by name, or one of the user's credential files
+    (`_secret_file`: the commands sandbox's list of the user's secrets, judged by the same identity machinery as
+    `_credential`'s, which #1131's write card uses). Not the files that list adds for writes only (shell startup
+    files, launch agents, other agents' settings and instructions such as ~/.claude/CLAUDE.md): they run things later,
+    they aren't credentials, and they read whole as on main (the coordinator's ruling on audit property 2). A path
+    whose identity can't be read counts as masked (closed)."""
     if is_env_name(path.name):
         return True
     try:
-        return _credential(path, secrets)
+        return _secret_file(path, secrets)
     except PathEscape:
         return True
 
@@ -138,38 +141,26 @@ def whitespace_keys(path: Path) -> bool:
 
 
 class CredentialList:
-    """#1113: `masked` for the many files of one search, with the commands' list read once (`user_secrets`, which
+    """#1113: `masked` for the many files of one search, with the user's secrets read once (`user_secrets`, which
     resolves every name, is too slow to read again per file) and each file's identity and its folders' read once. For a
-    file that exists this is `_credential`'s own test: a listed secret is among the file's folders by identity, or the
-    home folder is and the names below it are on `terminal_policy.protected_home_name`'s list; for one that doesn't,
-    `_credential` itself."""
+    file that exists this is `_secret_file`'s own test (`_within` by identity: a listed secret is among the file's
+    folders); for one that doesn't, `_secret_file` itself."""
 
     def __init__(self):
         from server.services import command_sandbox
         self.secrets = command_sandbox.user_secrets()
         self.ids = {found for secret in self.secrets if (found := _identity(secret)) is not None}
-        self.home = _identity(Path.home())
 
     def masked(self, path: Path) -> bool:
-        from server.services import terminal_policy
         if is_env_name(path.name):
             return True
         try:
-            chain = [(above, _identity(above)) for above in (path, *path.parents)]
-            if chain[0][1] is None:
-                return _credential(path, self.secrets)
+            chain = [_identity(above) for above in (path, *path.parents)]
+            if chain[0] is None:
+                return _secret_file(path, self.secrets)
         except PathEscape:
             return True
-        if any(found in self.ids for _, found in chain):
-            return True
-        if self.home is None:
-            return False
-        names: list[str] = []
-        for above, found in chain:
-            if found == self.home:
-                return terminal_policy.protected_home_name("/".join(_folded(reversed(names))))
-            names.append(above.name)
-        return False
+        return any(found in self.ids for found in chain)
 
 
 def resolve_in_workspace(user_path, ws_root: Path | None, *, for_write: bool = False,
@@ -369,14 +360,23 @@ def _refuse_run_later(path: Path, candidate: Path, root: Path, user_path, approv
         raise CredentialFile(user_path, path)
 
 
+def _secret_file(path: Path, secrets=None) -> bool:
+    """#1113: whether `path` is one of the user's credential files: at or inside a path the commands sandbox closes as
+    the user's secrets (`command_sandbox.user_secrets()`, real paths), judged by identity (`_within`: a link, another
+    letter case, NFD, /System/Volumes/Data's spelling). The read side of `_credential`, which adds the write-only
+    names."""
+    from server.services import command_sandbox
+    return any(_within(path, secret) for secret in (command_sandbox.user_secrets() if secrets is None else secrets))
+
+
 def _credential(path: Path, secrets=None) -> bool:
     """#1131: whether `path` is a credential or settings file: one the commands sandbox closes as the user's secrets
     (by real path), or at the home folder's top by the commands' own list (`terminal_policy.protected_home_name`). The home folder is found by identity among `path`'s ancestors (another
     letter case, NFD, /System/Volumes/Data's spelling); what follows it is folded (casefold, NFC) as written."""
-    from server.services import command_sandbox, terminal_policy
+    from server.services import terminal_policy
     # #1131 max review: the sandbox closes each user secret by its real path (`user_secrets()` resolves links), so a
     # write by that real name (~/.kube -> ~/dotfiles/kube, then ~/dotfiles/kube/config) is one too.
-    if any(_within(path, secret) for secret in (command_sandbox.user_secrets() if secrets is None else secrets)):
+    if _secret_file(path, secrets):
         return True
     home = _identity(Path.home())
     if home is None:

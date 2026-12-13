@@ -475,7 +475,7 @@ def _masked_note(path: Path, *, shown: bool) -> str:
         kind, readers = (f"{name} is a project's environment file",
                          "Commands, sandboxed ones included, can still read a project's .env")
     else:
-        kind, readers = (f"{name} is one of the user's credential or settings files",
+        kind, readers = (f"{name} is one of the user's credential files",
                          "Commands run outside the sandbox (after the user's yes on a card, or under Full access) can "
                          "still read it; sandboxed commands can't")
     if shown:
