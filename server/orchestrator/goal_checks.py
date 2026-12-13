@@ -330,8 +330,12 @@ async def run(request, state) -> HostChecks:
                 f"{rel} (the check's run didn't write it again)" for rel in missing), *kept))
         accepted = (*accepted, *settled)
         runs.append({"tool": "run_command", "args": {**args, "argv": list(check.argv)}, "result": result})
-        printed.append(f"{check.id} ({args['command'][:200]}): " + wrap_tool_output(json.dumps(
-            {key: str(result.get(key))[-2000:] for key in ("exit_code", "stdout", "stderr", "error")
-             if result.get(key) not in (None, "")}, ensure_ascii=False)))
+        # #1113: `_run_tool` returns the call as it ran (the tool-result gate scrubs only what leaves it; the verdict
+        # reads `runs` as it ran), and this goes to the worker's prompt, so the gate's replacement is made here.
+        from server.services import masked_view
+        shown = masked_view.scrub(result)
+        printed.append(f"{check.id} ({masked_view.scrub(args['command'])[:200]}): " + wrap_tool_output(json.dumps(
+            {key: str(shown.get(key))[-2000:] for key in ("exit_code", "stdout", "stderr", "error")
+             if shown.get(key) not in (None, "")}, ensure_ascii=False)))
     return HostChecks(runs=tuple(runs), accepted=accepted, printed="\n".join(printed),
                       unprotected=goal_mode.unprotected(goal.protected))

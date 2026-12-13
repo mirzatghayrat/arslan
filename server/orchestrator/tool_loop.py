@@ -171,12 +171,14 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     image_label = str(result.get("image_label") or tool_key)
     if "images" in result or "image_label" in result:
         result = {k: v for k, v in result.items() if k not in ("images", "image_label")}
-    # #1113: the one exit's gate. A value a credential file's masked view hid (`masked_view.remember`) is replaced
-    # wherever it turns up (a command that printed the file, an MCP server's echo) before anything below sees it: the
-    # model, the window, the phone's review, the trace, the kept long output. Best effort above a floor
-    # (`masked_view._too_common`); the masked view itself is the wall.
+    # #1113: the one exit's gate. A secret-shaped value a credential file's masked view hid in this conversation
+    # (`masked_view.remember`) is replaced wherever it turns up (a command that printed the file, an MCP server's
+    # echo) in what leaves here: the model's text, the window's frame, the phone's review, the trace, the run trace,
+    # the kept long output. Every check below (outside content, the web framing, the allowlist, the hints) and the
+    # caller read the call as it was, unscrubbed (max review of #1322: a scrubbed command lost its outside content).
+    # Best effort above a floor (`masked_view._secret_shaped`); the masked view itself is the wall.
     from server.services import masked_view
-    result, args = masked_view.scrub(result), masked_view.scrub(args)
+    shown_result, shown_args = masked_view.scrub(result), masked_view.scrub(args)
     web_feedback = _web_read_feedback(tool_key, args, result)
     if web_feedback is not None:
         result, raw_payload = web_feedback
@@ -191,27 +193,32 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
             # the full result on disk where read_file can page through it.
             from server.services import tool_outputs
             try:
-                saved = tool_outputs.save(raw_payload, label=tool_key)
+                saved = tool_outputs.save(masked_view.scrub(raw_payload), label=tool_key)
             except OSError:
                 saved = None
             raw_payload = tool_outputs.excerpt(raw_payload, saved, head=limits.head_chars, tail=limits.tail_chars)
     from server.orchestrator import turn_plan
     from server.services import tool_review
     emit({"type": "tool_result", "tool": tool_key, "ok": bool(result.get("ok")),
-          "summary": _summarize_result(result), "artifact": result.get("artifact"),
-          "artifacts": result.get("artifacts") or [],
+          "summary": _summarize_result(shown_result), "artifact": shown_result.get("artifact"),
+          "artifacts": shown_result.get("artifacts") or [],
           # The phone's quick review (mobile bridge): recorded with the step, never framed.
-          "review": tool_review.capture(tool_key, args, result),
+          "review": tool_review.capture(tool_key, shown_args, shown_result),
           # v0.1.66 plan card: an accepted plan, whole, for the window's live list (args_summary is cut at 200).
           # The Bridge reads only `tool` and `args_summary` from these frames, so the phone is unchanged.
           **({"plan": turn_plan.items_of(args)} if tool_key == "update_plan" and result.get("ok") else {})})
-    traced = {"tool": tool_key, "args": args, "result": result}
-    tool_trace.append(traced)
-    run_trace.record(tool=tool_key, args=args, result=result,
-                      ok=bool(result.get("ok")), error=result.get("error"), ms=None)
     from server.orchestrator import untrusted as _untrusted
-    framed = (raw_payload if result.get("external") is False else wrap_external(raw_payload)
-              if _untrusted.from_the_web(tool_key, args, result) else _untrusted.wrap_tool_output(raw_payload))
+    outside = result.get("external") is True or _untrusted.counts_as_external(tool_key, args, result)
+    if outside and shown_result.get("external") is not True:
+        # the trace's readers (turn_tools) judge outside content again from the call; this one was, as it ran
+        shown_result = {**shown_result, "external": True}
+    traced = {"tool": tool_key, "args": shown_args, "result": shown_result}
+    tool_trace.append(traced)
+    run_trace.record(tool=tool_key, args=shown_args, result=shown_result,
+                      ok=bool(result.get("ok")), error=shown_result.get("error"), ms=None)
+    shown_payload = masked_view.scrub(raw_payload)
+    framed = (shown_payload if result.get("external") is False else wrap_external(shown_payload)
+              if _untrusted.from_the_web(tool_key, args, result) else _untrusted.wrap_tool_output(shown_payload))
     # T1: what the model was shown, framed as it was shown, for the next turns' history (turn_tools.results). Text only:
     # a screenshot goes to the model with this result and nowhere else.
     traced["sent"] = framed

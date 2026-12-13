@@ -506,7 +506,7 @@ async def _post(task: Task, note: str) -> None:
     # #1113: this message goes into the conversation (the model, the window, the phone) by its own path, not through
     # the tool-result gate, so the gate's replacement is made here (`masked_view.scrub`). The log file itself is local;
     # the model reads it only through background_status, whose result passes the gate.
-    tail = masked_view.scrub(task.log.tail_text())
+    tail = masked_view.scrub(task.log.tail_text(), conversation=task.conversation_id or None)
     shown = f"{note}\n\n```\n{tail}\n```" if tail else note
     if _online(task):
         # Review round 1: framed as a job's result is (S64-0b), so a later turn, and a summary folding it, count it

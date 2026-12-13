@@ -45,7 +45,10 @@ _KEY_COLON = re.compile(r"^(?P<lead>[ \t]*(?:-[ \t]+)?)(?P<key>\"[^\"\n]{1,100}\
                         r"|[A-Za-z0-9_.\-]{1,100})(?P<sep>[ \t]*:(?:[ \t]+|$))(?P<value>.*?)[ \t]*$")
 # `Keyword value` (ssh config, .netrc): only for those files (`whitespace_keys`), never for prose
 _KEY_SPACE = re.compile(r"^(?P<lead>[ \t]*)(?P<key>[A-Za-z][A-Za-z0-9_\-]{0,39})(?P<sep>[ \t]+)(?P<value>\S.*?)[ \t]*$")
-_BLOCK = re.compile(r"^[|>][+-]?[0-9]?$")
+# YAML block scalars: `|`, `>-`, `|2`, `|2-`, `>+1`, with an optional comment
+_BLOCK = re.compile(r"^[|>](?:[+-]?[1-9]?|[1-9][+-])(?:[ \t]+#.*)?$")
+# `scheme://userinfo@host…` on a line of its own: the userinfo is hidden
+_USERINFO = re.compile(r"^(?P<lead>[ \t]*)(?P<scheme>[A-Za-z][A-Za-z0-9+.\-]*://)(?P<info>[^@/\s]+)@(?P<rest>\S*)$")
 _OPENERS = frozenset({"{", "[", "{}", "[]", "{,", "[,", "{},", "[],"})
 _RUN = re.compile(r"[A-Za-z0-9]+")
 
@@ -64,6 +67,8 @@ class View:
     lines: tuple[Line, ...] | None
     values: tuple[str, ...] = ()
     whitespace_keys: bool = False
+    #: A quote or a block is still open at the text's end (it would run on into whatever follows).
+    open_at_end: bool = False
 
     @property
     def text(self) -> str | None:
@@ -78,10 +83,14 @@ def _key_ok(key: str) -> bool:
     """A key is shown only when it reads as a name: no `user@` part, and no run of letters and digits long or mixed
     enough to be a token (a line keyed by one is hidden whole). Shape only ever hides more here, never shows more."""
     bare = key[1:-1] if key[:1] in "\"'" else key
-    if "@" in bare[1:]:
+    if "@" in bare[1:] or "://" in bare:
         return False
     for run in _RUN.findall(bare):
         if len(run) >= 24 or (len(run) >= 16 and any(c.isdigit() for c in run) and any(c.isalpha() for c in run)):
+            return False
+        # a base64-ish run: upper and lower case and digits (max review of #1322, P3: `RkFLRTEzMjI=` was shown)
+        if len(run) >= 8 and any(c.isupper() for c in run) and any(c.islower() for c in run) \
+                and any(c.isdigit() for c in run):
             return False
     return True
 
@@ -116,7 +125,7 @@ def _opens(value: str) -> str | None:
     return None
 
 
-def mask(text: str, *, whitespace_keys: bool = False) -> View:
+def mask(text: str, *, whitespace_keys: bool = False, any_format: bool = False) -> View:
     """The view of `text`, a credential file's whole text. `whitespace_keys`: the file is an ssh config or a .netrc,
     whose lines are `Keyword value`."""
     lines: list[Line] = []
@@ -147,8 +156,12 @@ def mask(text: str, *, whitespace_keys: bool = False) -> View:
         if line is None:
             if not stripped:
                 line = Line(offset, real, real, False)
-            elif _STRUCTURAL.match(stripped) or _SECTION.match(body):
+            elif _STRUCTURAL.match(stripped) or (_SECTION.match(body) and _key_ok(stripped.strip("[] \t"))):
                 line, parsed = Line(offset, real, real, False), parsed + 1
+            elif found := _USERINFO.match(body):
+                line, parsed = Line(offset, real, found["lead"] + found["scheme"] + HIDDEN + "@" + found["rest"] + end,
+                                    True), parsed + 1
+                values.append(found["info"])
             else:
                 match = None
                 for rule in (_KEY_EQ, _KEY_COLON, *((_KEY_SPACE,) if whitespace_keys else ())):
@@ -178,9 +191,19 @@ def mask(text: str, *, whitespace_keys: bool = False) -> View:
                             state = ("quote", opened)
         lines.append(line)
         offset += len(real)
-    if other > parsed:            # mostly lines that aren't settings: not a format this reads, so nothing is shown
-        return View(None, tuple(values), whitespace_keys)
-    return View(tuple(lines), tuple(values), whitespace_keys)
+    content = [n for n, line in enumerate(lines) if line.real.strip()]
+    if len(content) == 1 and not lines[content[0]].hidden:
+        # a file of one line that holds no value (a bare token, `RkFLRTEzMjI=`, a word): hidden whole, whatever its shape
+        only = lines[content[0]]
+        bare = only.real.strip()
+        if bare.endswith(("=", ":")) or not re.search(r"[=:]", bare):
+            body = only.real.rstrip("\r\n")
+            indent = body[:len(body) - len(body.lstrip(" \t"))]
+            lines[content[0]] = Line(only.start, only.real, indent + HIDDEN_LINE + only.real[len(body):], True)
+            values.append(bare)
+    if other > parsed and not any_format:  # mostly lines that aren't settings: not a format this reads, so nothing shown
+        return View(None, tuple(values), whitespace_keys, state is not None)
+    return View(tuple(lines), tuple(values), whitespace_keys, state is not None)
 
 
 def edit(view: View, real: str, old: str, new: str) -> tuple[str, int] | str:
@@ -220,6 +243,30 @@ def edit(view: View, real: str, old: str, new: str) -> tuple[str, int] | str:
                 "hidden; the edit is refused")
     moved = len(new) - (real_end - real_begin)
     by_start = {line.start: line for line in after.lines}
+    # #1113 (max review of #1322, P3): every line outside the edited lines comes out as it was, hidden or shown, and the
+    # edited lines read as they would on their own. Otherwise how the new text parses would tell something hidden (an
+    # inserted `Q="` above a hidden comment: whether that comment holds a `"` shows in the lines after it).
+    touched = [line for line in view.lines
+               if line.start < real_end and real_begin < line.start + len(line.real) or line.start == real_begin]
+    region_start = touched[0].start if touched else real_begin
+    region_end = (touched[-1].start + len(touched[-1].real) if touched else real_end) + moved
+    for line in view.lines:
+        if line.start + len(line.real) <= region_start or line.start >= region_end - moved:
+            kept = by_start.get(line.start if line.start < region_start else line.start + moved)
+            if kept is None or (kept.real, kept.shown, kept.hidden) != (line.real, line.shown, line.hidden):
+                return ("after this edit the file's other lines would read differently (a quote or a block it opens "
+                        "would run on into them), which could tell what a hidden value holds; the edit is refused. "
+                        "Close any quote or block on the lines you change")
+    alone_view = mask(updated[region_start:region_end], whitespace_keys=view.whitespace_keys, any_format=True)
+    if alone_view.open_at_end:
+        return ("the lines this edit writes leave a quote or a block open, which would run on into the lines after "
+                "them (and could tell what a hidden one holds); the edit is refused. Close it on the lines you change")
+    alone = alone_view.lines or ()
+    inside = [line for line in after.lines if region_start <= line.start < region_end]
+    if [(x.shown, x.hidden) for x in inside] != [(x.shown, x.hidden) for x in alone]:
+        return ("after this edit the lines you changed would read differently from how they read on their own (a "
+                "hidden line before them leaves a quote or a block open), which could tell what it holds; the edit is "
+                "refused")
     for line in view.lines:
         if not line.hidden:
             continue
@@ -239,53 +286,80 @@ def mask_file(text: str, *, whitespace_keys: bool) -> View:
 
 # ── The tool-result gate: the exact values the masked view hid (the audit's property 10) ──────────────────────────
 
-#: The most forms kept; the oldest go first. In memory only: a restart forgets them (no file ever holds them).
+#: The most forms kept per conversation; the oldest go first. In memory only: a restart forgets them (no file ever holds
+#: them). Kept per conversation (`tool_outputs.conversation`, the turn's), so a value read in one conversation never
+#: changes another's output.
 MAX_FORMS = 4096
-_forms: dict[str, None] = {}
+MIN_SECRET = 12
+_forms: dict[str | None, dict[str, None]] = {}
 _lock = threading.Lock()
-_DOMAIN = re.compile(r"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
+_PIECES = re.compile(r"[\s\"'`,;()<>\[\]{}]+")
+_PARTS = re.compile(r"[:@/?&=#|]+")
+_NUMERIC = re.compile(r"^[\d.:+\-_TZ ]+$")
+_VERSION = re.compile(r"^v?\d+\.\d+")
 
 
-def _too_common(value: str) -> bool:
-    """A value the gate leaves alone, since replacing it everywhere would garble ordinary output; the masked view still
-    hides it: a host name alone (`github.com`), a file path, a number under 8 digits. `secret_forms`' own floor (under
-    4 characters, a true/false word) applies on top. The gate is against accident; the masked view is the wall."""
-    return bool(_DOMAIN.match(value)) or value.startswith(("/", "~/")) or (value.isdigit() and len(value) < 8)
+def _secret_shaped(piece: str) -> bool:
+    """Whether the gate keeps `piece`: at least `MIN_SECRET` characters, with letters and digits, or letters of both
+    cases and a symbol (three kinds of character in all), and not a date, a number, a version, a path or a URL
+    (its parts are judged one by one). So a plain word, a
+    host name, `localhost`, an IP address, a URL's scheme, a path or a number is never kept, and ordinary output (a
+    project's code, a command's text) is never garbled by a value an ordinary config happened to hold (max review of
+    #1322, P1). The masked view still hides every value; the gate is against accident, not the wall. Its limit: a
+    shorter or one-kind secret (an 11-character password, a long all-letters word used as one) is not replaced when a
+    command prints it."""
+    if (len(piece) < MIN_SECRET or _NUMERIC.match(piece) or _VERSION.match(piece) or "://" in piece
+            or piece.startswith(("/", "~/", "./", "../")) or "." in piece and not any(c.isdigit() for c in piece)):
+        return False
+    kinds = (any(c.islower() for c in piece), any(c.isupper() for c in piece), any(c.isdigit() for c in piece),
+             any(not c.isalnum() for c in piece))
+    letters = kinds[0] or kinds[1]
+    return letters and (kinds[2] or sum(kinds) >= 3)
 
 
-def remember(values) -> None:
-    """Keep the forms in which these hidden values could turn up (`spawn_env.secret_forms`: as written and URL-encoded
-    three ways), for `scrub`. A value with spaces in it (a whole hidden line) is kept as written, and each word of it
-    that is 8 characters or more and not only letters is kept on its own too."""
-    single: dict[str, str] = {}
-    whole: list[str] = []
-    for value in values:
-        value = value.strip()
-        if not value:
-            continue
-        if any(ch.isspace() for ch in value):
-            whole.append(value)
-            for word in value.split():
-                if len(word) >= 8 and not word.isalpha() and not _too_common(word):
-                    single[str(len(single))] = word
-        elif not _too_common(value):
-            single[str(len(single))] = value
-    forms = spawn_env.secret_forms({"env": single}) + [v for v in whole if len(v) >= 4]
-    if not forms:
+def _pieces(value: str) -> list[str]:
+    """The secret-shaped pieces of one hidden value: the value itself, its words, and each word's parts between `:@/?&=`
+    (a URL's password, a `user:token` pair), when they are secret-shaped."""
+    found: dict[str, None] = {}
+    for word in [value.strip(), *_PIECES.split(value)]:
+        for piece in (word, *_PARTS.split(word)):
+            piece = piece.strip()
+            if piece and _secret_shaped(piece):
+                found[piece] = None
+    return list(found)
+
+
+def _conversation(conversation: str | None) -> str | None:
+    if conversation is not None:
+        return conversation
+    from server.services import tool_outputs
+    return tool_outputs.conversation.get()
+
+
+def remember(values, *, conversation: str | None = None) -> None:
+    """Keep, for this conversation (the turn's unless named), the forms in which the secret-shaped parts of these hidden
+    values could turn up (`spawn_env.secret_forms`: as written and URL-encoded three ways), for `scrub`."""
+    single = {str(n): piece for n, piece in enumerate(p for value in values for p in _pieces(str(value)))}
+    if not single:
         return
+    forms = spawn_env.secret_forms({"env": single})
+    key = _conversation(conversation)
     with _lock:
+        kept = _forms.setdefault(key, {})
         for form in forms:
-            _forms.pop(form, None)
-            _forms[form] = None
-        while len(_forms) > MAX_FORMS:
-            _forms.pop(next(iter(_forms)))
+            kept.pop(form, None)
+            kept[form] = None
+        while len(kept) > MAX_FORMS:
+            kept.pop(next(iter(kept)))
 
 
-def scrub(value):
-    """`value` (a tool result, its arguments, a text: dicts, lists, strings) with every remembered form replaced by
-    `****` (`spawn_env.mask`)."""
+def scrub(value, *, conversation: str | None = None):
+    """`value` (a tool result, its arguments, a text: dicts, lists, strings) with every form remembered in this
+    conversation (the turn's unless named) replaced by `****` (`spawn_env.mask`). Only for what is shown or kept: every
+    check reads the call as it ran."""
+    key = _conversation(conversation)
     with _lock:
-        forms = sorted(_forms, key=len, reverse=True)
+        forms = sorted(_forms.get(key, ()), key=len, reverse=True)
     if not forms:
         return value
 

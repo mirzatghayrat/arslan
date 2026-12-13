@@ -118,18 +118,23 @@ def is_refused_name(name: str) -> bool:
     return is_secret_name(name) and not is_env_name(name)
 
 
-def masked(path: Path, *, secrets=None) -> bool:
+def masked(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
     """#1113: whether the file tools give `path` (resolved) to the model only as its masked view
     (`masked_view`): a project's `.env` or `.env.*` by name, or one of the user's credential files
     (`_secret_file`: the commands sandbox's list of the user's secrets, judged by the same identity machinery as
     `_credential`'s, which #1131's write card uses). Not the files that list adds for writes only (shell startup
     files, launch agents, other agents' settings and instructions such as ~/.claude/CLAUDE.md): they run things later,
-    they aren't credentials, and they read whole as on main (the coordinator's ruling on audit property 2). A path
-    whose identity can't be read counts as masked (closed)."""
-    if is_env_name(path.name):
+    they aren't credentials, and they read whole as on main (the coordinator's ruling on audit property 2). Judged on
+    the path as resolved and, when given, as asked (`asked`, absolute, links not followed: `~/.kube/config` that links
+    out of ~/.kube is still in ~/.kube). A path whose identity can't be read counts as masked (closed)."""
+    if is_env_name(path.name) or (asked is not None and is_env_name(asked.name)):
         return True
     try:
-        return _secret_file(path, secrets)
+        if secrets is None:
+            from server.services import command_sandbox
+            secrets = command_sandbox.user_secrets()
+        identities = _secret_identities(secrets)
+        return any(_secret_file(p, secrets, identities) for p in (path, *((asked,) if asked is not None else ())))
     except PathEscape:
         return True
 
@@ -150,6 +155,7 @@ class CredentialList:
         from server.services import command_sandbox
         self.secrets = command_sandbox.user_secrets()
         self.ids = {found for secret in self.secrets if (found := _identity(secret)) is not None}
+        self.identities = _secret_identities(self.secrets)
 
     def masked(self, path: Path) -> bool:
         if is_env_name(path.name):
@@ -157,10 +163,10 @@ class CredentialList:
         try:
             chain = [_identity(above) for above in (path, *path.parents)]
             if chain[0] is None:
-                return _secret_file(path, self.secrets)
+                return _secret_file(path, self.secrets, self.identities)
         except PathEscape:
             return True
-        return any(found in self.ids for found in chain)
+        return any(found in self.ids for found in chain) or chain[0] in self.identities
 
 
 def resolve_in_workspace(user_path, ws_root: Path | None, *, for_write: bool = False,
@@ -221,6 +227,19 @@ def _home_expanded(raw: str) -> Path:
     if raw == "~" or raw.startswith("~/"):
         return _home() / raw[2:].lstrip("/")          # `~//etc/x` is ~/etc/x, as expanduser reads it
     return Path(raw)
+
+
+def as_asked(user_path, base: Path | None) -> Path | None:
+    """#1113: the path the model asked for, absolute, its links not followed (`..` taken by name), for `masked`'s
+    as-asked test; None when it can't be made absolute."""
+    if not isinstance(user_path, str) or not user_path.strip():
+        return None
+    raw = _home_expanded(user_path.strip())
+    if not raw.is_absolute():
+        if base is None:
+            return None
+        raw = base / raw
+    return Path(os.path.normpath(raw))
 
 
 def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
@@ -360,13 +379,75 @@ def _refuse_run_later(path: Path, candidate: Path, root: Path, user_path, approv
         raise CredentialFile(user_path, path)
 
 
-def _secret_file(path: Path, secrets=None) -> bool:
+#: The most entries `_secret_identities` reads; past it the rest of the listed folders' files are judged only by where
+#: they are (`_within`), not also by what links to them. Bounded so a large listed folder can't slow every read.
+SECRET_SCAN_CAP = 4096
+
+
+def _secret_identities(secrets) -> frozenset[tuple[int, int]]:
+    """The identities `(st_dev, st_ino)` of every file at or inside a listed secret, links followed: so a file a listed
+    one links to (`~/.kube/config -> ~/Downloads/k3s.yaml`, a stow farm) or that shares its inode (a hard link into
+    ~/.aws) is a credential file under any name (max review of #1322, P2). Not the folders under ~/Library on the list
+    (browser profiles, keychains, Safari, cookies: large, and not settings a file tool would show), which are judged
+    only by where they are. At most `SECRET_SCAN_CAP` entries."""
+    found: set[tuple[int, int]] = set()
+    library = Path.home().resolve() / "Library"
+    budget = SECRET_SCAN_CAP
+    for secret in secrets:
+        if budget <= 0:
+            break
+        if secret == library or library in secret.parents:
+            continue
+        try:
+            st = os.stat(secret)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            found.add((st.st_dev, st.st_ino))
+            budget -= 1
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            continue
+        seen_dirs = {(st.st_dev, st.st_ino)}
+        for top, dirs, files in os.walk(secret, followlinks=True):
+            kept = []
+            for name in dirs:
+                try:
+                    inner = os.stat(os.path.join(top, name))
+                except OSError:
+                    continue
+                if (inner.st_dev, inner.st_ino) not in seen_dirs:      # a link loop is walked once
+                    seen_dirs.add((inner.st_dev, inner.st_ino))
+                    kept.append(name)
+            dirs[:] = kept
+            for name in files:
+                budget -= 1
+                if budget <= 0:
+                    break
+                try:
+                    inner = os.stat(os.path.join(top, name))
+                except OSError:
+                    continue
+                if stat.S_ISREG(inner.st_mode):
+                    found.add((inner.st_dev, inner.st_ino))
+            if budget <= 0:
+                break
+    return frozenset(found)
+
+
+def _secret_file(path: Path, secrets=None, identities=None) -> bool:
     """#1113: whether `path` is one of the user's credential files: at or inside a path the commands sandbox closes as
     the user's secrets (`command_sandbox.user_secrets()`, real paths), judged by identity (`_within`: a link, another
-    letter case, NFD, /System/Volumes/Data's spelling). The read side of `_credential`, which adds the write-only
-    names."""
+    letter case, NFD, /System/Volumes/Data's spelling), or a file one of them is a link or hard link to
+    (`_secret_identities`). The read side of `_credential`, which adds the write-only names."""
     from server.services import command_sandbox
-    return any(_within(path, secret) for secret in (command_sandbox.user_secrets() if secrets is None else secrets))
+    secrets = command_sandbox.user_secrets() if secrets is None else secrets
+    if any(_within(path, secret) for secret in secrets):
+        return True
+    st = _stat(path)
+    if st is None or not stat.S_ISREG(st.st_mode):
+        return False
+    return (st.st_dev, st.st_ino) in (_secret_identities(secrets) if identities is None else identities)
 
 
 def _credential(path: Path, secrets=None) -> bool:

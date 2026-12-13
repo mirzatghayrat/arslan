@@ -461,10 +461,12 @@ def _masked_of(data: bytes, path: Path) -> masked_view.View:
     return masked_view.mask_file(text, whitespace_keys=workspace_paths.whitespace_keys(path))
 
 
-def _hidden(path: Path, asked) -> bool:
-    """#1113: whether a file tool gives `path` (resolved) only as its masked view: by `workspace_paths.masked`, or by the
-    name it was asked for (a link named `.env` that leads to a file named otherwise is still a .env)."""
-    return workspace_paths.masked(path) or (isinstance(asked, str) and workspace_paths.is_env_name(Path(asked).name))
+def _hidden(path: Path, asked, base: Path | None) -> bool:
+    """#1113: whether a file tool gives `path` (resolved) only as its masked view: by `workspace_paths.masked`, on the
+    path as resolved and as asked (a link named `.env` that leads to a file named otherwise is still a .env;
+    `~/.aws/credentials` that links out of ~/.aws is still a credential file)."""
+    return (workspace_paths.masked(path, asked=workspace_paths.as_asked(asked, base))
+            or (isinstance(asked, str) and workspace_paths.is_env_name(Path(asked).name)))
 
 
 def _masked_note(path: Path, *, shown: bool) -> str:
@@ -522,7 +524,7 @@ class ReadFileExecutor:
             return {"ok": False, "error": f"file not found: {_home_rel(path)}"}
         _touch_rules(path)
         rel = _home_rel(path)
-        hide = _hidden(path, args.get("path"))          # #1113: a credential file is read as its masked view
+        hide = _hidden(path, args.get("path"), ws)      # #1113: a credential file is read as its masked view
         try:
             # #1131 max review: no check-then-read race (a folder on the way swapped for a link after the check). #1135:
             # every read after the check goes through that one open file: the sniff, the size (its fstat), the image
@@ -1042,7 +1044,7 @@ class WriteFileExecutor:
     async def _write(self, root: Path, pin: root_pin.Pin, path: Path, content: str,
                      approved: Path | None, walk: Path | None = None, other_app: Path | None = None,
                      asked=None) -> dict:
-        hide = _hidden(path, asked)
+        hide = _hidden(path, asked, root)
         if hide and (refused := _overwrites_hidden(pin, path, root)) is not None:
             return refused
         # 0.1.63 S3: the run's first change saves the folder first, before any folder is made.
@@ -1133,7 +1135,7 @@ class EditFileExecutor:
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
         text = data.decode("utf-8", errors="replace")
-        hide = _hidden(path, asked)
+        hide = _hidden(path, asked, root)
         if hide:
             # #1113: matched on the masked view only; touching a hidden line is refused, never merged back
             done = masked_view.edit(_masked_of(data, path), text, old, new)
