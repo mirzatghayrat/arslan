@@ -8,6 +8,7 @@ decision of 2026-12-12: `outside_delete`), never the shell's `rm`. Arslan's own 
 (the root folder, a folder directly in it, a volume, home, the working folder and the folders above it) stay refused.
 """
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -917,8 +918,12 @@ def test_b_the_card_line_counts_and_cuts(tree):
     work, outside = tree
     for k in range(13):
         (outside / f"n{k:02d}").write_text("x")
-    plan = od.resolve("rm -f " + " ".join(f"{outside}/n{k:02d}" for k in range(13)), work, [work])
+    plan = od.resolve("rm -f " + " ".join(f"{outside}/n{k:02d}" for k in range(6)), work, [work])
     line = od.card_line(plan)
+    assert "6 items" in line and "more" not in line and "n00" in line and "n05" in line
+    # the cut itself, for a list no card is shown for now (more than `CARD_ENTRIES` is refused by `resolve`)
+    many = od.Plan("rm", False, True, False, tuple(od.Entry(f"/x/n{k:02d}", (), (0, k), False) for k in range(13)))
+    line = od.card_line(many)
     assert "13 items" in line and "and 3 more" in line and "n00" in line and "n12" not in line
 
 
@@ -1213,3 +1218,75 @@ def test_p3_2_the_working_folder_reached_through_a_link_is_not_translated(tree, 
     (tmp_path / "w").symlink_to(work)
     assert "delete-outside" in tp.ask_rules(f"rm -rf {tmp_path}/w/sub/old", cwd=work, outside=outside)
     assert "delete-outside" not in tp.ask_rules(f"rm -rf {work}/sub/old", cwd=work, outside=outside)
+
+
+# ── delta max review of b18eb018c: links judged by identity, and a card names every entry ─────────────────────────
+
+_MAC = pytest.mark.skipif(sys.platform != "darwin", reason="macOS's case-blind disk and its Data volume spellings")
+
+
+def _respell(path: Path, how: str) -> str:
+    text = str(path)
+    if how == "upper-private":
+        return text.replace("/private/", "/PRIVATE/", 1)
+    if how == "upper-tmp":
+        return text.replace("/private/tmp/", "/private/TMP/", 1).replace("/private/var/", "/private/VAR/", 1)
+    if how == "data":
+        return "/System/Volumes/Data" + text
+    return text
+
+
+@_MAC
+@pytest.mark.parametrize("how", ["upper-private", "upper-tmp", "data"])
+def test_delta_a_link_in_tmp_by_any_spelling_is_refused(planted, how):
+    work, outside, folder = planted
+    shared = command_sandbox.shared_tmp()[0].path
+    line = f"rm -rf {_respell(Path(os.path.realpath(folder)), how)}/c/victim"
+    assert dt.reach(line, work, (), (shared,)).critical != (), line
+    with pytest.raises(od.Refused):
+        od.resolve(line, work, [work, Path(shared)])
+    assert (outside / "victim").exists()
+
+
+@_MAC
+@pytest.mark.parametrize("how", ["upper-private", "upper-tmp", "data", "dotdot"])
+def test_delta_a_link_in_the_working_folder_by_any_spelling_is_refused(tree, how):
+    work, outside = tree
+    real = Path(os.path.realpath(work))
+    line = (f"rm -rf ../{real.name.upper()}/link/victim" if how == "dotdot"
+            else f"rm -rf {_respell(real, how)}/link/victim")
+    assert dt.reach(line, work).critical != (), line
+    with pytest.raises(od.Refused):
+        od.resolve(line, work, [work])
+
+
+def test_delta_a_card_names_every_entry_so_more_than_it_shows_is_refused(tree):
+    """The Mac card shows `TOUCHES_MAX` targets and the phone the card line's first `SHOWN`: a line naming more than
+    the smaller is refused, so no entry is deleted that the card didn't name."""
+    work, outside = tree
+    for i in range(11):
+        (outside / f"f{i}").write_text("x")
+    ok = od.resolve("rm -f " + " ".join(f"{outside}/f{i}" for i in range(od.CARD_ENTRIES)), work, [work])
+    assert len(ok.entries) == od.CARD_ENTRIES
+    for n in (od.CARD_ENTRIES + 1, 11):
+        with pytest.raises(od.Refused, match="more than"):
+            od.resolve("rm -f " + " ".join(f"{outside}/f{i}" for i in range(n)), work, [work])
+
+
+def test_delta_the_card_limit_is_what_the_mac_card_shows():
+    """A guard on the two numbers that must agree: the Mac card's `TOUCHES_MAX` and the server's `CARD_ENTRIES`
+    (the phone's `SHOWN` is larger)."""
+    import re as _re
+    ts = (Path(__file__).resolve().parents[2] / "web/src/lib/commandRisk.ts").read_text()
+    assert int(_re.search(r"TOUCHES_MAX = (\d+)", ts).group(1)) == od.CARD_ENTRIES <= od.SHOWN
+
+
+@pytest.mark.parametrize("n", [7, 11])
+async def test_delta_through_the_gate_a_line_with_more_entries_than_the_card_shows_is_refused(monkeypatch, tree, n):
+    work, outside = tree
+    for i in range(n):
+        (outside / f"g{i}").write_text("x")
+    plan, asked = await _check(monkeypatch, work, "rm -f " + " ".join(f"{outside}/g{i}" for i in range(n)),
+                               sandbox_on=False)
+    assert asked == [] and plan["executed"] is False and "more than 6 entries" in plan["error"], plan
+    assert all((outside / f"g{i}").exists() for i in range(n))

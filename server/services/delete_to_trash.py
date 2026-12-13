@@ -1271,7 +1271,9 @@ def _swappable(line: str, root: Path | None, scratch) -> bool:
     parts = _plain_parts(line)
     if parts is None:
         return True
-    places = [p for p in (root, *scratch) if p is not None]
+    # delta max review of b18eb018c: by identity (`_under`), never by spelling: `/PRIVATE/tmp`, `/private/TMP` and
+    # `/System/Volumes/Data/private/tmp` are /tmp, and `../PROJ` the working folder, on the Mac's case-blind disk
+    place_ids = {i for i in (_id(p) for p in (root, *scratch) if p is not None) if i is not None}
 
     def through(text: str, tilde: bool, start: Path | None, *, whole: bool) -> Path | None:
         if tilde:
@@ -1291,7 +1293,7 @@ def _swappable(line: str, root: Path | None, scratch) -> bool:
                 continue
             if k == last and not whole:
                 break
-            if any(_within(here, p) for p in places):
+            if _under(here, place_ids):
                 return None
             here = Path(os.path.realpath(here / name))
         return here

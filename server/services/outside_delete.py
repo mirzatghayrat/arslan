@@ -28,8 +28,10 @@ from types import SimpleNamespace
 _PROGRAMS = frozenset({"rm", "rmdir", "unlink"})
 #: How many entries a card names before "and N more".
 SHOWN = 10
-#: The most entries one card may list (a longer line is refused, not listed in part).
-MAX_ENTRIES = 1000
+#: The most entries a delete card may name: every one must be on the card, and the Mac card shows `TOUCHES_MAX`
+#: (web/src/lib/commandRisk.ts, 6) targets, the phone the card line's first `SHOWN` (delta max review of b18eb018c:
+#: a seventh entry rode on "and 1 more"). A longer line is refused, with a note to delete in smaller groups.
+CARD_ENTRIES = 6
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -101,14 +103,16 @@ def _safe_id(path) -> tuple | None:
         return None
 
 
-def _link_in(folder: Path, places: list) -> Path | None:
-    """The first name on `folder`'s path, as written, that is a link sitting in one of `places` (real paths), or None.
-    Read as the kernel goes: each name in the real folder before it."""
+def _link_in(folder: Path, place_ids: set) -> Path | None:
+    """The first name on `folder`'s path, as written, that is a link sitting in one of the folders `place_ids` names
+    by identity (device, inode), or in a folder inside one, or None. Read as the kernel goes: each name in the real
+    folder before it. By identity (delta max review of b18eb018c): `realpath` keeps the spelling of names that aren't
+    links, so `/PRIVATE/tmp`, `/System/Volumes/Data/private/tmp` or the working folder in another case would miss a
+    comparison of paths. The root's own links (`/tmp`, `/var`, `/etc`) sit in `/`, which no sandboxed command writes."""
     here = Path("/")
     for part in folder.parts[1:]:
         nxt = here / part
-        real_here = os.path.realpath(here)
-        if os.path.islink(nxt) and any(real_here == p or real_here.startswith(p.rstrip("/") + "/") for p in places):
+        if os.path.islink(nxt) and _ancestor_ids(here) & place_ids:
             return nxt
         here = Path(os.path.realpath(nxt))
     return None
@@ -135,7 +139,6 @@ def resolve(line: str, cwd: Path, writable) -> Plan:
     holds_writable: set = set()
     for p in places:
         holds_writable |= _ancestor_ids(p)
-    real_places = [os.path.realpath(p) for p in places]
     entries, missing, refused, seen = [], [], [], set()
     for target in read.targets:
         path = Path(os.path.expanduser(target)) if target.startswith("~") else Path(target)
@@ -144,7 +147,7 @@ def resolve(line: str, cwd: Path, writable) -> Plan:
         # max review of 381d48d26 (P2-1): the path as written must not go through a link in a folder a sandboxed
         # command can write (it may be that command's link, re-pointed before the click); the checks below see only
         # the real path, past the link
-        planted = _link_in(path.parent, real_places)
+        planted = _link_in(path.parent, writable_ids)
         if planted is not None:
             refused.append(str(planted))
             continue
@@ -191,8 +194,9 @@ def resolve(line: str, cwd: Path, writable) -> Plan:
                 raise Refused("it is a critical path (the root folder, a folder directly in it, a volume, home, or "
                               "the working folder or a folder above it)", [str(path)])
             entries.append(Entry(str(path), chain, ident, stat.S_ISDIR(st.st_mode)))
-            if len(entries) > MAX_ENTRIES:
-                raise Refused(f"it names more than {MAX_ENTRIES} entries")
+            if len(entries) > CARD_ENTRIES:
+                raise Refused(f"it names more than {CARD_ENTRIES} entries, more than its card can show in full "
+                              f"(delete them in groups of up to {CARD_ENTRIES})")
     if refused:
         raise Refused("it goes into, or through, the working folder or a folder a sandboxed command can write, where "
                       "what is there may change before the click", refused)
