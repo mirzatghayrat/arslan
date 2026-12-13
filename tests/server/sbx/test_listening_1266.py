@@ -353,6 +353,28 @@ def test_every_way_arslan_learns_a_model_endpoint_records_its_loopback_port():
     assert locality.local_ports() == (1234, 4000, 8081, 8888, 11434)
 
 
+
+async def test_the_boot_pass_records_every_enabled_remote_mcp_servers_loopback_port(execution_db):
+    """#1274: MCP servers start concurrently at boot, so a stdio server with network could take an HTTP server's port
+    before that server's connect records it. The boot pass (before `_boot_mcp`) reads every enabled HTTP server's
+    URL; a switched-off one, a stdio one and one off this Mac add nothing."""
+    from arslan.llm import locality
+    from server.db.models import MCPServer
+    from server.services import provider_config_service
+    async with execution_db() as db:
+        db.add_all([
+            MCPServer(label="local", transport="http", command="", url="http://127.0.0.1:9123/mcp"),
+            MCPServer(label="named", transport="http", command="", url="http://localhost:9125/mcp"),
+            MCPServer(label="off", transport="http", command="", url="http://127.0.0.1:9124/mcp",
+                      host_allowed=False),
+            MCPServer(label="remote", transport="http", command="", url="https://mcp.example.com/mcp"),
+            MCPServer(label="stdio", transport="stdio", command="npx", args=["x"]),
+        ])
+        await db.commit()
+    async with execution_db() as db:
+        await provider_config_service.note_every_endpoint(db)
+    assert locality.local_ports() == (9123, 9125)
+
 # ── end to end: the product's own profile and proxy, a listener up ──────────
 
 LISTEN_AND_FETCH = r"""

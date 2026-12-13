@@ -87,11 +87,18 @@ def note_endpoint(provider: str, base_url: str | None) -> None:
 
 
 async def note_every_endpoint(session: AsyncSession) -> None:
-    """At start: every configured model's endpoint, and the legacy flat setting's, before any command or MCP server
-    starts."""
-    from server.db.models import Setting
+    """At start: every configured model's endpoint, the legacy flat setting's, and every enabled remote (HTTP) MCP
+    server's URL, before any command or MCP server starts."""
+    from server.db.models import MCPServer, Setting
     for provider, base_url in (await session.execute(select(ProviderConfig.provider, ProviderConfig.base_url))).all():
         note_endpoint(provider, base_url)
+    # #1274: `supervisor.start_all` starts servers concurrently, so a stdio server with network could otherwise start
+    # (under a profile without this port's deny) before the HTTP server's connect notes its URL (`mcp/session.py`).
+    from arslan.llm.locality import note_local_endpoint
+    from server.mcp.discovery import runtime_dict
+    for server in (await session.execute(select(MCPServer).where(
+            MCPServer.transport == "http", MCPServer.host_allowed.is_(True)))).scalars():
+        note_local_endpoint(runtime_dict(server)["url"] or "")     # a `${NAME}` placeholder filled, as at connect
     from server.services import settings_service
     settings_service.note_endpoints(dict((await session.execute(select(Setting.key, Setting.value).where(
         Setting.key.in_(("llm_provider", "llm_base_url", "search_base_url"))))).all()))

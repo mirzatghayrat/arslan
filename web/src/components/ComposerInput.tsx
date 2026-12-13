@@ -27,7 +27,10 @@ export const ComposerInput = forwardRef<HTMLTextAreaElement, Props>(function Com
     return () => window.removeEventListener('resize', fit);
   }, [fit]);
   return (
+    // #1253: what the user types or pastes reaches the model unchanged, as in a terminal or code editor. WebKit (the
+    // app's window) runs macOS's smart quotes and dashes, with spelling, only where spell checking is on for the field.
     <textarea ref={box} rows={minRows} value={value} {...rest}
+      spellCheck={false} autoCorrect="off" autoCapitalize="off"
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.shiftKey && !composing(e)) {
           e.preventDefault();

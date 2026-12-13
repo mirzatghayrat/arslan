@@ -159,6 +159,25 @@ describe('both composers', () => {
   });
 });
 
+// #1253 (beta.2 C11): macOS's "smart quotes and dashes" turned `"$TMPDIR/"` typed into the composer into curly quotes,
+// and the command the model ran from it failed. WebKit, the app's window, runs that substitution (with spelling) only
+// where spell checking is on for the field, so every composer turns it off, as terminals and code editors do.
+describe('what is typed reaches the model unchanged (#1253)', () => {
+  const plain = (input: HTMLTextAreaElement) => [input.getAttribute('spellcheck'), input.getAttribute('autocorrect'),
+    input.getAttribute('autocapitalize')];
+
+  it('the text box itself, so every composer (the side chat\'s too) has substitution off', () => {
+    render(<Box />);
+    expect(plain(box())).toEqual(['false', 'off', 'off']);
+  });
+
+  it.each([['the first message composer', [], '#landing-message-input'],
+    ['the conversation composer', history, '#chat-message-input']])('%s', (_, chat, id) => {
+    const { container } = render(<OrchestratorChat {...props} chatHistory={chat as Message[]} onSendMessage={vi.fn()} />);
+    expect(plain(container.querySelector(id as string) as HTMLTextAreaElement)).toEqual(['false', 'off', 'off']);
+  });
+});
+
 // #691 review 4: while the chip is saving this conversation's model, a send would race the row, so it waits.
 describe('a send while the model is being saved', () => {
   it('is held until the save is done', async () => {
