@@ -196,7 +196,9 @@ class Request:
     #: file that runs later, outside the sandbox). HR-2a's `run_later` kind (#851) covers the file tools' card.
     never_joined: bool = False
     #: #1266 row 4 (review 3, B1): a command card that runs in the sandbox while the working folder is home or holds
-    #: it, where the sandbox may write all of home (S2a-3 ruling 7: shell startup files, the global git config).
+    #: it, where the sandbox may write the rest of home (S2a-3 ruling 7): files that run later the kernel doesn't hold
+    #: there (a startup file in another `$ZDOTDIR`, a file one sources, a folder on `PATH`); since beta.4 it holds the
+    #: shell startup files and the global git config.
     #: Full access reads such a card as it reads one outside the sandbox (`_full_access_runs`). Server-side only.
     home_writable: bool = False
     #: TITLE1: how the texts the model reads name this step, when not as the card does. An MCP card shows
@@ -1095,9 +1097,11 @@ def _full_access_runs(req: Request) -> bool:
         rules = set(terminal_policy.ask_rules(detail, outside=outside)) | {str(r) for r in carried}
     except Exception:  # noqa: BLE001 — fails closed: rules that can't be read ask
         return False
-    if _launchctl(detail) or rules & _FULL_ACCESS_ASKS or (outside and _hands_off(detail)):
-        return False
     try:
+        # max review of 55d69e92d: every reader here is inside the `try`, so one that raises asks the card instead of
+        # giving the model a tool error
+        if _launchctl(detail) or rules & _FULL_ACCESS_ASKS or (outside and _hands_off(detail)):
+            return False
         # audit P3: as on main, a forbidden line (or one the policy can't place) is never the mode's to answer
         if terminal_policy.assess(detail, outside=True).level not in ("run", "ask"):
             return False
@@ -1108,9 +1112,9 @@ def _full_access_runs(req: Request) -> bool:
                          and req.target.startswith("rules:") else set())     # the card's own rule list, too
         if _removes_files(detail, named) and not _placed_inside(detail, CARD_WORK_FOLDER.get()):
             return False
+        return not (outside and (_unreadable(detail) or hard_rules._writes_run_later(replace(req, kind="command"))))
     except Exception:  # noqa: BLE001 — fails closed: a reading that breaks asks
         return False
-    return not (outside and (_unreadable(detail) or hard_rules._writes_run_later(replace(req, kind="command"))))
 
 
 def _widened(req: Request, mode: str) -> bool:
