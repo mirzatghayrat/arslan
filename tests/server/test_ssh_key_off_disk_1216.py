@@ -31,6 +31,8 @@ from server.services import (command_sandbox, execution_context, run_temp, serve
 
 #: Assembled, not written out: the repo's gitleaks scan fires on the header alone (see test_ssh_keys.py).
 KEY_MARK = ("PRIVATE" + " KEY").encode()
+#: The run's agent socket's name (`ssh_exec.AGENT_SOCKET`), spelled out so the test runs against main's code too.
+SOCKET = "agent"
 MAC = pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt and the system ssh are macOS's here")
 
 
@@ -89,12 +91,13 @@ def box(tmp_path, monkeypatch):
 @pytest.fixture
 def sshd(tmp_path):
     """A throwaway sshd for this user on 127.0.0.1 and a free high port, trusting one fresh Arslan-style identity."""
-    for binary in ("/usr/sbin/sshd", ssh_exec.SSH, ssh_exec.SSH_AGENT, ssh_exec.SSH_ADD, ssh_exec.SSH_KEYGEN):
+    # Literal paths, not ssh_exec's names: set back to main (no SSH_AGENT there), the run still reaches the watcher.
+    for binary in ("/usr/sbin/sshd", "/usr/bin/ssh", "/usr/bin/ssh-agent", "/usr/bin/ssh-add", "/usr/bin/ssh-keygen"):
         if not Path(binary).exists():
             pytest.skip(f"no {binary}")
     where = tmp_path / "sshd"
     where.mkdir(mode=0o700)
-    subprocess.run([ssh_exec.SSH_KEYGEN, "-q", "-t", "ed25519", "-N", "", "-f", str(where / "host")], check=True)
+    subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(where / "host")], check=True)
     private, public = asyncio.run(ssh_keys._generate())
     (where / "authorized_keys").write_text(public + "\n")
     port = _free_port()
@@ -155,7 +158,7 @@ async def test_a_real_ssh_run_never_puts_the_key_on_disk_and_another_command_can
         while not stop.is_set():
             seen.extend(_key_files(box["temp"]))
             for top, _, files in os.walk(box["area"]):
-                sockets.extend(os.path.join(top, f) for f in files if f == ssh_exec.AGENT_SOCKET)
+                sockets.extend(os.path.join(top, f) for f in files if f == SOCKET)
             time.sleep(0.01)
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
@@ -167,16 +170,17 @@ async def test_a_real_ssh_run_never_puts_the_key_on_disk_and_another_command_can
             if sockets:
                 break
             await asyncio.sleep(0.01)
-        assert sockets, "the run's agent socket never appeared"
+        if not sockets:                          # no agent at all (main: the key file instead); judged below
+            return "", ""
         folder = os.path.dirname(sockets[0])
-        env = {"PATH": "/usr/bin:/bin", "SSH_AUTH_SOCK": ssh_exec.AGENT_SOCKET}
+        env = {"PATH": "/usr/bin:/bin", "SSH_AUTH_SOCK": SOCKET}
         for _ in range(100):                     # the socket listens before `ssh-add -` has handed the key over
-            outside = subprocess.run([ssh_exec.SSH_ADD, "-L"], cwd=folder, env=env, capture_output=True, text=True)
+            outside = subprocess.run(["/usr/bin/ssh-add", "-L"], cwd=folder, env=env, capture_output=True, text=True)
             if outside.returncode == 0:
                 break
             await asyncio.sleep(0.02)
         with execution_context.bind_run(9921):
-            inside = await terminal_exec.run(f"cd '{folder}' && SSH_AUTH_SOCK={ssh_exec.AGENT_SOCKET} "
+            inside = await terminal_exec.run(f"cd '{folder}' && SSH_AUTH_SOCK={SOCKET} "
                                              f"/usr/bin/ssh-add -L; echo EXIT=$?", cwd=box["a"], sandbox=False,
                                              timeout_s=30)
         run_temp.finish(9921)
@@ -192,11 +196,11 @@ async def test_a_real_ssh_run_never_puts_the_key_on_disk_and_another_command_can
         stop.set()
         watcher.join(5)
     assert result["ok"] and "REMOTE-1216" in result["stdout"], result               # the run really authenticated
+    assert seen == [], seen                                                         # origin/main: arslan-ssh-*/id_ed25519
     assert sshd["public"].split()[1] in outside, outside                            # CONTROL: the agent held the key
     assert sshd["public"].split()[1] not in inside and "EXIT=0" not in inside, inside
     # CONTROL for the refusal: the same sandboxed command, same profile, reaches an agent in its own working folder.
     assert sshd["public"].split()[1] in await _sandboxed_agent_list(box, sshd["private"]), "control failed"
-    assert seen == [], seen                                                         # origin/main: arslan-ssh-*/id_ed25519
     assert not [p for p in box["area"].iterdir() if p.name.startswith("arslan-sshrun-")]   # wiped after
 
 
@@ -211,3 +215,87 @@ async def _sandboxed_agent_list(box, private_pem: str) -> str:
                                           cwd=folder, sandbox=False, timeout_s=30)
         run_temp.finish(9922)
     return out["stdout"] + out["stderr"]
+
+
+# ── the agent's life (#1318 max review P3) ────────────────────────────────────
+
+_HOLD = """
+import asyncio, sys
+from pathlib import Path
+from server.services import ssh_exec
+async def main():
+    async with ssh_exec._agent(Path(sys.argv[1]), sys.stdin.read(), lifetime_s=600) as failed:
+        print("READY" if failed is None else failed, flush=True)
+        await asyncio.sleep(600)
+asyncio.run(main())
+"""
+
+
+@pytest.mark.macos
+@MAC
+def test_the_agent_ends_when_the_server_is_killed(tmp_path):
+    """Quit SIGKILLs the server (lib.rs). Before: the `-D` agent was reparented to launchd and kept the key until `-t`
+    ran out, then stayed running. Now the agent goes with the server: its socket is gone and it answers no one."""
+    if not Path("/usr/bin/ssh-agent").exists():
+        pytest.skip("no ssh-agent")
+    private, _ = asyncio.run(ssh_keys._generate())
+    folder = tmp_path / "run"
+    folder.mkdir(mode=0o700)
+    repo = Path(__file__).resolve().parents[2]
+    server = subprocess.Popen([sys.executable, "-c", _HOLD, str(folder)], cwd=repo, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True,
+                              env={**os.environ, "HOME": str(tmp_path), "ARSLAN_DATA_DIR": str(tmp_path / "data")})
+    server.stdin.write(private)
+    server.stdin.close()
+    assert server.stdout.readline().strip() == "READY"
+    env = {"PATH": "/usr/bin:/bin", "SSH_AUTH_SOCK": SOCKET}
+    held = subprocess.run(["/usr/bin/ssh-add", "-L"], cwd=folder, env=env, capture_output=True, text=True)
+    assert held.returncode == 0, held                                         # CONTROL: the agent holds the key
+    server.kill()
+    server.wait(5)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and (folder / SOCKET).exists():
+        time.sleep(0.05)
+    after = subprocess.run(["/usr/bin/ssh-add", "-L"], cwd=folder, env=env, capture_output=True, text=True)
+    try:
+        assert not (folder / SOCKET).exists() and after.returncode != 0, after
+    finally:
+        # Nothing left behind, whatever the result: this row's agent, by the lifetime only it uses.
+        subprocess.run(["/usr/bin/pkill", "-f", "ssh-agent -D -a agent -t 600"], capture_output=True)
+
+
+@pytest.mark.macos
+@MAC
+async def test_stop_during_ssh_add_ends_ssh_add(tmp_path, monkeypatch):
+    """Stop (the task cancelled) while `ssh-add -` waits: before, the ssh-add process was left running."""
+    if not Path("/usr/bin/ssh-agent").exists():
+        pytest.skip("no ssh-agent")
+    pidfile = tmp_path / "pid"
+    slow = tmp_path / "slow-ssh-add"
+    slow.write_text(f"#!/bin/sh\necho $$ > '{pidfile}'\nexec /bin/sleep 30\n")
+    slow.chmod(0o755)
+    monkeypatch.setattr(ssh_exec, "SSH_ADD", str(slow))
+    folder = tmp_path / "run"
+    folder.mkdir(mode=0o700)
+
+    async def hold():
+        async with ssh_exec._agent(folder, "unused", lifetime_s=60):
+            pass
+    task = asyncio.ensure_future(hold())
+    for _ in range(200):
+        if pidfile.exists() and pidfile.read_text().strip():
+            break
+        await asyncio.sleep(0.02)
+    pid = int(pidfile.read_text())
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.2)
+    try:
+        os.kill(pid, 0)
+        alive = True
+    except ProcessLookupError:
+        alive = False
+    if alive:
+        os.kill(pid, 9)
+    assert not alive, "ssh-add outlived the Stop"

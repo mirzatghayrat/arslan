@@ -276,20 +276,26 @@ async def run(host: str, user: str, command: str, argv: list[str], *,
 @contextlib.asynccontextmanager
 async def _agent(home: Path, private_pem: str, *, lifetime_s: int):
     """#1216: an ssh-agent of this run's own, listening on `home/AGENT_SOCKET`, holding the key, which reaches it on
-    a pipe (`ssh-add -`) and never on disk. Yields None when it holds the key, or why it doesn't. Ended (SIGTERM, which
-    removes its socket; SIGKILL after 2 s) when the run is done, however it ends; `-t` also drops the key after
-    `lifetime_s` should it outlive the run. Started outside seatbelt, as ssh-keygen was: it is Apple's binary, given no
-    network but its own socket, and it denies being traced (`PT_DENY_ATTACH`), so another process of this user can't
-    read the key out of its memory by attaching to it."""
+    a pipe (`ssh-add -`) and never on disk. Yields None when it holds the key, or why it doesn't.
+
+    Its life is tied to this server's (#1318 review): it runs under a small `/bin/sh` that holds a pipe from this
+    server on its stdin and ends the agent (SIGTERM, which removes its socket) when that pipe closes, which happens when
+    the run ends, however it ends, and when this server dies, SIGKILL included (Quit; the kernel closes the pipe). The
+    run's end also ends the shell's whole process group (SIGKILL after 2 s). `-t` drops the key after `lifetime_s`
+    should both fail. Started with no seatbelt profile, as ssh-keygen was: it is Apple's binary, and it denies being
+    traced (`PT_DENY_ATTACH`), so another process of this user can't read the key out of its memory by attaching to it.
+    """
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"}
+    keeper = ('"$0" -D -a "$1" -t "$2" & agent=$!; /bin/cat >/dev/null; kill "$agent" 2>/dev/null; wait "$agent"')
     try:
         proc = await asyncio.create_subprocess_exec(
-            SSH_AGENT, "-D", "-a", AGENT_SOCKET, "-t", str(lifetime_s), cwd=str(home), env=env,
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            "/bin/sh", "-c", keeper, SSH_AGENT, AGENT_SOCKET, str(lifetime_s), cwd=str(home), env=env,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             start_new_session=True)
     except OSError as exc:
         yield f"could not start ssh-agent: {exc}"
         return
+    add = None
     try:
         try:
             # It prints this line once its socket is listening (measured; -D: in the foreground, never forking).
@@ -306,8 +312,6 @@ async def _agent(home: Path, private_pem: str, *, lifetime_s: int):
         try:
             _, err = await within(add.communicate(pem.encode("ascii")), timeout=AGENT_START_S)
         except TimeoutError:
-            add.kill()
-            await add.wait()
             yield "ssh-add timed out"
             return
         if add.returncode != 0:
@@ -315,10 +319,19 @@ async def _agent(home: Path, private_pem: str, *, lifetime_s: int):
             return
         yield None
     finally:
+        if add is not None and add.returncode is None:      # a time-out, or Stop while it waited (#1318 review)
+            add.kill()
+            await add.wait()
         if proc.returncode is None:
-            proc.terminate()
+            if proc.stdin is not None:
+                proc.stdin.close()                          # the keeper ends the agent (SIGTERM: its socket goes)
             try:
                 await within(proc.wait(), timeout=2)
             except TimeoutError:
-                proc.kill()
+                import os
+                import signal
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)     # the keeper and the agent: start_new_session's group
+                except ProcessLookupError:
+                    pass
                 await proc.wait()
