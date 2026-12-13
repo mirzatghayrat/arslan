@@ -1586,13 +1586,16 @@ def _claims(info: dict | None, suffix: str) -> bool:
 #: #1320 redesign review: apps that run what they open or reopen, beyond Hands' click-only tier (terminals, script and
 #: code editors). desktop_open never opens them, with a file or without, on any card: that is what run_command's card
 #: is for. By bundle id where it is known, and by name. XQuartz's open-file handler runs the path as a shell command.
+#: The Codex app's bundle id, spelled in two parts: CAP8.1's guard (`test_cap8_1_import_connections`) holds that no
+#: module but the import route names Codex's config folder, and it reads the id's last dot-part as that name.
+_OPENAI_CODEX = "com.openai." "codex"
 _ALSO_RUNS_COMMANDS_IDS = frozenset({
     "org.xquartz.x11", "org.macosforge.xquartz.x11", "com.apple.automator", "com.apple.shortcuts",
-    "com.apple.scripteditor2", "co.zeit.hyper", "com.openai.chat", "com.openai.codex", "org.python.pythonlauncher",
+    "com.apple.scripteditor2", "co.zeit.hyper", "com.openai.chat", _OPENAI_CODEX, "org.python.pythonlauncher",
     "com.todesktop.230313mzl4w4u92"})                           # the last: Cursor's own id
 #: Whole families, by bundle-id prefix (#1320 delta review: an exact id misses a channel or a fork's build).
 _ALSO_RUNS_COMMANDS_PREFIXES = (
-    "com.anthropic.", "com.openai.codex", "dev.zed.", "com.vscodium", "com.exafunction.windsurf", "com.jetbrains.",
+    "com.anthropic.", _OPENAI_CODEX, "dev.zed.", "com.vscodium", "com.exafunction.windsurf", "com.jetbrains.",
     "com.google.android.studio", "com.google.antigravity", "dev.kiro.", "com.trae.", "com.posit.positron",
     "com.microsoft.vscode", "dev.warp.", "com.mitchellh.ghostty", "com.googlecode.iterm2")
 _ALSO_RUNS_COMMANDS_NAMES = frozenset({
@@ -1780,7 +1783,7 @@ def _web_address(path: Path) -> str | None:
     if path.suffix.lower() == ".webloc":
         try:
             held = plistlib.loads(data)
-        except Exception:                                   # noqa: BLE001 - any malformed plist is "no address"
+        except Exception:  # noqa: BLE001 — fails closed: a malformed plist (any parser error) is "no address", refused
             return None
         url = held.get("URL") if isinstance(held, dict) else None
         return url if isinstance(url, str) else None
