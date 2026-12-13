@@ -92,12 +92,34 @@ def test_an_answer_to_a_card_the_stopped_turn_left_is_dropped_quietly(app_client
     assert shell.calls == [], "a late yes runs nothing"
 
 
-def test_a_late_answer_with_no_turn_at_all_is_dropped_quietly(app_client):
+def test_a_late_answer_with_no_turn_at_all_is_dropped_quietly_and_its_copy_closes(app_client):
     with app_client.websocket_connect("/ws/arslan/main") as window:
         window.receive_json()
         window.send_json({"type": "confirm_action", "call_id": "gone-long-ago"})
         after = _until_ack(window)
     assert not [f for f in after if f.get("type") == "error"]
+    # the window's copy, if it still shows one, closes: nothing waits on it any more
+    assert {"type": "card_resolved", "call_id": "gone-long-ago", "outcome": "declined"} in after
+
+
+def test_a_reply_of_another_kind_never_closes_a_card_that_still_waits(app_client, portal):
+    """A shared card still waits (a background job's): a reply of the wrong kind for its id resolves nothing, and the
+    window must not be told the card is closed, or its live card would vanish while the job still waits on it."""
+    frame = {"type": "propose_schedule", "call_id": "job-card", "name": "n", "when": "daily", "prompt": ""}
+    with app_client.websocket_connect("/ws/arslan/main") as window:
+        window.receive_json()
+
+        async def open_it():
+            return approvals.open_card("main", frame)
+        pending = portal.call(open_it)
+        window.send_json({"type": "confirm_run_command", "call_id": "job-card"})
+        after = _until_ack(window)
+        assert not [f for f in after if f.get("type") in ("card_resolved", "error")], after
+        assert "job-card" in approvals.known_ids() and not pending.future.done()
+
+        async def close_it():
+            approvals.close_card(pending)
+        portal.call(close_it)
 
 
 def test_a_frame_that_is_no_card_answer_still_gets_the_error(app_client):
@@ -107,3 +129,22 @@ def test_a_frame_that_is_no_card_answer_still_gets_the_error(app_client):
         frame = window.receive_json()
     assert frame["type"] == "error" and frame["code"] == "INVALID_INPUT"
 
+
+
+async def test_stop_leaves_a_window_card_another_of_its_asks_still_waits_on():
+    """The Stop branch of the window's copy (`_window_copy_after`): a card nothing waits on any more closes; one still
+    registered because another ask of this same window waits on it stays (that ask's own end closes it)."""
+    import asyncio
+    from server.ws import arslan as ws_arslan
+    loop = asyncio.get_running_loop()
+    pending = approvals.Pending("own-card", "main", {"type": "propose_run_command", "call_id": "own-card"},
+                                loop.create_future(), private=True, waiters=1)
+    unanswered = {"approved": False, "remember": False, "scope": None, "note": "", "by": None}
+    approvals._pending["own-card"] = pending                  # still registered: the window's other ask waits
+    try:
+        assert ws_arslan._window_copy_after(pending, unanswered, mine=1, typed=False, stopped=True) is None
+    finally:
+        approvals._pending.pop("own-card", None)
+    pending.waiters = 0                                       # close_card unregistered it: nobody waits
+    assert ws_arslan._window_copy_after(pending, unanswered, mine=0, typed=False, stopped=True) == "close"
+    assert ws_arslan._window_copy_after(pending, unanswered, mine=0, typed=False, stopped=False) is None
