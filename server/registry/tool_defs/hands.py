@@ -137,9 +137,10 @@ HANDS = (
                       "description": "a file to open in that app, or a folder to show in Finder (optional). Plain "
                                      "documents and media in an app that lists their type ask once for the app; "
                                      "other types, folders, files outside the readable folders and apps outside "
-                                     "/Applications ask each time; an installed app's .app opens that app; what "
-                                     "runs when opened (scripts, .jar, other .app bundles, files whose default app "
-                                     "runs commands) is refused: use run_command"}},
+                                     "/Applications ask each time; an installed app's .app opens that app (on its "
+                                     "card, or each time outside /Applications); a .webloc/.url opens its http(s) "
+                                     "address; what runs when opened (scripts, .jar, other .app bundles, files whose "
+                                     "default app runs files, like Terminal) is refused: use run_command"}},
           "required": ["app"], "additionalProperties": False},
          offered=_available,
          traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),

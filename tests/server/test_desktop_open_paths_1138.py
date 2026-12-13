@@ -118,14 +118,17 @@ def home(tmp_path, monkeypatch, hands):
     core = tmp_path / "CoreServices"                    # where Finder and JavaLauncher live: never opened with
     core.mkdir()
     for name, bid in (("Finder", "com.apple.finder"), ("JavaLauncher", "com.apple.JavaLauncher"),
-                      ("Installer", "com.apple.installer")):
+                      ("Installer", "com.apple.installer"), ("Archive Utility", "com.apple.archiveutility"),
+                      ("CalendarFileHandler", "com.apple.CalendarFileHandler")):
         _bundle(core, name, bid)
     for name, bid in (("Automator", "com.apple.Automator"), ("Script Editor", "com.apple.ScriptEditor2"),
-                      ("iTerm", "com.googlecode.iterm2")):
+                      ("iTerm", "com.googlecode.iterm2"), ("Python Launcher", "org.python.PythonLauncher"),
+                      ("Visual Studio Code", "com.microsoft.VSCode")):
         _bundle(apps, name, bid, TEXT_TYPES)
     monkeypatch.setattr(hands_service, "_OPEN_APP_DIRS", (str(apps),))
     monkeypatch.setattr(hands_service, "_APP_DIRS", (str(apps), str(core)))
     monkeypatch.setattr(hands_service, "_NESTED_ROOTS", (str(apps),))
+    monkeypatch.setattr(hands_service, "_SYSTEM_ROOTS", (f"{os.path.realpath(core)}/",))   # stands in for /System/
     hands_service.app_identity.cache_clear()
     # What LaunchServices would open each file with (`hands_service.default_handler`), stood in: a benign app.
     state = {"workspace": work, "handler": apps / "TextEdit.app"}
@@ -352,7 +355,7 @@ async def test_what_runs_is_refused_outside_too_before_its_card(home, hands, ask
 
 
 #: Off the allow-list, each with an app that claims it (by UTI or by extension): asked on a once-only card.
-OFF_LIST = [("site.webloc", "Browser"), ("site.url", "Browser"), ("report.html", "Browser"), ("page.svg", "Browser"), ("old.doc", "Office"), ("data.json", "TextEdit"),
+OFF_LIST = [("report.html", "Browser"), ("page.svg", "Browser"), ("old.doc", "Office"), ("data.json", "TextEdit"),
             ("tool.py", "TextEdit"), ("feed.xml", "TextEdit"), ("run.sh", "TextEdit"), ("x.code-workspace", "Coder")]
 
 
@@ -410,7 +413,7 @@ async def test_the_phone_shows_the_whole_once_card(home, hands, asks, in_job, op
     assert (await _open(path, "B" * 60))["ok"]
     frame = seen[0]
     assert frame["target"] == frame["detail"] and len(frame["detail"]) <= 300, (len(frame["detail"]), frame)
-    for warning in ("outside the Applications folders", "outside the folders Arslan reads", "can run code",
+    for warning in ("the app is at ~/Applications/BBB", "outside the folders Arslan reads", "can run code",
                     ".html (in "):
         assert warning in frame["target"], frame["target"]
 
@@ -561,7 +564,10 @@ async def test_an_app_outside_the_system_folders_asks_a_once_only_card(home, han
     for _ in range(2):
         assert (await _open(home["work"] / "a.pdf", "Reader"))["ok"]
     assert len(seen) == 2 and all(f["options"] == ["once"] for f in seen), seen
-    assert "outside the Applications folders" in seen[0]["detail"]
+    # (c) of the max review of 7da64cdf0: where the app is, its path, not only a name its bundle gives itself.
+    from server.registry.file_tools import _home_rel
+    at = f"the app is at {hands_tools._tail(_home_rel(app.parent), 35)}/Reader.app"
+    assert at in seen[0]["detail"], seen[0]["detail"]
     assert opener[-1] == ["/usr/bin/open", "-g", "-a", str(app), str(home["work"] / "a.pdf")]
 
 
@@ -753,11 +759,13 @@ async def test_a_file_that_left_the_readable_folders_while_the_card_waited_is_re
 
 
 @pytest.mark.parametrize("handler", ["Terminal", "iTerm", "XQuartz", "Automator", "Script Editor", "core:JavaLauncher",
-                                     "core:Installer", "work:Planted"])
-async def test_a_file_whose_default_handler_runs_commands_is_refused(home, hands, asks, in_job, opener, handler):
+                                     "core:Installer", "Python Launcher", "Hyper", "work:Planted"])
+async def test_a_file_whose_default_handler_runs_files_is_refused(home, hands, asks, in_job, opener, handler):
     """LaunchServices' own default app for the file (its type's, or the file's "Open with" attribute, which a
-    sandboxed command can set): if that app runs commands, or isn't an installed app, opening the file is running a
-    command, whatever app is named. Refused before the card (inside the readable folders)."""
+    sandboxed command can set): if that app RUNS the files it opens (a terminal, an installer, a launcher, a script
+    runner), or isn't installed (an app in a working folder), the file is treated as a program, whatever app is
+    named. Refused before the card (inside the readable folders). The max review of 7da64cdf0: the message says so
+    as it is (`-a` fixes the app; macOS doesn't run it here), naming the default app."""
     where, _, name = handler.rpartition(":")
     folder = {"": home["apps"], "core": home["core"], "work": home["work"]}[where]
     if where == "work":
@@ -765,7 +773,9 @@ async def test_a_file_whose_default_handler_runs_commands_is_refused(home, hands
     home["state"]["handler"] = folder / f"{name}.app"
     seen, _ = asks
     result = await _open(home["work"] / "notes.txt")
-    assert result["code"] == "runs_code" and "run_command" in result["error"], result
+    assert result["code"] == "runs_code" and "macOS runs it" not in result["error"], result
+    assert name in result["error"], result
+    assert ("isn't installed" in result["error"]) if where == "work" else ("run_command" in result["error"]), result
     assert opener == [] and seen == []
 
 
@@ -826,9 +836,9 @@ def test_the_real_default_handler_of_a_command_file_is_terminal(tmp_path):
     command.write_text("echo hi\n")
     text.write_text("x\n")
     handler = real_hands.default_handler(command)
-    assert handler is not None and hands_tools._handler_runs_commands(handler), handler
+    assert handler is not None and hands_tools._default_app(handler)[0] == "runs", handler
     plain = real_hands.default_handler(text)
-    assert plain is not None and not hands_tools._handler_runs_commands(plain), plain
+    assert plain is not None and hands_tools._default_app(plain)[0] in ("ok", "card"), plain
 
 
 # ── the #1320 delta review's hardening rows ──────────────────────────────────
@@ -916,3 +926,138 @@ async def test_an_installed_installer_as_the_default_app_is_refused(home, hands,
     home["state"]["handler"] = _bundle(home["apps"], "Package Installer", "com.apple.installer")
     result = await _open(home["work"] / "notes.txt")
     assert result["code"] == "runs_code" and opener == [] and asks[0] == [], result
+
+
+# ── the max review of 7da64cdf0 ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("handler", ["Visual Studio Code", "Cursor", "core:Archive Utility",
+                                     "core:CalendarFileHandler"])
+async def test_an_editor_or_a_system_viewer_as_the_default_app_asks_the_once_only_card(home, hands, asks, in_job,
+                                                                                      opener, handler):
+    """1 (P2): an editor (.py, .md, .yaml default to Xcode, VS Code, Cursor) or a CoreServices viewer (.zip's Archive
+    Utility, .ics's CalendarFileHandler) as the file's default app doesn't run it: `-a` opens it in the app named. A
+    once-only card that names that default app, never a refusal that sends the model to run_command."""
+    where, _, name = handler.rpartition(":")
+    home["state"]["handler"] = (home["core"] if where else home["apps"]) / f"{name}.app"
+    seen, _ = asks
+    for _ in range(2):
+        result = await _open(home["work"] / "notes.txt")
+        assert result["ok"], result
+    assert len(seen) == 2 and all(f["options"] == ["once"] for f in seen), seen
+    assert f"its default app here is {name}" in seen[0]["detail"], seen[0]["detail"]
+    assert opener[-1] == ["/usr/bin/open", "-g", "-a", str(home["apps"] / "TextEdit.app"), str(home["work"] / "notes.txt")]
+
+
+async def test_a_default_app_that_became_an_editor_while_the_app_card_waited_is_refused(home, hands, in_job, opener):
+    """The app's own card (kept as a grant) never said there was another default app: changed meanwhile, refused."""
+    async def surface(frame):
+        assert frame["options"] != ["once"]
+        home["state"]["handler"] = home["apps"] / "Visual Studio Code.app"
+        return {"approved": True, "scope": (frame.get("options") or [None])[0], "note": "", "by": "mac"}
+    with permissions.asking_with(surface):
+        result = await _open(home["work"] / "notes.txt")
+    assert result["code"] == "not_openable" and opener == [], result
+
+
+async def test_python_launcher_is_never_opened_by_name(home, hands, asks, in_job, opener):
+    """(b): it runs the scripts it opens."""
+    result = await _open(home["work"] / "notes.txt", "Python Launcher")
+    assert result["code"] == "runs_code" and opener == [] and asks[0] == [], result
+
+
+def test_a_shared_bundle_id_prefix_isn_t_a_family():
+    """(f): `com.todesktop.` is every app built with ToDesktop; Cursor's own id is listed."""
+    assert hands_tools._runs_commands("com.todesktop.230313mzl4w4u92", "Some Name")
+    assert not hands_tools._runs_commands("com.todesktop.24021234abcd", "Some Name")
+
+
+async def test_the_once_card_heading_promises_no_acting(home, hands, asks, in_job, opener):
+    """(d): the once-only card keeps no grant, so its heading doesn't say "then click, type and choose in it"; the
+    app's own card still does."""
+    seen, _ = asks
+    (home["work"] / "report.html").write_text("x")
+    assert (await _open(home["work"] / "report.html", "Browser"))["ok"]
+    assert (await _open(home["work"] / "notes.txt"))["ok"]
+    assert seen[0]["options"] == ["once"] and "click" not in seen[0]["title"], seen[0]["title"]
+    assert seen[1]["options"] != ["once"] and "click, type and choose" in seen[1]["title"], seen[1]["title"]
+
+
+@pytest.mark.parametrize("where", ["system", "home"])
+async def test_an_installed_app_given_as_a_path_asks_the_card_of_where_it_is(home, hands, asks, in_job, opener, where):
+    """(g)/(e): /Applications/X.app opens X on X's own card; ~/Applications/X.app on the once-only card that says
+    where it is."""
+    folder = home["apps"] if where == "system" else home["home"] / "Applications"
+    folder.mkdir(exist_ok=True)
+    app = folder / "Reader.app" if where == "home" else folder / "Preview.app"
+    if where == "home":
+        _bundle(folder, "Reader", "com.example.reader", VIEWER_TYPES)
+    seen, _ = asks
+    result = await hands_tools.DesktopOpenExecutor().execute({"app": app.stem, "path": str(app)})
+    assert result["ok"], result
+    assert opener == [["/usr/bin/open", "-g", "-a", str(app)]]
+    assert (seen[0]["options"] == ["once"]) == (where == "home"), seen
+    if where == "home":
+        assert "the app is at ~/Applications/Reader.app" in seen[0]["detail"], seen[0]["detail"]
+
+
+def _webloc(path: Path, url: str, binary: bool = False) -> Path:
+    path.write_bytes(plistlib.dumps({"URL": url}, fmt=plistlib.FMT_BINARY if binary else plistlib.FMT_XML))
+    return path
+
+
+def _url_file(path: Path, url: str) -> Path:
+    path.write_text(f"[InternetShortcut]\r\nURL={url}\r\nIconIndex=0\r\n")
+    return path
+
+
+@pytest.mark.parametrize("kind", ["webloc", "webloc-binary", "url"])
+async def test_a_web_address_file_shows_its_address_and_opens_that_address(home, hands, asks, in_job, opener, kind):
+    """(a): what the card shows is what is done: the address, on the once-only card; `open` gets that address."""
+    address = "https://example.com/docs?q=1"
+    path = (_url_file(home["work"] / "site.url", address) if kind == "url"
+            else _webloc(home["work"] / "site.webloc", address, binary=kind == "webloc-binary"))
+    seen, _ = asks
+    result = await _open(path, "Browser")
+    assert result["ok"], result
+    assert seen[0]["options"] == ["once"] and address in seen[0]["detail"], seen[0]["detail"]
+    assert opener == [["/usr/bin/open", "-g", "-a", str(home["apps"] / "Browser.app"), address]]
+
+
+@pytest.mark.parametrize("address", ["file:///Users/someone/.ssh/id_ed25519", "FILE:///etc/hosts", "myapp://run?x=1",
+                                     "javascript:alert(1)", "ftp://example.com/x", "https://exa\u202emple.com/",
+                                     "https://", "", None])
+@pytest.mark.parametrize("kind", ["webloc", "url"])
+async def test_a_web_address_file_with_any_other_address_is_refused(home, hands, asks, in_job, opener, address, kind):
+    """(a): file:// lets a browser show a file past the read rules; a custom scheme can start an app Spotlight
+    registered from a working folder; a hidden character can fake the address shown. Refused before any card."""
+    path = home["work"] / f"site.{kind}"
+    if address is None:
+        path.write_text("no address here\n")
+    elif kind == "url":
+        _url_file(path, address)
+    else:
+        _webloc(path, address)
+    seen, _ = asks
+    result = await _open(path, "Browser")
+    assert result["ok"] is False and result["code"] == "not_openable", result
+    assert opener == [] and seen == []
+
+
+async def test_a_web_address_changed_while_the_card_waits_is_not_opened(home, hands, in_job, opener):
+    path = _webloc(home["work"] / "site.webloc", "https://example.com/")
+
+    async def surface(frame):
+        _webloc(path, "https://example.org/")
+        return {"approved": True, "scope": (frame.get("options") or [None])[0], "note": "", "by": "mac"}
+    with permissions.asking_with(surface):
+        result = await _open(path, "Browser")
+    assert result["code"] == "not_openable" and opener == [], result
+
+
+async def test_a_web_address_file_outside_the_readable_folders_is_refused_before_its_card(home, hands, asks, in_job,
+                                                                                        opener):
+    """Outside, nothing is read before the card, so the card couldn't show the address: refused by its name."""
+    _webloc(home["home"] / "Movies" / "site.webloc", "https://example.com/")
+    result = await _open("~/Movies/site.webloc", "Browser")
+    assert result["code"] == "not_openable" and opener == [] and asks[0] == [], result
