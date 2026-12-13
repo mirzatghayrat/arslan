@@ -45,6 +45,8 @@ isolated, hands, asks, in_job = base.isolated, base.hands, base.asks, base.in_jo
 #: The real one: the `hands` fixture puts a stand-in in its place for the other Hands tests.
 _INSTALLED_APP = hands_service.installed_app
 _REAL_APP_INFO = hands_service.app_info
+#: The working folder each recorded `open` was started in (the `opener` fixture).
+_CWDS: list = []
 
 
 def _bundle(folder: Path, name: str, bundle_id: str, types: list[dict] | None = None) -> Path:
@@ -152,6 +154,7 @@ def home(tmp_path, monkeypatch, hands):
 def opener(monkeypatch, hands):
     monkeypatch.setattr(hands_service, "installed_app", _INSTALLED_APP)
     ran = []
+    _CWDS.clear()
 
     class Done:
         async def wait(self):
@@ -159,6 +162,7 @@ def opener(monkeypatch, hands):
 
     async def exec_(*argv, **kw):
         ran.append(list(argv))
+        _CWDS.append(kw.get("cwd"))
         if argv[2] == "-R":                                              # Finder showing a folder
             return Done()
         name = Path(argv[3]).stem
@@ -402,8 +406,9 @@ async def test_a_once_only_request_is_never_answered_automatically(home, hands, 
 
 
 async def test_the_phone_shows_the_whole_once_card(home, hands, asks, in_job, opener, monkeypatch):
-    """#1333: the phone builds a card from its frame's target; on a once-only open card that is the whole card, and
-    the names are capped so it fits in 300 characters, with every warning on it."""
+    """#1333: the phone builds a card from its frame's target; on a once-only open card that is the card's text, the
+    names capped so that with these warnings it fits in 300 characters. A card with more on it (a web address, more
+    warnings) can be longer: the phone shows such a card for viewing only, answered on the Mac (#1343)."""
     long = "L" * 200
     (home["home"] / "Movies" / long).mkdir()
     path = home["home"] / "Movies" / long / (long[:150] + ".html")
@@ -1026,7 +1031,9 @@ async def test_a_web_address_file_shows_its_address_and_opens_that_address(home,
 
 @pytest.mark.parametrize("address", ["file:///Users/someone/.ssh/id_ed25519", "FILE:///etc/hosts", "myapp://run?x=1",
                                      "javascript:alert(1)", "ftp://example.com/x", "https://exa\u202emple.com/",
-                                     "https://", "", None])
+                                     "https://", "", None, "https://evil.example\\@www.apple.com/",
+                                     "https://user@example.com/", "https://u:p@example.com/", "https://ex\\ample.com/",
+                                     "https://例え.jp/", "https://example.com/" + "a" * 2001])
 @pytest.mark.parametrize("kind", ["webloc", "url"])
 async def test_a_web_address_file_with_any_other_address_is_refused(home, hands, asks, in_job, opener, address, kind):
     """(a): file:// lets a browser show a file past the read rules; a custom scheme can start an app Spotlight
@@ -1061,3 +1068,47 @@ async def test_a_web_address_file_outside_the_readable_folders_is_refused_before
     _webloc(home["home"] / "Movies" / "site.webloc", "https://example.com/")
     result = await _open("~/Movies/site.webloc", "Browser")
     assert result["code"] == "not_openable" and opener == [] and asks[0] == [], result
+
+
+# ── the delta max review of b2032cf58 ─────────────────────────────────────────
+
+
+async def test_the_card_shows_the_whole_web_address(home, hands, asks, in_job, opener):
+    """1: a tail the card cut (`?exfil=…`) was still opened. The whole address is on the card, up to 2,000."""
+    address = "https://example.com/" + "p" * 150 + "?exfil=SECRET"
+    path = _webloc(home["work"] / "site.webloc", address)
+    seen, _ = asks
+    assert (await _open(path, "Browser"))["ok"]
+    assert address in seen[0]["detail"], seen[0]["detail"]
+    assert opener[-1][-1] == address
+
+
+async def test_open_runs_from_the_root_folder(home, hands, asks, in_job, opener):
+    """4: `open` takes an argument that names a file relative to its working folder as that file: it runs in `/`,
+    never the server's working folder."""
+    path = _webloc(home["work"] / "site.webloc", "https://example.com/")
+    assert (await _open(path, "Browser"))["ok"]
+    assert (await _open(home["work"] / "notes.txt"))["ok"]
+    assert _CWDS == ["/", "/"], _CWDS
+
+
+@pytest.mark.parametrize("path, system", [
+    ("/System/Library/CoreServices/Finder.app", True),
+    ("/System/Cryptexes/App/System/Applications/Safari.app", True),
+    ("/System/Volumes/Data/Users/someone/Downloads/X.app", False),
+    ("/System/Volumes/Data/private/tmp/X.app", False),
+    ("/Users/someone/work/X.app", False)])
+def test_a_system_app_is_on_the_system_volume_not_the_data_volume(path, system):
+    """3: /System/Volumes/Data holds the user's own files (firmlinked to /Users, /private…)."""
+    assert hands_service.system_app(Path(path)) is system
+
+
+@pytest.mark.parametrize("bundle_id, runs", [
+    ("com.apple.AutomatorInstaller", True), ("com.apple.mcx.ProfileHelper", True), ("com.apple.IPAInstaller", True),
+    ("com.apple.Automator.Automator-Application-Stub", True), ("org.python.PythonLauncher", True),
+    ("org.python.IDLE", False), ("com.apple.TextEdit", False)])
+def test_installers_run_what_they_open_and_idle_doesn_t(home, bundle_id, runs):
+    """7: Automator Installer (`.workflow`'s default), ProfileHelper (`.mobileconfig`'s), iOS App Installer (`.ipa`)
+    install what they open; IDLE is an editor (the once-only card), not Python Launcher."""
+    app = _bundle(home["core"], "Some App", bundle_id)
+    assert (hands_tools._default_app(app)[0] == "runs") is runs, hands_tools._default_app(app)

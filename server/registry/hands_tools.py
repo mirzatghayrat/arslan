@@ -1610,13 +1610,15 @@ _RUNS_FILES_IDS = frozenset({
     "com.apple.installer", "com.apple.automator", "com.apple.automator.runner", "com.apple.javalauncher",
     "com.apple.scripteditor2", "com.apple.scriptmenu", "org.python.pythonlauncher", "com.apple.shortcuts",
     "com.apple.systempreferences", "com.apple.settings", "co.zeit.hyper", "net.kovidgoyal.kitty",
-    "org.alacritty", "com.github.wez.wezterm"})
-_RUNS_FILES_PREFIXES = ("com.googlecode.iterm2", "dev.warp.", "com.mitchellh.ghostty", "com.apple.automator.",
-                        "org.python.")
+    "org.alacritty", "com.github.wez.wezterm",
+    # Installers that are some type's default app (measured in CoreServices): `.workflow`, `.mobileconfig`, `.ipa`.
+    "com.apple.automatorinstaller", "com.apple.mcx.profilehelper", "com.apple.ipainstaller"})
+#: Python Launcher by its own id above: IDLE (`org.python.IDLE`) is an editor.
+_RUNS_FILES_PREFIXES = ("com.googlecode.iterm2", "dev.warp.", "com.mitchellh.ghostty", "com.apple.automator.")
 _RUNS_FILES_NAMES = frozenset({
     "terminal", "iterm", "iterm2", "xquartz", "x11", "installer", "automator", "automator application stub",
     "script editor", "python launcher", "jar launcher", "javalauncher", "java", "hyper", "warp", "ghostty", "kitty",
-    "alacritty", "wezterm"})
+    "alacritty", "wezterm", "automator installer", "profilehelper", "profile installer", "ios app installer"})
 
 
 def _runs_commands(bundle_id: str, *names: str) -> bool:
@@ -1751,7 +1753,8 @@ def _verdict(path: Path, seen: str) -> dict | None:
 #: Files that hold a web address (the max review of 7da64cdf0, (a)): the card shows the address and `open` gets it.
 _WEB_ADDRESS_FILES = frozenset({".webloc", ".url"})
 _WEB_FILE_MAX = 64 * 1024
-_WEB_ADDRESS_SHOWN = 90
+#: The longest address opened: the card shows it whole (a tail cut off the card was still opened: the delta review).
+_WEB_ADDRESS_MAX = 2000
 
 
 def _web_address(path: Path) -> str | None:
@@ -1788,10 +1791,11 @@ def _web_address(path: Path) -> str | None:
 
 
 def _web_address_refusal(path: Path, url: str | None) -> dict | None:
-    """Only an http or https address, in plain printable ASCII, with a host, short enough that the card shows its
-    scheme and host whole. `file://` would let a browser show a file past the read rules; any other scheme can start
-    an app (one Spotlight registered from a working folder among them); a hidden or look-alike character could fake
-    the address the card shows."""
+    """Only an http or https address, in plain printable ASCII (a non-ASCII host only as its punycode), with a host
+    and no user part, no backslash, at most `_WEB_ADDRESS_MAX` characters, all shown on the card. `file://` would let a
+    browser show a file past the read rules; any other scheme can start an app (one Spotlight registered from a
+    working folder among them); a hidden or look-alike character, a user part or a backslash
+    (`https://evil.example\\@www.apple.com/`) could make the address read as another host than the one opened."""
     from urllib.parse import urlsplit
     if not url:
         return _not_openable(path, " (it holds no web address)")
@@ -1800,19 +1804,18 @@ def _web_address_refusal(path: Path, url: str | None) -> dict | None:
     except ValueError:
         parts = None
     plain = url.isascii() and all(33 <= ord(c) < 127 for c in url)
-    if not plain or parts is None or parts.scheme.casefold() not in ("http", "https") or not parts.hostname:
+    if (not plain or parts is None or parts.scheme.casefold() not in ("http", "https") or not parts.hostname
+            or "@" in parts.netloc or "\\" in url):
         return _not_openable(path, " (it holds an address that isn't a plain http or https one: desktop_open opens "
                                    "only web pages, never a file:// address or an address that starts an app)")
-    if len(f"{parts.scheme}://{parts.netloc}") > _WEB_ADDRESS_SHOWN - 2:
-        return _not_openable(path, " (its web address is too long for the card to show its host whole)")
+    if len(url) > _WEB_ADDRESS_MAX:
+        return _not_openable(path, f" (its web address is longer than {_WEB_ADDRESS_MAX} characters, more than the "
+                                   "card shows)")
     return None
 
 
-def _web_address_shown(url: str) -> str:
-    return url if len(url) <= _WEB_ADDRESS_SHOWN else url[:_WEB_ADDRESS_SHOWN - 1] + "…"
-
-
-#: The longest of each name on an open card, so the whole card fits what the phone shows (`frame` target, 300).
+#: The longest of each name on an open card, so that a card with a warning or two fits what the phone shows (its
+#: `frame` target, 300). A longer one (a web address, more warnings) the phone shows for viewing only (#1343).
 _CARD_FILE, _CARD_FOLDER, _CARD_APP = 40, 30, 25
 
 
@@ -2005,7 +2008,7 @@ class DesktopOpenExecutor:
         if showing_folder:
             what = f"show the folder {file_shown} (in {folder}) in Finder"
         elif web is not None:
-            what = f"open {_web_address_shown(web)} (the web address in {file_shown}) in {app_shown}"
+            what = f"open {web} (the web address in {file_shown}) in {app_shown}"
         elif path is not None:
             what = f"open {file_shown} (in {folder}) in {app_shown}"
         else:
@@ -2023,8 +2026,9 @@ class DesktopOpenExecutor:
                      "macOS names no default app for it" if no_handler else None,
                      f"its default app here is {default_app}" if default_app else None])
         warned = "; ".join(w for w in warnings if w)
-        # The detail is the whole card and is also what the phone shows (its frame target, at most 300 characters):
-        # the phone never answers a card it shows less of (#1333). The names are capped so it fits.
+        # The detail is the whole card on the Mac. The phone builds its card from the frame target, at most 300
+        # characters: the names are capped so a card with a warning or two fits; a longer one (a web address, several
+        # warnings, up to about 2,400) the phone shows cut, for viewing only, answered on the Mac (#1343).
         if once:
             words = f"{what[:1].upper()}{what[1:]}?{f' Note: {warned}.' if warned else ''} This once; no grant is kept."
         else:
@@ -2074,8 +2078,10 @@ class DesktopOpenExecutor:
             # neither as an option: a path is absolute, an address starts with its scheme).
             argv = ["/usr/bin/open", "-g", "-a", str(bundle)] + (
                 [web] if web is not None else [str(path)] if path is not None else [])
+        # In `/`: `open` takes an argument that names a file relative to its working folder as that file (an
+        # address included), and the server's working folder may be one a command writes.
         process = await asyncio.create_subprocess_exec(
-            *argv, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            *argv, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, cwd="/")
         if await process.wait() != 0:
             _trace("open", name, "not_found", started)
             return _not_run({"ok": False, "external": False, "code": "app_not_found",

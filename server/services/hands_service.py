@@ -346,13 +346,18 @@ def installed_location(bundle: Path) -> bool:
 
 #: Where macOS's own apps live, read-only on the system volume (CoreServices' viewers and helpers among them).
 _SYSTEM_ROOTS = ("/System/",)
+#: Under /System but not the system volume: /System/Volumes/Data holds the user's own files (firmlinked to /Users,
+#: /private, /Applications…), and the other volumes there aren't the sealed system either. A cryptex is checked first.
+_NOT_SYSTEM = ("/System/Volumes/",)
 
 
 def system_app(bundle: Path) -> bool:
     """#1138 (the max review of 7da64cdf0): `bundle` (resolved) is one of macOS's own apps, on the read-only system
     volume or in a cryptex: no sandboxed command can have put it there."""
     real = os.path.realpath(bundle)
-    return _into_a_cryptex(Path(real)) or real.startswith(_SYSTEM_ROOTS)
+    if _into_a_cryptex(Path(real)):
+        return True
+    return real.startswith(_SYSTEM_ROOTS) and not real.startswith(_NOT_SYSTEM)
 
 
 # ── LaunchServices, read only (#1138, owner 12-13): ctypes into CoreFoundation and CoreServices, no extra package ──
