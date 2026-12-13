@@ -746,7 +746,8 @@ function makeActions(set: SetState, get: GetState) {
           set({
             activitySteps: [
               ...state.activitySteps,
-              { tool: frame.tool, argsSummary: frame.args_summary, status: "running", startedAt: Date.now() },
+              { tool: frame.tool, argsSummary: frame.args_summary, status: "running", startedAt: Date.now(),
+                ...(typeof frame.call === "number" ? { call: frame.call } : {}) },
             ],
           });
           break;
@@ -758,12 +759,14 @@ function makeActions(set: SetState, get: GetState) {
         }
         case "tool_result": {
           // The loop is sequential per tool: resolve the most recent unresolved
-          // step with the same tool name.
+          // step with the same tool name (v0.1.66: the step with the same call serial, when the frames carry one).
           const steps = [...state.activitySteps];
+          const byCall = typeof frame.call === "number" && steps.some((s) => s.call === frame.call && s.status === "running");
           for (let i = steps.length - 1; i >= 0; i--) {
-            if (steps[i].tool === frame.tool && steps[i].status === "running") {
+            if (steps[i].tool === frame.tool && steps[i].status === "running" && (!byCall || steps[i].call === frame.call)) {
               steps[i] = {
                 ...steps[i],
+                ...(frame.sandbox_denied ? { sandboxDenied: true } : {}),
                 ...(steps[i].startedAt ? { ms: Date.now() - steps[i].startedAt! } : {}),
                 status: frame.ok ? "ok" : "error",
                 resultSummary: frame.summary,

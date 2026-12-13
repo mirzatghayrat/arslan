@@ -197,6 +197,8 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
           "artifacts": result.get("artifacts") or [],
           # The phone's quick review (mobile bridge): recorded with the step, never framed.
           "review": tool_review.capture(tool_key, args, result),
+          # v0.1.66 reply area: the sandbox stopped this command; the window's step says so ("被沙盒拦下")
+          **({"sandbox_denied": True} if result.get("sandbox_denied") else {}),
           # v0.1.66 plan card: an accepted plan, whole, for the window's live list (args_summary is cut at 200).
           # The Bridge reads only `tool` and `args_summary` from these frames, so the phone is unchanged.
           **({"plan": turn_plan.items_of(args)} if tool_key == "update_plan" and result.get("ok") else {})})

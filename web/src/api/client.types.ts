@@ -180,6 +180,8 @@ export interface RunProcessOut extends Partial<ProcessSummary> {
     refused?: string;
     /** v0.1.66: a command's own run time and the time its step waited for a click (only with its `ran` window). */
     run_ms?: number;
+    /** v0.1.66 reply area: Arslan's serial for this call (run_trace), the key of the step's row. Older runs omit it. */
+    call?: number;
     wait_ms?: number;
     detail?: { view: string; error?: string | null; [key: string]: unknown };
     raw?: { args: string; result: string };
@@ -194,6 +196,10 @@ export interface ProcessSummary {
   /** v0.1.66: the turn kept a plan (update_plan), so its reply opens with the plan card showing. */
   plan?: boolean;
   usage?: StreamUsage | null;
+  /** v0.1.66 reply area: each tool the turn used, once, in order of first use (the pill's icons); and how many of
+   *  its failed steps the sandbox stopped (named apart: "1 步被沙盒拦下"). Older backends omit both. */
+  tools?: { tool: string; failed: boolean; sandbox: boolean }[];
+  sandboxed?: number;
 }
 
 /** One scope's slice of a conversation's cumulative usage (spawn/answer/router/…). */
@@ -337,6 +343,12 @@ export interface ToolStep {
   resultSummary?: string;
   /** v0.1.66 plan card: an accepted update_plan's whole list, from its tool_result frame. */
   plan?: { text: string; status: "pending" | "in_progress" | "done" }[];
+  /** v0.1.66 reply area: Arslan's serial for this call (the frames' `call`), the key of the step's row. */
+  call?: number;
+  /** v0.1.66 reply area: the sandbox stopped this command (its tool_result frame's `sandbox_denied`). */
+  sandboxDenied?: boolean;
+  /** v0.1.66 reply area: a card for this step was answered yes (set by the card's code): "你确认过" on its row. */
+  confirmed?: boolean;
   /** SVG markup from a backend render_chart tool_result artifact. NEVER from LLM message text. */
   artifactSvg?: string;
   /** ECharts option object from a backend render_chart tool_result artifact (kind: "echarts"). NEVER from LLM message text. */
@@ -903,12 +915,15 @@ export type ArslanServerMessage =
       phase: "queued" | "running" | "finished"; step: string; outcome: JobOutcome | null;
       detail: string; budget?: JobBudgetStop | null; criteria: JobCriterion[]; goal_state?: GoalState }
   | { type: "job_spoken"; job_id: string; outcome: JobOutcome | null; goal: string }
-  | { type: "tool_call"; tool: string; args_summary: string }
+  | { type: "tool_call"; tool: string; args_summary: string; call?: number }
   | {
       type: "tool_result";
       tool: string;
       ok: boolean;
       summary: string;
+      /** v0.1.66 reply area: Arslan's serial for this call, and the sandbox stopped it. Older backends omit both. */
+      call?: number;
+      sandbox_denied?: boolean;
       artifacts?: StoredArtifact[];
       /** v0.1.66 plan card: an accepted update_plan's whole list. */
       plan?: ToolStep["plan"];

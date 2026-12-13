@@ -1,6 +1,6 @@
 import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, MoreHorizontal } from "lucide-react";
+import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { api } from "../../api/client";
 import type { ProcessSummary, RunCheckpoint } from "../../api/client.types";
 import { useDismissable } from "../../hooks/useDismissable";
@@ -10,6 +10,8 @@ import CopyButton from "../CopyButton";
 import { buildStandaloneHtml, exportMarkdown, triggerDownload } from "../MessageBody";
 import { toast } from "../kit";
 import ProcessList from "./ProcessList";
+import StepPill from "./StepPill";
+import { toolsOf } from "../../lib/stepKinds";
 import UndoTurnSheet from "./UndoTurnSheet";
 
 /** 0.1.58 §1: opens Activity with this turn in its drawer (App listens). */
@@ -106,14 +108,7 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay }: {
     <div className="pl-5" data-testid="reply-footer">
       <div ref={rowRef} className="flex min-h-[26px] items-center gap-2">
         {summary.steps > 0 && (
-          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="reply-steps"
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-foreground/[0.05] px-2.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-foreground/[0.08]">
-            <span className={summary.failed ? "text-warning" : "text-success"}>{summary.failed ? "⚠" : "✓"}</span>
-            {t("process.steps", { count: summary.steps })}
-            {summary.failed > 0 && ` · ${t("process.failed", { count: summary.failed })}`}
-            {summary.ms != null && ` · ${fmtDuration(summary.ms)}`}
-            {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          </button>
+          <StepPill summary={summary} tools={summary.tools ?? toolsOf(process.entries)} open={open} onToggle={() => setOpen(!open)} />
         )}
         <span className="flex-1" />
         <ModelUsage summary={summary} />
