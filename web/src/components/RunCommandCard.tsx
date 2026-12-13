@@ -108,6 +108,10 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   const reading = purposeText(t, deletePurpose(shownPurpose, deleteMode)) + (summary.more ? t("runcmd.purpose.more", { count: summary.more }) : "");
   const purpose = leadsWithReading ? reading : said || reading;
   const leadsWithWhy = Boolean(said) && !leadsWithReading;
+  // The owner (2026-12-14): no grey "Run x" line under the title on any card; the command itself says what runs. So when
+  // Arslan's words are the title, the command is shown whole, never folded (PR 688 review 2: its words are never the only
+  // description).
+  const whole = unfolded || leadsWithWhy;
   const touched = [...new Set([...(remoteHost ? [remoteHost] : []), ...(deleteTargets?.length ? deleteTargets : summary.touches)])];
   const risk = commandRisk({ rules: matched, unreadable, network, sandbox, remoteHost, unsandboxed, unsure: summary.unsure,
                              deleteMode });
@@ -133,17 +137,13 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       title={<span data-testid="runcmd-purpose"><Escaped text={purpose} /></span>}
       purposeFrom={leadsWithWhy ? "arslan" : "command"}
       said={leadsWithReading && said ? said : undefined} saidTestId="runcmd-why"
-      // #688 review 2: Arslan's words are never the only description. When they lead, the code's own reading of the
-      // command starts the 「涉及」 row (the mock's three rows stay).
       command={step ? pretty : undefined} commandWhole={unfolded}
       // The owner (2026-12-13): money is D7 as well (red, no rows, Cancel first, no ⌘⏎), the button keeps its name.
       irreversible={permKind === "money" || undefined} touchesLabel={t(`kit.step.list.${listKey}`)}
       touchesHost={step && remoteHost ? remoteHost : undefined}
-      reading={step && leadsWithWhy ? <span data-testid="runcmd-reading"><Escaped text={reading} /></span> : undefined}
       touches={step ? (targets.length ? <span data-testid="runcmd-deletes">{targets.map(item => <span key={item} className="block">
         <Escaped text={item} /></span>)}</span> : null)
-        : touched.length || leadsWithWhy ? <span className="flex flex-col gap-0.5">
-        {leadsWithWhy ? <span data-testid="runcmd-reading"><Escaped text={reading} /></span> : null}
+        : touched.length ? <span className="flex flex-col gap-0.5">
         {touched.slice(0, TOUCHES_MAX).map(item => <span key={item} className="font-mono text-[12px]"><Escaped text={item} /></span>)}
         {touched.length > TOUCHES_MAX ? <span className="text-muted-foreground">
           {t("kit.touchesMore", { count: touched.length - TOUCHES_MAX })}</span> : null}
@@ -152,10 +152,10 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       // #688 review 7: opened, the command is whole (the box scrolls), so no line waits behind a second click. SMART-8
       // (Astra, simplified): a card that uses the network shows the whole command unfolded, since its reading cannot
       // say what it sends.
-      folded={unfolded || step ? undefined
+      folded={whole || step ? undefined
         : { testId: "runcmd-show-command", body: <CodeBox code={pretty} numbered={false} fold={Infinity} /> }}
-      detail={((unfolded && !step) || isRemote) ? <span className="flex flex-col gap-2">
-        {unfolded && !step ? <span data-testid="runcmd-command"><CodeBox code={pretty} numbered={false} fold={Infinity} /></span> : null}
+      detail={((whole && !step) || isRemote) ? <span className="flex flex-col gap-2">
+        {whole && !step ? <span data-testid="runcmd-command"><CodeBox code={pretty} numbered={false} fold={Infinity} /></span> : null}
         {isRemote ? <Fingerprints label={t("runcmd.fingerprint")} list={fingerprints ?? []} testId="runcmd-fingerprints" /> : null}
       </span> : null}
       context={context}

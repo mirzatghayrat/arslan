@@ -62,9 +62,10 @@ describe("the card to leave the sandbox states the effect in Arslan's words", ()
     card(pretty, { why: "check the box", rules: ["unreadable", "remote-shell"], unreadable: "quoting",
                    summary: serverSummary(pretty) });
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("check the box");
-    expect(screen.getByTestId("runcmd-reading").textContent).toBe("runcmd.purpose.run");
-    expect(screen.queryByTestId("runcmd-command")).toBeNull();
-    expect(screen.getByTestId("runcmd-show-command")).toBeInTheDocument();
+    expect(screen.queryByTestId("runcmd-reading")).toBeNull();
+    // With Arslan's words as the title and no reading line, the command is what says what runs: shown whole, not folded.
+    expect(screen.getByTestId("runcmd-command")).toHaveTextContent(pretty);
+    expect(screen.queryByTestId("runcmd-show-command")).toBeNull();
   });
 
   it("the title comes before Arslan's words, and a screen reader hears it first", () => {
@@ -91,11 +92,13 @@ describe("every other command card keeps SMART-8's order", () => {
   it.each([
     ["in the sandbox", {}],
     ["on another machine", { remoteHost: "me@box", fingerprints: ["SHA256:x"] }],
-  ])("%s, the model's reason is the title and the reading opens 「涉及」", (_name, extra) => {
+  ])("%s, the model's reason is the title, with no grey reading line (the owner, 2026-12-14): the command is shown whole", (_name, extra) => {
     card("npm publish", { why: "publish the release", summary: serverSummary("npm publish"), ...extra });
     expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("publish the release");
     expect(screen.queryByTestId("ask-purpose-from")).toBeNull();          // the owner (2026-12-14): no "Arslan's words" label
-    expect(screen.getByTestId("runcmd-reading").textContent).toMatch(/^runcmd\.purpose\./);
+    expect(screen.queryByTestId("runcmd-reading")).toBeNull();
+    expect(screen.queryByText(/^runcmd\.purpose\./)).toBeNull();
+    expect(screen.getByTestId("runcmd-command")).toHaveTextContent("npm publish");
     expect(screen.queryByTestId("runcmd-why")).toBeNull();
   });
 });

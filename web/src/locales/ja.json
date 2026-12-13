@@ -1333,7 +1333,6 @@
     "hideHint": "処理は続きます。結果はチャットでお知らせします。",
     "hiddenEnrolled": "{{name}} を記憶しました。",
     "hiddenEnrollFailed": "{{name}} を記憶できませんでした。{{why}}",
-    "purposeFromArslan": "Arslan の説明",
     "purposeFromCommand": "コマンドから読み取り",
     "touches": "対象",
     "riskLabel": "リスク",

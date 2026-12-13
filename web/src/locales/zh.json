@@ -1333,7 +1333,6 @@
     "hideHint": "它会继续进行，结束后会在对话里告诉你结果。",
     "hiddenEnrolled": "已记住 {{name}}。",
     "hiddenEnrollFailed": "未能记住 {{name}}。{{why}}",
-    "purposeFromArslan": "Arslan 说的",
     "purposeFromCommand": "按命令推出",
     "touches": "涉及",
     "riskLabel": "风险",
