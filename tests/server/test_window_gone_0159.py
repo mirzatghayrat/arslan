@@ -76,8 +76,12 @@ def test_the_window_closes_while_a_card_waits_and_the_inbox_answers_it(app_clien
         before = len(reads)
         time.sleep(0.3)
         assert len(reads) - before <= 1, "a closed socket is not read again in a loop"
-        assert app_client.post(f"/api/v1/approvals/{card['call_id']}/answer", json={"approve": True}).status_code == 200
-        _wait(lambda: len(shell.calls) == 1)
+        # #1333: the Inbox approves nothing (it shows no card since INB5b); the reopened window answers it.
+        assert app_client.post(f"/api/v1/approvals/{card['call_id']}/answer", json={"approve": True}).status_code == 403
+        with app_client.websocket_connect("/ws/arslan/main") as reopened:
+            reopened.receive_json()
+            reopened.send_json({"type": "confirm_run_command", "call_id": card["call_id"]})
+            _wait(lambda: len(shell.calls) == 1)
         _wait(lambda: not run_registry.active_for("main"))
     history = _history_after(app_client)
     assert history["type"] == "history"
@@ -117,7 +121,10 @@ def test_a_card_sent_into_a_closed_socket_does_not_end_the_turn(app_client, shel
         window.send_json({"type": "user_message", "content": "check the repo"})
         _wait(lambda: app_client.get("/api/v1/approvals/pending").json() != [])
         [listed] = app_client.get("/api/v1/approvals/pending").json()
-        assert app_client.post(f"/api/v1/approvals/{listed['call_id']}/answer", json={"approve": True}).status_code == 200
+        # #1333: the Inbox approves nothing (it shows no card since INB5b). A Mac window's yes, as its socket hands it
+        # on (any new socket here would fail too: every card send raises in this test).
+        assert app_client.post(f"/api/v1/approvals/{listed['call_id']}/answer", json={"approve": True}).status_code == 403
+        assert app_client.portal.call(approvals.answer, {"type": "confirm_run_command", "call_id": listed["call_id"]})
         _wait(lambda: len(shell.calls) == 1)
         _wait(lambda: not run_registry.active_for("main"))
     history = _history_after(app_client)

@@ -31,9 +31,9 @@ def cmd(text: str, **kw) -> dict:
 
 
 @pytest.mark.parametrize("frame, ok", [
-    # Harmless or merely changing local things: the island may approve.
-    (protocol.propose_workspace_write("w", "~/Arslan", "write", "notes.md"), True),
-    (protocol.propose_schedule("s", "Morning brief", "cron: 0 9 * * *"), True),
+    # #1333: the island shows a write's path and a schedule's name and cadence, not the content or the prompt that runs.
+    (protocol.propose_workspace_write("w", "~/Arslan", "write", "notes.md"), False),
+    (protocol.propose_schedule("s", "Morning brief", "cron: 0 9 * * *"), False),
     # An action card without a permission kind: none is sent any more (permissions._ask stamps every card), so it is
     # something new and never answerable here (C2c removed the 0.1.55 table that read these).
     (protocol.propose_action("a", "browser_site", "example.com", ""), False),
@@ -77,7 +77,7 @@ async def api(monkeypatch):
 
 async def test_a_risky_card_is_refused_from_the_island_but_declinable_and_approvable_in_arslan(api):
     risky = approvals.open_card("c", protocol.propose_run_command("r1", "rm ~/old.txt", []), broadcast=False)
-    safe = approvals.open_card("c", protocol.propose_schedule("s1", "Brief", "every: 3600"), broadcast=False)
+    safe = approvals.open_card("c", protocol.propose_run_command("s1", "git status", []), broadcast=False)
     listed = {row["call_id"]: row for row in (await api.get("/api/v1/approvals/pending")).json()}
     assert listed["r1"]["island_ok"] is False and listed["s1"]["island_ok"] is True
 
@@ -105,10 +105,14 @@ async def test_a_takeover_frame_with_no_permission_kind_is_still_answered_in_ars
     assert (await api.post("/api/v1/approvals/t1/answer", json={"approve": False, "source": "island"})).status_code == 200
 
 
-async def test_the_inbox_inside_arslan_may_approve_a_risky_card(api):
+async def test_a_yes_from_the_inbox_approves_nothing_and_its_no_counts(api):
+    # #1333: no Inbox shows a card since INB5b (its cards go back to their conversation), so its yes approves nothing.
     risky = approvals.open_card("c", protocol.propose_run_command("r2", "rm ~/old.txt", []), broadcast=False)
-    assert (await api.post("/api/v1/approvals/r2/answer", json={"approve": True, "source": "inbox"})).status_code == 200
-    assert risky.future.result() == {"approved": True, "remember": False, "scope": None, "note": "",
+    refused = await api.post("/api/v1/approvals/r2/answer", json={"approve": True, "source": "inbox"})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "open_in_arslan"
+    assert not risky.future.done()
+    assert (await api.post("/api/v1/approvals/r2/answer", json={"approve": False, "source": "inbox"})).status_code == 200
+    assert risky.future.result() == {"approved": False, "remember": False, "scope": None, "note": "",
                                      "by": "inbox"}
     await asyncio.sleep(0)
 
@@ -150,7 +154,8 @@ def decided(perm_kind, legacy=None, detail=""):
 
 @pytest.mark.parametrize("kind", sorted(permissions.KINDS))
 def test_a_decide_card_is_answerable_from_the_island_by_its_permission_kind(kind):
-    assert approvals.island_may_answer(decided(kind)) is (kind in ISLAND_KINDS)
+    # #1333: an action card shows its target, not what the grant lets run, so no kind of it is answered on the island.
+    assert approvals.island_may_answer(decided(kind)) is False
 
 
 @pytest.mark.parametrize("legacy, perm_kind, ok", [
@@ -176,7 +181,8 @@ def test_a_decide_card_is_answerable_from_the_island_by_its_permission_kind(kind
 ])
 def test_on_a_decide_card_the_permission_kind_decides_never_the_legacy_kind(legacy, perm_kind, ok):
     frame = decided(perm_kind, legacy, 'tell application "Notes" to get name of every note')
-    assert approvals.island_may_answer(frame) is ok
+    # #1333: no action card is answered on the island any more (`ok` is what the kind alone said before).
+    assert approvals.island_may_answer(frame) is False
 
 
 LEGACY_KINDS = sorted(permissions.KINDS) + ["desktop_takeover", "desktop_risky", "desktop_app", "desktop_look",
@@ -187,7 +193,7 @@ def test_whatever_legacy_kind_a_decide_card_keeps_its_permission_kind_alone_deci
     """Every legacy kind a caller's frame may keep, with every permission kind — including a legacy
     kind that is itself a permission kind's name (the generic frame's own)."""
     wrong = [(legacy, perm_kind) for legacy in LEGACY_KINDS for perm_kind in sorted(permissions.KINDS)
-             if approvals.island_may_answer(decided(perm_kind, legacy)) is not (perm_kind in ISLAND_KINDS)]
+             if approvals.island_may_answer(decided(perm_kind, legacy)) is not False]       # #1333: none
     assert wrong == []
 
 
@@ -198,9 +204,9 @@ def test_whatever_legacy_kind_a_decide_card_keeps_its_permission_kind_alone_deci
     (protocol.propose_action("a", "desktop_look", "Notes", ""), False),
     (protocol.propose_action("a", "mac_script", "Finder", 'tell application "Finder" to delete file "a.txt"'), False),
     (protocol.propose_action("a", "mac_script", "Notes", 'tell application "Notes" to get name'), False),
-    # Other card types keep their own rule, whatever permission kind they carry.
-    (protocol.propose_workspace_write("w", "~/Arslan", "write", "notes.md") | {"perm_kind": "workspace_write"}, True),
-    (protocol.propose_schedule("s", "Morning brief", "cron: 0 9 * * *") | {"perm_kind": "schedule"}, True),
+    # Other card types keep their own rule, whatever permission kind they carry (#1333: a write or a schedule, never).
+    (protocol.propose_workspace_write("w", "~/Arslan", "write", "notes.md") | {"perm_kind": "workspace_write"}, False),
+    (protocol.propose_schedule("s", "Morning brief", "cron: 0 9 * * *") | {"perm_kind": "schedule"}, False),
     (cmd("git status") | {"perm_kind": "command"}, True),
     (cmd("rm ~/notes.txt") | {"perm_kind": "command"}, False),
     # A permission kind that is not a kind's name: never answerable, never an error.
@@ -241,7 +247,7 @@ def test_a_card_of_a_kind_the_island_does_not_answer_is_not_answerable_whatever_
 
 
 @pytest.mark.parametrize("card_type, kind", [
-    ("write", "workspace_write"), ("schedule", "schedule"), ("harmless_command", "command"),
+    ("harmless_command", "command"),        # #1333: a write and a schedule are never answered on the island
     # A folder, site or app card may ride on a command frame: the command's own rule then decides.
     *[("harmless_command", kind) for kind in sorted(ISLAND_KINDS)],
 ])
@@ -299,13 +305,16 @@ async def test_the_islands_yes_to_an_app_or_a_site_card_holds_for_the_task(execu
                                   frame=protocol.propose_action("x1", legacy, target, "look, then click"))
     context = permissions.Context(conversation_id="conv-i", job_id="job-i")
     asked, row = await _waiting_card(lambda: permissions.decide(request, context))
-    assert row["island_ok"] is True and row["frame"]["options"][0] == "task"
-    answered = await api.post(f"/api/v1/approvals/{row['call_id']}/answer",
-                              json={"approve": True, "source": "island", "scope": "always"})
-    assert answered.status_code == 200
+    # #1333: the island shows the target, not what the grant lets run: its yes opens Arslan, its no counts.
+    assert row["island_ok"] is False and row["frame"]["options"][0] == "task"
+    refused = await api.post(f"/api/v1/approvals/{row['call_id']}/answer",
+                             json={"approve": True, "source": "island", "scope": "always"})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "open_in_arslan"
+    declined = await api.post(f"/api/v1/approvals/{row['call_id']}/answer", json={"approve": False, "source": "island"})
+    assert declined.status_code == 200
     decision = await asyncio.wait_for(asked, 2)
-    assert (decision.allowed, decision.by, decision.scope) == (True, "user", "task")
-    assert await _grants(execution_db) == [("job-i", kind, target)]
+    assert decision.allowed is False
+    assert await _grants(execution_db) == []
 
 
 async def test_the_islands_yes_to_a_many_app_card_holds_for_the_task_for_every_app(execution_db, api):
@@ -313,13 +322,16 @@ async def test_the_islands_yes_to_a_many_app_card_holds_for_the_task_for_every_a
             for bundle in ("com.apple.Notes", "com.apple.mail")]
     context = permissions.Context(conversation_id="conv-i", job_id="job-i")
     asked, row = await _waiting_card(lambda: permissions.decide_many(apps, context, title="Use Notes and Mail?"))
-    assert row["island_ok"] is True and row["frame"]["kind"] == "app"
-    answered = await api.post(f"/api/v1/approvals/{row['call_id']}/answer",
-                              json={"approve": True, "source": "island", "scope": "conversation"})
-    assert answered.status_code == 200
+    # #1333: refused on the island (it shows the apps, not what the grant lets run); a no from there counts.
+    assert row["island_ok"] is False and row["frame"]["kind"] == "app"
+    refused = await api.post(f"/api/v1/approvals/{row['call_id']}/answer",
+                             json={"approve": True, "source": "island", "scope": "conversation"})
+    assert refused.status_code == 403
+    declined = await api.post(f"/api/v1/approvals/{row['call_id']}/answer", json={"approve": False, "source": "island"})
+    assert declined.status_code == 200
     decisions = await asyncio.wait_for(asked, 2)
-    assert [(d.allowed, d.scope) for d in decisions] == [(True, "task"), (True, "task")]
-    assert await _grants(execution_db) == [("job-i", "app", "com.apple.Notes"), ("job-i", "app", "com.apple.mail")]
+    assert [d.allowed for d in decisions] == [False, False]
+    assert await _grants(execution_db) == []
 
 
 @pytest.mark.parametrize("kind, legacy", [("takeover", "desktop_takeover"), ("app_risky", "desktop_risky"),

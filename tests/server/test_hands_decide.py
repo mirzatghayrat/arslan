@@ -247,8 +247,9 @@ async def test_the_island_answers_hands_app_site_and_shortcut_cards_and_none_ris
         await hands_tools.DesktopClickExecutor().execute(CLICK)
     await hands_tools.DesktopTakeoverExecutor().execute({"why": "drag", "minutes": 5})
     answered = {(f["kind"], f["perm_kind"], approvals.island_may_answer(f)) for f in seen}
+    # #1333: the island shows an action card's target, not what the grant lets run, so it answers none of them.
     assert answered == {
-        ("desktop_app", "app", True), ("browser_site", "site", True), ("mac_shortcut", "shortcut", True),
+        ("desktop_app", "app", False), ("browser_site", "site", False), ("mac_shortcut", "shortcut", False),
         ("mac_script", "app_risky", False), ("mac_script", "money", False), ("mac_script", "opaque", False),
         ("desktop_risky", "money", False), ("desktop_risky", "app_risky", False),
         ("desktop_takeover", "takeover", False)}, sorted(answered)

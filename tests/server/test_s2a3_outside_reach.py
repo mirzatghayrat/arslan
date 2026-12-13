@@ -68,7 +68,8 @@ def test_a_gap_asks_once_outside_and_runs_inside(command):
 
 def test_it_is_once_only_the_island_refuses_it_and_describe_gives_its_reason():
     assert REACH in tp.ONCE_ONLY_RULES and tp.describe(REACH) == tp.OUTSIDE_REACH[1]
-    frame = {"type": "propose_run_command", "pretty": "open notes.txt", "perm_kind": "command"}
+    frame = {"type": "propose_run_command", "command": "open notes.txt", "argv": [], "pretty": "open notes.txt",
+             "perm_kind": "command"}
     assert approvals.island_may_answer(frame) is True                   # inside: no rule, the island may answer
     assert approvals.island_may_answer({**frame, "rules": [REACH]}) is False
 
