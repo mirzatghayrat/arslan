@@ -207,7 +207,7 @@ def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Pa
       it leaves still read and write it; another run's folder, and the root's listing, stay closed;
     - `own_verify`: a verify run's own area (`project_verify`);
     - `own_server`: a sandboxed helper's own scratch in the server's temp area (run_python, the artifact check, the git
-      guard's view, ssh's folder and key);
+      guard's view, ssh's folder and its agent's socket);
     - `own_cache` (PR 2): a command's commands cache, its work folder's area (`run_temp.cache_area`); another work
       folder's area, and the shared cache an earlier version left, stay closed.
 
