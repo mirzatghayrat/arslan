@@ -177,29 +177,82 @@ def _ip(address: str):
 
 
 _OWN_TTL = 60.0
-_own: tuple[float, frozenset[str]] = (-_OWN_TTL, frozenset())
+#: (time.monotonic() of the read, ifconfig's output), or None before the first read.
+_own_cache: tuple[float, str] | None = None
+
+
+def _ifconfig() -> str:
+    """ifconfig's output, read at most once a minute (shared by `own_addresses` and `own_networks`)."""
+    global _own_cache
+    import time
+    now = time.monotonic()
+    if _own_cache is not None and now - _own_cache[0] < _OWN_TTL:
+        return _own_cache[1]
+    try:
+        out = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        # As before #1306: no address counts as this Mac's until the next read (a minute). Said, not silent.
+        logger.warning("sandbox proxy: ifconfig failed (%s); this Mac's own addresses are unknown for a minute", exc)
+        out = ""
+    _own_cache = (now, out)
+    return out
 
 
 def own_addresses() -> frozenset[str]:
     """This Mac's own interface addresses (ifconfig), cached for a minute. Trusting one would expose every service
     this Mac listens on all interfaces to sandboxed commands (#668 review)."""
-    global _own
-    import time
-    now = time.monotonic()
-    if now - _own[0] < _OWN_TTL:
-        return _own[1]
-    try:
-        out = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=2).stdout
-    except (OSError, subprocess.SubprocessError):
-        out = ""
     found = set()
-    for word in re.findall(r"^\s+inet6? (\S+)", out, re.M):
+    for word in re.findall(r"^\s+inet6? (\S+)", _ifconfig(), re.M):
         try:
             found.add(str(_ip(word)))
         except ValueError:
             continue
-    _own = (now, frozenset(found))
-    return _own[1]
+    return frozenset(found)
+
+
+#: The widest network taken as one link: a wider prefix (a tunnel's /0, a VPN's route) stands for its own address only,
+#: or the whole internet would be "this Mac's link".
+_LINK_MIN_PREFIX = {4: 16, 6: 48}
+
+
+def _networks(text: str) -> frozenset:
+    """Each address in ifconfig's `text` with the network of its link (`inet A netmask 0x…`, `inet6 A prefixlen N`).
+    A point-to-point line (`inet A --> D netmask M`: PPPoE's ppp0, a VPN's utun; #1306 delta review) stands for its
+    address alone: the far end and the mask aren't a link of this Mac's that other hosts share."""
+    found = set()
+    for word, peer, mask in re.findall(r"^\s+inet (\S+) (?:--> (\S+) )?netmask (0x[0-9a-fA-F]+)", text, re.M):
+        try:
+            prefix = 32 if peer else bin(int(mask, 16)).count("1")
+            found.add(ipaddress.ip_network(f"{word}/{prefix if prefix >= _LINK_MIN_PREFIX[4] else 32}", strict=False))
+        except ValueError:
+            continue
+    for word, peer, prefix in re.findall(r"^\s+inet6 (\S+) (?:--> (\S+) )?prefixlen (\d+)", text, re.M):
+        try:
+            bits = 128 if peer else int(prefix)
+            address = word.split("%")[0]
+            found.add(ipaddress.ip_network(f"{address}/{bits if bits >= _LINK_MIN_PREFIX[6] else 128}", strict=False))
+        except ValueError:
+            continue
+    return frozenset(found)
+
+
+def own_networks() -> frozenset:
+    """#1306 review: this Mac's addresses and the networks on its links, from ifconfig, cached for a minute."""
+    return _networks(_ifconfig())
+
+
+def _refuse_a_connection_to_this_mac(upstream) -> None:
+    """#1306 delta review: a connection whose two ends are one address reached this Mac. `own_networks` is read once a
+    minute, so an address this Mac took since (a new IPv6 prefix) can pass `_resolve_pinned`; the socket itself can't
+    be wrong. Loopback is left to `_resolve_pinned`, which refuses it (and tests stand servers in on it)."""
+    try:
+        mine = _ip(upstream.get_extra_info("sockname")[0])
+        peer = _ip(upstream.get_extra_info("peername")[0])
+    except (TypeError, IndexError, ValueError):
+        return
+    if mine == peer and not peer.is_loopback:
+        upstream.close()
+        raise _BlockedHost(f"{peer} is this Mac's own address")
 
 
 def _private(address: str) -> bool:
@@ -466,6 +519,7 @@ class LocalProxy:
         else:
             ip, _, pinned = await within(asyncio.to_thread(_resolve_pinned, url), 5)
             remote, upstream = await within(asyncio.open_connection(ip, pinned), 8, dispose=close_connection)
+            _refuse_a_connection_to_this_mac(upstream)
         logger.info("sandbox proxy: %s:%s", name, port)
         if first:
             upstream.write(first)
