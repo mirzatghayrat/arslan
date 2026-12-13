@@ -3,7 +3,7 @@
  * (its icon on the pill), what went wrong on it (from the program's record only, never the model's text), and the
  * key of its row (where a confirmation card is drawn at its step).
  */
-import type { ProcessSummary, ToolStep } from "../api/client.types";
+import type { ProcessSummary } from "../api/client.types";
 import { familyOf, type ProcessEntry } from "./process";
 
 /** The pill's icons: one per kind of thing a turn used (the mock drew folder, file and command; the rest follow
@@ -139,22 +139,26 @@ export function failReason(entry: ProcessEntry, t: T): string | null {
   return null;
 }
 
-/** A step row's key: Arslan's call serial when the step has one (live frame or recorded run), else its place among
- * the turn's tool steps. Lane U2 draws a card at the row with this key (StepSlotContext). */
-export function stepKeyOf(entry: Pick<ProcessEntry, "call">, toolIndex: number): string {
-  return typeof entry.call === "number" ? `call:${entry.call}` : `i:${toolIndex}`;
+/** Which run a list of steps belongs to, as the first part of its step keys: the run's id, or "live" for the running turn
+ *  before the server has named its run. A reply with no run id (a temporary conversation) passes a key of its own instead,
+ *  so its rows never share a key with the live turn's. */
+export function runKeyOf(runId: number | null | undefined): string {
+  return runId != null ? String(runId) : "live";
 }
 
-/** The key of the step running now (the latest one still running), for a card that arrives while it runs. */
-export function runningStepKey(steps: ToolStep[]): string | null {
+/** THE step key (one builder for every row and for the cards, lane U2): the run, then Arslan's call serial when the step
+ *  has one (live frame or recorded run), else its place among the turn's tool steps (notes are not counted). The run in
+ *  the key keeps an older reply's first step from taking a card of the live turn, and a serial that starts again (a
+ *  server restart) is another run. A card is drawn at the row with this key (StepSlotContext). */
+export function stepKeyOf(entry: Pick<ProcessEntry, "call">, toolIndex: number, runKey: string): string {
+  return typeof entry.call === "number" ? `${runKey}/call:${entry.call}` : `${runKey}/i:${toolIndex}`;
+}
+
+/** Every row key of a turn's list, in order (null for a note): the tool index counts over this whole list, so a caller must
+ *  pass the turn's whole list (never a plan item's slice), the same one the cards count over (`ToolStep`s 1:1, `fromSteps`). */
+export function rowKeys(entries: Pick<ProcessEntry, "kind" | "call">[], runKey: string): (string | null)[] {
   let toolIndex = -1;
-  let key: string | null = null;
-  for (const s of steps) {
-    if (s.kind === "note") continue;
-    toolIndex += 1;
-    if (s.status === "running") key = stepKeyOf(s, toolIndex);
-  }
-  return key;
+  return entries.map((e) => (e.kind === "note" ? null : stepKeyOf(e, ++toolIndex, runKey)));
 }
 
 /** "41 秒" / "1 分 31 秒": the reply area's own times, in the user's language (the mock's words). */

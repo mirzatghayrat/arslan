@@ -94,7 +94,8 @@ function TurnActivity({ steps, startedAt }: { steps: ToolStep[]; startedAt: numb
   // v0.1.66 reply area (board Combined-1): a card this turn waits on turns the top row into "等你确认 · 已等 N 秒". A
   // background job's card is not this turn's.
   const waitingSince = useArslanStore(turnWaitingSince);
-  return <LiveActivity steps={steps} startedAt={startedAt} quietSince={quietSince} waitingSince={waitingSince} />;
+  const runId = useArslanStore((s) => s.activeRunId);
+  return <LiveActivity steps={steps} startedAt={startedAt} quietSince={quietSince} waitingSince={waitingSince} runId={runId} />;
 }
 
 // Composer drafts by conversation — module scope so they outlive the component.

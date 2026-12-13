@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowDown } from "lucide-react";
 import { useCardRecords, type CardRecord } from "../../stores/cardRecords";
 import { CardLookScope } from "../kit/cardLook";
+import { StepSlotContext, type StepSlotInfo } from "../reply/stepSlot";
 import { eitherGuard, useAnswerGuardState, useQueueGuard, useScrollHold, AnswerGuardScope } from "../kit/guard";
 
 /**
@@ -16,7 +17,7 @@ import { eitherGuard, useAnswerGuardState, useQueueGuard, useScrollHold, AnswerG
  * keys and the expiry stay in one place. A card that moves to another host (its step row appears, the list opens or closes) is
  * mounted again there, and that counts as moving up: the guard holds it for 500 ms.
  */
-export interface StepSlotInfo { stepKey: string; tool?: string; status: "running" | "ok" | "error"; where: "live" | "list" }
+export type { StepSlotInfo };
 
 interface Hosts {
   /** Hosts for step keys (several rows may draw the same step: the newest mounted wins), and the end block. */
@@ -84,6 +85,13 @@ function useWaitingStepKeys(records: Record<string, CardRecord>): Set<string> {
   // Not one that left this window with no end known here (dropped on a reconnect, another conversation opened).
   const keys = Object.values(records).flatMap((r) => (r.stepKey && !r.outcome && !r.gone ? [r.stepKey] : [])).sort().join("\n");
   return useMemo(() => new Set(keys ? keys.split("\n") : []), [keys]);
+}
+
+/** Gives U1's step rows (the running block, an opened list) their slot. Inside CardHostsProvider (ConversationStage). A row
+ *  that is not rendered (a closed list, a folded "前面 N 步") has no host: its card goes to the end block, never to a hidden place. */
+export function CardStepSlots({ children }: { children: ReactNode }) {
+  const slot = useCardStepSlot();
+  return <StepSlotContext.Provider value={slot}>{children}</StepSlotContext.Provider>;
 }
 
 /** The end of the conversation: the block the cards with no step sit in (D1, 5a), and their folded rows (D6). In ConversationStage's footer. */

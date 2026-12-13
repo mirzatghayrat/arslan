@@ -1,3 +1,4 @@
+import { runKeyOf, stepKeyOf as rowStepKey } from "../lib/stepKinds";
 import { create } from "zustand";
 import type { ToolStep } from "../api/client.types";
 
@@ -42,14 +43,10 @@ export interface CardRecord {
   placedAt?: "step" | "end";
 }
 
-/** A step's key: its run, then `call:<serial>` when the step carries Arslan's call serial, else `i:<index of the tool step in the
- *  turn>` (notes are not tool steps). With the run in it, an older reply's first step never takes a card of the live turn, and a
- *  serial that starts again (a server restart) is another run. U1's step rows must use the same key (`stepKeyOf`). */
+/** A live step's key, by the one builder every row uses (lib/stepKinds `stepKeyOf`): the tool index counts over the turn's
+ *  steps without its notes, as `rowKeys` does over `fromSteps(steps)` (1:1). */
 export function stepKeyOf(steps: ToolStep[], index: number, runId: number | null | undefined): string {
-  const step = steps[index] as ToolStep & { call?: number };
-  const run = runId ?? "live";
-  if (typeof step?.call === "number") return `${run}/call:${step.call}`;
-  return `${run}/i:${steps.slice(0, index).filter((s) => s.kind !== "note").length}`;
+  return rowStepKey(steps[index] ?? {}, steps.slice(0, index).filter((s) => s.kind !== "note").length, runKeyOf(runId));
 }
 
 /** The step a card that arrives now belongs to: exactly one tool step running, or null (never a guess between several). */

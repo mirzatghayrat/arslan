@@ -10,6 +10,10 @@ vi.mock("react-i18next", () => ({
 }));
 
 import ConversationStage from "../components/conversation/ConversationStage";
+import LiveActivity, { turnWaitingSince } from "../components/LiveActivity";
+import { Timeline } from "../components/reply/ProcessList";
+import { fromSteps } from "../lib/process";
+import { runKeyOf } from "../lib/stepKinds";
 import { useCardStepSlot } from "../components/cards/placement";
 import { ANSWER_GUARD_MS } from "../components/kit";
 import { useArslanStore, initialArslanState } from "../stores/arslanStore";
@@ -283,5 +287,75 @@ describe("an enrol card's end is recorded as it ended", () => {
     fireEvent.click(screen.getByTestId("enroll-hide"));
     expect(useCardRecords.getState().records.n1).toMatchObject({ gone: true });
     expect(screen.queryByTestId("card-step-host")).toBeNull();
+  });
+});
+
+describe("wired to U1's rows: the running block and an opened list", () => {
+  /** What OrchestratorChat draws while a turn runs (TurnActivity), and, when `list`, the turn's opened list (U1's Timeline). */
+  function Turn({ list }: { list: boolean }) {
+    const steps = useArslanStore((s) => s.activitySteps);
+    const runId = useArslanStore((s) => s.activeRunId);
+    const waitingSince = useArslanStore(turnWaitingSince);
+    return list ? <Timeline entries={fromSteps(steps)} runKey={runKeyOf(runId)} />
+      : <LiveActivity steps={steps} startedAt={0} waitingSince={waitingSince} runId={runId} />;
+  }
+  function Real({ send = vi.fn(), list = false, shown = true }: { send?: (f: Record<string, unknown>) => void; list?: boolean; shown?: boolean }) {
+    return (
+      <ConversationStage send={send} conversationId="c1" temporary onOpenConversation={vi.fn()} onOpenModelSettings={vi.fn()}>
+        {({ footer }) => <div>{shown ? <Turn list={list} /> : null}{footer}</div>}
+      </ConversationStage>
+    );
+  }
+  const row = (key: string) => document.querySelector<HTMLElement>(`[data-testid="process-step"][data-step-key="${key}"]`);
+
+  it("合 1: a card asked by the running step sits at that step in the running block's waiting rail; after a yes its step says 你确认过", () => {
+    const send = vi.fn();
+    useArslanStore.setState({ activeRunId: 12 });
+    render(<Real send={send} />);
+    frame({ type: "tool_call", tool: "read_file", args_summary: "{}", call: 1 });
+    frame({ type: "tool_result", tool: "read_file", ok: true, summary: "", call: 1 });
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 2 });
+    frame(PUSH("p1"));
+    expect(screen.getByTestId("live-activity")).toHaveAttribute("data-state", "waiting");
+    expect(row("12/call:2")!.querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    expect(row("12/call:2")!.querySelector("[data-dot]")).toHaveAttribute("data-dot", "card");
+    expect(screen.getByTestId("cards-end").querySelector("[data-waiting-card]")).toBeNull();
+    settle();
+    fireEvent.click(within(row("12/call:2")!).getByTestId("runcmd-run"));
+    expect(send).toHaveBeenCalledWith({ type: "confirm_run_command", call_id: "p1", scope: "once" });
+    frame({ type: "tool_result", tool: "run_command", ok: true, summary: "", call: 2 });
+    expect(state().activitySteps[1].confirmed).toBe(true);
+    expect(screen.getAllByTestId("live-line").at(-1)).toHaveTextContent("process.ra_tagConfirmed");
+  });
+
+  it("in the turn's opened list the card sits at its step; when the list closes it goes to the end block, never a hidden place", () => {
+    useArslanStore.setState({ activeRunId: 12 });
+    const { rerender } = render(<Real list />);
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 4 });
+    frame(PUSH("p1"));
+    expect(row("12/call:4")!.querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    rerender(<Real list shown={false} />);
+    expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="p1"]')).not.toBeNull();
+    expect(screen.queryByTestId("card-step-host")).toBeNull();
+  });
+
+  it("never at a wrong step: with two steps running the card waits at the end; an older run's row with the same serial never takes it", () => {
+    useArslanStore.setState({ activeRunId: 12 });
+    render(<Real />);
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 1 });
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 2 });
+    frame(PUSH("two"));
+    expect(document.querySelectorAll('[data-testid="process-step"] [data-waiting-card]')).toHaveLength(0);
+    expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="two"]')).not.toBeNull();
+    cleanup();
+    useArslanStore.setState(initialArslanState(), true);
+    useArslanStore.setState({ activeRunId: 13 });
+    render(<ConversationStage send={vi.fn()} conversationId="c1" temporary onOpenConversation={vi.fn()} onOpenModelSettings={vi.fn()}>
+      {({ footer }) => <div><Timeline entries={fromSteps([{ tool: "run_command", argsSummary: "{}", status: "running", call: 1 }])} runKey={runKeyOf(12)} />{footer}</div>}
+    </ConversationStage>);
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 1 });
+    frame(PUSH("p13"));
+    expect(row("12/call:1")!.querySelector("[data-waiting-card]")).toBeNull();
+    expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="p13"]')).not.toBeNull();
   });
 });

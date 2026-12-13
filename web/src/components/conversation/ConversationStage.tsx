@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import AskSlot from "../AskSlot";
 import { AnswerGuardScope, useAnswerGuardState } from "../kit";
 import { AwayEntries, StoppedJobCards } from "./WhileAway";
-import { CardHostsProvider, CardsEnd } from "../cards/placement";
+import { CardHostsProvider, CardStepSlots, CardsEnd } from "../cards/placement";
 import { useCardRecords } from "../../stores/cardRecords";
 
 /**
@@ -31,6 +31,7 @@ export default function ConversationStage({ send, conversationId, temporary, onO
   return (
     <AnswerGuardScope value={guard}>
       <CardHostsProvider>
+        <CardStepSlots>
         <AskSlot send={send} />
         {children(temporary ? { footer: cardsEnd } : {
           header: <AwayEntries conversationId={conversationId} />,
@@ -40,6 +41,7 @@ export default function ConversationStage({ send, conversationId, temporary, onO
             {cardsEnd}
           </>,
         })}
+        </CardStepSlots>
       </CardHostsProvider>
     </AnswerGuardScope>
   );
