@@ -235,6 +235,16 @@ INVISIBLE_OR_MOVING = {
     "right-to-left mark": "\u200f", "right-to-left override": "\u202e", "left-to-right isolate": "\u2066",
     "pop directional isolate": "\u2069", "soft hyphen": "\u00ad", "word joiner": "\u2060",
     "line separator": "\u2028", "paragraph separator": "\u2029", "private use": "\ue000", "unassigned": "\u0378",
+    # #1333 delta review 1: Arabic digits reorder the punctuation between them (`cat \u0661 > \u0662`)
+    "Arabic-Indic digit": "\u0661", "Arabic decimal separator": "\u066b", "Rumi numeral": "\U00010e60",
+    "Extended Arabic-Indic digit": "\u06f1", "superscript two": "\u00b2",
+    # delta review 2: what reads as a quote or a comment sign but isn't
+    "left double quote": "\u201c", "right double quote": "\u201d", "low double quote": "\u201e",
+    "reversed double quote": "\u201f", "left single quote": "\u2018", "right single quote": "\u2019",
+    "fullwidth quote": "\uff02", "fullwidth apostrophe": "\uff07", "fullwidth number sign": "\uff03",
+    "music sharp": "\u266f", "small number sign": "\ufe5f", "prime": "\u2032", "double prime": "\u2033",
+    "modifier apostrophe": "\u02bc",
+    "three combining marks": "\u0301\u0301\u0301",
 }
 
 
@@ -246,8 +256,31 @@ def test_a_character_the_phone_line_hides_or_reorders_makes_the_card_view_only(n
 
 
 def test_ordinary_letters_beyond_ascii_stay_approvable_on_the_phone():
-    for text in ("echo caf\u00e9", "echo \u4e2d\u6587", "echo \u043f\u0440\u0438\u0432\u0435\u0442"):
+    for text in ("echo caf\u00e9", "echo \u4e2d\u6587", "echo \u043f\u0440\u0438\u0432\u0435\u0442",
+                 "echo cafe\u0301", "echo a\u0301\u0300", "echo 0123456789"):     # two combining marks are fine
         assert approvals.phone_can_approve(_command(text)), text
+
+
+def test_arabic_digits_reorder_the_line_so_the_phone_may_only_view_it():
+    frame = _command("cat \u0661 > \u0662")          # shows as `cat \u0662 < \u0661`
+    assert not approvals.phone_can_approve(frame)
+
+
+@pytest.mark.parametrize("lead", ["\u00a0", "\u3000", " "])
+def test_a_line_that_runs_stripped_is_not_the_line_shown(lead):
+    """`as_shell` strips the command; the phone and the island show it as written (#1333 delta review 3)."""
+    frame = _command(lead + "ls -la")
+    assert frame["pretty"] != approvals._runs_line(frame)
+    assert not approvals.phone_can_approve(frame)
+    assert not approvals.island_may_answer(frame)
+
+
+def test_the_island_judges_the_line_it_displays():
+    frame = _command("ls -la")
+    frame["pretty"] = "ls -la "                          # what the island would show is not what runs
+    assert not approvals.island_may_answer(frame)
+    del frame["pretty"]                                  # it would show nothing
+    assert not approvals.island_may_answer(frame)
 
 
 # ── #1333 review P1: the switch for an iPhone app that doesn't show the whole command ─────────────────────────────

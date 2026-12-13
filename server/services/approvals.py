@@ -69,7 +69,8 @@ def window_only(frame: dict) -> bool:
     (CAP11, `phone_can_approve`) and the island refuses it;
     a yes from the phone is swallowed and a yes from the Inbox or the island is "open in Arslan". Saying no is allowed from anywhere.
     #1333: the phone and the island also refuse a yes on a card they don't show whole (`_phone_shows_whole`, in
-    `phone_can_approve` and `island_may_answer`); the Inbox, which shows no card of its own since INB5b, is not narrowed."""
+    `phone_can_approve` and `island_may_answer`), and the Inbox, which shows no card of its own since INB5b, refuses
+    every yes (`answer`, `answer_by_id`)."""
     return capability_card(frame) or _runs_bare(frame)
 
 
@@ -100,8 +101,16 @@ def phone_target(frame: dict) -> str:
     return ""
 
 
-#: Bidi classes that reorder a line: right-to-left letters and every embedding, override and isolate (#1333 review 4).
-_BIDI_MOVES = frozenset({"R", "AL", "RLE", "RLO", "LRE", "LRO", "PDF", "RLI", "LRI", "FSI", "PDI"})
+#: Bidi classes that reorder a line: right-to-left letters, Arabic digits (AN: `cat ١ > ٢` shows as `cat ٢ < ١`), and
+#: every embedding, override and isolate (#1333 review 4, delta review 1). European digits (EN) other than ASCII's are
+#: refused in `_whole_line` too: with R and AL refused they resolve left-to-right (UAX #9 W7), but nothing real needs them.
+_BIDI_MOVES = frozenset({"R", "AL", "AN", "RLE", "RLO", "LRE", "LRO", "PDF", "RLI", "LRI", "FSI", "PDI"})
+#: Characters that read as a shell's quote or comment sign but aren't one (#1333 delta review 2): curly and low quotes,
+#: primes, the modifier apostrophe, fullwidth and small quote and number signs, the music sharp.
+_LOOKALIKE = frozenset({*range(0x2018, 0x2020), *range(0x2032, 0x2038), 0x02BC, 0x02B9, 0x02BA, 0x00B4, 0xFF02, 0xFF07,
+                        0xFF03, 0xFE5F, 0x266F, 0x275B, 0x275C, 0x275D, 0x275E, 0x301D, 0x301E, 0x301F})
+#: Combining marks one character may carry before the line is refused (a stack can cover the characters around it).
+_MARKS_MAX = 2
 #: Characters that show as nothing, or change how the one before them shows, outside the categories `_whole_line`
 #: refuses: Hangul fillers, the Braille blank, the combining grapheme joiner, Khmer's inherent vowels, Mongolian's
 #: free variation selectors and vowel separator, and the variation selectors.
@@ -114,11 +123,16 @@ def _whole_line(text: str, limit: int) -> bool:
     than the Swift grapheme count, so it never passes a line the Bridge cuts), and no character a line drops, moves or
     hides: a control, format, private-use, surrogate or unassigned one (a newline, a tab, an escape, a bidi or
     zero-width mark), a line or paragraph separator, one that reorders the line (`_BIDI_MOVES`: Hebrew and Arabic
-    letters too) or one that shows as nothing (`_INVISIBLE`)."""
+    letters and digits too; a non-ASCII European digit), one that shows as nothing (`_INVISIBLE`), one that reads as a
+    quote or comment sign but isn't (`_LOOKALIKE`), or more than `_MARKS_MAX` combining marks on one character."""
     import unicodedata
+    marks = 0
     for ch in text:
-        if (unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp")
-                or unicodedata.bidirectional(ch) in _BIDI_MOVES or ord(ch) in _INVISIBLE):
+        category, bidi = unicodedata.category(ch), unicodedata.bidirectional(ch)
+        marks = marks + 1 if category in ("Mn", "Me") else 0
+        if (category[0] == "C" or category in ("Zl", "Zp") or bidi in _BIDI_MOVES
+                or (bidi == "EN" and not "0" <= ch <= "9") or ord(ch) in _INVISIBLE or ord(ch) in _LOOKALIKE
+                or marks > _MARKS_MAX):
             return False
     return len(text) <= limit
 
@@ -156,7 +170,8 @@ def _phone_shows_whole(frame: dict) -> bool:
     if runs is None:
         return False
     target = phone_target(frame)
-    return _whole_line(target, PHONE_TARGET_MAX) and target.strip() == runs and not _window_lines(frame, runs)
+    # Exactly the string that runs: `as_shell` strips the command, and a stripped NBSP or U+3000 would still show.
+    return _whole_line(target, PHONE_TARGET_MAX) and target == runs and not _window_lines(frame, runs)
 
 
 def _window_lines(frame: dict, shell: str) -> bool:
@@ -470,8 +485,9 @@ def island_may_answer(frame: dict) -> bool:
         from server.services import terminal_policy
         # #1333, the owner's rule: the island shows the command as one line, cut by its width (`askLine`, island.css
         # `.code`: nowrap, ellipsis), so it answers only a line it shows whole and that is the string that runs.
-        runs = _runs_line(frame)
-        if str(frame.get("pretty") or "").strip() != runs or not _island_line(runs):
+        # #1333 delta review 3: the island displays `pretty`, so that is the string judged, and it must be the one that runs.
+        runs, shown = _runs_line(frame), frame.get("pretty")
+        if not isinstance(shown, str) or shown != runs or not _island_line(shown):
             return False
         # S2a-3 step 4b: from the run's working folder, as the gate and the card read it (`card_folder`)
         verdict = terminal_policy.assess(runs, cwd=card_folder(frame))

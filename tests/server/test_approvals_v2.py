@@ -344,23 +344,27 @@ async def test_decide_takes_only_the_first_choice_from_a_phone_or_the_island(job
     assert [(g.task_id, g.target) for g in grants] == [("turn-1", "com.apple.Notes")]   # never the conversation
 
 
-# #1333: the island's rule now holds on the socket too, and it doesn't answer a command with no sandbox around it.
-@pytest.mark.parametrize("source", ["phone"])
+@pytest.mark.parametrize("source", ["phone", "island"])
 @pytest.mark.parametrize("reply", [{"scope": "always"}, {"scope": "conversation"}, {"remember": True}],
                          ids=["always", "conversation", "remember"])
 async def test_a_phone_or_island_yes_on_a_job_card_stores_no_rule_and_no_grant(job_db, monkeypatch,
                                                                                 source, reply):
+    # #1333: the island's rule now holds on the socket too. This job's card has no sandbox around it (`unsandboxed`),
+    # which the island never answers: its yes is swallowed and the window then says no. Neither stores anything.
     def phone(f):
         if f["type"] == "propose_run_command":
             approvals.answer({"type": "confirm_run_command", "call_id": f["call_id"], "source": source,
                               **reply})
+            if source == "island":
+                assert f.get("unsandboxed") and not approvals.island_may_answer(f)
+                approvals.answer({"type": "cancel_run_command", "call_id": f["call_id"]})
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: phone)
-    assert await approvals.JobConfirmations("conv", job_id="job-1").command("rm old.txt", []) is True
+    assert await approvals.JobConfirmations("conv", job_id="job-1").command("rm old.txt", []) is (source == "phone")
     async with job_db() as db:
         assert await permission_store.list_rules(db) == []
         assert (await db.scalars(select(PermissionGrant))).all() == []
     [row] = await _ledger(job_db)
-    assert (row.decided_by, row.scope) == ("user", "once")
+    assert (row.decided_by, row.scope) == ("user", "once" if source == "phone" else None)
 
 
 # ── review fix round 1: merge guards, the job surface's waits, small rules, judge, provenance ──
