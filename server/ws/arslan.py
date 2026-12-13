@@ -213,13 +213,24 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         while True:
             ev = await queue.get()
             try:
-                if not dead:
+                if isinstance(ev, asyncio.Future):     # _sent_so_far's marker: everything before it has gone out
+                    if not ev.done():
+                        ev.set_result(None)
+                elif not dead:
                     await ws.send_json(_to_frame(ev))
             except Exception:  # noqa: BLE001 — client gone
                 dead = True
                 run_registry.detach_sink(conversation_id, sink)
             finally:
                 queue.task_done()
+
+    async def _sent_so_far() -> None:
+        """Wait until the frames queued so far have been sent (not the ones queued after: a busy turn keeps queueing, and
+        queue.join() would wait for a quiet moment that may not come)."""
+        marker = asyncio.get_running_loop().create_future()
+        queue.put_nowait(marker)  # type: ignore[arg-type]
+        if drainer is not None:
+            await asyncio.wait({marker, drainer}, return_when=asyncio.FIRST_COMPLETED)   # a drainer that ends never sets it
 
     async def run_with_live_frames(coro: Coroutine[Any, Any, object]) -> None:
         outcome = "error"
@@ -472,6 +483,11 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                     _window_gone(pending)
                 else:
                     try:
+                        # 0.1.66-final (spec D1): the window draws a card at the step running when it arrives, and that
+                        # step's tool_call went through the queue: what is queued goes out first, so the card never
+                        # overtakes its own step. Only once the drainer runs (before it, nothing live is queued).
+                        if drainer is not None and not drainer.done():
+                            await _sent_so_far()
                         await ws.send_json(pending.frame)
                     except Exception:  # noqa: BLE001 — closed under us; the card is answered elsewhere
                         _window_gone(pending)

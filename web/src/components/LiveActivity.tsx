@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { PlanStepSlots, RailStep, StepItems, Timeline, rowKeys } from './reply/ProcessList';
+import { PlanStepSlots, RailStep, StepItems, Timeline } from './reply/ProcessList';
 import PlanCard from './reply/PlanCard';
 import { planView } from '../lib/plan';
 import { fromSteps, stepWords, type ProcessEntry } from '../lib/process';
-import { fmtSpan, sandboxStopped } from '../lib/stepKinds';
+import { fmtSpan, rowKeys, runKeyOf, sandboxStopped } from '../lib/stepKinds';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import type { ToolStep } from '../api/client.types';
 import type { useArslanStore } from '../stores/arslanStore';
@@ -83,6 +83,7 @@ export default function LiveActivity({
   startedAt,
   quietSince,
   waitingSince = null,
+  runId = null,
 }: {
   steps: ToolStep[];
   startedAt: number | null;
@@ -90,6 +91,8 @@ export default function LiveActivity({
   quietSince?: number | null;
   /** When the oldest card of this turn still waiting for the user arrived; null = none waits. */
   waitingSince?: number | null;
+  /** The running turn's run (the store's `activeRunId`): the first part of its rows' keys, as the cards' (lib/stepKinds). */
+  runId?: number | null;
 }) {
   const { t } = useTranslation();
   const still = usePrefersReducedMotion();
@@ -106,14 +109,15 @@ export default function LiveActivity({
   const entries = fromSteps(steps);
   // v0.1.66: a turn that keeps a plan shows the plan card, its item in progress open with its latest steps.
   const plan = planView(entries);
+  const runKey = runKeyOf(runId);
   if (plan) {
     return <div className="flex max-w-xl flex-col gap-1.5" data-testid="live-activity">
-      <PlanStepSlots entries={entries} where="live">
+      <PlanStepSlots entries={entries} runKey={runKey} where="live">
         <StepItems entries={plan.before} /><PlanCard view={plan} live /><StepItems entries={plan.loose} />
       </PlanStepSlots>
     </div>;
   }
-  const keys = rowKeys(entries);
+  const keys = rowKeys(entries, runKey);
   const tools = entries.map((e, i) => ({ e, i })).filter(({ e }) => e.kind === 'tool');
   const running = [...tools].reverse().find(({ e }) => e.status === 'running')?.e;
   // Owner, 2026-12-13: the top line is Arslan's own reason for a command (as in the mock), else the step's words.
@@ -161,7 +165,7 @@ export default function LiveActivity({
         <span className="whitespace-nowrap text-[12.5px] tabular-nums text-subtle-foreground" data-testid="live-time">
           {tools.length ? t('process.ra_stepOf', { n: tools.length, time }) : time}</span>
       </button>
-      {open ? <div className="ml-[34px]" data-testid="live-full"><Timeline entries={entries} /></div>
+      {open ? <div className="ml-[34px]" data-testid="live-full"><Timeline entries={entries} runKey={runKey} /></div>
         : shown > 0 && (
           <button type="button" onClick={() => setOpen(true)} data-testid="live-window" aria-label={t('process.viewProcess')}
             className="ra-window relative ml-[34px] overflow-hidden text-left" style={{ height: shown * LINE_PX }}>

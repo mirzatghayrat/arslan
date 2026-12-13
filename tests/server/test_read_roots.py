@@ -109,11 +109,14 @@ def test_ssh_is_outside_the_green_ring(fake_home):
 
 
 def test_a_secret_named_file_inside_a_green_folder_is_still_refused(fake_home):
-    env = fake_home / "Desktop" / ".env"
-    env.write_text("OPENAI_KEY=sk-real")
+    key = fake_home / "Desktop" / "id_rsa"
+    key.write_text("PRIVATE")
     roots = read_roots(None, default_read=True)
     with pytest.raises(SecretFile):
-        resolve_for_read(str(env), roots)
+        resolve_for_read(str(key), roots)
+    env = fake_home / "Desktop" / ".env"            # #1113: a .env resolves; the file tools show it masked
+    env.write_text("OPENAI_KEY=sk-real")
+    assert resolve_for_read(str(env), roots) == env.resolve()
 
 
 def test_a_symlink_pointing_out_of_the_ring_is_refused(fake_home, tmp_path):

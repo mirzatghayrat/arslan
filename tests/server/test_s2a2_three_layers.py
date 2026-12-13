@@ -289,7 +289,9 @@ def test_the_card_for_each_layer():
     ("ls -la", True), ("rm -rf build", True),
 ])
 def test_the_island_never_approves_layer_two(command, ok):
-    assert approvals.island_may_answer({"type": "propose_run_command", "pretty": command, "perm_kind": "command"}) is ok
+    # A command card carries the command it runs (#1333: the island judges that string, and its line must be it).
+    assert approvals.island_may_answer({"type": "propose_run_command", "command": command, "argv": [], "pretty": command,
+                                        "perm_kind": "command"}) is ok
 
 
 # ── the tool loop: JXA, and U11's path over outside_sandbox ──────────────────

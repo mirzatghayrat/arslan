@@ -43,19 +43,23 @@ const action = (id: string) => ({ type: "propose_action", call_id: id, kind: "ap
 const write = (id: string) => ({ type: "propose_workspace_write", call_id: id, workspace: "/w", action: "write_file", path: "a.md", options: ["once", "conversation"] });
 const schedule = (id: string) => ({ type: "propose_schedule", call_id: id, name: "Brief", when: "every: 3600", options: ["once", "conversation"] });
 const enroll = (id: string) => ({ type: "propose_enroll_node", call_id: id, name: "mini", host: "10.0.0.2", user: "me", fingerprints: ["SHA256:abc"] });
-const capability = (id: string) => ({ type: "propose_capability", call_id: id, name: "Maps", tools: [], keys: [], folders: [] });
+const capability = (id: string) => ({ type: "propose_capability", call_id: id, kind: "mcp", name: "Maps", summary: "s", source_url: "https://github.com/a/b",
+  repo: "a/b", version: "1", license: { spdx: "MIT", read_from: "github:LICENSE" }, stars: 1, pushed_days: 1, runtime: "uv", runtime_download: null,
+  remote_host: null, network: false, tools: [], keys: [], folders: [], why: "w", retry: "r" });
+/** The waiting cards on screen, oldest first (0.1.66-final D1: all of them, each in its place). */
+const shown = () => [...document.querySelectorAll<HTMLElement>("[data-waiting-card]")].map((el) => el.dataset.waitingCard);
 const waiting = () => [...state().pendingCommands, ...state().pendingActions, ...state().pendingWorkspaceWrites, ...state().pendingSchedules].map((c) => c.callId).sort();
 
 describe("a reconnect drops the shared cards its replay no longer lists (the server cannot be asked: the timer is the fallback)", () => {
   it("what the replay lists stays; what it does not list goes, when the replay is over", async () => {
     render(<AskSlot send={vi.fn()} />);
     frame(cmd("c1")); frame(action("a1")); frame(write("w1")); frame(schedule("s1"));
-    expect(screen.getByTestId("ask-queue")).toHaveTextContent('kit.queueOf:{"index":1,"total":4}');
+    expect(shown()).toEqual(["c1", "a1", "w1", "s1"]);
     frame(HISTORY);                                            // the new socket's first frame ...
     frame(cmd("c1")); frame(write("w1"));                      // ... and the cards still waiting on the server
     await advance(REPLAY_SETTLE_MS);
     expect(waiting()).toEqual(["c1", "w1"]);
-    expect(screen.getByTestId("ask-queue")).toHaveTextContent('kit.queueOf:{"index":1,"total":2}');
+    expect(shown()).toEqual(["c1", "w1"]);
   });
 
   it("the card the person has open is not taken away the moment the socket is back: only when the replay is over", async () => {
@@ -159,14 +163,14 @@ describe("a reconnect drops the shared cards its replay no longer lists (the ser
     expect(waiting()).toEqual(["c1"]);
   });
 
-  it("no dead “1 / 2” is left on screen: one card, no pager", async () => {
+  it("no dead card is left on screen: one card", async () => {
     render(<AskSlot send={vi.fn()} />);
     frame(cmd("c1")); frame(cmd("c2"));
-    expect(screen.getByTestId("ask-queue")).toBeInTheDocument();
+    expect(shown()).toEqual(["c1", "c2"]);
     frame(HISTORY);
     frame(cmd("c2"));
     await advance(REPLAY_SETTLE_MS);
-    expect(screen.queryByTestId("ask-queue")).toBeNull();
+    expect(shown()).toEqual(["c2"]);
     expect(screen.getByTestId("runcmd-card")).toHaveTextContent("echo c2");
   });
 });

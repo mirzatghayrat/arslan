@@ -175,7 +175,7 @@ async def test_the_gate_card_and_island_read_one_folder(folders, risky_with_gran
 def _card(call_id: str, elsewhere) -> dict:
     """A waiting command card with no rules on it, so the island's own reading decides."""
     return {"type": "propose_run_command", "call_id": call_id, "dedupe": "zz-dedupe", "perm_kind": "command",
-            "pretty": f"cd {elsewhere} && rm {STAND_IN}"}
+            "command": f"cd {elsewhere} && rm {STAND_IN}", "argv": [], "pretty": f"cd {elsewhere} && rm {STAND_IN}"}
 
 
 def _open(frame: dict, folder):
@@ -187,8 +187,9 @@ def _open(frame: dict, folder):
 
 
 @pytest.mark.parametrize("cwd, island", [(None, True), ("work", False)])
-async def test_the_island_reads_the_cards_folder(folders, cwd, island):
+async def test_the_island_reads_the_cards_folder(folders, cwd, island, monkeypatch):
     """The island's own reading of a waiting card, outside the run: from the folder the card keeps, else as before."""
+    monkeypatch.setattr(approvals, "ISLAND_LINE_MAX", 10_000)     # a scratch folder's path is long; the width isn't tested here
     work, elsewhere = folders
     pending = _open(_card("zz-call", elsewhere), work if cwd else None)
     try:

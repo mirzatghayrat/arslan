@@ -490,3 +490,37 @@ def test_a_routed_card_in_the_window_is_this_time_only(app_client, monkeypatch):
         ws.send_json({"type": "cancel_run_command", "call_id": card["call_id"]})
         _collect_until(ws, "stream_end")
     assert fake_exec.calls == []
+
+
+def test_a_card_never_overtakes_the_tool_call_of_its_step(app_client, monkeypatch):
+    """0.1.66-final (spec D1): the window draws a card at the step that is running when it arrives. The tool_call frame goes
+    through the socket's queue while the window's own card was sent straight on the socket, so the card could arrive first and
+    find no step running. The card waits for what is queued before it."""
+    import asyncio
+    import server.ws.arslan as arslan_ws
+
+    _enable_shell(app_client, policy="ask_all")
+    _stub_tool_loop_adapter(monkeypatch, "git", ["status"])
+    _stub_run_command_executor(monkeypatch)
+
+    class _SlowQueue(asyncio.Queue):
+        """The socket's queue, drained slowly (a busy loop, a large frame ahead): what makes the race visible."""
+        async def get(self):
+            item = await super().get()
+            await asyncio.sleep(0.05)
+            return item
+
+    class _Asyncio:                       # the endpoint's `asyncio`, with only its Queue slowed
+        def __getattr__(self, name):
+            return _SlowQueue if name == "Queue" else getattr(asyncio, name)
+
+    monkeypatch.setattr(arslan_ws, "asyncio", _Asyncio())
+    with app_client.websocket_connect("/ws/arslan/main") as ws:
+        ws.receive_json()  # history
+        ws.send_json({"type": "user_message", "content": "check the repo"})
+        frames = _collect_until(ws, "propose_run_command")
+        types = [f.get("type") for f in frames]
+        assert "tool_call" in types, types
+        assert types.index("tool_call") < types.index("propose_run_command"), types
+        ws.send_json({"type": "cancel_run_command", "call_id": frames[-1]["call_id"]})
+        _collect_until(ws, "stream_end")

@@ -189,9 +189,11 @@ def test_the_phone_still_answers_a_childs_card_in_the_commanders_thread(app_clie
         waiting = _ask(app_client, approvals.SubSessionAsker(ROOT, KID))
         card = _collect_until(bridge, "propose_workspace_write")[-1]
         assert card["sub_session"] is True
-        bridge.send_json({"type": "confirm_workspace_write", "call_id": card["call_id"], "source": "phone"})
+        # #1333: the phone shows a write's path, not its content, so its yes is swallowed there; its no counts.
+        assert card["phone_can_approve"] is False
+        bridge.send_json({"type": "cancel_workspace_write", "call_id": card["call_id"], "source": "phone"})
         decision = _decided(app_client, waiting)
-    assert (decision["approved"], decision["by"]) == (True, "phone")
+    assert (decision["approved"], decision["by"]) == (False, "phone")
 
 
 def test_a_lookup_that_fails_refuses_the_phone(app_client, monkeypatch):

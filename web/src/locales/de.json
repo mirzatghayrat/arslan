@@ -511,7 +511,7 @@
     "modelRolesEmbeddingPointer": "Das Embedding-Modell wird unter „Speicher & Daten“ eingestellt.",
     "labelWorkspaceDir": "Workspace-Verzeichnis",
     "workspaceDirPlaceholder": "~/Arslan",
-    "workspaceDirHint": "Wo Arslan speichert, was es erstellt. Leer lassen für Arslans eigenen Ordner (~/Arslan), in dem es ohne Nachfrage schreibt. Ein selbst gewählter Ordner fragt pro Unterhaltung einmal vor dem ersten Schreiben. Zugangsdateien (.env, Schlüssel, Zertifikate) werden nie gelesen.",
+    "workspaceDirHint": "Wo Arslan speichert, was es erstellt. Leer lassen für Arslans eigenen Ordner (~/Arslan), in dem es ohne Nachfrage schreibt. Ein selbst gewählter Ordner fragt pro Unterhaltung einmal vor dem ersten Schreiben. Zugangsdateien werden mit verborgenen Werten gelesen: die .env eines Projekts und deine Anmeldedateien (~/.npmrc, ~/.aws, ~/.ssh und ähnliche). Befehle außerhalb der Sandbox können sie weiter lesen, und jeder Befehl kann die .env eines Projekts lesen. Dateien namens *.key, *.pem, *.p12, *.pfx, id_rsa*, id_dsa*, id_ecdsa*, id_ed25519* werden nie gelesen; andere Schlüsseldateien (.p8, .ppk, .jks, die .json eines Dienstkontos) werden wie jede Datei gelesen.",
     "workspaceOtherVolume": "Dieser Ordner liegt auf einem anderen Laufwerk als Arslans Daten, Änderungen darin lassen sich nicht rückgängig machen.",
     "labelHeartbeat": "Regelmäßige Checkliste",
     "heartbeatDesc": "Eine Liste, die du schreibst; Arslan liest sie alle paar Stunden erneut und meldet sich, wenn etwas davon zu tun ist. Es kann nur nachsehen und berichten — ein Hintergrundlauf kann weder Dateien schreiben noch Befehle ausführen.",
@@ -1333,13 +1333,51 @@
     "hideHint": "Es läuft weiter. Im Chat steht dann, wie es ausgegangen ist.",
     "hiddenEnrolled": "{{name}} wurde gemerkt.",
     "hiddenEnrollFailed": "{{name}} konnte nicht gemerkt werden. {{why}}",
-    "purposeFromArslan": "Arslans Worte",
     "purposeFromCommand": "Aus dem Befehl gelesen",
     "touches": "Betrifft",
     "riskLabel": "Risiko",
     "showCommand": "Befehl zeigen",
     "hideCommand": "Befehl ausblenden",
-    "touchesMore": "und {{count}} weitere"
+    "touchesMore": "und {{count}} weitere",
+    "step": {
+      "confirm": "Bestätigen",
+      "cancel": "Abbrechen",
+      "do": {
+        "delete": "Dieses Mal löschen",
+        "send": "Senden",
+        "publish": "Veröffentlichen",
+        "push": "Pushen",
+        "pay": "Bezahlen"
+      },
+      "onHost": "Auf {{host}}",
+      "list": {
+        "delete": "Wird gelöscht: ",
+        "send": "Wird gesendet an: ",
+        "publish": "Wird veröffentlicht auf: ",
+        "push": "Wird gepusht nach: ",
+        "upload": "Wird hochgeladen nach: ",
+        "other": "Betrifft: "
+      },
+      "notePlaceholder": "Nein — sag Arslan, was es stattdessen tun soll…",
+      "fromJob": "Hintergrundjob",
+      "waiting_one": "{{count}} Schritt wartet auf dich",
+      "waiting_other": "{{count}} Schritte warten auf dich",
+      "approved": "Von dir bestätigt",
+      "approvedWith": "Von dir bestätigt · {{scope}}",
+      "approvedByPhone": "Auf dem Telefon bestätigt",
+      "declined": "Von dir abgebrochen",
+      "declinedByPhone": "Auf dem Telefon abgebrochen",
+      "expired": "Keine Antwort rechtzeitig; nicht ausgeführt",
+      "scope": {
+        "once": "Nur dieses Mal",
+        "task": "In dieser Aufgabe nicht mehr fragen",
+        "conversation": "In diesem Gespräch nicht mehr fragen",
+        "conversationFor": "In diesem Gespräch bei {{label}} nicht mehr fragen",
+        "subSession": "In dieser Unter-Sitzung nicht mehr fragen",
+        "subSessionFor": "In dieser Unter-Sitzung bei {{label}} nicht mehr fragen",
+        "always": "Bei {{label}} nie mehr fragen"
+      }
+    }
   },
   "inbox": {
     "addWatch": "Weitere Seite oder Ordner beobachten",

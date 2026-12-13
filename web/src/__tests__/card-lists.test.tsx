@@ -1,9 +1,9 @@
 /** 0.1.61 §A4 (PR 2b Task 3, fix round 1, R4): every pending card stays answerable. The store keeps each kind's cards as a
- *  list keyed by call_id and the slot pages through all of them: a second card of a kind (a window's own run-command card and
+ *  list keyed by call_id and every one is on screen (0.1.66-final D1: each in its own place, oldest first): a second card of a kind (a window's own run-command card and
  *  a job's, say) waits behind the first and never replaces it; an answer, card_resolved and expiry remove a card by its id
  *  only; each card runs out on its own clock. Enroll-node cards are cards of the same slot (R5). */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, act, cleanup, within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k) }),
@@ -34,10 +34,14 @@ interface Kind {
   card: string;
   make: Make;
   /** answers the card shown (a yes, or the one No that needs no server), and the frame that goes out for it (none: nothing is sent) */
-  answer: () => void;
+  answer: (where?: HTMLElement) => void;
   sent: ((id: string) => unknown) | null;
 }
-const click = (id: string) => () => { fireEvent.click(screen.getByTestId(id)); };
+const click = (id: string) => (where: HTMLElement = at(0)) => { fireEvent.click(within(where).getByTestId(id)); };
+/** The waiting cards as placed, oldest first, and the one at `i`. */
+const placed = () => [...document.querySelectorAll<HTMLElement>("[data-waiting-card]")];
+const at = (i: number) => placed()[i];
+const kindsShown = (testIds: string[]) => placed().map((el) => testIds.find((id) => within(el).queryByTestId(id)));
 
 const KINDS: Kind[] = [
   { name: "a command card", list: "pendingCommands", card: "runcmd-card",
@@ -62,13 +66,13 @@ const KINDS: Kind[] = [
 const ids = (k: Kind) => (state()[k.list] as { callId: string }[]).map((c) => c.callId);
 
 describe.each(KINDS)("two $name cards", (k) => {
-  it("wait together: the second never replaces the first, and the slot pages through both", () => {
+  it("wait together: the second never replaces the first, and both are on screen, oldest first", () => {
     render(<AskSlot send={vi.fn()} />);
     frame(k.make("a"));
     frame(k.make("b"));
     expect(ids(k)).toEqual(["a", "b"]);
-    expect(screen.getByTestId("ask-queue")).toHaveTextContent('"index":1,"total":2');
-    expect(screen.getAllByTestId(k.card)).toHaveLength(1);                         // one card at a time, "‹ 1 / 2 ›"
+    expect(placed().map((el) => el.dataset.waitingCard)).toEqual(["a", "b"]);
+    expect(screen.getAllByTestId(k.card)).toHaveLength(2);
   });
 
   it("are answered in turn, oldest first: the second moves up when the first is answered", () => {
@@ -79,12 +83,11 @@ describe.each(KINDS)("two $name cards", (k) => {
     settle();                                                                      // a came up where none was
     k.answer();
     expect(ids(k)).toEqual(["b"]);
-    expect(screen.getByTestId(k.card)).toBeInTheDocument();
-    expect(screen.queryByTestId("ask-queue")).toBeNull();                          // one left: no pager
+    expect(screen.getAllByTestId(k.card)).toHaveLength(1);
     settle();
     k.answer();
     expect(ids(k)).toEqual([]);
-    expect(screen.queryByTestId("ask-slot")).toBeNull();
+    expect(screen.queryByTestId(k.card)).toBeNull();
     if (k.sent) expect(send.mock.calls).toEqual([[k.sent("a")], [k.sent("b")]]);   // each answer carries its own call id
     else expect(send).not.toHaveBeenCalled();
   });
@@ -122,7 +125,7 @@ describe.each(KINDS)("two $name cards", (k) => {
     frame(k.make("a"));
     frame(k.make("a"));
     expect(ids(k)).toEqual(["a"]);
-    expect(screen.queryByTestId("ask-queue")).toBeNull();
+    expect(placed()).toHaveLength(1);
   });
 
   it("expireCard closes the one named and leaves the other", () => {
@@ -146,10 +149,9 @@ describe("a window's card and a job's card of the same kind", () => {
     frame(RULE("w1"));
     frame(RULE("j1", { background: true }));
     settle();                                                                                // w1 came up where none was
-    expect(screen.getByTestId("ask-queue")).toHaveTextContent('"index":1,"total":2');
-    expect(screen.getByRole("alertdialog")).toHaveAccessibleName("kit.whoArslan");           // the window's, which came first
-    fireEvent.click(screen.getByTestId("runcmd-scope-always"));
-    fireEvent.click(screen.getByTestId("runcmd-run"));
+    expect(screen.getAllByRole("alertdialog").map((c) => c.getAttribute("aria-label"))).toEqual(["kit.whoArslan", "jobs.askingBadge"]);
+    fireEvent.click(within(at(0)).getByTestId("runcmd-scope-always"));
+    fireEvent.click(within(at(0)).getByTestId("runcmd-run"));
     expect(send).toHaveBeenLastCalledWith({ type: "confirm_run_command", call_id: "w1", scope: "always" });
     expect(screen.getByRole("alertdialog")).toHaveAccessibleName("jobs.askingBadge");        // the job's moves up
     expect((screen.getByTestId("runcmd-scope-once") as HTMLInputElement).checked).toBe(true);
@@ -158,18 +160,16 @@ describe("a window's card and a job's card of the same kind", () => {
     fireEvent.click(screen.getByTestId("runcmd-run"));
     expect(send).toHaveBeenLastCalledWith({ type: "confirm_run_command", call_id: "j1", scope: "once" });
     expect(send).toHaveBeenCalledTimes(2);
-    expect(screen.queryByTestId("ask-slot")).toBeNull();
+    expect(screen.queryByTestId("runcmd-card")).toBeNull();
   });
 
-  it("the second can be answered first by paging to it; the first stays and is answerable after", () => {
+  it("the second can be answered first by its own button; the first stays and is answerable after", () => {
     const send = vi.fn();
     render(<AskSlot send={send} />);
     frame(RULE("w1"));
     frame(RULE("j1", { background: true }));
-    fireEvent.click(screen.getByLabelText("kit.next"));
-    expect(screen.getByRole("alertdialog")).toHaveAccessibleName("jobs.askingBadge");
-    settle();                                                                                // the card paged to answers after the guard
-    fireEvent.keyDown(window, { key: "Escape" });
+    settle();
+    fireEvent.click(within(at(1)).getByTestId("runcmd-cancel"));
     expect(send).toHaveBeenLastCalledWith({ type: "cancel_run_command", call_id: "j1" });
     expect(state().pendingCommands.map((c) => c.callId)).toEqual(["w1"]);
     expect(screen.getByRole("alertdialog")).toHaveAccessibleName("kit.whoArslan");
@@ -184,13 +184,15 @@ describe("a window's card and a job's card of the same kind", () => {
     frame(RULE("w1"));
     frame(RULE("j1", { background: true }));
     settle();
-    fireEvent.click(screen.getByTestId("runcmd-note-open"));
-    expect(["spellcheck", "autocorrect", "autocapitalize"].map((a) => screen.getByTestId("runcmd-note-input").getAttribute(a))).toEqual(["false", "off", "off"]);  // #1253: typed text reaches the model as typed
-    fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "not this one" } });
-    fireEvent.click(screen.getByTestId("runcmd-note-send"));
+    fireEvent.change(within(at(1)).getByTestId("runcmd-note-input"), { target: { value: "draft on the job's" } });
+    const input = () => within(at(0)).getByTestId("runcmd-note-input");
+    expect(["spellcheck", "autocorrect", "autocapitalize"].map((a) => input().getAttribute(a))).toEqual(["false", "off", "off"]);  // #1253: typed text reaches the model as typed
+    fireEvent.change(input(), { target: { value: "not this one" } });
+    fireEvent.click(within(at(0)).getByTestId("runcmd-note-send"));
     expect(send).toHaveBeenLastCalledWith({ type: "cancel_run_command", call_id: "w1", note: "not this one" });
-    expect(screen.queryByTestId("runcmd-note-input")).toBeNull();
     expect(state().pendingCommands.map((c) => c.callId)).toEqual(["j1"]);
+    expect(screen.getAllByTestId("runcmd-note-input")).toHaveLength(1);
+    expect(screen.getByTestId("runcmd-note-input")).toHaveValue("draft on the job's");      // its own text, untouched
   });
 
   it("the job's card being resolved elsewhere leaves the window's; the window's being resolved leaves the job's", () => {
@@ -213,12 +215,7 @@ describe("a window's card and a job's card of the same kind", () => {
     advance(1_000);
     frame(RULE("j1", { background: true }));
     render(<AskSlot send={vi.fn()} />);
-    expect(screen.getByTestId("ask-queue")).toHaveTextContent('"index":1,"total":3');
-    expect(screen.getByTestId("runcmd-card")).toBeInTheDocument();                           // w1 first
-    fireEvent.click(screen.getByLabelText("kit.next"));
-    expect(screen.getByTestId("action-card")).toBeInTheDocument();                           // then a1
-    fireEvent.click(screen.getByLabelText("kit.next"));
-    expect(screen.getByRole("alertdialog")).toHaveAccessibleName("jobs.askingBadge");        // then j1
+    expect(placed().map((el) => el.dataset.waitingCard)).toEqual(["w1", "a1", "j1"]);
   });
 });
 
@@ -231,21 +228,16 @@ describe("the cards of every kind, together", () => {
     frame(KINDS[1].make("w1"));
     render(<AskSlot send={vi.fn()} />);
     const cards = ["schedule-card", "action-card", "runcmd-card", "wswrite-card"];
-    const shown = () => cards.find((id) => screen.queryByTestId(id));
-    const order: (string | undefined)[] = [];
-    for (let i = 0; i < 4; i++) { order.push(shown()); fireEvent.click(screen.getByLabelText("kit.next")); }
-    expect(order).toEqual(cards);                                                     // not the order of their kinds
+    expect(kindsShown(cards)).toEqual(cards);                                                     // not the order of their kinds
   });
 
-  it("a card sent again goes to the back of the queue, even in the same millisecond", () => {
+  it("0.1.66-final: a card sent again while it waits keeps its place on screen (nothing moves under the pointer on a replay)", () => {
     clock();
     frame(KINDS[0].make("c1"));
     frame(KINDS[3].make("a1"));
-    frame(KINDS[0].make("c1"));                                                       // sent again: now the newest
+    frame(KINDS[0].make("c1"));                                                       // sent again (a replay)
     render(<AskSlot send={vi.fn()} />);
-    expect(screen.getByTestId("action-card")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("kit.next"));
-    expect(screen.getByTestId("runcmd-card")).toBeInTheDocument();
+    expect(kindsShown(["action-card", "runcmd-card"])).toEqual(["runcmd-card", "action-card"]);
   });
 
   it("a new conversation starts with no card of any kind waiting", () => {

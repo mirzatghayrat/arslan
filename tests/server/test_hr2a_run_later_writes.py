@@ -641,15 +641,21 @@ async def _answered(run, reply):
     return result, seen[0]
 
 
-async def test_the_window_and_the_phone_answer_it(db):
+async def test_the_window_answers_it_and_the_phone_may_only_view_it(db):
     ws = await _own_folder()
-    for name, source in ((".envrc", None), (".npmrc", "phone")):
-        reply = {"type": "confirm_action"} | ({"source": source} if source else {})
-        result, frame = await _answered(_dispatch("write_file", {"path": name, "content": "x"}),
-                                        lambda call_id, reply=reply: approvals.answer(reply | {"call_id": call_id}))
-        assert result["ok"] is True and (ws / name).read_text() == "x"
-        assert frame["perm_kind"] == "run_later" and not approvals.window_only(frame)
-    assert [(r.kind, r.decision, r.scope) for r in await _rows()] == [("run_later", "allow", "once")] * 2
+    result, frame = await _answered(_dispatch("write_file", {"path": ".envrc", "content": "x"}),
+                                    lambda call_id: approvals.answer({"type": "confirm_action", "call_id": call_id}))
+    assert result["ok"] is True and (ws / ".envrc").read_text() == "x"
+    assert frame["perm_kind"] == "run_later" and not approvals.window_only(frame)
+
+    # #1333: the phone shows an action card's target, not the content it writes, so its yes is swallowed; its no counts.
+    def phone(call_id):
+        approvals.answer({"type": "confirm_action", "call_id": call_id, "source": "phone"})
+        approvals.answer({"type": "cancel_action", "call_id": call_id, "source": "phone"})
+    result, frame = await _answered(_dispatch("write_file", {"path": ".npmrc", "content": "x"}), phone)
+    assert frame["phone_can_approve"] is False
+    assert result["ok"] is False and not (ws / ".npmrc").exists()
+    assert [(r.kind, r.decision, r.scope) for r in await _rows() if r.decision == "allow"] == [("run_later", "allow", "once")]
 
 
 async def test_the_island_refuses_it(db):

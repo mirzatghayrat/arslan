@@ -209,5 +209,7 @@ async def test_a_link_named_like_a_secret_is_not_written_through(ws):
     (ws / "notes.txt").write_text("plain")
     (ws / ".env").symlink_to(ws / "notes.txt")
     r = await write({"path": ".env", "content": "SECRET=1"})
-    assert r["ok"] is False and "credential" in r["error"]
+    # #1113: a .env is masked, not refused by name; asked for by that name, its target ("plain", not settings, so
+    # nothing of it is shown) is masked too, and a whole-file write over it is refused
+    assert r["ok"] is False and r.get("code") == "masked"
     assert (ws / "notes.txt").read_text() == "plain"

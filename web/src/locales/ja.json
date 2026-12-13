@@ -511,7 +511,7 @@
     "modelRolesEmbeddingPointer": "埋め込みモデルは「メモリとデータ」で設定します。",
     "labelWorkspaceDir": "ワークスペースディレクトリ",
     "workspaceDirPlaceholder": "~/Arslan",
-    "workspaceDirHint": "Arslan が作ったものを保存する場所。空欄なら Arslan 専用のフォルダ（~/Arslan）を使い、そこでは確認なしで書き込みます。自分で選んだフォルダでは会話ごとに最初の書き込み前に一度確認します。認証情報ファイル（.env、鍵、証明書）は読みません。",
+    "workspaceDirHint": "Arslan が作ったものを保存する場所。空欄なら Arslan 専用のフォルダ（~/Arslan）を使い、そこでは確認なしで書き込みます。自分で選んだフォルダでは会話ごとに最初の書き込み前に一度確認します。認証情報ファイルは値を隠して読みます：プロジェクトの .env とサインイン用ファイル（~/.npmrc、~/.aws、~/.ssh など）。サンドボックス外のコマンドは引き続き読めます。プロジェクトの .env はどのコマンドでも読めます。*.key, *.pem, *.p12, *.pfx, id_rsa*, id_dsa*, id_ecdsa*, id_ed25519* という名前のファイルは読みません。ほかの鍵ファイル（.p8、.ppk、.jks、サービスアカウントの .json）は普通のファイルと同じく読みます。",
     "workspaceOtherVolume": "このフォルダは Arslan のデータと別のディスクにあるため、ここでの変更は取り消せません。",
     "labelHeartbeat": "定期チェックリスト",
     "heartbeatDesc": "あなたが書いたリストを Arslan が数時間ごとに読み返し、対応が必要なものがあれば知らせます。確認と報告のみ——バックグラウンド実行ではファイルの書き込みもコマンドの実行もできません。",
@@ -1333,13 +1333,51 @@
     "hideHint": "処理は続きます。結果はチャットでお知らせします。",
     "hiddenEnrolled": "{{name}} を記憶しました。",
     "hiddenEnrollFailed": "{{name}} を記憶できませんでした。{{why}}",
-    "purposeFromArslan": "Arslan の説明",
     "purposeFromCommand": "コマンドから読み取り",
     "touches": "対象",
     "riskLabel": "リスク",
     "showCommand": "コマンドを表示",
     "hideCommand": "コマンドを隠す",
-    "touchesMore": "ほか {{count}} 件"
+    "touchesMore": "ほか {{count}} 件",
+    "step": {
+      "confirm": "確認",
+      "cancel": "キャンセル",
+      "do": {
+        "delete": "今回だけ削除",
+        "send": "送信",
+        "publish": "公開",
+        "push": "プッシュ",
+        "pay": "支払う"
+      },
+      "onHost": "{{host}} 上で",
+      "list": {
+        "delete": "削除されるもの：",
+        "send": "送信先：",
+        "publish": "公開先：",
+        "push": "プッシュ先：",
+        "upload": "アップロード先：",
+        "other": "対象："
+      },
+      "notePlaceholder": "いいえ — 代わりにどうするか Arslan に伝える…",
+      "fromJob": "バックグラウンド作業",
+      "waiting_one": "{{count}} 件のステップが確認を待っています",
+      "waiting_other": "{{count}} 件のステップが確認を待っています",
+      "approved": "確認済み",
+      "approvedWith": "確認済み · {{scope}}",
+      "approvedByPhone": "iPhone で確認",
+      "declined": "キャンセルしました",
+      "declinedByPhone": "iPhone でキャンセル",
+      "expired": "時間内に応答がなく、実行されませんでした",
+      "scope": {
+        "once": "今回だけ",
+        "task": "このタスクではもう聞かない",
+        "conversation": "この会話ではもう聞かない",
+        "conversationFor": "この会話では {{label}} をもう聞かない",
+        "subSession": "このサブセッションではもう聞かない",
+        "subSessionFor": "このサブセッションでは {{label}} をもう聞かない",
+        "always": "今後 {{label}} はもう聞かない"
+      }
+    }
   },
   "inbox": {
     "addWatch": "ページやフォルダーを追加で見守る",

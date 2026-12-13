@@ -1221,14 +1221,14 @@ async def test_a_many_app_card_answered_for_the_task_is_forgotten_with_the_task_
 async def test_the_permission_kind_a_card_carries_is_the_requests_never_its_own_frames(own, kind):
     """A caller's frame is its card's shape; the server decides what the card IS. The permission
     kind (the island answers by it) is the request's kind, whatever the caller's frame says."""
-    island = {"folder", "app", "screen", "mcp_tool", "schedule", "site", "shortcut"}
     frame = protocol.propose_action("hostile", "desktop_app", "Notes", "") | {"perm_kind": own}
     asker = Asker(no())
     with permissions.asking_with(asker):
         await permissions.decide(Request(kind=kind, target="com.apple.Notes", title="Go ahead?", frame=frame), CTX)
     [shown] = asker.frames
     assert shown["perm_kind"] == kind
-    assert approvals.island_may_answer(shown) is (kind in island)
+    # #1333: no action card is answered on the island any more (it shows the target, not what the grant lets run).
+    assert approvals.island_may_answer(shown) is False
 
 
 # ── 0.1.61 release: no "Always" on a site or a Shortcut card ─────────────────────────────────

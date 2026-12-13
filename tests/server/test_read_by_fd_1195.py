@@ -852,6 +852,9 @@ OPENERS = {
         'the bytes read_file already read from the judged descriptor',
     ('server/registry/file_tools.py', '_listed', 'os.stat'):
         "held: each entry by dir_fd, no link followed; a link's target through link_target",
+    ('server/registry/file_tools.py', '_overwrites_hidden', 'os.lstat'):
+        "#1113: whether a masked file is there at all (a new one is written as any file); never read: the read is "
+        "_read_inside's, through the pin",
     ('server/registry/file_tools.py', '_read_inside', 'os.open'):
         'held: walked from the pinned work folder (#1131)',
     ('server/registry/file_tools.py', '_write_inside', 'os.open'):

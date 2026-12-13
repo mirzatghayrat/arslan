@@ -270,13 +270,13 @@ describe("a plan turn's steps get the step slot too (audit of #1338)", () => {
     ];
     render(<StepSlotContext.Provider value={slot}><LiveActivity steps={steps} startedAt={Date.now()} /></StepSlotContext.Provider>);
     const row = screen.getAllByTestId("process-step").find((r) => r.dataset.tool === "run_command")!;
-    expect(row.dataset.stepKey).toBe("call:7");
-    expect(within(row).getByTestId("slot-card")).toHaveTextContent("call:7 live running");
+    expect(row.dataset.stepKey).toBe("live/call:7");                 // no run id yet: runKeyOf(null)
+    expect(within(row).getByTestId("slot-card")).toHaveTextContent("live/call:7 live running");
   });
 
   it("opened list: a step before the plan, without a serial, is keyed by its index among the turn's tool steps", () => {
     render(<StepSlotContext.Provider value={slot}><ProcessList live={[run("ls"), ...TURN.slice(1)]} /></StepSlotContext.Provider>);
     const cards = screen.getAllByTestId("slot-card").map((c) => c.textContent);
-    expect(cards[0]).toBe("i:0 list ok");
+    expect(cards[0]).toMatch(/\/i:0 list ok$/);                     // counted over the whole turn
   });
 });

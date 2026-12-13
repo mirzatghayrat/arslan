@@ -10,7 +10,7 @@
  *  note's Say no goes through it, and the Inbox keeps it too (inbox-guard.test.tsx). A busy card turns its own answers off, never the
  *  pager (card-apply.test.tsx). */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, act, cleanup, within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k) }),
@@ -31,7 +31,9 @@ const frame = (f: Record<string, unknown>) => act(() => { useArslanStore.getStat
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 const cmd = (id: string, pretty: string, extra: Record<string, unknown> = {}) => ({ type: "propose_run_command", call_id: id, pretty, reason: "",
   options: ["once", "conversation", "always"], always_label: "that command", perm_kind: "command", ...extra });
-const run = () => fireEvent.click(screen.getByTestId("runcmd-run"));
+/** 0.1.66-final D1: every waiting card is on screen; the one in the place the pointer was is the oldest (the next moves up into it). */
+const oldest = () => within(document.querySelector<HTMLElement>("[data-waiting-card]")!);
+const run = () => fireEvent.click(oldest().getByTestId("runcmd-run"));
 const cmdKey = (init: KeyboardEventInit) => fireEvent.keyDown(window, { key: "Enter", ...init });
 
 /** two commands: the harmless one the person means to answer, and the one that moves up behind it */
@@ -177,9 +179,8 @@ describe("one gesture answers one card", () => {
     frame(cmd("safe-one", "echo harmless"));
     frame(cmd("danger-two", "rm -rf ~/Documents"));
     advance(ANSWER_GUARD_MS);                                        // safe-one came up where none was
-    fireEvent.click(screen.getByTestId("runcmd-note-open"));
-    fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "no thanks" } });
-    fireEvent.click(screen.getByTestId("runcmd-note-send"));
+    fireEvent.change(oldest().getByTestId("runcmd-note-input"), { target: { value: "no thanks" } });
+    fireEvent.click(oldest().getByTestId("runcmd-note-send"));
     expect(screen.getByTestId("composer")).toHaveFocus();
     fireEvent.keyDown(screen.getByTestId("composer"), { key: "Escape" });
     expect(send).toHaveBeenCalledTimes(1);                           // the note's own No, and nothing for danger-two
@@ -225,28 +226,18 @@ describe("a card that comes up where none was (final review, I3)", () => {
 });
 
 describe("what is not guarded", () => {
-  it("paging is not guarded, so a person can page through the cards as fast as they like", () => {
-    render(<AskSlot send={vi.fn()} />);
-    frame(cmd("a", "ls a"));
-    frame(cmd("b", "ls b"));
-    frame(cmd("c", "ls c"));
-    fireEvent.click(screen.getByLabelText("kit.next"));
-    fireEvent.click(screen.getByLabelText("kit.next"));
-    expect(screen.getByTestId("runcmd-card")).toHaveTextContent("ls c");
-    fireEvent.click(screen.getByLabelText("kit.previous"));
-    expect(screen.getByTestId("runcmd-card")).toHaveTextContent("ls b");
-  });
-
-  it("but the card paged to is guarded like any card that comes up: an answer within 500 ms is not for it", () => {
+  it("0.1.66-final: a card that appears while another waits holds both: a click on either within 500 ms is not for it", () => {
     const send = vi.fn();
     render(<AskSlot send={send} />);
     frame(cmd("a", "ls a"));
-    frame(cmd("b", "ls b"));
-    fireEvent.click(screen.getByLabelText("kit.next"));
+    advance(5_000);                                                    // a has been there a long while
+    frame(cmd("b", "ls b"));                                           // b appears under the pointer
+    const second = () => within(document.querySelectorAll<HTMLElement>("[data-waiting-card]")[1]);
+    fireEvent.click(second().getByTestId("runcmd-run"));
     run();
     expect(send).not.toHaveBeenCalled();
     advance(500);
-    run();
+    fireEvent.click(second().getByTestId("runcmd-run"));
     expect(send).toHaveBeenCalledWith({ type: "confirm_run_command", call_id: "b", scope: "once" });
   });
 
@@ -256,7 +247,7 @@ describe("what is not guarded", () => {
     frame(cmd("a", "ls a"));
     frame(cmd("b", "ls b"));
     advance(5_000);
-    frame(cmd("a", "ls a"));                                           // replayed: it is the newest now, but it is still the card the person is looking at
+    frame(cmd("a", "ls a"));                                           // replayed: it keeps its place, nothing moved
     run();
     expect(send.mock.calls).toStrictEqual([[{ type: "confirm_run_command", call_id: "a", scope: "once" }]]);
   });
@@ -476,22 +467,22 @@ describe("the note's Say no goes through the guard like every other door (G3)", 
     const send = vi.fn();
     render(<AskSlot send={send} />);
     frame(cmd("a", "ls a"));
-    frame(cmd("b", "ls b"));
-    fireEvent.click(screen.getByLabelText("kit.next"));              // paged to b: b is held for 500 ms
-    fireEvent.click(screen.getByTestId("runcmd-note-open"));
-    fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "no thanks" } });
-    fireEvent.click(screen.getByTestId("runcmd-note-send"));
-    fireEvent.keyDown(screen.getByTestId("runcmd-note-input"), { key: "Enter" });
+    advance(5_000);
+    frame(cmd("b", "ls b"));                                         // b appears: held for 500 ms
+    const b = () => within(document.querySelectorAll<HTMLElement>("[data-waiting-card]")[1]);
+    fireEvent.change(b().getByTestId("runcmd-note-input"), { target: { value: "no thanks" } });
+    fireEvent.click(b().getByTestId("runcmd-note-send"));
+    fireEvent.keyDown(b().getByTestId("runcmd-note-input"), { key: "Enter" });
     expect(send).not.toHaveBeenCalled();
     expect(useArslanStore.getState().pendingCommands.map((c) => c.callId)).toEqual(["a", "b"]);
     advance(ANSWER_GUARD_MS);
-    fireEvent.click(screen.getByTestId("runcmd-note-send"));
+    fireEvent.click(b().getByTestId("runcmd-note-send"));
     expect(send.mock.calls).toStrictEqual([[{ type: "cancel_run_command", call_id: "b", note: "no thanks" }]]);
   });
 });
 
 describe("the hold is visible (G4)", () => {
-  const buttons = () => [screen.getByTestId("runcmd-run"), screen.getByTestId("runcmd-cancel")];
+  const buttons = () => [oldest().getByTestId("runcmd-run"), oldest().getByTestId("runcmd-cancel")];
 
   it("right after a card change Allow and No render disabled, and they come back on their own when the 500 ms are over", () => {
     twoCommands();
@@ -532,11 +523,12 @@ describe("the hold is visible (G4)", () => {
     for (const b of buttons()) expect(b).not.toHaveAttribute("aria-disabled");
   });
 
-  it("paging to a card holds it, and shows it", () => {
+  it("a card appearing below holds the one already waiting, and shows it", () => {
     render(<AskSlot send={vi.fn()} />);
     frame(cmd("a", "ls a"));
+    advance(5_000);
+    for (const b of buttons()) expect(b).not.toHaveAttribute("aria-disabled");
     frame(cmd("b", "ls b"));
-    fireEvent.click(screen.getByLabelText("kit.next"));
     for (const b of buttons()) expect(b).toHaveAttribute("aria-disabled", "true");
     advance(ANSWER_GUARD_MS);
     for (const b of buttons()) expect(b).not.toHaveAttribute("aria-disabled");

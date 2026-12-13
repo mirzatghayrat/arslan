@@ -71,9 +71,17 @@ async def test_read_file_outside_workspace_is_a_readable_refusal(ws):
 
 
 async def test_read_file_refuses_secrets_with_its_own_reason(ws):
-    out = await file_tools.ReadFileExecutor().execute({"path": ".env"})
+    (ws / "id_rsa").write_text("PRIVATE")
+    out = await file_tools.ReadFileExecutor().execute({"path": "id_rsa"})
     assert out["ok"] is False
     assert "credential" in out["error"]          # policy, not an escape
+
+
+async def test_read_file_shows_a_project_env_masked(ws):
+    """#1113: a project's .env is no longer refused: its masked view, the value hidden."""
+    out = await file_tools.ReadFileExecutor().execute({"path": ".env"})
+    assert out["ok"] is True and out["masked"] is True
+    assert out["content"] == "SECRET=<hidden>" and "SECRET=1" not in str(out)
 
 
 async def test_read_file_missing_is_not_a_crash(ws):
@@ -92,8 +100,11 @@ async def test_list_dir_lists_the_root_by_default(ws):
 
 
 async def test_list_dir_hides_secret_names(ws):
+    (ws / "server.pem").write_text("x")
     out = await file_tools.ListDirExecutor().execute({})
-    assert ".env" not in {e["name"] for e in out["entries"]}
+    names = {e["name"] for e in out["entries"]}
+    assert "server.pem" not in names
+    assert ".env" in names                       # #1113: read_file shows it masked, so the listing names it
 
 
 async def test_list_dir_of_a_file_refuses(ws):
@@ -183,9 +194,9 @@ async def test_write_outside_workspace_refused(ws, tmp_path):
 
 
 async def test_write_to_secret_name_refused(ws):
-    out = await file_tools.WriteFileExecutor().execute({"path": ".env.local", "content": "x"})
+    out = await file_tools.WriteFileExecutor().execute({"path": "deploy.key", "content": "x"})
     assert out["ok"] is False
-    assert not (ws / ".env.local").exists()
+    assert not (ws / "deploy.key").exists()
 
 
 # ── edit_file (T1) — unique-hit semantics ──────────────────────────────────
