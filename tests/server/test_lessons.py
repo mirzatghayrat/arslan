@@ -365,14 +365,15 @@ async def test_a_correction_in_the_users_words_becomes_a_lesson(execution_db, mo
 
 def test_practices_parse_is_bounded_and_strict():
     from server.services import turn_facts
-    # #1257: a practice names its kind (a correction, "remember" or a standing request); one without is not kept.
+    # #1257: a practice's kind is a correction, "remember" or a standing request; none counts as a correction (as on
+    # main), any other kind is a one-off and is not kept.
     content = ('{"practices": [{"situation": "z", "advice": "y"}, {"situation": "a", "advice": "b", "kind": "correction"}, '
                '{"situation": "c", "kind": "standing"}, {"situation": "x", "advice": "w", "kind": "one_off"}, '
                '{"situation": "d", "advice": "e", "avoid": "yes", "kind": "remember"}, '
                '{"situation": "f", "advice": "g", "kind": "standing"}]}')
     assert turn_facts.parse_practices(content) == [
-        {"situation": "a", "advice": "b", "avoid": False, "kind": "correction"},
-        {"situation": "d", "advice": "e", "avoid": False, "kind": "remember"}]
+        {"situation": "z", "advice": "y", "avoid": False, "kind": "correction"},
+        {"situation": "a", "advice": "b", "avoid": False, "kind": "correction"}]
 
 
 # -- Brain API -------------------------------------------------------------------
