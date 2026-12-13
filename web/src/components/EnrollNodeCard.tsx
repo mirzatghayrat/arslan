@@ -23,7 +23,8 @@ interface Props {
   queue?: AskQueuePosition;
   /** The enrolment is in flight and the person hides the card: it leaves, the enrolment goes on, the chat says how it ended (arslanStore `hideCard`). */
   onHide?: () => void;
-  onDone: () => void;
+  /** It ended: the machine was enrolled, or (`"declined"`) the person said No. */
+  onDone: (answer?: "declined") => void;
 }
 
 export default function EnrollNodeCard({ callId, name, host, user, fingerprints, expiresAt, queue, onHide, onDone }: Props) {
@@ -63,6 +64,6 @@ export default function EnrollNodeCard({ callId, name, host, user, fingerprints,
       expiresAt={expiresAt} queue={queue} busy={busy}
       allowLabel={t("enroll.confirm")} declineLabel={t("enroll.cancel")}
       allowTestId="enroll-confirm" declineTestId="enroll-cancel"
-      onAllow={() => void enroll()} onDecline={onDone} />
+      onAllow={() => void enroll()} onDecline={() => onDone("declined")} />
   );
 }

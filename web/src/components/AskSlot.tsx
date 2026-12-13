@@ -144,7 +144,8 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     ...pendingEnrollNodes.map((n) => ({ seq: n.seq ?? 0, key: `node:${n.callId}`, callId: n.callId, render: (queue: undefined) => (
       <EnrollNodeCard callId={n.callId} name={n.name} host={n.host}
         user={n.user} fingerprints={n.fingerprints}
-        expiresAt={expires(n)} queue={queue} onHide={() => hideCard(n.callId)} onDone={() => { recordCardEnd(n.callId, "approved"); clearPendingEnrollNode(n.callId); }} />) })),
+        expiresAt={expires(n)} queue={queue} onHide={() => { hideCard(n.callId); useCardRecords.getState().gone([n.callId]); }}
+        onDone={(answer) => { recordCardEnd(n.callId, answer ?? "approved"); clearPendingEnrollNode(n.callId); }} />) })),
     ...pendingWorkspaceWrites.map((w) => ({ seq: w.seq ?? 0, key: `ws:${w.callId}`, callId: w.callId, background: w.background, render: (queue: undefined) => (
       <WorkspaceWriteCard callId={w.callId} workspace={w.workspace}
         action={w.action} path={w.path} background={w.background} noUndo={w.noUndo}

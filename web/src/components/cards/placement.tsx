@@ -152,7 +152,7 @@ export function PlacedCards({ cards, endExtra }: { cards: PlacedCard[]; endExtra
     const el = els.current.get(callId);
     if (!el) return true;
     const r = el.getBoundingClientRect();
-    if (!r.width && !r.height) return true;                  // not laid out (a test page): nothing to tell
+    if (!r.width || !r.height) return false;                 // drawn at no size (collapsed, display:none): not seen, so not answerable
     let top = 0, bottom = window.innerHeight;
     for (let p = el.parentElement; p; p = p.parentElement) {
       const o = getComputedStyle(p).overflowY;

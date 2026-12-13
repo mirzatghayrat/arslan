@@ -247,4 +247,41 @@ describe("review P1/P2: a card is answered only where it is seen, and holds when
     expect(second).not.toBe(first);
     expect(observed).toContain(second);
   });
+
+  it("a card drawn at no size (collapsed) is not seen: a key answers nothing and brings it into view", () => {
+    const send = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn();
+    render(<Stage send={send} />);
+    toolCall(); frame(PUSH("p1"));
+    const el = document.querySelector<HTMLElement>('[data-waiting-card="p1"]')!;
+    el.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    settle();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(send).not.toHaveBeenCalled();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+});
+
+describe("an enrol card's end is recorded as it ended", () => {
+  const ENROL = { type: "propose_enroll_node", call_id: "n1", name: "mini", host: "10.0.0.2", user: "me", fingerprints: ["SHA256:abc"] };
+
+  it("No on an enrol card folds as a No and never marks its step confirmed", () => {
+    render(<Stage />);
+    toolCall(); frame(ENROL);
+    settle();
+    fireEvent.click(within(screen.getByTestId("step-live/i:0")).getByTestId("enroll-cancel"));
+    expect(useCardRecords.getState().records.n1.outcome).toBe("declined");
+    expect(state().activitySteps[0].confirmed).toBeFalsy();
+  });
+
+  it("an enrol card hidden while it works no longer waits at its step (it may then fail with nowhere to show it)", () => {
+    render(<Stage />);
+    toolCall(); frame(ENROL);
+    act(() => { useArslanStore.getState().beginCardApply("n1"); });
+    settle();
+    fireEvent.click(screen.getByTestId("enroll-hide"));
+    expect(useCardRecords.getState().records.n1).toMatchObject({ gone: true });
+    expect(screen.queryByTestId("card-step-host")).toBeNull();
+  });
 });

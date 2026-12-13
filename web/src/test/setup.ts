@@ -37,3 +37,12 @@ vi.stubGlobal("Worker", class {
 import { beforeEach } from "vitest";
 import { useCardRecords } from "../stores/cardRecords";
 beforeEach(() => { useCardRecords.getState().reset(); });
+
+// jsdom lays nothing out: every box is 0 x 0 at the top. A waiting card drawn at no size is not on screen (placement.tsx), so here a
+// waiting card's box is a plain one inside the window; a test that moves it (cards-in-conversation) sets its own.
+const layoutBox = HTMLElement.prototype.getBoundingClientRect;
+HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+  const r = layoutBox.call(this);
+  if (r.width || r.height || !this.hasAttribute("data-waiting-card")) return r;
+  return { top: 0, left: 0, right: 600, bottom: 120, width: 600, height: 120, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+};
