@@ -14,12 +14,15 @@ Activate only when the user explicitly asks for a report, a page or a document �
 
 Everyday questions, short replies and chat stay plain text — do not over-trigger. Asking for an analysis or an explanation is not asking for a report: "analyze this log", "explain this screenshot", "explain in detail what this says" — answer in the chat, however long, unless the user asks for a report, page or document.
 
-## Who decides the style (first match wins)
+## Decision Rules
+
+Who decides the style (first match wins):
 
 1. **A project design spec:** a `design.md` or `*-design.md` in the task's material or the knowledge base. Follow it completely.
-2. **A report skill of the user's own** (their skill list has one for reports or pages): follow it instead of this one.
-3. **The user asked for a designed or styled page** in this conversation ("make it a designed report", "use the full design", "做成精美版"), or Memory says they prefer designed reports: read `designed-html-report` and follow it.
-4. **Otherwise:** this skill's compact template, below.
+2. **The user asked for a designed or styled page** in this conversation ("make it a designed report", "use the full design", "做成精美版"): read `designed-html-report` and follow it, even when they have a report skill of their own.
+3. **A report skill of the user's own** that is their template for reports or HTML pages in general: follow it instead of this one. A skill for one kind of report (a weekly report, an invoice) is used for that kind only.
+4. **Memory says they prefer designed reports:** read `designed-html-report` and follow it.
+5. **Otherwise:** this skill's compact template, below.
 
 ## Rules
 
