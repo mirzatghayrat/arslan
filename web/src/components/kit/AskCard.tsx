@@ -109,7 +109,15 @@ export function AskCard(p: AskCardProps) {
   // Within ANSWER_GUARD_MS of this card coming up in a queue, no answer is for it (see guard.ts).
   const guarded = useAnswerGuard();
   const held = useAnswerHeld();                                     // the same hold, to be seen: Allow and No look disabled while it lasts
-  const allowKey = p.allowKey !== false && !irreversible;
+  // The owner's rule: what is not wholly on screen can be looked at, never allowed by a key. A command box that still has to scroll
+  // (a very long command) is not wholly seen: that card is answered by a click only, after the person can scroll it.
+  const cmdRef = useRef<HTMLPreElement>(null);
+  const [cmdScrolls, setCmdScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const el = cmdRef.current;
+    setCmdScrolls(!!el && el.scrollHeight > el.clientHeight + 1);
+  });
+  const allowKey = p.allowKey !== false && !irreversible && !cmdScrolls;
   const safeDefault = p.safeDefault || irreversible;
   // D6: the title as drawn, for the row the card folds into.
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -180,7 +188,7 @@ export function AskCard(p: AskCardProps) {
         {/* The command is never flattened or cut: every line as sent, wrapped. A long one scrolls inside its box (the whole text
             is there); one whose click is the boundary (D7, outside the sandbox) is drawn whole with no scroll. */}
         {p.command !== undefined ? (
-          <pre data-testid="ask-step-command" data-whole={p.commandWhole || irreversible ? "true" : undefined} tabIndex={0}
+          <pre ref={cmdRef} data-testid="ask-step-command" data-scrolls={cmdScrolls || undefined} data-whole={p.commandWhole || irreversible ? "true" : undefined} tabIndex={0}
             className={`m-0 whitespace-pre-wrap rounded-lg bg-surface-raised px-3 py-2 font-mono text-[12.5px] leading-[1.7] [overflow-wrap:anywhere] ${
               p.commandWhole || irreversible ? "" : "max-h-[8.5rem] overflow-y-auto"}`}>
             {p.command}{irreversible && p.touchesHost ? <span data-testid="ask-step-host" className="block text-muted-foreground">
