@@ -30,8 +30,6 @@ const settle = () => advance(ANSWER_GUARD_MS);
 const flush = () => act(async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); });
 const cmd = (id: string, pretty: string) => ({ type: "propose_run_command", call_id: id, pretty, reason: "", options: ["once", "conversation"], perm_kind: "command" });
 const enroll = (id: string) => ({ type: "propose_enroll_node", call_id: id, name: `mini-${id}`, host: "10.0.0.2", user: "me", fingerprints: ["SHA256:abc"] });
-const next = () => fireEvent.click(screen.getByLabelText("kit.next"));
-const prev = () => fireEvent.click(screen.getByLabelText("kit.previous"));
 
 describe("an enrolment in flight never blocks the queue either", () => {
   /** an enrolment that never answers until the test says so; the enroll card first, a command card behind it */
@@ -47,15 +45,13 @@ describe("an enrolment in flight never blocks the queue either", () => {
     return { spy, send, fail: (m = "no route to host") => fail(new Error(m)), done: () => done() };
   }
 
-  it("paging stays available and the command card is answered; paged back the enrolment is still busy", () => {
+  it("the command card below stays answerable and is answered; the enrolment is still busy", () => {
     const { spy, send } = enrolInFlight();
     expect(screen.getByTestId("enroll-confirm")).toBeDisabled();
-    expect(screen.getByLabelText("kit.next")).toBeEnabled();
-    next();
-    settle();
+    expect(screen.getByTestId("runcmd-run")).toBeEnabled();
     fireEvent.click(screen.getByTestId("runcmd-run"));
     expect(send.mock.calls).toStrictEqual([[{ type: "confirm_run_command", call_id: "c1", scope: "once" }]]);
-    settle();                                                                      // the enroll card is back on top
+    settle();                                                                      // the list changed: the enroll card is held a moment
     const button = screen.getByTestId("enroll-confirm");
     expect(button).toBeDisabled();
     fireEvent.click(button);
@@ -64,13 +60,10 @@ describe("an enrolment in flight never blocks the queue either", () => {
     expect(state().pendingEnrollNodes.map((c) => c.callId)).toEqual(["n1"]);
   });
 
-  it("when the enrolment fails the card answers again with the reason, also when it failed while the card was paged away", async () => {
+  it("when the enrolment fails the card answers again with the reason, also when another card waits below it", async () => {
     const { spy, fail } = enrolInFlight();
-    next();
-    expect(screen.queryByTestId("enroll-node-card")).toBeNull();
     settle();
     await act(async () => { fail("that machine is presenting a different host key"); });
-    prev();
     settle();
     expect(screen.getByTestId("enroll-error")).toHaveTextContent("that machine is presenting a different host key");
     expect(screen.getByTestId("enroll-confirm")).toBeEnabled();

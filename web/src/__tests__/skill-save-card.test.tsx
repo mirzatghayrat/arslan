@@ -74,13 +74,13 @@ describe("the save-a-skill card", () => {
     expect(useArslanStore.getState().pendingCapabilities).toEqual([]);
   });
 
-  it("queues with an install card, each drawn as its own kind", () => {
+  it("waits with an install card, each drawn as its own kind", () => {
     render(<AskSlot send={() => {}} />);
     frame(INSTALL);
     frame(SAVE);
     expect(screen.getByTestId("capability-card")).toHaveTextContent('discover.card_title:{"name":"\u2068excel-mcp-server\u2069"}');   // isolated (UNI1a)
-    fireEvent.click(screen.getByRole("button", { name: "kit.next" }));
     expect(screen.getByTestId("skill-save-card")).toBeInTheDocument();
-    expect(screen.queryByTestId("capability-card")).toBeNull();
+    const order = [...document.querySelectorAll<HTMLElement>("[data-waiting-card] section")].map((el) => el.dataset.testid);
+    expect(order).toEqual(["capability-card", "skill-save-card"]);
   });
 });

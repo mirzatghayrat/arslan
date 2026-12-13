@@ -18,7 +18,7 @@ import StepPill from "../components/reply/StepPill";
 import { StepSlotContext, type StepSlotInfo } from "../components/reply/stepSlot";
 import { useArslanStore, initialArslanState } from "../stores/arslanStore";
 import { fromSteps, summarize, type ProcessEntry } from "../lib/process";
-import { failReason, iconKindOf, kindsUsed, runningStepKey, toolsOf, ICON_KINDS } from "../lib/stepKinds";
+import { failReason, iconKindOf, kindsUsed, toolsOf, ICON_KINDS } from "../lib/stepKinds";
 import { processMessages } from "../locales/process";
 import toolWords from "../lib/toolWords.json";
 import type { ToolStep } from "../api/client.types";
@@ -147,14 +147,13 @@ describe("the running block while a card waits (合 1)", () => {
 
   it("draws the card U2 gives at its own step, by the step's key, with an amber ring as its dot", () => {
     const seen: StepSlotInfo[] = [];
-    const slot = (info: StepSlotInfo) => { seen.push(info); return info.stepKey === "call:41" ? <div data-testid="the-card" /> : null; };
+    const slot = (info: StepSlotInfo) => { seen.push(info); return info.stepKey === "live/call:41" ? <div data-testid="the-card" /> : null; };
     render(<StepSlotContext.Provider value={slot}>
       <LiveActivity steps={steps} startedAt={Date.now()} waitingSince={Date.now()} /></StepSlotContext.Provider>);
     const row = screen.getByTestId("the-card").closest("[data-testid=process-step]")!;
-    expect(row).toHaveAttribute("data-step-key", "call:41");
+    expect(row).toHaveAttribute("data-step-key", "live/call:41");
     expect(row.querySelector("[data-dot]")).toHaveAttribute("data-dot", "card");
-    expect(seen.find((s) => s.stepKey === "call:41")).toMatchObject({ where: "live", status: "running", tool: "run_command" });
-    expect(runningStepKey(steps)).toBe("call:41");
+    expect(seen.find((s) => s.stepKey === "live/call:41")).toMatchObject({ where: "live", status: "running", tool: "run_command" });
   });
 
   it("goes back to the running state after the answer", () => {

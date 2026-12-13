@@ -1333,13 +1333,51 @@
     "hideHint": "処理は続きます。結果はチャットでお知らせします。",
     "hiddenEnrolled": "{{name}} を記憶しました。",
     "hiddenEnrollFailed": "{{name}} を記憶できませんでした。{{why}}",
-    "purposeFromArslan": "Arslan の説明",
     "purposeFromCommand": "コマンドから読み取り",
     "touches": "対象",
     "riskLabel": "リスク",
     "showCommand": "コマンドを表示",
     "hideCommand": "コマンドを隠す",
-    "touchesMore": "ほか {{count}} 件"
+    "touchesMore": "ほか {{count}} 件",
+    "step": {
+      "confirm": "確認",
+      "cancel": "キャンセル",
+      "do": {
+        "delete": "今回だけ削除",
+        "send": "送信",
+        "publish": "公開",
+        "push": "プッシュ",
+        "pay": "支払う"
+      },
+      "onHost": "{{host}} 上で",
+      "list": {
+        "delete": "削除されるもの：",
+        "send": "送信先：",
+        "publish": "公開先：",
+        "push": "プッシュ先：",
+        "upload": "アップロード先：",
+        "other": "対象："
+      },
+      "notePlaceholder": "いいえ — 代わりにどうするか Arslan に伝える…",
+      "fromJob": "バックグラウンド作業",
+      "waiting_one": "{{count}} 件のステップが確認を待っています",
+      "waiting_other": "{{count}} 件のステップが確認を待っています",
+      "approved": "確認済み",
+      "approvedWith": "確認済み · {{scope}}",
+      "approvedByPhone": "iPhone で確認",
+      "declined": "キャンセルしました",
+      "declinedByPhone": "iPhone でキャンセル",
+      "expired": "時間内に応答がなく、実行されませんでした",
+      "scope": {
+        "once": "今回だけ",
+        "task": "このタスクではもう聞かない",
+        "conversation": "この会話ではもう聞かない",
+        "conversationFor": "この会話では {{label}} をもう聞かない",
+        "subSession": "このサブセッションではもう聞かない",
+        "subSessionFor": "このサブセッションでは {{label}} をもう聞かない",
+        "always": "今後 {{label}} はもう聞かない"
+      }
+    }
   },
   "inbox": {
     "addWatch": "ページやフォルダーを追加で見守る",

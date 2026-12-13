@@ -130,7 +130,7 @@ describe("the import card", () => {
     expect(useArslanStore.getState().pendingCapabilities).toEqual([]);
   });
 
-  it("keeps a line unticked after paging to another card and back", () => {
+  it("keeps a line unticked while another card comes and the list moves", () => {
     vi.useFakeTimers();
     const send = vi.fn();
     render(<AskSlot send={send} />);
@@ -138,11 +138,8 @@ describe("the import card", () => {
     frame(INSTALL);
     settle();
     fireEvent.click(tick("e0"));
-    const nav = (where: string) => screen.getByTestId("ask-queue").querySelector<HTMLElement>(`[data-nav="${where}"]`)!;
-    fireEvent.click(nav("next"));
     expect(screen.getByTestId("capability-card")).toBeInTheDocument();
-    settle();
-    fireEvent.click(nav("prev"));
+    act(() => { useArslanStore.getState().clearPendingCapability("cap-1"); });   // the card below leaves: the list changes
     settle();
     expect(tick("e0").checked).toBe(false);
     fireEvent.click(save());

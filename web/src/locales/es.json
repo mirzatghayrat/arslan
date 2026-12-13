@@ -1333,13 +1333,51 @@
     "hideHint": "Sigue en marcha. El chat dirá cómo terminó.",
     "hiddenEnrolled": "{{name}} recordada.",
     "hiddenEnrollFailed": "No se pudo recordar {{name}}. {{why}}",
-    "purposeFromArslan": "En palabras de Arslan",
     "purposeFromCommand": "Leído del comando",
     "touches": "Afecta a",
     "riskLabel": "Riesgo",
     "showCommand": "Mostrar el comando",
     "hideCommand": "Ocultar el comando",
-    "touchesMore": "y {{count}} más"
+    "touchesMore": "y {{count}} más",
+    "step": {
+      "confirm": "Confirmar",
+      "cancel": "Cancelar",
+      "do": {
+        "delete": "Eliminar esta vez",
+        "send": "Enviar",
+        "publish": "Publicar",
+        "push": "Hacer push",
+        "pay": "Pagar"
+      },
+      "onHost": "En {{host}}",
+      "list": {
+        "delete": "Se eliminará: ",
+        "send": "Se enviará a: ",
+        "publish": "Se publicará en: ",
+        "push": "Se enviará (push) a: ",
+        "upload": "Se subirá a: ",
+        "other": "Afectará a: "
+      },
+      "notePlaceholder": "No: dile a Arslan qué hacer en su lugar…",
+      "fromJob": "Tarea en segundo plano",
+      "waiting_one": "{{count}} paso espera tu confirmación",
+      "waiting_other": "{{count}} pasos esperan tu confirmación",
+      "approved": "Lo confirmaste",
+      "approvedWith": "Lo confirmaste · {{scope}}",
+      "approvedByPhone": "Confirmado en el teléfono",
+      "declined": "Lo cancelaste",
+      "declinedByPhone": "Cancelado en el teléfono",
+      "expired": "Sin respuesta a tiempo; no se ejecutó",
+      "scope": {
+        "once": "Solo esta vez",
+        "task": "No volver a preguntar en esta tarea",
+        "conversation": "No volver a preguntar en esta conversación",
+        "conversationFor": "No volver a preguntar por {{label}} en esta conversación",
+        "subSession": "No volver a preguntar en esta subsesión",
+        "subSessionFor": "No volver a preguntar por {{label}} en esta subsesión",
+        "always": "No volver a preguntar nunca por {{label}}"
+      }
+    }
   },
   "inbox": {
     "addWatch": "Vigilar otra página o carpeta",

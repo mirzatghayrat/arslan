@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe2, ShieldAlert, Terminal } from "lucide-react";
 import { AskCard, CodeBox } from "./kit";
+import { useCardLook } from "./kit/cardLook";
 import { DeclineNote, Fingerprints, RED_KINDS, ScopeChoice, lineIcon, offeredScopes, scopeToSend } from "./kit/askParts";
 import { TOUCHES_MAX, commandRisk, deletePurpose, purposeText, unread, type CommandSummary } from "../lib/commandRisk";
 import { Escaped } from "../lib/outsideText";
@@ -76,6 +77,8 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
                                          sandbox, why, rule, rules, summary: read, unreadable, deleteMode, deleteTargets, network, unsandboxed, expiresAt, options, alwaysLabel,
                                          permKind, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: Props) {
   const { t } = useTranslation();
+  // 0.1.66-final D3: in the window's conversation the command sits in its own one-line box (whole when it must be, D7).
+  const step = useCardLook().look === "step";
   // 0.1.61 §A4: a card with options offers them (a job's too: the same choices as the window).
   const offered = offeredScopes(options, permKind);
   const v2 = Boolean(offered?.length);
@@ -105,9 +108,35 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   const reading = purposeText(t, deletePurpose(shownPurpose, deleteMode)) + (summary.more ? t("runcmd.purpose.more", { count: summary.more }) : "");
   const purpose = leadsWithReading ? reading : said || reading;
   const leadsWithWhy = Boolean(said) && !leadsWithReading;
+  // The owner (2026-12-14): no grey "Run x" line under the title on any card; the command itself says what runs. So when
+  // Arslan's words are the title, the command is shown whole, never folded (PR 688 review 2: its words are never the only
+  // description).
+  const whole = unfolded || leadsWithWhy;
   const touched = [...new Set([...(remoteHost ? [remoteHost] : []), ...(deleteTargets?.length ? deleteTargets : summary.touches)])];
   const risk = commandRisk({ rules: matched, unreadable, network, sandbox, remoteHost, unsandboxed, unsure: summary.unsure,
                              deleteMode });
+  // D7: a step that cannot be taken back names its button for its action (the owner, 2026-12-14) and lists the action's
+  // own targets whole; the machine it runs on is said apart. "Run" only when no action applies.
+  const irreversible = step && (risk.level === "irreversible" || permKind === "money");
+  // The actions the server's rules name, each once. A delete that goes to the Trash is an action too, but it can be taken back.
+  const actions = [...new Set(matched.flatMap((r) => r === "delete-outside" ? ["delete"] : r === "send-mail" || r === "send-message" ? ["send"]
+    : r === "publish" ? ["publish"] : r === "git-push" ? ["push"] : r === "upload" ? ["upload"] : []))];
+  const deleteFinal = matched.includes("delete-outside") && (deleteMode ? deleteMode === "sandboxed" : true);
+  // The button is named for the action only when exactly one action rule matched (and a delete only when the delete itself cannot be
+  // undone); several actions, or none, keep the neutral name. Money is "pay".
+  const only = actions.length === 1 ? actions[0] : null;
+  const actionKey = permKind === "money" && !actions.length ? "pay"
+    : only === "delete" ? (deleteFinal ? "delete" : null) : only && only !== "upload" ? only : null;
+  // D7's lists: each action's own targets under its own label. The deleted entries are the delete's; what else the command
+  // touches is the other action's when there is exactly one other, else listed under the neutral label. Never the machine.
+  const deleted = deleteTargets?.length ? deleteTargets.filter((x) => x !== remoteHost) : [];
+  const rest = [...new Set(summary.touches)].filter((x) => x !== remoteHost && !deleted.includes(x));
+  const others = actions.filter((a) => a !== "delete");
+  const lists: { key: string; items: string[] }[] = [
+    ...(actions.includes("delete") ? [{ key: "delete", items: deleted.length ? deleted : others.length ? [] : rest }] : []),
+    ...(others.length === 1 ? [{ key: others[0], items: rest }] : []),
+    ...(others.length !== 1 && (others.length > 1 || !actions.includes("delete")) ? [{ key: "other", items: actions.includes("delete") && !deleted.length ? [] : rest }] : []),
+  ].filter((l) => l.items.length);
   const riskText = risk.keys.map(k => t(`runcmd.risk.${k.key}`, k.params)).join(t("kit.riskJoin"));
   const context = [
     ...(background ? [{ icon: lineIcon(Terminal), text: <span data-testid="runcmd-background">{t("jobs.askingBadge")}</span> }] : []),
@@ -121,10 +150,14 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       title={<span data-testid="runcmd-purpose"><Escaped text={purpose} /></span>}
       purposeFrom={leadsWithWhy ? "arslan" : "command"}
       said={leadsWithReading && said ? said : undefined} saidTestId="runcmd-why"
-      // #688 review 2: Arslan's words are never the only description. When they lead, the code's own reading of the
-      // command starts the 「涉及」 row (the mock's three rows stay).
-      touches={touched.length || leadsWithWhy ? <span className="flex flex-col gap-0.5">
-        {leadsWithWhy ? <span data-testid="runcmd-reading"><Escaped text={reading} /></span> : null}
+      command={step ? pretty : undefined} commandWhole={whole}
+      // The owner (2026-12-13): money is D7 as well (red, no rows, Cancel first, no ⌘⏎), the button keeps its name.
+      irreversible={permKind === "money" || undefined} touchesLabel=""
+      touchesHost={step && remoteHost ? remoteHost : undefined}
+      touches={step ? (lists.length ? <span data-testid="runcmd-deletes">{lists.map((l) => <span key={l.key} className="block"
+        data-list={l.key}>{t(`kit.step.list.${l.key}`)}{l.items.map(item => <span key={item} className="block"><Escaped text={item} /></span>)}</span>)}
+        </span> : null)
+        : touched.length ? <span className="flex flex-col gap-0.5">
         {touched.slice(0, TOUCHES_MAX).map(item => <span key={item} className="font-mono text-[12px]"><Escaped text={item} /></span>)}
         {touched.length > TOUCHES_MAX ? <span className="text-muted-foreground">
           {t("kit.touchesMore", { count: touched.length - TOUCHES_MAX })}</span> : null}
@@ -133,10 +166,10 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       // #688 review 7: opened, the command is whole (the box scrolls), so no line waits behind a second click. SMART-8
       // (Astra, simplified): a card that uses the network shows the whole command unfolded, since its reading cannot
       // say what it sends.
-      folded={unfolded ? undefined
+      folded={whole || step ? undefined
         : { testId: "runcmd-show-command", body: <CodeBox code={pretty} numbered={false} fold={Infinity} /> }}
-      detail={(unfolded || isRemote) ? <span className="flex flex-col gap-2">
-        {unfolded ? <span data-testid="runcmd-command"><CodeBox code={pretty} numbered={false} fold={Infinity} /></span> : null}
+      detail={((whole && !step) || isRemote) ? <span className="flex flex-col gap-2">
+        {whole && !step ? <span data-testid="runcmd-command"><CodeBox code={pretty} numbered={false} fold={Infinity} /></span> : null}
         {isRemote ? <Fingerprints label={t("runcmd.fingerprint")} list={fingerprints ?? []} testId="runcmd-fingerprints" /> : null}
       </span> : null}
       context={context}
@@ -151,7 +184,7 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       destructive={RED_KINDS.has(permKind ?? "")}
       expiresAt={expiresAt} queue={queue} busy={busy} onOpenContext={onOpenContext}
       allowDisabled={v2 && scopeToSend(offered, scope, alwaysLabel) === undefined}
-      allowLabel={isRemote ? t("runcmd.runRemote") : sandbox ? t("runcmd.runOutside") : t("runcmd.run")}
+      allowLabel={irreversible && actionKey ? t(`kit.step.do.${actionKey}`) : isRemote ? t("runcmd.runRemote") : sandbox ? t("runcmd.runOutside") : t("runcmd.run")}
       declineLabel={t("runcmd.cancel")}
       allowTestId="runcmd-run" declineTestId="runcmd-cancel"
       onAllow={() => onConfirm(callId, v2 ? scopeToSend(offered, scope, alwaysLabel) : undefined)}
