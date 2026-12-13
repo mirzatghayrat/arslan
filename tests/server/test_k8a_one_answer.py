@@ -194,14 +194,17 @@ LATER = ("The figures for each valley follow, with the farms, the towns and the 
 
 
 async def test_a_restart_keeps_what_earlier_steps_showed(turn):
-    """#694 review, finding 1: step 1's text went out before a tool call and stays; only step 2's goes."""
+    """#694 review, finding 1: step 1's text went out before a tool call and is never lost to step 2's correction.
+    #1128 (2026-12-13, FOLD): it is working text, kept in the steps (its note) rather than in front of the reply, so
+    both restarts start over from an empty `keep`: the fold when step 2's text is shown, then the correction."""
     result, log, _ = await turn([_reply(PROSE, tool=("web_search", {"query": "q"})),
                                  _reply("The chart is ready. " + LATER), _reply(LATER)],
                                 tools=("web_search",), executors={"web_search": _Search()})
-    [restart] = restarts(log)
-    assert restart["keep"].strip() == PROSE.strip()
-    assert result["final"] == shown(log)
-    assert result["final"].startswith(PROSE.strip()[:100]) and result["final"].rstrip().endswith(LATER.strip()[-60:])
+    working = runtime_messages.render("stream_working_notes", "en")
+    correction = runtime_messages.render("stream_correction", "en")
+    assert [(r["label"], r["keep"]) for r in restarts(log)] == [(working, ""), (correction, "")]
+    assert any(e["type"] == "note" and e["text"] == PROSE.strip() for e in log)
+    assert result["final"] == shown(log) and result["final"].strip() == LATER.strip()
     assert "chart is ready" not in result["final"]
 
 

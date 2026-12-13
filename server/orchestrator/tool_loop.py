@@ -12,7 +12,8 @@ from arslan.runtime_policy import ProgressPolicy, bounded_history
 
 from server.orchestrator import run_trace
 from server.orchestrator.answer_salvage import _CHAT_TIMEOUT_S
-from server.orchestrator import command_gate, on_demand, tool_execute, tool_gates, turn_answer, turn_context
+from server.orchestrator import (
+    answer_guards, command_gate, on_demand, tool_execute, tool_gates, turn_answer, turn_context)
 from server.orchestrator.command_gate import _scheduled_command_refused, refuses_commands
 from server.orchestrator.model_step import (
     _SENT_IS_FINAL, _SchemaDrops, _context_parts, _hiding, _model_call, _rendered_size, _rendered_tokens,
@@ -900,7 +901,10 @@ async def run_native(**kwargs) -> dict:
         task = current_task()
         if task is not None:
             _stop_for_limit(task, "task_budget_exhausted", trace)
-        if (turn_text := state.turn_text) is not None and turn_text.parts:
+        if (turn_text := state.turn_text) is not None:
+            # #1128: after a folded tool step, the latest such text that passes the answer checks
+            turn_text.settle(lambda shown: answer_guards._stands(shown, trace, state.wired_keys))
+        if turn_text is not None and turn_text.parts:
             turn_text.append(text, answer=False)    # K8a: after what this turn already showed
             text = turn_text.text
         elif text:
@@ -1240,6 +1244,26 @@ def _evidence_kept(state: TurnState) -> bool:
                for m in state.convo or [])
 
 
+#: #1128 (its second half): on a provider that clears old tool results itself (Claude's context editing), Sonnet wrote
+#: "I need to save my progress before context clears" notes of up to 1,900 characters into the reply. Said once per
+#: turn in the status block, as the evidence rules are (kept while the block is in the trajectory).
+CLEARED_NOTE = ("Older tool results may be cleared from this conversation to save room. That needs no message or save "
+                "for the user: text you write next to tool calls shows in the steps, not in the reply (the reply is "
+                "your last step's text).")
+_CLEARED_PLAN = " Keep interim findings in your plan (update_plan): its results are never cleared."
+
+
+def _add_cleared_note(state: TurnState, notes: list[str], at: int) -> None:
+    """#1128: once tools ran on a turn whose provider clears old results itself, the step status says that a clearing
+    needs nothing from the user, and where interim findings belong; again only if no kept status block holds it."""
+    if not state.tool_trace or not _server_trims(state.adapter, state.recovery):
+        return
+    if any(isinstance(m, dict) and m.get("_status") and CLEARED_NOTE in str(m.get("content") or "")
+           for m in state.convo or []):
+        return
+    notes.insert(at, CLEARED_NOTE + (_CLEARED_PLAN if "update_plan" in state.wired_keys else ""))
+
+
 def _add_evidence(request: TurnRequest, state: TurnState, notes: list[str], at: int) -> None:
     """The evidence rules join this step's notes (at `at`: after the step's own notes, before the fit's) when the
     turn reads sources and no kept status block still carries them. Decided after `_fit_history` (#1115 round 2):
@@ -1394,6 +1418,8 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
         # would drop the text the phone kept).
         from server.services import host_run, runtime_messages
         stream.finish()
+        # #1128: nothing of this step showed after a folded tool step: the latest such text that passes the checks
+        turn_text.settle(lambda shown: answer_guards._stands(shown, tool_trace, state.wired_keys))
         turn_text.append(runtime_messages.render("stream_interrupted", await runtime_messages.selected_locale()),
                          answer=False)
         host_run.note_failure("model_error_after_text")
@@ -1462,6 +1488,7 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
         at = len(notes)
         _fit_history(state, notes)
         _add_evidence(request, state, notes, at)
+        _add_cleared_note(state, notes, at)
         reply = await _request(request, state, mode, notes)
         if isinstance(reply, dict):
             return reply

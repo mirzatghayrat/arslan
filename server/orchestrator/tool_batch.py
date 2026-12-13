@@ -127,12 +127,21 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
     # answer, never spoken, not on the phone (the Bridge maps no `note`).
     for update in _progress_updates(a, resp):
         emit({"type": "note", "text": update[:NOTE_CAP]})
-    # resp.content is narration — surface it as an ephemeral note ONLY, never final. K8a: unless it
-    # passed the window and went out as the answer, where it stays (and in the stored answer).
+    # resp.content is narration — surface it as an ephemeral note ONLY, never final.
     # v0.1.66: before the calls it introduces, not after the batch ran: "I'll check X first" reads before
     # "Ran X", live and in the run record (run_recorder._derive_steps puts a note on the next call).
+    # #1128 (the owner's decision, 2026-12-13: FOLD): text that passed the window went out live as it was written; it
+    # is working text too. It is taken back when the next text is shown (`stream_restart`, empty keep, a frame the
+    # window, the Bridge and the run record already join) and goes out as this note, what the user saw of it, so the
+    # step list keeps it after a reload. Until then it stayed in the stored answer, in front of the reply.
     narration = agent_status.strip_echo((resp.content or "").strip())
-    if narration and not (stream is not None and stream.released):
+    if stream is not None and stream.released:
+        from server.orchestrator.turn_stream import _label_locale
+        from server.services import runtime_messages
+        shown = state.turn_text.step_text.strip()
+        locale = (_label_locale(shown) if shown else None) or await runtime_messages.selected_locale()
+        narration = state.turn_text.fold_step(runtime_messages.render("stream_working_notes", locale))
+    if narration:
         emit({"type": "note", "text": narration[:NOTE_CAP]})
     # A reply cut by the output limit may carry incomplete arguments in
     # ANY of its calls: execute none of them (0.1.49 S6).
