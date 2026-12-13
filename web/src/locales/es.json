@@ -1339,7 +1339,33 @@
     "riskLabel": "Riesgo",
     "showCommand": "Mostrar el comando",
     "hideCommand": "Ocultar el comando",
-    "touchesMore": "y {{count}} más"
+    "touchesMore": "y {{count}} más",
+    "step": {
+      "confirm": "Confirmar",
+      "cancel": "Cancelar",
+      "deleteOnce": "Eliminar esta vez",
+      "deletes": "Se eliminará: ",
+      "showWhole": "Mostrar el comando completo",
+      "notePlaceholder": "No: dile a Arslan qué hacer en su lugar…",
+      "fromJob": "Tarea en segundo plano",
+      "waiting_one": "{{count}} paso espera tu confirmación",
+      "waiting_other": "{{count}} pasos esperan tu confirmación",
+      "approved": "Lo confirmaste",
+      "approvedWith": "Lo confirmaste · {{scope}}",
+      "approvedByPhone": "Confirmado en el teléfono",
+      "declined": "Lo cancelaste",
+      "declinedByPhone": "Cancelado en el teléfono",
+      "expired": "Sin respuesta a tiempo; no se ejecutó",
+      "scope": {
+        "once": "Solo esta vez",
+        "task": "No volver a preguntar en esta tarea",
+        "conversation": "No volver a preguntar en esta conversación",
+        "conversationFor": "No volver a preguntar por {{label}} en esta conversación",
+        "subSession": "No volver a preguntar en esta subsesión",
+        "subSessionFor": "No volver a preguntar por {{label}} en esta subsesión",
+        "always": "No volver a preguntar nunca por {{label}}"
+      }
+    }
   },
   "inbox": {
     "addWatch": "Vigilar otra página o carpeta",

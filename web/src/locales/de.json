@@ -1339,7 +1339,33 @@
     "riskLabel": "Risiko",
     "showCommand": "Befehl zeigen",
     "hideCommand": "Befehl ausblenden",
-    "touchesMore": "und {{count}} weitere"
+    "touchesMore": "und {{count}} weitere",
+    "step": {
+      "confirm": "Bestätigen",
+      "cancel": "Abbrechen",
+      "deleteOnce": "Dieses Mal löschen",
+      "deletes": "Wird gelöscht: ",
+      "showWhole": "Ganzen Befehl zeigen",
+      "notePlaceholder": "Nein — sag Arslan, was es stattdessen tun soll…",
+      "fromJob": "Hintergrundjob",
+      "waiting_one": "{{count}} Schritt wartet auf dich",
+      "waiting_other": "{{count}} Schritte warten auf dich",
+      "approved": "Von dir bestätigt",
+      "approvedWith": "Von dir bestätigt · {{scope}}",
+      "approvedByPhone": "Auf dem Telefon bestätigt",
+      "declined": "Von dir abgebrochen",
+      "declinedByPhone": "Auf dem Telefon abgebrochen",
+      "expired": "Keine Antwort rechtzeitig; nicht ausgeführt",
+      "scope": {
+        "once": "Nur dieses Mal",
+        "task": "In dieser Aufgabe nicht mehr fragen",
+        "conversation": "In diesem Gespräch nicht mehr fragen",
+        "conversationFor": "In diesem Gespräch bei {{label}} nicht mehr fragen",
+        "subSession": "In dieser Unter-Sitzung nicht mehr fragen",
+        "subSessionFor": "In dieser Unter-Sitzung bei {{label}} nicht mehr fragen",
+        "always": "Bei {{label}} nie mehr fragen"
+      }
+    }
   },
   "inbox": {
     "addWatch": "Weitere Seite oder Ordner beobachten",

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe2, ShieldAlert, Terminal } from "lucide-react";
 import { AskCard, CodeBox } from "./kit";
+import { useCardLook } from "./kit/cardLook";
 import { DeclineNote, Fingerprints, RED_KINDS, ScopeChoice, lineIcon, offeredScopes, scopeToSend } from "./kit/askParts";
 import { TOUCHES_MAX, commandRisk, deletePurpose, purposeText, unread, type CommandSummary } from "../lib/commandRisk";
 import { Escaped } from "../lib/outsideText";
@@ -76,6 +77,8 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
                                          sandbox, why, rule, rules, summary: read, unreadable, deleteMode, deleteTargets, network, unsandboxed, expiresAt, options, alwaysLabel,
                                          permKind, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: Props) {
   const { t } = useTranslation();
+  // 0.1.66-final D3: in the window's conversation the command sits in its own one-line box (whole when it must be, D7).
+  const step = useCardLook().look === "step";
   // 0.1.61 §A4: a card with options offers them (a job's too: the same choices as the window).
   const offered = offeredScopes(options, permKind);
   const v2 = Boolean(offered?.length);
@@ -108,6 +111,8 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   const touched = [...new Set([...(remoteHost ? [remoteHost] : []), ...(deleteTargets?.length ? deleteTargets : summary.touches)])];
   const risk = commandRisk({ rules: matched, unreadable, network, sandbox, remoteHost, unsandboxed, unsure: summary.unsure,
                              deleteMode });
+  // D7: an irreversible delete names its button for what it does, and lists every entry it deletes, never cut.
+  const irreversibleDelete = step && risk.level === "irreversible" && matched.includes("delete-outside");
   const riskText = risk.keys.map(k => t(`runcmd.risk.${k.key}`, k.params)).join(t("kit.riskJoin"));
   const context = [
     ...(background ? [{ icon: lineIcon(Terminal), text: <span data-testid="runcmd-background">{t("jobs.askingBadge")}</span> }] : []),
@@ -123,7 +128,11 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       said={leadsWithReading && said ? said : undefined} saidTestId="runcmd-why"
       // #688 review 2: Arslan's words are never the only description. When they lead, the code's own reading of the
       // command starts the 「涉及」 row (the mock's three rows stay).
-      touches={touched.length || leadsWithWhy ? <span className="flex flex-col gap-0.5">
+      command={step ? pretty : undefined} commandWhole={unfolded}
+      reading={step && leadsWithWhy ? <span data-testid="runcmd-reading"><Escaped text={reading} /></span> : undefined}
+      touches={step ? (touched.length ? <span data-testid="runcmd-deletes">{touched.map(item => <span key={item} className="block">
+        <Escaped text={item} /></span>)}</span> : null)
+        : touched.length || leadsWithWhy ? <span className="flex flex-col gap-0.5">
         {leadsWithWhy ? <span data-testid="runcmd-reading"><Escaped text={reading} /></span> : null}
         {touched.slice(0, TOUCHES_MAX).map(item => <span key={item} className="font-mono text-[12px]"><Escaped text={item} /></span>)}
         {touched.length > TOUCHES_MAX ? <span className="text-muted-foreground">
@@ -133,10 +142,10 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       // #688 review 7: opened, the command is whole (the box scrolls), so no line waits behind a second click. SMART-8
       // (Astra, simplified): a card that uses the network shows the whole command unfolded, since its reading cannot
       // say what it sends.
-      folded={unfolded ? undefined
+      folded={unfolded || step ? undefined
         : { testId: "runcmd-show-command", body: <CodeBox code={pretty} numbered={false} fold={Infinity} /> }}
-      detail={(unfolded || isRemote) ? <span className="flex flex-col gap-2">
-        {unfolded ? <span data-testid="runcmd-command"><CodeBox code={pretty} numbered={false} fold={Infinity} /></span> : null}
+      detail={((unfolded && !step) || isRemote) ? <span className="flex flex-col gap-2">
+        {unfolded && !step ? <span data-testid="runcmd-command"><CodeBox code={pretty} numbered={false} fold={Infinity} /></span> : null}
         {isRemote ? <Fingerprints label={t("runcmd.fingerprint")} list={fingerprints ?? []} testId="runcmd-fingerprints" /> : null}
       </span> : null}
       context={context}
@@ -151,7 +160,7 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       destructive={RED_KINDS.has(permKind ?? "")}
       expiresAt={expiresAt} queue={queue} busy={busy} onOpenContext={onOpenContext}
       allowDisabled={v2 && scopeToSend(offered, scope, alwaysLabel) === undefined}
-      allowLabel={isRemote ? t("runcmd.runRemote") : sandbox ? t("runcmd.runOutside") : t("runcmd.run")}
+      allowLabel={irreversibleDelete ? t("kit.step.deleteOnce") : isRemote ? t("runcmd.runRemote") : sandbox ? t("runcmd.runOutside") : t("runcmd.run")}
       declineLabel={t("runcmd.cancel")}
       allowTestId="runcmd-run" declineTestId="runcmd-cancel"
       onAllow={() => onConfirm(callId, v2 ? scopeToSend(offered, scope, alwaysLabel) : undefined)}

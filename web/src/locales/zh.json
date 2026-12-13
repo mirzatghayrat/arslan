@@ -1339,7 +1339,33 @@
     "riskLabel": "风险",
     "showCommand": "显示命令",
     "hideCommand": "收起命令",
-    "touchesMore": "还有 {{count}} 个"
+    "touchesMore": "还有 {{count}} 个",
+    "step": {
+      "confirm": "确认",
+      "cancel": "取消",
+      "deleteOnce": "删除这一次",
+      "deletes": "会删掉：",
+      "showWhole": "显示完整命令",
+      "notePlaceholder": "不行，告诉 Arslan 该怎么做…",
+      "fromJob": "后台作业",
+      "waiting_one": "有 {{count}} 步在等你确认",
+      "waiting_other": "有 {{count}} 步在等你确认",
+      "approved": "你确认过",
+      "approvedWith": "你确认过 · {{scope}}",
+      "approvedByPhone": "在手机上确认的",
+      "declined": "你取消了",
+      "declinedByPhone": "在手机上取消的",
+      "expired": "没等到回答，没有运行",
+      "scope": {
+        "once": "只这一次",
+        "task": "这个任务里不再问",
+        "conversation": "这个对话里不再问",
+        "conversationFor": "这个对话里 {{label}} 不再问",
+        "subSession": "这个子会话里不再问",
+        "subSessionFor": "这个子会话里 {{label}} 不再问",
+        "always": "以后 {{label}} 都不再问"
+      }
+    }
   },
   "inbox": {
     "addWatch": "再盯一个网页或文件夹",

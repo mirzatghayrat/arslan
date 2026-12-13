@@ -1339,7 +1339,33 @@
     "riskLabel": "リスク",
     "showCommand": "コマンドを表示",
     "hideCommand": "コマンドを隠す",
-    "touchesMore": "ほか {{count}} 件"
+    "touchesMore": "ほか {{count}} 件",
+    "step": {
+      "confirm": "確認",
+      "cancel": "キャンセル",
+      "deleteOnce": "今回だけ削除",
+      "deletes": "削除されるもの：",
+      "showWhole": "コマンド全体を表示",
+      "notePlaceholder": "いいえ — 代わりにどうするか Arslan に伝える…",
+      "fromJob": "バックグラウンド作業",
+      "waiting_one": "{{count}} 件のステップが確認を待っています",
+      "waiting_other": "{{count}} 件のステップが確認を待っています",
+      "approved": "確認済み",
+      "approvedWith": "確認済み · {{scope}}",
+      "approvedByPhone": "iPhone で確認",
+      "declined": "キャンセルしました",
+      "declinedByPhone": "iPhone でキャンセル",
+      "expired": "時間内に応答がなく、実行されませんでした",
+      "scope": {
+        "once": "今回だけ",
+        "task": "このタスクではもう聞かない",
+        "conversation": "この会話ではもう聞かない",
+        "conversationFor": "この会話では {{label}} をもう聞かない",
+        "subSession": "このサブセッションではもう聞かない",
+        "subSessionFor": "このサブセッションでは {{label}} をもう聞かない",
+        "always": "今後 {{label}} はもう聞かない"
+      }
+    }
   },
   "inbox": {
     "addWatch": "ページやフォルダーを追加で見守る",

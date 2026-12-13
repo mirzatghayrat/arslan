@@ -1339,7 +1339,33 @@
     "riskLabel": "Risk",
     "showCommand": "Show command",
     "hideCommand": "Hide command",
-    "touchesMore": "and {{count}} more"
+    "touchesMore": "and {{count}} more",
+    "step": {
+      "confirm": "Confirm",
+      "cancel": "Cancel",
+      "deleteOnce": "Delete this once",
+      "deletes": "Will delete: ",
+      "showWhole": "Show the whole command",
+      "notePlaceholder": "No — tell Arslan what to do instead…",
+      "fromJob": "Background job",
+      "waiting_one": "{{count}} step is waiting for you",
+      "waiting_other": "{{count}} steps are waiting for you",
+      "approved": "You confirmed",
+      "approvedWith": "You confirmed · {{scope}}",
+      "approvedByPhone": "Confirmed on the phone",
+      "declined": "You cancelled",
+      "declinedByPhone": "Cancelled on the phone",
+      "expired": "No answer in time; not run",
+      "scope": {
+        "once": "Just this once",
+        "task": "Don't ask again in this task",
+        "conversation": "Don't ask again in this conversation",
+        "conversationFor": "Don't ask again for {{label}} in this conversation",
+        "subSession": "Don't ask again in this sub-session",
+        "subSessionFor": "Don't ask again for {{label}} in this sub-session",
+        "always": "Never ask again for {{label}}"
+      }
+    }
   },
   "inbox": {
     "addWatch": "Watch another page or folder",
