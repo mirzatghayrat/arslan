@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import base64
+import codecs
 import io
 import os
 import hashlib
@@ -454,17 +455,46 @@ _ASCII = bytes(range(128))
 # and written back with the same handler, so an edit keeps it exactly. A lone surrogate can't travel through the tool
 # result's JSON to every provider, so the model sees each such byte as this fixed marker, and edit_file maps a marker in
 # old_string or new_string back to its byte.
-_UNREAD = re.compile("[\udc80-\udcff]")
-_MARKER = re.compile("\u27e80x([89A-F][0-9A-F])\u27e9")
+_UNREAD = re.compile("[\udc00-\udcff]")
+_UNREAD_RUNS = re.compile("([\udc00-\udcff]+)")
+_MARKER = re.compile("\u27e80x([0-9A-F]{2})\u27e9")
+# #1317 review round 3: markers are put in by str.translate with this fixed table (no Python call per byte), and only
+# for the part a result returns (`_shown_part`), never the whole file.
+_MARKERS = {0xDC00 + byte: f"\u27e80x{byte:02X}\u27e9" for byte in range(256)}
 
 
 def _shown(text: str) -> str:
     """`text` with each byte no codec read (a surrogate) as its marker, ⟨0xNN⟩."""
-    return _UNREAD.sub(lambda m: f"\u27e80x{ord(m.group()) - 0xDC00:02X}\u27e9", text)
+    return text.translate(_MARKERS) if _UNREAD.search(text) else text
+
+
+def _shown_part(text: str, limit: int) -> tuple[str, bool]:
+    """At most `limit` characters of `_shown(text)`, cut at a marker's edge, never inside one; and whether it was cut.
+    The work is bounded by `limit`, whatever the length of `text`."""
+    shown = _shown(text[:limit])
+    if len(shown) <= limit:
+        return shown, len(text) > limit
+    cut = shown.rfind("\u27e8", limit - 5, limit)
+    if cut != -1 and shown.find("\u27e9", cut) >= limit:
+        return shown[:cut], True
+    return shown[:limit], True
 
 
 def _unshown(text: str) -> str:
     return _MARKER.sub(lambda m: chr(0xDC00 + int(m.group(1), 16)), text)
+
+
+def _keep_bytes(exc: UnicodeError):
+    """Decoding error handler for UTF-16 (whose `surrogateescape` can't take a byte under 0x80, such as the NUL of a
+    lone surrogate or an odd last byte): each byte of the error is U+DC00 plus the byte (`_Encoding.encode` puts it
+    back). UTF-16 errors are rare, so a call per error costs nothing; every other codec uses the built-in
+    `surrogateescape` (in C)."""
+    if isinstance(exc, UnicodeDecodeError):
+        return "".join(chr(0xDC00 + byte) for byte in exc.object[exc.start:exc.end]), exc.end
+    raise exc
+
+
+codecs.register_error("arslan-keep-bytes", _keep_bytes)
 
 
 @dataclass(frozen=True)
@@ -475,11 +505,21 @@ class _Encoding:
     bom: bytes = b""
     name: str = ""
 
+    @property
+    def errors(self) -> str:
+        return "arslan-keep-bytes" if self.codec.startswith("utf-16") else "surrogateescape"
+
     def decode(self, raw: bytes) -> str:
-        return raw[len(self.bom):].decode(self.codec, "surrogateescape")
+        return raw[len(self.bom):].decode(self.codec, self.errors)
 
     def encode(self, text: str) -> bytes:
-        return self.bom + text.encode(self.codec, "surrogateescape")
+        if self.codec.startswith("utf-16") and _UNREAD.search(text):
+            # The UTF-16 encoder takes a handler's bytes only in whole code units (an odd last byte can't come back
+            # through it), so kept bytes are put back here, run by run, and the text between encoded as it is.
+            parts = _UNREAD_RUNS.split(text)
+            return self.bom + b"".join(bytes(ord(ch) - 0xDC00 for ch in part) if i % 2
+                                       else part.encode(self.codec) for i, part in enumerate(parts))
+        return self.bom + text.encode(self.codec, self.errors)
 
     def keeps(self, raw: bytes) -> bool:
         """Whether decoding and encoding `raw` gives back every byte (CP932's duplicate mappings don't)."""
@@ -512,6 +552,8 @@ def _encoding_of(raw: bytes, head: bytes) -> tuple[_Encoding, dict]:
     """The encoding that reads and writes back every byte of `raw`, and what the result says about it. One that can't
     give every byte back is passed over; UTF-8 with `surrogateescape` always can, so it is the last resort."""
     for bom, codec in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
+        # #1317 review round 3: a marked file whose bytes don't all decode (an odd last byte, a lone surrogate) stays
+        # UTF-16; those bytes are kept (`_keep_bytes`) and shown as markers.
         if head.startswith(bom) and (found := _Encoding(codec, bom)).keeps(raw):
             return found, {}
     if not head.startswith(_UTF16_BOMS) and (order := _utf16_order(raw, head)):
@@ -525,11 +567,13 @@ def _encoding_of(raw: bytes, head: bytes) -> tuple[_Encoding, dict]:
         pass
     # Counted on bytes, in C (#1317 review P3: a count per character held the event loop 2 s on an 80 MB log): the
     # non-ASCII bytes that did decode, against the bytes that didn't (each at least one byte).
-    bad = len(_UNREAD.findall(raw.decode("utf-8", "surrogateescape")))
-    if len(raw.translate(None, _ASCII)) - bad > 3 * bad:
+    # Told on the detection head, so the work doesn't grow with the file (#1317 review round 3).
+    sample = raw[:_DETECT_BYTES]
+    bad = len(_UNREAD.findall(sample.decode("utf-8", "surrogateescape")))
+    if len(sample.translate(None, _ASCII)) - bad > 3 * bad:
         # Mostly valid UTF-8 (a cut log, a pasted fragment): a stray byte doesn't send the file through a legacy codec.
-        return _UTF8, {"note": f"{bad} byte(s) that aren't valid UTF-8 are shown as \u27e80xNN\u27e9; edit_file keeps "
-                               "them as they are."}
+        return _UTF8, {"note": "Bytes that aren't valid UTF-8 are shown as \u27e80xNN\u27e9; edit_file keeps them as "
+                               "they are."}
     encoding = _legacy_encoding(raw)
     if encoding is not None:
         name = _LEGACY_NAME[encoding]
@@ -562,16 +606,17 @@ def _decoded(raw: bytes, head: bytes) -> tuple[str, dict, _Encoding]:
     """The file's text (a byte no codec read is a surrogate), what the result says about its encoding, the encoding."""
     found, about = _encoding_of(raw, head)
     text = found.decode(raw)
-    if found.name and (bad := len(_UNREAD.findall(text))):
-        about = {**about, "note": f"{bad} byte(s) that aren't valid {found.name} are shown as \u27e80xNN\u27e9; "
-                                  "edit_file keeps them as they are."}
+    if found.name and _UNREAD.search(text):
+        about = {**about, "note": f"Bytes that aren't valid {found.name} are shown as \u27e80xNN\u27e9; edit_file keeps "
+                                  "them as they are."}
     return text, about, found
 
 
 def _decode_text(raw: bytes, head: bytes) -> tuple[str, dict]:
-    """The file's text as the model sees it, and what the result says about its encoding."""
+    """The file's text with each byte no codec read still a surrogate (`_shown_part` shows it as a marker), and what the
+    result says about its encoding."""
     text, about, _ = _decoded(raw, head)
-    return _shown(text), about
+    return text, about
 
 
 class NotWritable(Exception):
@@ -586,19 +631,6 @@ def _as_written(text: str, found: _Encoding, rel: str) -> bytes:
         chars = "".join(dict.fromkeys(exc.object[exc.start:exc.end]))[:20]
         raise NotWritable(f"{rel} is {name}, which can't hold {chars!r}; nothing was changed. Use characters {name} "
                           "has, or convert the file to UTF-8 first (for example with iconv in run_command).") from None
-
-
-def _text_at(text: str, shown_at: int) -> int | None:
-    """Where position `shown_at` of `_shown(text)` is in `text`; None inside a marker."""
-    shift = 0
-    for match in _UNREAD.finditer(text):
-        start = match.start() + shift
-        if shown_at <= start:
-            break
-        if shown_at < start + 6:
-            return None
-        shift += 5                       # a marker is six characters for one
-    return shown_at - shift
 
 
 def _image_payload(data: bytes, kind: str) -> tuple[bytes, str, tuple[int, int], tuple[int, int], bool]:
@@ -733,14 +765,13 @@ class ReadFileExecutor:
             lines = text.splitlines(keepends=True)
             start = offset or 0
             end = len(lines) if limit is None else start + limit
-            page = "".join(lines[start:end])
-            truncated = len(page) > MAX_READ_CHARS
-            return {"ok": True, "path": _home_rel(path), "content": page[:MAX_READ_CHARS],
+            page, truncated = _shown_part("".join(lines[start:end]), MAX_READ_CHARS)
+            return {"ok": True, "path": _home_rel(path), "content": page,
                     "offset": start, "lines_returned": len(lines[start:end]), "total_lines": len(lines),
                     "truncated": truncated or end < len(lines), **about}
-        truncated = len(text) > MAX_READ_CHARS
+        content, truncated = _shown_part(text, MAX_READ_CHARS)
         return {"ok": True, "path": _home_rel(path),
-                "content": text[:MAX_READ_CHARS], "truncated": truncated, **about}
+                "content": content, "truncated": truncated, **about}
 
 
 def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set, apps: list[Path]) -> dict | None:
@@ -1212,7 +1243,7 @@ class WriteFileExecutor:
             data = _as_written(content, found, _rel(path, root))
         except NotWritable as exc:
             return {"ok": False, "error": str(exc)}
-        artifact = _snapshot_write(root, path, content)
+        artifact = _snapshot_write(root, path, data)          # the bytes written
         try:
             _write_inside(pin, path, data, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:
@@ -1263,9 +1294,12 @@ class EditFileExecutor:
             return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
         # #1317 review: read as read_file shows it (the file's own encoding; a byte no codec reads as its marker) and
         # written back the same way, so every byte outside the edit stays as it was.
-        exact, about, found = _decoded(raw, raw[:_SNIFF_BYTES])
+        text, about, found = _decoded(raw, raw[:_SNIFF_BYTES])
         about = {k: v for k, v in about.items() if k == "encoding"}
-        text = _shown(exact)
+        # Matched in the file's own text (round 3: no marker expansion of the whole file): a marker in old_string is the
+        # byte it names, but only in a file that has such bytes (elsewhere a marker is text), and so in new_string.
+        if _UNREAD.search(text):
+            old, new = _unshown(old), _unshown(new)
         hits = text.count(old)
         if hits == 0:
             return {"ok": False, "error": f"'old_string' does not appear in {_rel(path, root)}"}
@@ -1274,13 +1308,8 @@ class EditFileExecutor:
                     "error": f"'old_string' appears {hits} times in {_rel(path, root)}; "
                              "give a longer, unique snippet so the right one is edited"}
         at = text.index(old)
-        start, end = _text_at(exact, at), _text_at(exact, at + len(old))
-        if start is None or end is None:
-            return {"ok": False, "error": "'old_string' cuts through a \u27e80xNN\u27e9 marker (one byte of the file); "
-                                          "include the whole marker"}
-        # A marker in new_string is the byte it names, only in a file that has such bytes (elsewhere it is text).
-        updated = exact[:start] + (_unshown(new) if _UNREAD.search(exact) else new) + exact[end:]
-        line = exact[:start].count("\n") + 1      # v0.1.66: the step list numbers the edit's diff from here
+        updated = text[:at] + new + text[at + len(old):]
+        line = text[:at].count("\n") + 1      # v0.1.66: the step list numbers the edit's diff from here
         try:
             data = _as_written(updated, found, _rel(path, root))
         except NotWritable as exc:
@@ -1295,7 +1324,7 @@ class EditFileExecutor:
             return {"ok": False, "error": f"cannot check {_rel(path, root)}: {exc}"}
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
-        artifact = _snapshot_write(root, path, _shown(updated))
+        artifact = _snapshot_write(root, path, data)          # the bytes written
         try:
             _write_inside(pin, path, data, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:
@@ -1426,7 +1455,7 @@ class AttachFileExecutor:
                 "media_type": artifact["media_type"], "artifact": artifact}
 
 
-def _snapshot_write(root: Path, path: Path, content: str):
+def _snapshot_write(root: Path, path: Path, content: str | bytes):
     """Preserve this output before applying it; a failed snapshot prevents a write.
 
     This is a deliverable snapshot, not proof of the workspace's later state.
@@ -1436,7 +1465,8 @@ def _snapshot_write(root: Path, path: Path, content: str):
     run_id = execution_context.current_run_id()
     if run_id is None:
         return None  # Legacy direct executors without a recorded Run.
-    return artifact_store.store_bytes(run_id, _rel(path, root), content.encode("utf-8"), logical_key=_file_key(path))
+    data = content if isinstance(content, bytes) else content.encode("utf-8")
+    return artifact_store.store_bytes(run_id, _rel(path, root), data, logical_key=_file_key(path))
 
 
 def _file_key(path: Path) -> str:

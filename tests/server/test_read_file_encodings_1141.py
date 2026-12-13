@@ -7,6 +7,8 @@ Windows-1252, and the result names the encoding used. When the guess isn't clear
 and says the file may use another encoding. UTF-8, UTF-16 and binary files read exactly as before. Every text here is
 synthetic.
 """
+import re
+
 import pytest
 
 from server.registry import file_tools
@@ -197,12 +199,72 @@ async def test_write_file_over_a_legacy_file_keeps_its_encoding_or_refuses(ws): 
     assert fresh["ok"] and (ws / "new.ini").read_bytes() == CONF_ZH.encode("utf-8")      # a new file is UTF-8
 
 
-# P3a: deciding whether a file is mostly UTF-8 doesn't walk every character in Python.
+# P3a and round 3: the work done for unread bytes is bounded by what is shown, never a Python call per byte of the
+# file. A generous bound for CI: before, a 30 MB file of such bytes took 4.5 to 7.8 s to read on a fast Mac.
 
-def test_a_large_mostly_utf8_file_is_told_quickly():
+def test_a_large_file_of_unread_bytes_decodes_in_bounded_time():
     import time
-    raw = ("日志 line ok\n" * 2_000_000).encode("utf-8") + b"\xff"        # about 32 MB
+    raw = bytes(range(0x80, 0x100)) * 120_000 + b"\nport = 8080\n"           # about 30 MB, no codec reads it
     start = time.perf_counter()
     text, about = file_tools._decode_text(raw, raw[:8192])
-    assert "encoding" not in about and text.endswith("\u27e80xFF\u27e9")
-    assert time.perf_counter() - start < 0.5                   # the per-character count took about 0.9 s
+    assert time.perf_counter() - start < 3.0
+    assert "encoding" not in about and "another encoding" in about["note"]
+
+
+async def test_markers_are_made_only_for_what_a_result_returns(ws, monkeypatch):  # noqa: F811
+    # The marker expansion runs over at most one result's worth of text, never the whole file, in read and in edit.
+    raw = bytes(range(0x80, 0x100)) * 120_000 + b"\nport = 8080\n"            # about 15 MB, no codec reads it
+    (ws / "big.bin.txt").write_bytes(raw)
+    sizes, real = [], file_tools._shown
+    monkeypatch.setattr(file_tools, "_shown", lambda text: sizes.append(len(text)) or real(text))
+    shown = await read("big.bin.txt")
+    result = await edit("big.bin.txt", "port = 8080", "port = 9090")
+    assert shown["ok"] and shown["truncated"] and result["ok"], result
+    assert (ws / "big.bin.txt").read_bytes() == raw.replace(b"8080", b"9090")
+    assert sizes and max(sizes) <= file_tools.MAX_READ_CHARS
+
+
+# P3-7: a cut at MAX_READ_CHARS never splits a marker.
+
+async def test_the_read_limit_never_cuts_a_marker(ws):  # noqa: F811
+    (ws / "high.txt").write_bytes(bytes(range(0x80, 0x100)) * 400)            # every byte shown as a marker
+    for offset in (None, 0):
+        result = await read("high.txt", **({} if offset is None else {"offset": offset}))
+        content = result["content"]
+        assert result["truncated"] and 0 < len(content) <= file_tools.MAX_READ_CHARS
+        assert re.fullmatch("(\u27e80x[0-9A-F]{2}\u27e9)+", content), content[-12:]
+
+
+# Round 3, P2: a UTF-16 file with a mark whose bytes don't all decode (an odd length, a lone surrogate) reads as text.
+
+@pytest.mark.parametrize("bom, codec, extra, shown", [
+    (b"\xff\xfe", "utf-16-le", b"\n", "\u27e80x0A\u27e9"),                    # PowerShell output with a "\n" appended
+    (b"\xfe\xff", "utf-16-be", b"\n", "\u27e80x0A\u27e9"),
+    (b"\xff\xfe", "utf-16-le", b"\x00\xd8", "\u27e80x00\u27e9\u27e80xD8\u27e9"),     # a lone high surrogate
+], ids=["le-odd", "be-odd", "le-lone-surrogate"])
+async def test_a_marked_utf16_file_with_bytes_that_dont_decode_reads_and_edits(ws, bom, codec, extra, shown):  # noqa: F811
+    raw = bom + "hello world\n".encode(codec) + extra + "end\n".encode(codec) if extra != b"\n" \
+        else bom + "hello world\nend\n".encode(codec) + extra
+    (ws / "out.txt").write_bytes(raw)
+    content = (await read("out.txt"))["content"]
+    assert content.startswith("hello world\n") and shown in content, content
+    result = await edit("out.txt", "world", "earth")
+    assert result["ok"], result
+    assert (ws / "out.txt").read_bytes() == raw.replace("world".encode(codec), "earth".encode(codec))
+
+
+# P3-8: CP932's NEC/IBM duplicates fall back to Shift-JIS, byte for byte; a marker written into a clean file is text.
+
+async def test_cp932_with_an_ibm_extension_byte_pair_edits_byte_exact(ws):  # noqa: F811
+    raw = MINUTES_JA.encode("cp932") + b"port = 8080\n\xfa\x4f\n" + MINUTES_JA.encode("cp932")
+    (ws / "ja.txt").write_bytes(raw)
+    result = await edit("ja.txt", "port = 8080", "port = 9090")
+    assert result["ok"] and result["encoding"].startswith("Shift-JIS"), result
+    assert (ws / "ja.txt").read_bytes() == raw.replace(b"8080", b"9090")
+
+
+async def test_a_marker_written_into_a_clean_file_stays_text(ws):  # noqa: F811
+    (ws / "clean.txt").write_bytes(b"port = 8080\n")
+    result = await edit("clean.txt", "8080", "8080 \u27e80xFF\u27e9")
+    assert result["ok"]
+    assert (ws / "clean.txt").read_bytes() == "port = 8080 \u27e80xFF\u27e9\n".encode("utf-8")
