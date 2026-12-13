@@ -511,7 +511,7 @@
     "modelRolesEmbeddingPointer": "嵌入模型在「记忆与数据」分区设置。",
     "labelWorkspaceDir": "工作区目录",
     "workspaceDirPlaceholder": "~/Arslan",
-    "workspaceDirHint": "Arslan 保存产出的地方。留空就用 Arslan 自己的文件夹（~/Arslan），在那里写文件不用问。你选的文件夹每次对话第一次写入前问一次。密钥类文件（.env、私钥、证书）一律不读。",
+    "workspaceDirHint": "Arslan 保存产出的地方。留空就用 Arslan 自己的文件夹（~/Arslan），在那里写文件不用问。你选的文件夹每次对话第一次写入前问一次。凭据文件读取时值会被遮住：项目里的 .env 和你的登录凭据文件（~/.npmrc、~/.aws、~/.ssh 等）。沙箱外运行的命令仍能读取它们，项目里的 .env 任何命令都能读。名为 *.key, *.pem, *.p12, *.pfx, id_rsa*, id_dsa*, id_ecdsa*, id_ed25519* 的文件一律不读；其他密钥文件（.p8、.ppk、.jks、服务账号的 .json）和普通文件一样读取。",
     "workspaceOtherVolume": "这个文件夹和 Arslan 的数据不在同一个磁盘上，在这里的改动无法撤回。",
     "labelHeartbeat": "定期检查清单",
     "heartbeatDesc": "你写一份清单,Arslan 每隔几小时读一遍,有该办的事就告诉你。它只能查看和汇报——后台运行时写不了文件、跑不了命令。",
@@ -1333,13 +1333,51 @@
     "hideHint": "它会继续进行，结束后会在对话里告诉你结果。",
     "hiddenEnrolled": "已记住 {{name}}。",
     "hiddenEnrollFailed": "未能记住 {{name}}。{{why}}",
-    "purposeFromArslan": "Arslan 说的",
     "purposeFromCommand": "按命令推出",
     "touches": "涉及",
     "riskLabel": "风险",
     "showCommand": "显示命令",
     "hideCommand": "收起命令",
-    "touchesMore": "还有 {{count}} 个"
+    "touchesMore": "还有 {{count}} 个",
+    "step": {
+      "confirm": "确认",
+      "cancel": "取消",
+      "do": {
+        "delete": "删除这一次",
+        "send": "发送",
+        "publish": "发布",
+        "push": "推送",
+        "pay": "付款"
+      },
+      "onHost": "在 {{host}} 上",
+      "list": {
+        "delete": "会删掉：",
+        "send": "会发给：",
+        "publish": "会发布到：",
+        "push": "会推到：",
+        "upload": "会传到：",
+        "other": "会作用于："
+      },
+      "notePlaceholder": "不行，告诉 Arslan 该怎么做…",
+      "fromJob": "后台作业",
+      "waiting_one": "有 {{count}} 步在等你确认",
+      "waiting_other": "有 {{count}} 步在等你确认",
+      "approved": "你确认过",
+      "approvedWith": "你确认过 · {{scope}}",
+      "approvedByPhone": "在手机上确认的",
+      "declined": "你取消了",
+      "declinedByPhone": "在手机上取消的",
+      "expired": "没等到回答，没有运行",
+      "scope": {
+        "once": "只这一次",
+        "task": "这个任务里不再问",
+        "conversation": "这个对话里不再问",
+        "conversationFor": "这个对话里 {{label}} 不再问",
+        "subSession": "这个子会话里不再问",
+        "subSessionFor": "这个子会话里 {{label}} 不再问",
+        "always": "以后 {{label}} 都不再问"
+      }
+    }
   },
   "inbox": {
     "addWatch": "再盯一个网页或文件夹",

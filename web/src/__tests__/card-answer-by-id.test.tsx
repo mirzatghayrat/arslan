@@ -1,8 +1,8 @@
 /** 0.1.61 §A4 (PR 2b Task 3 re-review of fix round 1): an answer takes out the card that was answered, by its call id, and sends that
- *  card's own id and scope — also when it is NOT the first card of its list (the person paged to it first). card-lists.test.tsx answers
- *  the first card, then the second, which a slot that takes out "the first of the list" passes; only the command card's Esc was paged. */
+ *  card's own id and scope — also when it is NOT the first card of its list. 0.1.66-final (spec D1): every waiting card is on screen
+ *  at once, each in its own place, so the person answers the second by its own buttons; ⌘⏎ / esc stay the oldest card's only. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
+import { render, fireEvent, act, cleanup, within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k) }),
@@ -17,8 +17,9 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 const settle = () => act(() => { vi.advanceTimersByTime(500); });
 const frame = (f: Record<string, unknown>) => act(() => { useArslanStore.getState().handleFrame(f as never); });
 const state = () => useArslanStore.getState();
-const click = (id: string) => () => { fireEvent.click(screen.getByTestId(id)); };
-const next = () => { fireEvent.click(screen.getByLabelText("kit.next")); settle(); };
+/** The waiting card `i` (0: the oldest), as placed on screen. */
+const at = (i: number) => document.querySelectorAll<HTMLElement>("[data-waiting-card]")[i];
+const click = (id: string) => (where: HTMLElement) => { fireEvent.click(within(where).getByTestId(id)); };
 
 const CAPABILITY = { type: "propose_capability", kind: "mcp", name: "excel-mcp-server", summary: "Reads .xlsx",
   source_url: "https://github.com/a/b", repo: "a/b", version: "1.1.2", license: { spdx: "MIT", read_from: "github:LICENSE" }, stars: 1,
@@ -28,7 +29,7 @@ interface Kind {
   name: string;
   list: "pendingCommands" | "pendingWorkspaceWrites" | "pendingSchedules" | "pendingActions" | "pendingCapabilities" | "pendingEnrollNodes";
   make: (id: string, extra?: Record<string, unknown>) => Record<string, unknown>;
-  yes: () => void;
+  yes: (where: HTMLElement) => void;
   /** the frame the yes sends (none: nothing goes out) and the one a plain No (Esc) sends (none: Esc does not answer it) */
   sentYes: ((id: string) => unknown) | null;
   sentNo: ((id: string) => unknown) | null;
@@ -61,45 +62,44 @@ const KINDS: Kind[] = [
 ];
 const ids = (k: Kind) => (state()[k.list] as { callId: string }[]).map((c) => c.callId);
 
-describe.each(KINDS)("two $name cards, the person pages to the second", (k) => {
+describe.each(KINDS)("two $name cards, the person answers the second", (k) => {
   it("a yes answers the second: its own id goes out, only it leaves, and the first is still answerable", () => {
     const send = vi.fn();
     render(<AskSlot send={send} />);
     frame(k.make("a")); frame(k.make("b"));
-    next();                                                                       // paged to b
-    k.yes();
+    settle();
+    k.yes(at(1));
     expect(ids(k)).toEqual(["a"]);
     if (k.sentYes) expect(send.mock.calls).toEqual([[k.sentYes("b")]]);
     else expect(send).not.toHaveBeenCalled();
-    settle();                                                                     // a moved up
-    k.yes();
+    settle();                                                                     // b left: the list moved
+    k.yes(at(0));
     expect(ids(k)).toEqual([]);
     if (k.sentYes) expect(send.mock.calls).toEqual([[k.sentYes("b")], [k.sentYes("a")]]);
   });
 });
 
-describe.each(KINDS.filter((k) => k.sentNo))("two $name cards, the person pages to the second and says No", (k) => {
-  it("a plain No (Esc) answers the second: its own id goes out, only it leaves", () => {
+describe.each(KINDS.filter((k) => k.sentNo))("two $name cards, and a plain No", (k) => {
+  it("Esc answers the oldest only: its own id goes out, only it leaves (MUST NOT REGRESS: keys act on the oldest waiting card)", () => {
     const send = vi.fn();
     render(<AskSlot send={send} />);
     frame(k.make("a")); frame(k.make("b"));
-    next();
+    settle();
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(ids(k)).toEqual(["a"]);
-    expect(send.mock.calls).toEqual([[k.sentNo!("b")]]);
+    expect(ids(k)).toEqual(["b"]);
+    expect(send.mock.calls).toEqual([[k.sentNo!("a")]]);
   });
 });
 
-describe.each(KINDS.filter((k) => k.choices))("two $name cards that offer choices, the person pages to the second", (k) => {
+describe.each(KINDS.filter((k) => k.choices))("two $name cards that offer choices, the person answers the second", (k) => {
   it("a No with a note answers the second: its own id and the note go out, only it leaves", () => {
     const send = vi.fn();
     render(<AskSlot send={send} />);
     frame(k.make("a")); frame(k.make("b"));
-    next();
+    settle();
     const prefix = k.choices![0].replace(/-(scope|choice)$/, "");
-    fireEvent.click(screen.getByTestId(`${prefix}-note-open`));
-    fireEvent.change(screen.getByTestId(`${prefix}-note-input`), { target: { value: "not this" } });
-    fireEvent.click(screen.getByTestId(`${prefix}-note-send`));
+    fireEvent.change(within(at(1)).getByTestId(`${prefix}-note-input`), { target: { value: "not this" } });
+    fireEvent.click(within(at(1)).getByTestId(`${prefix}-note-send`));
     expect(ids(k)).toEqual(["a"]);
     expect(send.mock.calls).toEqual([[{ ...(k.sentNo!("b") as object), note: "not this" }]]);
   });
@@ -110,9 +110,9 @@ describe.each(KINDS.filter((k) => k.choices))("two $name cards that offer choice
     // the first card does not offer "conversation" at all; the second does
     frame(k.make("a", { options: k.name === "action" ? ["task"] : ["once"] }));
     frame(k.make("b"));
-    next();
-    fireEvent.click(screen.getByTestId(`${k.choices![0]}-${k.choices![1]}`));
-    k.yes();
+    settle();
+    fireEvent.click(within(at(1)).getByTestId(`${k.choices![0]}-${k.choices![1]}`));
+    k.yes(at(1));
     expect(send.mock.calls).toEqual([[k.choices![2]("b")]]);
     expect(ids(k)).toEqual(["a"]);
   });

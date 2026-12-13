@@ -32,10 +32,13 @@ CARDS = {
     "install card": ({"type": "propose_capability", "call_id": "k-cap", "keys": [], "folders": []}, False),
     "capability kind on an action": ({"type": "propose_action", "call_id": "k-act", "kind": "app",
                                       "perm_kind": "capability", "options": ["once"]}, False),
+    # #1333: the phone shows an app card's target and a write's path, not what runs: view-only there.
     "an app card": ({"type": "propose_action", "call_id": "k-app", "kind": "app", "perm_kind": "app",
-                     "options": ["task"]}, True),
+                     "options": ["task"]}, False),
     "a write": ({"type": "propose_workspace_write", "call_id": "k-w", "workspace": "/w", "action": "Write",
-                 "path": "a.md"}, True),
+                 "path": "a.md"}, False),
+    "a command it shows whole": ({"type": "propose_run_command", "call_id": "k-c", "command": "ls", "argv": [],
+                                  "pretty": "ls"}, True),
 }
 
 

@@ -120,11 +120,8 @@ class Confirmations:
             rules = rules | {terminal_policy.UNREADABLE}
         rules = sorted(rules)
         unreadable = UNREADABLE.get(verdict.reason, "") if verdict.rule == terminal_policy.UNREADABLE else ""
-        pushed = await _pushed_ci(shell, cwd) if "git-push" in rules and not remote_host else []     # HR-2b
-        outcome = (card_purpose.consequence(shell, lang)
-                   if {"publish", "secret-write"} & set(rules) and not remote_host else "")
-        # a LaunchAgent's indirect writer (`brew services start`): what keeps starting at every login leads the card
-        outcome = outcome or (card_purpose.launch_agent(run_later, lang) if run_later and not remote_host else "")
+        pushed = await _pushed_ci(shell, cwd) if lists_push(rules, remote_host) else []     # HR-2b
+        outcome = consequence_line(shell, rules, remote_host=remote_host, run_later=run_later, lang=lang)
         net = " It will use the network, this time." if network else ""      # the model's own text keeps the command
         from server.services import delete_to_trash
         deletes = delete_to_trash.card_note(delete)       # SMART-8: how allow deletes, in the model's English text
@@ -218,6 +215,27 @@ class Confirmations:
         return decision.allowed
 
 
+#: The rules whose card leads with a consequence line (`card_purpose.consequence`, `with_consequence`).
+CONSEQUENCE_RULES = frozenset({"publish", "secret-write"})
+
+
+def consequence_line(shell: str, rules, *, remote_host=None, run_later=(), lang: str = "en") -> str:
+    """The line `with_consequence` puts on a command card: a publish, deploy or secret-write card's consequence, else
+    what keeps starting at every login for a LaunchAgent's indirect writer (`brew services start`); "" for none, and
+    always for another machine. `approvals._window_lines` asks the same question for the phone (#1333)."""
+    if remote_host:
+        return ""
+    from server.services import card_purpose
+    outcome = card_purpose.consequence(shell, lang) if CONSEQUENCE_RULES & set(rules) else ""
+    return outcome or (card_purpose.launch_agent(run_later, lang) if run_later else "")
+
+
+def lists_push(rules, remote_host=None) -> bool:
+    """Whether a command card gets `_with_ci`'s lines (HR-2b, HR-3: always at least where it pushes): a push from this
+    Mac. `approvals._window_lines` reads the same answer for the phone (#1333)."""
+    return "git-push" in rules and not remote_host
+
+
 #: HR-2b: what the push card says when the outgoing files couldn't be read (the card still shows: fails closed).
 PUSH_UNLISTED = "Arslan couldn't list the files this push sends"
 #: HR-3: what it says when where the push goes couldn't be read (the card still shows).
@@ -244,9 +262,10 @@ async def _pushed_ci(shell: str, cwd) -> list[str]:
 
 
 def _with_ci(frame: dict, lines: list[str]) -> None:
-    """HR-2b, no new frame key: the lines lead the Mac card's touches row (`summary.touches`, which the Bridge doesn't
-    read) and end the `reason` the phone shows (the first 10 there). HR-3: through `card_purpose.shown`, as the
-    reading's own touches."""
+    """HR-2b, no new frame key: the lines lead the Mac card's touches row (`summary.touches`) and end the card's `reason`
+    (the first 10 there). Neither reaches the phone: the Bridge sends only the card's heading and command line, and
+    reads `reason` for its risk word alone (#1333). So a push card is window-only (`approvals._window_lines`): the
+    phone shows it view-only. HR-3: through `card_purpose.shown`, as the reading's own touches."""
     if lines:
         from server.services import card_purpose
         lines = card_purpose.shown(lines)
@@ -258,7 +277,8 @@ def _with_ci(frame: dict, lines: list[str]) -> None:
 def with_consequence(frame: dict, line: str) -> None:
     """The deploy rule's condition (⓪Plan, 2026-11-14): a publish, deploy or secret-write card states what happens
     (`card_purpose.consequence`); so does a run-later card for a LaunchAgent (`card_purpose.launch_agent`). No new
-    frame key: it leads the Mac card's touches row and the phone's `reason`."""
+    frame key: it leads the Mac card's touches row and the card's `reason`. The phone never gets either (#1333), so a
+    card with such a line is window-only (`approvals._window_lines`): the phone shows it view-only."""
     if line:
         frame["summary"] = {**frame["summary"], "touches": [line, *frame["summary"].get("touches", [])]}
         frame["reason"] = "; ".join([line, *([frame["reason"]] if frame.get("reason") else [])])

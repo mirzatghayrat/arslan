@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, Lock } from "lucide-react";
+import { ArrowUpRight, Lock, Shield, TriangleAlert } from "lucide-react";
 import { Button } from "./Button";
 import { CARD_MS, Countdown } from "./Countdown";
 import { useAnswerGuard, useAnswerHeld } from "./guard";
 import { SURFACE, useAnswerKeys, useLayer } from "./layers";
+import { useCardLook } from "./cardLook";
 
 export interface AskQueuePosition { index: number; total: number; onPrev?: () => void; onNext?: () => void }
 
@@ -29,6 +30,16 @@ export interface AskCardProps {
   touches?: ReactNode;
   /** SMART-8: the 「风险」 row, in plain words, read by code. With it, `risk` (the amber box) is not drawn. */
   riskRow?: { level: AskRiskLevel; text: ReactNode };
+  /** 0.1.66-final D3: in the window's conversation (the "step" look), the command as the server sent it, in a one-line box;
+   *  a long one folds and opens whole on a click. `commandWhole`: never folded (a card whose click is the boundary, D7). */
+  command?: string;
+  commandWhole?: boolean;
+  /** D7: the step cannot be taken back (a send, a payment), whatever its risk row says. */
+  irreversible?: boolean;
+  /** D7: what the list under the command is ("会删掉：", "会发给：" …), named for the action. */
+  touchesLabel?: string;
+  /** D7: the machine the step runs on, said apart from the action's own targets ("在 deploy@host 上"). */
+  touchesHost?: string;
   /** SMART-8: the raw command (or the text to be sent), folded under "Show command" and shown whole when opened. */
   folded?: { body: ReactNode; showLabel?: string; hideLabel?: string; testId?: string };
   /** SMART-8: more choices, as secondary buttons after the primary one. */
@@ -85,18 +96,48 @@ export interface AskCardProps {
 export function AskCard(p: AskCardProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const top = useLayer(p.keys !== false);
+  const look = useCardLook();
+  const step = look.look === "step";
+  // D7: a step that cannot be taken back. In the window's conversation it offers no "how long" (this time only), starts on
+  // Cancel and ⌘⏎ does nothing: only a click on its red button does it.
+  const irreversible = step && (p.irreversible === true || p.riskRow?.level === "irreversible");
+  // MUST NOT REGRESS: with several cards on screen, ⌘⏎ / esc are the oldest waiting card's only (`look.keys`).
+  const top = useLayer(p.keys !== false && look.keys);
   const root = useRef<HTMLElement>(null);
   const saidId = useId();
   const titleId = useId();     // the effect line (v0.1.66) review: the title is read first, then the model's words (`said`)
   // Within ANSWER_GUARD_MS of this card coming up in a queue, no answer is for it (see guard.ts).
   const guarded = useAnswerGuard();
   const held = useAnswerHeld();                                     // the same hold, to be seen: Allow and No look disabled while it lasts
-  const allowKey = p.allowKey !== false;
-  useAnswerKeys(top && !p.busy, { onAllow: allowKey ? () => { if (!p.allowDisabled && !guarded()) p.onAllow(); } : undefined,
-                                  onDecline: () => { if (!guarded()) p.onDecline(); } }, root);
+  // The owner's rule: what is not wholly on screen can be looked at, never allowed by a key. A command box that still has to scroll
+  // (a very long command) is not wholly seen: that card is answered by a click only, after the person can scroll it.
+  const cmdRef = useRef<HTMLPreElement>(null);
+  const [cmdScrolls, setCmdScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const el = cmdRef.current;
+    setCmdScrolls(!!el && el.scrollHeight > el.clientHeight + 1);
+  });
+  const allowKey = p.allowKey !== false && !irreversible && !cmdScrolls;
+  const safeDefault = p.safeDefault || irreversible;
+  // D6: the title as drawn, for the row the card folds into.
+  const titleRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (!p.safeDefault) return;
+    const text = titleRef.current?.textContent?.trim();
+    if (step && text) look.noteTitle?.(text);
+  });
+  // D3/D5: a card that offers "how long" rows answers "确认" / "取消"; one with none keeps its buttons named for the action.
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const [hasRows, setHasRows] = useState(false);
+  useLayoutEffect(() => { setHasRows(!!rowsRef.current?.querySelector('[role="radiogroup"]')); });
+  // The owner's rule: what is not fully on screen can be looked at, never allowed. A key aimed at a card that is not wholly in
+  // view brings it into view (a move: the answer guard holds it again) and answers nothing.
+  const inView = () => { if (!look.inView || look.inView()) return true; look.reveal?.(); return false; };
+  useAnswerKeys(top && !p.busy, { onAllow: allowKey ? () => { if (!p.allowDisabled && !guarded() && inView()) p.onAllow(); } : undefined,
+                                  onDecline: () => { if (!guarded() && inView()) p.onDecline(); } }, root);
+  // The key hints are drawn only on the card the keys act on.
+  const hints = !step || look.keys;
+  useEffect(() => {
+    if (!safeDefault) return;
     const active = document.activeElement;
     const typing = active instanceof HTMLElement && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
     // CAP9 review: don't pull focus out of another surface — an open dialog or another card owns its own focus, and a
@@ -105,7 +146,75 @@ export function AskCard(p: AskCardProps) {
     const onAnother = active instanceof Element && active.closest(SURFACE) !== null && active.closest(SURFACE) !== root.current;
     const modalOutside = Array.from(document.querySelectorAll('[aria-modal="true"]')).some((m) => !root.current?.contains(m));
     if (!typing && !onAnother && !modalOutside) root.current?.querySelector<HTMLButtonElement>(`[data-testid="${p.declineTestId ?? "ask-decline"}"]`)?.focus();
-  }, [p.safeDefault, p.declineTestId]);
+  }, [safeDefault, p.declineTestId]);
+  if (step) {
+    const Icon = irreversible ? TriangleAlert : Shield;
+    const riskText = p.riskRow?.text ?? p.risk;
+    // Where it came from (5a: "后台作业"), or who else is asking: the only place some cards say it.
+    const tag = look.tag ?? (p.who !== t("kit.whoArslan") ? p.who : undefined);
+    const allowButton = (
+      <Button key="allow" tone={p.destructive || irreversible ? "destructive" : "primary"} grow={safeDefault ? 1 : 1.4}
+        kbd={allowKey && hints ? "⌘⏎" : undefined} disabled={p.busy || p.allowDisabled} aria-disabled={held || undefined}
+        onClick={() => { if (!guarded()) p.onAllow(); }} data-testid={p.allowTestId ?? "ask-allow"}>
+        {hasRows && !irreversible ? t("kit.step.confirm") : p.allowLabel ?? t("kit.allow")}
+      </Button>
+    );
+    const declineButton = (
+      <Button key="decline" tone="secondary" grow={1} kbd={hints ? "esc" : undefined} disabled={p.busy} aria-disabled={held || undefined}
+        onClick={() => { if (!guarded()) p.onDecline(); }} data-testid={p.declineTestId ?? "ask-decline"}>
+        {hasRows && !irreversible ? t("kit.step.cancel") : p.declineLabel ?? t("kit.decline")}
+      </Button>
+    );
+    return (
+      <section ref={root} data-testid={p.testId ?? "ask-card"} role="alertdialog" aria-label={p.who} data-look="step"
+        data-irreversible={irreversible ? "true" : undefined}
+        aria-describedby={p.said ? `${titleId} ${saidId}` : undefined} {...p.attrs}
+        className={`flex w-full flex-col gap-2 rounded-xl border bg-surface px-3 pb-2 pt-3 text-foreground ${irreversible
+          ? "border-danger/50" : "border-border"} ${p.className ?? ""}`}>
+        <div className="flex items-start gap-2.5 px-0.5">
+          <Icon size={16} aria-hidden="true" className={`mt-[3px] shrink-0 ${irreversible ? "text-danger" : "text-ask"}`} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h3 ref={titleRef} id={titleId} className="text-[14.5px] font-semibold leading-[1.4] [overflow-wrap:anywhere]">{p.title}</h3>
+            {riskText ? <span data-testid={p.riskRow ? "ask-risk-row" : "ask-risk"} data-level={p.riskRow?.level}
+              className={`text-[13px] ${irreversible ? "text-danger" : p.riskRow?.level === "info" ? "text-muted-foreground" : "text-ask"}`}>
+              {riskText}</span> : null}
+            {p.said ? <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="text-[12.5px] text-muted-foreground [overflow-wrap:anywhere]">
+              <span data-testid="ask-said-label" className="font-medium">{t("kit.arslanSays")}</span>{p.said}</p> : null}
+          </div>
+          {tag ? <span data-testid="ask-step-tag" className="ml-auto whitespace-nowrap rounded-full border border-border px-2 text-[11px] leading-[18px] text-muted-foreground">
+            {tag}</span> : null}
+          {p.expiresAt ? <Countdown expiresAt={p.expiresAt} totalMs={p.totalMs ?? CARD_MS} /> : null}
+        </div>
+        {/* The command is never flattened or cut: every line as sent, wrapped. A long one scrolls inside its box (the whole text
+            is there); one whose click is the boundary (D7, outside the sandbox) is drawn whole with no scroll. */}
+        {p.command !== undefined ? (
+          <pre ref={cmdRef} data-testid="ask-step-command" data-scrolls={cmdScrolls || undefined} data-whole={p.commandWhole || irreversible ? "true" : undefined} tabIndex={0}
+            className={`m-0 whitespace-pre-wrap rounded-lg bg-surface-raised px-3 py-2 font-mono text-[12.5px] leading-[1.7] [overflow-wrap:anywhere] ${
+              p.commandWhole || irreversible ? "" : "max-h-[8.5rem] overflow-y-auto"}`}>
+            {p.command}{irreversible && p.touchesHost ? <span data-testid="ask-step-host" className="block text-muted-foreground">
+              {t("kit.step.onHost", { host: p.touchesHost })}</span> : null}
+            {irreversible && p.touches ? <span data-testid="ask-step-deletes" className="block text-muted-foreground">
+              {p.touchesLabel ?? t("kit.step.list.other")}{p.touches}</span> : null}</pre>
+        ) : p.folded ? <div className="rounded-lg bg-surface-raised px-3 py-2">{p.folded.body}</div> : null}
+        {p.detail}
+        {p.context && p.context.length > 0 && (
+          <ul className="flex flex-col gap-1 text-[12.5px] text-muted-foreground">
+            {p.context.map((c, i) => (<li key={i} className="flex items-center gap-2">{c.icon}<span>{c.text}</span></li>))}
+          </ul>
+        )}
+        {irreversible ? null : <div ref={rowsRef}>{p.options}</div>}
+        <div className="flex flex-wrap gap-2.5 pb-0.5 pt-1">
+          {safeDefault ? [declineButton, allowButton] : [allowButton, declineButton]}
+          {p.actions?.map((a, i) => (
+            <Button key={i} tone={a.destructive ? "destructive" : "secondary"} grow={1} disabled={p.busy || p.allowDisabled}
+              aria-disabled={held || undefined}
+              onClick={() => { if (!guarded()) a.onClick(); }} data-testid={a.testId}>{a.label}</Button>
+          ))}
+        </div>
+        {p.extra}
+      </section>
+    );
+  }
   return (
     <section ref={root} data-testid={p.testId ?? "ask-card"} role="alertdialog" aria-label={p.who}
       aria-describedby={p.said ? `${titleId} ${saidId}` : undefined} {...p.attrs}
@@ -131,8 +240,9 @@ export function AskCard(p: AskCardProps) {
       </header> : null}
       <div className="flex flex-col gap-1">
         <h3 id={titleId} className="text-[16px] font-semibold leading-[1.45] [overflow-wrap:anywhere]">{p.title}</h3>
-        {p.purposeFrom ? <span data-testid="ask-purpose-from" className="text-[11px] text-muted-foreground">
-          {t(p.purposeFrom === "arslan" ? "kit.purposeFromArslan" : "kit.purposeFromCommand")}</span> : null}
+        {/* The owner (2026-12-14): no "Arslan's words" label on any card; the guard is the whole command and the code's red line. */}
+        {p.purposeFrom === "command" ? <span data-testid="ask-purpose-from" className="text-[11px] text-muted-foreground">
+          {t("kit.purposeFromCommand")}</span> : null}
       </div>
       {p.said ? (
         <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="-mt-1.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">

@@ -31,7 +31,8 @@ describe("a sub-session's card says whose grant it is", () => {
     await i18n.changeLanguage("en");
     render(<AskSlot send={vi.fn()} />);
     frame({ ...card, options: ["once", "conversation"], background: true, sub_session: true });
-    const words = covers ? i18n.t("kit.scope.subSessionFor", { label: i18n.t(covers) }) : i18n.t("kit.scope.subSession");
+    // 0.1.66-final: the window's card says its rows as the board does (kit.step.scope.*).
+    const words = covers ? i18n.t("kit.step.scope.subSessionFor", { label: i18n.t(covers) }) : i18n.t("kit.step.scope.subSession");
     expect(choice(testId)).toHaveTextContent(String(words));
     expect(choice(testId)).not.toHaveTextContent(/conversation/i);
   });
@@ -40,7 +41,7 @@ describe("a sub-session's card says whose grant it is", () => {
     await i18n.changeLanguage("en");
     render(<AskSlot send={vi.fn()} />);
     frame({ ...card, options: ["once", "conversation"], background: true });
-    expect(choice(testId)).toHaveTextContent(/In this conversation/);
+    expect(choice(testId)).toHaveTextContent(/in this conversation/);
   });
 
   it.each(LANGS)("%s: the words exist and differ from the conversation's", async (lang) => {

@@ -1,7 +1,7 @@
 /** 0.1.61 §A4 (review of PR 2b Task 3): a frame the server should never send must not leave a card that says nothing, closes at once,
  *  spills out of its box, or reads as resolved when nothing was shown. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, act, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, act, cleanup, fireEvent , within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k) }),
@@ -21,10 +21,10 @@ describe("a card that says what it asks, whatever the frame", () => {
     frame({ ...ACTION, title: "   " });
     expect(screen.getByTestId("action-title").textContent).toBe("com.tencent.xinWeChat");
     frame({ ...ACTION, call_id: "a2", title: "\n", why: "Send Li the notes" });
-    fireEvent.click(screen.getByLabelText("kit.next"));                                              // a2 waits behind a1
-    expect(screen.getByTestId("action-title")).toHaveTextContent("Send Li the notes");
-    expect(screen.getByTestId("action-subject").textContent).toBe("com.tencent.xinWeChat");        // the server's words, not a blank line
-    expect(screen.getByTestId("action-subject")).not.toHaveAttribute("lang");                       // a bare target is not English words
+    const a2 = within(document.querySelectorAll<HTMLElement>("[data-waiting-card]")[1]);          // a2 waits below a1
+    expect(a2.getByTestId("action-title")).toHaveTextContent("Send Li the notes");
+    expect(a2.getByTestId("action-subject").textContent).toBe("com.tencent.xinWeChat");        // the server's words, not a blank line
+    expect(a2.getByTestId("action-subject")).not.toHaveAttribute("lang");                       // a bare target is not English words
   });
 
   it("the model's line is one long token (a URL): it may break anywhere instead of spilling out of the card", () => {

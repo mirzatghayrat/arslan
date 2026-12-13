@@ -511,7 +511,7 @@
     "modelRolesEmbeddingPointer": "Le modèle d'embedding se règle dans « Mémoire et données ».",
     "labelWorkspaceDir": "Dossier de l'espace de travail",
     "workspaceDirPlaceholder": "~/Arslan",
-    "workspaceDirHint": "Où Arslan enregistre ce qu’il produit. Laisse vide pour utiliser son propre dossier (~/Arslan), où il écrit sans demander. Un dossier que tu choisis demande une fois par conversation avant la première écriture. Les fichiers d’identifiants (.env, clés, certificats) ne sont jamais lus.",
+    "workspaceDirHint": "Où Arslan enregistre ce qu’il produit. Laisse vide pour utiliser son propre dossier (~/Arslan), où il écrit sans demander. Un dossier que tu choisis demande une fois par conversation avant la première écriture. Les fichiers d’identifiants sont lus avec leurs valeurs masquées : le .env d’un projet et tes fichiers de connexion (~/.npmrc, ~/.aws, ~/.ssh et autres). Les commandes hors du bac à sable peuvent encore les lire, et toute commande peut lire le .env d’un projet. Les fichiers nommés *.key, *.pem, *.p12, *.pfx, id_rsa*, id_dsa*, id_ecdsa*, id_ed25519* ne sont jamais lus ; les autres fichiers de clés (.p8, .ppk, .jks, le .json d’un compte de service) sont lus comme n’importe quel fichier.",
     "workspaceOtherVolume": "Ce dossier est sur un autre disque que les données d’Arslan : ses changements ne peuvent pas être annulés.",
     "labelHeartbeat": "Liste de contrôle périodique",
     "heartbeatDesc": "Une liste que vous écrivez ; Arslan la relit toutes les quelques heures et vous prévient si quelque chose demande une action. Il peut seulement regarder et rapporter — une exécution en arrière-plan ne peut ni écrire de fichiers ni lancer de commandes.",
@@ -1333,13 +1333,51 @@
     "hideHint": "Cela continue. La conversation dira comment cela s’est terminé.",
     "hiddenEnrolled": "{{name}} est mémorisée.",
     "hiddenEnrollFailed": "Impossible de mémoriser {{name}}. {{why}}",
-    "purposeFromArslan": "Selon Arslan",
     "purposeFromCommand": "Lu dans la commande",
     "touches": "Concerne",
     "riskLabel": "Risque",
     "showCommand": "Afficher la commande",
     "hideCommand": "Masquer la commande",
-    "touchesMore": "et {{count}} de plus"
+    "touchesMore": "et {{count}} de plus",
+    "step": {
+      "confirm": "Confirmer",
+      "cancel": "Annuler",
+      "do": {
+        "delete": "Supprimer cette fois",
+        "send": "Envoyer",
+        "publish": "Publier",
+        "push": "Pousser",
+        "pay": "Payer"
+      },
+      "onHost": "Sur {{host}}",
+      "list": {
+        "delete": "Sera supprimé : ",
+        "send": "Sera envoyé à : ",
+        "publish": "Sera publié sur : ",
+        "push": "Sera poussé vers : ",
+        "upload": "Sera téléversé vers : ",
+        "other": "Agira sur : "
+      },
+      "notePlaceholder": "Non — dis à Arslan quoi faire à la place…",
+      "fromJob": "Tâche en arrière-plan",
+      "waiting_one": "{{count}} étape attend ta confirmation",
+      "waiting_other": "{{count}} étapes attendent ta confirmation",
+      "approved": "Tu as confirmé",
+      "approvedWith": "Tu as confirmé · {{scope}}",
+      "approvedByPhone": "Confirmé sur le téléphone",
+      "declined": "Tu as annulé",
+      "declinedByPhone": "Annulé sur le téléphone",
+      "expired": "Pas de réponse à temps ; non exécuté",
+      "scope": {
+        "once": "Juste cette fois",
+        "task": "Ne plus demander dans cette tâche",
+        "conversation": "Ne plus demander dans cette conversation",
+        "conversationFor": "Ne plus demander pour {{label}} dans cette conversation",
+        "subSession": "Ne plus demander dans cette sous-session",
+        "subSessionFor": "Ne plus demander pour {{label}} dans cette sous-session",
+        "always": "Ne plus jamais demander pour {{label}}"
+      }
+    }
   },
   "inbox": {
     "addWatch": "Surveiller une autre page ou un dossier",

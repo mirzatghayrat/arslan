@@ -107,6 +107,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
       said={known && modelLine && !appData ? modelLine : null} saidTestId="action-said"
       risk={script ? scriptRiskLine(detail, t) : appData ? t("hands.appData.risk") : null}
       destructive={red}
+      // The owner (2026-12-13): an action card that pays or cannot be undone is D7 in the window's conversation.
+      irreversible={red || undefined}
       detail={appData
         ? <details data-testid="action-app-data-path" className="text-[13px] text-muted-foreground">
             <summary className="cursor-pointer">{t(kind === "app_data_command" ? "hands.appData.showCommand" : "hands.appData.showPath")}</summary>

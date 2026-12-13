@@ -67,10 +67,12 @@ def fact_saved(content: str, sensitive: bool, entry_id: str | None = None,
     return frame
 
 
-def tool_call(tool: str, args_summary: str, call: int | None = None) -> dict[str, Any]:
+def tool_call(tool: str, args_summary: str, call: int | None = None, why: str | None = None) -> dict[str, Any]:
     frame: dict[str, Any] = {"type": "tool_call", "tool": tool, "args_summary": args_summary}
     if isinstance(call, int):
         frame["call"] = call          # v0.1.66 reply area: Arslan's serial for this call (run_trace), the row's key
+    if isinstance(why, str) and why:
+        frame["why"] = why            # v0.1.66 reply area: a command's reason, the running block's top line
     return frame
 
 

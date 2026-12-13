@@ -350,3 +350,33 @@ def test_b_only_a_write_undo_cant_put_back_is_marked_on_the_window_frame():
     from server.ws import protocol
     assert "no_undo" not in protocol.propose_workspace_write("c", "/w", "write_file", "a")
     assert protocol.propose_workspace_write("c", "/w", "write_file", "a", no_undo=True)["no_undo"] is True
+
+
+# ── #1113 (max review of #1322, P3): a file a checkpoint never copies isn't covered by undo ──────────────────────────
+
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+@pytest.mark.parametrize("tool, args", [
+    ("write_file", {"path": ".env", "content": "DEBUG=false\n"}),
+    ("edit_file", {"path": ".env", "old_string": "DEBUG=true", "new_string": "DEBUG=false"}),
+    ("write_file", {"path": ".env.local", "content": "DEBUG=false\n"}),
+])
+async def test_with_undo_a_write_over_a_file_undo_skips_asks_a_card_the_mode_cant_answer(monkeypatch, tmp_path,
+                                                                                        chosen, tool, args):
+    """Checkpoints never copy `.env` (`is_secret_name`), so undo can't put it back: the card no mode answers."""
+    await _set(CONV, chosen)
+    for name in (".env", ".env.local"):
+        (tmp_path / "work" / name).write_text("DEBUG=true\n")
+    checkpoints._reset_for_tests()
+    with execution_context.bind_run(_RUN):
+        asked, frames, result = await _write(monkeypatch, tool, args)
+    assert len(frames) == 1 and frames[0].get("no_undo") is True and frames[0]["options"] == ["once"], frames
+    assert (tmp_path / "work" / args["path"]).read_text() == "DEBUG=true\n"
+
+
+@pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
+async def test_with_undo_a_new_env_file_is_written_with_no_card(monkeypatch, tmp_path, chosen):
+    await _set(CONV, chosen)
+    checkpoints._reset_for_tests()
+    with execution_context.bind_run(_RUN):
+        asked, frames, result = await _write(monkeypatch, "write_file", {"path": ".env", "content": "DEBUG=true\n"})
+    assert frames == [] and result.get("ok") is True and (tmp_path / "work/.env").read_text() == "DEBUG=true\n"

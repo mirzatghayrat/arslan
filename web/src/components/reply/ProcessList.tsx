@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../../api/client";
@@ -8,7 +8,8 @@ import MatrixSpinner from "../MatrixSpinner";
 import { familyOf, fmtDuration, group, leftRunning, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
 import { planView } from "../../lib/plan";
 import PlanCard from "./PlanCard";
-import { failReason, sandboxStopped, stepKeyOf } from "../../lib/stepKinds";
+import { failReason, rowKeys, runKeyOf, sandboxStopped } from "../../lib/stepKinds";
+export { rowKeys };
 import { useStepSlot } from "./stepSlot";
 
 /** #1194: the name Activity Monitor lists a process by (its program, without the path). */
@@ -279,11 +280,6 @@ export function StepItems({ entries, openStep: shared, setOpenStep: setShared }:
     : <StepLine key={i} entry={item} open={openStep === i} onToggle={() => setOpenStep(openStep === i ? null : i)} />)}</>;
 }
 
-/** Each tool step's row key, in order (lib/stepKinds `stepKeyOf`); a note has none. */
-export function rowKeys(entries: ProcessEntry[]): (string | null)[] {
-  let toolIndex = -1;
-  return entries.map((e) => (e.kind === "tool" ? stepKeyOf(e, ++toolIndex) : null));
-}
 
 /** The rail's dot for a step: green done, red failed, amber stopped by the sandbox, an amber ring where a card is
  * drawn at it (lane U2), grey while running. Words always ride beside it (the row's tag), so colour is never alone. */
@@ -367,9 +363,9 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
 
 /** The opened list as one line of steps (board New-7): every step in order on a vertical rail, Arslan's notes between
  * them, no per-step time (the times live in the full trace), one step open at a time. */
-export function Timeline({ entries }: { entries: ProcessEntry[] }) {
+export function Timeline({ entries, runKey }: { entries: ProcessEntry[]; runKey: string }) {
   const [open, setOpen] = useState<number | null>(null);
-  const keys = rowKeys(entries);
+  const keys = rowKeys(entries, runKey);
   return (
     <div className="relative flex flex-col pl-7" data-testid="step-timeline">
       <span aria-hidden className="absolute bottom-5 left-2 top-5 w-px bg-border" />
@@ -399,6 +395,10 @@ export default function ProcessList({ runId, live, onReplay }: {
   }, [runId, live]);
   const shown = entries ?? live;
   const plan = planView(shown);
+  // The rows' keys start with this reply's run; a reply with no run id (a temporary conversation) gets a key of its own, so a
+  // card of the live turn is never drawn in an older reply's list.
+  const own = useId();
+  const runKey = runId != null ? runKeyOf(runId) : `reply${own}`;
   return (
     <div className="ml-5 mt-1.5 flex max-w-2xl flex-col gap-2 py-1" data-testid="process-list">
       {entries == null && !live.length && <span className="text-[11.5px] text-subtle-foreground">{t("process.loading")}</span>}
@@ -406,7 +406,7 @@ export default function ProcessList({ runId, live, onReplay }: {
         <StepItems entries={plan.before} />
         <PlanCard view={plan} ended={ended} />
         <StepItems entries={plan.loose} />
-      </> : <Timeline entries={shown} />}
+      </> : <Timeline entries={shown} runKey={runKey} />}
       {runId && onReplay && <button type="button" onClick={() => onReplay(runId)} data-testid="process-replay"
         className="ml-7 inline-flex min-h-[30px] items-center self-start text-[12.5px] text-muted-foreground hover:text-foreground">{t("process.viewProcess")} ›</button>}
     </div>

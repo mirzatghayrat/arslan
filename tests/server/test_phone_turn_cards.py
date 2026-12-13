@@ -198,11 +198,12 @@ def test_a_phone_yes_never_leaves_a_standing_answer(app_client, monkeypatch):
     used to reach the window's "don't ask again" and store an Always rule from the phone."""
     from server.services import permission_store
     _enable_shell(app_client, policy="ask_risky")
-    _stub_tool_loop_adapter(monkeypatch, "rm", ["~/old.txt"])       # S2a-2: outside the folder, a card
+    # A card the phone can approve (a delete's card is view-only there since #1333: its mode only the Mac card shows).
+    _stub_tool_loop_adapter(monkeypatch, "pbpaste", [])
     shell = _stub_run_command_executor(monkeypatch)
     with app_client.websocket_connect("/ws/arslan/main") as bridge:
         bridge.receive_json()
-        bridge.send_json({**PHONE_MESSAGE, "content": "delete old.txt"})
+        bridge.send_json({**PHONE_MESSAGE, "content": "read the clipboard"})
         card = _collect_until(bridge, "propose_run_command")[-1]
         bridge.send_json({"type": "confirm_run_command", "call_id": card["call_id"], "remember": True,
                           "source": "phone"})

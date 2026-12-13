@@ -18,7 +18,7 @@ import StepPill from "../components/reply/StepPill";
 import { StepSlotContext, type StepSlotInfo } from "../components/reply/stepSlot";
 import { useArslanStore, initialArslanState } from "../stores/arslanStore";
 import { fromSteps, summarize, type ProcessEntry } from "../lib/process";
-import { failReason, iconKindOf, kindsUsed, runningStepKey, toolsOf, ICON_KINDS } from "../lib/stepKinds";
+import { failReason, iconKindOf, kindsUsed, toolsOf, ICON_KINDS } from "../lib/stepKinds";
 import { processMessages } from "../locales/process";
 import toolWords from "../lib/toolWords.json";
 import type { ToolStep } from "../api/client.types";
@@ -88,7 +88,7 @@ describe("the opened list (New-7)", () => {
 
   it("gives every row a stable key: the call serial when there is one, else its place", () => {
     render(<ProcessList live={[run("a", { call: 7 }), { kind: "note", status: "ok", text: "n" }, run("b")]} />);
-    expect(screen.getAllByTestId("process-step").map((s) => s.getAttribute("data-step-key"))).toEqual(["call:7", "i:1"]);
+    expect(screen.getAllByTestId("process-step").map((s) => s.getAttribute("data-step-key"))).toEqual([expect.stringMatching(/^reply.+\/call:7$/), expect.stringMatching(/^reply.+\/i:1$/)]);
   });
 
   it("the full trace link stays at the bottom", () => {

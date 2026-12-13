@@ -2,7 +2,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { appleScriptRisk } from "../../lib/scriptRisk";
+import { ArrowUp, Pencil } from "lucide-react";
 import { useAnswerGuard } from "./guard";
+import { cardDrafts, useCardLook } from "./cardLook";
 import { VERBATIM } from "../ComposerInput";
 
 /** A context line's icon, sized like the mock (15px, secondary label colour). */
@@ -99,24 +101,63 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   const { t } = useTranslation();
   const name = useId();
   const guarded = useAnswerGuard();                           // a pick right after the card came up in a queue is not for it
+  const look = useCardLook();
   const shown = visibleScopes(options, alwaysLabel);
-  if (shown.length < 2 && !shown.includes("always")) return null;
   const ticked = scopeToSend(options, value, alwaysLabel);
+  const words = (o: string) => scopeWords(t, o, { alwaysLabel, conversationLabel, subSession, step: look.look === "step" });
+  // D6: what the yes will say on its folded row is the ticked row's words, as drawn.
+  const noteScope = look.noteScope;
+  const tickedWords = ticked ? words(ticked) : "";
+  useEffect(() => { noteScope?.(tickedWords); }, [noteScope, tickedWords]);
+  // A card drawn again in another place (its step row appeared, the list opened) keeps the row it had ticked.
+  const draftId = look.look === "step" ? look.callId : undefined;
+  useEffect(() => {
+    const kept = draftId ? cardDrafts.get(draftId)?.scope : undefined;
+    if (kept && kept !== value && shown.includes(kept)) onChange(kept);
+  }, [draftId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (draftId && ticked) cardDrafts.set(draftId, { ...cardDrafts.get(draftId), scope: ticked });
+  }, [draftId, ticked]);
+  if (shown.length < 2 && !shown.includes("always")) return null;
+  if (look.look === "step") {
+    // 0.1.66-final D3/D4 (board "卡 2"): one full-width row per choice; a click only selects it, nothing runs before "确认".
+    return (
+      <div role="radiogroup" aria-label={t("kit.scope.label")} data-testid={testId} className="flex flex-col">
+        {shown.map((o) => (
+          <label key={o} data-selected={ticked === o ? "true" : undefined}
+            className={`flex min-h-10 cursor-pointer items-center gap-2.5 rounded-[9px] px-2 text-[14px] hover:bg-surface-raised ${ticked === o ? "bg-surface-raised" : ""}`}>
+            <input type="radio" name={name} value={o} checked={ticked === o} onChange={() => { if (!guarded()) onChange(o); }}
+              data-testid={`${testId}-${o}`} className="accent-foreground" />
+            <span>{words(o)}</span>
+          </label>
+        ))}
+      </div>
+    );
+  }
   return (
     <div role="radiogroup" aria-label={t("kit.scope.label")} data-testid={testId} className="flex flex-col gap-1.5">
       {shown.map((o) => (
         <label key={o} className="flex items-start gap-2 text-[13px] text-muted-foreground">
           <input type="radio" name={name} value={o} checked={ticked === o} onChange={() => { if (!guarded()) onChange(o); }}
             data-testid={`${testId}-${o}`} className="mt-[3px] accent-foreground" />
-          <span>{o === "always" ? t("kit.scope.always", { label: alwaysLabel?.trim() ?? "" })
-            : o === "conversation" && conversationLabel?.trim()
-              ? t(subSession ? "kit.scope.subSessionFor" : "kit.scope.conversationFor", { label: conversationLabel.trim() })
-            : o === "conversation" && subSession ? t("kit.scope.subSession")
-            : t(`kit.scope.${o}`)}</span>
+          <span>{words(o)}</span>
         </label>
       ))}
     </div>
   );
+}
+
+/** A choice's words. The float look (island, Inbox) keeps its words; the window's conversation (`step`) says them as board "卡 2" does:
+ *  "只这一次", "这个对话里 git push 不再问", "以后 git push 都不再问". The same choices either way: only the words differ. */
+export function scopeWords(t: TFunction, o: string, { alwaysLabel, conversationLabel, subSession, step }: {
+  alwaysLabel?: string; conversationLabel?: string; subSession?: boolean; step?: boolean }): string {
+  const base = step ? "kit.step.scope" : "kit.scope";
+  if (o === "always") return t(`${base}.always`, { label: alwaysLabel?.trim() ?? "" });
+  if (o === "conversation" && conversationLabel?.trim()) {
+    return t(subSession ? `${base}.subSessionFor` : `${base}.conversationFor`, { label: conversationLabel.trim() });
+  }
+  if (o === "conversation" && subSession) return t(`${base}.subSession`);
+  return t(`${base}.${o}`);
 }
 
 /**
@@ -147,14 +188,22 @@ export function DeclineNote({ onDeclineWithNote, disabled = false, testId = "ask
 }) {
   const { t } = useTranslation();
   const guarded = useAnswerGuard();                           // a note sent right after its card came up in a queue is not for it
+  const look = useCardLook();
+  const draftId = look.look === "step" ? look.callId : undefined;
   const [open, setOpen] = useState(false);
-  const [note, setNote] = useState("");
+  // A card drawn again elsewhere keeps what was typed (cardDrafts).
+  const [note, setNoteState] = useState(() => (draftId ? cardDrafts.get(draftId)?.note ?? "" : ""));
+  const setNote = (text: string) => {
+    setNoteState(text);
+    if (draftId) cardDrafts.set(draftId, { ...cardDrafts.get(draftId), note: text });
+  };
   const link = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (wasOpen.current && !open) link.current?.focus();    // back where the user was
     wasOpen.current = open;
   }, [open]);
+  const step = look.look === "step";
   const send = () => { if (!disabled && !guarded()) onDeclineWithNote(note.trim()); };
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;      // an input method's ⏎ / esc
@@ -166,6 +215,29 @@ export function DeclineNote({ onDeclineWithNote, disabled = false, testId = "ask
       if (!e.repeat) send();      // a held ⏎ says No once; its repeats are cancelled too, or the form would submit on each
     }
   };
+  if (step) {
+    // 0.1.66-final D3/D4: the window's conversation shows the line at once (pencil, placeholder, send arrow). ⏎ in it says No with
+    // the note, exactly as the opened line does elsewhere; esc leaves the field (it is never the card's esc). It takes no focus by
+    // itself: the card's focus stays where it starts (D7: on "取消").
+    const onStepKey = (e: KeyboardEvent<HTMLElement>) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); (e.target as HTMLElement).blur?.(); }
+      else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) send(); }
+    };
+    return (
+      <form data-testid={testId} onKeyDown={onStepKey} onSubmit={(e) => { e.preventDefault(); send(); }}
+        className="mb-1.5 flex h-9 items-center gap-2.5 rounded-[9px] border border-border bg-surface-raised pl-3 pr-2">
+        <Pencil size={13} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+        <input {...VERBATIM} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500}
+          aria-label={t("kit.step.notePlaceholder")} placeholder={t("kit.step.notePlaceholder")} data-testid={`${testId}-input`}
+          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground" />
+        <button type="submit" disabled={disabled} data-testid={`${testId}-send`} aria-label={t("kit.noteSend")}
+          className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-surface disabled:opacity-40">
+          <ArrowUp size={11} aria-hidden="true" className="text-muted-foreground" />
+        </button>
+      </form>
+    );
+  }
   if (!open) {
     return (
       <button ref={link} type="button" data-testid={`${testId}-open`} onClick={() => setOpen(true)}
