@@ -187,6 +187,15 @@ describe("which cards the running turn waits on (review of #1338)", () => {
     expect(turnWaitingSince(store())).toBe(store().pendingCommands.find((c) => c.callId === "own-1")!.firstAt);
   });
 
+  it("a capability card blocks the turn, so it is the turn's wait", () => {
+    let now = 2_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    act(() => store().handleFrame({ type: "propose_capability", call_id: "cap-1", name: "pdf" } as never));
+    now += 5_000;
+    act(() => store().handleFrame(command("own-1") as never));
+    expect(turnWaitingSince(store())).toBe(2_000_000);               // the capability card, the older of the two
+  });
+
   it("a card replayed after a reconnect keeps its first arrival, so the wait does not restart at 0", () => {
     let now = 1_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);

@@ -436,4 +436,43 @@ describe("a turn that keeps a plan: the card sits at its step there too (audit o
     expect(row("12/call:2")!.querySelector('[data-waiting-card="p1"]')).not.toBeNull();
     expect(screen.getByTestId("cards-end").querySelector('[data-waiting-card="p1"]')).toBeNull();
   });
+
+  // Audit of #1346 (P2): a card answered at its step in a plan turn leaves its folded row there, for every outcome, live and
+  // in the opened list, after the turn moved on (one more step), and after the approved command then failed.
+  const ANSWERS: [string, (id: string) => void, string, boolean?][] = [
+    ["approved here", (id) => { settle(); fireEvent.click(within(row("12/call:3")!).getByTestId("runcmd-run")); void id; },
+      'kit.step.approvedWith:{"scope":"kit.step.scope.once"}'],
+    ["approved here, then the command failed", (id) => { settle(); fireEvent.click(within(row("12/call:3")!).getByTestId("runcmd-run")); void id; },
+      'kit.step.approvedWith:{"scope":"kit.step.scope.once"}', true],
+    ["approved on the phone", (id) => frame({ type: "card_resolved", call_id: id, outcome: "approved", by: "phone" }), "kit.step.approvedByPhone"],
+    ["declined", (id) => frame({ type: "card_resolved", call_id: id, outcome: "declined", by: "mac" }), "kit.step.declined"],
+    ["expired", (id) => frame({ type: "card_resolved", call_id: id, outcome: "expired" }), "kit.step.expired"],
+  ];
+  it.each(ANSWERS)("%s: the step keeps the answer's folded row, live and in the opened list", async (_name, answer, words, fails) => {
+    const id = `ans-${_name.replace(/\W+/g, "-")}`;
+    useArslanStore.setState({ activeRunId: 12 });
+    const { rerender } = render(<Stage><Live /></Stage>);
+    frame({ type: "tool_call", tool: "update_plan", args_summary: "{}", call: 1 });
+    frame({ type: "tool_result", tool: "update_plan", ok: true, summary: "", call: 1, plan: PLAN });
+    frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 3 });
+    frame(PUSH(id));
+    expect(row("12/call:3")!.querySelector("[data-mark=card]")).not.toBeNull();       // the rail's amber ring while it waits
+    answer(id);
+    frame({ type: "tool_result", tool: "run_command", ok: !fails, summary: "", call: 3 });
+    frame({ type: "tool_call", tool: "read_file", args_summary: '{"path":"a"}', call: 4 });   // the turn moves on
+    const live = row("12/call:3")!;
+    expect(live.querySelector("[data-mark=card]")).toBeNull();
+    expect(within(live).getByTestId("card-folded-result")).toHaveTextContent(words);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);                  // there, not also in the end block
+    _resetProcessCache();
+    vi.spyOn(api, "runProcess").mockResolvedValue({ run_id: 12, status: "recorded", entries: [
+      { kind: "tool", tool: "update_plan", ok: true, call: 1, args_summary: "{}", detail: { view: "plan", items: PLAN } },
+      { kind: "tool", tool: "run_command", ok: !fails, call: 3, args_summary: "{}" },
+      { kind: "tool", tool: "read_file", ok: true, call: 4, args_summary: '{"path":"a"}' },
+    ] } as never);
+    rerender(<Stage><ProcessList runId={12} live={[]} /></Stage>);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(within(row("12/call:3")!).getByTestId("card-folded-result")).toHaveTextContent(words);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);
+  });
 });

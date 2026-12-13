@@ -11,6 +11,8 @@ import PlanCard from "./PlanCard";
 import { failReason, rowKeys, runKeyOf, sandboxStopped } from "../../lib/stepKinds";
 export { rowKeys };
 import { useStepSlot } from "./stepSlot";
+import { FoldedCardRow } from "../cards/placement";
+import { useCardRecords, type CardRecord } from "../../stores/cardRecords";
 
 /** #1194: the name Activity Monitor lists a process by (its program, without the path). */
 function programName(command: string): string {
@@ -241,8 +243,14 @@ export function PlanStepSlots({ entries, runKey, where, children }: {
   rowKeys(entries, runKey).forEach((k, i) => { if (k) keys.set(entries[i], k); });
   return <PlanStepKeys.Provider value={{ keys, where }}>{children}</PlanStepKeys.Provider>;
 }
-function LineSlot({ entry, stepKey, where }: { entry: ProcessEntry; stepKey: string; where: "live" | "list" }) {
-  return <>{useStepSlot({ stepKey, tool: entry.tool, status: entry.status, where })}</>;
+/** The card that ended at this step (it was drawn here, so the end block keeps no row for it): the latest one. */
+function answeredAt(records: Record<string, CardRecord>, stepKey: string | undefined): CardRecord | undefined {
+  if (!stepKey) return undefined;
+  let last: CardRecord | undefined;
+  for (const r of Object.values(records)) {
+    if (r.stepKey === stepKey && r.outcome && r.placedAt === "step" && (!last || r.seq > last.seq)) last = r;
+  }
+  return last;
 }
 
 /** One step line; finished ones open to their detail. */
@@ -251,17 +259,25 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
   const canOpen = !!entry.detail && !!onToggle;
   const plan = useContext(PlanStepKeys);
   const stepKey = plan?.keys.get(entry);
+  // In a plan turn (audit of #1346): the card waiting at this step, drawn under it with the rail's amber ring as its mark,
+  // and once it ended, U2's folded row for it (its words from the record), as the end block would have drawn it.
+  const slot = useStepSlot({ stepKey: stepKey ?? "", tool: entry.tool, status: entry.status, where: plan?.where ?? "list" });
+  const card = plan && stepKey ? slot : null;
+  const answered = useCardRecords((s) => answeredAt(s.records, plan ? stepKey : undefined));
   return (
-    <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey}>
+    <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey} data-state={card ? "card" : undefined}>
       <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? !!open : undefined}
         className="flex w-full min-w-0 items-center gap-2 text-left text-[13px] disabled:cursor-default">
-        <Mark status={entry.status} refused={!!entry.refused} />
+        {card ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-background ring-2 ring-warning" data-mark="card" role="img"
+          aria-label={t("process.ra_waiting")} />
+          : <Mark status={entry.status} refused={!!entry.refused} />}
         <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
         {entry.ms != null && entry.status !== "running" && <span className="shrink-0 font-mono text-[10.5px] text-subtle-foreground"
           data-testid="step-time">{stepTime(entry, t)}</span>}
       </button>
       {open && <StepDetailView detail={entry.detail} raw={entry.raw} />}
-      {plan && stepKey && <LineSlot entry={entry} stepKey={stepKey} where={plan.where} />}
+      {card}
+      {answered && <FoldedCardRow record={answered} />}
     </div>
   );
 }
