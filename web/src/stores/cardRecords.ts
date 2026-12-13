@@ -52,6 +52,15 @@ export function stepKeyOf(steps: ToolStep[], index: number, runId: number | null
   return `${run}/i:${steps.slice(0, index).filter((s) => s.kind !== "note").length}`;
 }
 
+/** The index of the step a card was bound to, by the key it was bound with (its run part as it was then: a run named after the
+ *  card arrived does not lose the step), or -1. */
+export function stepAtKey(steps: ToolStep[], key: string): number {
+  const run = key.slice(0, key.lastIndexOf("/"));
+  let toolIndex = -1;
+  const keyOf = (s: ToolStep & { call?: number }, i: number) => (typeof s.call === "number" ? `${run}/call:${s.call}` : `${run}/i:${i}`);
+  return steps.findIndex((s) => s.kind !== "note" && keyOf(s, ++toolIndex) === key);
+}
+
 /** The step a card that arrives now belongs to: exactly one tool step running, or null (never a guess between several). */
 export function soleRunningStepKey(steps: ToolStep[], runId: number | null | undefined): string | null {
   const running = steps.flatMap((s, i) => (s.kind !== "note" && s.status === "running" ? [i] : []));
