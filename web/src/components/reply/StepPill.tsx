@@ -30,7 +30,9 @@ export default function StepPill({ summary, tools, open, onToggle }: {
       className={`inline-flex min-h-11 shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full bg-surface-raised pr-3.5 text-[13px] text-muted-foreground hover:text-foreground ${shown.length ? "pl-2" : "pl-3.5"}`}>
       {shown.length > 0 && (
         <span className="inline-flex" data-testid="pill-icons" role="img"
-          aria-label={t("process.ra_used", { list: kinds.map((k) => t(`process.ra_kind_${k.kind}`)).join(t("process.group_join")) })}>
+          // the ring is colour: the name says which kind failed or was stopped, in words
+          aria-label={t("process.ra_used", { list: kinds.map((k) => t(`process.ra_kind_${k.kind}`)
+            + (k.failed ? ` · ${t("process.ra_tagFailed")}` : k.sandbox ? ` · ${t("process.ra_tagSandbox")}` : "")).join(t("process.group_join")) })}>
           {shown.map((k, i) => {
             const tone = k.failed ? "text-danger" : k.sandbox ? "text-warning" : "text-muted-foreground";
             const mark = k.failed ? "shadow-[0_0_0_2px_var(--surface-raised),inset_0_0_0_1.5px_var(--danger)]"

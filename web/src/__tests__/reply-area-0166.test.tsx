@@ -109,6 +109,13 @@ describe("failure reasons are fixed words from the record, else the program's ow
     [{ exit_code: 1, said: "fatal: not a git repository" }, "fatal: not a git repository"],
     [{ exit_code: 2, error: "exit code 2" }, null],
   ])("%j → %s", (detail, want) => expect(failReason(failed(detail), t)).toBe(want));
+  it.each([
+    ["sudo pandoc a.md", "pandoc"], ["env LANG=C nice -n 5 pandoc a.md", "pandoc"], ["timeout 30 /opt/bin/pandoc a", "pandoc"],
+    ["FOO=1 command -p pandoc", "pandoc"], ["cd docs && time xargs -0 pandoc", "pandoc"], ["git status", "git"],
+  ])("names the program a wrapper runs: %s", (command, program) => {
+    expect(failReason(run(command, { status: "error" }, { exit_code: 127 }), t)).toBe(`process.ra_reasonNotFound:{"program":"${program}"}`);
+  });
+
   it("a step that worked or the sandbox stopped has no reason line", () => {
     expect(failReason(run("ls"), t)).toBeNull();
     expect(failReason(failed({ sandbox_denied: true, said: "Operation not permitted" }), t)).toBeNull();
@@ -147,6 +154,13 @@ describe("the collapsed pill (New-5, variant 4)", () => {
     expect(screen.getByTestId("pill-sandboxed")).toHaveTextContent('process.ra_sandboxed:{"count":1}');
     expect(screen.getByTestId("pill-sandboxed")).toHaveClass("text-warning");
     expect(screen.queryByTestId("pill-failed")).toBeNull();
+  });
+
+  it("names which kind failed or was stopped, so the ring is never colour alone", () => {
+    render(<StepPill summary={{ ...summary, failed: 2, sandboxed: 1 }} open={false} onToggle={vi.fn()}
+      tools={tools(["list_dir"], ["run_command", true], ["web_search", false, true])} />);
+    expect(screen.getByTestId("pill-icons")).toHaveAttribute("aria-label", 'process.ra_used:{"list":"process.ra_kind_folder'
+      + 'process.group_joinprocess.ra_kind_command · process.ra_tagFailedprocess.group_joinprocess.ra_kind_web · process.ra_tagSandbox"}');
   });
 
   it("names the icons for a screen reader, so the row is never pictures alone", () => {
