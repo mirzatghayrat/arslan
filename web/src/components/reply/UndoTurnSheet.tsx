@@ -226,8 +226,8 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
             <p className={line}>{t("process.undoSkipped", { names: info.skipped!.map((s) => s.path).join(", ") })}</p>
           )}
         </> : <p className={line}>{info.running ? why("running") : info.restored_at ? why("already") : t("process.undoNoFiles")}</p>}
-        {/* #1258: a file written outside the work folder (a command let out of the sandbox) is never saved, so say so
-            rather than leave a 0/0 to explain itself. */}
+        {/* #1258: a file written outside the folders saved for the turn (a command let out of the sandbox) is never
+            saved, so say so rather than leave a 0/0 to explain itself. */}
         <p className={line} data-testid="undo-work-folder-only">{t("process.undoWorkFolderOnly")}</p>
         {notBack && <p className="text-[13.5px] font-semibold text-warning" data-testid="undo-not-back">
           {t("process.undoFilesFailed", { paths: notBack.join(", ") })}</p>}

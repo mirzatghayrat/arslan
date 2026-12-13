@@ -31,3 +31,12 @@ async def test_later_runs_from_this_conversation_only_count_none_elsewhere(ws):
     await _turn_in("conv-a", 32, ws, wrote={"a.txt": "by 32"})
     box = checkpoints.summary(31, 0)
     assert box["later"] == [32] and box["later_elsewhere"] == 0
+
+
+async def test_a_run_whose_conversation_isnt_known_counts_as_elsewhere(ws):
+    # #1317 review P3: two runs with no conversation recorded (a scheduled task, a run before the context was set) are
+    # not known to share one, so the sheet doesn't imply they do.
+    await _turn(41, ws, wrote={"a.txt": "by 41"})
+    await _turn(42, ws, wrote={"a.txt": "by 42"})
+    box = checkpoints.summary(41, 0)
+    assert box["later"] == [42] and box["later_elsewhere"] == 1

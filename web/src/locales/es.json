@@ -910,7 +910,7 @@
   },
   "runcmd": {
     "sandboxOutsideLabel": "¿Ejecutar esto fuera del entorno aislado?",
-    "sandboxOutsideNote": "Los comandos normalmente solo escriben dentro de la carpeta de trabajo de Arslan y no pueden leer archivos protegidos. Este pide ejecutarse sin esos límites. Si ya lo intentó en el entorno aislado, empieza de nuevo desde el principio, y lo que ya hizo se queda como está. Deshacer no puede recuperar lo que cambie fuera de la carpeta de trabajo.",
+    "sandboxOutsideNote": "Los comandos normalmente solo escriben dentro de la carpeta de trabajo de Arslan y no pueden leer archivos protegidos. Este pide ejecutarse sin esos límites. Si ya lo intentó en el entorno aislado, empieza de nuevo desde el principio, y lo que ya hizo se queda como está. Deshacer no puede recuperar lo que cambie fuera de las carpetas que Arslan guarda para este turno.",
     "runOutside": "Ejecutar fuera del entorno aislado",
     "label": "¿Ejecutar este comando?",
     "run": "Ejecutar",

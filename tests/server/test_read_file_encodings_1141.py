@@ -90,3 +90,90 @@ async def test_a_binary_file_still_answers_with_a_note(ws):  # noqa: F811
     (ws / "blob.bin").write_bytes(bytes(range(256)) * 8)
     result = await read("blob.bin")
     assert result["ok"] and result["kind"] == "binary" and "content" not in result and "encoding" not in result
+
+
+# ── #1317 high review ──────────────────────────────────────────────────────────────────────────────────────────────
+# P2: the detection head is cut on a line break, never in the middle of a character.
+
+@pytest.mark.parametrize("text, codec, named", [(MINUTES_ZH, "gbk", "GB18030"), (MINUTES_TW, "big5", "Big5"),
+                                                (MINUTES_JA, "shift_jis", "Shift-JIS"), (MINUTES_KO, "euc_kr", "EUC-KR")],
+                         ids=["gbk", "big5", "shift-jis", "euc-kr"])
+@pytest.mark.parametrize("pad", [b"", b"x"], ids=["even", "odd"])
+async def test_a_file_past_the_head_is_detected_whatever_the_alignment(ws, text, codec, named, pad):  # noqa: F811
+    body = pad + (text * 1200).encode(codec)                     # past the 64 KB head, the cut falls anywhere
+    (ws / "long.txt").write_bytes(body)
+    result = await read("long.txt")
+    assert result["ok"] and result.get("encoding", "").startswith(named), result.get("note")
+
+
+# P1: edit_file and write_file keep a legacy file's encoding, byte for byte outside the edit.
+
+CONF_ZH = "[服务]\n名称 = 测试服务\nport = 8080\n# 注释：不要改这一行\n"
+CONF_JA = "[設定]\n名前 = テスト\nport = 8080\n# コメント：この行は変えない\n"
+
+
+async def edit(path: str, old: str, new: str) -> dict:
+    return await file_tools.EditFileExecutor().execute({"path": path, "old_string": old, "new_string": new})
+
+
+@pytest.mark.parametrize("text, codec", [(CONF_ZH, "gbk"), (CONF_JA, "shift_jis")], ids=["gbk", "shift-jis"])
+async def test_an_edit_of_a_legacy_file_keeps_its_encoding(ws, text, codec):  # noqa: F811
+    (ws / "conf.ini").write_bytes(text.encode(codec))
+    result = await edit("conf.ini", "port = 8080", "port = 9090")
+    assert result["ok"], result
+    assert (ws / "conf.ini").read_bytes() == text.replace("port = 8080", "port = 9090").encode(codec)
+
+
+@pytest.mark.parametrize("text, codec", [(CONF_ZH, "gbk"), (CONF_JA, "shift_jis")], ids=["gbk", "shift-jis"])
+async def test_an_edit_that_adds_legacy_text_is_written_in_that_encoding(ws, text, codec):  # noqa: F811
+    (ws / "conf.ini").write_bytes(text.encode(codec))
+    new = "名前" if codec == "shift_jis" else "名称"
+    result = await edit("conf.ini", "port = 8080", f"port = 9090 # {new}")
+    assert result["ok"], result
+    assert (ws / "conf.ini").read_bytes() == text.replace("port = 8080", f"port = 9090 # {new}").encode(codec)
+
+
+async def test_an_edit_the_encoding_cant_hold_is_refused_and_changes_nothing(ws):  # noqa: F811
+    data = CONF_ZH.encode("gbk")
+    (ws / "conf.ini").write_bytes(data)
+    result = await edit("conf.ini", "port = 8080", "port = 9090 # 한국어 😀")
+    assert not result["ok"] and "GB" in result["error"]
+    assert (ws / "conf.ini").read_bytes() == data
+
+
+async def test_an_edit_of_a_file_whose_bytes_cant_all_be_read_is_refused(ws):  # noqa: F811
+    # A stray byte would come back as U+FFFD: the edit is refused rather than lose it.
+    data = MINUTES_ZH.encode("utf-8") + b"\xff" + b"port = 8080\n"
+    (ws / "log.txt").write_bytes(data)
+    result = await edit("log.txt", "port = 8080", "port = 9090")
+    assert not result["ok"] and (ws / "log.txt").read_bytes() == data
+
+
+async def test_an_edit_of_a_utf8_file_is_unchanged(ws):  # noqa: F811
+    (ws / "conf.ini").write_bytes(CONF_ZH.encode("utf-8"))
+    result = await edit("conf.ini", "port = 8080", "port = 9090 # 😀")
+    assert result["ok"] and "encoding" not in result
+    assert (ws / "conf.ini").read_bytes() == CONF_ZH.replace("port = 8080", "port = 9090 # 😀").encode("utf-8")
+
+
+async def test_write_file_over_a_legacy_file_keeps_its_encoding_or_refuses(ws):  # noqa: F811
+    (ws / "conf.ini").write_bytes(CONF_ZH.encode("gbk"))
+    new = CONF_ZH.replace("8080", "9090")
+    result = await file_tools.WriteFileExecutor().execute({"path": "conf.ini", "content": new})
+    assert result["ok"] and result["encoding"].startswith("GB18030"), result
+    assert (ws / "conf.ini").read_bytes() == new.encode("gbk")
+    refused = await file_tools.WriteFileExecutor().execute({"path": "conf.ini", "content": "😀"})
+    assert not refused["ok"] and (ws / "conf.ini").read_bytes() == new.encode("gbk")
+    fresh = await file_tools.WriteFileExecutor().execute({"path": "new.ini", "content": CONF_ZH})
+    assert fresh["ok"] and (ws / "new.ini").read_bytes() == CONF_ZH.encode("utf-8")      # a new file is UTF-8
+
+
+# P3a: deciding whether a file is mostly UTF-8 doesn't walk every character in Python.
+
+def test_a_large_mostly_utf8_file_is_told_quickly():
+    import time
+    raw = ("日志 line ok\n" * 2_000_000).encode("utf-8") + b"\xff"        # about 32 MB
+    start = time.perf_counter()
+    text, about = file_tools._decode_text(raw, raw[:8192])
+    assert "encoding" not in about and text.endswith("�")
+    assert time.perf_counter() - start < 0.5                   # the per-character count took about 0.9 s

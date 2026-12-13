@@ -240,7 +240,7 @@ _NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
 
 
 def _write_inside(pin: root_pin.Pin, path: Path, text: str, run_later_ok: Path | None = None,
-                  walk_root: Path | None = None, app_data_ok: Path | None = None) -> None:
+                  walk_root: Path | None = None, app_data_ok: Path | None = None, encoding: str = "utf-8") -> None:
     """0.1.62 F4b (R1): write `text` to `path` without following a link out of the workspace.
 
     The path is resolved again now that its folders exist (a segment swapped for a link since
@@ -274,7 +274,7 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str, run_later_ok: Path |
         workspace_paths.check_root(pin)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o666, dir_fd=folder)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding=encoding) as f:          # #1317 review P1: the file's own
                 f.write(text)
                 f.flush()
                 if keep is not None:
@@ -292,7 +292,7 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str, run_later_ok: Path |
         os.close(folder)
 
 
-def _read_inside(pin: root_pin.Pin, path: Path) -> str:
+def _read_inside(pin: root_pin.Pin, path: Path) -> bytes:
     """#1131 max review: edit_file's read of the file it just checked, through the pinned working folder one name at a
     time (`open_inside`: a link on the way is refused, never followed) and the file itself opened with no link: a
     folder or the file swapped since the check is never read."""
@@ -311,7 +311,7 @@ def _read_inside(pin: root_pin.Pin, path: Path) -> str:
             raise PathEscape(f"not a file: {path.name}")
         workspace_paths.blocking(fd)
         with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read().decode("utf-8", errors="replace")
+            return f.read()
     finally:
         os.close(fd)
 
@@ -426,35 +426,103 @@ def _everyday_share(text: str, encoding: str) -> float:
 def _legacy_encoding(raw: bytes) -> str | None:
     """The legacy encoding `raw` is clearly in, or None."""
     from charset_normalizer import from_bytes
-    matches = list(from_bytes(raw[:_DETECT_BYTES], cp_isolation=list(_LEGACY)))
+    head = raw[:_DETECT_BYTES]
+    if len(raw) > _DETECT_BYTES and (cut := head.rfind(b"\n")) > 0:
+        # #1317 review P2: cut on a line break, never inside a character (a cut lead byte failed every candidate). 0x0A
+        # is never a trail byte in any of these encodings.
+        head = head[:cut + 1]
+    matches = list(from_bytes(head, cp_isolation=list(_LEGACY)))
     if not matches:
         return None
+    # On short text the detector's mess ratio is noisy (a Shift-JIS config scored 0.05 against CP949's 0.0, whose reading
+    # was all rare Hangul), so every reading near the best is weighed by how much of it stays in its everyday repertoire.
     least = min(match.chaos for match in matches)
-    ranked = sorted(((_everyday_share(str(match), match.encoding), match.encoding)
-                     for match in matches if match.chaos <= least + 0.01), reverse=True)
-    if ranked[0][0] < 0.9 or (len(ranked) > 1 and ranked[1][0] > ranked[0][0] - 0.2):
+    fits = [(_everyday_share(str(match), match.encoding), match.chaos, match.encoding)
+            for match in matches if match.chaos <= least + 0.1]
+    fits = [fit for fit in fits if fit[0] >= 0.9]
+    if not fits:
         return None
-    return ranked[0][1]
+    best = max(share for share, _, _ in fits)
+    close = sorted((fit for fit in fits if fit[0] > best - 0.2), key=lambda fit: fit[1])
+    if len(close) > 1 and close[1][1] - close[0][1] <= 0.01:
+        return None                     # as good in two encodings: no guess
+    return close[0][2]
 
 
-def _decode_text(raw: bytes, head: bytes) -> tuple[str, dict]:
-    """The file's text, and what the result says about its encoding (nothing for UTF-8 and UTF-16)."""
+_ASCII = bytes(range(128))
+
+
+def _decoded(raw: bytes, head: bytes) -> tuple[str, dict, str | None]:
+    """The file's text, what the result says about its encoding (nothing for UTF-8 and UTF-16), and the codec that
+    reads every byte of it: "utf-8", "utf-16", a legacy one, or None when some bytes are shown as U+FFFD."""
     if head.startswith(_UTF16_BOMS):
-        return raw.decode("utf-16", errors="replace"), {}
+        try:
+            return raw.decode("utf-16"), {}, "utf-16"
+        except UnicodeDecodeError:
+            return raw.decode("utf-16", errors="replace"), {}, None
     try:
-        return raw.decode("utf-8"), {}
+        return raw.decode("utf-8"), {}, "utf-8"
     except UnicodeDecodeError:
         pass
     text = raw.decode("utf-8", errors="replace")
     bad = text.count(REPLACEMENT_CHAR)
-    if sum(ord(ch) > 127 for ch in text) - bad > bad:
+    # Counted on bytes, in C (#1317 review P3: a count per character held the event loop 2 s on an 80 MB log): the
+    # non-ASCII bytes that did decode, against the bytes shown as U+FFFD (each at least one byte).
+    if len(raw.translate(None, _ASCII)) - bad > 3 * bad:
         # Mostly valid UTF-8 (a cut log, a pasted fragment): a stray byte doesn't send the file through a legacy codec.
-        return text, {"note": f"{bad} byte(s) that aren't valid UTF-8 are shown as U+FFFD."}
+        return text, {"note": f"{bad} byte(s) that aren't valid UTF-8 are shown as U+FFFD."}, None
     encoding = _legacy_encoding(raw)
     if encoding is None:
         return text, {"note": "This file isn't valid UTF-8 and its encoding couldn't be told for sure: it is shown as "
-                              "UTF-8 with U+FFFD for the bytes that don't fit, and may use another encoding."}
-    return raw.decode(encoding, errors="replace"), {"encoding": _LEGACY_NAME[encoding]}
+                              "UTF-8 with U+FFFD for the bytes that don't fit, and may use another encoding."}, None
+    try:
+        return raw.decode(encoding), {"encoding": _LEGACY_NAME[encoding]}, _writing_codec(raw, encoding)
+    except UnicodeDecodeError:
+        return raw.decode(encoding, errors="replace"), {"encoding": _LEGACY_NAME[encoding]}, None
+
+
+def _writing_codec(raw: bytes, encoding: str) -> str:
+    """The codec an edit writes a legacy file back in: GBK for a file that is all GBK (what GBK-only readers take; GB18030
+    would write a character GBK lacks as four bytes those readers misread), else the codec it was read with."""
+    if encoding == "gb18030":
+        try:
+            raw.decode("gbk")
+            return "gbk"
+        except UnicodeDecodeError:
+            pass
+    return encoding
+
+
+def _decode_text(raw: bytes, head: bytes) -> tuple[str, dict]:
+    """The file's text, and what the result says about its encoding (nothing for UTF-8 and UTF-16)."""
+    text, about, _ = _decoded(raw, head)
+    return text, about
+
+
+class NotWritable(Exception):
+    """#1317 review P1: an edit or overwrite that would change bytes it wasn't asked to (a legacy file's encoding, bytes
+    no codec reads) or that the file's encoding can't hold. Nothing is written."""
+
+
+def _as_written(text: str, codec: str, rel: str, name: str) -> bytes:
+    try:
+        return text.encode(codec)
+    except UnicodeEncodeError as exc:
+        chars = "".join(dict.fromkeys(exc.object[exc.start:exc.end]))[:20]
+        raise NotWritable(f"{rel} is {name}, which can't hold {chars!r}; nothing was changed. Use characters {name} "
+                          "has, or convert the file to UTF-8 first (for example with iconv in run_command).") from None
+
+
+def _existing_codec(raw: bytes, rel: str) -> tuple[str, dict]:
+    """The codec an edit of a file holding `raw` writes it back in, and what the result says about it; NotWritable when
+    some of its bytes no codec here reads (they would come back as U+FFFD). #1317 review P1: as Claude Code keeps a
+    file's encoding when it edits it, an edit never turns a GBK file into UTF-8 with U+FFFD."""
+    _, about, codec = _decoded(raw, raw[:_SNIFF_BYTES])
+    if codec is None:
+        raise NotWritable(f"{rel} has bytes that aren't valid in its encoding (or its encoding couldn't be told), so "
+                          "editing it would replace them with U+FFFD; nothing was changed. Use a command (for example "
+                          "iconv or sed in run_command) for this file.")
+    return codec, about
 
 
 def _image_payload(data: bytes, kind: str) -> tuple[bytes, str, tuple[int, int], tuple[int, int], bool]:
@@ -1053,14 +1121,29 @@ class WriteFileExecutor:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot create folder {_rel(path.parent, root)}: {exc}"}
+        # #1317 review P1: overwriting a legacy-encoded file keeps its encoding, as Claude Code's Write keeps an existing
+        # file's; one that can't hold the new text is refused. A new file, or one that isn't legacy-encoded, is UTF-8.
+        codec, about = "utf-8", {}
+        try:
+            old_raw = _read_inside(pin, path) if os.path.isfile(path) else None
+        except (PathEscape, SecretFile, OSError):
+            old_raw = None                  # the write's own checks below answer for it
+        if old_raw:
+            _, old_about, old_codec = _decoded(old_raw, old_raw[:_SNIFF_BYTES])
+            if old_codec not in (None, "utf-8"):
+                codec, about = old_codec, old_about
+        try:
+            data = _as_written(content, codec, _rel(path, root), about.get("encoding", codec))
+        except NotWritable as exc:
+            return {"ok": False, "error": str(exc)}
         artifact = _snapshot_write(root, path, content)
         try:
-            _write_inside(pin, path, content, approved, walk, other_app)
+            _write_inside(pin, path, content, approved, walk, other_app, encoding=codec)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot write {_rel(path, root)}: {exc}"}
-        return {"ok": True, "path": _rel(path, root), "bytes": len(content.encode("utf-8")),
+        return {"ok": True, "path": _rel(path, root), "bytes": len(data), **about,
                 **({"artifact": artifact} if artifact else {})}
 
 
@@ -1097,11 +1180,15 @@ class EditFileExecutor:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_rel(path, root)}"}
         try:
-            text = _read_inside(pin, path)
+            raw = _read_inside(pin, path)
+            codec, about = _existing_codec(raw, _rel(path, root))
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
+        except NotWritable as exc:
+            return {"ok": False, "error": str(exc)}
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
+        text = raw.decode(codec)
         hits = text.count(old)
         if hits == 0:
             return {"ok": False, "error": f"'old_string' does not appear in {_rel(path, root)}"}
@@ -1111,6 +1198,10 @@ class EditFileExecutor:
                              "give a longer, unique snippet so the right one is edited"}
         updated = text.replace(old, new, 1)
         line = text[:text.index(old)].count("\n") + 1      # v0.1.66: the step list numbers the edit's diff from here
+        try:
+            _as_written(updated, codec, _rel(path, root), about.get("encoding", codec))
+        except NotWritable as exc:
+            return {"ok": False, "error": str(exc)}
         try:
             # #1131 max review: the write's final check before anything is saved or snapshotted
             resolve_in_workspace(str(path), pin.path, for_write=True, pin=pin, run_later_ok=approved, walk_root=walk,
@@ -1123,12 +1214,13 @@ class EditFileExecutor:
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         artifact = _snapshot_write(root, path, updated)
         try:
-            _write_inside(pin, path, updated, approved, walk, other_app)
+            _write_inside(pin, path, updated, approved, walk, other_app, encoding=codec)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot write {_rel(path, root)}: {exc}"}
-        return {"ok": True, "path": _rel(path, root), "line": line, **({"artifact": artifact} if artifact else {})}
+        return {"ok": True, "path": _rel(path, root), "line": line, **about,
+                **({"artifact": artifact} if artifact else {})}
 
 
 # 0.1.63 D1: why a file was not attached, by file_reader's refusal code.

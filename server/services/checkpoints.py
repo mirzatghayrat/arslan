@@ -1179,8 +1179,10 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
         "excluded": sorted({name for entry in roots for name in entry["excluded"]}),
         "overlap": data["overlap"],
         "later": [rid for rid, _ in later],
-        # #1258: how many of them ran in another conversation (a scheduled task's included), which the sheet names.
-        "later_elsewhere": sum(1 for _, other in later if other.get("conversation_id") != data.get("conversation_id")),
+        # #1258: how many of them ran in another conversation (a scheduled task's included), which the sheet names. A run
+        # with no conversation recorded isn't known to share this one, so it counts as elsewhere (#1317 review P3).
+        "later_elsewhere": sum(1 for _, other in later if other.get("conversation_id") is None
+                               or other.get("conversation_id") != data.get("conversation_id")),
         "running": run_id in _live,
         "restored_at": data.get("restored_at"),
         "expires_at": datetime.fromtimestamp(data["created_at"] + KEEP_S, timezone.utc)

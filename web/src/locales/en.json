@@ -910,7 +910,7 @@
   },
   "runcmd": {
     "sandboxOutsideLabel": "Run this outside the sandbox?",
-    "sandboxOutsideNote": "Commands normally write only inside Arslan's working folder and can't read protected files. This one asks to run without those limits. If it already tried in the sandbox, it starts again from the beginning, and whatever it already did stays. Undo can't put back what it changes outside the working folder.",
+    "sandboxOutsideNote": "Commands normally write only inside Arslan's working folder and can't read protected files. This one asks to run without those limits. If it already tried in the sandbox, it starts again from the beginning, and whatever it already did stays. Undo can't put back what it changes outside the folders Arslan saves for this turn.",
     "runOutside": "Run outside the sandbox",
     "label": "Run this command?",
     "run": "Run",
