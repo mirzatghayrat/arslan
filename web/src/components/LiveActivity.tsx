@@ -7,6 +7,7 @@ import { fromSteps, stepWords, type ProcessEntry } from '../lib/process';
 import { fmtSpan, sandboxStopped } from '../lib/stepKinds';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import type { ToolStep } from '../api/client.types';
+import type { useArslanStore } from '../stores/arslanStore';
 
 /** Finished lines the window shows under the top row (board New-4); older ones roll up under the fade. */
 export const LIVE_LINES = 3;
@@ -18,6 +19,19 @@ export const WAIT_LINES = 2;
 export const LONG_QUIET_MS = 60_000;
 
 const LINE_PX = 28;
+
+type CardLists = Pick<ReturnType<typeof useArslanStore.getState>, 'pendingCommands' | 'pendingWorkspaceWrites'
+  | 'pendingSchedules' | 'pendingActions' | 'pendingCapabilities' | 'pendingEnrollNodes'>;
+
+/** When the oldest card the running turn waits on arrived (board Combined-1); null when none waits. A background job's
+ *  card (`background`, every kind) is not this turn's. */
+export function turnWaitingSince(s: CardLists): number | null {
+  return [...s.pendingCommands, ...s.pendingWorkspaceWrites, ...s.pendingSchedules, ...s.pendingActions,
+    ...s.pendingCapabilities, ...s.pendingEnrollNodes]
+    .map((p) => ({ at: p.firstAt ?? p.receivedAt, background: (p as { background?: boolean }).background }))
+    .filter((p) => !p.background && typeof p.at === 'number')
+    .reduce<number | null>((a, p) => (a == null || p.at! < a ? p.at! : a), null);
+}
 
 /** The 3x3 dot matrix that pulses while a turn runs (still under reduced motion). */
 function Dots({ still }: { still: boolean }) {
@@ -85,6 +99,8 @@ export default function LiveActivity({
     const iv = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(iv);
   }, []);
+  // Each wait starts folded: "前面 N 步" opened for one card stays shut for the next.
+  useEffect(() => { setUnfolded(false); }, [waitingSince]);
   const entries = fromSteps(steps);
   // v0.1.66: a turn that keeps a plan shows the plan card, its item in progress open with its latest steps.
   const plan = planView(entries);

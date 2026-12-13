@@ -35,7 +35,7 @@ import SFSymbol from './SFSymbol';
 import { SpawnAvatar } from './SpawnAvatar';
 import MessageBody, { HtmlDocCard } from './MessageBody';
 import CopyButton from './CopyButton';
-import LiveActivity from './LiveActivity';
+import LiveActivity, { turnWaitingSince } from './LiveActivity';
 import ReplyArtifacts from './reply/ReplyArtifacts';
 import ReplyFooter from './reply/ReplyFooter';
 import { COMPOSER_INSERT_EVENT } from './workbench/Reader';
@@ -93,10 +93,7 @@ function TurnActivity({ steps, startedAt }: { steps: ToolStep[]; startedAt: numb
   const quietSince = useArslanStore((s) => s.lastStepAt);
   // v0.1.66 reply area (board Combined-1): a card this turn waits on turns the top row into "等你确认 · 已等 N 秒". A
   // background job's card is not this turn's.
-  const waitingSince = useArslanStore((s) => [...s.pendingCommands, ...s.pendingWorkspaceWrites, ...s.pendingSchedules,
-    ...s.pendingActions, ...s.pendingCapabilities, ...s.pendingEnrollNodes]
-    .filter((p) => !(p as { background?: boolean }).background && typeof p.receivedAt === 'number')
-    .reduce<number | null>((a, p) => (a == null || p.receivedAt! < a ? p.receivedAt! : a), null));
+  const waitingSince = useArslanStore(turnWaitingSince);
   return <LiveActivity steps={steps} startedAt={startedAt} quietSince={quietSince} waitingSince={waitingSince} />;
 }
 

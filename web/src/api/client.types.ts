@@ -887,7 +887,7 @@ export type ArslanServerMessage =
   | { type: "suggest_create"; draft: SuggestDraft; task_brief?: string | null; overlaps?: OverlapInfo | null }
   | { type: "propose_invite"; spawn_id: number; reason: string }
   | ({ type: "propose_run_command"; call_id: string; command?: string; argv?: string[]; pretty: string; reason?: string; remote_host?: string; fingerprints?: string[]; background?: boolean; sandbox?: "outside"; why?: string; rule?: string; rules?: string[]; summary?: unknown; unreadable?: string; delete_mode?: string; delete_targets?: string[]; network?: boolean; unsandboxed?: boolean } & CardV2Fields)
-  | { type: "propose_enroll_node"; call_id: string; name: string; host: string; user: string; fingerprints: string[] }
+  | { type: "propose_enroll_node"; call_id: string; name: string; host: string; user: string; fingerprints: string[]; background?: boolean }
   | ({ type: "propose_workspace_write"; call_id: string; workspace: string; action: string; path: string; background?: boolean;
       /** #1266: it replaces this file where undo can't put it back (the card says so). */
       no_undo?: boolean } & CardV2Fields)

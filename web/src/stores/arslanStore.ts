@@ -15,18 +15,20 @@ const _arrived = () => ({ receivedAt: Date.now(), seq: ++_cardSeq });
 /** A card waiting on the user in this window, by kind (0.1.61 §A4). Each kind is a list, oldest first, keyed by `callId`: a
  *  second card of a kind (a window's own run-command card and a job's) waits behind the first and never replaces it. */
 export type PendingCommand = { callId: string; pretty: string; reason: string; remoteHost: string; fingerprints: string[]; background?: boolean;
-  sandbox?: "outside"; why?: string; rule?: string; rules?: string[]; summary?: CommandSummary; unreadable?: string; deleteMode?: string; deleteTargets?: string[]; network?: boolean; unsandboxed?: boolean; receivedAt?: number;
+  sandbox?: "outside"; why?: string; rule?: string; rules?: string[]; summary?: CommandSummary; unreadable?: string; deleteMode?: string; deleteTargets?: string[]; network?: boolean; unsandboxed?: boolean; receivedAt?: number; firstAt?: number;
   seq?: number } & CardV2;
-export type PendingEnrollNode = { callId: string; name: string; host: string; user: string; fingerprints: string[]; receivedAt?: number; seq?: number };
+export type PendingEnrollNode = { callId: string; name: string; host: string; user: string; fingerprints: string[]; receivedAt?: number; firstAt?: number; seq?: number;
+  /** A background job's card (approvals adds `background` to every frame it opens): not the running turn's wait. */
+  background?: boolean };
 export type PendingWorkspaceWrite = { callId: string; workspace: string; action: string; path: string; background?: boolean;
   /** #1266: it replaces this file where undo can't put it back. */
-  noUndo?: boolean; receivedAt?: number; seq?: number } & CardV2;
-export type PendingSchedule = { callId: string; name: string; when: string; prompt?: string; background?: boolean; receivedAt?: number; seq?: number } & CardV2;
-export type PendingCapability = { callId: string; receivedAt?: number; seq?: number }
+  noUndo?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
+export type PendingSchedule = { callId: string; name: string; when: string; prompt?: string; background?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
+export type PendingCapability = { callId: string; receivedAt?: number; firstAt?: number; seq?: number }
   & (import("../api/client.types").CapabilityCard | import("../api/client.types").AuthoredSkillCard
      | import("../api/client.types").MemoryImportCard);
 export type PendingAction = { callId: string; kind: ActionKind | (string & {}); target: string; detail: string; background?: boolean;
-  receivedAt?: number; seq?: number } & CardV2;
+  receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
 /** How a card's own apply stands in this window (0.1.61 §A4, fix round 3): an enrolment calls the REST API from the card and
  *  takes a while. It is kept here by call id, not in the card, because the card is remounted when the person pages away and back: while
  *  the apply is in flight that card's buttons stay off (never a second apply) though paging and the other cards stay available, and a
@@ -220,7 +222,22 @@ const CARD_LISTS = ["pendingCommands", "pendingEnrollNodes", "pendingWorkspaceWr
 type CardLists = Pick<ArslanState, typeof CARD_LISTS[number]>;
 
 /** The list with `card` added at the end — the newest — replacing the card of the same call id if it is sent again. */
-function _added<T extends { callId: string }>(list: T[], card: T): T[] {
+/** v0.1.66 reply area: when each card id first arrived (`firstAt`). A card replayed to a socket that re-attaches keeps
+ *  it, so "已等 N 秒" does not start again at 0; its countdown still restarts from `receivedAt`, as before. Bounded: the
+ *  oldest ids are forgotten. */
+const _firstSeen = new Map<string, number>();
+const FIRST_SEEN_MAX = 500;
+
+function _added<T extends { callId: string; receivedAt?: number; firstAt?: number }>(list: T[], card: T): T[] {
+  if (typeof card.receivedAt === "number") {
+    let first = _firstSeen.get(card.callId);
+    if (first === undefined) {
+      first = card.receivedAt;
+      _firstSeen.set(card.callId, first);
+      if (_firstSeen.size > FIRST_SEEN_MAX) _firstSeen.delete(_firstSeen.keys().next().value!);
+    }
+    card = { ...card, firstAt: first };
+  }
   return [...list.filter((c) => c.callId !== card.callId), card];
 }
 
@@ -913,7 +930,8 @@ function makeActions(set: SetState, get: GetState) {
           if (state.cardApply[frame.call_id]?.hidden) break;
           set({ pendingEnrollNodes: _added(state.pendingEnrollNodes, { callId: frame.call_id, name: frame.name,
                                      host: frame.host, user: frame.user,
-                                     fingerprints: frame.fingerprints || [], ..._arrived() }) });
+                                     fingerprints: frame.fingerprints || [], background: frame.background === true,
+                                     ..._arrived() }) });
           break;
         case "propose_schedule":
           set({ pendingSchedules: _added(state.pendingSchedules, { callId: frame.call_id, name: frame.name,

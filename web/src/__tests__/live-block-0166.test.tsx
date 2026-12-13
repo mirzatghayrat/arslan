@@ -12,7 +12,7 @@ vi.mock("react-i18next", () => ({
     i18n: { resolvedLanguage: "en", language: "en" } }),
 }));
 
-import LiveActivity, { LIVE_LINES } from "../components/LiveActivity";
+import LiveActivity, { LIVE_LINES, turnWaitingSince } from "../components/LiveActivity";
 import ReplyFooter from "../components/reply/ReplyFooter";
 import StepPill from "../components/reply/StepPill";
 import { StepSlotContext, type StepSlotInfo } from "../components/reply/stepSlot";
@@ -148,3 +148,37 @@ describe("the running block while a card waits (合 1)", () => {
   });
 });
 
+describe("which cards the running turn waits on (review of #1338)", () => {
+  const store = () => useArslanStore.getState();
+  const enroll = (call_id: string, background?: boolean) => ({ type: "propose_enroll_node", call_id, name: "n", host: "h",
+    user: "u", fingerprints: ["f"], ...(background ? { background: true } : {}) });
+
+  it("a background job's enroll card is not this turn's wait; the window's own is", () => {
+    act(() => store().handleFrame(enroll("job-1", true) as never));
+    expect(store().pendingEnrollNodes[0].background).toBe(true);
+    expect(turnWaitingSince(store())).toBeNull();
+    act(() => store().handleFrame(enroll("own-1") as never));
+    expect(turnWaitingSince(store())).toBe(store().pendingEnrollNodes.find((c) => c.callId === "own-1")!.firstAt);
+  });
+
+  it("a card replayed after a reconnect keeps its first arrival, so the wait does not restart at 0", () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    act(() => store().handleFrame(enroll("replayed-1") as never));
+    now += 40_000;
+    act(() => store().handleFrame(enroll("replayed-1") as never));
+    expect(store().pendingEnrollNodes).toHaveLength(1);
+    expect(turnWaitingSince(store())).toBe(1_000_000);
+    expect(store().pendingEnrollNodes[0].receivedAt).toBe(1_040_000);          // its countdown restarts, as before
+  });
+
+  it("each wait starts folded again", () => {
+    const steps = [...done(4), step("run_command", "running")];
+    const { rerender } = render(<LiveActivity steps={steps} startedAt={Date.now()} waitingSince={1} />);
+    fireEvent.click(screen.getByTestId("live-earlier"));
+    expect(screen.queryByTestId("live-earlier")).toBeNull();
+    rerender(<LiveActivity steps={steps} startedAt={Date.now()} waitingSince={null} />);
+    rerender(<LiveActivity steps={steps} startedAt={Date.now()} waitingSince={2} />);
+    expect(screen.getByTestId("live-earlier")).toBeTruthy();
+  });
+});
