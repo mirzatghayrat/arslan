@@ -12,7 +12,7 @@ import pytest
 from server.registry import file_tools
 from tests.server.test_file_tools import ws  # noqa: F401  (the fixture)
 
-REPLACEMENT = "�"
+REPLACEMENT = "\ufffd"
 
 MINUTES_ZH = "会议纪要：明天下午三点在三楼会议室讨论项目进度，请大家准时参加。我们需要确认预算和时间表。\n"
 MINUTES_TW = "會議紀要：明天下午三點在三樓會議室討論專案進度，請大家準時參加。\n"
@@ -59,17 +59,18 @@ async def test_utf8_and_ascii_read_as_before_with_no_encoding_named(ws, data):  
 async def test_a_utf8_file_with_one_bad_byte_stays_utf8(ws):  # noqa: F811
     # A cut log or a pasted fragment: one invalid byte must not send the whole file through a legacy codec.
     (ws / "log.txt").write_bytes(MINUTES_ZH.encode("utf-8") + b"\xff" + MINUTES_ZH.encode("utf-8"))
+    # It is shown as a fixed marker (never U+FFFD, which edit_file couldn't write back), the same on every read.
     result = await read("log.txt")
-    assert result["ok"] and result["content"] == MINUTES_ZH + REPLACEMENT + MINUTES_ZH
-    assert "encoding" not in result and "UTF-8" in result["note"]
+    assert result["ok"] and result["content"] == MINUTES_ZH + "⟨0xFF⟩" + MINUTES_ZH
+    assert "encoding" not in result and "UTF-8" in result["note"] and "⟨0x" in result["note"]
 
 
 async def test_an_unclear_guess_keeps_utf8_and_says_so(ws):  # noqa: F811
     # Eight bytes that are as good GBK as they are EUC-KR: no guess is shown as the file's text.
     (ws / "short.txt").write_bytes("회의록: 내일".encode("euc_kr"))
     result = await read("short.txt")
-    assert result["ok"] and REPLACEMENT in result["content"] and "encoding" not in result
-    assert "another encoding" in result["note"]
+    assert result["ok"] and "⟨0x" in result["content"] and REPLACEMENT not in result["content"]
+    assert "encoding" not in result and "another encoding" in result["note"]
 
 
 async def test_a_page_of_a_legacy_file_is_decoded_too(ws):  # noqa: F811
@@ -141,12 +142,40 @@ async def test_an_edit_the_encoding_cant_hold_is_refused_and_changes_nothing(ws)
     assert (ws / "conf.ini").read_bytes() == data
 
 
-async def test_an_edit_of_a_file_whose_bytes_cant_all_be_read_is_refused(ws):  # noqa: F811
-    # A stray byte would come back as U+FFFD: the edit is refused rather than lose it.
-    data = MINUTES_ZH.encode("utf-8") + b"\xff" + b"port = 8080\n"
-    (ws / "log.txt").write_bytes(data)
-    result = await edit("log.txt", "port = 8080", "port = 9090")
-    assert not result["ok"] and (ws / "log.txt").read_bytes() == data
+@pytest.mark.parametrize("data", [
+    MINUTES_ZH.encode("utf-8") + "Caf\u00e9".encode("latin-1") + b"\nport = 8080\n",   # UTF-8 with a stray Latin-1 byte
+    "\u041f\u0440\u043e\u0442\u043e\u043a\u043e\u043b: \u0437\u0430\u0432\u0442\u0440\u0430.\nport = 8080\n".encode("cp1251"),
+    b"head \x81\xfe\x9f\xff tail\nport = 8080\n\xc3\x28 end\n",                     # a few random high bytes
+], ids=["utf8-stray-latin1", "cp1251", "random-high-bytes"])
+async def test_an_edit_keeps_every_byte_it_cant_read(ws, data):  # noqa: F811
+    # #1317 review round 2: such a file is edited, not refused, and every byte outside the edit comes back as it was.
+    (ws / "f.txt").write_bytes(data)
+    result = await edit("f.txt", "port = 8080", "port = 9090")
+    assert result["ok"], result
+    assert (ws / "f.txt").read_bytes() == data.replace(b"port = 8080", b"port = 9090")
+
+
+async def test_an_old_string_holding_a_marker_matches_and_the_byte_stays(ws):  # noqa: F811
+    data = "\u540d\u524d = Caf".encode("utf-8") + b"\xe9 latte\nport = 8080\n"   # one Latin-1 byte in UTF-8 text
+    (ws / "f.txt").write_bytes(data)
+    shown = (await read("f.txt"))["content"]
+    assert "Caf\u27e80xE9\u27e9 latte" in shown and shown == (await read("f.txt"))["content"]      # stable
+    result = await edit("f.txt", "Caf\u27e80xE9\u27e9 latte", "Caf\u27e80xE9\u27e9 au lait")
+    assert result["ok"], result
+    assert (ws / "f.txt").read_bytes() == data.replace(b" latte", b" au lait")
+    cut = await edit("f.txt", "Caf\u27e80xE", "x")             # half a marker is no match for a byte
+    assert not cut["ok"] and (ws / "f.txt").read_bytes() == data.replace(b" latte", b" au lait")
+
+
+@pytest.mark.parametrize("bom, codec", [(b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"), (b"", "utf-16-le"),
+                                        (b"", "utf-16-be")], ids=["le-bom", "be-bom", "le-no-bom", "be-no-bom"])
+async def test_a_utf16_file_is_edited_in_its_own_byte_order(ws, bom, codec):  # noqa: F811
+    text = "name = sample\nport = 8080\nend\n"
+    (ws / "f.txt").write_bytes(bom + text.encode(codec))
+    assert (await read("f.txt"))["content"] == text
+    result = await edit("f.txt", "port = 8080", "port = 9090")
+    assert result["ok"], result
+    assert (ws / "f.txt").read_bytes() == bom + text.replace("8080", "9090").encode(codec)
 
 
 async def test_an_edit_of_a_utf8_file_is_unchanged(ws):  # noqa: F811
@@ -175,5 +204,5 @@ def test_a_large_mostly_utf8_file_is_told_quickly():
     raw = ("日志 line ok\n" * 2_000_000).encode("utf-8") + b"\xff"        # about 32 MB
     start = time.perf_counter()
     text, about = file_tools._decode_text(raw, raw[:8192])
-    assert "encoding" not in about and text.endswith("�")
+    assert "encoding" not in about and text.endswith("\u27e80xFF\u27e9")
     assert time.perf_counter() - start < 0.5                   # the per-character count took about 0.9 s
