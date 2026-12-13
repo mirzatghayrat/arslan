@@ -290,6 +290,7 @@ _TAKES_THE_TRASH = re.compile(r"\b(?:trash_paths|closed_to_reads|close_trash|tra
 #: the Trash from where the profile does ("takes"), or why it needn't (SECURITY.md names what isn't held).
 _USERS = {
     "registry/executors.py": "takes",                       # move_report's denied folders (`closed_to_reads`)
+    "registry/hands_tools.py": "takes",                     # desktop_open refuses what reads close (#1138)
     "services/project_verify.py": "takes",                  # verify refuses a Trash, and its copy leaves one out
     "services/capability_sandbox.py": "takes",              # the MCP profile (`close_trash`)
     "registry/file_tools.py": "attach_file refuses dot-folders (`file_reader._hidden`), the Trash among them",

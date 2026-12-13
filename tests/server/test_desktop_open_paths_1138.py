@@ -16,6 +16,15 @@ Now:
 - the app is a name taken from the system Applications folders, and `open` gets that bundle's path;
 - the card names the folder; the path is judged again after the card and `open` gets the checked, resolved path.
 
+Redesign after max round 2 (3eaa0cb52), on allow-lists rather than lists of what runs: `app="Finder"` handed a file to
+its default app, so `.term`, `.jar` or a `notes.txt` with an OpenWith attribute ran in Terminal or Java; and the alias
+check read a FIFO on the event loop. Now:
+- the file is a regular, non-executable file of a plain document or media type (`_OPENABLE`), checked off the event
+  loop through a descriptor opened with no link and non-blocking; anything else is refused;
+- the app is taken by location only from /Applications(/Utilities) and /System/Applications(/Utilities) (a link only
+  when it resolves under /System, as Safari's does), never CoreServices (Finder, JavaLauncher), never ~/Applications,
+  never an app that runs commands, and `open` always gets `-a <bundle>`.
+
 Hands is faked; `open` is recorded, never run.
 """
 from __future__ import annotations
@@ -23,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import os
 import plistlib
+import sys
 from pathlib import Path
 
 import pytest
@@ -69,11 +79,14 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     apps = tmp_path / "Applications"
     apps.mkdir()
-    for name, bid in (("TextEdit", "com.apple.TextEdit"), ("Finder", "com.apple.finder"),
-                      ("Terminal", "com.apple.Terminal")):
+    for name, bid in (("TextEdit", "com.apple.TextEdit"), ("Terminal", "com.apple.Terminal")):
         _bundle(apps, name, bid)
+    core = tmp_path / "CoreServices"                    # where Finder and JavaLauncher live: never opened with
+    core.mkdir()
+    for name, bid in (("Finder", "com.apple.finder"), ("JavaLauncher", "com.apple.JavaLauncher")):
+        _bundle(core, name, bid)
     monkeypatch.setattr(hands_service, "_OPEN_APP_DIRS", (str(apps),))
-    monkeypatch.setattr(hands_service, "_APP_DIRS", (str(apps),))
+    monkeypatch.setattr(hands_service, "_APP_DIRS", (str(apps), str(core)))
     hands_service.app_identity.cache_clear()
     state = {"workspace": work}
 
@@ -209,6 +222,30 @@ async def test_outside_an_absent_file_is_told_only_after_the_card(home, hands, a
     assert told["code"] == "no_such_file" and len(seen) == 3 and opener == [], told
 
 
+@pytest.mark.parametrize("kind", ["folder.pdf", "run.pdf", "gone.pdf"])
+async def test_outside_nothing_on_disk_is_looked_at_before_the_card(home, hands, asks, in_job, opener, kind):
+    """Round 2's surviving mutation (looking at the disk before the card for an outside path): a folder, an
+    executable and an absent file of a plain type's name all get the card, and the same "declined"."""
+    movies = home["home"] / "Movies"
+    if kind == "folder.pdf":
+        (movies / kind).mkdir()
+    elif kind == "run.pdf":
+        (movies / kind).write_text("x")
+        (movies / kind).chmod(0o755)
+    seen, answer = asks
+    answer["value"] = False
+    result = await _open(f"~/Movies/{kind}")
+    assert result["code"] == "declined" and len(seen) == 1 and opener == [], result
+
+
+async def test_an_outside_yes_promises_nothing_beyond_this_open(home, hands, asks, in_job, opener):
+    """Round 2 P3: a once-only yes keeps no grant, so the card doesn't promise looking or acting afterwards."""
+    seen, _ = asks
+    assert (await _open("~/Movies/clip.txt"))["ok"]
+    words = str(seen[0])
+    assert "then look, click" not in words and "keeps no grant" in words, words
+
+
 # ── swaps while the card waits ────────────────────────────────────────────────
 
 
@@ -235,56 +272,70 @@ async def test_a_file_swapped_for_a_link_inside_the_workspace_while_the_card_wai
     assert result["code"] == "path_refused" and opener == [], result
 
 
-# ── nothing that runs (P1) ────────────────────────────────────────────────────
+# ── only plain documents and media (redesign: an allow-list) ─────────────────
+
+#: Each refused by type, whatever app is named: what macOS runs or follows (round 1), what Finder's default handlers
+#: run (round 2: Terminal's `.term`, Java's `.jar`/`.class`/`.jnlp`, Cursor's `.code-workspace`, the `*loc` pointers),
+#: and what runs code inside the app (`.html`/`.svg` scripts, `.doc`/`.docm` macros), and a name with no type.
+REFUSED_TYPES = ["x.command", "x.terminal", "x.tool", "x.term", "x.jar", "x.class", "x.jnlp", "x.code-workspace",
+                 "x.webloc", "x.fileloc", "x.inetloc", "x.vncloc", "x.mailloc", "x.afploc", "x.ftploc", "x.newsloc",
+                 "x.atloc", "x.nslloc", "x.html", "x.svg", "x.doc", "x.docm", "x.xlsm", "x.workflow", "x.pkg",
+                 "x.mobileconfig", "x.sh", "x.py", "runme", "pointer", "x.unknownext"]
 
 
-def _make(home, kind: str) -> Path:
-    work = home["work"]
-    if kind == "command":
-        path = work / "x.command"
-        path.write_text("echo hi\n")
-    elif kind == "terminal":
-        path = work / "x.terminal"
-        path.write_text("<plist/>\n")
-    elif kind == "webloc":
-        path = work / "x.webloc"
-        path.write_text("<plist/>\n")
-    elif kind == "fileloc":
-        path = work / "x.fileloc"
-        path.write_text("<plist/>\n")
-    elif kind == "app":
-        path = _bundle(work, "Planted", "com.example.planted")
-    elif kind == "bundle-no-suffix":
-        path = _bundle(work, "Planted", "com.example.planted").rename(work / "Planted")
-    elif kind == "workflow":
-        path = work / "x.workflow"
-        (path / "Contents").mkdir(parents=True)
-    elif kind == "executable":
-        path = work / "runme"
-        path.write_text("#!/bin/sh\necho hi\n")
-        path.chmod(0o755)
-    else:                                                        # alias
-        path = work / "pointer"
-        path.write_bytes(b"book\x00\x00\x00\x00mark" + b"\x00" * 32)
-    return path
-
-
-@pytest.mark.parametrize("kind", ["command", "terminal", "webloc", "fileloc", "app", "bundle-no-suffix", "workflow",
-                                  "executable", "alias"])
-@pytest.mark.parametrize("app", ["TextEdit", "Finder"])
-async def test_a_file_macos_runs_when_opened_is_refused(home, hands, asks, in_job, opener, kind, app):
+@pytest.mark.parametrize("name", REFUSED_TYPES)
+async def test_a_file_not_of_a_plain_document_type_is_refused_before_any_card(home, hands, asks, in_job, opener, name):
+    path = home["work"] / name
+    path.write_text("x\n")
     seen, _ = asks
-    result = await _open(_make(home, kind), app)
-    assert result["ok"] is False and result["code"] == "runs_code", result
+    result = await _open(path)
+    assert result["ok"] is False and result["code"] == "not_openable", result
     assert opener == [] and seen == []
 
 
-async def test_a_file_named_to_run_outside_the_readable_folders_is_refused_before_its_card(home, hands, asks, in_job,
-                                                                                          opener):
-    (home["home"] / "Movies" / "x.command").write_text("echo hi\n")
+@pytest.mark.parametrize("name", ["a.txt", "a.md", "a.pdf", "a.png", "a.jpg", "a.heic", "a.mp3", "a.mov", "a.mp4",
+                                  "a.docx", "a.xlsx", "a.pptx", "a.pages", "a.numbers", "a.csv", "a.rtf"])
+async def test_a_plain_document_opens(home, hands, asks, in_job, opener, name):
+    (home["work"] / name).write_bytes(b"x")
+    result = await _open(home["work"] / name)
+    assert result["ok"], result
+    assert opener[-1][-1] == str(home["work"] / name)
+
+
+def _odd(home, kind: str) -> Path:
+    work = home["work"]
+    if kind == "folder":
+        path = work / "Folder.txt"
+        path.mkdir()
+    elif kind == "bundle":
+        path = _bundle(work, "Planted", "com.example.planted").rename(work / "Planted.pdf")
+    elif kind == "executable":
+        path = work / "run.txt"
+        path.write_text("#!/bin/sh\necho hi\n")
+        path.chmod(0o744)
+    else:                                                        # fifo
+        path = work / "pipe.txt"
+        os.mkfifo(path)
+    return path
+
+
+@pytest.mark.parametrize("kind", ["folder", "bundle", "executable", "fifo"])
+async def test_only_a_regular_file_with_no_execute_bit_opens(home, hands, asks, in_job, opener, kind):
+    """A plain type's name on something else: a folder or bundle (LaunchServices opens a bundle as what it is), a file
+    with an execute bit (opened, it runs in Terminal), a FIFO (round 2 P2: read on the event loop, it hung the whole
+    server until a writer came; it is now opened non-blocking, off the loop)."""
+    path = _odd(home, kind)
     seen, _ = asks
-    result = await _open("~/Movies/x.command")
-    assert result["code"] == "runs_code" and opener == [] and seen == []
+    try:
+        result = await asyncio.wait_for(_open(path), 5)
+    finally:
+        if kind == "fifo":                                       # free a reader a mutation left waiting
+            try:
+                os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+    assert result["ok"] is False and result["code"] == "not_openable", result
+    assert opener == [] and seen == []
 
 
 async def test_a_file_made_executable_while_the_card_waits_is_not_opened(home, hands, in_job, opener):
@@ -295,21 +346,40 @@ async def test_a_file_made_executable_while_the_card_waits_is_not_opened(home, h
         return {"approved": True, "scope": (frame.get("options") or [None])[0], "note": "", "by": "mac"}
     with permissions.asking_with(surface):
         result = await _open(target)
-    assert result["code"] == "runs_code" and opener == [], result
+    assert result["code"] == "not_openable" and opener == [], result
 
 
-async def test_no_file_is_handed_to_an_app_that_runs_commands(home, hands, asks, in_job, opener):
+@pytest.mark.skipif(sys.platform != "darwin", reason="extended attributes as macOS's LaunchServices reads them")
+async def test_an_open_with_attribute_doesn_t_choose_the_app(home, hands, asks, in_job, opener):
+    """Round 2 P1: a sandboxed command can set `com.apple.LaunchServices.OpenWith` on a file in its folder, and
+    LaunchServices then opens it in the app named there (Terminal). `open` always gets `-a <the checked bundle>`."""
+    path = home["work"] / "notes.txt"
+    import subprocess
+    value = plistlib.dumps({"bundleidentifier": "com.apple.Terminal"}, fmt=plistlib.FMT_BINARY).hex()
+    subprocess.run(["/usr/bin/xattr", "-wx", "com.apple.LaunchServices.OpenWith", value, str(path)], check=True)
+    assert (await _open(path))["ok"]
+    assert opener == [["/usr/bin/open", "-g", "-a", str(home["apps"] / "TextEdit.app"), str(path)]]
+
+
+# ── which apps (redesign: an allow-list by location) ─────────────────────────
+
+
+@pytest.mark.parametrize("app", ["Finder", "JavaLauncher"])
+async def test_an_app_outside_the_applications_folders_is_never_used(home, hands, asks, in_job, opener, app):
+    """Round 2 P1: Finder hands a file to its default app (Terminal for `.term`), JavaLauncher runs `java -jar`."""
     seen, _ = asks
-    result = await _open(home["work"] / "notes.txt", "Terminal")
+    result = await _open(home["work"] / "notes.txt", app)
+    assert result["code"] == "app_not_found" and opener == [] and seen == [], result
+    bare = await hands_tools.DesktopOpenExecutor().execute({"app": app})
+    assert bare["code"] == "app_not_found" and opener == [], bare
+
+
+@pytest.mark.parametrize("with_file", [True, False])
+async def test_an_app_that_runs_commands_is_never_opened(home, hands, asks, in_job, opener, with_file):
+    seen, _ = asks
+    args = {"app": "Terminal", **({"path": str(home["work"] / "notes.txt")} if with_file else {})}
+    result = await hands_tools.DesktopOpenExecutor().execute(args)
     assert result["code"] == "runs_code" and opener == [] and seen == [], result
-
-
-async def test_an_app_that_runs_commands_still_opens_with_no_file(home, hands, asks, in_job, opener):
-    """Opening Terminal with nothing to run runs nothing the model chose; looking and clicking in it are Hands' own
-    click-only tier, as before."""
-    result = await hands_tools.DesktopOpenExecutor().execute({"app": "Terminal"})
-    assert result["ok"], result
-    assert opener == [["/usr/bin/open", "-g", "-a", str(home["apps"] / "Terminal.app")]]
 
 
 @pytest.mark.parametrize("app", ["~/work/Planted.app", "{work}/Planted.app", "Planted", "../Applications/TextEdit",
@@ -321,12 +391,48 @@ async def test_the_app_is_a_name_from_the_applications_folders_never_a_path(home
     assert result["code"] in ("app_not_found", "bad_request") and opener == [] and seen == [], result
 
 
+async def test_a_link_in_the_applications_folder_counts_only_into_the_system(home, hands, asks, in_job, opener,
+                                                                         tmp_path):
+    """A link to a bundle elsewhere is never followed (round 1's surviving mutation: dropping the link check)."""
+    elsewhere = _bundle(tmp_path, "Linked", "com.example.linked")
+    os.symlink(elsewhere, home["apps"] / "Linked.app")
+    assert hands_service.installed_app("Linked") is None
+    result = await hands_tools.DesktopOpenExecutor().execute({"app": "Linked"})
+    assert result["code"] == "app_not_found" and opener == [], result
+
+
+def test_the_open_folders_are_the_system_s_applications_folders_only():
+    assert hands_service._OPEN_APP_DIRS == ("/Applications", "/Applications/Utilities", "/System/Applications",
+                                            "/System/Applications/Utilities")
+
+
+def test_home_applications_is_never_used_with_the_real_folders(tmp_path, monkeypatch):
+    """Without overriding `_OPEN_APP_DIRS`: an app in ~/Applications (a user-writable folder) isn't found."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    _bundle(tmp_path / "Applications", "OnlyInHome1138", "com.example.onlyinhome")
+    assert hands_service.installed_app("OnlyInHome1138") is None
+
+
+@pytest.mark.skipif(not os.path.islink("/Applications/Safari.app"), reason="Safari isn't a link into the system here")
+def test_safari_s_link_into_the_system_is_used():
+    """Round 2 P2: /Applications/Safari.app is a root-owned link into Safari's cryptex under /System."""
+    bundle = hands_service.installed_app("Safari")
+    assert bundle is not None and str(bundle.resolve()).startswith("/System/"), bundle
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS's CoreServices")
+@pytest.mark.parametrize("app", ["Finder", "JavaLauncher", "Archive Utility", "Installer"])
+def test_core_services_apps_are_never_found_with_the_real_folders(app):
+    assert hands_service.installed_app(app) is None
+
+
 # ── what the card shows (P3-3) ────────────────────────────────────────────────
 
 
 async def test_a_name_of_only_invisible_characters_is_said_as_such(home, hands, asks, in_job, opener):
     seen, _ = asks
-    odd = home["work"] / "‮​"
+    odd = home["work"] / "‮​.txt"
     odd.write_text("x\n")
     assert (await _open(odd))["ok"]
-    assert "a file with no visible name (in ~/work) in TextEdit" in str(seen[0]), seen
+    assert "‮" not in str(seen[0]) and "(in ~/work) in TextEdit" in str(seen[0]), seen

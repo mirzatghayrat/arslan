@@ -130,10 +130,12 @@ HANDS = (
          "that brings the app to the front and does not give it back. If its window is on another "
          "desktop, looking or acting goes there by itself and comes back.",
          {"type": "object", "properties": {
-             "app": {"type": "string", "minLength": 1, "maxLength": 120, "description": "the app's name, e.g. TextEdit"},
+             "app": {"type": "string", "minLength": 1, "maxLength": 120,
+                     "description": "the name of an app in /Applications or /System/Applications, e.g. TextEdit"},
              "path": {"type": "string", "minLength": 1, "maxLength": 1000,
-                      "description": "a file or folder to open in that app (optional); outside the readable "
-                                     "folders the user is asked each time; files that run when opened are refused"}},
+                      "description": "a document to open in that app (optional): text, Markdown, RTF, CSV, PDF, an "
+                                     "image, audio, video, or an Office or iWork file; outside the readable folders "
+                                     "the user is asked each time"}},
           "required": ["app"], "additionalProperties": False},
          offered=_available,
          traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),

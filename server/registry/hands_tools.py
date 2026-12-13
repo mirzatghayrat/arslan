@@ -67,7 +67,7 @@ def _conversation_and_job() -> tuple[str | None, str | None]:
 NOT_EXECUTED = frozenset({
     # cards (`_no`) and checks in this file
     "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background",
-    "bad_request", "no_such_file", "path_refused", "runs_code", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
+    "bad_request", "no_such_file", "path_refused", "runs_code", "not_openable", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
     "too_long", "append_unreadable", "window_not_found",
     "empties_trash",                 # SMART-8: refused before any card
     # Hands' refusals before the action (server.rs, borrow.rs, visit.rs, takeover.rs, argv.rs)
@@ -1495,48 +1495,53 @@ def _path_refused(raw: str) -> dict:
                               "as ~/… or absolute). Ask the user to open it."})
 
 
-#: #1138 (max review P1): what LaunchServices RUNS (or follows to something it may run) when it opens it, whatever app
-#: `-a` names (`open -a Finder x.command` runs it in Terminal): scripts Terminal runs, bundles that launch, Automator
-#: workflows, installers and profiles, and files that point elsewhere. Refused, naming the risk: a sandboxed command
-#: writes such a file in its working folder and `desktop_open` would run it outside the sandbox with no command card.
-_RUNS_WHEN_OPENED = frozenset({
-    ".command", ".terminal", ".tool", ".app", ".workflow", ".action", ".webloc", ".fileloc", ".inetloc", ".url",
-    ".pkg", ".mpkg", ".mobileconfig", ".prefpane", ".saver", ".qlgenerator", ".appex", ".plugin", ".bundle", ".xpc",
-    ".kext", ".mdimporter"})
-#: A Finder alias's bookmark data starts with this.
-_ALIAS_MAGIC = b"book\x00\x00\x00\x00mark"
+#: #1138 (redesign after max round 2): the only file types `desktop_open` opens, an ALLOW-list of plain documents and
+#: media that macOS opens for viewing and that run no code. Round 1 listed what runs instead, and round 2 found what it
+#: missed (`.term`, `.jar`, `.code-workspace`, the `*loc` pointers, a Finder-chosen default app). Left off on purpose:
+#: `.html`/`.htm`/`.svg` (a browser runs their scripts with this Mac's files around them), `.doc`/`.xls`/`.ppt` and the
+#: macro-enabled formats (macros), packages and folders (`_check_document`). 🔴 The risk named: a sandboxed command can
+#: write any file in its working folder, and `desktop_open` hands it to an app outside the sandbox with no command card.
+_OPENABLE = frozenset({
+    ".txt", ".text", ".md", ".markdown", ".rtf", ".csv", ".tsv", ".log",
+    ".pdf",
+    ".png", ".jpg", ".jpeg", ".gif", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".webp",
+    ".mp3", ".m4a", ".aac", ".wav", ".aif", ".aiff", ".flac", ".mp4", ".m4v", ".mov",
+    ".docx", ".xlsx", ".pptx", ".pages", ".numbers", ".key"})
 
 
-def _runs_when_opened(path: Path, *, look: bool) -> dict | None:
-    """The refusal for a file LaunchServices would run, or follow, when opening it (`_RUNS_WHEN_OPENED`, a bundle,
-    a file any execute bit is set on (opened, it runs in Terminal), a Finder alias); else None. By name only unless
-    `look`: a path outside the readable folders isn't looked at before its card (no existence oracle)."""
-    if path.suffix.lower() in _RUNS_WHEN_OPENED:
-        return _runs_code(path)
-    if not look:
-        return None
-    try:
-        info = os.stat(path)
-        if stat.S_ISDIR(info.st_mode):
-            if (path / "Contents" / "Info.plist").exists() or (path / "Contents" / "MacOS").exists():
-                return _runs_code(path)
-            return None
-        if info.st_mode & 0o111:
-            return _runs_code(path)
-        with open(path, "rb") as fh:
-            if fh.read(len(_ALIAS_MAGIC)) == _ALIAS_MAGIC:
-                return _runs_code(path)
-    except OSError:
-        return None                       # absent: said as such by the caller
-    return None
-
-
-def _runs_code(path: Path) -> dict:
+def _not_openable(path: Path, why: str = "") -> dict:
     from server.services import hands_contract
-    return _not_run({"ok": False, "external": False, "code": "runs_code",
-                     "error": f"desktop_open doesn't open {hands_contract.shown_name(path.name, 120, 'that file')}: "
-                              "macOS runs it (or what it points to) when it is opened. Run it with run_command, "
-                              "which asks on its own card."})
+    shown = hands_contract.shown_name(path.name, 120, fallback="a file with no visible name")
+    return _not_run({"ok": False, "external": False, "code": "not_openable",
+                     "error": f"desktop_open doesn't open {shown}{why}: it opens only a plain document or media file "
+                              "(text, Markdown, RTF, CSV, PDF, images, audio, video, Word/Excel/PowerPoint and "
+                              "Pages/Numbers/Keynote files), never a folder, a script, a program, a link file or a "
+                              "web page. Read it with read_file, or run it with run_command, which asks on its own "
+                              "card."})
+
+
+def _check_document(path: Path) -> str | None:
+    """#1138: None when `path` is a regular file with no execute bit; else "absent" or why not. Through a descriptor
+    opened with no link on the path and non-blocking (round 2 P2: a FIFO read on the event loop hung the server), as
+    `workspace_paths.open_checked` opens. Blocking I/O: run it off the event loop."""
+    from server.services import workspace_paths
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | workspace_paths._NOFOLLOW_OPEN)
+    except FileNotFoundError:
+        return "absent"
+    except IsADirectoryError:
+        return " (a folder)"
+    except OSError:
+        return " (it can't be opened as a file: a link, or not readable)"
+    try:
+        info = os.fstat(fd)
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(info.st_mode):
+        return " (a folder, a package or a device)"
+    if info.st_mode & 0o111:
+        return " (an execute bit is set on it: opened, macOS would run it)"
+    return None
 
 
 async def _readable(raw: str):
@@ -1592,14 +1597,18 @@ class DesktopOpenExecutor:
             # opening is reading). A closed path (credentials, Arslan's data, another app's data, a Trash) gets one
             # answer whether it is there or not. One outside the readable folders asks a card of its own (`outside`).
             path, outside, refused = await _readable(raw)
-            if refused is None:
-                refused = _runs_when_opened(path, look=not outside)
             if refused is not None:
                 return refused
-            if not outside and not path.exists():
-                return _not_run({"ok": False, "external": False, "code": "no_such_file",
-                                 "error": f"There is no file or folder at {path}. Check the path (list_dir shows "
-                                          "a folder)."})
+            if path.suffix.lower() not in _OPENABLE:          # by name: an outside path too, before its card
+                return _not_openable(path)
+            if not outside:                                   # outside, the disk is looked at only after the card
+                why = await asyncio.to_thread(_check_document, path)
+                if why == "absent":
+                    return _not_run({"ok": False, "external": False, "code": "no_such_file",
+                                     "error": f"There is no file at {path}. Check the path (list_dir shows a "
+                                              "folder)."})
+                if why is not None:
+                    return _not_openable(path, why)
             from server.registry.file_tools import _home_rel
             folder = hands_contract.shown_name(_home_rel(path.parent), None, fallback="a folder with no visible name")
         conversation_id, job_id = _conversation_and_job()
@@ -1613,22 +1622,25 @@ class DesktopOpenExecutor:
             return stop
         if hands_service.never_touched(name):
             return _failed(hands_contract.Result(ok=False, code="app_denied", refused=True), app=name)
-        # #1138 (max review P1): the app is a NAME, taken from the system's Applications folders, and `open` gets that
-        # bundle's path. Before, `-a` took any string, so `-a ~/work/X.app` launched a bundle a sandboxed command had
-        # written: a sandbox escape with no command card.
+        # #1138: the app is a NAME, taken by location from an allow-list of the system's Applications folders
+        # (`hands_service._OPEN_APP_DIRS`: never CoreServices' Finder or JavaLauncher, never ~/Applications), and `open`
+        # always gets that bundle's path with `-a`, so neither a default handler nor a file's OpenWith attribute picks
+        # the app. Before, `-a` took any string (`-a ~/work/X.app` launched a bundle a sandboxed command wrote).
         bundle = hands_service.installed_app(name)
         if bundle is None:
             return _not_run({"ok": False, "external": False, "code": "app_not_found",
-                             "error": f"No app named {hands_contract.shown_name(name)} is in the Applications "
-                                      "folders. desktop_open takes an installed app's name, never a path."})
-        running, _ = await _resolve_app(name, job_id)
-        identity = running or hands_service.app_identity(name) or {}
-        if path is not None and hands_service.runs_commands(str(identity.get("bundle_id") or ""), name):
-            # #1138 (max review P1): a terminal or a script editor runs what it is handed (`open -a Terminal
-            # x.command`): a sandbox escape with no command card. A command does that, on its own card.
+                             "error": f"No app named {hands_contract.shown_name(name)} is in /Applications or "
+                                      "/System/Applications. desktop_open takes such an app's name, never a path."})
+        bundle_id = hands_service.bundle_id_of(bundle)
+        if hands_service.runs_commands(bundle_id, bundle.stem) or hands_service.runs_commands(bundle_id, name):
+            # A terminal or a script or code editor runs what it is handed, or what it reopens: never opened here.
             return _not_run({"ok": False, "external": False, "code": "runs_code",
-                             "error": f"desktop_open doesn't open files in {hands_contract.shown_name(name)}: it runs "
-                                      "what it opens. Use run_command, which asks on its own card."})
+                             "error": f"desktop_open doesn't open {hands_contract.shown_name(bundle.stem)}: it runs "
+                                      "commands. Use run_command, which asks on its own card."})
+        running, _ = await _resolve_app(name, job_id)
+        identity = running or {"name": bundle.stem,
+                               "bundle_id": bundle_id or (hands_service.app_identity(name) or {}).get("bundle_id")
+                               or name}
         reopen = False
         if running is not None and path is None:
             # Its windows, without going anywhere for them (borrow off for this question).
@@ -1646,18 +1658,24 @@ class DesktopOpenExecutor:
         # P3-3: a name of only control or bidi characters is said as such, never as nothing.
         file_shown = (hands_contract.shown_name(path.name, None, fallback="a file with no visible name")
                       if path is not None else "")
-        shown = f"{file_shown} in {name}" if path is not None else name
+        # The card says what happens: the app named is the app that opens it (`-a <bundle>`).
+        app_shown = hands_contract.shown_name(bundle.stem, None, fallback="an app")
+        shown = f"{file_shown} in {app_shown}" if path is not None else app_shown
         # #1138: the card names the folder too, cleaned like a name (one line, no control or bidi characters).
-        carded = (f"{file_shown} (in {folder}{', outside the folders Arslan reads' if outside else ''}) in {name}"
-                  if path is not None else name)
+        carded = (f"{file_shown} (in {folder}{', outside the folders Arslan reads' if outside else ''}) in {app_shown}"
+                  if path is not None else app_shown)
         # Opening is using the app: the same `app` card and grant as a look or an action, kept by the
         # bundle id (of the running app, else of the installed one), so the next step asks nothing. A file outside
-        # the readable folders asks this time only (`once`), as Claude Code asks for a read outside its folders.
+        # the readable folders asks this time only (`once`), as Claude Code asks for a read outside its folders; no
+        # grant, mode or Full access answers that card (`hard_rules.never_auto`), and its yes keeps no grant, which
+        # its words say.
+        words = (f"Arslan wants to open {carded} in the background (behind your windows), this once. This answer "
+                 f"keeps no grant: looking at or acting in {app_shown} afterwards asks as usual." if outside else
+                 f"Arslan wants to open {carded} in the background (behind your windows) for this, and then look, "
+                 f"click, type and choose in it. Deleting, sending and paying still ask every time.")
         decision = await _decide_app(
             {"name": str(identity.get("name") or name), "bundle_id": str(identity.get("bundle_id") or name)},
-            f"Arslan wants to open {carded} in the background (behind your windows) for this, and then look, "
-            f"click, type and choose in it. Deleting, sending and paying still ask every time.", step="open",
-            once=outside)
+            words, step="open", once=outside)
         if not decision.allowed:
             _trace("open", name, "declined" if decision.by == "user" else decision.by, started)
             return _no(decision, f"opening {name}")
@@ -1670,14 +1688,16 @@ class DesktopOpenExecutor:
             again, again_outside, refused = await _readable(raw)
             if refused is None and (again != path or again_outside != outside):
                 refused = _path_refused(raw)
-            if refused is None:
-                refused = _runs_when_opened(path, look=True)
             if refused is not None:
                 _trace("open", name, "path_changed", started)
                 return refused
-            if outside and not path.exists():          # told only now: outside, after the user's yes
+            why = await asyncio.to_thread(_check_document, path)    # outside: told only now, after the user's yes
+            if why == "absent":
                 return _not_run({"ok": False, "external": False, "code": "no_such_file",
-                                 "error": f"There is no file or folder at {path}."})
+                                 "error": f"There is no file at {path}."})
+            if why is not None:
+                _trace("open", name, "not_openable", started)
+                return _not_openable(path, why)
         argv = ["/usr/bin/open", "-g", "-a", str(bundle)] + ([str(path)] if path is not None else [])
         process = await asyncio.create_subprocess_exec(
             *argv, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)

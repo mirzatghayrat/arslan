@@ -254,7 +254,10 @@ def app_identity(app: str) -> dict | None:
 
 #: #1138: where `desktop_open` takes an app from. `_APP_DIRS` without `~/Applications`: a command whose working folder is
 #: the home folder may write there, and an app it plants under a new name would then launch with no command card.
-_OPEN_APP_DIRS = tuple(d for d in _APP_DIRS if not d.startswith("~"))
+#: #1138 (redesign after max round 2): where `desktop_open` takes an app from, an allow-list by location. Not
+#: CoreServices: Finder hands a file to its default app (Terminal for `.term`) and JavaLauncher runs `java -jar`; not
+#: ~/Applications, which this user's processes write.
+_OPEN_APP_DIRS = ("/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities")
 
 
 def installed_app(app: str) -> Path | None:
@@ -268,9 +271,31 @@ def installed_app(app: str) -> Path | None:
         return None
     for folder in _OPEN_APP_DIRS:
         for bundle in _app_bundles_named(Path(folder), name):
-            if not bundle.is_symlink() and (bundle / "Contents" / "Info.plist").is_file():
+            if bundle.is_symlink():
+                # Only into the system (round 2 P2: /Applications/Safari.app is a root-owned link into Safari's
+                # cryptex); a link anywhere else may point at what a process of this user wrote.
+                try:
+                    real = bundle.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    continue
+                if not str(real).startswith("/System/"):
+                    continue
+                bundle = real
+            if (bundle / "Contents" / "Info.plist").is_file():
                 return bundle
     return None
+
+
+def bundle_id_of(bundle: Path) -> str:
+    """The CFBundleIdentifier in `bundle`'s Info.plist, or "" when it can't be read."""
+    try:
+        with (bundle / "Contents" / "Info.plist").open("rb") as fh:
+            if os.fstat(fh.fileno()).st_size > _MAX_INFO_PLIST:
+                return ""
+            value = plistlib.load(fh).get("CFBundleIdentifier")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return ""
+    return value if isinstance(value, str) else ""
 
 
 def runs_commands(bundle_id: str, name: str) -> bool:
