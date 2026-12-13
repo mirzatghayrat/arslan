@@ -472,6 +472,11 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                     _window_gone(pending)
                 else:
                     try:
+                        # 0.1.66-final (spec D1): the window draws a card at the step running when it arrives, and that
+                        # step's tool_call went through the queue: what is queued goes out first, so the card never
+                        # overtakes its own step. Only once the drainer runs (before it, nothing live is queued).
+                        if drainer is not None and not drainer.done():
+                            await queue.join()
                         await ws.send_json(pending.frame)
                     except Exception:  # noqa: BLE001 — closed under us; the card is answered elsewhere
                         _window_gone(pending)
