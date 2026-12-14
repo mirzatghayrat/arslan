@@ -216,3 +216,28 @@ def test_rerun_a_malformed_cell_stops_before_any_run(monkeypatch, cell):
     with pytest.raises(SystemExit, match="bad cell"):
         rerun.main(["T3:arslan:1", cell])
     assert ran == []
+
+
+@pytest.mark.parametrize("status, message, recorded", [
+    (401, "Your api key: ****WXYZ is invalid", None),                          # DeepSeek's, as the audit cited it
+    (403, "Incorrect API key provided: sk-xxxxxxxxWXYZ.", None),
+    (400, "Incorrect API key provided: sk-proj-xxxxWXYZ. See the docs.", "Incorrect API key provided: sk-[redacted] See the docs."),
+    (402, "Your api key: ****WXYZ has no balance", "Your api key: [redacted] has no balance"),
+    (429, "Rate limit reached for org-AbC123 on tokens", "Rate limit reached for org-[redacted] on tokens"),
+    (429, "Limit for organization org_AbC123 reached", "Limit for organization org-[redacted] reached"),
+])
+def test_the_meter_records_no_part_of_a_key(status, message, recorded):
+    from scripts.kernel_bench import meter
+    body = json.dumps({"error": {"type": "authentication_error", "message": message}}).encode()
+    error = meter.upstream_error(status, body)
+    assert error["type"] == "authentication_error"
+    assert error.get("message") == recorded
+    assert "WXYZ" not in json.dumps(error) and "AbC123" not in json.dumps(error)
+
+
+def test_the_request_shape_rule_still_matches_the_redacted_message():
+    from scripts.kernel_bench import meter
+    body = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": SONNET5_THINKING}}).encode()
+    error = meter.upstream_error(400, body)
+    assert error["message"] == SONNET5_THINKING[:200]
+    assert runner.request_refused({"status": 400, "path": "/v1/messages", "miss": 0, "out": 0, "error": error})
