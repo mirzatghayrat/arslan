@@ -510,16 +510,16 @@ async def test_a_swap_stopped_at_each_step_is_settled_at_the_next_start(api, hom
 
 
 async def test_the_start_settles_swaps_before_anything_else_reads_the_skills(monkeypatch):
-    """First at start: before the cut-short installs, the export and the folder's first read (why: main._boot_skills)."""
+    """First at start: before the cut-short installs and the folder's first read (why: main._boot_skills)."""
     from server import main
     seen: list[str] = []
     for owner, name in ((plugin_package, "finish_swaps"), (plugin_package, "finish_interrupted"),
-                        (agent_skills, "export_imported"), (agent_skills, "sync")):
+                        (agent_skills, "sync")):
         async def step(_name=name):
             seen.append(_name)
         monkeypatch.setattr(owner, name, step)
     await main._boot_skills()
-    assert seen == ["finish_swaps", "finish_interrupted", "export_imported", "sync"]
+    assert seen == ["finish_swaps", "finish_interrupted", "sync"]
 
 
 # ── #809's review: what plugins rely on ──────────────────────────────────────────────────────────────────────────

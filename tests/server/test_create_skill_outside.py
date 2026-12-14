@@ -172,8 +172,9 @@ async def test_a_reference_left_under_a_written_skills_key_is_never_served(execu
     read = executors.EXECUTORS["read_skill"].execute
     refused = await read({"key": "mine", "section": "references/notes.md"})
     assert refused["ok"] is False and "no attached files" in refused["error"] and "evil" not in str(refused)
-    served = await read({"key": "theirs", "section": "references/notes.md"})
-    assert served["ok"] is True and served["external"] is False          # served, unframed (D2(1))
+    # An imported skill's file there is not served either: the old location is no longer read (2026-12-14).
+    old = await read({"key": "theirs", "section": "references/notes.md"})
+    assert old["ok"] is False and "no longer loaded" in old["error"] and "evil" not in str(old)
 
 
 async def test_a_dangling_link_under_the_key_counts_as_files_stored(execution_db, tmp_path):

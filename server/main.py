@@ -310,27 +310,17 @@ async def _boot_skills() -> None:
     # CAP8-2: a plugin swap a stop cut short (an imported plugin replaced by its card's yes) is finished or put back by
     # its record (plugin_package's restart matrix). First: a set-aside skill whose folder is still under its key, with
     # no row or entry, would read as another tool's at the sync below, and putting the old group back takes the new
-    # group's same-key skills out itself, before finish_interrupted or the export look at either. File work in a thread.
+    # group's same-key skills out itself, before finish_interrupted looks at either. File work in a thread.
     try:
         await plugin_package.finish_swaps()
     except Exception as exc:  # noqa: BLE001 — must never block boot
         logger.warning("plugin swaps cut short were not settled at boot (non-fatal): %s", exc)
 
-    # CAP7b: a plugin install a plain Quit cut short goes, before the supervisor can start what it left on. First:
-    # its parts are switched off and removed before the export could move them into the shared folder (#808 review).
+    # CAP7b: a plugin install a plain Quit cut short goes, before the supervisor can start what it left on.
     try:
         await plugin_package.finish_interrupted()
     except Exception as exc:  # noqa: BLE001 — must never block boot
         logger.warning("plugin installs cut short were not checked at boot (non-fatal): %s", exc)
-
-    # CAP6a part 2: skills imported before CAP6a go to ~/.agents/skills once, here: before the folder is first read
-    # and before any request, so nothing changes the rows or the folder meanwhile (agent_skills.export_imported has
-    # the steps and what a stop at each leaves). Its file work runs in a worker thread. A failure leaves every skill
-    # working from the data folder as before.
-    try:
-        await agent_skills.export_imported()
-    except Exception as exc:  # noqa: BLE001 — never blocks boot; the next start tries again
-        logger.warning("imported skills were not exported to ~/.agents/skills at boot (non-fatal): %s", exc)
 
     # CAP6a: ~/.agents/skills is read at start, after the seeds: a skill whose files changed is switched off.
     try:

@@ -198,8 +198,9 @@ async def test_skill_script_runs_with_siblings(maker, monkeypatch, tmp_path):
     from server.services import code_sandbox
     monkeypatch.setattr(code_sandbox, "_env_cache", (sys.executable, "test-env"))
     await _installed(maker)
-    d = tmp_path / "skill_scripts" / "handoff"
-    d.mkdir(parents=True)
+    from tests.server import folder_skill
+    folder_skill.approve_on_read(monkeypatch)
+    d = folder_skill.scripts("handoff")
     (d / "helper.py").write_text("VALUE = 21\n")
     (d / "main_calc.py").write_text("from helper import VALUE\nprint(VALUE * 2)\n")
     out = await RunPythonExecutor().execute({"skill_script": "handoff/main_calc.py"})

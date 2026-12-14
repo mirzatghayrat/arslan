@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -62,10 +64,10 @@ async def test_section_read_is_capped(seeded):
     assert "已截断" in out["body"]
 
 
-async def test_non_utf8_reference_does_not_crash(seeded, tmp_path, monkeypatch):
-    """FIX 4: a non-UTF-8 bundled reference must return an honest ok result with replaced
-    bytes, never raise UnicodeDecodeError. References belong to imported skills only (v0.1.64 #472 F8:
-    skill_import is the one writer), so the skill is an imported one here."""
+async def test_a_reference_left_in_the_old_location_is_not_read(seeded, tmp_path, monkeypatch):
+    """The owner's decision, 2026-12-14: Arslan's old skill location (<data>/skill_scripts/<key>/) is no longer read.
+    An imported skill with no folder in ~/.agents/skills (one imported before CAP6a) gets a plain refusal naming
+    it, never the file's text, and the file stays where it is."""
     from server.registry.executors import ReadSkillExecutor
     async with seeded() as db:
         (await db.get(SkillPack, "writing-plans")).category = "imported"
@@ -73,9 +75,11 @@ async def test_non_utf8_reference_does_not_crash(seeded, tmp_path, monkeypatch):
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path))
     refs = tmp_path / "skill_scripts" / "writing-plans" / "references"
     refs.mkdir(parents=True)
-    (refs / "bad.md").write_bytes(b"ok text \xff\xfe more")
+    (refs / "notes.md").write_text("old notes")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     out = await ReadSkillExecutor().execute(
-        {"key": "writing-plans", "section": "references/bad.md"})
-    assert out["ok"] is True
-    assert "ok text" in out["body"]        # readable prefix survives (errors='replace')
+        {"key": "writing-plans", "section": "references/notes.md"})
+    assert out == {"ok": False, "external": False, "error": "no attached files: references/notes.md (skills left in "
+                   "Arslan's old skill location are no longer loaded)"}
+    assert (refs / "notes.md").read_text() == "old notes"
     assert out["external"] is False        # D2(1), 2026-10-30: every skill reads unframed, its references too

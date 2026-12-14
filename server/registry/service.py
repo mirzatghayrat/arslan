@@ -26,13 +26,14 @@ def _skill_scripts_root() -> Path:
     return config.data_dir() / "skill_scripts"
 
 
-def _scripts_dir(key: str) -> Path:
-    """CAP6a: `scripts/` of a skill in ~/.agents/skills, else its folder under ``_skill_scripts_root()``."""
+def _scripts_dir(key: str) -> Path | None:
+    """CAP6a: `scripts/` of a skill in ~/.agents/skills; None for a skill with no folder (the old data-folder location
+    is no longer read)."""
     from server.services import agent_skills
     return agent_skills.scripts_dir(key)
 
 
-def _references_dir(key: str) -> Path:
+def _references_dir(key: str) -> Path | None:
     from server.services import agent_skills
     return agent_skills.references_dir(key)
 
@@ -74,7 +75,7 @@ def _toolset_dict(t: Toolset) -> dict:
 
 
 def skill_has_scripts(key: str) -> bool:
-    """True iff data_dir/skill_scripts/<key>/ exists and holds >=1 .py file.
+    """True iff the skill's `scripts/` (its folder in ~/.agents/skills) exists and holds >=1 .py file.
 
     Mirrors RunPythonExecutor._load_skill_script's resolution root (executors.py) so the
     injected run-hint line fires exactly when a bundled script is actually loadable via
@@ -82,6 +83,8 @@ def skill_has_scripts(key: str) -> bool:
     if not key:
         return False
     root = _scripts_dir(key)
+    if root is None:                   # no folder: nothing bundled (the old location is not read)
+        return False
     try:
         return any(p.is_file() and p.suffix == ".py" for p in root.iterdir())
     except OSError:
@@ -89,7 +92,7 @@ def skill_has_scripts(key: str) -> bool:
 
 
 def skill_has_references(key: str) -> bool:
-    """True iff data_dir/skill_scripts/<key>/references/ exists and holds >=1 file.
+    """True iff the skill's `references/` (its folder in ~/.agents/skills) exists and holds >=1 file.
 
     Mirrors skill_has_scripts for the bundled read-only docs PC-2 stores (only .md/.txt
     are mounted, but any file present means the skill ships reference material).
@@ -97,6 +100,8 @@ def skill_has_references(key: str) -> bool:
     if not key:
         return False
     root = _references_dir(key)
+    if root is None:                   # no folder: nothing bundled (the old location is not read)
+        return False
     try:
         return any(p.is_file() for p in root.iterdir())
     except OSError:
@@ -104,10 +109,12 @@ def skill_has_references(key: str) -> bool:
 
 
 def _skill_script_paths(key: str) -> list[Path]:
-    """Top-level (non-references/) files bundled under skill_scripts/<key>/."""
+    """The files in the skill's `scripts/` (its folder in ~/.agents/skills)."""
     if not key:
         return []
     root = _scripts_dir(key)
+    if root is None:                   # no folder: nothing bundled (the old location is not read)
+        return []
     try:
         return [p for p in root.iterdir() if p.is_file()]
     except OSError:
@@ -198,10 +205,12 @@ def _declared_bundles(body: str | None) -> tuple[set[str], set[str]]:
 
 
 def _reference_paths(key: str) -> list[Path]:
-    """Files under data_dir/skill_scripts/<key>/references/ (fail-closed → [])."""
+    """Files in the skill's `references/` (fail-closed → [])."""
     if not key:
         return []
     root = _references_dir(key)
+    if root is None:                   # no folder: nothing bundled (the old location is not read)
+        return []
     try:
         return [p for p in root.iterdir() if p.is_file()]
     except OSError:

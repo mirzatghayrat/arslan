@@ -8,12 +8,9 @@ Server executors return {ok, ...} dicts.
 from __future__ import annotations
 
 import asyncio
-import errno
 import json
 from typing import NamedTuple
 import logging
-import os
-import stat
 from pathlib import Path
 
 import httpx
@@ -56,64 +53,6 @@ def _skill_scripts_root() -> Path:
     platform app-data dir, NOT CWD/data) so scripts co-locate with the brain. Mirrored
     by ``server.registry.service._skill_scripts_root`` (same value, kept in lockstep)."""
     return config.data_dir() / "skill_scripts"
-
-
-class _NotUtf8(Exception):
-    """A staged skill file could not be decoded as UTF-8 — turned into an honest {ok:False}."""
-
-    def __init__(self, name: str):
-        self.name = name
-        super().__init__(name)
-
-
-# macOS 11+: no part of the path may be a link at the open (as file_tools._NOFOLLOW). Where it is missing (Linux CI),
-# O_NOFOLLOW covers the last part only. Never both: macOS refuses O_NOFOLLOW | O_NOFOLLOW_ANY (EINVAL).
-_NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
-
-
-class _NotOwnFile(Exception):
-    """A data-folder skill file that may not be the skill's own (`_own_skill_text`): turned into an honest {ok:False}
-    that names the cause."""
-
-
-def _own_skill_text(key: str, rel: str, errors: str = "strict") -> str | None:
-    """The text of `skill_scripts/<key>/<rel>` when it is the skill's own file; None when no regular file is there.
-
-    Arslan reads it with its own rights and hands the text to the sandbox or the model, and resolve() can't see a hard
-    link's other name, which may be another skill's script (one switched off) or a file outside every skill. So: no
-    link on the way (the skill's folder, `references/`, the file), no other name on disk, and the file opened without
-    following a link must be the one looked at (its device and inode). Raises _NotOwnFile naming the cause, or
-    UnicodeDecodeError when `errors` is "strict"."""
-    parts = [key, *rel.split("/")]
-    path = _skill_scripts_root().resolve()
-    for depth, part in enumerate(parts, 1):
-        path = path / part
-        try:
-            info = os.lstat(path)
-        except (FileNotFoundError, NotADirectoryError):
-            return None
-        if stat.S_ISLNK(info.st_mode):
-            kind = "file" if depth == len(parts) else "folder"
-            raise _NotOwnFile(f"skill {kind} is a link (a symlink), so Arslan won't run or read it: "
-                              + "/".join(parts[:depth]))
-    if not stat.S_ISREG(info.st_mode):
-        return None
-    if info.st_nlink > 1:
-        raise _NotOwnFile(f"skill file has another name on disk (a hard link), so Arslan won't run or read it: "
-                          f"{key}/{rel}")
-    # O_NONBLOCK: a FIFO swapped in after the lstat can't hold the open; the fstat below refuses it. _NOFOLLOW: a
-    # folder on the way swapped for a link after its lstat isn't followed either, where O_NOFOLLOW_ANY exists.
-    try:
-        fd = os.open(path, os.O_RDONLY | _NOFOLLOW | os.O_NONBLOCK)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:        # a link at the open: named like the lstat's, never the absolute path
-            raise _NotOwnFile(f"skill file is a link (a symlink), so Arslan won't run or read it: {key}/{rel}") from None
-        raise
-    with os.fdopen(fd, encoding="utf-8", errors=errors) as handle:
-        opened = os.fstat(handle.fileno())
-        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
-            raise _NotOwnFile(f"skill file changed while Arslan opened it, so Arslan won't run or read it: {key}/{rel}")
-        return handle.read()
 
 
 class SearchConfig(NamedTuple):
@@ -733,60 +672,13 @@ class RunPythonExecutor:
         return None
 
     @staticmethod
-    def _load_skill_script(ref: str) -> tuple[str, dict[str, str], dict[str, str]] | str:
-        """Resolve "<skill_key>/<file>.py" inside data_dir/skill_scripts with traversal
-        protection. Returns (entry_code, sibling_files, references) or an error string.
-        `references` are the skill's bundled read-only docs (PC-2 storage,
-        data_dir/skill_scripts/<key>/references/*.{md,txt}); the sandbox mounts them
-        READ-ONLY so a script can read but never mutate them (PC-3 ②).
-
-        Fail-closed (PC-3 ①): a well-formed ref whose entry is NOT .py, or a .py entry that
-        declares a network/CLI need (`# requires:` marker), is REFUSED here with an honest
-        error — the sandbox is never invoked (execute() returns on the error string)."""
-        import re as _re
-        # Accept any well-formed "<key>/<file>.<ext>" so a non-.py entry produces the honest
-        # "只支持 .py" message rather than a confusing generic "invalid format".
-        m = _re.fullmatch(r"([a-z0-9-]+)/([A-Za-z0-9._-]+\.[A-Za-z0-9]+)", (ref or "").strip())
-        if not m:
-            return "invalid 'skill_script' — expected '<skill-key>/<file>.py'"
-        ext = "." + m.group(2).rsplit(".", 1)[-1].lower()
-        if ext != ".py":
-            return f"此脚本需 非python:{ext},当前沙箱只支持 .py,未执行"
-        key, name = m.group(1), m.group(2)
-
-        # Honest read: a non-UTF-8 file must return {ok:False} (via the error string), never
-        # raise UnicodeDecodeError to an unhandled crash. Returns text, or None when there is no such file.
-        def _read(rel: str) -> str | None:
-            try:
-                return _own_skill_text(key, rel)
-            except UnicodeDecodeError:
-                raise _NotUtf8(rel.rpartition("/")[2]) from None
-
-        # Each file handed over is the skill's own (_own_skill_text): one that is a link, or has another name on disk,
-        # refuses the run as one that isn't UTF-8 does. Otherwise another skill's code would run under this key, past
-        # its switch (#786), or a file outside every skill would reach the sandbox.
-        try:
-            entry_code = _read(name)
-            if entry_code is None:
-                return f"skill script not found: {ref}"
-            need = RunPythonExecutor._scan_requires(entry_code)
-            if need:
-                kind, raw = need
-                return f"此脚本疑似需 {kind}(脚本声明 requires: {raw}),当前沙箱不支持,未执行"
-            skill_dir = _skill_scripts_root().resolve() / key
-            siblings = {p.name: text for p in skill_dir.iterdir()
-                        if p.suffix == ".py" and p.name != name and (text := _read(p.name)) is not None}
-            # Bundled references (PC-2): read-only docs the script may need. Only the .md/.txt
-            # basenames PC-2 stores; their CONTENT is copied — the stored originals are never
-            # handed to the sandbox, and the sandbox places the copies read-only (PC-3 ②).
-            ref_dir = (skill_dir / "references")
-            references = {p.name: text for p in (ref_dir.iterdir() if ref_dir.is_dir() else [])
-                          if p.suffix in (".md", ".txt") and (text := _read(f"references/{p.name}")) is not None}
-        except _NotOwnFile as exc:
-            return str(exc)
-        except _NotUtf8 as exc:
-            return f"技能文件不是有效 UTF-8:{exc.name},未执行"
-        return entry_code, siblings, references
+    def _load_skill_script(ref: str) -> str:
+        """A skill with no folder in ~/.agents/skills (no manifest entry) has no scripts: refused with a plain reason.
+        Arslan's old location for them (data_dir/skill_scripts/<key>/, before CAP6a) is no longer read, whatever is
+        left there (the owner's decision, 2026-12-14); nothing in it is run, read, moved or deleted."""
+        key = (ref or "").strip().partition("/")[0]
+        return (f"skill {key} has no folder in ~/.agents/skills, so its scripts don't run. Skills left in Arslan's "
+                "old skill location are no longer loaded.")
 
     @staticmethod
     def _from_folder(ref: str, read: dict) -> tuple[str, dict[str, str], dict[str, str]] | str:
@@ -1231,33 +1123,22 @@ class ReadSkillExecutor:
         body = row.body.strip()
         section = (args.get("section") or "").strip()
         if section.startswith("references/"):
-            # Read a bundled reference from data_dir/skill_scripts/<key>/references/ (stored at
-            # import time, PC-2). Caged: validated basename, the skill's own file (_own_skill_text), read-only.
-            # Only skill_import stores references, so only an imported skill has any: files under
-            # another skill's key are leftovers of a removed or failed import (v0.1.64 #472 F8).
-            if folder_read is None and row.category != "imported":
-                return {"ok": False, "external": False, "error": f"no attached files: {section}"}
+            # A bundled reference is read from the skill's folder only (CAP6a), from the bytes just hashed. A skill
+            # with no folder has none: Arslan's old location (data_dir/skill_scripts/<key>/) is no longer read.
+            if folder_read is None:
+                why = (" (skills left in Arslan's old skill location are no longer loaded)"
+                       if row.category == "imported" or row.source_id is not None else "")
+                return {"ok": False, "external": False, "error": f"no attached files: {section}{why}"}
             fname = section[len("references/"):]
             if not _re.fullmatch(r"[A-Za-z0-9._-]+\.(md|txt)", fname):
                 return {"ok": False, "external": False, "error": "invalid reference filename"}
-            if folder_read is not None:                       # the bytes that were just hashed (CAP6a)
-                if f"references/{fname}" not in folder_read["files"]:
-                    return {"ok": False, "external": False, "error": f"reference not found: {section}"}
-                text = folder_read["texts"].get(f"references/{fname}")
-                if text is None:
-                    return {"ok": False, "external": False, "error": f"reference is not UTF-8 text: {section}"}
-                return {"ok": True, "external": outside, "body": text[:self._READ_SKILL_CAP],
-                        "summary": f"skill {skey} · {section}"}
-            # Honest read: a non-UTF-8 reference must not crash — replace undecodable bytes
-            # rather than raise UnicodeDecodeError (mirrors _load_skill_script._read's guard).
-            try:
-                text = _own_skill_text(skey, f"references/{fname}", errors="replace")
-            except _NotOwnFile as exc:
-                return {"ok": False, "external": False, "error": str(exc)}
-            if text is None:
+            if f"references/{fname}" not in folder_read["files"]:
                 return {"ok": False, "external": False, "error": f"reference not found: {section}"}
+            text = folder_read["texts"].get(f"references/{fname}")
+            if text is None:
+                return {"ok": False, "external": False, "error": f"reference is not UTF-8 text: {section}"}
             return {"ok": True, "external": outside, "body": text[:self._READ_SKILL_CAP],
-                    "summary": f"技能 {skey} · {section}"}
+                    "summary": f"skill {skey} · {section}"}
         if section:
             lines = body.splitlines()
             out, capturing = [], False
