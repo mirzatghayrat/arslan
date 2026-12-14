@@ -20,6 +20,7 @@ def main(argv: list[str]) -> None:
         models, argv = runner.parse_models(argv[1]), argv[2:]
     prompts = json.loads((runner.HERE / "prompts.json").read_text())
     sb = runner.sandbox_profile()
+    runner.require_checkers([cell.split(":")[0] for cell in argv])
     for cell in argv:
         task, who, n = cell.split(":")
         rec = runner.run_one(task, who, int(n), prompts, sb, models=models)

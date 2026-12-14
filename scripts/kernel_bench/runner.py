@@ -221,7 +221,7 @@ def command(who: str, label: str, run: Path, prompt, sb: str, *, model: str = MO
         # --bare: no hooks, no CLAUDE.md discovery, no keychain; the key is only the dummy one
         # (the metering proxy swaps in the real key). HOME is the bench's, so the user's
         # ~/.claude is never read; no MCP servers. Writes are limited by the sandbox, so
-        # permissions are skipped (flags as of 2.1.96, `claude --help`).
+        # permissions are skipped (flags as of 2.1.96, unchanged in 2.1.332, `claude --help`).
         cmd = jail + [str(ROOT / "pkgs/claude-code/node_modules/.bin/claude"), "--bare", "-p", prompt,
                       "--output-format", "json", "--model", model, "--dangerously-skip-permissions",
                       "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
@@ -352,21 +352,46 @@ def invalid_reason(label: str, since: float = 0.0) -> str | None:
     """Why this run says nothing about the agent, else None (the user's rule, 2026-11-18): an upstream 402 in its
     window, no real (200) model call, or $0. Such a run is excluded and rerun, never counted as a fail. The meter's own
     cap refusals return before it records, so a `"status": 402` row is always upstream (DeepSeek's balance); Anthropic
-    reports a low credit balance as a 400 that billed nothing, which counts as the same."""
+    reports a low credit balance as a 400 that billed nothing, which counts as the same. A run with no real call whose
+    calls Anthropic refused as an invalid request (e.g. a request setting the model does not accept) is
+    `upstream_invalid_request`: the entrant's request is wrong, the balance is fine, so the round goes on."""
     mine = [r for r in _usage_rows() if r.get("cand") == label and r.get("t", 0) >= since]
     if any(balance_refused(r) for r in mine):
         return "upstream_balance"
     if not any(r.get("status") == 200 for r in mine):
-        return "no_real_calls"
+        return "upstream_invalid_request" if any(request_refused(r) for r in mine) else "no_real_calls"
     if sum(r.get("usd_peak") or 0 for r in mine) <= 0:
         return "zero_cost"
     return None
 
 
+def _unbilled_messages_400(row: dict) -> bool:
+    return (row.get("status") == 400 and "/messages" in (row.get("path") or "")
+            and not row.get("miss") and not row.get("out"))
+
+
 def balance_refused(row: dict) -> bool:
-    """An upstream refusal for balance: DeepSeek's 402, or Anthropic's 400 with nothing billed."""
-    return row.get("status") == 402 or (row.get("status") == 400 and "/messages" in (row.get("path") or "")
-                                        and not row.get("miss") and not row.get("out"))
+    """An upstream refusal for balance: DeepSeek's 402, or Anthropic's 400 with nothing billed whose error is about
+    the credit balance. A row from a meter that recorded no error (before 2026-12-14) counts as balance, as before."""
+    if row.get("status") == 402:
+        return True
+    if not _unbilled_messages_400(row):
+        return False
+    error = row.get("error")
+    return not isinstance(error, dict) or "credit balance" in str(error.get("message") or "").lower()
+
+
+def request_refused(row: dict) -> bool:
+    """Anthropic's 400 with nothing billed whose recorded error is not about the credit balance (invalid request)."""
+    return _unbilled_messages_400(row) and isinstance(row.get("error"), dict) and not balance_refused(row)
+
+
+def require_checkers(tasks: list[str]) -> None:
+    """Stop before any run when a task id has no checker (a typo, or a task not on this branch), naming it."""
+    missing = [t for t in tasks if t not in CHECKS]
+    if missing:
+        raise SystemExit(f"no checker for task(s) {', '.join(missing)}: not defined on this branch "
+                         "(see runner.CHECKS); nothing was run")
 
 
 def rate_limited(label: str, since: float = 0.0) -> int:
@@ -783,6 +808,7 @@ def main() -> None:
     prompts = json.loads((HERE / "prompts.json").read_text())
     sb = sandbox_profile()
     tasks = args.tasks.split(",")
+    require_checkers(tasks)
     k = {task: goal_tasks.repeats_for(task, args.repeats) for task in tasks}
     for n in range(1, max(k.values()) + 1):         # interleave entrants within each repeat; a task stops at its k
         for task in (t for t in tasks if n <= k[t]):

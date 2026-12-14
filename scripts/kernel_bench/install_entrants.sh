@@ -28,7 +28,9 @@ if want goose; then
 fi
 # Claude Code is pinned: its flags change between versions, and runner.py records the version with
 # every result. It runs with the bench's own HOME, so the user's ~/.claude is never read.
-want claude-code && npm install --prefix "$ROOT/pkgs/claude-code" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION:-2.1.96}" --no-fund --no-audit
+# 2.1.332, not 2.1.96: 2.1.96 sends `thinking: {"type": "enabled"}`, which claude-sonnet-5 rejects with HTTP 400, so
+# every Claude Code run on that model failed before its first call. 2.1.332 ran the r67b1-sonnet5 round (2026-12-14).
+want claude-code && npm install --prefix "$ROOT/pkgs/claude-code" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION:-2.1.332}" --no-fund --no-audit
 # DeepSeek Harness defaults to deepseek-flash; every entrant must use the same model.
 mkdir -p "$ROOT/home/dsh/.dsh/profiles/headless"
 cat > "$ROOT/home/dsh/.dsh/profiles/headless/cordis.patch.yml" <<YML

@@ -167,6 +167,20 @@ def warn_key_rejected(status: int) -> None:
           flush=True)
 
 
+def upstream_error(status: int, data: bytes) -> dict | None:
+    """An upstream refusal's error type and message (first 200 characters), so the runner can tell a low credit balance
+    from an invalid request: Anthropic answers both with a 400 `invalid_request_error`. Never headers or the request."""
+    if status < 400:
+        return None
+    try:
+        err = json.loads(data).get("error")
+    except Exception:
+        return None
+    if not isinstance(err, dict):
+        return None
+    return {"type": str(err.get("type") or "")[:60], "message": str(err.get("message") or "")[:200]}
+
+
 async def record(cand, path, model, acc, status, t0, sent=None):
     warn_key_rejected(status)
     c = cost(model, acc["hit"], acc["miss"], acc["out"], acc.get("write", 0))
@@ -191,6 +205,8 @@ async def record(cand, path, model, acc, status, t0, sent=None):
             line["server_tools"] = acc["server_tools"]
         if sent is not None:
             line["req"] = sent
+        if acc.get("error"):
+            line["error"] = acc["error"]
         with open(LOG, "a") as f:
             f.write(json.dumps(line) + "\n")
 
@@ -277,6 +293,8 @@ async def handle(request):
         scan(json.loads(data), acc)
     except Exception:
         pass
+    if error := upstream_error(resp.status_code, data):
+        acc["error"] = error
     await record(cand, path, model, acc, resp.status_code, t0, sent)
     return Response(data, status_code=resp.status_code, headers=passthrough)
 

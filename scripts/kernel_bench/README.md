@@ -253,7 +253,10 @@ curl to the stub fails to connect, online and unsandboxed get 200). Not yet run 
   about the agent (the user's rule, 2026-11-18). The runner writes `"invalid": "upstream_balance" | "no_real_calls"
   | "zero_cost"` on its record and keeps the checker's verdict; `report.py` and `compare.py` leave such runs out.
   Rerun them; never count them as fails. Anthropic reports a low credit balance as a 400 that billed nothing, which
-  counts as a balance refusal.
+  counts as a balance refusal. Anthropic also answers an invalid request (e.g. a setting the model does not accept)
+  with a 400, so the meter records each refusal's error type and message; a run with no real call whose 400s are not
+  about the credit balance is `"upstream_invalid_request"`, which does not stop the round. A task id with no checker
+  stops the runner before any run.
 - **The stop on balance.** The round stops (`STOPPED_ON_BALANCE after <run>`) at the first run invalid for balance,
   so no empty runs follow. This replaces the watcher in the round scripts.
 - **Choice cards.** The driver answers a `clarify_options` card with the option matching the task's intent
