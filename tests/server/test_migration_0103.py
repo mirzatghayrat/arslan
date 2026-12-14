@@ -564,7 +564,7 @@ async def test_the_tables_that_named_spawns_still_take_writes_and_kept_their_chi
         assert "REFERENCES spawns" in _rows(db, "SELECT sql FROM sqlite_master WHERE name=?", (table,))[0][0]
     await _write_one_of_each(db)
     assert _rows(db, "SELECT count(*) FROM run_steps WHERE run_id=11") == [(1,)]
-    assert _rows(db, "SELECT count(*) FROM run_evaluations WHERE run_id=11") == [(1,)]
+    assert not _rows(db, "SELECT name FROM sqlite_master WHERE name='run_evaluations'")     # 0109 dropped it
     assert _rows(db, "SELECT count(*) FROM scheduled_task_runs WHERE task_id=12") == [(1,)]
     assert _rows(db, "SELECT spawn_id, spawn_name FROM runs WHERE id=11") == [(None, "Research Analyst")]
     assert _rows(db, "SELECT spawn_id, target FROM scheduled_tasks WHERE id=12") == [(None, "spawn")]

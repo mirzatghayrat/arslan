@@ -375,7 +375,7 @@ class Run(Base):
     conversation_id = Column(String(50), nullable=False, index=True)
     # The run's label: "Arslan", or what started it (host_run's "Browser preview"). An upgraded install's table
     # still has the historic `spawn_id`, `overall_score` and `overall_badge` columns (NULL on every run written
-    # since C7c-5a/0103) and the `run_evaluations` table; no code reads or writes them since v0.1.67.
+    # since C7c-5a/0103); no code reads or writes them since v0.1.67. Their `run_evaluations` table goes in 0109.
     spawn_name = Column(String(100), nullable=True)
     user_message = Column(Text, nullable=False, default="")
     started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
