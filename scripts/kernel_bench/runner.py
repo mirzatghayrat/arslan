@@ -25,6 +25,7 @@ import contextlib
 import datetime
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -221,7 +222,7 @@ def command(who: str, label: str, run: Path, prompt, sb: str, *, model: str = MO
         # --bare: no hooks, no CLAUDE.md discovery, no keychain; the key is only the dummy one
         # (the metering proxy swaps in the real key). HOME is the bench's, so the user's
         # ~/.claude is never read; no MCP servers. Writes are limited by the sandbox, so
-        # permissions are skipped (flags as of 2.1.96, `claude --help`).
+        # permissions are skipped (flags as of 2.1.96, unchanged in 2.1.332, `claude --help`).
         cmd = jail + [str(ROOT / "pkgs/claude-code/node_modules/.bin/claude"), "--bare", "-p", prompt,
                       "--output-format", "json", "--model", model, "--dangerously-skip-permissions",
                       "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
@@ -352,21 +353,51 @@ def invalid_reason(label: str, since: float = 0.0) -> str | None:
     """Why this run says nothing about the agent, else None (the user's rule, 2026-11-18): an upstream 402 in its
     window, no real (200) model call, or $0. Such a run is excluded and rerun, never counted as a fail. The meter's own
     cap refusals return before it records, so a `"status": 402` row is always upstream (DeepSeek's balance); Anthropic
-    reports a low credit balance as a 400 that billed nothing, which counts as the same."""
+    reports a low credit balance or a usage limit as a 400 that billed nothing, which counts as the same. Only a 400
+    whose recorded message is a known request-shape error (REQUEST_SHAPE) is not: a run with no real call and such
+    400s is `upstream_invalid_request` (the entrant sent a setting the model does not accept), and the round goes on."""
     mine = [r for r in _usage_rows() if r.get("cand") == label and r.get("t", 0) >= since]
     if any(balance_refused(r) for r in mine):
         return "upstream_balance"
     if not any(r.get("status") == 200 for r in mine):
-        return "no_real_calls"
+        return "upstream_invalid_request" if any(request_refused(r) for r in mine) else "no_real_calls"
     if sum(r.get("usd_peak") or 0 for r in mine) <= 0:
         return "zero_cost"
     return None
 
 
+#: Anthropic 400 messages about the request's shape, not the account. Narrow on purpose: any other unbilled 400 (a low
+#: credit balance, "You have reached your specified API usage limits", anything new) stops the round. The first is
+#: r67b1-sonnet5's (2026-12-14): Claude Code 2.1.96 on claude-sonnet-5, '"thinking.type.enabled" is not supported for
+#: this model. Use "thinking.type.adaptive" ...'.
+REQUEST_SHAPE = re.compile(r"is not supported for this model|Extra inputs are not permitted")
+
+
+def _unbilled_messages_400(row: dict) -> bool:
+    return (row.get("status") == 400 and "/messages" in (row.get("path") or "")
+            and not row.get("miss") and not row.get("out"))
+
+
+def request_refused(row: dict) -> bool:
+    """Anthropic's unbilled 400 whose recorded error is a known request-shape error (REQUEST_SHAPE)."""
+    error = row.get("error")
+    return (_unbilled_messages_400(row) and isinstance(error, dict)
+            and bool(REQUEST_SHAPE.search(str(error.get("message") or ""))))
+
+
 def balance_refused(row: dict) -> bool:
-    """An upstream refusal for balance: DeepSeek's 402, or Anthropic's 400 with nothing billed."""
-    return row.get("status") == 402 or (row.get("status") == 400 and "/messages" in (row.get("path") or "")
-                                        and not row.get("miss") and not row.get("out"))
+    """An upstream refusal that stops the round: DeepSeek's 402, or Anthropic's unbilled 400 unless it is a known
+    request-shape error. Fails safe: a 400 with no recorded error (a meter before 2026-12-14) or an unknown message
+    stops, as before."""
+    return row.get("status") == 402 or (_unbilled_messages_400(row) and not request_refused(row))
+
+
+def require_checkers(tasks: list[str]) -> None:
+    """Stop before any run when a task id has no checker (a typo, or a task not on this branch), naming it."""
+    missing = [t for t in tasks if t not in CHECKS]
+    if missing:
+        raise SystemExit(f"no checker for task(s) {', '.join(missing)}: not defined on this branch "
+                         "(see runner.CHECKS); nothing was run")
 
 
 def rate_limited(label: str, since: float = 0.0) -> int:
@@ -783,6 +814,7 @@ def main() -> None:
     prompts = json.loads((HERE / "prompts.json").read_text())
     sb = sandbox_profile()
     tasks = args.tasks.split(",")
+    require_checkers(tasks)
     k = {task: goal_tasks.repeats_for(task, args.repeats) for task in tasks}
     for n in range(1, max(k.values()) + 1):         # interleave entrants within each repeat; a task stops at its k
         for task in (t for t in tasks if n <= k[t]):

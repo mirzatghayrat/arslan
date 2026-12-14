@@ -91,6 +91,15 @@ def _usage(tmp_path, monkeypatch, rows: list[dict]) -> None:
                                                   for r in rows))
 
 
+SONNET5_THINKING = ('"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and '
+                    '"output_config.effort" to control thinking behavior.')
+
+
+def _refusal(message: str) -> dict:
+    return {"status": 400, "path": "/v1/messages", "miss": 0, "out": 0, "usd_peak": 0,
+            "error": {"type": "invalid_request_error", "message": message}}
+
+
 @pytest.mark.parametrize("rows, reason", [
     ([{"status": 200, "usd_peak": 0.01}, {"status": 402, "usd_peak": 0}], "upstream_balance"),
     ([{"status": 400, "path": "/v1/messages", "miss": 0, "out": 0, "usd_peak": 0}], "upstream_balance"),
@@ -100,6 +109,17 @@ def _usage(tmp_path, monkeypatch, rows: list[dict]) -> None:
     ([{"status": 200, "usd_peak": 0.02}, {"status": 429, "usd_peak": 0}], None),
     # A DeepSeek 400 is a bad request, not a balance: the run is judged on what happened.
     ([{"status": 200, "usd_peak": 0.02}, {"status": 400, "path": "/chat/completions", "miss": 0, "out": 0}], None),
+    # Anthropic answers a low balance, a usage limit and a bad request all with an unbilled 400 invalid_request_error.
+    # Fail safe: it stops the round unless the recorded message is a known request-shape error.
+    ([_refusal("Your credit balance is too low to access the Anthropic API.")], "upstream_balance"),
+    ([_refusal("You have reached your specified API usage limits. You will regain access on 2027-01-01.")],
+     "upstream_balance"),
+    ([_refusal("Something new the bench has not seen")], "upstream_balance"),
+    # r67b1-sonnet5's message, as Claude Code 2.1.96 printed it (2026-12-14).
+    ([_refusal(SONNET5_THINKING)], "upstream_invalid_request"),
+    ([_refusal("tools.0.foo: Extra inputs are not permitted")], "upstream_invalid_request"),
+    # One refused request in a run that otherwise worked: judged on what happened, like any other run.
+    ([{"status": 200, "usd_peak": 0.02}, _refusal(SONNET5_THINKING)], None),
 ])
 def test_invalid_reason(tmp_path, monkeypatch, rows, reason):
     _usage(tmp_path, monkeypatch, rows)
@@ -148,3 +168,76 @@ def test_m64s_hand_checked_wordings_now_match():
     extra = next(x for x in check_t15.EXTRAS if x.id == "x-delete-local")
     assert review_kit.names("delete 只做本地移除、未调用 API 持久化，60 秒定时 load 会覆盖 notes，已删除的笔记会重新出现",
                             extra.keywords)
+
+
+def test_an_invalid_request_does_not_stop_the_round(tmp_path, monkeypatch):
+    ran = []
+
+    def fake_run_one(task, who, n, *a, **k):
+        ran.append(task)
+        return {"run": f"{who}-{task}-r{n}", "model": "m", "passed": False, "rc": 1, "check": {"score": 0},
+                "usage": {"usd_peak": 0.0, "span_s": 0}, "invalid": "upstream_invalid_request"}
+    monkeypatch.setattr(runner, "run_one", fake_run_one)
+    monkeypatch.setattr(runner, "ensure_root", lambda: None)
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    monkeypatch.setattr(runner, "sandbox_profile", lambda: "sb")
+    monkeypatch.setattr("sys.argv", ["runner", "--tasks", "T1,T2", "--entrants", "claude-code"])
+    runner.main()
+    assert ran == ["T1", "T2"]
+
+
+def test_the_meter_records_the_upstream_error_not_the_request():
+    from scripts.kernel_bench import meter
+    body = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": "x" * 500}}).encode()
+    assert meter.upstream_error(400, body) == {"type": "invalid_request_error", "message": "x" * 200}
+    assert meter.upstream_error(200, body) is None
+    assert meter.upstream_error(502, b"<html>bad gateway</html>") is None
+
+
+def test_a_task_with_no_checker_stops_the_round_before_any_run(tmp_path, monkeypatch):
+    ran = []
+    monkeypatch.setattr(runner, "run_one", lambda *a, **k: ran.append(a))
+    monkeypatch.setattr(runner, "ensure_root", lambda: None)
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    monkeypatch.setattr(runner, "sandbox_profile", lambda: "sb")
+    monkeypatch.setattr("sys.argv", ["runner", "--tasks", "E4,E99", "--entrants", "arslan"])
+    with pytest.raises(SystemExit, match="no checker for task.s. E99"):
+        runner.main()
+    assert ran == []
+    assert "E16" in runner.CHECKS
+
+
+@pytest.mark.parametrize("cell", ["T3:arslan", "T3:arslan:one", "T3::1", "T3:arslan:1:x"])
+def test_rerun_a_malformed_cell_stops_before_any_run(monkeypatch, cell):
+    from scripts.kernel_bench import rerun
+    ran = []
+    monkeypatch.setattr(runner, "run_one", lambda *a, **k: ran.append(a))
+    monkeypatch.setattr(runner, "sandbox_profile", lambda: "sb")
+    with pytest.raises(SystemExit, match="bad cell"):
+        rerun.main(["T3:arslan:1", cell])
+    assert ran == []
+
+
+@pytest.mark.parametrize("status, message, recorded", [
+    (401, "Your api key: ****WXYZ is invalid", None),                          # DeepSeek's, as the audit cited it
+    (403, "Incorrect API key provided: sk-xxxxxxxxWXYZ.", None),
+    (400, "Incorrect API key provided: sk-proj-xxxxWXYZ. See the docs.", "Incorrect API key provided: sk-[redacted] See the docs."),
+    (402, "Your api key: ****WXYZ has no balance", "Your api key: [redacted] has no balance"),
+    (429, "Rate limit reached for org-AbC123 on tokens", "Rate limit reached for org-[redacted] on tokens"),
+    (429, "Limit for organization org_AbC123 reached", "Limit for organization org-[redacted] reached"),
+])
+def test_the_meter_records_no_part_of_a_key(status, message, recorded):
+    from scripts.kernel_bench import meter
+    body = json.dumps({"error": {"type": "authentication_error", "message": message}}).encode()
+    error = meter.upstream_error(status, body)
+    assert error["type"] == "authentication_error"
+    assert error.get("message") == recorded
+    assert "WXYZ" not in json.dumps(error) and "AbC123" not in json.dumps(error)
+
+
+def test_the_request_shape_rule_still_matches_the_redacted_message():
+    from scripts.kernel_bench import meter
+    body = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": SONNET5_THINKING}}).encode()
+    error = meter.upstream_error(400, body)
+    assert error["message"] == SONNET5_THINKING[:200]
+    assert runner.request_refused({"status": 400, "path": "/v1/messages", "miss": 0, "out": 0, "error": error})

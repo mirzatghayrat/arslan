@@ -17,6 +17,7 @@ Anthropic key) serves Claude Code and Arslan-on-Claude. `start_proxy.sh anthropi
 
 import json
 import os
+import re
 import sys
 import time
 import asyncio
@@ -167,6 +168,36 @@ def warn_key_rejected(status: int) -> None:
           flush=True)
 
 
+#: Parts of a key or account id some upstreams echo in an error message (DeepSeek's 401: "Your api key: ****WXYZ is
+#: invalid"; OpenAI-style: "sk-...WXYZ"; a 429 naming the org). Behind the proxy that would be the bench key's tail.
+_SECRET_BITS = ((re.compile(r"sk-\S+"), "sk-[redacted]"), (re.compile(r"\*{3,}\S*"), "[redacted]"),
+                (re.compile(r"org[-_]\S+"), "org-[redacted]"))
+
+
+def redact(text: str) -> str:
+    for pattern, replacement in _SECRET_BITS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def upstream_error(status: int, data: bytes) -> dict | None:
+    """An upstream refusal's error type and message (redacted, then the first 200 characters), so the runner can tell
+    a low credit balance from an invalid request: Anthropic answers both with a 400 `invalid_request_error`. Never
+    headers or the request. A 401/403 keeps only the type: its message is about the key."""
+    if status < 400:
+        return None
+    try:
+        err = json.loads(data).get("error")
+    except Exception:
+        return None
+    if not isinstance(err, dict):
+        return None
+    kind = str(err.get("type") or "")[:60]
+    if status in (401, 403):
+        return {"type": kind}
+    return {"type": kind, "message": redact(str(err.get("message") or ""))[:200]}
+
+
 async def record(cand, path, model, acc, status, t0, sent=None):
     warn_key_rejected(status)
     c = cost(model, acc["hit"], acc["miss"], acc["out"], acc.get("write", 0))
@@ -191,6 +222,8 @@ async def record(cand, path, model, acc, status, t0, sent=None):
             line["server_tools"] = acc["server_tools"]
         if sent is not None:
             line["req"] = sent
+        if acc.get("error"):
+            line["error"] = acc["error"]
         with open(LOG, "a") as f:
             f.write(json.dumps(line) + "\n")
 
@@ -277,6 +310,8 @@ async def handle(request):
         scan(json.loads(data), acc)
     except Exception:
         pass
+    if error := upstream_error(resp.status_code, data):
+        acc["error"] = error
     await record(cand, path, model, acc, resp.status_code, t0, sent)
     return Response(data, status_code=resp.status_code, headers=passthrough)
 

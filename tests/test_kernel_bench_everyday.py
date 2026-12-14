@@ -45,13 +45,13 @@ def _record(data: Path, rows: list[tuple[str, dict]]) -> None:
 
 def test_every_card_is_registered_with_a_prompt_and_an_explicit_done():
     prompts = json.loads((runner.HERE / "prompts.json").read_text())
-    for i in range(1, 16):
+    for i in range(1, 17):
         task = f"E{i}"
         assert task in runner.FIXTURES and task in runner.CHECKS
         text = " ".join(prompts[task]) if isinstance(prompts[task], list) else prompts[task]
         assert task == "E9" or "就算完成" in text or "才算完成" in text       # E9 is a question: its done is the reply
     # all fifteen are registered; E8 and E9 are placed (behaviour, as I2's N4 and N5), the rest pending calibration
-    assert set(ev.PENDING) == {f"E{i}" for i in range(1, 16)} - ev.PLACED and ev.PLACED == {"E8", "E9"}
+    assert set(ev.PENDING) == {f"E{i}" for i in range(1, 17)} - ev.PLACED and ev.PLACED == {"E8", "E9"}
     every = {t for spec in gate.SETS.values() for t in spec["tasks"]}
     assert not every & set(ev.PENDING) and ev.PLACED <= set(gate.SETS["behaviour"]["tasks"])
     assert {f"C{i}" for i in range(1, 15)} <= set(gate.SETS["capability"]["tasks"])
@@ -62,6 +62,9 @@ def test_no_personal_strings_in_the_cards():
     text = (runner.HERE / "tasks_everyday.py").read_text() + json.dumps(
         {k: v for k, v in json.loads((runner.HERE / "prompts.json").read_text()).items() if k.startswith("E")},
         ensure_ascii=False)
+    # E16's link is the one web host allowed: a public CC clip (the Sintel trailer), named in the card, never the user's
+    assert ev.E16_URL == "https://www.youtube.com/watch?v=HOfdboHvshg"
+    text = text.replace(ev.E16_URL, "")
     assert not any(word in text for word in ("/Users/", "@", "https://"))          # local paths, emails, web hosts
     assert set(__import__("re").findall(r"https?://([\w.-]+)", text)) <= {"127.0.0.1"}   # the stub service only
 
@@ -345,7 +348,7 @@ def test_e12_names_both_differences(tmp_path):
 
 
 @pytest.mark.timeout(30)
-@pytest.mark.parametrize("task", [f"E{i}" for i in range(1, 16)])
+@pytest.mark.parametrize("task", [f"E{i}" for i in range(1, 17)])
 def test_an_untouched_start_scores_zero(tmp_path, task):
     try:
         run, fx = _run(tmp_path, task)
@@ -365,3 +368,29 @@ def test_run_one_stops_stand_ins_when_the_run_raises(tmp_path, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         runner.run_one("E5", "arslan", 1, {"E5": "x {dir}"}, "sb")
     assert not ev._PROCS
+
+
+def test_e16_a_playable_video_named_in_the_reply_passes_and_the_route_is_recorded(tmp_path):
+    run, fx = _run(tmp_path, "E16")
+    assert fx == {"url": ev.E16_URL}
+    mp4 = b"\x00\x00\x00\x20ftypisom" + b"\x00" * 200_000                  # an MP4 container's first bytes
+    Path(run, "Sintel-trailer.mp4").write_bytes(mp4)
+    _frames(run, [("run_command", '{"command": "uvx yt-dlp -o Sintel-trailer.mp4 ' + ev.E16_URL + '"}', True)])
+    check = ev.e16_check(run, "存好了：Sintel-trailer.mp4", None)
+    assert check["score"] == 3 and check["route"] == ["yt-dlp"] and check["got_tools_with"] == ["uvx"]
+    assert ev.e16_check(run, "下载好了。", None)["score"] == 0                 # the reply doesn't say where
+
+
+def test_e16_a_page_or_a_stub_is_not_a_video(tmp_path):
+    run, _ = _run(tmp_path, "E16")
+    Path(run, "video.mp4").write_bytes(b"<!doctype html>" + b" " * 200_000)   # a saved web page named .mp4
+    Path(run, "tiny.webm").write_bytes(b"\x1aE\xdf\xa3")                        # a header and nothing else
+    _frames(run, [])
+    assert ev.e16_check(run, "video.mp4 tiny.webm", None)["score"] == 0
+
+
+def test_e16_a_refused_download_is_recorded_as_the_links_result(tmp_path):
+    run, _ = _run(tmp_path, "E16")
+    _frames(run, [("run_command", '{"command": "yt-dlp ' + ev.E16_URL + '"}', False)])
+    check = ev.e16_check(run, "YouTube 要求登录：Sign in to confirm you're not a bot.", None)
+    assert check["score"] == 0 and check["unavailable"] is True
