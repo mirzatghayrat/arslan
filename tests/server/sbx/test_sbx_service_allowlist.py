@@ -167,3 +167,88 @@ def test_dirhelper_answers_where_the_per_user_folders_are_in_every_mode(sbx, mod
     assert _lookup(sbx, name, profile=withheld, probe="dirhelper-withheld")["policy"] == 1
     assert sbx.run(["/usr/bin/getconf", "DARWIN_USER_CACHE_DIR"], profile=withheld,
                    probe="getconf-withheld").returncode != 0
+
+
+MEMBERSHIP = "com.apple.system.opendirectoryd.membership"
+MEMBERSHIP_LINE = f'(allow mach-lookup (global-name "{MEMBERSHIP}"))\n'
+
+
+def _source_lookup(sbx, name, *, profile=None, probe):
+    """The lookup probe passed as `-c` source, so a preset that can't read the test's folder (run_python) runs it."""
+    result = sbx.python(PROBE.read_text(), "mach-lookup", name, profile=profile, probe=probe)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("sbx", ["commands"], indirect=True)
+@pytest.mark.parametrize("mode", list(NetworkMode))
+def test_the_commands_sandbox_opens_the_group_membership_lookup_in_every_mode(sbx, mode):
+    """v0.1.67: opendirectoryd's membership service (`command_sandbox._MEMBERSHIP_SERVICE`) is open to commands in
+    every mode, for swiftc and xcrun. It discloses local account names and group membership, as Claude Code's
+    sandbox-runtime does; no file, no way out, no elevation."""
+    sbx.network = mode
+    live = _lookup(sbx, MEMBERSHIP, profile="(version 1)(allow default)", probe="membership-control")
+    assert live == {"policy": 0, "lookup": 0}, live           # the daemon is there on this Mac: a deny below is policy
+    assert _lookup(sbx, MEMBERSHIP, probe="membership-" + mode.value) == {"policy": 0, "lookup": 0}
+    assert sbx.profile().count(MEMBERSHIP_LINE) == 1
+    withheld = sbx.profile().replace(MEMBERSHIP_LINE, "")
+    assert _lookup(sbx, MEMBERSHIP, profile=withheld, probe="membership-withheld")["policy"] == 1
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("sbx", ["run-python", "artifact", "mcp"], indirect=True)
+def test_the_other_sandboxes_keep_the_group_membership_lookup_closed(sbx):
+    """v0.1.67: the need is measured for commands only; run_python, the artifact checks and MCP servers keep the base
+    list, where the lookup is refused by policy."""
+    assert MEMBERSHIP not in sbx.profile()
+    live = _source_lookup(sbx, MEMBERSHIP, profile="(version 1)(allow default)", probe="membership-control")
+    assert live == {"policy": 0, "lookup": 0}, live
+    answer = _source_lookup(sbx, MEMBERSHIP, probe="membership-" + sbx.base)
+    assert answer["policy"] == 1 and answer["lookup"] != 0, answer
+
+
+SWIFTC = shutil.which("swiftc")
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.skipif(SWIFTC is None, reason="no swiftc on this machine")
+@pytest.mark.parametrize("sbx", ["commands"], indirect=True)
+@pytest.mark.parametrize("mode", [NetworkMode.NONE, NetworkMode.PROXY])
+def test_swiftc_runs_inside_the_commands_sandbox(sbx, mode):
+    """v0.1.67 (measured on v0.1.66, macOS 27.2, Swift 6.4.2): swift-driver checks the user's group membership, so
+    without the membership service every `swiftc` printed "error: permissionDenied" and failed inside the sandbox
+    (a user's run took four outside-sandbox cards just to compile). With it, `swiftc --version` and a compile work."""
+    sbx.network = mode
+    version = sbx.run([SWIFTC, "--version"], probe="swiftc-version-" + mode.value, timeout=120)
+    assert version.returncode == 0, version.stdout + version.stderr
+    assert "permissionDenied" not in version.stdout + version.stderr
+    withheld = sbx.run([SWIFTC, "--version"], profile=sbx.profile().replace(MEMBERSHIP_LINE, ""),
+                       probe="swiftc-withheld", timeout=120)
+    assert withheld.returncode != 0 and "permissionDenied" in withheld.stdout + withheld.stderr, withheld.stderr
+    if mode is not NetworkMode.NONE:
+        return                                            # one compile is enough; the grant doesn't depend on mode
+    (sbx.work / "h.swift").write_text('print("sbx-swift-ok")\n')
+    built = sbx.run([SWIFTC, "-o", "h", "h.swift"], probe="swiftc-compile", timeout=300)
+    assert built.returncode == 0, built.stdout + built.stderr
+    ran = sbx.run([str(sbx.work / "h")], probe="swift-binary")
+    assert ran.returncode == 0 and ran.stdout.strip() == "sbx-swift-ok", ran.stderr
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("sbx", ["commands"], indirect=True)
+@pytest.mark.parametrize("argv", [["/usr/bin/sudo", "-n", "true"], ["/usr/bin/su", "-c", "true"], ["/usr/bin/at", "-l"],
+                                  ["/usr/bin/crontab", "-l"]], ids=["sudo", "su", "at", "crontab"])
+def test_the_membership_lookup_starts_no_elevation_or_later_run(sbx, argv):
+    """v0.1.67 review: with the membership lookup open, sudo, su, at and crontab end exactly as on v0.1.66 (the line
+    withheld): their start is refused (EPERM)."""
+    if not Path(argv[0]).exists():
+        pytest.skip(f"no {argv[0]} on this machine")
+    now = sbx.run(argv, probe="exec-" + Path(argv[0]).name, timeout=10)
+    before = sbx.run(argv, profile=sbx.profile().replace(MEMBERSHIP_LINE, ""), probe="exec-withheld", timeout=10)
+    assert (now.returncode, now.stdout, now.stderr) == (before.returncode, before.stdout, before.stderr)
+    assert now.returncode != 0 and "Operation not permitted" in now.stderr, now.stderr

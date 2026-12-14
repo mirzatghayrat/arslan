@@ -144,9 +144,11 @@ def _shared_caches_read_only(ws: Path | None = None) -> str:
     """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies, the launchd gap's, and
     the Trash closed last (#1162)."""
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text, startup_text
+    # v0.1.67: the group-membership lookup for swiftc and xcrun (`command_sandbox._MEMBERSHIP_SERVICE`), commands only;
     # v0.1.66 (the launchd gap): then launchctl never starts (`command_sandbox.LAUNCHCTL`).
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
-            + RUN_LATER_TEXT + home_text() + startup_text() + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
+            + RUN_LATER_TEXT + home_text() + startup_text()
+            + '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))\n' + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
             + trash_closed(_own_cache(ws) if ws is not None else None))
 
 
@@ -204,16 +206,17 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
     assert text.endswith(trash_closed(_own_cache(desk / "ws")))     # #1162: the Trash, last; then what is checked below
     shown = shown[:-len(trash_closed(_own_cache(desk / "ws")).splitlines())]       # #1188, #1190: the temp roots before it
-    tail = shown[len(shown) - 6 - len(later):]
+    tail = shown[len(shown) - 7 - len(later):]
     assert tail[0] == '(allow file-read* file-write* file-map-executable (subpath "<H>/Desktop/ws"))'
     assert tail[1] == '(allow file-read* file-map-executable (subpath "<H>/Desktop/proj"))'
     assert tail[2].startswith("(deny file-read* file-write* file-map-executable ") and '"<H>/.ssh"' in tail[2]
     assert '"<H>/.agents/skills"' in tail[2]                               # SBX-5: CAP6b closes again too
     assert tail[3] == '(deny file-write* (subpath "<H>/Library/Caches") (subpath "<H>/.cache") (subpath "<H>/.npm"))'
     assert tail[4:4 + len(later)] == later                                 # HR-1: after the reopen, before the copies
-    assert tail[4 + len(later)] == '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))'     # v0.1.66: the launchd gap
+    assert tail[4 + len(later)] == '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))'          # v0.1.67: swiftc and xcrun
+    assert tail[5 + len(later)] == '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))'     # v0.1.66: the launchd gap
     assert tail[-1] == '(allow file-read* (literal "<H>/Library/Application Support/Arslan/out.txt"))'
-    assert shown[len(shown) - 7 - len(later)].startswith("(deny network-outbound ")   # the base's protected sockets
+    assert shown[len(shown) - 8 - len(later)].startswith("(deny network-outbound ")   # the base's protected sockets
 
 
 # ── checks moved from the pre-SBX-3 text (v0.1.64, when `command_sandbox.profile` went) ──

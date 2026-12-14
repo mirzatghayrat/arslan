@@ -110,6 +110,15 @@ def test_commands_networksetup_followup(sbx, record_property):
     answer = json.loads(denied.stdout)
     record_property("commands_lookup", json.dumps(answer, sort_keys=True))
     assert answer["policy"] == 1 and answer["lookup"] != 0
+    # v0.1.67 review: authorization stays refused by policy too (what stops networksetup below), as configd is.
+    authd = [sys.executable, "-I", str(PROBE), "mach-lookup", "com.apple.authd"]
+    control = sbx.run(authd, profile="(version 1)(allow default)", probe="authd-lookup-control")
+    assert control.returncode == 0 and json.loads(control.stdout) == {"policy": 0, "lookup": 0}, control.stderr
+    refused = sbx.run(authd, probe="authd-lookup")
+    assert refused.returncode == 0, refused.stderr
+    answer = json.loads(refused.stdout)
+    record_property("authd_lookup", json.dumps(answer, sort_keys=True))
+    assert answer["policy"] == 1 and answer["lookup"] != 0, answer
     executable = "/usr/sbin/networksetup"
     if not Path(executable).is_file():
         record_property("outcome", "tool-unavailable; command request not measured here")
@@ -120,7 +129,10 @@ def test_commands_networksetup_followup(sbx, record_property):
                      probe="networksetup-absent-service", timeout=10)
     record_property("returncode", result.returncode)
     record_property("outcome", "mach-lookup-refused; invalid-service command is not write-denial evidence")
-    assert result.returncode != 0
+    # v0.1.67: with the group-membership lookup open, an admin user passes networksetup's own admin check (before it,
+    # "Command requires admin privileges", exit 14) and is stopped at authorization instead, which the sandbox keeps
+    # closed: networksetup prints that and exits 0 having changed nothing (as `-listallnetworkservices` did before).
+    assert result.returncode != 0 or "AuthorizationCreate() failed: -60008" in result.stdout, result.stdout
 
 
 SIGNAL_PROBE = """

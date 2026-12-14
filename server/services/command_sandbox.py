@@ -49,6 +49,19 @@ from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode,
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's setting
+#: v0.1.67 (measured on v0.1.66, macOS 27.2, Swift 6.4.2): swift-driver and xcrun ask opendirectoryd's membership
+#: service whether the user is in a group, so without it `swiftc --version` and every compile printed "error:
+#: permissionDenied" and failed in the commands sandbox (a user's run took four outside-sandbox cards just to compile).
+#: Bisected over every MachServices name in /System/Library/Launch{Agents,Daemons}: this one alone makes `swiftc -O`
+#: compile and run. What it gives (measured by the review): any user's membership in any group or SACL, and
+#: translations between UIDs, GIDs, names and UUIDs (uid 0 -> root, gid 80 -> admin, other local accounts' names), so
+#: it discloses local account names and group membership; and an unprivileged caller may flush its cache or set its
+#: TTL (cache state only, refilled on demand, which any local process outside the sandbox can do too). No file, no
+#: way out, no elevation: libinfo, authd and configd stay refused, sudo/su can't be started, and it hands out no port
+#: rights. On a Mac bound to AD/LDAP a translation may be answered by the directory server (not measured). Commands
+#: only, where the need is measured; run_python, the artifact checks and MCP servers keep the base list. Anthropic's
+#: sandbox-runtime (Claude Code's sandbox) grants it in its base list.
+_MEMBERSHIP_SERVICE = '(global-name "com.apple.system.opendirectoryd.membership")'
 _available: bool | None = None
 _log = logging.getLogger(__name__)
 
@@ -911,6 +924,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.deny("file-write*", *map(literal, held))
     if hold.by_name:
         after.deny("file-write*", *hold.by_name)
+    after.allow("mach-lookup", _MEMBERSHIP_SERVICE)    # v0.1.67: swiftc and xcrun (`_MEMBERSHIP_SERVICE`)
     if trust_service and network == NetworkMode.PROXY:
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
