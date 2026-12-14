@@ -4,6 +4,10 @@ import RunCommandCard from "../../components/RunCommandCard";
 import ActionApprovalCard from "../../components/ActionApprovalCard";
 import WorkspaceWriteCard from "../../components/WorkspaceWriteCard";
 
+/** The server's reading of a one-target delete (card_purpose.summarize), as a frame carries it. */
+const deletes = (target: string) => ({ purpose: { key: "delete", params: { count: 1 } }, touches: [target.split(" ").pop() ?? ""],
+                                       more: 0, unsure: false });
+
 /**
  * Dev-only gallery of the surface kit (0.1.55), sample content (kept under __tests__/: sample copy, never shipped),
  * for screenshots in both themes:
@@ -69,8 +73,9 @@ export default function KitGallery() {
       {location.hash.includes("cards") && (
         <div className="mt-10 grid grid-cols-[repeat(auto-fill,minmax(480px,1fr))] items-start gap-10">
           <RunCommandCard callId="c" pretty="rm -rf ~/Downloads/重复文件/*.dmg" reason="会删除文件" onConfirm={noop} onCancel={noop}
-            expiresAt={Date.now() + 200_000} />
+            summary={deletes("rm -rf ~/Downloads/重复文件/*.dmg")} expiresAt={Date.now() + 200_000} />
           <RunCommandCard callId="r" pretty="uptime" remoteHost="me@192.168.1.20" onConfirm={noop} onCancel={noop}
+            summary={{ purpose: { key: "run", params: { program: "uptime" } }, touches: [], more: 0, unsure: false }}
             fingerprints={["SHA256:9Zq3k5c0aXbP1ut0n0mQ0+ofBq9vRrj7c1vSDQ7mZ2E"]} />
           <ActionApprovalCard kind="mac_script" target="Notes" onConfirm={noop} onCancel={noop}
             detail={'tell application "Notes"\n  delete (notes whose name = "Hands 冒烟")\nend tell'} />

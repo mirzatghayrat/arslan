@@ -16,7 +16,7 @@ import { serverSummary } from "./serverReading";
 afterEach(() => cleanup());
 
 const card = (pretty: string, extra: Record<string, unknown> = {}) =>
-  render(<RunCommandCard callId="e1" pretty={pretty} onConfirm={vi.fn()} onCancel={vi.fn()} {...extra} />);
+  render(<RunCommandCard callId="e1" pretty={pretty} summary={serverSummary(pretty)} onConfirm={vi.fn()} onCancel={vi.fn()} {...extra} />);
 
 describe("the card to leave the sandbox states the effect in Arslan's words", () => {
   it("leads with the command's reading when the model's reason says something else", () => {

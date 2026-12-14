@@ -16,7 +16,7 @@ const _arrived = () => ({ receivedAt: Date.now(), seq: ++_cardSeq });
 /** A card waiting on the user in this window, by kind (0.1.61 §A4). Each kind is a list, oldest first, keyed by `callId`: a
  *  second card of a kind (a window's own run-command card and a job's) waits behind the first and never replaces it. */
 export type PendingCommand = { callId: string; pretty: string; reason: string; remoteHost: string; fingerprints: string[]; background?: boolean;
-  sandbox?: "outside"; why?: string; rule?: string; rules?: string[]; summary?: CommandSummary; unreadable?: string; deleteMode?: string; deleteTargets?: string[]; network?: boolean; unsandboxed?: boolean; receivedAt?: number; firstAt?: number;
+  sandbox?: "outside"; why?: string; rule?: string; rules?: string[]; summary: CommandSummary; unreadable?: string; deleteMode?: string; deleteTargets?: string[]; network?: boolean; unsandboxed?: boolean; receivedAt?: number; firstAt?: number;
   seq?: number } & CardV2;
 export type PendingEnrollNode = { callId: string; name: string; host: string; user: string; fingerprints: string[]; receivedAt?: number; firstAt?: number; seq?: number;
   /** A background job's card (approvals adds `background` to every frame it opens): not the running turn's wait. */
@@ -948,7 +948,7 @@ function makeActions(set: SetState, get: GetState) {
                                   why: frame.why || "", rule: frame.rule || undefined,
                                   rules: Array.isArray(frame.rules) ? frame.rules.filter((r): r is string => typeof r === "string") : undefined,
                                   // LOOP1 d1: what it is for and touches, read by the server (card_purpose.summarize).
-                                  summary: summaryOf(frame.summary),
+                                  summary: summaryOf(frame.summary, frame.pretty),
                                   unreadable: typeof frame.unreadable === "string" ? frame.unreadable : undefined,
                                   deleteMode: typeof frame.delete_mode === "string" ? frame.delete_mode : undefined,
                                   deleteTargets: Array.isArray(frame.delete_targets)

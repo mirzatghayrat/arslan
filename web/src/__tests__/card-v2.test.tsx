@@ -12,6 +12,7 @@ import AskSlot from "../components/AskSlot";
 import RunCommandCard from "../components/RunCommandCard";
 import { AskQueue } from "../components/kit";
 import { useArslanStore, initialArslanState } from "../stores/arslanStore";
+import { serverSummary } from "./serverReading";
 
 beforeEach(() => { useArslanStore.setState(initialArslanState(), true); vi.useFakeTimers(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -289,7 +290,7 @@ describe("a choice never carries from one ask to another", () => {
     const [ids, setIds] = useState(["c1", "c2"]);
     const leave = (id: string) => setIds((all) => all.filter((x) => x !== id));
     return <AskQueue items={ids.map((id) => ({ key: `cmd:${id}`, render: (queue) => (
-      <RunCommandCard callId={id} pretty={`rm ${id}`} options={["once", "conversation", "always"]} alwaysLabel="deletes files"
+      <RunCommandCard callId={id} pretty={`rm ${id}`} summary={serverSummary(`rm ${id}`)} options={["once", "conversation", "always"]} alwaysLabel="deletes files"
         queue={queue} onConfirm={() => leave(id)} onCancel={() => leave(id)} />) }))} />;
   }
 

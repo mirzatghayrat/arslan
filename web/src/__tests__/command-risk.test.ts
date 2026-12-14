@@ -1,7 +1,7 @@
 // SMART-8: a command card's 「风险」 row, from what the server decided about the command (never from the model). What the
 // command is for and touches is the server's reading (card_purpose.summarize, tests/server/test_smart8_plain_title.py).
 import { describe, expect, it } from "vitest";
-import { commandRisk, summaryOf, unread } from "../lib/commandRisk";
+import { commandRisk, summaryOf } from "../lib/commandRisk";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";
 import { serverSummary } from "./serverReading";
 
@@ -72,21 +72,19 @@ describe("the frame's summary (LOOP1 d1)", () => {
   const read = { purpose: { key: "delete", params: { count: 1 } }, touches: ["build"], more: 0, unsure: false };
 
   it("is taken as the server sent it", () => {
-    expect(summaryOf(read)).toEqual(read);
+    expect(summaryOf(read, "rm -rf build")).toEqual(read);
     expect(summaryOf({ ...read, purpose: { key: "overNetwork", params: { program: "ssh" },
-                                           inner: { key: "run", params: { program: "ls" } } } })?.purpose.inner?.key).toBe("run");
+                                           inner: { key: "run", params: { program: "ls" } } } }, "ssh box ls").purpose.inner?.key)
+      .toBe("run");
   });
 
-  it("is none when the frame has none, or not in that shape", () => {
+  it("one not in that shape is no reading: not all read, by the first word's file name, and unsure", () => {
+    // The server sends one on every command frame (protocol.propose_run_command); this is only a broken frame's answer.
     for (const raw of [undefined, null, "rm", { ...read, purpose: { params: {} } }, { ...read, more: "1" },
                        { ...read, unsure: undefined }, { ...read, touches: "build" }]) {
-      expect(summaryOf(raw)).toBeUndefined();
+      expect(summaryOf(raw, "/usr/bin/ffmpeg -i in.mov out.mp4")).toEqual({
+        purpose: { key: "notAllRead", params: { program: "ffmpeg" } }, touches: [], more: 0, unsure: true });
     }
-  });
-
-  it("a frame without one names the command's first word by its file name, and nothing else", () => {
-    expect(unread("/usr/bin/ffmpeg -i in.mov out.mp4")).toEqual({ purpose: { key: "run", params: { program: "ffmpeg" } },
-                                                                 touches: [], more: 0, unsure: false });
   });
 
   it("reaches the store's card whole: a later step that uses the network, and the steps after the first", () => {

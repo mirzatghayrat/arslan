@@ -19,22 +19,19 @@ const isPurpose = (p: unknown): p is Purpose => {
     && (v!.inner === undefined || isPurpose(v!.inner));
 };
 
-/** The frame's `summary`, or none when the frame has none (or not in that shape). */
-export function summaryOf(raw: unknown): CommandSummary | undefined {
+/** The frame's `summary`. The server puts one on every command frame (server/ws/protocol.py `propose_run_command`
+ *  always calls `card_purpose.summarize`, whose every branch returns this shape). One not in that shape is no reading:
+ *  the card says Arslan could not read all of the command (`unsure`, so it is shown whole, with the warning). */
+export function summaryOf(raw: unknown, pretty: string): CommandSummary {
   const s = raw as CommandSummary | null;
   if (!s || typeof s !== "object" || !isPurpose(s.purpose) || typeof s.more !== "number" || typeof s.unsure !== "boolean"
-      || !Array.isArray(s.touches)) return undefined;
+      || !Array.isArray(s.touches)) {
+    const first = (pretty ?? "").trim().split(/\s+/)[0] ?? "";
+    return { purpose: { key: "notAllRead", params: { program: first.slice(first.lastIndexOf("/") + 1) } }, touches: [],
+             more: 0, unsure: true };
+  }
   return { purpose: s.purpose, touches: s.touches.filter((x): x is string => typeof x === "string"), more: s.more,
            unsure: s.unsure };
-}
-
-/** A card whose frame has no `summary` names the command's first word and reads nothing else from it; the card then
- *  shows the whole command unfolded. DELETE-BY: v0.1.67, when no caller or test builds a command card without the
- *  server's `summary` (the prop is then required). v0.1.66: a dozen card tests still build one without it. */
-export function unread(text: string): CommandSummary {
-  const first = text.trim().split(/\s+/)[0] ?? "";
-  return { purpose: { key: "run", params: { program: first.slice(first.lastIndexOf("/") + 1) } }, touches: [], more: 0,
-           unsure: false };
 }
 
 export type RiskLevel = "info" | "warn" | "irreversible";

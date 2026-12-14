@@ -9,6 +9,7 @@ import i18n from "../i18n";
 import RunCommandCard from "../components/RunCommandCard";
 import ScheduleGrantCard from "../components/ScheduleGrantCard";
 import WorkspaceWriteCard from "../components/WorkspaceWriteCard";
+import { serverSummary } from "./serverReading";
 
 const LANGS = ["en", "zh", "ja", "es", "de", "fr"] as const;
 afterEach(() => { cleanup(); });
@@ -17,7 +18,7 @@ const conversationChoice = (scope: string) => screen.getByTestId(`${scope}-conve
 describe("In this conversation says what it covers", () => {
   it.each(LANGS)("%s: on a command card it names the kind of command, as Always does", async (lang) => {
     await i18n.changeLanguage(lang);
-    render(<RunCommandCard callId="c" pretty="rm -rf build" reason="deletes files" permKind="command"
+    render(<RunCommandCard callId="c" pretty="rm -rf build" summary={serverSummary("rm -rf build")} reason="deletes files" permKind="command"
       options={["once", "conversation", "always"]} alwaysLabel="deletes files, recursive delete" onConfirm={() => {}} onCancel={() => {}} />);
     expect(conversationChoice("runcmd-scope")).toHaveTextContent("deletes files, recursive delete");
     expect(conversationChoice("runcmd-scope")).toHaveTextContent(String(i18n.t("kit.scope.conversationFor", { label: "deletes files, recursive delete" })));
@@ -25,21 +26,21 @@ describe("In this conversation says what it covers", () => {
 
   it("a command card with nothing to name (it matched no rule: the grant is for this text) keeps the plain words", async () => {
     await i18n.changeLanguage("en");
-    render(<RunCommandCard callId="c" pretty="ls" reason="" permKind="command" options={["once", "conversation"]}
+    render(<RunCommandCard callId="c" pretty="ls" summary={serverSummary("ls")} reason="" permKind="command" options={["once", "conversation"]}
       onConfirm={() => {}} onCancel={() => {}} />);
     expect(conversationChoice("runcmd-scope")).toHaveTextContent(/^In this conversation$/);
   });
 
   it("a command frame that carries another kind (an app card may ride one) keeps the plain words: its grant is not for the command's rules", async () => {
     await i18n.changeLanguage("en");
-    render(<RunCommandCard callId="c" pretty={'osascript -e \'tell application "Notes" to activate\''} reason="" permKind="app"
+    render(<RunCommandCard callId="c" pretty={'osascript -e \'tell application "Notes" to activate\''} summary={serverSummary('osascript -e \'tell application "Notes" to activate\'')} reason="" permKind="app"
       options={["task", "conversation", "always"]} alwaysLabel="Notes" onConfirm={() => {}} onCancel={() => {}} />);
     expect(conversationChoice("runcmd-scope")).toHaveTextContent(/^In this conversation$/);
   });
 
   it("a command card of an old frame (no permission kind) keeps the plain words too", async () => {
     await i18n.changeLanguage("en");
-    render(<RunCommandCard callId="c" pretty="rm -rf build" reason="" options={["once", "conversation", "always"]}
+    render(<RunCommandCard callId="c" pretty="rm -rf build" summary={serverSummary("rm -rf build")} reason="" options={["once", "conversation", "always"]}
       alwaysLabel="deletes files" onConfirm={() => {}} onCancel={() => {}} />);
     expect(conversationChoice("runcmd-scope")).toHaveTextContent(/^In this conversation$/);
   });

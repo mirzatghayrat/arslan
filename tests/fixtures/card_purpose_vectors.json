@@ -2793,6 +2793,156 @@
    ],
    "more": 0,
    "unsure": false
+  },
+  {
+   "line": "ls",
+   "purpose": {
+    "key": "run",
+    "params": {
+     "program": "ls"
+    }
+   },
+   "touches": [],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "mv a ~/b",
+   "purpose": {
+    "key": "move",
+    "params": {
+     "count": 1
+    }
+   },
+   "touches": [
+    "~/b",
+    "a"
+   ],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "osascript -e 'tell application \"Notes\" to activate'",
+   "purpose": {
+    "key": "appleScript",
+    "params": {}
+   },
+   "touches": [],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "pay 10",
+   "purpose": {
+    "key": "run",
+    "params": {
+     "program": "pay"
+    }
+   },
+   "touches": [],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "rm -rf ~/Downloads/a ~/Downloads/b ~/Downloads/c ~/Downloads/d ~/Downloads/e ~/Downloads/f",
+   "purpose": {
+    "key": "delete",
+    "params": {
+     "count": 6
+    }
+   },
+   "touches": [
+    "~/Downloads/a",
+    "~/Downloads/b",
+    "~/Downloads/c",
+    "~/Downloads/d",
+    "~/Downloads/e",
+    "~/Downloads/f"
+   ],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "rm -rf ~/Notes/2025",
+   "purpose": {
+    "key": "delete",
+    "params": {
+     "count": 1
+    }
+   },
+   "touches": [
+    "~/Notes/2025"
+   ],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "rm a",
+   "purpose": {
+    "key": "delete",
+    "params": {
+     "count": 1
+    }
+   },
+   "touches": [
+    "a"
+   ],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "rm c1",
+   "purpose": {
+    "key": "delete",
+    "params": {
+     "count": 1
+    }
+   },
+   "touches": [
+    "c1"
+   ],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "rm c2",
+   "purpose": {
+    "key": "delete",
+    "params": {
+     "count": 1
+    }
+   },
+   "touches": [
+    "c2"
+   ],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "rm ~/x",
+   "purpose": {
+    "key": "delete",
+    "params": {
+     "count": 1
+    }
+   },
+   "touches": [
+    "~/x"
+   ],
+   "more": 0,
+   "unsure": false
+  },
+  {
+   "line": "weird \"unclosed",
+   "purpose": {
+    "key": "run",
+    "params": {
+     "program": "weird"
+    }
+   },
+   "touches": [],
+   "more": 0,
+   "unsure": false
   }
  ]
 }

@@ -15,13 +15,14 @@ import ScheduleGrantCard from "../components/ScheduleGrantCard";
 import WorkspaceWriteCard from "../components/WorkspaceWriteCard";
 import { ONCE_ONLY_KINDS, RED_KINDS } from "../components/kit/askParts";
 import { handsMessages } from "../locales/hands";
+import { serverSummary } from "./serverReading";
 
 afterEach(() => cleanup());
 
 describe("a rule card (run a command)", () => {
   it("offers its scopes instead of the old tick, a job's card too, and answers with the one chosen", () => {
     const onConfirm = vi.fn();
-    render(<RunCommandCard callId="c1" pretty="rm -rf build" reason="deletes files" background
+    render(<RunCommandCard callId="c1" pretty="rm -rf build" summary={serverSummary("rm -rf build")} reason="deletes files" background
       options={["once", "conversation", "always"]} alwaysLabel="deletes files" onConfirm={onConfirm} onCancel={vi.fn()} />);
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect((screen.getByTestId("runcmd-scope-once") as HTMLInputElement).checked).toBe(true);
@@ -32,7 +33,7 @@ describe("a rule card (run a command)", () => {
 
   it("D2 (v0.1.66-beta.4): the card to leave the sandbox is this time only, even if a frame offers more", () => {
     const onConfirm = vi.fn();
-    render(<RunCommandCard callId="c5" pretty="mv a ~/b" sandbox="outside" permKind="outside"
+    render(<RunCommandCard callId="c5" pretty="mv a ~/b" summary={serverSummary("mv a ~/b")} sandbox="outside" permKind="outside"
       options={["once", "conversation"]} onConfirm={onConfirm} onCancel={vi.fn()} />);
     expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(screen.queryByLabelText(/kit\.scope\.conversation/)).toBeNull();
@@ -40,14 +41,14 @@ describe("a rule card (run a command)", () => {
     expect(onConfirm).toHaveBeenCalledWith("c5", "once");
     cleanup();
     // Another kind's card keeps the plain choice: the label is the outside card's own.
-    render(<RunCommandCard callId="c6" pretty="ls" permKind="network" options={["once", "conversation"]}
+    render(<RunCommandCard callId="c6" pretty="ls" summary={serverSummary("ls")} permKind="network" options={["once", "conversation"]}
       onConfirm={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByLabelText("kit.scope.conversation")).toBeInTheDocument();
   });
 
   it("No with a note sends it; No without one sends none", () => {
     const onCancel = vi.fn();
-    render(<RunCommandCard callId="c2" pretty="rm a" options={["once", "conversation"]} onConfirm={vi.fn()} onCancel={onCancel} />);
+    render(<RunCommandCard callId="c2" pretty="rm a" summary={serverSummary("rm a")} options={["once", "conversation"]} onConfirm={vi.fn()} onCancel={onCancel} />);
     fireEvent.click(screen.getByText("kit.noteLink"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: " not that one " } });
     fireEvent.click(screen.getByText("kit.noteSend"));
@@ -61,7 +62,7 @@ describe("a rule card (run a command)", () => {
 
   it("S4a: a frame without choices shows no tick and answers with no scope (its first choice)", () => {
     const onConfirm = vi.fn();
-    render(<RunCommandCard callId="c3" pretty="mv a b" sandbox="outside" onConfirm={onConfirm} onCancel={vi.fn()} />);
+    render(<RunCommandCard callId="c3" pretty="mv a b" summary={serverSummary("mv a b")} sandbox="outside" onConfirm={onConfirm} onCancel={vi.fn()} />);
     expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(screen.getByTestId("runcmd-run"));
@@ -135,7 +136,7 @@ interface Row {
 
 const CARDS: Row[] = [
   { name: "run a command", choices: "runcmd-scope", note: "runcmd-note", allow: "runcmd-run", deny: "runcmd-cancel",
-    mount: (p) => <RunCommandCard callId="r1" pretty="rm a" {...p} />,
+    mount: (p) => <RunCommandCard callId="r1" pretty="rm a" summary={serverSummary("rm a")} {...p} />,
     yesArgs: (scope) => ["r1", scope], noArgs: (note) => (note ? ["r1", note] : ["r1"]), oldYesArgs: ["r1", undefined] },
   { name: "write", choices: "wswrite-scope", note: "wswrite-note", allow: "wswrite-allow", deny: "wswrite-deny",
     mount: (p) => <WorkspaceWriteCard callId="w1" workspace="/w" action="write_file" path="a.md" {...p} />,
@@ -282,7 +283,7 @@ describe.each(CARDS)("the $name card", (row) => {
 /** The two cards that carry the frame's permission kind: a command's and an action's. */
 const KINDED = [
   { name: "run a command", choices: "runcmd-scope", allow: "runcmd-run",
-    mount: (permKind: string | undefined, m: Mount) => <RunCommandCard callId="r1" pretty="rm a" permKind={permKind} {...m} />,
+    mount: (permKind: string | undefined, m: Mount) => <RunCommandCard callId="r1" pretty="rm a" summary={serverSummary("rm a")} permKind={permKind} {...m} />,
     yesArgs: (scope: string) => ["r1", scope] },
   { name: "action", choices: "action-scope", allow: "action-allow",
     mount: (permKind: string | undefined, m: Mount) => (
@@ -504,7 +505,7 @@ describe("the action card's words, its icon and its red", () => {
       const subject = screen.getByTestId("action-subject");
       const classes = subject.className;
       cleanup();
-      render(<RunCommandCard callId="r" pretty="rm -rf ~/Notes/2025" onConfirm={vi.fn()} onCancel={vi.fn()} />);
+      render(<RunCommandCard callId="r" pretty="rm -rf ~/Notes/2025" summary={serverSummary("rm -rf ~/Notes/2025")} onConfirm={vi.fn()} onCancel={vi.fn()} />);
       const block = screen.getByTestId("ask-code").className.split(/\s+/);
       for (const cls of ["rounded-[10px]", "bg-surface-raised", "px-3", "py-2.5"]) {
         expect(block, `the command card's block has ${cls}`).toContain(cls);
