@@ -133,14 +133,6 @@ export interface UiRunStep {
   error?: string;
 }
 
-export interface UiRunDimension {
-  dimension: string;
-  label: string;
-  status: 'pass' | 'warn' | 'fail';
-  score: number;
-  comment: string;
-}
-
 export interface UiRun {
   noLearning?: boolean;
   artifacts?: import('./api/client.types').StoredArtifact[];
@@ -150,11 +142,7 @@ export interface UiRun {
   status: string;
   totalMs: number | null;
   taskTokens: number;
-  overallScore: number | null;
-  overallBadge: string | null;
   steps: UiRunStep[];
-  dimensions: UiRunDimension[];
-  scored: boolean;
   /** Model the spawn actually used for this run (null when unknown/pre-P2/redacted). */
   model?: string | null;
   /** Provider key (openai|anthropic|gemini|zhipu…). */
@@ -175,8 +163,6 @@ export interface UiRun {
   injectedKb?: string | null;
   /** Structured knowledge source labels injected into this run's prompt — retention-governed, null/empty once redacted. */
   injectedKbSources?: string[];
-  /** The spawn this run belongs to (for the history sparkline). Null for orchestrator-level runs. */
-  spawnId?: number | null;
   /** Full deliverable text (M4 I-1) — present for scheduled/replay runs whose
    * conversation is unreachable from the sidebar; absent for plain live runs. */
   finalOutput?: string | null;

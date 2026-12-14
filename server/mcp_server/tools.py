@@ -7,8 +7,6 @@ field here breaks the build. Tools open their own DB session (read at call time 
 monkeypatched maker is honored)."""
 from __future__ import annotations
 
-from sqlalchemy import select
-
 from server.db import session as db_session
 from server.db.models import Run
 from server.mcp_server import audit
@@ -21,7 +19,6 @@ from server.services import mcp_service
 def _run_status(r: Run) -> dict:
     return {
         "run_id": r.id,
-        "spawn_id": r.spawn_id,
         "spawn_name": r.spawn_name,
         "status": r.status,
         "kind": r.kind,
@@ -31,12 +28,6 @@ def _run_status(r: Run) -> dict:
         "tokens_out": r.tokens_out,
         "started_at": r.started_at.isoformat() if r.started_at else None,
         "ended_at": r.ended_at.isoformat() if r.ended_at else None,
-        # The spec's `eval_verdict` — Run has no single eval_verdict column; the judged
-        # outcome is (overall_score, overall_badge). None when the run is unscored.
-        "eval_verdict": (
-            {"score": r.overall_score, "badge": r.overall_badge}
-            if (r.overall_score is not None or r.overall_badge is not None) else None
-        ),
     }
 
 
@@ -62,19 +53,11 @@ async def list_capabilities() -> dict:
     return result
 
 
-async def get_run_status(run_id: int | None = None, spawn_id: int | None = None) -> dict:
-    """Run status/metadata by run_id, or the 10 most recent runs by spawn_id.
+async def get_run_status(run_id: int) -> dict:
+    """Run status/metadata by run_id.
     Metadata only — never final_output / answer text / trace / injected KB bodies."""
     async with db_session.AsyncSessionLocal() as db:
-        if run_id is not None:
-            r = await db.get(Run, run_id)
-            result = _run_status(r) if r is not None else {"found": False, "run_id": run_id}
-        elif spawn_id is not None:
-            rows = (await db.execute(
-                select(Run).where(Run.spawn_id == spawn_id).order_by(Run.id.desc()).limit(10)
-            )).scalars().all()
-            result = {"spawn_id": spawn_id, "runs": [_run_status(r) for r in rows]}
-        else:
-            result = {"found": False, "detail": "provide run_id or spawn_id"}
+        r = await db.get(Run, run_id)
+        result = _run_status(r) if r is not None else {"found": False, "run_id": run_id}
     audit.record(tool="get_run_status", status="ok")
     return result

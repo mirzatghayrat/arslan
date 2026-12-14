@@ -24,11 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from server.db import session as db_session
 from server.db.models import (
-    ArslanMessage,
     Base,
     ConversationEvent,
     Run,
-    RunEvaluation,
     ScheduledTask,
     ScheduledTaskRun,
 )
@@ -324,7 +322,7 @@ async def test_finalize_preserves_a_non_live_kind(memdb):
     # 0.1.63 (C1c-1): this pinned kind='scheduled'; no run is created with that kind since C1,
     # so it pins the same S3-M4 rule on kind='host'.
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="scheduled-1", spawn_id=None, spawn_name="S",
+        conversation_id="scheduled-1", spawn_name="S",
         user_message="做每日早报", kind="host")
     tee = rec.tee(lambda e: None)
     tee({"type": "stream_start", "source": "spawn", "spawn_id": 1, "run_id": rec.run_id})
@@ -339,23 +337,6 @@ async def test_finalize_preserves_a_non_live_kind(memdb):
 # ---------------------------------------------------------------------------
 # D2 corpus isolation (structural)
 # ---------------------------------------------------------------------------
-
-async def _seed_scored_run(Session, *, spawn_id: int, kind: str, task: str,
-                           output: str) -> int:
-    async with Session() as db:
-        run = Run(conversation_id="c", spawn_id=spawn_id, spawn_name="X",
-                  user_message=task, status="scored", task_tokens=0,
-                  overall_score=8.0, kind=kind, epoch=1)
-        db.add(run)
-        await db.commit()
-        await db.refresh(run)
-        db.add(ArslanMessage(conversation_id="c", role="spawn_summary",
-                             content="s", display_content=output, run_id=run.id))
-        db.add(RunEvaluation(run_id=run.id, dimension="completion", status="pass",
-                             score=8.0, comment="x"))
-        await db.commit()
-        return run.id
-
 
 # ---------------------------------------------------------------------------
 # watch_loop / start / stop

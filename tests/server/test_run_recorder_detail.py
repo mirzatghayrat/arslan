@@ -25,7 +25,7 @@ async def test_finalize_persists_detail_and_merges_trace(memdb, monkeypatch):
 
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c", spawn_id=None, spawn_name="S", user_message="hi")
+        conversation_id="c", spawn_name="S", user_message="hi")
     # feed one tool_call + tool_result event so a tool_call step is derived, and a run_trace entry
     rec._events = [
         (datetime.utcnow(), {"type": "tool_call", "tool": "web_search", "args_summary": "{\"query\":\"q\"}"}),
@@ -56,7 +56,7 @@ async def test_finalize_truncates_error_text(memdb, monkeypatch):
     from server.db.models import Run
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c", spawn_id=None, spawn_name="S", user_message="hi")
+        conversation_id="c", spawn_name="S", user_message="hi")
     long_err = "E" * (run_recorder.RUN_ERR_CAP + 500)
     rid = await rec.finalize(summary_message_id=None, full_output="", error_kind="timeout",
                               error_text=long_err)
@@ -72,7 +72,7 @@ async def test_finalize_backward_compatible_defaults(memdb, monkeypatch):
     from server.db.models import Run
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c", spawn_id=None, spawn_name="S", user_message="hi")
+        conversation_id="c", spawn_name="S", user_message="hi")
     rid = await rec.finalize(summary_message_id=None, full_output="OUT")
     async with memdb() as db:
         run = await db.get(Run, rid)

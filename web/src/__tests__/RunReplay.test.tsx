@@ -5,9 +5,9 @@ import type { RunDetailDto } from "../api/client.types";
 import { ConfirmHost } from "../components/kit";
 
 const scored: RunDetailDto = {
-  run: { id: 7, conversation_id: "c1", spawn_id: 1, spawn_name: "Mermer",
+  run: { id: 7, conversation_id: "c1", spawn_name: "Mermer",
     user_message: "查天气", total_ms: 1500, task_tokens: 42,
-    status: "scored", overall_score: 8, overall_badge: "good",
+    status: "scored",
     model: null, provider: null, tokens_in: null, tokens_out: null,
     tokens_estimated: false, error_kind: null, error_text: null,
     system_prompt: null, injected_kb: null, injected_kb_sources: null,
@@ -15,10 +15,6 @@ const scored: RunDetailDto = {
   steps: [
     { seq: 0, kind: "route", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 80 },
     { seq: 1, kind: "dispatch", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 1200 },
-  ],
-  evaluations: [
-    { dimension: "routing", status: "pass", score: 9, comment: "选对了人" },
-    { dimension: "completion", status: "warn", score: 6, comment: "略简略" },
   ],
 };
 
@@ -59,8 +55,7 @@ const scoredWithBreakdown: RunDetailDto = {
 
 const recording: RunDetailDto = {
   ...scored,
-  run: { ...scored.run, status: "recorded", overall_score: null, overall_badge: null },
-  evaluations: [],
+  run: { ...scored.run, status: "recorded" },
 };
 
 const scoredWithP2: RunDetailDto = {
@@ -103,7 +98,7 @@ const scheduledWithFinalOutput: RunDetailDto = {
 };
 
 vi.mock("../api/client", () => ({
-  api: { getRun: vi.fn(), getRunsSummary: vi.fn(), getRuns: vi.fn(), redactRun: vi.fn(), redactAllRuns: vi.fn() },
+  api: { getRun: vi.fn(), redactRun: vi.fn(), redactAllRuns: vi.fn() },
 }));
 // Real echarts needs a canvas/layout engine jsdom lacks — assert via a stub.
 vi.mock("../components/EChart", () => ({
@@ -111,96 +106,40 @@ vi.mock("../components/EChart", () => ({
 }));
 import { api } from "../api/client";
 
-const SUMMARY = {
-  scored_count: 3,
-  avg_score: 7.67,
-  pass_rate: 67,
-  dimension_averages: { routing: 7.0, fabrication: null, identity: null, completion: 8.0 },
-  per_spawn: [{ spawn_name: "Mermer", scored_count: 2, avg_score: 7.0, pass_rate: 50 }],
-  recent: [
-    { id: 1, overall_score: 8, created_at: null },
-    { id: 2, overall_score: null, created_at: null },
-    { id: 3, overall_score: 9, created_at: null },
-  ],
-};
-
 describe("RunReplay", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (api.getRunsSummary as ReturnType<typeof vi.fn>).mockResolvedValue(SUMMARY);
-    (api.getRuns as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   });
 
-  it("renders KPI cards, steps, and dimensions when scored", async () => {
+  it("renders KPI cards and steps, and no score (the run-score display went in v0.1.67)", async () => {
     (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(scored);
     render(<RunReplay runId={7} onClose={() => {}} />);
 
     await screen.findByText("replay.step_dispatch");
     expect(screen.getByText("查天气")).toBeTruthy();
-    expect(screen.getByText(/replay\.dim_routing/)).toBeTruthy();
     expect(screen.getByText("42")).toBeTruthy();
+    // A run stored as "scored" before C7c-5a shows no score tile, verdict or comparison chart.
+    expect(screen.queryByText("replay.score")).toBeNull();
+    expect(screen.queryByText("replay.how_it_went")).toBeNull();
+    expect(screen.queryByText("replay.compare_title")).toBeNull();
+    expect(screen.queryByTestId("echart-stub")).toBeNull();
   });
 
-  it("shows 评分中 while not scored, then refreshes", async () => {
-    // The scored answer is held until this test asks for it.
-    //
-    // 🔴 WHY, because the obvious version is a race and the obvious version is
-    // what was here: the unscored state is TRANSIENT, and with the poll set to
-    // 10ms the second response can land before the first query ever runs — the
-    // text is then gone forever and findByText times out. Proven rather than
-    // assumed: inserting a 60ms pause before the first query reproduces exactly
-    // that failure ("Unable to find replay.scoring"), which is the symptom this
-    // test has been flaking with. It does not fire on a fast machine, which is
-    // why it survived; a loaded CI box is not a fast machine.
-    //
-    // Holding the promise makes the ORDER a property of the test rather than of
-    // how busy the host is. Nothing about what is asserted changes.
+  it("keeps reading a recorded run until it ends, and never says it is scoring", async () => {
+    // The refreshed answer is held until this test asks for it, so the order does not depend on how busy the host is.
     let release!: () => void;
-    const scoredLater = new Promise<RunDetailDto>((resolve) => {
+    const endedLater = new Promise<RunDetailDto>((resolve) => {
       release = () => resolve(scored);
     });
     (api.getRun as ReturnType<typeof vi.fn>)
       .mockResolvedValueOnce(recording)
-      .mockReturnValue(scoredLater);
+      .mockReturnValue(endedLater);
     render(<RunReplay runId={7} onClose={() => {}} pollMs={10} />);
 
-    await screen.findByText("replay.scoring");
+    await screen.findByText("replay.title");
+    expect(screen.queryByText("replay.scoring")).toBeNull();
     release();
-    await waitFor(() => expect(screen.getByText(/replay\.dim_routing/)).toBeTruthy());
-  });
-
-  it("renders the 本次 vs 整体 compare chart when scored and scored_count >= 2", async () => {
-    (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(scored);
-    render(<RunReplay runId={7} onClose={() => {}} />);
-    await screen.findByTestId("run-compare");
-    expect(screen.getByText("replay.compare_title")).toBeTruthy();
-    // one echart: the compare-bars (the dims radar is gone, the user, 2026-11-02)
-    expect(screen.getAllByTestId("echart-stub")).toHaveLength(1);
-    // overall 8 vs fleet avg 7.67 → subtle delta line
-    expect(screen.getByText("replay.compare_delta")).toBeTruthy();
-  });
-
-  it("hides the compare chart when scored_count < 2", async () => {
-    (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(scored);
-    (api.getRunsSummary as ReturnType<typeof vi.fn>).mockResolvedValue({ ...SUMMARY, scored_count: 1 });
-    render(<RunReplay runId={7} onClose={() => {}} />);
-    await screen.findByText("replay.title");
-    expect(screen.queryByTestId("run-compare")).toBeNull();
-  });
-
-  it("hides the compare chart when the summary fetch fails (best-effort)", async () => {
-    (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(scored);
-    (api.getRunsSummary as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("offline"));
-    render(<RunReplay runId={7} onClose={() => {}} />);
-    await screen.findByText("replay.title");
-    expect(screen.queryByTestId("run-compare")).toBeNull();
-  });
-
-  it("hides the compare chart while the run is unscored", async () => {
-    (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(recording);
-    render(<RunReplay runId={7} onClose={() => {}} />);
-    await screen.findByText("replay.scoring");
-    expect(screen.queryByTestId("run-compare")).toBeNull();
+    await waitFor(() => expect(api.getRun).toHaveBeenCalledTimes(2));
   });
 
   it("expands a tool step to reveal args_summary + result summary + ✓", async () => {
@@ -298,28 +237,13 @@ describe("RunReplay", () => {
   it("renders kb chips and export buttons, and no radar or history sparkline (gone, 2026-11-02)", async () => {
     const withKbAndSpawn: RunDetailDto = {
       ...scored,
-      run: { ...scored.run, spawn_id: 2, injected_kb_sources: ["半导体行业笔记", "WSTS 数据源"] },
-      evaluations: [
-        { dimension: "routing", status: "pass", score: 9, comment: "选对了人" },
-        { dimension: "fabrication", status: "pass", score: 8, comment: "无编造" },
-        { dimension: "identity", status: "pass", score: 8, comment: "角色一致" },
-        { dimension: "completion", status: "warn", score: 6, comment: "略简略" },
-      ],
+      run: { ...scored.run, injected_kb_sources: ["半导体行业笔记", "WSTS 数据源"] },
     };
     (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(withKbAndSpawn);
-    (api.getRunsSummary as ReturnType<typeof vi.fn>).mockResolvedValue({
-      ...SUMMARY,
-      dimension_averages: { routing: 6, fabrication: 8.5, identity: 8.5, completion: 3.5 },
-    });
-    (api.getRuns as ReturnType<typeof vi.fn>).mockResolvedValue([
-      { id: 5, spawn_name: "Mermer", status: "scored", overall_score: 6, overall_badge: "ok", total_ms: 100, user_message: "x" },
-      { id: 7, spawn_name: "Mermer", status: "scored", overall_score: 8.1, overall_badge: "good", total_ms: 100, user_message: "x" },
-    ]);
     render(<RunReplay runId={7} onClose={() => {}} />);
     expect(await screen.findByText(/半导体行业笔记/)).toBeTruthy();
     expect(screen.queryByTestId("dims-radar")).toBeNull();
     expect(screen.queryByTestId("history-spark")).toBeNull();
-    expect(api.getRuns).not.toHaveBeenCalled();                 // the sparkline's read went with it
     expect(screen.getByText("replay.export_md")).toBeTruthy();
     expect(screen.getByText("replay.export_json")).toBeTruthy();
   });
@@ -358,8 +282,7 @@ describe("RunReplay", () => {
     it(`schedules no further poll for a ${status} run`, async () => {
       const terminal: RunDetailDto = {
         ...scored,
-        run: { ...scored.run, status, overall_score: null, overall_badge: null },
-        evaluations: [],
+        run: { ...scored.run, status },
       };
       (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(terminal);
       render(<RunReplay runId={7} onClose={() => {}} pollMs={10} />);
@@ -375,7 +298,7 @@ describe("RunReplay", () => {
     vi.mocked(api.getRun).mockResolvedValue({ ...recording,
       run: { ...recording.run, no_learning: true } });
     render(<RunReplay runId={7} onClose={() => {}} pollMs={10} />);
-    await screen.findByText("tasks.noAutomaticScore");
+    await screen.findByText("replay.title");
     expect(screen.queryByText("replay.scoring")).toBeNull();
     await new Promise(resolve => setTimeout(resolve, 60));
     expect(api.getRun).toHaveBeenCalledTimes(1);
@@ -388,8 +311,7 @@ describe("RunReplay", () => {
     it(`shows the interrupted badge instead of 评分中 for a ${status} run`, async () => {
       const terminal: RunDetailDto = {
         ...scored,
-        run: { ...scored.run, status, overall_score: null, overall_badge: null },
-        evaluations: [],
+        run: { ...scored.run, status },
       };
       (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue(terminal);
       render(<RunReplay runId={7} onClose={() => {}} />);
@@ -399,16 +321,13 @@ describe("RunReplay", () => {
     });
   }
 
-  it("degrades gracefully: no kb sources → no chips, a summary failure → still renders", async () => {
+  it("degrades gracefully: no kb sources → no chips", async () => {
     (api.getRun as ReturnType<typeof vi.fn>).mockResolvedValue({
       ...scored,
-      run: { ...scored.run, spawn_id: null, injected_kb_sources: null },
+      run: { ...scored.run, injected_kb_sources: null },
     });
-    (api.getRunsSummary as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("offline"));
     render(<RunReplay runId={7} onClose={() => {}} />);
     await screen.findByText("replay.title");
-    expect(screen.queryByTestId("dims-radar")).toBeNull();
-    expect(screen.queryByTestId("history-spark")).toBeNull();
-    expect(api.getRuns).not.toHaveBeenCalled();
+    expect(screen.queryByText("半导体行业笔记")).toBeNull();
   });
 });

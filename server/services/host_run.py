@@ -63,7 +63,7 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                   *, has_images: bool = False, kind: str = "host", name: str = "Arslan",
                   announce: bool = True) -> str | None:
     recorder = await run_recorder.RunRecorder.start(
-        conversation_id=conversation_id, spawn_id=None, spawn_name=name,
+        conversation_id=conversation_id, spawn_name=name,
         user_message=user_message, kind=kind, has_images=has_images,
     )
     tee = recorder.tee(emit)

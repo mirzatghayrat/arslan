@@ -93,7 +93,7 @@ def test_a_step_without_review_still_has_a_kind():
 # ------------------------------------------------------------------ a run, end to end
 
 async def test_a_finished_run_reads_back_with_terminal_diff_and_new_file(client, artifacts):
-    rec = await run_recorder.RunRecorder.start(conversation_id="task-1", spawn_id=None, spawn_name="Arslan",
+    rec = await run_recorder.RunRecorder.start(conversation_id="task-1", spawn_name="Arslan",
                                                user_message="把 Q3 销售数据做成一页报告", kind="host")
     tee = rec.tee(lambda e: None)
     with execution_context.bind_run(rec.run_id):
@@ -118,7 +118,7 @@ async def test_a_finished_run_reads_back_with_terminal_diff_and_new_file(client,
 
 
 async def test_a_run_still_in_flight_reads_from_its_recorder(client):
-    rec = await run_recorder.RunRecorder.start(conversation_id="c", spawn_id=None, spawn_name="Arslan",
+    rec = await run_recorder.RunRecorder.start(conversation_id="c", spawn_name="Arslan",
                                                user_message="检查死链接", kind="host")
     run_registry._recorders[rec.run_id] = rec
     tee = rec.tee(lambda e: None)

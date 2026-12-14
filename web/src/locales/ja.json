@@ -84,8 +84,7 @@
   },
   "files": {
     "download": "ファイルをダウンロード",
-    "downloadFailed": "ダウンロードに失敗しました。接続を確認して再試行してください。",
-    "unscored": "実行は終了しました。この実行は自動採点されません。"
+    "downloadFailed": "ダウンロードに失敗しました。接続を確認して再試行してください。"
   },
   "app": {
     "name": "Arslan",
@@ -1136,11 +1135,8 @@
     "title": "リプレイ",
     "total_ms": "合計時間",
     "model": "モデル",
-    "score": "スコア",
     "what_it_did": "何をしたか",
     "waterfall": "ステップ滝図",
-    "how_it_went": "出来栄え",
-    "scoring": "採点中…",
     "sys_prompt_details": "実際のシステムプロンプト / 注入知識",
     "sys_prompt": "システムプロンプト",
     "injected": "注入知識",
@@ -1154,8 +1150,6 @@
     "stage_route": "ルーティング",
     "stage_tools": "ツール",
     "stage_compose": "生成",
-    "this_run": "今回",
-    "fleet_avg": "全体平均",
     "output_preview": "出力プレビュー",
     "full_output": "完全な出力",
     "k_query": "クエリ",
@@ -1166,17 +1160,9 @@
     "k_output": "出力",
     "k_how": "方法",
     "k_why": "理由",
-    "badge_good": "良",
-    "badge_ok": "普通",
-    "badge_bad": "悪",
     "md_user_message": "**ユーザーメッセージ**：{{text}}",
     "md_total": "- 合計：{{v}}",
     "md_model": "- モデル：{{v}}",
-    "md_score": "- スコア：{{v}}",
-    "md_overall": "総評：{{badge}} · {{score}}/10",
-    "compare_title": "今回 vs 全体",
-    "compare_avg": "平均",
-    "compare_delta": "スコア:平均 {{avg}} · 今回 {{delta}}",
     "step_route": "{{spawn}} を選択",
     "step_dispatch": "{{spawn}} に依頼",
     "step_tool": "ツール {{tool}} を使用",
@@ -1185,14 +1171,9 @@
     "tool_web_search": "調べ物",
     "tool_fetch_url": "ウェブページを読む",
     "tool_read_file": "ファイルを読む",
-    "dim_routing": "ルーティング適合",
-    "dim_fabrication": "事実の信頼性",
-    "dim_identity": "ペルソナ一貫性",
-    "dim_completion": "タスク完了度",
     "md_tokens": "- tokens:{{v}}",
     "md_tokens_est": "- tokens:{{v}}(≈)",
     "md_step": "- [{{kind}}] {{label}}({{ms}})",
-    "md_dim": "- {{label}}({{score}}/10):{{comment}}",
     "view_replay": "リプレイを見る"
   },
   "feed": {
@@ -1224,14 +1205,6 @@
       "rising": "{{name}} のエラー率が上昇",
       "detail": "{{pct}}% · {{errs}}/{{n}} 件がエラー",
       "pct_only": "{{pct}}%"
-    },
-    "dim_streak": {
-      "title": "{{name}} が {{dim}} 検証に連続で失敗",
-      "detail": "{{streak}} 回以上連続で {{dim}} 不合格"
-    },
-    "pass_rate": {
-      "low": "{{name}} の合格率が低い",
-      "detail": "{{pct}}% 合格"
     },
     "tool_error": {
       "title": "{{name}} でツールエラー",

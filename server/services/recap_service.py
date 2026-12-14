@@ -46,7 +46,7 @@ async def get_recap(conversation_id: str) -> dict:
             "kind": "run",
             "created_at": r.created_at.isoformat() if r.created_at else None,
             "run_id": r.id, "spawn_name": r.spawn_name, "user_message": r.user_message,
-            "overall_score": r.overall_score, "total_ms": r.total_ms,
+            "total_ms": r.total_ms,
         })
     for e in events:
         items.append({
@@ -56,11 +56,9 @@ async def get_recap(conversation_id: str) -> dict:
         })
     items.sort(key=lambda i: i["created_at"] or "", reverse=True)
 
-    scored = [r.overall_score for r in runs if r.status == "scored" and r.overall_score is not None]
     return {
         "summary": {
             "run_count": len(runs),
-            "avg_score": round(sum(scored) / len(scored), 2) if scored else None,
             "growth_count": len(events),
         },
         "items": items,

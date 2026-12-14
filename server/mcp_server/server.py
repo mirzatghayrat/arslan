@@ -37,6 +37,6 @@ def build_mcp_server() -> FastMCP:
                     "Labels/descriptions only.")
     mcp.add_tool(
         tools.get_run_status, name="get_run_status",
-        description="Get run status/metadata by run_id, or the recent runs of a spawn by "
-                    "spawn_id. Status/tokens/model only — never the run's output.")
+        description="Get run status/metadata by run_id. "
+                    "Status/tokens/model only — never the run's output.")
     return mcp

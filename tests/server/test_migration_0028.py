@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from server.db import session as db_session
 from server.db.migrations.versions._0008_evolution_proposals import upgrade_sync as upgrade_0008
 from server.db.migrations.versions._0028_evolution_real import upgrade_sync
-from server.db.models import ArslanMessage, Base, Run, RunEvaluation
+from server.db.models import Base, Run
 
 
 @pytest.fixture
@@ -105,7 +105,7 @@ async def test_recorder_start_marks_epoch1_live(memdb, monkeypatch):
     from server.services import run_recorder
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c1", spawn_id=None, spawn_name="Mermer", user_message="hi")
+        conversation_id="c1", spawn_name="Mermer", user_message="hi")
     async with memdb() as db:
         run = await db.get(Run, rec.run_id)
         assert run.kind == "live"
@@ -118,7 +118,7 @@ async def test_recorder_finalize_keeps_epoch1_and_continuation(memdb, monkeypatc
     from server.services import run_recorder
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c1", spawn_id=None, spawn_name="Mermer",
+        conversation_id="c1", spawn_name="Mermer",
         user_message="继续", continuation=True)
     await rec.finalize(summary_message_id=None, full_output="done")
     async with memdb() as db:
@@ -131,35 +131,16 @@ async def test_recorder_finalize_keeps_epoch1_and_continuation(memdb, monkeypatc
 
 # --- kind='live' filters -----------------------------------------------------
 
-async def _seed_run(Session, *, kind: str, epoch: int, spawn_id: int, spawn_name: str,
-                    status: str = "scored", output: str = "out", scored_score: float = 8.0) -> int:
-    async with Session() as db:
-        run = Run(conversation_id="c1", spawn_id=spawn_id, spawn_name=spawn_name,
-                  user_message="task", status=status, task_tokens=5,
-                  kind=kind, epoch=epoch, overall_score=scored_score,
-                  created_at=datetime.datetime.utcnow())
-        db.add(run)
-        await db.commit()
-        await db.refresh(run)
-        db.add(ArslanMessage(conversation_id="c1", role="spawn_summary",
-                             content=output, display_content=output, run_id=run.id))
-        db.add(RunEvaluation(run_id=run.id, dimension="completion", status="pass", score=scored_score))
-        await db.commit()
-        return run.id
-
-
 @pytest.mark.asyncio
-async def test_replay_run_absent_from_catalog(client):
+async def test_replay_run_absent_from_vitals(client):
     async with client.db_maker() as db:
         for kind, name in (("live", "LiveBot"), ("replay", "ReplayBot")):
-            db.add(Run(conversation_id="c1", spawn_id=(1 if kind == "live" else 2),
+            db.add(Run(conversation_id="c1",
                        spawn_name=name, user_message="t", status="recorded",
                        task_tokens=1, kind=kind, epoch=1,
                        created_at=datetime.datetime.utcnow()))
         await db.commit()
 
-    resp = await client.get("/api/v1/runs/catalog?range=1h")
+    resp = await client.get("/api/v1/runs/vitals?range=1h")
     assert resp.status_code == 200
-    body = resp.json()
-    assert body["fleet"]["run_count"] == 1
-    assert "ReplayBot" not in [s["spawn_name"] for s in body["spawns"]]
+    assert resp.json()["total"] == 1

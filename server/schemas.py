@@ -382,26 +382,16 @@ class RunStepOut(BaseModel):
     duration_ms: int | None
 
 
-class RunEvaluationOut(BaseModel):
-    dimension: str
-    status: str
-    score: float
-    comment: str
-
-
 class RunOut(BaseModel):
     no_learning: bool = False
     execution_budget: dict | None = None
     id: int
     conversation_id: str
-    spawn_id: int | None
     spawn_name: str | None
     user_message: str
     total_ms: int | None
     task_tokens: int
     status: str
-    overall_score: float | None
-    overall_badge: str | None
     model: str | None = None
     provider: str | None = None
     # beta.4 (item 11): the whole input, cache reads and writes included (`Run.input_total`); `Run.tokens_in` for a run
@@ -424,7 +414,6 @@ class RunDetailOut(BaseModel):
     artifacts: list[dict] = Field(default_factory=list)
     run: RunOut
     steps: list[RunStepOut]
-    evaluations: list[RunEvaluationOut]
 
 
 class KnowledgeIn(BaseModel):
@@ -465,16 +454,8 @@ class CollectionOut(BaseModel):
 
 class RunListItemOut(BaseModel):
     id: int
-    # The STABLE identifier. spawn_name alone cannot answer "which spawns has
-    # this conversation dispatched to": names are editable and can repeat, and
-    # matching on one would silently merge two spawns or lose a renamed one.
-    # Nullable because Run.spawn_id is ON DELETE SET NULL — a replay outlives
-    # the spawn it came from, and spawn_name is what remains of it.
-    spawn_id: int | None = None
     spawn_name: str | None
     status: str
-    overall_score: float | None
-    overall_badge: str | None
     total_ms: int | None
     user_message: str
     created_at: str | None = None
@@ -491,71 +472,6 @@ class RunListItemOut(BaseModel):
     used_apps: bool = False
 
 
-class RunSpawnSummaryOut(BaseModel):
-    """Per-spawn aggregate over scored runs (GET /runs/summary)."""
-
-    spawn_name: str
-    scored_count: int
-    avg_score: float | None
-    pass_rate: int | None  # % of scored runs with overall_score >= 7
-
-
-class RunTrendPointOut(BaseModel):
-    """One recent run for the score-trend chart (null score = unscored)."""
-
-    id: int
-    overall_score: float | None
-    created_at: str | None = None
-
-
-class RunSummaryOut(BaseModel):
-    """Aggregates for the evaluation-summary charts (GET /runs/summary)."""
-
-    scored_count: int
-    avg_score: float | None
-    pass_rate: int | None  # 0-100, null when nothing scored
-    dimension_averages: dict[str, float | None]
-    per_spawn: list[RunSpawnSummaryOut]
-    recent: list[RunTrendPointOut]
-
-
-class CatalogSpawnOut(BaseModel):
-    """Per-spawn RED aggregate row (GET /runs/catalog)."""
-
-    spawn_id: int | None = None
-    spawn_name: str | None = None
-    model: str | None = None
-    run_count: int
-    error_ratio: float
-    p95_ms: int | None = None
-    pass_rate: int | None = None
-    avg_score: float | None = None
-    tokens_sum: int
-    health: str
-    score_trend: list[float]
-    latency_trend: list[int | None] = []
-    error_trend: list[float] = []
-    rate_trend: list[int] = []
-
-
-class CatalogFleetOut(BaseModel):
-    """Fleet-wide rollup (GET /runs/catalog)."""
-
-    run_count: int
-    error_ratio: float
-    p95_ms: int | None = None
-    pass_rate: int | None = None
-    tokens_sum: int
-
-
-class RunCatalogOut(BaseModel):
-    """Response for GET /runs/catalog — per-spawn RED + fleet rollup, worst-first."""
-
-    range: str
-    fleet: CatalogFleetOut
-    spawns: list[CatalogSpawnOut]
-
-
 class AnomalyOut(BaseModel):
     """One deterministic threshold-rule finding (GET /runs/anomalies).
 
@@ -569,11 +485,10 @@ class AnomalyOut(BaseModel):
 
     severity: str
     kind: str
-    spawn_id: int | None = None
     spawn_name: str | None = None
     title_key: str
     detail_key: str | None = None
-    #: Interpolation values for the two keys (percentages, counts, dimension).
+    #: Interpolation values for the two keys (percentages, counts, the tool, the run).
     params: dict = {}
     since: str | None = None
     run_id: int | None = None
@@ -600,28 +515,6 @@ class VitalsOut(BaseModel):
     duration_matrix: list[list[int]]
 
 
-class TimelineCellOut(BaseModel):
-    """One spawn×bucket health cell of the anomaly timeline (GET /runs/timeline)."""
-
-    sev: str            # red | amber | green | none
-    count: int
-    errors: int
-
-
-class TimelineSpawnOut(BaseModel):
-    spawn_id: int | None = None
-    spawn_name: str | None = None
-    cells: list[TimelineCellOut]
-
-
-class TimelineOut(BaseModel):
-    """Response for GET /runs/timeline — per-spawn severity bands over time."""
-
-    range: str
-    buckets: list[str]
-    spawns: list[TimelineSpawnOut]
-
-
 class RecapItemOut(BaseModel):
     """One item on the conversation recap timeline — a run OR a growth event."""
 
@@ -635,7 +528,6 @@ class RecapItemOut(BaseModel):
     run_id: int | None = None
     spawn_name: str | None = None
     user_message: str | None = None
-    overall_score: float | None = None
     total_ms: int | None = None
     # growth-event fields
     ref: dict | None = None
@@ -644,7 +536,6 @@ class RecapItemOut(BaseModel):
 
 class RecapSummaryOut(BaseModel):
     run_count: int
-    avg_score: float | None = None
     growth_count: int
 
 

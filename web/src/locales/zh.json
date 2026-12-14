@@ -84,8 +84,7 @@
   },
   "files": {
     "download": "下载文件",
-    "downloadFailed": "下载失败，请检查连接后重试。",
-    "unscored": "执行已结束；本次运行不自动评分。"
+    "downloadFailed": "下载失败，请检查连接后重试。"
   },
   "app": {
     "name": "Arslan",
@@ -1136,11 +1135,8 @@
     "title": "运行回放",
     "total_ms": "总耗时",
     "model": "模型",
-    "score": "评分",
     "what_it_did": "它做了什么",
     "waterfall": "步骤瀑布",
-    "how_it_went": "做得怎么样",
-    "scoring": "评分中…",
     "sys_prompt_details": "实际系统提示 / 注入的知识",
     "sys_prompt": "系统提示",
     "injected": "注入知识",
@@ -1154,8 +1150,6 @@
     "stage_route": "路由",
     "stage_tools": "工具",
     "stage_compose": "生成",
-    "this_run": "本次",
-    "fleet_avg": "舰队平均",
     "output_preview": "产出预览",
     "full_output": "完整产出",
     "k_query": "查询",
@@ -1166,17 +1160,9 @@
     "k_output": "输出",
     "k_how": "如何",
     "k_why": "为何",
-    "badge_good": "好",
-    "badge_ok": "一般",
-    "badge_bad": "差",
     "md_user_message": "**用户消息**：{{text}}",
     "md_total": "- 总耗时：{{v}}",
     "md_model": "- 模型：{{v}}",
-    "md_score": "- 评分：{{v}}",
-    "md_overall": "总评：{{badge}} · {{score}}/10",
-    "compare_title": "本次 vs 整体",
-    "compare_avg": "平均",
-    "compare_delta": "评分:平均 {{avg}} · 本次 {{delta}}",
     "step_route": "选了 {{spawn}}",
     "step_dispatch": "交给 {{spawn}} 处理",
     "step_tool": "用工具 {{tool}}",
@@ -1185,14 +1171,9 @@
     "tool_web_search": "查资料",
     "tool_fetch_url": "读网页",
     "tool_read_file": "读文件",
-    "dim_routing": "路由匹配",
-    "dim_fabrication": "事实可靠",
-    "dim_identity": "角色一致",
-    "dim_completion": "任务完成度",
     "md_tokens": "- tokens：{{v}}",
     "md_tokens_est": "- tokens：{{v}}（≈）",
     "md_step": "- [{{kind}}] {{label}}（{{ms}}）",
-    "md_dim": "- {{label}}（{{score}}/10）：{{comment}}",
     "view_replay": "查看回放"
   },
   "feed": {
@@ -1224,14 +1205,6 @@
       "rising": "{{name}} 错误率上升",
       "detail": "{{pct}}% · {{errs}}/{{n}} 报错",
       "pct_only": "{{pct}}%"
-    },
-    "dim_streak": {
-      "title": "{{name}} 连续 {{dim}} 校验失败",
-      "detail": "连续 ≥{{streak}} 个 run {{dim}} 未通过"
-    },
-    "pass_rate": {
-      "low": "{{name}} 达标率偏低",
-      "detail": "{{pct}}% 达标"
     },
     "tool_error": {
       "title": "{{name}} 工具报错",

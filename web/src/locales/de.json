@@ -84,8 +84,7 @@
   },
   "files": {
     "download": "Datei herunterladen",
-    "downloadFailed": "Download fehlgeschlagen. Verbindung prüfen und erneut versuchen.",
-    "unscored": "Die Ausführung ist beendet; dieser Lauf wird nicht automatisch bewertet."
+    "downloadFailed": "Download fehlgeschlagen. Verbindung prüfen und erneut versuchen."
   },
   "app": {
     "name": "Arslan",
@@ -1136,11 +1135,8 @@
     "title": "Lauf-Wiedergabe",
     "total_ms": "Gesamtzeit",
     "model": "Modell",
-    "score": "Bewertung",
     "what_it_did": "Was es tat",
     "waterfall": "Schritt-Wasserfall",
-    "how_it_went": "Wie es lief",
-    "scoring": "Bewertung…",
     "sys_prompt_details": "System-Prompt / injiziertes Wissen",
     "sys_prompt": "System-Prompt",
     "injected": "Injiziertes Wissen",
@@ -1154,8 +1150,6 @@
     "stage_route": "Zuordnung",
     "stage_tools": "Werkzeuge",
     "stage_compose": "Erzeugen",
-    "this_run": "Dieser Lauf",
-    "fleet_avg": "Flottenmittel",
     "output_preview": "Ausgabe-Vorschau",
     "full_output": "Volle Ausgabe",
     "k_query": "Anfrage",
@@ -1166,17 +1160,9 @@
     "k_output": "Ausgabe",
     "k_how": "Wie",
     "k_why": "Warum",
-    "badge_good": "gut",
-    "badge_ok": "ok",
-    "badge_bad": "schlecht",
     "md_user_message": "**Nutzernachricht**: {{text}}",
     "md_total": "- Gesamt: {{v}}",
     "md_model": "- Modell: {{v}}",
-    "md_score": "- Bewertung: {{v}}",
-    "md_overall": "Gesamt: {{badge}} · {{score}}/10",
-    "compare_title": "Dieser Lauf vs. Gesamt",
-    "compare_avg": "Durchschnitt",
-    "compare_delta": "Bewertung: Durchschnitt {{avg}} · dieser Lauf {{delta}}",
     "step_route": "{{spawn}} ausgewählt",
     "step_dispatch": "An {{spawn}} übergeben",
     "step_tool": "Werkzeug {{tool}} verwendet",
@@ -1185,14 +1171,9 @@
     "tool_web_search": "Recherche",
     "tool_fetch_url": "Webseite lesen",
     "tool_read_file": "Datei lesen",
-    "dim_routing": "Routing-Passung",
-    "dim_fabrication": "Faktentreue",
-    "dim_identity": "Rollenkonsistenz",
-    "dim_completion": "Aufgabenerfüllung",
     "md_tokens": "- Tokens: {{v}}",
     "md_tokens_est": "- Tokens: {{v}} (≈)",
     "md_step": "- [{{kind}}] {{label}} ({{ms}})",
-    "md_dim": "- {{label}} ({{score}}/10): {{comment}}",
     "view_replay": "Replay ansehen"
   },
   "feed": {
@@ -1224,14 +1205,6 @@
       "rising": "Fehlerrate von {{name}} steigt",
       "detail": "{{pct}}% · {{errs}}/{{n}} fehlerhaft",
       "pct_only": "{{pct}}%"
-    },
-    "dim_streak": {
-      "title": "{{name}} hat die {{dim}}-Prüfung mehrfach nicht bestanden",
-      "detail": "{{streak}}+ Läufe in Folge mit {{dim}}-Fehler"
-    },
-    "pass_rate": {
-      "low": "Bestehensquote von {{name}} ist niedrig",
-      "detail": "{{pct}}% bestanden"
     },
     "tool_error": {
       "title": "{{name}} hatte einen Werkzeugfehler",

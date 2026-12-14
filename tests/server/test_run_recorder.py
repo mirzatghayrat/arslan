@@ -30,7 +30,7 @@ async def memdb(monkeypatch):
 
 async def test_derive_steps_from_event_stream(memdb):
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c1", spawn_id=None, spawn_name="Mermer",
+        conversation_id="c1", spawn_name="Mermer",
         user_message="查一下天气", route_ms=80,
     )
     emitted = []
@@ -78,20 +78,20 @@ async def test_finalize_schedules_no_scoring(memdb):
     no scoring hook is left to call."""
     assert not hasattr(run_recorder, "schedule_scoring")
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c1", spawn_id=None, spawn_name="M", user_message="x", route_ms=0)
+        conversation_id="c1", spawn_name="M", user_message="x", route_ms=0)
     rec.tee(lambda e: None)({"type": "routing", "spawn_id": 1, "spawn_name": "M"})
     with usage_sink.collecting():
         await rec.finalize(summary_message_id=None, full_output="")
     async with memdb() as db:
         run = await db.get(Run, rec.run_id)
-    assert run.status == "recorded" and run.overall_score is None
+    assert run.status == "recorded"
 
 
 async def test_finalize_keeps_final_output_null_for_live_kind(memdb):
     """Storage discipline (I-1 counterpart): plain live runs keep their output in
     the conversation — the run row must NOT duplicate it."""
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c1", spawn_id=None, spawn_name="M",
+        conversation_id="c1", spawn_name="M",
         user_message="x", route_ms=0)
     rec.tee(lambda e: None)({"type": "routing", "spawn_id": 1, "spawn_name": "M"})
     with usage_sink.collecting():
@@ -104,7 +104,7 @@ async def test_finalize_keeps_final_output_null_for_live_kind(memdb):
 
 async def test_unpaired_tool_call_is_flushed(memdb):
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c1", spawn_id=None, spawn_name="Mermer",
+        conversation_id="c1", spawn_name="Mermer",
         user_message="x", route_ms=0)
     tee = rec.tee(lambda e: None)
     tee({"type": "routing", "spawn_id": 1, "spawn_name": "Mermer"})
@@ -132,7 +132,7 @@ async def test_a_run_without_a_memory_context_is_no_learning(memdb):
     token = pc._current.set(None)               # this file's autouse fixture binds a learning turn
     try:
         rec = await run_recorder.RunRecorder.start(
-            conversation_id="c1", spawn_id=None, spawn_name="M", user_message="x", route_ms=0)
+            conversation_id="c1", spawn_name="M", user_message="x", route_ms=0)
     finally:
         pc._current.reset(token)
     async with memdb() as db:

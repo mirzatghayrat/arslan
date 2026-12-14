@@ -84,8 +84,7 @@
   },
   "files": {
     "download": "Download file",
-    "downloadFailed": "Download failed. Check your connection and try again.",
-    "unscored": "Execution finished; this run is not automatically judge-scored."
+    "downloadFailed": "Download failed. Check your connection and try again."
   },
   "app": {
     "name": "Arslan",
@@ -1136,11 +1135,8 @@
     "title": "Run replay",
     "total_ms": "Total time",
     "model": "Model",
-    "score": "Score",
     "what_it_did": "What it did",
     "waterfall": "Step waterfall",
-    "how_it_went": "How it went",
-    "scoring": "Scoring…",
     "sys_prompt_details": "Actual system prompt / injected knowledge",
     "sys_prompt": "System prompt",
     "injected": "Injected knowledge",
@@ -1154,8 +1150,6 @@
     "stage_route": "Route",
     "stage_tools": "Tools",
     "stage_compose": "Compose",
-    "this_run": "This run",
-    "fleet_avg": "Fleet average",
     "output_preview": "Output preview",
     "full_output": "Full output",
     "k_query": "Query",
@@ -1166,17 +1160,9 @@
     "k_output": "Output",
     "k_how": "How",
     "k_why": "Why",
-    "badge_good": "good",
-    "badge_ok": "ok",
-    "badge_bad": "bad",
     "md_user_message": "**User message**: {{text}}",
     "md_total": "- Total: {{v}}",
     "md_model": "- Model: {{v}}",
-    "md_score": "- Score: {{v}}",
-    "md_overall": "Overall: {{badge}} · {{score}}/10",
-    "compare_title": "This run vs overall",
-    "compare_avg": "Average",
-    "compare_delta": "Score: average {{avg}} · this run {{delta}}",
     "step_route": "Picked {{spawn}}",
     "step_dispatch": "Handed to {{spawn}}",
     "step_tool": "Used tool {{tool}}",
@@ -1185,14 +1171,9 @@
     "tool_web_search": "Research",
     "tool_fetch_url": "Read a web page",
     "tool_read_file": "Read a file",
-    "dim_routing": "Routing fit",
-    "dim_fabrication": "Factual reliability",
-    "dim_identity": "Persona consistency",
-    "dim_completion": "Task completion",
     "md_tokens": "- tokens: {{v}}",
     "md_tokens_est": "- tokens: {{v}} (≈)",
     "md_step": "- [{{kind}}] {{label}} ({{ms}})",
-    "md_dim": "- {{label}} ({{score}}/10): {{comment}}",
     "view_replay": "View replay"
   },
   "feed": {
@@ -1224,14 +1205,6 @@
       "rising": "{{name}} error rate is rising",
       "detail": "{{pct}}% · {{errs}}/{{n}} errored",
       "pct_only": "{{pct}}%"
-    },
-    "dim_streak": {
-      "title": "{{name}} failed the {{dim}} check repeatedly",
-      "detail": "{{streak}}+ runs in a row failed {{dim}}"
-    },
-    "pass_rate": {
-      "low": "{{name}} pass rate is low",
-      "detail": "{{pct}}% passing"
     },
     "tool_error": {
       "title": "{{name}} hit a tool error",

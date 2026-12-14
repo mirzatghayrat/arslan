@@ -18,14 +18,11 @@ import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   RegistryCatalog,
   SkillHealth,
   DeleteResult,
-  RunCatalogDto,
   RunVitalsDto,
-  RunTimelineDto,
   RecapDto,
   RunDetailDto,
   RunChangesOut,
   RunListItem,
-  RunSummary,
   ScheduledTaskCreateBody,
   ScheduledTaskDto,
   ScheduledTaskRunDto,
@@ -273,14 +270,6 @@ export const api = {
     if (!response.ok) throw new ApiError(`Download failed: HTTP ${response.status}`, response.status);
     return new Blob([await response.arrayBuffer()], { type: 'application/octet-stream' });
   },
-  getRuns: (spawnId?: number, limit = 50, conversationId?: string) => {
-    const qs = new URLSearchParams();
-    if (spawnId != null) qs.set("spawn_id", String(spawnId));
-    if (conversationId != null) qs.set("conversation_id", conversationId);
-    qs.set("limit", String(limit));
-    return request<RunListItem[]>(`/runs?${qs.toString()}`);
-  },
-  /** Aggregates for the evaluation-summary charts. */
   /** 0.1.58 §7: Activity's list — a page of 20 back from `beforeId`, narrowed to a chart
    *  slice (epoch seconds) and/or one model. */
   listRuns: (o: { limit?: number; beforeId?: number; since?: number; until?: number; model?: string;
@@ -317,15 +306,10 @@ export const api = {
     request<TurnUndone>(`/runs/${runId}/checkpoint/restore`, { method: "POST",
       body: JSON.stringify({ what, ...(what === "files" ? {} : { last_message_id: lastMessageId }),
         ...(keep.length ? { keep } : {}), ...(add.length ? { add } : {}) }) }),
-  getRunsSummary: () => request<RunSummary>("/runs/summary"),
-  /** Per-spawn RED aggregate + fleet rollup, worst-first (diagnosis dashboard). */
-  getRunCatalog: (range: string) => request<RunCatalogDto>(`/runs/catalog?range=${range}`),
   /** Deterministic threshold-rule findings, severity-sorted (diagnosis dashboard). */
   getRunAnomalies: (range: string) => request<AnomalyDto[]>(`/runs/anomalies?range=${range}`),
   /** Bucketed run-rate + error overlay + duration heatmap (diagnosis vitals). */
   getRunVitals: (range: string) => request<RunVitalsDto>(`/runs/vitals?range=${range}`),
-  /** Per-spawn severity bands over time (anomaly timeline). */
-  getRunTimeline: (range: string) => request<RunTimelineDto>(`/runs/timeline?range=${range}`),
   /** This conversation's recap timeline — runs + growth events merged, newest first. */
   getConversationRecap: (id: string) => request<RecapDto>(`/conversations/${id}/recap`),
   /** S3-M3: cumulative token/USD usage for one conversation (spawn runs + ledger scopes). */

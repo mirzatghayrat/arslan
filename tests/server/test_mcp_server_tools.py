@@ -12,8 +12,8 @@ BODY_MARKER = "SUPERSECRET_OUTPUT_BODY_MARKER"
 # get_run_status fields — the spec's fixed metadata list (spec §4). eval_verdict is the
 # honest mapping of the judged outcome (Run has no single eval_verdict column).
 ALLOWED_RUN_KEYS = {
-    "run_id", "spawn_id", "spawn_name", "status", "kind", "model", "provider",
-    "tokens_in", "tokens_out", "started_at", "ended_at", "eval_verdict",
+    "run_id", "spawn_name", "status", "kind", "model", "provider",
+    "tokens_in", "tokens_out", "started_at", "ended_at",
 }
 BANNED_KEYS = {
     "final_output", "answer", "system_prompt", "injected_kb", "injected_kb_sources",
@@ -37,11 +37,10 @@ async def maker(tmp_path, monkeypatch):
         # last_error — fields that must NOT surface in list_capabilities.
         s.add(MCPServer(label="srv-marker", command="node",
                         url="http://x/" + BODY_MARKER, last_error=BODY_MARKER))
-        s.add(Run(conversation_id="c1", spawn_id=1, spawn_name="Alpha",
+        s.add(Run(conversation_id="c1", spawn_name="Alpha",
                   user_message=BODY_MARKER, status="scored", kind="replay",
                   model="deepseek-v4-flash", provider="deepseek",
                   tokens_in=10, tokens_out=20, task_tokens=30,
-                  overall_score=8.0, overall_badge="good",
                   final_output=BODY_MARKER, system_prompt=BODY_MARKER,
                   injected_kb=BODY_MARKER, error_text=BODY_MARKER))
         await s.commit()
@@ -82,20 +81,12 @@ async def test_list_capabilities_labels_only(maker):
 async def test_get_run_status_by_run_id_is_metadata_only(maker):
     res = await tools.get_run_status(run_id=1)
     assert set(res.keys()) == ALLOWED_RUN_KEYS
-    assert res["status"] == "scored" and res["eval_verdict"]["badge"] == "good"
-    _no_body(res)
-
-
-async def test_get_run_status_by_spawn_id(maker):
-    res = await tools.get_run_status(spawn_id=1)
-    assert res["spawn_id"] == 1 and len(res["runs"]) == 1
-    assert set(res["runs"][0].keys()) == ALLOWED_RUN_KEYS
+    assert res["status"] == "scored"
     _no_body(res)
 
 
 async def test_get_run_status_unknown_id_is_structured_not_error(maker):
     assert await tools.get_run_status(run_id=99999) == {"found": False, "run_id": 99999}
-    assert await tools.get_run_status() == {"found": False, "detail": "provide run_id or spawn_id"}
 
 
 async def test_each_tool_emits_exactly_one_audit_line(maker, caplog):

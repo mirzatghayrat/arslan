@@ -34,7 +34,7 @@ async def test_host_run_persists_trace_usage_and_output(execution_db, monkeypatc
     assert (run.tokens_in, run.tokens_out) == (20, 10)
     assert len([e for e in events if e["type"] == "stream_start"]) == 1
     assert all(e["run_id"] == run.id for e in events)
-    assert steps and run.overall_score is None
+    assert steps
     assert not run_registry.active_for("host-test")
     assert execution_context.current_run_id() is None
 

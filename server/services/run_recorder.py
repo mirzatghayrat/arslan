@@ -65,15 +65,13 @@ def _said(event: dict) -> dict:
 
 class RunRecorder:
     def __init__(self, run_id: int, started_at: datetime, route_ms: int | None,
-                 spawn_name: str | None = None, continuation: bool = False,
-                 spawn_id: int | None = None, kind: str = "live",
+                 spawn_name: str | None = None, continuation: bool = False, kind: str = "live",
                  memory_snapshot_token: tuple[str, int] | None = None) -> None:
         self.run_id = run_id
         self.started_at = started_at
         self.route_ms = route_ms
         self.spawn_name = spawn_name
         self.continuation = continuation
-        self.spawn_id = spawn_id
         self.kind = kind
         self.memory_snapshot_token = memory_snapshot_token
         self._events: list[tuple[datetime, dict]] = []
@@ -95,7 +93,6 @@ class RunRecorder:
         cls,
         *,
         conversation_id: str,
-        spawn_id: int | None,
         spawn_name: str | None,
         user_message: str,
         route_ms: int | None = None,
@@ -115,7 +112,6 @@ class RunRecorder:
             snapshot_token = await memory_snapshot_guard.capture(db)
             run = Run(
                 conversation_id=conversation_id,
-                spawn_id=spawn_id,
                 spawn_name=spawn_name,
                 user_message=user_message or "",
                 # T11: recorded, never inferred. This run cannot be replayed
@@ -144,7 +140,7 @@ class RunRecorder:
         from server.services.task_service import current as current_task
         if current_task() is not None:
             await current_task().link_run(run_id)
-        return cls(run_id, started, route_ms, spawn_name, continuation, spawn_id, kind, snapshot_token)
+        return cls(run_id, started, route_ms, spawn_name, continuation, kind, snapshot_token)
 
     def tee(self, emit: Callable[[dict], None]) -> Callable[[dict], None]:
         def _emit(ev: dict) -> None:

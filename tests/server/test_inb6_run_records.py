@@ -107,7 +107,7 @@ class _PresentTurn:
 @pytest.mark.parametrize("records", [False, True])
 async def test_fire_now_inside_a_present_turn_records_only_its_own_run(memdb, monkeypatch, records):
     async with memdb() as db:
-        outer = Run(conversation_id="c-chat", spawn_id=None, spawn_name="Arslan", user_message="fire it",
+        outer = Run(conversation_id="c-chat", spawn_name="Arslan", user_message="fire it",
                     status="recording", task_tokens=0, kind="host")
         task = ScheduledTask(name="weekly", prompt="summarise the week", schedule_kind="interval",
                              interval_s=3600, enabled=True, consecutive_failures=0)
@@ -138,7 +138,7 @@ async def test_fire_now_inside_a_present_turn_records_only_its_own_run(memdb, mo
 
 async def test_read_and_search_steps_keep_every_path_they_read(memdb):
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c", spawn_id=None, spawn_name="Arslan", user_message="find it", kind="host")
+        conversation_id="c", spawn_name="Arslan", user_message="find it", kind="host")
     matches = [{"path": f"~/Arslan/src/module_{i:02}.py", "line": i, "text": "needle " + "x" * 80}
                for i in range(60)]
     now = datetime.utcnow()
@@ -170,22 +170,17 @@ async def test_read_and_search_steps_keep_every_path_they_read(memdb):
     assert "paths" not in web
 
 
-async def test_the_four_diagnostics_count_host_runs_and_still_skip_replays(client):
+async def test_the_diagnostics_count_host_runs_and_still_skip_replays(client):
     async with client.db_maker() as db:
         for i in range(3):
-            db.add(Run(conversation_id="c", spawn_id=None, spawn_name="Arslan", user_message=f"host {i}",
+            db.add(Run(conversation_id="c", spawn_name="Arslan", user_message=f"host {i}",
                        status="scored", task_tokens=10, total_ms=100, kind="host", error_kind="timeout"))
-            db.add(Run(conversation_id="c", spawn_id=9, spawn_name="Replay", user_message=f"replay {i}",
+            db.add(Run(conversation_id="c", spawn_name="Replay", user_message=f"replay {i}",
                        status="replayed", task_tokens=10, total_ms=100, kind="replay", error_kind="timeout"))
         await db.commit()
 
-    catalog = (await client.get("/api/v1/runs/catalog", params={"range": "all"})).json()
     vitals = (await client.get("/api/v1/runs/vitals", params={"range": "all"})).json()
-    timeline = (await client.get("/api/v1/runs/timeline", params={"range": "all"})).json()
     anomalies = (await client.get("/api/v1/runs/anomalies", params={"range": "all"})).json()
 
-    assert catalog["fleet"]["run_count"] == 3
-    assert [spawn["spawn_name"] for spawn in catalog["spawns"]] == ["Arslan"]
     assert vitals["total"] == 3
-    assert [spawn["spawn_name"] for spawn in timeline["spawns"]] == ["Arslan"]
     assert {(item["kind"], item["spawn_name"]) for item in anomalies} == {("error_rate", "Arslan")}
