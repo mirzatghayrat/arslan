@@ -8,6 +8,8 @@ import { fmtTok, fmtUsd } from "../../lib/usageFormat";
 import { fmtDuration, type ProcessEntry } from "../../lib/process";
 import CopyButton from "../CopyButton";
 import { buildStandaloneHtml, exportMarkdown, triggerDownload } from "../MessageBody";
+import LearnedLine from "../LearnedLine";
+import type { Message } from "../../types";
 import { toast } from "../kit";
 import ProcessList from "./ProcessList";
 import StepPill from "./StepPill";
@@ -75,9 +77,11 @@ function ModelUsage({ summary }: { summary: ProcessSummary }) {
  * The one row under an Arslan reply (0.1.58 §1, decision 1): what it did ("✓ 6 步 · 48 秒",
  * opening the steps below), which model, copy, and ⋯ — in the place the "…" was, nothing
  * above the answer. The latest reply shows it all; earlier ones show copy and ⋯ on hover.
+ * #1361: a practice the turn learned is one short line under this row (`learned`: its messages, in order); the pill
+ * leaves no room for it beside the model name in the 720px column.
  */
-export default memo(function ReplyFooter({ text, process, latest, onReplay }: {
-  text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void;
+export default memo(function ReplyFooter({ text, process, latest, onReplay, learned }: {
+  text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void; learned?: Message[];
 }) {
   const { t } = useTranslation();
   // v0.1.66 (the approved plan-card mock): a turn that kept a plan opens with its card showing; a click still folds it.
@@ -105,7 +109,7 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay }: {
     }
   };
   return (
-    <div className="pl-5" data-testid="reply-footer">
+    <div data-testid="reply-footer">
       <div ref={rowRef} className="flex min-h-[26px] items-center gap-2">
         {summary.steps > 0 && (
           <StepPill summary={summary} tools={summary.tools ?? toolsOf(process.entries)} open={open} onToggle={() => setOpen(!open)} />
@@ -137,6 +141,10 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay }: {
           </span>
         </span>
       </div>
+      {!!learned?.length && <div className="mt-1 flex flex-col items-start gap-0.5" data-testid="reply-learned">
+        {learned.map((m) => m.learned && <LearnedLine key={m.id} id={m.learned.id} text={m.text} status={m.learned.status}
+          notInEffect={m.learned.notInEffect} />)}
+      </div>}
       {open && <ProcessList runId={runId} live={process.entries} onReplay={onReplay} />}
       {undo && runId && <UndoTurnSheet runId={runId} info={undo} onClose={() => setUndo(null)} />}
     </div>

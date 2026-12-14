@@ -32,7 +32,7 @@ export default function ReplyArtifacts({ activity, files = [] }: { activity?: To
   const has = activity?.artifactChart || activity?.artifactSvg || activity?.artifactPptx || files.length;
   if (!has) return null;
   return (
-    <div className="flex max-w-xl flex-col gap-2 pl-5" data-testid="reply-artifacts">
+    <div className="flex max-w-xl flex-col gap-2" data-testid="reply-artifacts">
       {activity?.artifactChart && <EChart option={activity.artifactChart} className="tool-chart" />}
       {activity?.artifactSvg && <div className="tool-chart" dangerouslySetInnerHTML={{ __html: activity.artifactSvg }} />}
       {activity?.artifactPptx && <DeckDownloadCard {...activity.artifactPptx} />}

@@ -150,6 +150,7 @@
     "learned": "学びました：{{text}}",
     "learnedUndo": "取り消す",
     "learnedNotInEffect": "やり方を1つ学びました（有効になっていません）：{{reason}}",
+    "learnedOff": "やり方を1つ学びました · 確認するまで無効",
     "learnedSeeInMemory": "「メモリー」で見る",
     "learnedUndone": "取り消しました",
     "title": "{{name}} とチャット",

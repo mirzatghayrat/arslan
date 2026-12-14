@@ -120,46 +120,53 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
               <span className={`pointer-events-none relative mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${m.dot}`} aria-hidden />
               <span className="pointer-events-none relative flex min-w-0 flex-1 items-start gap-1">
                 <span id={`${ids}-name`} className="text-[12.5px] font-medium text-foreground">{t(m.name)}</span>
-                <button type="button" aria-label={t("modes.aboutMode", { name: t(m.name) })}
-                  aria-expanded={showing} aria-controls={showing ? `${ids}-tip` : undefined}
-                  aria-describedby={`${ids}-line`}
-                  ref={showing ? infoAnchorRef : undefined}
-                  onMouseEnter={(e) => {
-                    cancelClose();
-                    infoAnchorRef.current = e.currentTarget;
-                    setInfo((c) => c?.mode === m.mode ? c : { mode: m.mode, how: "hover" });
-                  }}
-                  onMouseLeave={() => { pointerDown.current = false; closeHoverSoon(m.mode); }}
-                  onMouseDown={() => { pointerDown.current = true; }}
-                  onMouseUp={() => { pointerDown.current = false; }}
-                  onPointerCancel={() => { pointerDown.current = false; }}
-                  onFocus={(e) => {
-                    infoAnchorRef.current = e.currentTarget;
-                    const how = pointerDown.current ? "hover" : "focus";
-                    setInfo((c) => c?.mode === m.mode ? c : { mode: m.mode, how });
-                  }}
-                  onBlur={() => setInfo((c) => c?.mode === m.mode && c.how === "focus" ? null : c)}
-                  onClick={(e) => {
-                    pointerDown.current = false;
-                    infoAnchorRef.current = e.currentTarget;
-                    setInfo((c) => c?.mode === m.mode && c.how !== "hover" ? null : { mode: m.mode, how: "pinned" });
-                  }}
-                  onKeyDown={(e) => {
-                    // The info button is not a menu item, so the menu's arrow keys would start from the top; from
-                    // here they go to the next / previous row instead. (Escape: the capture listener above.)
-                    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-                    const items = Array.from(floatingRef.current?.querySelectorAll<HTMLElement>(
-                      '[role="menuitemradio"]') ?? []);
-                    if (items.length === 0) return;
-                    const next = e.key === "ArrowDown" ? (index + 1) % items.length
-                      : (index - 1 + items.length) % items.length;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    items[next].focus();
-                  }}
-                  className="pointer-events-auto -my-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-                  <Info className="h-3 w-3" aria-hidden />
-                </button>
+                {/* #1361: a press a few px beside the 20px info button lands on this margin round it, not on the select
+                    button behind, and counts as a press on the info button: it shows the description and never switches
+                    the mode (Full access included). Its left edge stops at the name, which still picks the mode. */}
+                <span data-testid="mode-info-zone" className="pointer-events-auto -my-2 -ml-1 -mr-2 inline-flex shrink-0 py-2 pl-1 pr-2"
+                  onMouseDown={(e) => { if (e.target === e.currentTarget) e.stopPropagation(); }}
+                  onClick={(e) => { if (e.target === e.currentTarget) (e.currentTarget.firstElementChild as HTMLElement | null)?.click(); }}>
+                  <button type="button" aria-label={t("modes.aboutMode", { name: t(m.name) })}
+                    aria-expanded={showing} aria-controls={showing ? `${ids}-tip` : undefined}
+                    aria-describedby={`${ids}-line`}
+                    ref={showing ? infoAnchorRef : undefined}
+                    onMouseEnter={(e) => {
+                      cancelClose();
+                      infoAnchorRef.current = e.currentTarget;
+                      setInfo((c) => c?.mode === m.mode ? c : { mode: m.mode, how: "hover" });
+                    }}
+                    onMouseLeave={() => { pointerDown.current = false; closeHoverSoon(m.mode); }}
+                    onMouseDown={() => { pointerDown.current = true; }}
+                    onMouseUp={() => { pointerDown.current = false; }}
+                    onPointerCancel={() => { pointerDown.current = false; }}
+                    onFocus={(e) => {
+                      infoAnchorRef.current = e.currentTarget;
+                      const how = pointerDown.current ? "hover" : "focus";
+                      setInfo((c) => c?.mode === m.mode ? c : { mode: m.mode, how });
+                    }}
+                    onBlur={() => setInfo((c) => c?.mode === m.mode && c.how === "focus" ? null : c)}
+                    onClick={(e) => {
+                      pointerDown.current = false;
+                      infoAnchorRef.current = e.currentTarget;
+                      setInfo((c) => c?.mode === m.mode && c.how !== "hover" ? null : { mode: m.mode, how: "pinned" });
+                    }}
+                    onKeyDown={(e) => {
+                      // The info button is not a menu item, so the menu's arrow keys would start from the top; from
+                      // here they go to the next / previous row instead. (Escape: the capture listener above.)
+                      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                      const items = Array.from(floatingRef.current?.querySelectorAll<HTMLElement>(
+                        '[role="menuitemradio"]') ?? []);
+                      if (items.length === 0) return;
+                      const next = e.key === "ArrowDown" ? (index + 1) % items.length
+                        : (index - 1 + items.length) % items.length;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      items[next].focus();
+                    }}
+                    className="pointer-events-auto -my-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                    <Info className="h-3 w-3" aria-hidden />
+                  </button>
+                </span>
                 <span id={`${ids}-line`} hidden>{t(m.line)}</span>
               </span>
               {m.mode === chosen && <span id={`${ids}-current`}

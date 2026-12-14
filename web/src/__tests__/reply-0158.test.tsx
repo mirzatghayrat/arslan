@@ -87,10 +87,10 @@ describe("the footer row", () => {
     const chip = screen.getByTestId("reply-steps");
     expect(chip).toHaveTextContent('process.steps:{"count":2}');
     expect(chip).toHaveTextContent('process.failed:{"count":1}');
-    // v0.1.66 (board New-5 variant 4): one icon per kind used, the failed kind ringed red, its words red too
+    // v0.1.66 (board New-5 variant 4): one icon per kind used; #1361: the failed count is neutral grey, not red
     const icons = within(chip).getByTestId("pill-icons").querySelectorAll("[data-kind]");
     expect([...icons].map((i) => `${i.getAttribute("data-kind")}:${i.getAttribute("data-mark")}`)).toEqual(["web:ok", "command:failed"]);
-    expect(within(chip).getByTestId("pill-failed")).toHaveClass("text-danger");
+    expect(within(chip).getByTestId("pill-failed")).not.toHaveClass("text-danger");
     fireEvent.click(chip);
     const list = await screen.findByTestId("process-list");
     await waitFor(() => expect(runProcess).toHaveBeenCalledWith(7));

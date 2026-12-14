@@ -150,15 +150,24 @@ describe("the collapsed pill (New-5, variant 4)", () => {
     expect(screen.getByTestId("reply-steps").className).toContain("min-h-11");          // 44 px high
   });
 
-  it("a failed step rings its kind red and says 1 步没成 in red", () => {
+  it("#1361: a failed step is counted in neutral grey, with no red ring; opened, that step is still marked red", () => {
     render(<StepPill summary={{ ...summary, failed: 1 }} open={false} onToggle={vi.fn()}
       tools={tools(["list_dir"], ["read_file"], ["run_command", true])} />);
     const cmd = screen.getByTestId("pill-icons").querySelector("[data-kind=command]")!;
-    expect(cmd).toHaveAttribute("data-mark", "failed");
-    expect(cmd).toHaveClass("text-danger");
-    expect(screen.getByTestId("pill-failed")).toHaveTextContent('process.failed:{"count":1}');
-    expect(screen.getByTestId("pill-failed")).toHaveClass("text-danger");
+    const ok = screen.getByTestId("pill-icons").querySelector("[data-kind=file]")!;
+    expect(cmd).toHaveAttribute("data-mark", "failed");                // the words still say which kind failed
+    expect(cmd.className).not.toMatch(/danger/);
+    expect(cmd.className).toBe(ok.className);                          // drawn like a kind that worked
+    const count = screen.getByTestId("pill-failed");
+    expect(count).toHaveTextContent('process.failed:{"count":1}');
+    expect(count.className).not.toMatch(/danger|warning/);
+    expect(count).toHaveClass("text-foreground/80");
     expect(screen.getByTestId("pill-text")).toHaveTextContent('process.steps:{"count":5} · process.failed:{"count":1} · process.ra_sec:{"s":41}');
+    cleanup();
+    render(<ProcessList live={[run("ls"), run("pandoc a.md", { status: "error" }, { exit_code: 127, error: "exit code 127" })]} />);
+    const failedRow = screen.getAllByTestId("process-step")[1];
+    expect(failedRow.querySelector("[data-dot]")).toHaveClass("bg-danger");
+    expect(within(failedRow).getByTestId("step-tag").firstChild).toHaveClass("text-danger");
   });
 
   it("a sandbox-stopped step rings its kind amber and says 1 步被沙盒拦下 in amber, not 没成", () => {

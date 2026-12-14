@@ -150,6 +150,7 @@
     "learned": "Learned: {{text}}",
     "learnedUndo": "Undo",
     "learnedNotInEffect": "Learned one, not in effect: {{reason}}",
+    "learnedOff": "Learned one · off until you review",
     "learnedSeeInMemory": "See in Memory",
     "learnedUndone": "Undone",
     "title": "Chat with {{name}}",

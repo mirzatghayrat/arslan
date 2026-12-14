@@ -150,6 +150,7 @@
     "learned": "Appris : {{text}}",
     "learnedUndo": "Annuler",
     "learnedNotInEffect": "Pratique apprise, pas en vigueur : {{reason}}",
+    "learnedOff": "Pratique apprise · désactivée jusqu’à ce que vous la vérifiiez",
     "learnedSeeInMemory": "Voir dans Mémoire",
     "learnedUndone": "Annulé",
     "title": "Discuter avec {{name}}",

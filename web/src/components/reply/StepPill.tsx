@@ -10,8 +10,9 @@ export const PILL_ICONS = 3;
 /**
  * The collapsed pill under a finished reply (board New-5, variant 4 "图标一排"): a row of overlapping round icons, one
  * per kind of thing the turn used, in order of first use (at most three, then "+N"); then "5 步 · 41 秒" and the
- * chevron. A kind with a failed step has a red ring and glyph and the text says "1 步没成" in red; one the sandbox
- * stopped, the same in amber with "1 步被沙盒拦下" (not drawn in the mock: by analogy with the failed case).
+ * chevron. A failed step is counted in neutral grey ("1 步没成", #1361: a step that did not work is routine, not an alarm);
+ * the opened list still marks that step red, and a turn that failed as a whole stays red. A kind the sandbox stopped has
+ * an amber ring and glyph and the text says "1 步被沙盒拦下" in amber.
  * Every word comes from the program's record (the run's steps), never from the model's text.
  */
 export default function StepPill({ summary, tools, open, onToggle }: {
@@ -34,9 +35,8 @@ export default function StepPill({ summary, tools, open, onToggle }: {
           aria-label={t("process.ra_used", { list: kinds.map((k) => t(`process.ra_kind_${k.kind}`)
             + (k.failed ? ` · ${t("process.ra_tagFailed")}` : k.sandbox ? ` · ${t("process.ra_tagSandbox")}` : "")).join(t("process.group_join")) })}>
           {shown.map((k, i) => {
-            const tone = k.failed ? "text-danger" : k.sandbox ? "text-warning" : "text-muted-foreground";
-            const mark = k.failed ? "shadow-[0_0_0_2px_var(--surface-raised),inset_0_0_0_1.5px_var(--danger)]"
-              : k.sandbox ? "shadow-[0_0_0_2px_var(--surface-raised),inset_0_0_0_1.5px_var(--warning)]" : ring;
+            const tone = k.sandbox && !k.failed ? "text-warning" : "text-muted-foreground";
+            const mark = k.sandbox && !k.failed ? "shadow-[0_0_0_2px_var(--surface-raised),inset_0_0_0_1.5px_var(--warning)]" : ring;
             return (
               <span key={k.kind} data-kind={k.kind} data-mark={k.failed ? "failed" : k.sandbox ? "sandbox" : "ok"}
                 className={`inline-flex h-[26px] w-[26px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--foreground)_8%,var(--surface-raised))] ${mark} ${tone} ${i ? "-ml-[7px]" : ""}`}>
@@ -50,7 +50,7 @@ export default function StepPill({ summary, tools, open, onToggle }: {
       {!shown.length && <span className={summary.failed ? "text-warning" : "text-success"} aria-hidden>{summary.failed ? "⚠" : "✓"}</span>}
       <span className="tabular-nums" data-testid="pill-text">
         {t("process.steps", { count: summary.steps })}
-        {failed > 0 && <> · <span className="text-danger" data-testid="pill-failed">{t("process.failed", { count: failed })}</span></>}
+        {failed > 0 && <> · <span className="font-medium text-foreground/80" data-testid="pill-failed">{t("process.failed", { count: failed })}</span></>}
         {sandboxed > 0 && <> · <span className="text-warning" data-testid="pill-sandboxed">{t("process.ra_sandboxed", { count: sandboxed })}</span></>}
         {summary.ms != null && ` · ${fmtSpan(summary.ms, t)}`}
       </span>
