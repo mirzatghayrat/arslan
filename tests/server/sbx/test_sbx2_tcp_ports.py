@@ -136,11 +136,9 @@ def test_complete_network_and_mach_allow_lists(mode):
                               '(allow network-outbound (remote tcp "*:22"))',
                               '(allow network-bind network-inbound (local ip "*:*"))'],
     }
-    # v0.1.66-beta.4: dirhelper in every mode, the trust evaluation agent online; v0.1.67: the group-membership
-    # lookup in every mode (test_sbx_service_allowlist.py)
+    # v0.1.66-beta.4: dirhelper in every mode, the trust evaluation agent online (test_sbx_service_allowlist.py)
     expected_mach = ['(allow mach-lookup (global-name "com.apple.FSEvents"))',
                      '(allow mach-lookup (global-name "com.apple.bsd.dirhelper"))',
-                     '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))',
                      *(['(allow mach-lookup (global-name "com.apple.TrustEvaluationAgent"))']
                        if mode is NetworkMode.PROXY else [])]
     assert network == expected_network[mode], "complete network allow list changed"
