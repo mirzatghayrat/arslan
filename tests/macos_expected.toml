@@ -353,9 +353,10 @@ xfail = 0
 
 # Measured DNS, FSEvents and trust service grants, each in all three modes (four until any-declared was deleted);
 # v0.1.66-beta.4: the trust evaluation agent (online only) and dirhelper (every mode).
+# v0.1.67: the group-membership lookup (every mode), and swiftc inside the commands sandbox (offline and online).
 ["server/sbx/test_sbx_service_allowlist.py"]
-markers = 6
-cases = 18
+markers = 8
+cases = 23
 xfail = 0
 
 # v0.1.66: no sandboxed command reaches a terminal but its own. On a pty of the test's own: read, write and stty reach

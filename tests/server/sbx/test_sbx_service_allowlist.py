@@ -165,5 +165,61 @@ def test_dirhelper_answers_where_the_per_user_folders_are_in_every_mode(sbx, mod
     assert line in sbx.profile()
     withheld = sbx.profile().replace(line, "")
     assert _lookup(sbx, name, profile=withheld, probe="dirhelper-withheld")["policy"] == 1
-    assert sbx.run(["/usr/bin/getconf", "DARWIN_USER_CACHE_DIR"], profile=withheld,
+    # v0.1.67 (measured): with the group-membership lookup open, getconf answers an existing cache folder without
+    # dirhelper, so the control withholds both names; dirhelper alone still answers (the run above, and below).
+    membership = '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))\n'
+    assert membership in withheld
+    assert sbx.run(["/usr/bin/getconf", "DARWIN_USER_CACHE_DIR"], profile=withheld.replace(membership, ""),
                    probe="getconf-withheld").returncode != 0
+    only_dirhelper = sbx.profile().replace(membership, "")
+    assert sbx.run(["/usr/bin/getconf", "DARWIN_USER_CACHE_DIR"], profile=only_dirhelper,
+                   probe="getconf-dirhelper-only").returncode == 0
+
+
+MEMBERSHIP = "com.apple.system.opendirectoryd.membership"
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("mode", list(NetworkMode))
+def test_group_membership_lookup_is_open_in_every_mode(sbx, mode):
+    """v0.1.67: opendirectoryd's membership service answers which groups the user is in (no file, no network, no way
+    out). Open in every mode; Anthropic's sandbox-runtime grants it in its base list too."""
+    sbx.network = mode
+    live = _lookup(sbx, MEMBERSHIP, profile="(version 1)(allow default)", probe="membership-control")
+    assert live == {"policy": 0, "lookup": 0}, live           # the daemon is there on this Mac: a deny below is policy
+    assert _lookup(sbx, MEMBERSHIP, probe="membership-" + mode.value) == {"policy": 0, "lookup": 0}
+    line = f'(allow mach-lookup (global-name "{MEMBERSHIP}"))\n'
+    assert line in sbx.profile()
+    withheld = sbx.profile().replace(line, "")
+    assert _lookup(sbx, MEMBERSHIP, profile=withheld, probe="membership-withheld")["policy"] == 1
+
+
+SWIFTC = shutil.which("swiftc")
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.skipif(SWIFTC is None, reason="no swiftc on this machine")
+@pytest.mark.parametrize("sbx", ["commands"], indirect=True)
+@pytest.mark.parametrize("mode", [NetworkMode.NONE, NetworkMode.PROXY])
+def test_swiftc_runs_inside_the_commands_sandbox(sbx, mode):
+    """v0.1.67 (measured on v0.1.66, macOS 27.2, Swift 6.4.2): swift-driver checks the user's group membership, so
+    without the membership service every `swiftc` printed "error: permissionDenied" and failed inside the sandbox
+    (a user's run took four outside-sandbox cards just to compile). With it, `swiftc --version` and a compile work."""
+    sbx.network = mode
+    version = sbx.run([SWIFTC, "--version"], probe="swiftc-version-" + mode.value, timeout=120)
+    assert version.returncode == 0, version.stdout + version.stderr
+    assert "permissionDenied" not in version.stdout + version.stderr
+    line = f'(allow mach-lookup (global-name "{MEMBERSHIP}"))\n'
+    assert line in sbx.profile()
+    withheld = sbx.run([SWIFTC, "--version"], profile=sbx.profile().replace(line, ""), probe="swiftc-withheld",
+                       timeout=120)
+    assert withheld.returncode != 0 and "permissionDenied" in withheld.stdout + withheld.stderr, withheld.stderr
+    if mode is not NetworkMode.NONE:
+        return                                            # one compile is enough; the grant doesn't depend on mode
+    (sbx.work / "h.swift").write_text('print("sbx-swift-ok")\n')
+    built = sbx.run([SWIFTC, "-o", "h", "h.swift"], probe="swiftc-compile", timeout=300)
+    assert built.returncode == 0, built.stdout + built.stderr
+    ran = sbx.run([str(sbx.work / "h")], probe="swift-binary")
+    assert ran.returncode == 0 and ran.stdout.strip() == "sbx-swift-ok", ran.stderr

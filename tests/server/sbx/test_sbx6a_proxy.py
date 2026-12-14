@@ -516,8 +516,9 @@ def test_the_trust_service_is_off_by_default_and_on_only_in_proxy_mode(home):
     assert _TRUST not in command_sandbox.commands_profile(home / "ws", network=NetworkMode.PORT_22,
                                                           trust_service=True, **kw)
     text = command_sandbox.commands_profile(home / "ws", proxy_port=41000, trust_service=True, **kw)
-    # FSEvents, dirhelper, the trust evaluation agent (online, v0.1.66-beta.4) and the trust service, no more
-    assert text.count("(allow mach-lookup") == 4
+    # FSEvents, dirhelper, the trust evaluation agent (online, v0.1.66-beta.4), the group-membership lookup (v0.1.67)
+    # and the trust service, no more
+    assert text.count("(allow mach-lookup") == 5
 
 
 async def test_the_setting_is_read_and_passed_on(monkeypatch, tmp_path):

@@ -120,7 +120,10 @@ def test_commands_networksetup_followup(sbx, record_property):
                      probe="networksetup-absent-service", timeout=10)
     record_property("returncode", result.returncode)
     record_property("outcome", "mach-lookup-refused; invalid-service command is not write-denial evidence")
-    assert result.returncode != 0
+    # v0.1.67: with the group-membership lookup open, an admin user passes networksetup's own admin check (before it,
+    # "Command requires admin privileges", exit 14) and is stopped at authorization instead, which the sandbox keeps
+    # closed: networksetup prints that and exits 0 having changed nothing (as `-listallnetworkservices` did before).
+    assert result.returncode != 0 or "AuthorizationCreate() failed" in result.stdout, result.stdout
 
 
 SIGNAL_PROBE = """

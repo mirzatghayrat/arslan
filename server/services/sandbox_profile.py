@@ -273,6 +273,13 @@ SYSTEM_MACH_SERVICES = {
     # are (and makes them), and opens none of them, which stay as the profile has them (the cache C read-only, the
     # temp roots closed by `close_private`).
     "com.apple.bsd.dirhelper": tuple(NetworkMode),
+    # v0.1.67 (measured on v0.1.66, macOS 27.2, Swift 6.4.2): swift-driver and xcrun ask opendirectoryd whether the
+    # user is in a group, so without it `swiftc --version` and every compile print "error: permissionDenied" and fail
+    # (a user's run took four outside-sandbox cards just to compile). Bisected over every MachServices name in
+    # /System/Library/Launch{Agents,Daemons}: this one alone makes `swiftc -O` compile and run. It answers the user's
+    # membership in groups only: it opens no file, reaches no network and is no way out. Anthropic's sandbox-runtime
+    # (Claude Code's sandbox) grants it in its base list; here in every mode.
+    "com.apple.system.opendirectoryd.membership": tuple(NetworkMode),
     # v0.1.66-beta.4 (measured on beta.3): Apple's /usr/bin/curl and the Command Line Tools' or Xcode's python3 check
     # a server's certificate through this agent, so online every HTTPS fetch of theirs failed (curl: exit 60, "SSL
     # certificate problem"; Python: CERTIFICATE_VERIFY_FAILED). Granted online (proxy mode) only, where a certificate
