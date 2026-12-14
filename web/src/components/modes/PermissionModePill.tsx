@@ -1,10 +1,20 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Info } from "lucide-react";
+import AnchoredPortal from "../AnchoredPortal";
 import { useDismissable } from "../../hooks/useDismissable";
 import { useMenuKeyboard } from "../../hooks/useMenuKeyboard";
+import type { PermissionMode } from "../../api/permissionMode";
 import { MODES, modeInfo } from "./modes";
 import type { PermissionModeControl } from "./usePermissionMode";
+
+/** Which mode's description is showing, and how it was opened: hover and keyboard focus show it while they last, a
+ *  click / tap pins it until a second click, Escape or a click outside. One at a time. */
+type InfoOpen = { mode: PermissionMode; how: "hover" | "focus" | "pinned" } | null;
+const HOVER_CLOSE_MS = 300;
+/** AnchoredPortal's default gap, and the margin kept from the window's edge. */
+const TIP_GAP = 6;
+const TIP_MARGIN = 8;
 
 /**
  * S5a: the conversation's permission mode, by the composer (both composers). The menu picks one of the four for this
@@ -16,6 +26,49 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
   const [open, setOpen] = useState(false);
   const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(open, () => setOpen(false));
   const onMenuKey = useMenuKeyboard(open, anchorRef, floatingRef);
+  const [info, setInfo] = useState<InfoOpen>(null);
+  const { anchorRef: infoAnchorRef, floatingRef: infoFloatingRef } =
+    useDismissable<HTMLButtonElement, HTMLDivElement>(info !== null, () => setInfo(null));
+  // A mouse press focuses the button before its click: that focus is the pointer's, not the keyboard's.
+  const pointerDown = useRef(false);
+  const baseId = useId();
+  useEffect(() => { if (!open) setInfo(null); }, [open]);
+  // WCAG 1.4.13: leaving the info button closes a hovered description only after a short delay, which entering the
+  // description cancels, so the pointer can move onto it.
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelClose = () => { clearTimeout(closeTimer.current); closeTimer.current = undefined; };
+  const closeHoverSoon = (mode: PermissionMode) => {
+    cancelClose();
+    closeTimer.current = setTimeout(() => {
+      closeTimer.current = undefined;
+      setInfo((c) => c?.mode === mode && c.how === "hover" ? null : c);
+    }, HOVER_CLOSE_MS);
+  };
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
+  // While a description shows, Escape closes it and only it, wherever focus is (a row, or nowhere after a click that
+  // WKWebView does not turn into focus). Capture phase on the document runs before the menu's own Escape listener
+  // (a bubble-phase document listener), and stopImmediatePropagation keeps that one from also closing the menu.
+  const infoOpen = info !== null;
+  // AnchoredPortal flips above only when the tip fits there and never clamps top or bottom, so in a short window the
+  // long Full access line could run off it. Cap the tip to the larger space by the button (where AnchoredPortal will
+  // then put it) and let it scroll, so the whole text stays readable.
+  const tipMaxHeight = () => {
+    const r = infoAnchorRef.current?.getBoundingClientRect();
+    if (!r) return undefined;
+    const space = Math.max(window.innerHeight - r.bottom, r.top) - TIP_GAP - TIP_MARGIN;
+    return `${Math.max(space, 48)}px`;
+  };
+  useEffect(() => {
+    if (!infoOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      setInfo(null);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [infoOpen]);
   const { state, defaultMode, saveFailed } = pm;
   const chosen = state?.chosen ?? defaultMode;
   const fallback = state?.fallback ?? "";
@@ -50,18 +103,80 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
       {saveFailed && <span role="alert" className="text-[10px] text-danger">{t("modes.saveFailed")}</span>}
       {open && <div ref={floatingRef} role="menu" onKeyDown={onMenuKey}
         className="absolute bottom-full left-0 z-50 mb-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-1.5 shadow-lg">
-        {MODES.map((m) => (
-          <button key={m.mode} type="button" role="menuitemradio" aria-checked={m.mode === chosen}
-            onClick={() => { setOpen(false); if (m.mode !== chosen) void pm.pick(m.mode); }}
-            className="grid min-h-[44px] w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-fill focus:bg-fill focus:outline-none">
-            <span className={`mt-1.5 h-1.5 w-1.5 rounded-full ${m.dot}`} aria-hidden />
-            <span>
-              <span className="block text-[12.5px] font-medium text-foreground">{t(m.name)}</span>
-              <span className="block text-[11.5px] leading-snug text-muted-foreground">{t(m.line)}</span>
-            </span>
-            {m.mode === chosen && <span className="text-[10.5px] text-subtle-foreground">{t("modes.current")}</span>}
-          </button>
-        ))}
+        {MODES.map((m, index) => {
+          const ids = `${baseId}-${m.mode}`;
+          const showing = info?.mode === m.mode;
+          // Owner request (12-14): the description sits behind an info button by the name, not under it. The info
+          // button is a sibling of the row's select button, not inside it (a button in a button is invalid and a
+          // click on it must never pick the mode): the select button fills the row behind the visible layer, whose
+          // text lets clicks through to it.
+          return (
+            <div key={m.mode} role="none" className="relative flex min-h-[44px] items-start gap-2 px-2 py-2">
+              <button type="button" role="menuitemradio" aria-checked={m.mode === chosen}
+                aria-labelledby={m.mode === chosen ? `${ids}-name ${ids}-current` : `${ids}-name`}
+                aria-describedby={`${ids}-line`}
+                onClick={() => { setOpen(false); if (m.mode !== chosen) void pm.pick(m.mode); }}
+                className="absolute inset-0 min-h-[44px] w-full rounded-lg hover:bg-fill focus:bg-fill focus:outline-none" />
+              <span className={`pointer-events-none relative mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${m.dot}`} aria-hidden />
+              <span className="pointer-events-none relative flex min-w-0 flex-1 items-start gap-1">
+                <span id={`${ids}-name`} className="text-[12.5px] font-medium text-foreground">{t(m.name)}</span>
+                <button type="button" aria-label={t("modes.aboutMode", { name: t(m.name) })}
+                  aria-expanded={showing} aria-controls={showing ? `${ids}-tip` : undefined}
+                  aria-describedby={`${ids}-line`}
+                  ref={showing ? infoAnchorRef : undefined}
+                  onMouseEnter={(e) => {
+                    cancelClose();
+                    infoAnchorRef.current = e.currentTarget;
+                    setInfo((c) => c?.mode === m.mode ? c : { mode: m.mode, how: "hover" });
+                  }}
+                  onMouseLeave={() => { pointerDown.current = false; closeHoverSoon(m.mode); }}
+                  onMouseDown={() => { pointerDown.current = true; }}
+                  onMouseUp={() => { pointerDown.current = false; }}
+                  onPointerCancel={() => { pointerDown.current = false; }}
+                  onFocus={(e) => {
+                    infoAnchorRef.current = e.currentTarget;
+                    const how = pointerDown.current ? "hover" : "focus";
+                    setInfo((c) => c?.mode === m.mode ? c : { mode: m.mode, how });
+                  }}
+                  onBlur={() => setInfo((c) => c?.mode === m.mode && c.how === "focus" ? null : c)}
+                  onClick={(e) => {
+                    pointerDown.current = false;
+                    infoAnchorRef.current = e.currentTarget;
+                    setInfo((c) => c?.mode === m.mode && c.how !== "hover" ? null : { mode: m.mode, how: "pinned" });
+                  }}
+                  onKeyDown={(e) => {
+                    // The info button is not a menu item, so the menu's arrow keys would start from the top; from
+                    // here they go to the next / previous row instead. (Escape: the capture listener above.)
+                    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                    const items = Array.from(floatingRef.current?.querySelectorAll<HTMLElement>(
+                      '[role="menuitemradio"]') ?? []);
+                    if (items.length === 0) return;
+                    const next = e.key === "ArrowDown" ? (index + 1) % items.length
+                      : (index - 1 + items.length) % items.length;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    items[next].focus();
+                  }}
+                  className="pointer-events-auto -my-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                  <Info className="h-3 w-3" aria-hidden />
+                </button>
+                <span id={`${ids}-line`} hidden>{t(m.line)}</span>
+              </span>
+              {m.mode === chosen && <span id={`${ids}-current`}
+                className="pointer-events-none relative text-[10.5px] text-subtle-foreground">{t("modes.current")}</span>}
+              {showing && <AnchoredPortal open anchorRef={infoAnchorRef} floatingRef={infoFloatingRef} align="left">
+                {/* A press inside the description is not a click outside the menu: stop it before the menu's
+                    document listener (the portal is not inside the menu's DOM). */}
+                <div id={`${ids}-tip`} role="tooltip" style={{ maxHeight: tipMaxHeight(), overflowY: "auto" }} onMouseDown={(e) => e.stopPropagation()}
+                  onMouseEnter={cancelClose} onMouseLeave={() => closeHoverSoon(m.mode)}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  className="w-72 max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-background px-3 py-2 text-[11.5px] leading-snug text-muted-foreground shadow-lg">
+                  {t(m.line)}
+                </div>
+              </AnchoredPortal>}
+            </div>
+          );
+        })}
         <div className="mt-1 border-t border-border px-2 pb-1 pt-2 text-[11px] text-subtle-foreground">
           {narrowed && <div data-testid="permission-mode-narrowed">{t("modes.narrowed")}</div>}
           {t("modes.footnote")}
