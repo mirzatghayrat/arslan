@@ -1199,18 +1199,6 @@
     "failed": "La mise à jour n'a pas pu être installée",
     "checking": "Recherche de mises à jour…"
   },
-  "anomaly": {
-    "error_rate": {
-      "high": "Le taux d'erreur de {{name}} est élevé",
-      "rising": "Le taux d'erreur de {{name}} augmente",
-      "detail": "{{pct}}% · {{errs}}/{{n}} en erreur",
-      "pct_only": "{{pct}}%"
-    },
-    "tool_error": {
-      "title": "{{name}} a rencontré une erreur d'outil",
-      "detail": "{{tool}} a échoué · run #{{run_id}}"
-    }
-  },
   "wswrite": {
     "label": "Accès à l'espace de travail",
     "noUndoLabel": "Remplacer un fichier que l’annulation ne pourra pas restaurer",

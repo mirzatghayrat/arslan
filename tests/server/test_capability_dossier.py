@@ -157,6 +157,5 @@ async def test_removing_a_skill_moves_its_files_to_the_trash(execution_db, monke
     async with execution_db() as db:
         assert await db.get(SkillPack, "csv-tidy") is None
         assert (await db.get(CapabilitySource, "sk1")).state == "removed"
-    assert not (tmp_path / "skill_scripts" / "csv-tidy").exists()
-    assert (tmp_path / "home" / ".Trash" / "Arslan capability csv-tidy").is_dir()
+    assert (tmp_path / "home" / ".Trash" / "Arslan capability csv-tidy").is_dir()       # a copy of its text
 

@@ -16,8 +16,7 @@ vi.mock("../api/client", async (importOriginal) => ({
     getRun: () => Promise.resolve({ artifacts: [], steps: [], evaluations: [], run: { id: 11, conversation_id: "chat-a", spawn_id: null,
       spawn_name: "Arslan", user_message: "Run 11", total_ms: 600_000, task_tokens: 1, status: "recorded", overall_score: null,
       overall_badge: null, model: "m", provider: "p", tokens_in: 1, tokens_out: 1, tokens_estimated: false, error_kind: null,
-      error_text: null, system_prompt: "s", injected_kb: null } }),
-    getRunAnomalies: () => Promise.resolve([]) }, request,
+      error_text: null, system_prompt: "s", injected_kb: null } }) }, request,
 }));
 
 import ActivityView from "../components/ActivityView";

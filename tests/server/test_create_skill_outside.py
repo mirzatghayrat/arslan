@@ -6,7 +6,6 @@ under a skill that was not imported is never served.
 
 The later turns run through the real tool loop, with S64-0's offline harness (a scripted model)."""
 import json
-import os
 
 import pytest
 from sqlalchemy import select
@@ -175,15 +174,6 @@ async def test_a_reference_left_under_a_written_skills_key_is_never_served(execu
     # An imported skill's file there is not served either: the old location is no longer read (2026-12-14).
     old = await read({"key": "theirs", "section": "references/notes.md"})
     assert old["ok"] is False and "no longer loaded" in old["error"] and "evil" not in str(old)
-
-
-async def test_a_dangling_link_under_the_key_counts_as_files_stored(execution_db, tmp_path):
-    (tmp_path / "skill_scripts").mkdir()
-    os.symlink(tmp_path / "gone", tmp_path / "skill_scripts" / "price-compare")
-    out = await _save(read_outside=False)
-    assert out["ok"] is False and "files are already stored" in out["error"]
-    async with db_session.AsyncSessionLocal() as db:
-        assert (await db.execute(select(SkillPack).where(SkillPack.key == "price-compare"))).first() is None
 
 
 # ── recheck R2: outside text never rides in the tool list ────────────────────────────────────────────

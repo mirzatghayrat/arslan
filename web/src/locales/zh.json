@@ -1199,18 +1199,6 @@
     "failed": "更新安装失败",
     "checking": "正在检查更新…"
   },
-  "anomaly": {
-    "error_rate": {
-      "high": "{{name}} 错误率偏高",
-      "rising": "{{name}} 错误率上升",
-      "detail": "{{pct}}% · {{errs}}/{{n}} 报错",
-      "pct_only": "{{pct}}%"
-    },
-    "tool_error": {
-      "title": "{{name}} 工具报错",
-      "detail": "{{tool}} 失败 · run #{{run_id}}"
-    }
-  },
   "wswrite": {
     "label": "工作区访问",
     "noUndoLabel": "覆盖一个撤销不回来的文件",

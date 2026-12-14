@@ -72,7 +72,6 @@ def repo(monkeypatch):
 @pytest.fixture
 def installs(execution_db, monkeypatch, tmp_path, fake_capability_prepare):
     """Connections installed and tested without a network; skills written under a scratch data folder."""
-    monkeypatch.setattr(skill_import, "_data_dir", lambda: tmp_path)
     monkeypatch.setattr(capability_install, "capabilities_root", lambda: tmp_path / "capabilities")
     monkeypatch.setattr(capability_scan, "scan_install", lambda root: {"level": "clean", "findings": []})
 

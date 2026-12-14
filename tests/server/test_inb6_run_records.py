@@ -180,7 +180,5 @@ async def test_the_diagnostics_count_host_runs_and_still_skip_replays(client):
         await db.commit()
 
     vitals = (await client.get("/api/v1/runs/vitals", params={"range": "all"})).json()
-    anomalies = (await client.get("/api/v1/runs/anomalies", params={"range": "all"})).json()
 
     assert vitals["total"] == 3
-    assert {(item["kind"], item["spawn_name"]) for item in anomalies} == {("error_rate", "Arslan")}

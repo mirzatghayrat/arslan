@@ -10,20 +10,10 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 
-from server import config
 from server.db import session as db_session
 from server.db.models import SkillPack, Tool, Toolset
 
 ASSIGNABLE_STATUSES = ("wired", "registered")
-
-
-def _skill_scripts_root() -> Path:
-    """Root for bundled skill scripts/references: ``<data_dir>/skill_scripts``.
-
-    Resolved from the single ``config.data_dir()`` root (unset ARSLAN_DATA_DIR -> the
-    platform app-data dir, NOT CWD/data) so this stays co-located with the brain and
-    mirrors ``RunPythonExecutor._load_skill_script``'s resolution root."""
-    return config.data_dir() / "skill_scripts"
 
 
 def _scripts_dir(key: str) -> Path | None:

@@ -130,14 +130,6 @@ async def test_refused_before_any_card(args, says):
     assert "weekly-report" not in await _skills() and await _rows() == []
 
 
-async def test_files_left_on_disk_under_the_key_are_refused_before_any_card(tmp_path):
-    """A removed import's scripts and references stay in skill_scripts/<key>/: read_skill and run_python would
-    serve them with a skill of that key."""
-    (tmp_path / "skill_scripts" / "weekly-report" / "references").mkdir(parents=True)
-    out = await _propose(ask=_never)
-    assert out["ok"] is False and "files are already stored" in out["error"] and await _rows() == []
-
-
 async def test_a_key_that_is_taken_is_refused_before_any_card_and_never_overwritten():
     async with db_session.AsyncSessionLocal() as db:
         db.add(SkillPack(key="weekly-report", name="Theirs", category="imported", description="d", tier="safe",

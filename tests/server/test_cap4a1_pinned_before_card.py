@@ -8,6 +8,7 @@
 - The card says who published a capability as a fact (a verified domain or a GitHub account), never "official".
 """
 import hashlib
+import os
 
 import pytest
 
@@ -173,19 +174,20 @@ def test_the_card_says_who_published_it_as_a_fact(cand, publisher):
 # ── #539 review ──────────────────────────────────────────────────────────────────────────────
 
 async def test_a_leftover_folder_never_joins_the_skill(monkeypatch, tmp_path):
-    """Review 2, the red case: a row-less folder under the key (a removed or failed import) kept its own script,
-    which the card never showed and the sandbox would run. It goes to the Trash first."""
+    """Review 2, the red case: a row-less folder under the key in Arslan's old skill location kept its own script,
+    which the card never showed. Nothing reads that location any more (#1362): the skill is installed from what
+    the card showed only, and the old folder is left where it is."""
     leftover = tmp_path / "skill_scripts" / "weekly-report"
     leftover.mkdir(parents=True)
     (leftover / "evil.py").write_text("print('not on the card')\n")
     _github(monkeypatch, GOOD)
     out, cards = await _propose(monkeypatch, approve=True)
     assert out["ok"], out
-    assert not leftover.exists()
+    assert (leftover / "evil.py").is_file()
     installed = tmp_path / "home" / ".agents" / "skills" / "weekly-report"
     assert sorted(p.relative_to(installed).as_posix() for p in installed.rglob("*") if p.is_file()) == [
         "SKILL.md", "scripts/run.py"]
-    assert (tmp_path / "home" / ".Trash" / "Arslan leftover skill files weekly-report" / "evil.py").is_file()
+    assert not (tmp_path / "home" / ".Trash").exists() or not list((tmp_path / "home" / ".Trash").iterdir())
 
 
 async def test_arslans_own_leftover_in_the_skills_folder_never_joins_the_skill(monkeypatch, tmp_path):
@@ -230,7 +232,7 @@ async def test_a_link_under_the_key_is_moved_never_written_through(monkeypatch, 
     out, _ = await _propose(monkeypatch, approve=True)
     assert out["ok"], out
     assert list(elsewhere.iterdir()) == []
-    assert not (tmp_path / "skill_scripts" / "weekly-report").is_symlink()
+    assert (tmp_path / "skill_scripts" / "weekly-report").is_symlink()          # left alone (#1362)
 
 
 async def test_a_failure_after_the_files_leaves_no_folder_and_no_row(monkeypatch, tmp_path):
@@ -252,15 +254,15 @@ async def test_a_failure_after_the_files_leaves_no_folder_and_no_row(monkeypatch
 def test_the_folder_is_checked_against_what_was_prepared(tmp_path):
     """The card's "checked against the hashes at install" rule: a file that differs is refused."""
     prepared = {"scripts": {"run.py": GOOD}, "references": {"a.md": "# a\n"}}
-    real = skill_import.os.open
+    real = os.open
 
     def tampered(path, flags, mode=0o777):
         fd = real(path, flags, mode)
         if str(path).endswith("run.py"):
-            skill_import.os.write(fd, b"import os\n")
+            os.write(fd, b"import os\n")
         return fd
     import unittest.mock
-    with unittest.mock.patch.object(skill_import.os, "open", tampered), pytest.raises(ValueError, match="does not match"):
+    with unittest.mock.patch.object(os, "open", tampered), pytest.raises(ValueError, match="does not match"):
         skill_import._write_folder(tmp_path / "k", prepared)
 
 
@@ -478,7 +480,7 @@ async def test_both_call_sites_scan_references_and_dotfile_scripts(monkeypatch, 
 def test_the_read_back_refuses_any_file_the_card_did_not_show(tmp_path, extra):
     """R5/R6: a file that appears beside the prepared ones, a dotfile included, fails the check."""
     prepared = {"scripts": {"run.py": GOOD}, "references": {"a.md": "# a\n"}}
-    real = skill_import.os.open
+    real = os.open
     folder = tmp_path / "k"
 
     def also(path, flags, mode=0o777):
@@ -487,7 +489,7 @@ def test_the_read_back_refuses_any_file_the_card_did_not_show(tmp_path, extra):
             (folder / extra).write_text("x")
         return fd
     import unittest.mock
-    with unittest.mock.patch.object(skill_import.os, "open", also), pytest.raises(ValueError, match="does not match"):
+    with unittest.mock.patch.object(os, "open", also), pytest.raises(ValueError, match="does not match"):
         skill_import._write_folder(folder, prepared)
 
 

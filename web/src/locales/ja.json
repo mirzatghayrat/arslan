@@ -1199,18 +1199,6 @@
     "failed": "アップデートをインストールできませんでした",
     "checking": "アップデートを確認しています…"
   },
-  "anomaly": {
-    "error_rate": {
-      "high": "{{name}} のエラー率が高い",
-      "rising": "{{name}} のエラー率が上昇",
-      "detail": "{{pct}}% · {{errs}}/{{n}} 件がエラー",
-      "pct_only": "{{pct}}%"
-    },
-    "tool_error": {
-      "title": "{{name}} でツールエラー",
-      "detail": "{{tool}} 失敗 · run #{{run_id}}"
-    }
-  },
   "wswrite": {
     "label": "ワークスペースへのアクセス",
     "noUndoLabel": "「元に戻す」で戻せないファイルを置き換える",

@@ -1199,18 +1199,6 @@
     "failed": "The update could not be installed",
     "checking": "Checking for updates…"
   },
-  "anomaly": {
-    "error_rate": {
-      "high": "{{name}} error rate is high",
-      "rising": "{{name}} error rate is rising",
-      "detail": "{{pct}}% · {{errs}}/{{n}} errored",
-      "pct_only": "{{pct}}%"
-    },
-    "tool_error": {
-      "title": "{{name}} hit a tool error",
-      "detail": "{{tool}} failed · run #{{run_id}}"
-    }
-  },
   "wswrite": {
     "label": "Workspace access",
     "noUndoLabel": "Replace a file undo can’t bring back",

@@ -523,13 +523,15 @@ async def remove(key: str) -> None:
 
 
 def skill_to_trash(pack) -> None:
-    """Move a skill's scripts folder to the Trash with a copy of its text, before its row goes: a failed move
-    leaves the skill whole, never a row-less folder the next skill of that key would pick up (#499 review F4),
-    and no copy behind. The copy is a SKILL.md skill_import reads again: a skill's text is only in the
-    database, and one Arslan wrote is nowhere else (#499 second review 5). Nothing for a key that is not a
-    plain key (F3). A folder that is a link is refused: the copy would be written through it, and only the
-    link would go to the Trash (#499 recheck 1)."""
-    import os
+    """Move a skill's folder to the Trash, or for a skill with no folder a copy of its text, before its row goes: a
+    failed move leaves the skill whole, never a row-less folder the next skill of that key would pick up (#499
+    review F4). The copy is a SKILL.md skill_import reads again: a skill's text is only in the database, and one
+    Arslan wrote is nowhere else (#499 second review 5). Nothing for a key that is not a plain key (F3). A folder
+    that is a link is refused (#499 recheck 1). Arslan's old skill location (`<data>/skill_scripts/<key>`) is not
+    touched: nothing reads it any more (#1362)."""
+    import shutil
+    import tempfile
+    from pathlib import Path
 
     import yaml
 
@@ -549,30 +551,20 @@ def skill_to_trash(pack) -> None:
         if agent_skills.still_arslans(pack.key):
             capability_install.to_trash(folder, prefix="Arslan skill")
         agent_skills.forget(pack.key)
-        # CAP6a part 2: a data-folder copy the export could not remove, which run_python would otherwise still load
-        # under the key once the row is gone. to_trash moves a link itself.
-        capability_install.to_trash(config.data_dir() / "skill_scripts" / pack.key, prefix="Arslan skill files")
         return
-    folder = config.data_dir() / "skill_scripts" / pack.key
-    if folder.is_symlink():
-        raise NotRemovable(pack.key)
-    made, wrote = not folder.exists(), False
-    copy = folder / "SKILL.md"
+    # The text's copy is made in a fresh folder of Arslan's own (never under the old location), named by the key, and
+    # that folder goes to the Trash; whatever is left of it after a failed move goes with the staging folder.
+    Path(config.data_dir()).mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".skill-text-", dir=config.data_dir()))
     head = yaml.safe_dump({"name": pack.name or pack.key, "description": pack.description or ""},
                           allow_unicode=True, sort_keys=False)
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        if os.path.lexists(copy):
-            copy.unlink()                   # a stray name, a link or another file's second name: only it goes
-        _write_new(copy, f"---\n{head}---\n\n{(pack.body or '').strip()}\n")
-        wrote = True
+        folder = staging / pack.key
+        folder.mkdir()
+        _write_new(folder / "SKILL.md", f"---\n{head}---\n\n{(pack.body or '').strip()}\n")
         capability_install.to_trash(folder)
-    except Exception:
-        if wrote:
-            copy.unlink(missing_ok=True)
-        if made and folder.is_dir() and not any(folder.iterdir()):
-            folder.rmdir()
-        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)       # only Arslan's own staging folder, made just above
 
 
 def _write_new(path, text: str) -> None:
