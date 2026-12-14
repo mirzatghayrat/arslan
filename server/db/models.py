@@ -50,8 +50,8 @@ class DistilledSession(Base):
     # Nothing writes either any more: distill_service stopped writing markers with the
     # memory v2 path (C2a-2a), and the sweep was deleted in C8-3 (v0.1.63). Old rows
     # stay; deleting a conversation still purges them.
-    # DELETE-BY: v0.1.67, with this table (the "review every N turns" card retires it; v0.1.66: that card hasn't
-    # landed).
+    # DELETE-BY: v0.1.70, with this table (the "review every N turns" card retires it; v0.1.66: that card hasn't
+    # landed). Re-dated 2026-12-14 (owner): the "review every N turns" card not met (it is unscheduled).
     reason = Column(String(30), nullable=True)
 
 
