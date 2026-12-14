@@ -3,8 +3,20 @@ preamble at the top of the injected techniques section.
 
 skill_compatibility(key, body) is deterministic and HONEST — "full" only when every
 bundled script is runnable in the sandbox exactly as shipped."""
+import pytest
+
 from server.db.models import SkillPack
 from server.registry import service
+
+
+@pytest.fixture(autouse=True)
+def _files_at(tmp_path, monkeypatch):
+    """These tests are about how a skill's bundled files are classified, not where they live: its scripts are read
+    from tmp_path/skill_scripts/<key>/ and its references from references/ there. Where they really live (the
+    skill's folder in ~/.agents/skills, and nothing for a skill without one) is test_skill_old_location_gone.py's."""
+    from server.services import agent_skills
+    monkeypatch.setattr(agent_skills, "scripts_dir", lambda key: tmp_path / "skill_scripts" / key)
+    monkeypatch.setattr(agent_skills, "references_dir", lambda key: tmp_path / "skill_scripts" / key / "references")
 
 
 def _pack(key: str, body: str = "## X\nuse it") -> SkillPack:

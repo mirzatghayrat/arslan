@@ -4,8 +4,8 @@
 model. So each file read must be the skill's own: one with another name on disk (a hard link) may be another skill's
 script, one switched off, or a file outside every skill, and resolve() can't see the other name; a link is never
 followed; and the file opened must be the one that was checked. A folder of scripts with no row is not an installed
-skill and doesn't run. Both sources (the data folder's skill_scripts/<key>, and ~/.agents/skills), on a scratch HOME and
-data folder, through the real executors. The sandbox only records what it was handed, so these run on every platform."""
+skill and doesn't run. Skills in ~/.agents/skills, the one source since the data folder's old skill_scripts/<key> was
+removed (2026-12-14), on a scratch HOME and data folder, through the real executors. The sandbox only records what it was handed, so these run on every platform."""
 import hashlib
 import os
 from pathlib import Path
@@ -15,21 +15,13 @@ import pytest
 from server import config
 from server.db import session as db_session
 from server.db.models import SkillPack
-from server.registry.executors import ReadSkillExecutor, RunPythonExecutor
+from server.registry.executors import RunPythonExecutor
 from server.services import agent_skills, code_sandbox
 
 pytestmark = pytest.mark.asyncio
 
 CANARY = "FAKE-CANARY-not-a-secret-7f3a"          # what the file outside every skill holds
 SKILL_MD = "---\nname: {k}\ndescription: Test skill {k}.\n---\n\n## Trigger\nWhen testing, run its script.\n"
-
-
-def _hard_link(path: str) -> str:
-    return f"skill file has another name on disk (a hard link), so Arslan won't run or read it: {path}"
-
-
-def _link(path: str, kind: str = "file") -> str:
-    return f"skill {kind} is a link (a symlink), so Arslan won't run or read it: {path}"
 
 
 def _no_record(key: str) -> str:
@@ -120,129 +112,6 @@ needs_nofollow_any = pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW_ANY"),
 
 # ── the data folder: skill_scripts/<key> ────────────────────────────────────────────────────────────────────────────
 
-async def test_a_second_name_of_an_off_skills_script_is_refused(env):
-    """Under an on skill's key, an off skill's script (#786) isn't reached by a hard link: neither run as the entry
-    nor handed over as a module the entry imports."""
-    on, off = env["scripts"] / "on-a", env["scripts"] / "off-b"
-    on.mkdir()
-    off.mkdir()
-    (off / "main.py").write_text("print('RAN-OFF-B')\n")
-    (off / "helper.py").write_text("WORD = 'OFF-B'\n")
-    await _add(_pack("on-a"), _pack("off-b", enabled=False))
-    os.link(off / "main.py", on / "run.py")
-    _refused(await _run("on-a/run.py"), _hard_link("on-a/run.py"))
-    (on / "run.py").unlink()
-    (on / "main.py").write_text("from helper import WORD\nprint('RAN-' + WORD)\n")
-    os.link(off / "helper.py", on / "helper.py")
-    _refused(await _run("on-a/main.py"), _hard_link("on-a/helper.py"))
-    assert env["handed"] == []
-
-
-@pytest.mark.parametrize("name", ["entry.py", "leak.py", "references/notes.md"])
-async def test_a_second_name_of_a_file_outside_every_skill_is_refused(env, name):
-    """As the entry, as a module beside it, or as a reference: the outside file's text never reaches the sandbox."""
-    on = env["scripts"] / "on-a"
-    (on / "references").mkdir(parents=True)
-    (on / "main.py").write_text("print('on-a')\n")
-    os.link(env["outside"], on / name)
-    await _add(_pack("on-a"))
-    _refused(await _run("on-a/entry.py" if name == "entry.py" else "on-a/main.py"), _hard_link(f"on-a/{name}"))
-    assert env["handed"] == []
-
-
-@pytest.mark.parametrize("kind", ["file", "folder"])
-async def test_a_link_in_references_is_never_followed(env, kind):
-    """#787 kept links out of the scripts handed over; references/, a file in it or the folder itself, was still
-    followed."""
-    on = env["scripts"] / "on-a"
-    on.mkdir()
-    (on / "main.py").write_text("print(open('references/notes.md').read())\n")
-    if kind == "file":
-        (on / "references").mkdir()
-        (on / "references" / "notes.md").symlink_to(env["outside"])
-    else:
-        (env["home"] / "docs").mkdir()
-        (env["home"] / "docs" / "notes.md").write_text(CANARY + "\n")
-        (on / "references").symlink_to(env["home"] / "docs", target_is_directory=True)
-    await _add(_pack("on-a"))
-    _refused(await _run("on-a/main.py"), _link("on-a/references/notes.md" if kind == "file" else "on-a/references",
-                                               kind))
-    assert env["handed"] == []
-
-
-async def test_a_plain_skill_still_runs_with_its_modules_and_references(env):
-    on = env["scripts"] / "on-a"
-    (on / "references").mkdir(parents=True)
-    (on / "main.py").write_text("from helper import WORD\nprint(WORD)\n")
-    (on / "helper.py").write_text("WORD = 'on-a'\n")
-    (on / "references" / "notes.md").write_text("# notes\n")
-    await _add(_pack("on-a"))
-    out = await _run("on-a/main.py")
-    assert out["ok"] is True, out
-    assert env["handed"] == [("from helper import WORD\nprint(WORD)\n", {"helper.py": "WORD = 'on-a'\n"},
-                              {"notes.md": "# notes\n"})]
-
-
-@pytest.mark.parametrize("swapped_in", ["hard link", "fifo"])
-async def test_a_file_swapped_after_its_check_is_refused(env, monkeypatch, swapped_in):
-    on = env["scripts"] / "on-a"
-    on.mkdir()
-    (on / "main.py").write_text("print('on-a')\n")
-    await _add(_pack("on-a"))
-    _swap_at_open(monkeypatch, on / "main.py", env["outside"], swapped_in)
-    _refused(await _run("on-a/main.py"),
-             "skill file changed while Arslan opened it, so Arslan won't run or read it: on-a/main.py")
-    assert env["handed"] == []
-
-
-@pytest.mark.parametrize("reader", ["run_python", "read_skill"])
-async def test_a_file_swapped_for_a_link_at_its_open_is_refused_by_name(env, monkeypatch, tmp_path, reader):
-    """The open follows no link (O_NOFOLLOW, or O_NOFOLLOW_ANY on macOS) and fails with ELOOP. That is the named link
-    refusal, with the path under its key, never a tool failure carrying the data folder's absolute path."""
-    on = env["scripts"] / "on-a"
-    (on / "references").mkdir(parents=True)
-    (on / "main.py").write_text("print('on-a')\n")
-    (on / "references" / "notes.md").write_text("# notes\n")
-    await _add(_pack("on-a"))
-    rel = "main.py" if reader == "run_python" else "references/notes.md"
-    _swap_at_open(monkeypatch, on / rel, env["outside"], "symlink")
-    if reader == "run_python":
-        out = await _run("on-a/main.py")
-    else:
-        out = await ReadSkillExecutor().execute({"key": "on-a", "section": "references/notes.md"})
-    _refused(out, _link(f"on-a/{rel}"))
-    assert str(tmp_path) not in repr(out) and env["handed"] == []
-
-
-@needs_nofollow_any
-@pytest.mark.parametrize("reader", ["run_python", "read_skill"])
-async def test_a_folder_swapped_for_a_link_after_its_check_is_refused(env, monkeypatch, reader):
-    """A folder on the way (the skill's own, or references/) made a link after its lstat and before the file's: the
-    file's lstat and the open would follow it to the decoy's file, which passes the identity match. O_NOFOLLOW_ANY
-    refuses any link on the way at the open."""
-    on = env["scripts"] / "on-a"
-    (on / "references").mkdir(parents=True)
-    (on / "main.py").write_text("print('on-a')\n")
-    (on / "references" / "notes.md").write_text("# notes\n")
-    if reader == "run_python":                      # the key folder becomes a link to a switched-off skill's folder
-        off = env["scripts"] / "off-b"
-        off.mkdir()
-        (off / "main.py").write_text("print('RAN-OFF-B')\n")
-        await _add(_pack("on-a"), _pack("off-b", enabled=False))
-        done = _swap_folder_at_lstat(monkeypatch, on / "main.py", on, off)
-        out, rel = await _run("on-a/main.py"), "main.py"
-    else:                                           # references/ becomes a link to a folder outside every skill
-        decoy = env["home"] / "docs" / "references"
-        decoy.mkdir(parents=True)
-        (decoy / "notes.md").write_text(CANARY + "\n")
-        await _add(_pack("on-a"))
-        done = _swap_folder_at_lstat(monkeypatch, on / "references" / "notes.md", on / "references", decoy)
-        out = await ReadSkillExecutor().execute({"key": "on-a", "section": "references/notes.md"})
-        rel = "references/notes.md"
-    assert done, "the swap never happened"
-    _refused(out, _link(f"on-a/{rel}"))
-    assert env["handed"] == []
-
 
 async def test_a_scripts_folder_with_no_record_does_not_run(env, monkeypatch):
     """A folder with no row (a removed skill's or a failed import's leftover) is not an installed skill: refused before
@@ -260,41 +129,6 @@ async def test_a_scripts_folder_with_no_record_does_not_run(env, monkeypatch):
 
 
 # ── read_skill's references in the data folder ──────────────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("how", ["hard link", "file link", "references link", "skill folder link"])
-async def test_read_skill_reads_no_reference_through_a_link_or_a_second_name(env, how):
-    """resolve() already kept a linked file inside references/, but not a second name of an outside file, nor a
-    references/ or skill folder that is itself a link."""
-    skill = env["scripts"] / "on-a"
-    docs = env["home"] / "docs" / "references"
-    docs.mkdir(parents=True)
-    (docs / "notes.md").write_text(CANARY + "\n")
-    if how == "skill folder link":
-        skill.symlink_to(docs.parent, target_is_directory=True)
-        expected = _link("on-a", "folder")
-    elif how == "references link":
-        skill.mkdir()
-        (skill / "references").symlink_to(docs, target_is_directory=True)
-        expected = _link("on-a/references", "folder")
-    else:
-        (skill / "references").mkdir(parents=True)
-        if how == "hard link":
-            os.link(env["outside"], skill / "references" / "notes.md")
-            expected = _hard_link("on-a/references/notes.md")
-        else:
-            (skill / "references" / "notes.md").symlink_to(env["outside"])
-            expected = _link("on-a/references/notes.md")
-    await _add(_pack("on-a"))
-    out = await ReadSkillExecutor().execute({"key": "on-a", "section": "references/notes.md"})
-    assert out == {"ok": False, "external": False, "error": expected}, out
-
-
-async def test_read_skill_still_reads_a_plain_reference(env):
-    (env["scripts"] / "on-a" / "references").mkdir(parents=True)
-    (env["scripts"] / "on-a" / "references" / "notes.md").write_text("# notes\n")
-    await _add(_pack("on-a"))
-    out = await ReadSkillExecutor().execute({"key": "on-a", "section": "references/notes.md"})
-    assert out["ok"] is True and out["body"] == "# notes\n", out
 
 
 # ── ~/.agents/skills (CAP6a) ────────────────────────────────────────────────────────────────────────────────────────

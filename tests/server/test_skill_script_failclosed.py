@@ -6,11 +6,13 @@ explicit {ok:False, error:...} and the sandbox (code_sandbox.run_python) is NEVE
 A clean .py entry (no marker) proceeds to run.
 """
 import sys
+from pathlib import Path
 
 import pytest
 
 from server.db.models import SkillPack
 from server.registry.executors import RunPythonExecutor
+from tests.server import folder_skill
 
 pytestmark = pytest.mark.asyncio
 
@@ -28,19 +30,21 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.fixture
 async def skill_root(tmp_path, monkeypatch, execution_db):
-    """Point ARSLAN_DATA_DIR at a temp dir and return the skill_scripts/<key> dir factory. The library holds the row
-    of the one skill these tests make, `handoff`, switched on: a folder with no row is not an installed skill and
-    never runs (test_skill_file_identity.py), and an off one doesn't either (test_skill_off_run_python.py)."""
+    """Point ARSLAN_DATA_DIR and HOME at temp dirs and return a factory for a skill's `scripts/` in its folder in
+    ~/.agents/skills (its references beside it, `d.parent / "references"`), approved as it stands when it is read.
+    The library holds the row of the one skill these tests make, `handoff`, switched on: a folder with no row is
+    not an installed skill and never runs (test_skill_file_identity.py), and an off one doesn't either
+    (test_skill_off_run_python.py)."""
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    folder_skill.approve_on_read(monkeypatch)
     async with execution_db() as db:
         db.add(SkillPack(key="handoff", name="Handoff", category="imported", description="d", tier="safe",
                          status="registered", body="## Trigger\nx"))
         await db.commit()
 
     def _make(key: str):
-        d = tmp_path / "skill_scripts" / key
-        d.mkdir(parents=True, exist_ok=True)
-        return d
+        return folder_skill.scripts(key)
 
     return _make
 
@@ -124,7 +128,7 @@ async def test_references_passed_readonly_original_untouched(skill_root, monkeyp
     monkeypatch.setattr(code_sandbox, "run_python", _stub)
     d = skill_root("handoff")
     (d / "main.py").write_text("print(open('references/data.txt').read())\n")
-    ref_dir = d / "references"
+    ref_dir = d.parent / "references"
     ref_dir.mkdir()
     original = "gold reference body\n"
     (ref_dir / "data.txt").write_text(original)
@@ -152,8 +156,8 @@ async def test_references_readonly_end_to_end(skill_root, monkeypatch):
     monkeypatch.setattr(code_sandbox, "_env_cache", (sys.executable, "test-env"))
     d = skill_root("handoff")
     original = "gold reference body\n"
-    (d / "references").mkdir()
-    (d / "references" / "data.txt").write_text(original)
+    (d.parent / "references").mkdir()
+    (d.parent / "references" / "data.txt").write_text(original)
     # Read the reference (must work), then TRY to overwrite it (must be denied by 0o444).
     (d / "main.py").write_text(
         "print('READ=' + open('references/data.txt').read().strip())\n"
@@ -168,7 +172,7 @@ async def test_references_readonly_end_to_end(skill_root, monkeypatch):
     assert "READ=gold reference body" in out["stdout"]  # readable
     assert "DENIED=" in out["stdout"] and "WROTE" not in out["stdout"]  # write refused
     # stored original untouched
-    assert (d / "references" / "data.txt").read_text() == original
+    assert (d.parent / "references" / "data.txt").read_text() == original
 
 
 @pytest.mark.macos
@@ -182,8 +186,8 @@ async def test_references_chmod_write_bypass_denied(skill_root, monkeypatch):
     monkeypatch.setattr(code_sandbox, "_env_cache", (sys.executable, "test-env"))
     d = skill_root("handoff")
     original = "gold reference body\n"
-    (d / "references").mkdir()
-    (d / "references" / "data.txt").write_text(original)
+    (d.parent / "references").mkdir()
+    (d.parent / "references" / "data.txt").write_text(original)
     # Same-uid owner tries to chmod BOTH the dir and the file back to writable, then write —
     # the classic bypass of 0o444/0o555. The seatbelt deny must refuse it at the kernel.
     (d / "main.py").write_text(
@@ -205,7 +209,7 @@ async def test_references_chmod_write_bypass_denied(skill_root, monkeypatch):
     assert "WROTE" not in out["stdout"]  # write bypass refused
     assert "WRITE_DENIED=" in out["stdout"]
     assert "CONTENT=gold reference body" in out["stdout"]  # in-sandbox copy unchanged
-    assert (d / "references" / "data.txt").read_text() == original  # stored original unchanged
+    assert (d.parent / "references" / "data.txt").read_text() == original  # stored original unchanged
 
 
 @pytest.mark.macos
@@ -219,8 +223,8 @@ async def test_references_chmod_unlink_bypass_denied(skill_root, monkeypatch):
     monkeypatch.setattr(code_sandbox, "_env_cache", (sys.executable, "test-env"))
     d = skill_root("handoff")
     original = "gold reference body\n"
-    (d / "references").mkdir()
-    (d / "references" / "data.txt").write_text(original)
+    (d.parent / "references").mkdir()
+    (d.parent / "references" / "data.txt").write_text(original)
     (d / "main.py").write_text(
         "import os\n"
         "try:\n"
@@ -239,7 +243,7 @@ async def test_references_chmod_unlink_bypass_denied(skill_root, monkeypatch):
     assert "REMOVED" not in out["stdout"]  # unlink bypass refused
     assert "UNLINK_DENIED=" in out["stdout"]
     assert "EXISTS=True" in out["stdout"]  # in-sandbox copy still present
-    assert (d / "references" / "data.txt").read_text() == original  # stored original unchanged
+    assert (d.parent / "references" / "data.txt").read_text() == original  # stored original unchanged
 
 
 async def test_non_utf8_file_returns_honest_error(skill_root, no_sandbox):

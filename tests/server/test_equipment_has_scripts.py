@@ -2,7 +2,19 @@
 data_dir/skill_scripts/<key>/ dir that RunPythonExecutor._load_skill_script resolves
 against. So _equipment_block_from emits the run-hint line for script-bearing skills
 and omits it for scriptless ones."""
+import pytest
+
 from server.registry import service
+
+
+@pytest.fixture(autouse=True)
+def _files_at(tmp_path, monkeypatch):
+    """These tests are about how a skill's bundled files are classified, not where they live: its scripts are read
+    from tmp_path/skill_scripts/<key>/ and its references from references/ there. Where they really live (the
+    skill's folder in ~/.agents/skills, and nothing for a skill without one) is test_skill_old_location_gone.py's."""
+    from server.services import agent_skills
+    monkeypatch.setattr(agent_skills, "scripts_dir", lambda key: tmp_path / "skill_scripts" / key)
+    monkeypatch.setattr(agent_skills, "references_dir", lambda key: tmp_path / "skill_scripts" / key / "references")
 
 
 def test_skill_has_scripts_detects_dir(tmp_path, monkeypatch):
