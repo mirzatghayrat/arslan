@@ -32,7 +32,7 @@ beforeEach(async () => {
   i18n = createInstance();
   await i18n.init({ lng: "en", resources: { en: { translation: en } }, interpolation: { escapeValue: false } });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 function renderPill() {
   const state: ModeState = { own: null, chosen: "ask_risky", mode: "ask_risky", fallback: "", previous: null };
@@ -64,12 +64,14 @@ describe("mode menu descriptions behind an info button", () => {
 
   it.each(LINES)("%s: hovering the info button shows the full, unchanged description; leaving hides it",
     (key, line) => {
+      vi.useFakeTimers();
       renderPill();
       const button = info(en.modes[key]);
       fireEvent.mouseEnter(button);
       expect(screen.getByRole("tooltip").textContent).toBe(line);
       expect(button).toHaveAccessibleDescription(line);
       fireEvent.mouseLeave(button);
+      act(() => { vi.advanceTimersByTime(1000); });
       expect(screen.queryByRole("tooltip")).toBeNull();
     });
 
@@ -145,6 +147,65 @@ describe("mode menu descriptions behind an info button", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: en.modes.fullAccess }));
     expect(pick).toHaveBeenCalledWith("full_access");
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+// Review round 1 on #1354.
+describe("round 1", () => {
+  const row = (name: string) => screen.getByRole("menuitemradio", { name: new RegExp(`^${name}\\b`) });
+
+  it("Escape with focus on a row closes a hovered description only; a second Escape closes the menu", () => {
+    renderPill();
+    act(() => row(en.modes.ask).focus());
+    fireEvent.mouseEnter(info(en.modes.plan));
+    fireEvent.keyDown(row(en.modes.ask), { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.keyDown(row(en.modes.ask), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("Escape after a click that did not focus the button (WKWebView) closes the description only", () => {
+    renderPill();
+    fireEvent.click(info(en.modes.fullAccess));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
+  it("a press that never became a click does not make a later keyboard focus stick as hover", () => {
+    renderPill();
+    const button = info(en.modes.plan);
+    fireEvent.mouseDown(button);
+    fireEvent.mouseUp(button);
+    act(() => button.focus());
+    act(() => button.blur());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("arrow keys from an info button go to the next / previous row", () => {
+    renderPill();
+    const button = info(en.modes.ask);
+    act(() => button.focus());
+    fireEvent.keyDown(button, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(row(en.modes.plan));
+    act(() => info(en.modes.ask).focus());
+    fireEvent.keyDown(info(en.modes.ask), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(row(en.modes.askRisky));
+  });
+
+  it("the pointer can move from the info button into the description without it closing (WCAG 1.4.13)", () => {
+    vi.useFakeTimers();
+    renderPill();
+    const button = info(en.modes.fullAccess);
+    fireEvent.mouseEnter(button);
+    fireEvent.mouseLeave(button);
+    fireEvent.mouseEnter(screen.getByRole("tooltip"));
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByRole("tooltip").textContent).toBe(en.modes.fullAccessLine);
+    fireEvent.mouseLeave(screen.getByRole("tooltip"));
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });
 
