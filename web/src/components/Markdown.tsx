@@ -106,6 +106,8 @@ function stripAlertPrefix(children: React.ReactNode): React.ReactNode {
 // SMART (the user, 2026-11-02): a fence of prose wraps, so a "message to send" block reads without scrolling
 // sideways; a fence of code keeps its horizontal scroll, as Claude and ChatGPT do. No language at all counts as prose.
 const PROSE_FENCES = new Set(['', 'text', 'txt', 'plaintext', 'markdown', 'md']);
+/** Issue 1361: the narrowest a table cell gets; past that the table scrolls sideways in its box. */
+const CELL_MIN = '7em';
 
 // ─── Copy button for code blocks ──────────────────────────────────────────────
 
@@ -417,7 +419,8 @@ const components: import('react-markdown').Components = {
     );
   },
 
-  // Tables with horizontal scroll
+  // Tables with horizontal scroll. Issue 1361: in the 720px column a cell keeps a readable width (CELL_MIN) and a table with
+  // more columns than fit scrolls sideways inside the column, as claude.ai does, instead of squeezing its columns.
   table: ({ children }) => (
     <div style={{ overflowX: 'auto', margin: '1em 0', borderRadius: '12px', border: '1px solid color-mix(in srgb, var(--color-border) 70%, transparent)' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9em', fontFamily: 'inherit' }}>
@@ -433,10 +436,10 @@ const components: import('react-markdown').Components = {
     </tr>
   ),
   th: ({ children, style }) => (
-    <th style={{ padding: '8px 12px', textAlign: style?.textAlign ?? 'left', fontWeight: 600 }}>{children}</th>
+    <th style={{ padding: '8px 12px', minWidth: CELL_MIN, textAlign: style?.textAlign ?? 'left', fontWeight: 600 }}>{children}</th>
   ),
   td: ({ children, style }) => (
-    <td style={{ padding: '8px 12px', textAlign: style?.textAlign, verticalAlign: 'top', lineHeight: 1.5 }}>{children}</td>
+    <td style={{ padding: '8px 12px', minWidth: CELL_MIN, textAlign: style?.textAlign, verticalAlign: 'top', lineHeight: 1.5 }}>{children}</td>
   ),
 
   // Horizontal rule

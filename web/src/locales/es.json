@@ -150,6 +150,7 @@
     "learned": "Aprendido: {{text}}",
     "learnedUndo": "Deshacer",
     "learnedNotInEffect": "Aprendí una práctica, sin efecto: {{reason}}",
+    "learnedOff": "Aprendí una práctica · sin efecto hasta que la revises",
     "learnedSeeInMemory": "Ver en Memoria",
     "learnedUndone": "Deshecho",
     "title": "Chatear con {{name}}",

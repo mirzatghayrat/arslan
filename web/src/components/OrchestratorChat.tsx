@@ -1,6 +1,6 @@
 import BrandMark from './BrandMark';
 import HostRunResultButton from './HostRunResultButton';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import type { ImagePayload } from "../lib/imagePayload";
 import {
   ArrowRight,
@@ -59,6 +59,26 @@ import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachm
 import { ComposerInput } from './ComposerInput';
 import { composerDrafts, getAttachmentDraft, discardComposerDraft } from '../lib/composerDrafts';
 import ClarifyOptionsCard from './ClarifyOptionsCard';
+
+/** A message that renders as an Arslan reply with its footer row; the other Arslan entries return a card or a line. */
+const hasReplyFooter = (m: Message) => m.sender === 'arslan' && !!m.process && m.id !== '__streaming__'
+  && !(m.jobId || m.capabilityResult || m.planProposal || m.sandboxCard || m.learned || m.remembered || m.clarifyOptions);
+
+/** Issue 1361: a learned line goes in the footer of its turn's reply: the last reply with a footer before it, with no message
+ *  of yours in between. Keyed by that reply's id; a line with no such reply stays in its own place. */
+export function learnedByReply(history: Message[]): Map<string, Message[]> {
+  const byReply = new Map<string, Message[]>();
+  let reply: string | null = null;
+  for (const m of history) {
+    if (m.sender === 'user') reply = null;
+    else if (m.learned) { if (reply) byReply.set(reply, [...(byReply.get(reply) ?? []), m]); }
+    else if (hasReplyFooter(m)) reply = m.id;
+  }
+  return byReply;
+}
+
+/** Issue 1361: the chat's one column (index.css .chat-column): messages and the composer share its edges. */
+const COLUMN = 'chat-column';
 
 /** S3-M1: muted "interrupted" line under a bubble whose run was cancelled
  *  mid-stream — same look as the stall indicator (⏸ + working.stalled, which
@@ -229,6 +249,8 @@ export default function OrchestratorChat({
   const liveSteps = useArslanStore((s) => (s as any).activitySteps as ToolStep[]);
   // 0.1.58 §1: the latest finished Arslan reply keeps its footer row visible; older ones on hover.
   const lastReplyId = [...chatHistory].reverse().find((m) => m.sender === 'arslan' && m.id !== '__streaming__')?.id;
+  const learnedAt = useMemo(() => learnedByReply(chatHistory), [chatHistory]);
+  const learnedInFooter = useMemo(() => new Set([...learnedAt.values()].flat().map((m) => m.id)), [learnedAt]);
   const liveStreaming = useArslanStore((s) => (s as any).streaming as boolean);
   const workStartedAt = useArslanStore((s) => (s as any).workStartedAt as number | null);
   const queued = useArslanStore((s) => s.queued);
@@ -489,7 +511,7 @@ export default function OrchestratorChat({
       <div className="flex-1 flex overflow-hidden relative">
         <div className="flex-1 flex flex-col h-full overflow-hidden transition-all duration-300 relative w-full">
           {/* Scrollable Chat Area */}
-          <div ref={scrollContainerRef} onScroll={handleScrollContainerScroll} className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
+          <div ref={scrollContainerRef} onScroll={handleScrollContainerScroll} className={`flex-1 overflow-y-auto py-6 space-y-6 ${COLUMN}`}>
         {header}
         {/* SIDE-2: the bar over a selection in a reply; a temporary conversation has no side chats (SIDE-1: 422). */}
         <SelectionBar conversationId={conversationId ?? 'main'} canBranch={!temporary && !!conversationId} />
@@ -639,8 +661,8 @@ export default function OrchestratorChat({
             if (msg.capabilityResult) return <CapabilityResultLine key={msg.id} result={msg.capabilityResult} />;
             if (msg.planProposal) return <PlanProposalCard key={msg.id} projectId={msg.planProposal.projectId} proposal={msg.planProposal} />;
             if (msg.sandboxCard) return <SandboxCard key={msg.id} card={msg.sandboxCard} />;
-            if (msg.learned) return <LearnedLine key={msg.id} id={msg.learned.id} text={msg.text} status={msg.learned.status}
-              notInEffect={msg.learned.notInEffect} />;
+            if (msg.learned) return learnedInFooter.has(msg.id) ? null : <div key={msg.id}><LearnedLine id={msg.learned.id}
+              text={msg.text} status={msg.learned.status} notInEffect={msg.learned.notInEffect} /></div>;
             if (msg.remembered) return <RememberedLine key={msg.id} facts={msg.remembered} />;
 
             // PA-3 structured clarification card: Arslan needs the user to pick ONE of
@@ -727,7 +749,7 @@ export default function OrchestratorChat({
                       {msg.cancelled && <RunCancelledMarker />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                       {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} />}
-{isArslan && msg.id !== '__streaming__' && msg.process && <ReplyFooter text={msg.text} process={msg.process} latest={msg.id === lastReplyId} onReplay={setReplayRunId} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
 
                       {/* Routed Indicator - specifically asked in prompt */}
                       {msg.routedTo && (
@@ -816,7 +838,7 @@ export default function OrchestratorChat({
                   {msg.cancelled && <RunCancelledMarker />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} />}
-{isArslan && msg.id !== '__streaming__' && msg.process && <ReplyFooter text={msg.text} process={msg.process} latest={msg.id === lastReplyId} onReplay={setReplayRunId} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
 
                   {/* Routed branch block */}
                   {msg.routedTo && (
@@ -886,16 +908,16 @@ export default function OrchestratorChat({
                   </div>
 
                   {/* Body Content */}
-                  {msg.drafts && <div className="pl-5"><EarlierDrafts drafts={msg.drafts} /></div>}
-                  <MessageBody text={msg.text} indent streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans leading-relaxed text-[12.5px] pl-5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
-                  {msg.cancelled && <div className="pl-5"><RunCancelledMarker /></div>}
-                  {msg.resultOfJob && <div className="pl-5"><JobResultLabel outcome={msg.jobOutcome} /></div>}
+                  <EarlierDrafts drafts={msg.drafts} />
+                  <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans leading-relaxed text-[12.5px] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
+                  {msg.cancelled && <RunCancelledMarker />}
+                  {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} />}
-{isArslan && msg.id !== '__streaming__' && msg.process && <ReplyFooter text={msg.text} process={msg.process} latest={msg.id === lastReplyId} onReplay={setReplayRunId} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
 
                   {/* Linear clean route badge */}
                   {msg.routedTo && (
-                    <div className="text-[10px] text-subtle-foreground font-mono flex items-center gap-1.5 pl-5">
+                    <div className="text-[10px] text-subtle-foreground font-mono flex items-center gap-1.5">
                       <span className="text-subtle-foreground">→ {t('ui.routedTo')}</span>
                       <span className="text-primary-text hover:underline font-bold select-none cursor-pointer">
                         {msg.routedTo.spawnName}
@@ -905,7 +927,7 @@ export default function OrchestratorChat({
 
                   {/* 🔒 HTML deliverable card — backend stream_end kind:"html" artifact only (HX-2). */}
                   {msg.artifactHtml && (
-                    <div className="pl-5 pt-2">
+                    <div className="pt-2">
                       <HtmlDocCard html={msg.artifactHtml.content} title={msg.artifactHtml.title || undefined}
                                    filename={msg.artifactHtml.filename} bytes={msg.artifactHtml.bytes}
                                    truncated={!msg.artifactHtml.complete} hasMessageActions />
@@ -1003,9 +1025,9 @@ export default function OrchestratorChat({
 
       {/* Input Message Form Panel */}
       {chatHistory.length > 0 && (
-        <footer className="p-4 border-t border-border bg-background/80 backdrop-blur shrink-0 z-10 select-none">
+        <footer className={`py-4 border-t border-border bg-background/80 backdrop-blur shrink-0 z-10 select-none ${COLUMN}`}>
           <ModeStrip pm={permissionMode} />
-          <form onSubmit={handleSendMessage} className="max-w-4xl mx-auto">
+          <form onSubmit={handleSendMessage}>
             <div
               className={`composer-box${attach.dragActive ? ' composer-box--drop' : ''}`}
               {...attach.dndHandlers}
@@ -1064,7 +1086,7 @@ export default function OrchestratorChat({
               </div>
               {attach.dragActive && <div className="composer-drop-hint">{t('attach.drop_hint')}</div>}
             </div>
-            {attach.error && <div className="attach-error max-w-4xl mx-auto mt-1.5" role="alert">{attach.error}</div>}
+            {attach.error && <div className="attach-error mt-1.5" role="alert">{attach.error}</div>}
           </form>
         </footer>
       )}

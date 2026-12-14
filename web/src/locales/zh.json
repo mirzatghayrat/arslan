@@ -150,6 +150,7 @@
     "learned": "学到了：{{text}}",
     "learnedUndo": "撤销",
     "learnedNotInEffect": "学到一条，没生效：{{reason}}",
+    "learnedOff": "学到一条 · 你看过之前不生效",
     "learnedSeeInMemory": "去「记忆」里看",
     "learnedUndone": "已撤销",
     "title": "与 {{name}} 对话",

@@ -150,7 +150,6 @@ function ActionButton({ onClick, title, children }: { onClick: () => void; title
  */
 export function HtmlDocCard({
   html,
-  indent = false,
   hasMessageActions = false,
   title,
   filename,
@@ -158,7 +157,6 @@ export function HtmlDocCard({
   truncated = false,
 }: {
   html: string;
-  indent?: boolean;
   hasMessageActions?: boolean;
   /** Artifact title (kind:"html" frame) — shown instead of the generic label. */
   title?: string;
@@ -192,7 +190,7 @@ export function HtmlDocCard({
   }, [html]);
 
   return (
-    <div className={indent ? 'pl-5' : ''} data-testid="html-doc-card">
+    <div data-testid="html-doc-card">
       <div className="flex items-center gap-2.5 max-w-md border border-border-strong bg-background/60 rounded-lg px-3 py-2.5">
         <FileCode className="w-4 h-4 text-primary-text shrink-0" />
         <span className="text-[11.5px] text-foreground font-medium flex-1">
@@ -244,7 +242,7 @@ export function HtmlDocCard({
   );
 }
 
-function ProseBody({ text, className, indent, streaming, hasMessageActions, footerActions = false }: { text: string; className?: string; indent: boolean; streaming: boolean; hasMessageActions: boolean; footerActions?: boolean }) {
+function ProseBody({ text, className, streaming, hasMessageActions, footerActions = false }: { text: string; className?: string; streaming: boolean; hasMessageActions: boolean; footerActions?: boolean }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -260,7 +258,6 @@ function ProseBody({ text, className, indent, streaming, hasMessageActions, foot
   // Standalone copy keeps its old, lower threshold — but only when the parent renders no
   // message action row (which owns copy otherwise; see hasMessageActions).
   const showCopy = !streaming && !hasMessageActions && !footerActions && text.length >= COPY_MIN_CHARS;
-  const ind = indent ? 'ml-5' : '';
 
   const copy = useCallback(() => {
     navigator.clipboard.writeText(text).then(() => {
@@ -313,7 +310,7 @@ function ProseBody({ text, className, indent, streaming, hasMessageActions, foot
         <button
           type="button"
           onClick={() => setExpanded((e) => !e)}
-          className={`${ind} mt-1 flex items-center gap-1 text-[10.5px] font-mono text-primary-text hover:underline`}
+          className={`mt-1 flex items-center gap-1 text-[10.5px] font-mono text-primary-text hover:underline`}
         >
           {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           {expanded ? t('msg.collapse') : t('msg.expand')}
@@ -321,7 +318,7 @@ function ProseBody({ text, className, indent, streaming, hasMessageActions, foot
       )}
 
       {(showCopy || showDownloads) && (
-        <div className={`${ind} mt-1.5 flex items-center gap-0.5 text-[10px] font-mono opacity-70 hover:opacity-100 transition-opacity`}>
+        <div className={`mt-1.5 flex items-center gap-0.5 text-[10px] font-mono opacity-70 hover:opacity-100 transition-opacity`}>
           {/* Copy lives in the persistent message action row (👍 👎 copy 重新生成) when the parent
               renders one (spawn deliverables); non-deliverable messages have no message row,
               so copy stays here (showCopy). */}
@@ -355,8 +352,6 @@ function ProseBody({ text, className, indent, streaming, hasMessageActions, foot
 interface Props {
   text: string;
   className?: string;
-  /** When true, indent the card / action-row to align with a pl-5 markdown body (linear layout). */
-  indent?: boolean;
   /** True while the message is still streaming — suppresses collapse/export/HTML-card until done. */
   streaming?: boolean;
   /** True when the parent renders a persistent message action row (👍 👎 copy 重新生成) below this
@@ -366,11 +361,11 @@ interface Props {
   footerActions?: boolean;
 }
 
-export default React.memo(function MessageBody({ text, className, indent = false, streaming = false, hasMessageActions = false, footerActions = false }: Props) {
+export default React.memo(function MessageBody({ text, className, streaming = false, hasMessageActions = false, footerActions = false }: Props) {
   if (!streaming && isFullHtmlDoc(text)) {
     // A bare doc that starts with the doctype but lost its </html> to max-tokens is
     // still shown as a card — honestly labeled truncated.
-    return <HtmlDocCard html={text} indent={indent} hasMessageActions={hasMessageActions}
+    return <HtmlDocCard html={text} hasMessageActions={hasMessageActions}
                         truncated={!/<\/html>/i.test(text)} />;
   }
   // Embedded doc (preamble/fence despite the skill contract) → salvage: short intro as
@@ -382,15 +377,15 @@ export default React.memo(function MessageBody({ text, className, indent = false
       return (
         <div className="space-y-2">
           {embedded.pre && (
-            <ProseBody text={embedded.pre} className={className} indent={indent}
+            <ProseBody text={embedded.pre} className={className}
                        streaming={false} hasMessageActions={true} />
           )}
-          <HtmlDocCard html={embedded.html} indent={indent} hasMessageActions={hasMessageActions}
+          <HtmlDocCard html={embedded.html} hasMessageActions={hasMessageActions}
                        truncated={embedded.truncated} />
         </div>
       );
     }
   }
-  return <ProseBody text={text} className={className} indent={indent} streaming={streaming} hasMessageActions={hasMessageActions}
+  return <ProseBody text={text} className={className} streaming={streaming} hasMessageActions={hasMessageActions}
     footerActions={footerActions} />;
 });

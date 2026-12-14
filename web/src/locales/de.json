@@ -150,6 +150,7 @@
     "learned": "Gelernt: {{text}}",
     "learnedUndo": "Rückgängig",
     "learnedNotInEffect": "Eine Vorgehensweise gelernt, nicht wirksam: {{reason}}",
+    "learnedOff": "Eine Vorgehensweise gelernt · aus, bis du sie prüfst",
     "learnedSeeInMemory": "Im Gedächtnis ansehen",
     "learnedUndone": "Rückgängig gemacht",
     "title": "Mit {{name}} chatten",

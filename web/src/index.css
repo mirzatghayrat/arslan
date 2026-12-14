@@ -1561,6 +1561,11 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* #1361 (owner request): the chat's one column. The messages and the composer share its edges: at most 720px, centred,
+   at least 24px from the window's sides. Padding rather than a wrapper, so the scrollbar stays at the window's edge and an
+   empty conversation still centres in the whole pane. Wide tables and code scroll sideways inside it (Markdown.tsx). */
+.chat-column { padding-inline: max(1.5rem, calc((100% - 720px) / 2)); }
+
 /* ─── Composer (in-input attach) ──────────────────────────────────────────── */
 
 .composer-box {

@@ -236,6 +236,42 @@ describe("audit", () => {
   });
 });
 
+// #1361 (comment): a click a few px beside the 20px info button used to land on the row and switch the mode at once.
+describe("the info button's margin", () => {
+  // The visible layer lets presses through to the row's select button (pointer-events: none); only what opts back in
+  // with pointer-events-auto catches a press. The margin is the info button's own parent.
+  const margin = (name: string) => info(name).parentElement!;
+
+  it.each(LINES)("%s: a press on the margin round the info button shows the description and never switches the mode",
+    (key, line) => {
+      renderPill();
+      const zone = margin(en.modes[key]);
+      expect(zone).toHaveClass("pointer-events-auto");
+      expect(zone.className).toMatch(/(^| )-ml-1 .*pl-1/);                // a 4px reach left: the gap to the name
+      expect(zone.className).toMatch(/-mr-2 .*pr-2/);                     // 8px right, above and below
+      expect(zone.className).toMatch(/-my-2 .*py-2/);
+      fireEvent.mouseDown(zone);
+      fireEvent.click(zone);
+      expect(pick).not.toHaveBeenCalled();
+      expect(screen.getByRole("menu")).toBeTruthy();
+      expect(screen.getByRole("tooltip").textContent).toBe(line);
+      fireEvent.mouseDown(zone);
+      fireEvent.click(zone);                                              // a second press closes it, as on the button
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      expect(pick).not.toHaveBeenCalled();
+    });
+
+  it("the name is outside the margin and still picks the mode, Full access included", () => {
+    renderPill();
+    const row = screen.getByRole("menuitemradio", { name: en.modes.fullAccess });
+    const name = document.getElementById(row.getAttribute("aria-labelledby")!)!;
+    expect(margin(en.modes.fullAccess).contains(name)).toBe(false);
+    expect(name.closest(".pointer-events-auto")).toBeNull();               // a press on it reaches the row
+    fireEvent.click(row);
+    expect(pick).toHaveBeenCalledWith("full_access");
+  });
+});
+
 describe("the info button's label", () => {
   it.each(Object.entries({ en, de, es, fr, ja, zh }))("%s has its own aboutMode with the name in it", (_, loc) => {
     const text = (loc.modes as Record<string, string>).aboutMode;
