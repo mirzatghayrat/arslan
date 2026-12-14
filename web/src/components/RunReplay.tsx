@@ -3,19 +3,15 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { toUiRun } from "../api/adapters";
 import type { UiRun } from "../types";
-import RunCompareChart from "./RunCompareChart";
 import ArtifactDownloads from "./ArtifactDownloads";
 import { triggerDownload } from "./MessageBody";
 import { Notice, confirmSheet } from "./kit";
 import { fetchProcess, waitedMs } from "./reply/ProcessList";
 import { fmtDuration } from "../lib/process";
 
-const STATUS_ICON: Record<string, string> = { pass: "✓", warn: "⚠", fail: "✗" };
-const BADGE_KEY: Record<string, string> = { good: "replay.badge_good", ok: "replay.badge_ok", bad: "replay.badge_bad" };
 type TFn = (key: string, opts?: Record<string, unknown>) => string;
-const badgeLabel = (t: TFn, b?: string | null) => t(BADGE_KEY[b ?? "ok"]);
 
-/** Human-readable md export of a run — KPIs, steps, dims/comments, prompt/kb. */
+/** Human-readable md export of a run — KPIs, steps, prompt/kb. */
 /** The run as Markdown, for the inspector's 「诊断」 export (INB7-c4a) and this replay's own. */
 export function buildRunMarkdown(run: UiRun, t: TFn): string {
   const lines: string[] = [];
@@ -27,22 +23,11 @@ export function buildRunMarkdown(run: UiRun, t: TFn): string {
   lines.push(t("replay.md_total", { v: run.totalMs != null ? `${(run.totalMs / 1000).toFixed(1)}s` : "—" }));
   lines.push(t("replay.md_model", { v: run.model ?? "—" }));
   lines.push(t(run.tokensEstimated ? "replay.md_tokens_est" : "replay.md_tokens", { v: run.taskTokens }));
-  lines.push(t("replay.md_score", { v: run.scored && run.overallScore != null ? `${run.overallScore}/10` : "—" }));
   lines.push("");
   lines.push("## " + t("replay.what_it_did"));
   for (const s of run.steps) {
     const ms = s.durationMs != null ? `${s.durationMs}ms` : "—";
     lines.push(t("replay.md_step", { kind: s.kind, label: s.label, ms }));
-  }
-  lines.push("");
-  lines.push("## " + t("replay.how_it_went"));
-  if (run.scored) {
-    lines.push(t("replay.md_overall", { badge: badgeLabel(t, run.overallBadge), score: run.overallScore }));
-    for (const d of run.dimensions) {
-      lines.push(t("replay.md_dim", { label: d.label, score: Math.round(d.score * 10) / 10, comment: d.comment }));
-    }
-  } else {
-    lines.push(t(run.noLearning || isTerminalRunStatus(run.status) ? "tasks.noAutomaticScore" : "replay.scoring"));
   }
   if (run.injectedKbSources?.length) {
     lines.push("");
@@ -226,12 +211,6 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
           <div className="kpi__label">{t('usage.col.tokens')}</div>
           <div className="kpi__value">{tokensNode}</div>
         </div>
-        <div className="kpi">
-          <div className="kpi__label">{t("replay.score")}</div>
-          <div className="kpi__value">
-            {run.scored && run.overallScore != null ? `${run.overallScore}/10` : "—"}
-          </div>
-        </div>
       </div>
 
       <section className="run-replay__trace">
@@ -409,41 +388,9 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
         )}
       </section>
 
-      <section className="run-replay__eval">
-        <h4>{t("replay.how_it_went")}</h4>
-        {run.scored ? (
-          <>
-            <div className={`verdict verdict--${run.overallBadge ?? "ok"}`}>
-              {badgeLabel(t, run.overallBadge)} · {run.overallScore}/10
-            </div>
-            <ul className="dims">
-              {run.dimensions.map((d) => (
-                <li key={d.dimension} className={`dim dim--${d.status}`}>
-                  <span className="dim__icon" aria-hidden>{STATUS_ICON[d.status]}</span>
-                  <span className="dim__label">{d.label}: </span>
-                  <span className="dim__comment">{d.comment}</span>
-                  <span className="dim__bar"><span style={{ width: `${(d.score / 10) * 100}%` }} /></span>
-                  <span className="dim__score">{d.score}</span>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : run.status === "cancelled" || run.status === "interrupted" ? (
-          /* S3-M1: cancelled/interrupted runs will never be scored — showing
-             "评分中…" forever would be a lie. Same interrupted wording as the
-             chat stall/cancel markers (working.stalled = 已中断/Interrupted). */
-          <p className="run-replay__pending">⏸ {t("working.stalled")}</p>
-        ) : run.status === "completed" || run.status === "failed" ? (
-          <p className="run-replay__pending">{t('files.unscored')}</p>
-        ) : (
-          <p className="run-replay__pending">{t(run.noLearning || isTerminalRunStatus(run.status) ? "tasks.noAutomaticScore" : "replay.scoring")}</p>
-        )}
-      </section>
-
-      {/* This run against the fleet averages (self-hides when <2 scored runs
-          or the summary fetch fails). Only meaningful once the run is scored. */}
-      {run.scored && (
-        <RunCompareChart dimensions={run.dimensions} overallScore={run.overallScore} />
+      {/* S3-M1: a cancelled or interrupted run says so (the chat's stall/cancel wording). */}
+      {(run.status === "cancelled" || run.status === "interrupted") && (
+        <p className="run-replay__pending">⏸ {t("working.stalled")}</p>
       )}
 
       <section className="run-replay__debug">

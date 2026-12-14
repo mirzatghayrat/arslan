@@ -64,7 +64,7 @@ async def _write_one_of_each(db_path) -> dict[str, int]:
     engine = build_engine(f"sqlite+aiosqlite:///{db_path}")
     try:
         async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as db:
-            run = models.Run(conversation_id="c1", user_message="hi", spawn_id=None)
+            run = models.Run(conversation_id="c1", user_message="hi")
             task = models.ScheduledTask(name="t", prompt="p", spawn_id=None, target="arslan",
                                         schedule_kind="interval", interval_s=3600)
             collection = models.Collection(name="notes")
@@ -85,9 +85,14 @@ def test_the_models_are_gone():
     for name in REMOVED_MODELS:
         assert not hasattr(models, name), name
     assert EXPERT_TABLES.isdisjoint(models.Base.metadata.tables)
-    for table in ("runs", "scheduled_tasks", "arslan_messages", "knowledge_chunks"):
+    for table in ("scheduled_tasks", "arslan_messages", "knowledge_chunks"):
         column = models.Base.metadata.tables[table].c.spawn_id
         assert column.nullable and not column.foreign_keys, table
+    # v0.1.67: the run-score display went, and with it the run's historic expert id and score columns and the
+    # judge's rows (an upgraded install keeps them in its tables; nothing reads or writes them).
+    assert not hasattr(models, "RunEvaluation")
+    assert "run_evaluations" not in models.Base.metadata.tables
+    assert {"spawn_id", "overall_score", "overall_badge"}.isdisjoint(models.Base.metadata.tables["runs"].c.keys())
 
 
 async def test_a_new_install_builds_no_expert_table_and_nothing_names_spawns(tmp_path):

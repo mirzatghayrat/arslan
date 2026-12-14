@@ -42,7 +42,7 @@ async def test_a_chat_reply_is_done_unseen_until_the_window_shows_it(client):
 
 async def test_a_turn_that_failed_or_got_no_reply_is_not_done(client):
     async with client.db_maker() as db:
-        run = Run(conversation_id="broke", spawn_id=None, spawn_name="Arslan", user_message="go", status="error",
+        run = Run(conversation_id="broke", spawn_name="Arslan", user_message="go", status="error",
                   task_tokens=0, kind="host", error_kind="HostError")
         db.add(run)
         await db.flush()

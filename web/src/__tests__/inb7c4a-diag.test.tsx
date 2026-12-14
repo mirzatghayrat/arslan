@@ -1,6 +1,6 @@
 /**
  * INB7-c4a (v0.1.64): board F's 「诊断」 tab in the inspector. It shows the picked run's facts (run, model, tokens in and out, cost,
- * duration, score), its problems (the run's own error and its failed steps), and the drawer's two tools that matter here: clearing
+ * duration), its problems (the run's own error and its failed steps), and the drawer's two tools that matter here: clearing
  * the run's debug details and exporting it as Markdown. The drawer stays behind "Details" until the user decides on its radar and
  * sparkline (⓪Plan, 2026-11-01).
  */
@@ -8,12 +8,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n, { SUPPORTED_LANGUAGES } from "../i18n";
 
-const { getUsageSummary, listRuns, runProcess, runCounts, runChanges, getRun, getRunAnomalies, redactRun, request, confirmSheet, triggerDownload } = vi.hoisted(() => ({
-  getUsageSummary: vi.fn(), listRuns: vi.fn(), runProcess: vi.fn(), runCounts: vi.fn(), runChanges: vi.fn(), getRun: vi.fn(), getRunAnomalies: vi.fn(),
+const { getUsageSummary, listRuns, runProcess, runCounts, runChanges, getRun, redactRun, request, confirmSheet, triggerDownload } = vi.hoisted(() => ({
+  getUsageSummary: vi.fn(), listRuns: vi.fn(), runProcess: vi.fn(), runCounts: vi.fn(), runChanges: vi.fn(), getRun: vi.fn(),
   redactRun: vi.fn(), request: vi.fn(), confirmSheet: vi.fn(), triggerDownload: vi.fn() }));
 vi.mock("../api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/client")>()),
-  api: { getUsageSummary, listRuns, runProcess, runCounts, runChanges, getRun, getRunAnomalies, redactRun }, request,
+  api: { getUsageSummary, listRuns, runProcess, runCounts, runChanges, getRun, redactRun }, request,
 }));
 vi.mock("../components/kit", async (importOriginal) => ({ ...(await importOriginal<typeof import("../components/kit")>()), confirmSheet }));
 vi.mock("../components/MessageBody", async (importOriginal) => ({
@@ -32,15 +32,15 @@ const summary = (range: string) => ({
   bins: Array.from({ length: 24 }, (_, i) => ({ start_ts: T0 + i * HOUR, runs: 0, failed: 0, tokens_total: 0, durations: [0] })),
 });
 const run = (id: number, status = "recorded") => ({
-  id, spawn_id: null, spawn_name: "Arslan", status, overall_score: null, overall_badge: null, total_ms: 95_000,
+  id, spawn_name: "Arslan", status, total_ms: 95_000,
   user_message: `Run ${id}`, created_at: naive(T0 + id * HOUR), origin: "chat", model: "deepseek-v4-flash", tokens: 1 });
 const RUNS = [run(12), run(11)];
 const PROCESS = { run_id: 11, status: "scored", conversation_id: "chat-a", usage: { usd: 0.0083 }, entries: [
   { kind: "tool", tool: "read_file", ok: true, ms: 10, args_summary: '{"path": "notes.md"}', summary: "ok", at: null },
   { kind: "tool", tool: "run_command", ok: false, ms: 900, args_summary: '{"command": "make test"}', summary: "exit 2", at: null }] };
-const detail = (over: Record<string, unknown> = {}, evaluations: unknown[] = []) => ({ artifacts: [], steps: [], evaluations, run: {
-  id: 11, conversation_id: "chat-a", spawn_id: null, spawn_name: "Arslan", user_message: "Run 11", total_ms: 95_000, task_tokens: 21_000,
-  status: "scored", overall_score: 8.4, overall_badge: "good", model: "deepseek-v4-flash", provider: "deepseek", tokens_in: 19_000,
+const detail = (over: Record<string, unknown> = {}) => ({ artifacts: [], steps: [], run: {
+  id: 11, conversation_id: "chat-a", spawn_name: "Arslan", user_message: "Run 11", total_ms: 95_000, task_tokens: 21_000,
+  status: "scored", model: "deepseek-v4-flash", provider: "deepseek", tokens_in: 19_000,
   tokens_out: 2_000, tokens_estimated: false, error_kind: null, error_text: null, system_prompt: "s", injected_kb: null, ...over } });
 const waiting = () => ({ count: 0, conversations: [], projects: [], scheduled: [], loaded: true });
 const inspector = () => screen.getByTestId("run-inspector");
@@ -61,7 +61,6 @@ beforeEach(async () => {
   runChanges.mockReturnValue(new Promise(() => {}));
   runProcess.mockResolvedValue(PROCESS);
   getRun.mockResolvedValue(detail());
-  getRunAnomalies.mockResolvedValue([]);
   redactRun.mockResolvedValue({ ok: true });
   confirmSheet.mockResolvedValue(true);
   request.mockResolvedValue({ items: [], entries: [] });
@@ -69,24 +68,26 @@ beforeEach(async () => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("the 「诊断」 tab", () => {
-  it("shows the run's facts: run, model, tokens in and out, cost, duration and score", async () => {
+  it("shows the run's facts: run, model, tokens in and out, cost and duration, and no score (v0.1.67)", async () => {
     render(<ActivityView waiting={waiting()} />);
     await openDiag();
     await waitFor(() => expect(panel()).toHaveTextContent("#11"));
     expect(getRun).toHaveBeenCalledWith(11);
     const facts = within(panel()).getByTestId("diag-facts");
-    for (const text of ["deepseek-v4-flash", "deepseek", "19k", "2k", "$0.0083", "1m 35s", "8.4/10", "good"]) {
+    for (const text of ["deepseek-v4-flash", "deepseek", "19k", "2k", "$0.0083", "1m 35s"]) {
       expect(facts).toHaveTextContent(text);
     }
+    // A run stored as "scored" before C7c-5a: no score row any more.
+    expect(facts).not.toHaveTextContent("/10");
+    expect(facts).not.toHaveTextContent("Score");
   });
 
-  it("says when the tokens are an estimate and when the run was not scored", async () => {
-    getRun.mockResolvedValue(detail({ tokens_estimated: true, tokens_in: null, tokens_out: null, status: "recorded", overall_score: null,
-      overall_badge: null }));
+  it("says when the tokens are an estimate", async () => {
+    getRun.mockResolvedValue(detail({ tokens_estimated: true, tokens_in: null, tokens_out: null, status: "recorded" }));
     render(<ActivityView waiting={waiting()} />);
     await openDiag();
     await waitFor(() => expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("≈ 21k"));
-    expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("Not scored");
+    expect(within(panel()).getByTestId("diag-facts")).not.toHaveTextContent("Not scored");
   });
 
   it("lists the problems: the run's own error and each failed step, and counts them on the tab", async () => {
@@ -131,11 +132,10 @@ describe("the 「诊断」 tab", () => {
     expect(triggerDownload).toHaveBeenCalledWith("run-11.md", expect.stringContaining("Run 11"), "text/markdown;charset=utf-8");
   });
 
-  it("has what the old drawer offered, now that it is gone: the score and badge, clear and export (the user, 2026-11-02)", async () => {
+  it("has what the old drawer offered, now that it is gone: clear and export (the user, 2026-11-02)", async () => {
     render(<ActivityView waiting={waiting()} />);
     await openDiag();
-    await waitFor(() => expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("8.4/10"));
-    expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("good");
+    await waitFor(() => expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("#11"));
     expect(within(panel()).getByRole("button", { name: "Export md" })).toBeTruthy();
     expect(within(panel()).getByRole("button", { name: /Clear/ })).toBeTruthy();
     expect(within(inspector()).queryByRole("button", { name: "Details" })).toBeNull();
@@ -144,35 +144,6 @@ describe("the 「诊断」 tab", () => {
 });
 
 describe("the review of PR 631", () => {
-  it("lists what the judge failed, so a run scored low for fabrication is not 'Nothing went wrong' (1)", async () => {
-    runProcess.mockResolvedValue({ ...PROCESS, entries: [PROCESS.entries[0]] });
-    getRun.mockResolvedValue(detail({ overall_score: 2.1, overall_badge: "bad" }, [
-      { dimension: "fabrication", status: "fail", score: 2.1, comment: "cited a page that does not exist" },
-      { dimension: "completeness", status: "warn", score: 6, comment: "left one step out" },
-      { dimension: "relevance", status: "pass", score: 9, comment: "on topic" }]));
-    render(<ActivityView waiting={waiting()} />);
-    await openDiag();
-    const problems = await within(panel()).findAllByTestId("diag-problem");
-    expect(problems.map((p) => p.textContent)).toEqual([expect.stringContaining("cited a page that does not exist")]);
-    expect(panel()).not.toHaveTextContent("Nothing went wrong");
-    expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("⚠ 1");          // a warning shows on the score row
-  });
-
-  it("says when the judge could not score the run, and lists this run's failing streak", async () => {
-    runProcess.mockResolvedValue({ ...PROCESS, entries: [PROCESS.entries[0]] });
-    getRun.mockResolvedValue(detail({ status: "score_failed", overall_score: null, overall_badge: null }));
-    getRunAnomalies.mockResolvedValue([
-      { severity: "red", kind: "fabrication", spawn_id: 1, spawn_name: "Arslan", title_key: "anomaly.dim_streak.title",
-        detail_key: "anomaly.dim_streak.detail", params: { dim: "fabrication", streak: 3 }, since: null, run_id: 11 },
-      { severity: "red", kind: "fabrication", spawn_id: 1, spawn_name: "Arslan", title_key: "anomaly.dim_streak.title",
-        detail_key: "anomaly.dim_streak.detail", params: { dim: "fabrication", streak: 2 }, since: null, run_id: 99 }]);
-    render(<ActivityView waiting={waiting()} />);
-    await openDiag();
-    const problems = await within(panel()).findAllByTestId("diag-problem");
-    expect(problems.map((p) => p.textContent)).toEqual([expect.stringContaining("The judge couldn't score this run"),
-      expect.stringContaining("3+ runs in a row failed")]);
-  });
-
   it("reads the steps again after a clear, so the cleared details are gone from the replay too (2)", async () => {
     runProcess.mockResolvedValue({ ...PROCESS, entries: [{ ...PROCESS.entries[0], raw: { args: "SECRET ARGS", result: "r" },
       detail: { view: "file", path: "notes.md" } }] });
@@ -201,7 +172,6 @@ describe("the review of PR 631", () => {
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await within(inspector()).findByRole("tab", { name: /Diagnosis/ });
     expect(getRun).not.toHaveBeenCalled();
-    expect(getRunAnomalies).not.toHaveBeenCalled();
     fireEvent.click(within(inspector()).getByRole("tab", { name: /Diagnosis/ }));
     await waitFor(() => expect(getRun).toHaveBeenCalledWith(11));
   });
@@ -225,8 +195,8 @@ describe("the review of PR 631", () => {
 describe("the tab speaks every language", () => {
   it("has its words in all six", () => {
     for (const language of SUPPORTED_LANGUAGES) {
-      for (const key of ["diagTab", "diagRun", "diagModel", "diagTokens", "diagCost", "diagDuration", "diagScore", "notScored",
-        "problems", "noProblems", "judgeFailed"]) {
+      for (const key of ["diagTab", "diagRun", "diagModel", "diagTokens", "diagCost", "diagDuration",
+        "problems", "noProblems"]) {
         const value = i18n.getResource(language, "translation", `activityPage.${key}`);
         expect(typeof value === "string" && value.length > 0, `${language} ${key}`).toBe(true);
       }

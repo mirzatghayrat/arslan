@@ -35,10 +35,9 @@ async def memdb(monkeypatch):
 
 
 async def test_finalize_status_override_skips_scoring(memdb, monkeypatch):
-    spawn_id = None    # no Spawn model since C7c-5b
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c-cancel", spawn_id=spawn_id, spawn_name="S",
+        conversation_id="c-cancel", spawn_name="S",
         user_message="u")
     with usage_sink.collecting():
         await rec.finalize(summary_message_id=None, full_output="partial text",
@@ -60,7 +59,7 @@ async def test_finalize_is_idempotent(memdb, monkeypatch):
     spawn_id = None    # no Spawn model since C7c-5b
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c-idem", spawn_id=spawn_id, spawn_name="S",
+        conversation_id="c-idem", spawn_name="S",
         user_message="u")
     tee = rec.tee(lambda ev: None)
     tee({"type": "routing", "spawn_id": spawn_id, "spawn_name": "S"})
@@ -86,7 +85,7 @@ async def test_precommit_cancel_allows_refinalize(memdb, monkeypatch):
     spawn_id = None    # no Spawn model since C7c-5b
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c-precommit", spawn_id=spawn_id, spawn_name="S",
+        conversation_id="c-precommit", spawn_name="S",
         user_message="u")
     tee = rec.tee(lambda ev: None)
     tee({"type": "routing", "spawn_id": spawn_id, "spawn_name": "S"})
@@ -132,7 +131,7 @@ async def test_postcommit_cancel_does_not_refinalize(memdb, monkeypatch):
     spawn_id = None    # no Spawn model since C7c-5b
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c-postcommit", spawn_id=spawn_id, spawn_name="S",
+        conversation_id="c-postcommit", spawn_name="S",
         user_message="u")
     tee = rec.tee(lambda ev: None)
     tee({"type": "routing", "spawn_id": spawn_id, "spawn_name": "S"})
@@ -174,10 +173,9 @@ async def test_postcommit_cancel_does_not_refinalize(memdb, monkeypatch):
 async def test_finalize_without_override_records(memdb, monkeypatch):
     """Regression guard: the normal live path is unchanged by the new parameter.
     (Nothing schedules scoring since C7c-5a.)"""
-    spawn_id = None    # no Spawn model since C7c-5b
 
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c-normal", spawn_id=spawn_id, spawn_name="S",
+        conversation_id="c-normal", spawn_name="S",
         user_message="u")
     with usage_sink.collecting():
         await rec.finalize(summary_message_id=None, full_output="done")
@@ -206,7 +204,7 @@ async def test_a_cancel_during_the_final_write_waits_for_it(tmp_path, monkeypatc
     Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setattr(db_session, "AsyncSessionLocal", Session)
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c-write", spawn_id=None, spawn_name="Arslan", user_message="u", kind="host")
+        conversation_id="c-write", spawn_name="Arslan", user_message="u", kind="host")
 
     blocker = sqlite3.connect(path, timeout=0)
     blocker.execute("BEGIN IMMEDIATE")              # holds the write lock

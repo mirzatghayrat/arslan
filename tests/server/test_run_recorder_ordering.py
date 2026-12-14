@@ -20,7 +20,6 @@ def _rec() -> RunRecorder:
         started_at=datetime(2026, 7, 13, 0, 0, 0),
         route_ms=5,
         spawn_name="beauty-guru",
-        spawn_id=7,
     )
 
 

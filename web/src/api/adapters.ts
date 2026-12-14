@@ -1,4 +1,4 @@
-import type { AppSettings, Message, UiRun, UiRunDimension, UiRunStep } from "../types";
+import type { AppSettings, Message, UiRun, UiRunStep } from "../types";
 import type { AppSettings as BackendAppSettings, ArslanThreadItem, RunDetailDto, RunStepDto } from "./client.types";
 import { fromSteps, summarize } from "../lib/process";
 import { lastVersions } from "../components/reply/ReplyArtifacts";
@@ -443,16 +443,6 @@ const TOOL_LABEL_KEYS: Record<string, string> = {
   read_file: "replay.tool_read_file",
 };
 
-// Professional-but-plain wording (user asked: 专业的人话, not colloquial).
-// Locale KEYS — consumers (EvalSummary charts, RunReplay radar) translate with
-// their own `t` so every chart uses the exact same labels.
-export const DIMENSION_LABEL_KEYS: Record<string, string> = {
-  routing: "replay.dim_routing",
-  fabrication: "replay.dim_fabrication",
-  identity: "replay.dim_identity",
-  completion: "replay.dim_completion",
-};
-
 function stepLabel(step: RunStepDto, t: TranslateFn): string {
   const spawn = (step.ref.spawn_name as string) ?? "";
   switch (step.kind) {
@@ -474,7 +464,7 @@ function stepLabel(step: RunStepDto, t: TranslateFn): string {
 }
 
 export function toUiRun(dto: RunDetailDto, t: TranslateFn): UiRun {
-  const { run, evaluations } = dto;
+  const { run } = dto;
   // v0.1.66: a `note` step is what Arslan said before a card or an escalation (no call after it): the reply's step
   // list reads it as narration; the replay's waterfall and its export are timed steps, so it isn't a row there.
   const steps = dto.steps.filter((s) => s.kind !== "note");
@@ -491,13 +481,6 @@ export function toUiRun(dto: RunDetailDto, t: TranslateFn): UiRun {
     resultRaw: typeof s.detail?.result_raw === "string" ? s.detail.result_raw : undefined,
     error: typeof s.detail?.error === "string" ? s.detail.error : undefined,
   }));
-  const dimensions: UiRunDimension[] = evaluations.map((e) => ({
-    dimension: e.dimension,
-    label: DIMENSION_LABEL_KEYS[e.dimension] ? t(DIMENSION_LABEL_KEYS[e.dimension]) : e.dimension,
-    status: (["pass", "warn", "fail"].includes(e.status) ? e.status : "warn") as UiRunDimension["status"],
-    score: e.score,
-    comment: e.comment,
-  }));
   return {
     id: run.id,
     artifacts: dto.artifacts,
@@ -506,11 +489,7 @@ export function toUiRun(dto: RunDetailDto, t: TranslateFn): UiRun {
     status: run.status,
     totalMs: run.total_ms,
     taskTokens: run.task_tokens,
-    overallScore: run.overall_score,
-    overallBadge: run.overall_badge,
     steps: uiSteps,
-    dimensions,
-    scored: run.status === "scored",
     noLearning: run.no_learning ?? false,
     model: run.model ?? undefined,
     provider: run.provider ?? undefined,
@@ -522,7 +501,6 @@ export function toUiRun(dto: RunDetailDto, t: TranslateFn): UiRun {
     systemPrompt: run.system_prompt ?? undefined,
     injectedKb: run.injected_kb ?? undefined,
     injectedKbSources: run.injected_kb_sources ?? undefined,
-    spawnId: run.spawn_id,
     finalOutput: run.final_output ?? undefined,
   };
 }

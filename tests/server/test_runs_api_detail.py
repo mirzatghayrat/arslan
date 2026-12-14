@@ -26,7 +26,6 @@ async def _seed_run(client, **overrides) -> int:
     defaults = dict(
         conversation_id="c1", spawn_name="Mermer", user_message="x",
         status="scored", task_tokens=42, total_ms=1500,
-        overall_score=8.0, overall_badge="good",
         model="gpt-4o", provider="openai", tokens_in=100, tokens_out=50,
         tokens_estimated=False, error_kind=None, error_text=None,
         system_prompt="you are a helpful assistant", injected_kb="some kb text",
@@ -60,8 +59,7 @@ async def test_run_detail_returns_new_fields(client):
 async def test_run_detail_new_fields_default_none(client):
     async with client.db_maker() as db:
         run = Run(conversation_id="c1", spawn_name="Mermer", user_message="x",
-                  status="scored", task_tokens=0, total_ms=100,
-                  overall_score=8.0, overall_badge="good")
+                  status="scored", task_tokens=0, total_ms=100)
         db.add(run)
         await db.commit()
         await db.refresh(run)

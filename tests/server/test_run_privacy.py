@@ -15,7 +15,7 @@ async def test_privacy_survives_detached_recording_and_background_reuse(executio
     # against) are gone; the immutable per-attempt ceiling is still recorded on the row.
     with personal_context.bind(personal_context.TaskMemoryContext(task_id="task", run_id="attempt", **flags)):
         recorder = await run_recorder.RunRecorder.start(
-            conversation_id="private", spawn_id=None, spawn_name=None, user_message="private input")
+            conversation_id="private", spawn_name=None, user_message="private input")
     async with execution_db() as db:
         row = await db.get(Run, recorder.run_id)
         assert row.no_learning

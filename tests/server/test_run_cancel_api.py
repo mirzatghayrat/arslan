@@ -56,8 +56,7 @@ async def test_cancel_finished_run_409s(client):
     """A terminal run (status='scored') is not in the registry and not cancellable."""
     async with client.db_maker() as db:
         run = Run(conversation_id="c1", spawn_name="Mermer", user_message="x",
-                  status="scored", task_tokens=0, total_ms=100,
-                  overall_score=8.0, overall_badge="good")
+                  status="scored", task_tokens=0, total_ms=100)
         db.add(run)
         await db.commit()
         await db.refresh(run)

@@ -967,25 +967,15 @@ export interface RunStepDto {
   duration_ms: number | null;
 }
 
-export interface RunEvaluationDto {
-  dimension: string;
-  status: string;
-  score: number;
-  comment: string;
-}
-
 export interface RunDto {
   no_learning?: boolean;
   id: number;
   conversation_id: string;
-  spawn_id: number | null;
   spawn_name: string | null;
   user_message: string;
   total_ms: number | null;
   task_tokens: number;
   status: string;
-  overall_score: number | null;
-  overall_badge: string | null;
   model: string | null;
   provider: string | null;
   tokens_in: number | null;
@@ -1006,7 +996,6 @@ export interface RunDetailDto {
   artifacts?: StoredArtifact[];
   run: RunDto;
   steps: RunStepDto[];
-  evaluations: RunEvaluationDto[];
 }
 
 export interface KnowledgeSource { source: string; chunks: number; }
@@ -1050,12 +1039,8 @@ export interface EvolveProposal {
 
 export interface RunListItem {
   id: number;
-  /** Stable identifier; null once the spawn is deleted (the run survives it). */
-  spawn_id: number | null;
   spawn_name: string | null;
   status: string;
-  overall_score: number | null;
-  overall_badge: string | null;
   total_ms: number | null;
   user_message: string;
   created_at?: string | null;
@@ -1071,67 +1056,10 @@ export interface RunListItem {
   used_apps?: boolean;
 }
 
-/** Per-spawn aggregate over scored runs (GET /runs/summary). */
-export interface RunSpawnSummary {
-  spawn_name: string;
-  scored_count: number;
-  avg_score: number | null;
-  pass_rate: number | null; // % of scored runs with overall_score >= 7
-}
-
-/** One recent run for the score-trend chart (null score = unscored). */
-export interface RunTrendPoint {
-  id: number;
-  overall_score: number | null;
-  created_at?: string | null;
-}
-
-/** Aggregates for the evaluation-summary charts (GET /runs/summary). */
-export interface RunSummary {
-  scored_count: number;
-  avg_score: number | null;
-  pass_rate: number | null; // 0-100, null when nothing scored
-  dimension_averages: Record<string, number | null>;
-  per_spawn: RunSpawnSummary[];
-  recent: RunTrendPoint[];
-}
-
-/** Per-spawn RED aggregate row (GET /runs/catalog). */
-export interface CatalogSpawnDto {
-  spawn_id: number | null;
-  spawn_name: string | null;
-  model: string | null;
-  run_count: number;
-  error_ratio: number;
-  p95_ms: number | null;
-  pass_rate: number | null;
-  avg_score: number | null;
-  tokens_sum: number;
-  health: string;
-  score_trend: number[];
-  latency_trend: (number | null)[];
-  error_trend: number[];
-  rate_trend: number[];
-}
-
-/** Response for GET /runs/catalog — per-spawn RED + fleet rollup, worst-first. */
-export interface RunCatalogDto {
-  range: string;
-  fleet: {
-    run_count: number;
-    error_ratio: number;
-    p95_ms: number | null;
-    pass_rate: number | null;
-    tokens_sum: number;
-  };
-  spawns: CatalogSpawnDto[];
-}
-
 /** One deterministic threshold-rule finding (GET /runs/anomalies). */
 export interface AnomalyDto {
   severity: string;
   kind: string;
-  spawn_id: number | null;
   /** USER DATA — never part of a translatable string, interpolated separately. */
   spawn_name: string | null;
   /** Locale keys + their numbers. The server used to send assembled Chinese
@@ -1164,20 +1092,14 @@ export interface RecapItemDto {
   run_id?: number | null;
   spawn_name?: string | null;
   user_message?: string | null;
-  overall_score?: number | null;
   total_ms?: number | null;
   ref?: Record<string, unknown> | null;
   summary?: string | null;
 }
 export interface RecapDto {
-  summary: { run_count: number; avg_score: number | null; growth_count: number };
+  summary: { run_count: number; growth_count: number };
   items: RecapItemDto[];
 }
-
-/** GET /runs/timeline — per-spawn severity bands over time. */
-export interface TimelineCellDto { sev: string; count: number; errors: number }
-export interface TimelineSpawnDto { spawn_id: number | null; spawn_name: string | null; cells: TimelineCellDto[] }
-export interface RunTimelineDto { range: string; buckets: string[]; spawns: TimelineSpawnDto[] }
 
 export interface McpServer {
   id: number;

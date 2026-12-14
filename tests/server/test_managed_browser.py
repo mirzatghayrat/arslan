@@ -77,7 +77,7 @@ async def test_visit_durable_idempotent_not_scored(execution_db, monkeypatch):
     assert saved["status"] == "completed" and saved["result"]["text"] == "synthetic snapshot"
     from server.db.models import Run
     async with execution_db() as db:
-        assert (await db.get(Run, first["run_id"])).overall_score is None
+        assert (await db.get(Run, first["run_id"])).status != "scored"
     with pytest.raises(HTTPException) as error:
         await api.start_visit(api.Visit(url="https://other.example", request_key=request.request_key))
     assert error.value.status_code == 409

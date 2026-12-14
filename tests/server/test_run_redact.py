@@ -24,7 +24,7 @@ async def test_redact_run_clears_sensitive_keeps_stats(memdb):
 
     async with memdb() as db:
         run = Run(conversation_id="c", user_message="m", started_at=datetime.datetime.utcnow(),
-                  status="scored", overall_score=8.0, total_ms=1234,
+                  status="scored", total_ms=1234,
                   system_prompt="SECRET SYS", injected_kb="SECRET KB")
         db.add(run)
         await db.commit()
@@ -41,7 +41,7 @@ async def test_redact_run_clears_sensitive_keeps_stats(memdb):
     async with memdb() as db:
         r = await db.get(Run, rid)
         assert r.system_prompt is None and r.injected_kb is None      # sensitive cleared
-        assert r.overall_score == 8.0 and r.total_ms == 1234          # stats kept
+        assert r.status == "scored" and r.total_ms == 1234             # stats kept
         step = (await db.execute(select(RunStep).where(RunStep.run_id == rid))).scalars().first()
         assert "args_full" not in step.detail and "result_raw" not in step.detail  # bulky cleared
         assert step.detail["args_summary"] == "q" and step.detail["summary"] == "5 results"  # summaries kept

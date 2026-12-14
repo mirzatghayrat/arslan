@@ -1,4 +1,4 @@
-"""Read-only Run replay + evaluation endpoint."""
+"""Read-only Run replay endpoints."""
 from __future__ import annotations
 
 import asyncio
@@ -10,46 +10,29 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import load_only
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.auth import require_auth
 from server.db.session import get_session
-from server.db.models import Run, RunEvaluation, RunStep
+from server.db.models import Run, RunStep
 from server.run_kinds import USER_RUN_KINDS
 from server.services import run_registry
 from server.schemas import (
     AnomalyOut,
-    CatalogFleetOut,
-    CatalogSpawnOut,
-    RunCatalogOut,
     RunDetailOut,
-    RunEvaluationOut,
     RunListItemOut,
     RunOut,
-    RunSpawnSummaryOut,
     RunStepOut,
-    RunSummaryOut,
-    RunTrendPointOut,
-    TimelineCellOut,
-    TimelineOut,
-    TimelineSpawnOut,
     VitalsBucketOut,
     VitalsOut,
 )
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
-# Judge dimensions, in display order (mirrors the frontend DIMENSION_LABELS).
-DIMENSIONS = ("routing", "fabrication", "identity", "completion")
-
-PASS_THRESHOLD = 7.0
-
-# --- /runs/catalog thresholds ---------------------------------------------
+# --- /runs/anomalies error-rate thresholds ----------------------------------
 ERR_RED, ERR_AMBER = 0.15, 0.05
-SCORE_RED, SCORE_AMBER = 4.0, 7.0
-PASS_RED = 50
 
 
 def _window_start(rng: str) -> datetime | None:
@@ -92,18 +75,6 @@ def _p95(values: list[int]) -> int | None:
         return None
     idx = max(0, math.ceil(0.95 * len(xs)) - 1)
     return int(xs[idx])
-
-
-def _health(error_ratio: float, avg_score: float | None, pass_rate: int | None) -> str:
-    if error_ratio > ERR_RED or (avg_score is not None and avg_score < SCORE_RED) \
-       or (pass_rate is not None and pass_rate < PASS_RED):
-        return "red"
-    if error_ratio > ERR_AMBER or (avg_score is not None and avg_score < SCORE_AMBER):
-        return "amber"
-    return "green"
-
-
-_HEALTH_ORDER = {"red": 0, "amber": 1, "green": 2}
 
 
 #: Browser previews run through host_run under this name (server/api/browser.py).
@@ -330,7 +301,6 @@ def _apps_keep(named: set[int], unnamed: dict[str, list[datetime]]):
 
 @router.get("/runs", response_model=list[RunListItemOut])
 async def list_runs(
-    spawn_id: int | None = None,
     conversation_id: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     before_id: int | None = Query(None, ge=1),
@@ -349,8 +319,6 @@ async def list_runs(
     named, unnamed = await asyncio.to_thread(_hands_calls_now)
     if used == "apps":
         q = _used_apps(q, named, unnamed)
-    if spawn_id is not None:
-        q = q.where(Run.spawn_id == spawn_id)
     if conversation_id is not None:
         q = q.where(Run.conversation_id == conversation_id)
     if before_id is not None:
@@ -366,8 +334,7 @@ async def list_runs(
     used_apps = _used_apps_by(named, unnamed)
     return [
         RunListItemOut(
-            id=r.id, spawn_id=r.spawn_id, spawn_name=r.spawn_name, status=r.status,
-            overall_score=r.overall_score, overall_badge=r.overall_badge,
+            id=r.id, spawn_name=r.spawn_name, status=r.status,
             total_ms=r.total_ms, user_message=r.user_message,
             created_at=r.created_at.isoformat() if r.created_at else None,
             origin=origins.get(r.id, "chat"), model=r.model, tokens=r.task_tokens or None,
@@ -407,142 +374,6 @@ async def run_counts(
 def _naive_utc(ts: datetime) -> datetime:
     from datetime import timezone
     return ts.astimezone(timezone.utc).replace(tzinfo=None) if ts.tzinfo else ts
-
-
-# NOTE: must stay registered BEFORE /runs/{run_id}, or FastAPI tries to parse
-# "summary" as an int path param (422).
-@router.get("/runs/summary", response_model=RunSummaryOut)
-async def runs_summary(db: AsyncSession = Depends(get_session)) -> RunSummaryOut:
-    scored = (Run.status == "scored", Run.overall_score.isnot(None))
-
-    scored_count, avg_score = (await db.execute(
-        select(func.count(Run.id), func.avg(Run.overall_score)).where(*scored)
-    )).one()
-    pass_count = (await db.execute(
-        select(func.count(Run.id)).where(*scored, Run.overall_score >= PASS_THRESHOLD)
-    )).scalar_one()
-    pass_rate = round(pass_count / scored_count * 100) if scored_count else None
-
-    dim_rows = (await db.execute(
-        select(RunEvaluation.dimension, func.avg(RunEvaluation.score))
-        .join(Run, Run.id == RunEvaluation.run_id)
-        .where(*scored)
-        .group_by(RunEvaluation.dimension)
-    )).all()
-    dimension_averages: dict[str, float | None] = {d: None for d in DIMENSIONS}
-    for dim, avg in dim_rows:
-        if dim in dimension_averages and avg is not None:
-            dimension_averages[dim] = round(float(avg), 2)
-
-    spawn_rows = (await db.execute(
-        select(
-            Run.spawn_name,
-            func.count(Run.id),
-            func.avg(Run.overall_score),
-            func.sum(case((Run.overall_score >= PASS_THRESHOLD, 1), else_=0)),
-        )
-        .where(*scored, Run.spawn_name.isnot(None))
-        .group_by(Run.spawn_name)
-        .order_by(func.count(Run.id).desc())
-    )).all()
-    per_spawn = [
-        RunSpawnSummaryOut(
-            spawn_name=name,
-            scored_count=cnt,
-            avg_score=round(float(avg), 2) if avg is not None else None,
-            pass_rate=round((passed or 0) / cnt * 100) if cnt else None,
-        )
-        for name, cnt, avg, passed in spawn_rows
-    ]
-
-    recent_rows = (await db.execute(
-        select(Run.id, Run.overall_score, Run.created_at)
-        .order_by(Run.id.desc())
-        .limit(50)
-    )).all()
-    recent = [
-        RunTrendPointOut(
-            id=rid, overall_score=score,
-            created_at=created.isoformat() if created else None,
-        )
-        for rid, score, created in reversed(recent_rows)
-    ]
-
-    return RunSummaryOut(
-        scored_count=scored_count,
-        avg_score=round(float(avg_score), 2) if avg_score is not None else None,
-        pass_rate=pass_rate,
-        dimension_averages=dimension_averages,
-        per_spawn=per_spawn,
-        recent=recent,
-    )
-
-
-# NOTE: must stay registered BEFORE /runs/{run_id}, or FastAPI tries to parse
-# "catalog" as an int path param (422).
-N_CATALOG_TREND = 12
-
-
-@router.get("/runs/catalog", response_model=RunCatalogOut)
-async def runs_catalog(rng: str = Query("1h", alias="range"),
-                       db: AsyncSession = Depends(get_session)) -> RunCatalogOut:
-    start = _window_start(rng)
-    q = select(Run).where(Run.kind.in_(USER_RUN_KINDS))  # E2: replay runs never surface in diagnosis
-    if start is not None:
-        q = q.where(Run.created_at >= start)
-    runs = (await db.execute(q.order_by(Run.created_at))).scalars().all()
-    edges = _bucket_bounds(start, runs, N_CATALOG_TREND)
-
-    by_spawn: dict[int | None, list[Run]] = {}
-    for r in runs:
-        by_spawn.setdefault(r.spawn_id, []).append(r)
-
-    spawns: list[CatalogSpawnOut] = []
-    for sid, rs in by_spawn.items():
-        n = len(rs)
-        errs = sum(1 for r in rs if r.error_kind)
-        scored = [r.overall_score for r in rs if r.status == "scored" and r.overall_score is not None]
-        passed = sum(1 for s in scored if s >= PASS_THRESHOLD)
-        avg = round(sum(scored) / len(scored), 2) if scored else None
-        pass_rate = round(passed / len(scored) * 100) if scored else None
-        error_ratio = round(errs / n, 4) if n else 0.0
-        trend = [round(s, 2) for s in scored][-8:]
-        # Per-bucket sparkline trends (12 buckets over the window).
-        lat_buckets: list[list[int]] = [[] for _ in range(N_CATALOG_TREND)]
-        err_buckets = [0] * N_CATALOG_TREND
-        cnt_buckets = [0] * N_CATALOG_TREND
-        for r in rs:
-            if not r.created_at:
-                continue
-            b = _bucket_index(r.created_at, edges)
-            cnt_buckets[b] += 1
-            if r.error_kind:
-                err_buckets[b] += 1
-            if r.total_ms is not None:
-                lat_buckets[b].append(r.total_ms)
-        latency_trend = [_p95(v) for v in lat_buckets]
-        error_trend = [round(e / c, 4) if c else 0.0 for e, c in zip(err_buckets, cnt_buckets)]
-        spawns.append(CatalogSpawnOut(
-            spawn_id=sid,
-            spawn_name=next((r.spawn_name for r in reversed(rs) if r.spawn_name), None),
-            model=next((r.model for r in reversed(rs) if r.model), None),
-            run_count=n, error_ratio=error_ratio,
-            p95_ms=_p95([r.total_ms for r in rs]), pass_rate=pass_rate, avg_score=avg,
-            tokens_sum=sum(r.task_tokens or 0 for r in rs),
-            health=_health(error_ratio, avg, pass_rate), score_trend=trend,
-            latency_trend=latency_trend, error_trend=error_trend, rate_trend=cnt_buckets,
-        ))
-    spawns.sort(key=lambda s: (_HEALTH_ORDER.get(s.health, 3), -s.error_ratio))
-
-    all_scored = [r.overall_score for r in runs if r.status == "scored" and r.overall_score is not None]
-    fleet = CatalogFleetOut(
-        run_count=len(runs),
-        error_ratio=round(sum(1 for r in runs if r.error_kind) / len(runs), 4) if runs else 0.0,
-        p95_ms=_p95([r.total_ms for r in runs]),
-        pass_rate=round(sum(1 for s in all_scored if s >= PASS_THRESHOLD) / len(all_scored) * 100) if all_scored else None,
-        tokens_sum=sum(r.task_tokens or 0 for r in runs),
-    )
-    return RunCatalogOut(range=rng, fleet=fleet, spawns=spawns)
 
 
 N_VITALS_BUCKETS = 30
@@ -596,57 +427,22 @@ async def runs_anomalies(range: str = Query("1h"),
     if start is not None:
         q = q.where(Run.created_at >= start)
     runs = (await db.execute(q.order_by(Run.created_at))).scalars().all()
-    by_spawn: dict[int | None, list[Run]] = {}
-    for r in runs:
-        by_spawn.setdefault(r.spawn_id, []).append(r)
-
     run_ids = [r.id for r in runs]
-    fail_dims: dict[int, set[str]] = {}
-    if run_ids:
-        for rid, dim in (await db.execute(
-            select(RunEvaluation.run_id, RunEvaluation.dimension)
-            .where(RunEvaluation.run_id.in_(run_ids), RunEvaluation.status == "fail")
-        )).all():
-            fail_dims.setdefault(rid, set()).add(dim)
-
     out: list[AnomalyOut] = []
-    for sid, rs in by_spawn.items():
-        name = next((r.spawn_name for r in reversed(rs) if r.spawn_name), None)
-        n = len(rs)
-        errs = [r for r in rs if r.error_kind]
-        err_ratio = len(errs) / n if n else 0.0
-        since0 = errs[0].created_at.isoformat() if errs and errs[0].created_at else None
-        if n >= 3 and err_ratio > ERR_RED:
-            out.append(AnomalyOut(severity="red", kind="error_rate", spawn_id=sid, spawn_name=name,
-                title_key="anomaly.error_rate.high", detail_key="anomaly.error_rate.detail",
-                params={"pct": round(err_ratio * 100), "errs": len(errs), "n": n}, since=since0))
-        elif n >= 3 and err_ratio > ERR_AMBER:
-            out.append(AnomalyOut(severity="amber", kind="error_rate", spawn_id=sid, spawn_name=name,
-                title_key="anomaly.error_rate.rising", detail_key="anomaly.error_rate.pct_only",
-                params={"pct": round(err_ratio * 100)}, since=since0))
-        for dim in DIMENSIONS:
-            streak = 0
-            first_ts = None
-            for r in rs:
-                if dim in fail_dims.get(r.id, set()):
-                    streak += 1
-                    first_ts = first_ts or (r.created_at.isoformat() if r.created_at else None)
-                    if streak >= 2:
-                        out.append(AnomalyOut(severity="red", kind="fabrication" if dim == "fabrication" else dim,
-                            spawn_id=sid, spawn_name=name, title_key="anomaly.dim_streak.title",
-                            detail_key="anomaly.dim_streak.detail", params={"dim": dim, "streak": streak},
-                            since=first_ts, run_id=r.id))
-                        break
-                else:
-                    streak = 0
-                    first_ts = None
-        scored = [r.overall_score for r in rs if r.status == "scored" and r.overall_score is not None]
-        if len(scored) >= 3:
-            pr = round(sum(1 for s in scored if s >= PASS_THRESHOLD) / len(scored) * 100)
-            if pr < PASS_RED:
-                out.append(AnomalyOut(severity="amber", kind="pass_rate", spawn_id=sid, spawn_name=name,
-                    title_key="anomaly.pass_rate.low", detail_key="anomaly.pass_rate.detail",
-                    params={"pct": pr}, since=None))
+    # One group: every run since C7c-5 is Arslan's (the expert grouping went with the run scores, v0.1.67).
+    name = next((r.spawn_name for r in reversed(runs) if r.spawn_name), None)
+    n = len(runs)
+    errs = [r for r in runs if r.error_kind]
+    err_ratio = len(errs) / n if n else 0.0
+    since0 = errs[0].created_at.isoformat() if errs and errs[0].created_at else None
+    if n >= 3 and err_ratio > ERR_RED:
+        out.append(AnomalyOut(severity="red", kind="error_rate", spawn_name=name,
+            title_key="anomaly.error_rate.high", detail_key="anomaly.error_rate.detail",
+            params={"pct": round(err_ratio * 100), "errs": len(errs), "n": n}, since=since0))
+    elif n >= 3 and err_ratio > ERR_AMBER:
+        out.append(AnomalyOut(severity="amber", kind="error_rate", spawn_name=name,
+            title_key="anomaly.error_rate.rising", detail_key="anomaly.error_rate.pct_only",
+            params={"pct": round(err_ratio * 100)}, since=since0))
 
     if run_ids:
         for rid, ref in (await db.execute(
@@ -655,55 +451,13 @@ async def runs_anomalies(range: str = Query("1h"),
             if isinstance(ref, dict) and ref.get("ok") is False:
                 rn = next((r for r in runs if r.id == rid), None)
                 out.append(AnomalyOut(severity="amber", kind="tool_error",
-                    spawn_id=rn.spawn_id if rn else None, spawn_name=(rn.spawn_name if rn else None),
+                    spawn_name=(rn.spawn_name if rn else None),
                     title_key="anomaly.tool_error.title", detail_key="anomaly.tool_error.detail",
                     params={"tool": ref.get("tool", "tool"), "run_id": rid},
                     since=(rn.created_at.isoformat() if rn and rn.created_at else None), run_id=rid))
                 break
     out.sort(key=lambda a: 0 if a.severity == "red" else 1)
     return out
-
-
-N_TIMELINE_BUCKETS = 24
-
-
-# NOTE: must stay registered BEFORE /runs/{run_id} (path-param collision).
-@router.get("/runs/timeline", response_model=TimelineOut)
-async def runs_timeline(rng: str = Query("1h", alias="range"),
-                        db: AsyncSession = Depends(get_session)) -> TimelineOut:
-    start = _window_start(rng)
-    q = select(Run).where(Run.kind.in_(USER_RUN_KINDS))  # E2: replay runs never surface in diagnosis
-    if start is not None:
-        q = q.where(Run.created_at >= start)
-    runs = (await db.execute(q.order_by(Run.created_at))).scalars().all()
-    edges = _bucket_bounds(start, runs, N_TIMELINE_BUCKETS)
-    by_spawn: dict[int | None, list[Run]] = {}
-    for r in runs:
-        by_spawn.setdefault(r.spawn_id, []).append(r)
-
-    spawns: list[TimelineSpawnOut] = []
-    for sid, rs in by_spawn.items():
-        buckets: list[list[Run]] = [[] for _ in range(N_TIMELINE_BUCKETS)]
-        for r in rs:
-            if r.created_at:
-                buckets[_bucket_index(r.created_at, edges)].append(r)
-        cells: list[TimelineCellOut] = []
-        for b in buckets:
-            if not b:
-                cells.append(TimelineCellOut(sev="none", count=0, errors=0))
-                continue
-            errs = sum(1 for r in b if r.error_kind)
-            scored = [r.overall_score for r in b if r.status == "scored" and r.overall_score is not None]
-            avg = sum(scored) / len(scored) if scored else None
-            pr = round(sum(1 for s in scored if s >= PASS_THRESHOLD) / len(scored) * 100) if scored else None
-            cells.append(TimelineCellOut(sev=_health(errs / len(b), avg, pr), count=len(b), errors=errs))
-        spawns.append(TimelineSpawnOut(
-            spawn_id=sid,
-            spawn_name=next((r.spawn_name for r in reversed(rs) if r.spawn_name), None),
-            cells=cells))
-    spawns.sort(key=lambda s: (-sum(c.sev == "red" for c in s.cells),
-                               -sum(c.sev == "amber" for c in s.cells)))
-    return TimelineOut(range=rng, buckets=[e.isoformat() for e in edges[:-1]], spawns=spawns)
 
 
 # Registered BEFORE /runs/{run_id} (codebase convention for the catch-all gotcha).
@@ -1035,19 +789,14 @@ async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDe
     steps = (await db.execute(
         select(RunStep).where(RunStep.run_id == run_id).order_by(RunStep.seq)
     )).scalars().all()
-    evals = (await db.execute(
-        select(RunEvaluation).where(RunEvaluation.run_id == run_id)
-    )).scalars().all()
-
     return RunDetailOut(
         artifacts=artifact_store.list_artifacts(run_id),
         run=RunOut(
             no_learning=bool(run.no_learning),
             execution_budget=run.execution_budget,
-            id=run.id, conversation_id=run.conversation_id, spawn_id=run.spawn_id,
+            id=run.id, conversation_id=run.conversation_id,
             spawn_name=run.spawn_name, user_message=run.user_message, total_ms=run.total_ms,
             task_tokens=run.task_tokens, status=run.status,
-            overall_score=run.overall_score, overall_badge=run.overall_badge,
             model=run.model, provider=run.provider,
             # beta.4 (item 11): the whole input, cache included, where the run kept it (`Run.input_total`)
             tokens_in=run.input_total if run.input_total is not None else run.tokens_in, tokens_out=run.tokens_out,
@@ -1059,8 +808,6 @@ async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDe
         ),
         steps=[RunStepOut(seq=s.seq, kind=s.kind, ref=s.ref or {}, detail=s.detail or {},
                           duration_ms=s.duration_ms) for s in steps],
-        evaluations=[RunEvaluationOut(dimension=e.dimension, status=e.status,
-                                      score=e.score, comment=e.comment) for e in evals],
     )
 
 

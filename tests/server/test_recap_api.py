@@ -25,7 +25,7 @@ async def maker(tmp_path, monkeypatch):
 async def test_recap_merges_runs_and_events(maker):
     now = dt.datetime.utcnow()
     async with db_session.AsyncSessionLocal() as db:
-        db.add(Run(conversation_id="c", spawn_name="Deck", status="scored", overall_score=9.0,
+        db.add(Run(conversation_id="c", spawn_name="Deck", status="scored",
                    total_ms=6500, user_message="出 deck", created_at=now - dt.timedelta(minutes=2)))
         db.add(ConversationEvent(conversation_id="c", kind="memory", ref=None,
                                  summary="领域兴趣:半导体", created_at=now - dt.timedelta(minutes=1)))
@@ -37,7 +37,7 @@ async def test_recap_merges_runs_and_events(maker):
     assert "run" in kinds and "memory" in kinds
     assert body["summary"]["run_count"] == 1
     assert body["summary"]["growth_count"] == 1        # 'other' conversation excluded
-    assert body["summary"]["avg_score"] == 9.0
+    assert "overall_score" not in body["items"][1] and "avg_score" not in body["summary"]   # v0.1.67: no run scores
     # newest first: the memory event (-1min) comes before the run (-2min)
     assert body["items"][0]["kind"] == "memory"
 
@@ -46,7 +46,7 @@ async def test_recap_merges_runs_and_events(maker):
 async def test_recap_empty(maker):
     body = await recap_service.get_recap("nope")
     assert body["items"] == []
-    assert body["summary"] == {"run_count": 0, "avg_score": None, "growth_count": 0}
+    assert body["summary"] == {"run_count": 0, "growth_count": 0}
 
 
 def test_recap_endpoint_registered():

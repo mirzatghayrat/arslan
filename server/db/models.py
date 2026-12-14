@@ -373,10 +373,9 @@ class Run(Base):
 
     id = Column(Integer, primary_key=True)
     conversation_id = Column(String(50), nullable=False, index=True)
-    # History only: the expert a run was routed to (spawn_name kept below). No foreign key in the model since
-    # C7c-5b; an upgraded install keeps the old REFERENCES in its table text. DELETE-BY: v0.1.67, with the run-score
-    # display (v0.1.66: server/api/runs.py's run views still filter and group by it).
-    spawn_id = Column(Integer, nullable=True)
+    # The run's label: "Arslan", or what started it (host_run's "Browser preview"). An upgraded install's table
+    # still has the historic `spawn_id`, `overall_score` and `overall_badge` columns (NULL on every run written
+    # since C7c-5a/0103) and the `run_evaluations` table; no code reads or writes them since v0.1.67.
     spawn_name = Column(String(100), nullable=True)
     user_message = Column(Text, nullable=False, default="")
     started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
@@ -388,12 +387,8 @@ class Run(Base):
     # recover authority from a detached context or a later settings change.
     no_learning = Column(Boolean, nullable=False, default=False, server_default="0")
     status = Column(String(20), nullable=False, default="recording")
-    # "recording" | "recorded" | "scored" | "score_failed" | "replayed" | "cancelled" | "interrupted"
-    # "scored"/"score_failed" and the two score columns below are historic only: nothing
-    # writes them since C7c-5a. DELETE-BY: v0.1.67, with the run-score display (v0.1.66: server/api/runs.py
-    # still shows them).
-    overall_score = Column(Float, nullable=True)   # /10
-    overall_badge = Column(String(10), nullable=True)  # "good" | "ok" | "bad"
+    # "recording" | "recorded" | "replayed" | "cancelled" | "interrupted"; "scored"/"score_failed" are historic
+    # (nothing writes them since C7c-5a).
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # --- detailed replay (P2), all nullable for backward compat ---
@@ -453,23 +448,6 @@ class RunStep(Base):
     started_at = Column(DateTime, nullable=True)
     ended_at = Column(DateTime, nullable=True)
     duration_ms = Column(Integer, nullable=True)
-
-
-class RunEvaluation(Base):
-    """One judge dimension verdict for a Run (the 'how well it did' rows).
-
-    Historic only: nothing writes these rows since C7c-5a.
-    DELETE-BY: v0.1.67, with the run-score display (v0.1.66: server/api/runs.py still shows them).
-    """
-
-    __tablename__ = "run_evaluations"
-
-    id = Column(Integer, primary_key=True)
-    run_id = Column(Integer, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True)
-    dimension = Column(String(20), nullable=False)  # routing|fabrication|identity|completion
-    status = Column(String(10), nullable=False)     # pass|warn|fail
-    score = Column(Float, nullable=False)           # /10
-    comment = Column(Text, nullable=False, default="")
 
 
 class Collection(Base):

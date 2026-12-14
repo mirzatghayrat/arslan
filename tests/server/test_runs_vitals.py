@@ -26,11 +26,11 @@ async def test_vitals_buckets_and_duration_matrix(maker):
     now = dt.datetime.utcnow()
     async with db_session.AsyncSessionLocal() as db:
         db.add_all([
-            Run(conversation_id="c", spawn_id=1, spawn_name="A", status="scored", total_ms=50,
+            Run(conversation_id="c", spawn_name="A", status="scored", total_ms=50,
                 created_at=now - dt.timedelta(minutes=5)),
-            Run(conversation_id="c", spawn_id=1, spawn_name="A", status="error", error_kind="tool", total_ms=4200,
+            Run(conversation_id="c", spawn_name="A", status="error", error_kind="tool", total_ms=4200,
                 created_at=now - dt.timedelta(minutes=4)),
-            Run(conversation_id="c", spawn_id=1, spawn_name="A", status="scored", total_ms=800,
+            Run(conversation_id="c", spawn_name="A", status="scored", total_ms=800,
                 created_at=now - dt.timedelta(minutes=1)),
         ])
         await db.commit()

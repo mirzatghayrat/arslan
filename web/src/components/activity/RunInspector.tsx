@@ -2,8 +2,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, ChevronRight, X } from "lucide-react";
 import { api, request } from "../../api/client";
-import { DIMENSION_LABEL_KEYS, toUiRun } from "../../api/adapters";
-import type { AnomalyDto, RunChangesOut, RunListItem, RunProcessOut } from "../../api/client.types";
+import { toUiRun } from "../../api/adapters";
+import type { RunChangesOut, RunListItem, RunProcessOut } from "../../api/client.types";
 import { baseName } from "../../lib/fileKinds";
 import type { StepDetail } from "../../lib/process";
 import { fmtMs, fmtTok, fmtUsd } from "../../lib/usageFormat";
@@ -62,7 +62,7 @@ function Picked({ runId, run }: { runId: number; run: RunListItem | null }) {
   const [diagSeen, setDiagSeen] = useState(false);
   useEffect(() => { if (tab === "diag") setDiagSeen(true); }, [tab]);
   const detail = useRunDetail(diagSeen ? runId : null, runningNow);
-  const problems = problemsOf(detail.run, detail.anomalies, steps, t);
+  const problems = problemsOf(detail.run, steps, t);
   const sidelights = useSidelights(diagSeen, runningNow);
   const mine = useMemo(() => sidelightsOf(runId, proc, sidelights), [runId, proc, sidelights]);
   // WAI-ARIA tabs (⓪Plan's review of PR 629, 3): the arrows, Home and End move the selection and the focus; one tab is in the tab
@@ -193,25 +193,22 @@ function useRunChanges(runId: number, running: boolean): RunChangesView {
   return { ...view, stuck: view.data?.state === "finishing" && finishingReads >= FINISHING_READS };
 }
 
-type RunDetail = { run: UiRun | null; anomalies: AnomalyDto[]; failed: boolean; reload: () => void };
+type RunDetail = { run: UiRun | null; failed: boolean; reload: () => void };
 
-/** INB7-c4a: the run's own record (GET /runs/{id}) and the fleet's anomalies this run completed (GET /runs/anomalies over the
- *  page's range), read once asked for (a null id reads nothing), again when it stops running, and after its details are cleared. */
+/** INB7-c4a: the run's own record (GET /runs/{id}), read once asked for (a null id reads nothing), again when it stops running,
+ *  and after its details are cleared. */
 function useRunDetail(runId: number | null, running: boolean): RunDetail {
   const { t } = useTranslation();
-  const range = useActivityStore((s) => s.range);
-  const [shown, setShown] = useState<{ run: UiRun | null; anomalies: AnomalyDto[]; failed: boolean }>({ run: null, anomalies: [], failed: false });
+  const [shown, setShown] = useState<{ run: UiRun | null; failed: boolean }>({ run: null, failed: false });
   const [version, setVersion] = useState(0);
   useEffect(() => {
     if (runId == null) return;
     let alive = true;
-    // The anomalies are a second opinion: a failed read of them leaves the run's own record to speak.
-    const anomalies = api.getRunAnomalies(range).then((all) => all.filter((a) => a.run_id === runId)).catch(() => [] as AnomalyDto[]);
-    Promise.all([api.getRun(runId), anomalies])
-      .then(([dto, mine]) => { if (alive) setShown({ run: toUiRun(dto, t), anomalies: mine, failed: false }); })
-      .catch(() => { if (alive) setShown((prev) => (prev.run ? prev : { run: null, anomalies: [], failed: true })); });
+    api.getRun(runId)
+      .then((dto) => { if (alive) setShown({ run: toUiRun(dto, t), failed: false }); })
+      .catch(() => { if (alive) setShown((prev) => (prev.run ? prev : { run: null, failed: true })); });
     return () => { alive = false; };
-  }, [runId, running, version, range, t]);
+  }, [runId, running, version, t]);
   return { ...shown, reload: useCallback(() => setVersion((n) => n + 1), []) };
 }
 
@@ -257,27 +254,14 @@ function sidelightsOf(runId: number, proc: RunProcessOut | null, { trace, judgme
     ? (Number(row.run_id) === runId ? [{ row, byTime: false }] : [])
     : (conversation && row.conversation_id === conversation && within(row.created_at, JUDGED_AFTER_MS) ? [{ row, byTime: true }] : [])) };
 }
-const dimLabel = (dim: unknown, t: T) => (typeof dim === "string" && DIMENSION_LABEL_KEYS[dim] ? t(DIMENSION_LABEL_KEYS[dim]) : String(dim ?? ""));
-
-/**
- * What went wrong in a run: its own error; the judge's word when it could not score it, each check it failed (a warning shows on
- * the score row, not here), and a failing streak this run completed (⓪Plan's review of PR 631, 1); then each step that failed, in
- * the conversation's step words.
- */
-function problemsOf(run: UiRun | null, anomalies: AnomalyDto[], steps: Step[], t: T): string[] {
+/** What went wrong in a run: its own error, then each step that failed, in the conversation's step words. */
+function problemsOf(run: UiRun | null, steps: Step[], t: T): string[] {
   const own = run?.errorText ? [[run.errorKind, run.errorText].filter(Boolean).join(": ")] : [];
-  const judge = run?.status === "score_failed" ? [t("activityPage.judgeFailed")] : [];
-  const failed = (run?.dimensions ?? []).filter((d) => d.status === "fail").map((d) => [d.label, d.comment].filter(Boolean).join(": "));
-  const streaks = anomalies.filter((a) => a.title_key === "anomaly.dim_streak.title").map((a) => {
-    const params = { ...a.params, name: a.spawn_name, dim: dimLabel(a.params.dim, t) };
-    return [t(a.title_key, params), a.detail_key ? t(a.detail_key, params) : ""].filter(Boolean).join(" · ");
-  });
-  return [...own, ...judge, ...failed, ...streaks,
-    ...steps.filter((entry) => !entry.ok).map((entry) => [stepText(entry, t), entry.summary].filter(Boolean).join(" · "))];
+  return [...own, ...steps.filter((entry) => !entry.ok).map((entry) => [stepText(entry, t), entry.summary].filter(Boolean).join(" · "))];
 }
 
 /**
- * INB7-c4a, board F's 「诊断」: the picked run's facts (run, model, tokens in and out, cost, duration, score), its problems, and
+ * INB7-c4a, board F's 「诊断」: the picked run's facts (run, model, tokens in and out, cost, duration), its problems, and
  * the old drawer's two tools: clearing its debug details (asked first; it cannot be undone) and exporting it as Markdown. The
  * drawer itself, with its fleet radar and history sparkline, is gone (the user, 2026-11-02: remove it).
  */
@@ -291,15 +275,12 @@ function RunDiagnosis({ detail, usd, problems, hands, judgments, sidelightsLoade
   if (!run) return <p className="mt-2 text-xs text-muted-foreground">{t(failed ? "activityPage.changesFailed" : "activityPage.changesLoading")}</p>;
   const tokens = run.tokensEstimated || (run.tokensIn == null && run.tokensOut == null)
     ? `≈ ${fmtTok(run.taskTokens)}` : `${run.tokensIn != null ? fmtTok(run.tokensIn) : "—"} / ${run.tokensOut != null ? fmtTok(run.tokensOut) : "—"}`;
-  const warnings = run.dimensions.filter((d) => d.status === "warn").length;
   const facts: [string, string][] = [
     ["activityPage.diagRun", `#${run.id}`],
     ["activityPage.diagModel", [run.model, run.provider].filter(Boolean).join(" · ") || "—"],
     ["activityPage.diagTokens", tokens],
     ["activityPage.diagCost", usd != null ? fmtUsd(usd) : "—"],
     ["activityPage.diagDuration", run.totalMs != null ? fmtMs(run.totalMs) : "—"],
-    ["activityPage.diagScore", run.scored && run.overallScore != null
-      ? `${run.overallScore}/10 · ${t(`replay.badge_${run.overallBadge ?? "ok"}`)}${warnings ? ` · ⚠ ${warnings}` : ""}` : t("activityPage.notScored")],
   ];
   // Held from the click, so a second click while the question is open does not ask again (⓪Plan's review of PR 631, 3).
   const clear = async () => {

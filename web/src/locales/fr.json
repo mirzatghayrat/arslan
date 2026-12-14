@@ -84,8 +84,7 @@
   },
   "files": {
     "download": "Télécharger le fichier",
-    "downloadFailed": "Échec du téléchargement. Vérifiez la connexion et réessayez.",
-    "unscored": "L’exécution est terminée ; elle n’est pas évaluée automatiquement."
+    "downloadFailed": "Échec du téléchargement. Vérifiez la connexion et réessayez."
   },
   "app": {
     "name": "Arslan",
@@ -1136,11 +1135,8 @@
     "title": "Relecture",
     "total_ms": "Durée totale",
     "model": "Modèle",
-    "score": "Score",
     "what_it_did": "Ce qu'il a fait",
     "waterfall": "Cascade des étapes",
-    "how_it_went": "Comment ça s'est passé",
-    "scoring": "Notation…",
     "sys_prompt_details": "Prompt système / connaissances injectées",
     "sys_prompt": "Prompt système",
     "injected": "Connaissances injectées",
@@ -1154,8 +1150,6 @@
     "stage_route": "Routage",
     "stage_tools": "Outils",
     "stage_compose": "Génération",
-    "this_run": "Ce run",
-    "fleet_avg": "Moyenne flotte",
     "output_preview": "Aperçu de sortie",
     "full_output": "Sortie complète",
     "k_query": "Requête",
@@ -1166,17 +1160,9 @@
     "k_output": "Sortie",
     "k_how": "Comment",
     "k_why": "Pourquoi",
-    "badge_good": "bon",
-    "badge_ok": "moyen",
-    "badge_bad": "mauvais",
     "md_user_message": "**Message utilisateur** : {{text}}",
     "md_total": "- Total : {{v}}",
     "md_model": "- Modèle : {{v}}",
-    "md_score": "- Score : {{v}}",
-    "md_overall": "Global : {{badge}} · {{score}}/10",
-    "compare_title": "Cette exécution vs global",
-    "compare_avg": "Moyenne",
-    "compare_delta": "Score : moyenne {{avg}} · cette exécution {{delta}}",
     "step_route": "A choisi {{spawn}}",
     "step_dispatch": "Confié à {{spawn}}",
     "step_tool": "Outil {{tool}} utilisé",
@@ -1185,14 +1171,9 @@
     "tool_web_search": "Recherche",
     "tool_fetch_url": "Lire une page web",
     "tool_read_file": "Lire un fichier",
-    "dim_routing": "Adéquation du routage",
-    "dim_fabrication": "Fiabilité factuelle",
-    "dim_identity": "Cohérence du personnage",
-    "dim_completion": "Achèvement de la tâche",
     "md_tokens": "- tokens : {{v}}",
     "md_tokens_est": "- tokens : {{v}} (≈)",
     "md_step": "- [{{kind}}] {{label}} ({{ms}})",
-    "md_dim": "- {{label}} ({{score}}/10) : {{comment}}",
     "view_replay": "Voir le replay"
   },
   "feed": {
@@ -1224,14 +1205,6 @@
       "rising": "Le taux d'erreur de {{name}} augmente",
       "detail": "{{pct}}% · {{errs}}/{{n}} en erreur",
       "pct_only": "{{pct}}%"
-    },
-    "dim_streak": {
-      "title": "{{name}} a échoué plusieurs fois au contrôle {{dim}}",
-      "detail": "{{streak}}+ exécutions consécutives en échec sur {{dim}}"
-    },
-    "pass_rate": {
-      "low": "Le taux de réussite de {{name}} est faible",
-      "detail": "{{pct}}% réussi"
     },
     "tool_error": {
       "title": "{{name}} a rencontré une erreur d'outil",
