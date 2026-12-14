@@ -41,6 +41,9 @@ function deferred<T>() {
 const pill = () => screen.getByTestId("permission-mode-pill");
 const open = () => fireEvent.click(pill());
 const rows = () => screen.getAllByRole("menuitemradio");
+// A row's name (its description sits behind an info button now, owner request 12-14), read the way a screen reader does.
+const label = (r: HTMLElement) => r.getAttribute("aria-labelledby")!.split(" ")
+  .map((id) => document.getElementById(id)!.textContent).join(" ");
 
 beforeEach(() => {
   api.get.mockReset(); api.set.mockReset(); api.start.mockReset();
@@ -58,8 +61,7 @@ describe("the pill", () => {
     expect(rows()).toHaveLength(4);
     const checked = rows().filter((r) => r.getAttribute("aria-checked") === "true");
     expect(checked).toHaveLength(1);
-    expect(checked[0].textContent).toContain("modes.askRiskyLine");
-    expect(checked[0].textContent).toContain("modes.current");
+    expect(label(checked[0])).toBe("modes.askRisky modes.current");
     expect(screen.getByRole("menu").textContent).toContain("modes.footnote");
     expect(screen.queryByTestId("permission-mode-narrowed")).toBeNull();
   });
@@ -70,7 +72,7 @@ describe("the pill", () => {
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
     open();
-    fireEvent.click(rows().find((r) => r.textContent?.includes("modes.fullAccessLine"))!);
+    fireEvent.click(rows().find((r) => label(r) === "modes.fullAccess")!);
     expect(api.set).toHaveBeenCalledWith("conv-1", "full_access");
     await waitFor(() => expect(pill().textContent).toContain("modes.ask"));
     expect(pill().textContent).not.toContain("modes.fullAccess");
@@ -134,7 +136,7 @@ describe("the fallback", () => {
     expect(screen.getByTestId("mode-fallback").textContent).toContain(reason);
     open();
     const checked = rows().filter((r) => r.getAttribute("aria-checked") === "true");
-    expect(checked.map((r) => r.textContent)).toEqual([expect.stringContaining("modes.askRiskyLine")]);
+    expect(checked.map(label)).toEqual(["modes.askRisky modes.current"]);
   });
 
   it("no fallback, no banner", async () => {
@@ -276,7 +278,7 @@ describe("keeping it current", () => {
     const view = render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
     open();
-    fireEvent.click(rows().find((r) => r.textContent?.includes("modes.fullAccessLine"))!);
+    fireEvent.click(rows().find((r) => label(r) === "modes.fullAccess")!);
     expect(api.set).toHaveBeenCalledWith("conv-1", "full_access");
     view.rerender(<Harness id="conv-2" />);
     await act(async () => { put.resolve(state({ own: "full_access", chosen: "full_access", mode: "full_access" })); });

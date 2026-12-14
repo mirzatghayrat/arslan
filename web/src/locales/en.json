@@ -1560,6 +1560,7 @@
   },
   "modes": {
     "pillAria": "Permission mode: {{label}}",
+    "aboutMode": "About {{name}}",
     "plan": "Plan",
     "planLine": "Reads and writes a plan. Commands run without asking, read-only and offline. Changes nothing until you press Start.",
     "ask": "Ask every step",
