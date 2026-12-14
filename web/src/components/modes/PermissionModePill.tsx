@@ -12,6 +12,9 @@ import type { PermissionModeControl } from "./usePermissionMode";
  *  click / tap pins it until a second click, Escape or a click outside. One at a time. */
 type InfoOpen = { mode: PermissionMode; how: "hover" | "focus" | "pinned" } | null;
 const HOVER_CLOSE_MS = 300;
+/** AnchoredPortal's default gap, and the margin kept from the window's edge. */
+const TIP_GAP = 6;
+const TIP_MARGIN = 8;
 
 /**
  * S5a: the conversation's permission mode, by the composer (both composers). The menu picks one of the four for this
@@ -46,6 +49,15 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
   // WKWebView does not turn into focus). Capture phase on the document runs before the menu's own Escape listener
   // (a bubble-phase document listener), and stopImmediatePropagation keeps that one from also closing the menu.
   const infoOpen = info !== null;
+  // AnchoredPortal flips above only when the tip fits there and never clamps top or bottom, so in a short window the
+  // long Full access line could run off it. Cap the tip to the larger space by the button (where AnchoredPortal will
+  // then put it) and let it scroll, so the whole text stays readable.
+  const tipMaxHeight = () => {
+    const r = infoAnchorRef.current?.getBoundingClientRect();
+    if (!r) return undefined;
+    const space = Math.max(window.innerHeight - r.bottom, r.top) - TIP_GAP - TIP_MARGIN;
+    return `${Math.max(space, 48)}px`;
+  };
   useEffect(() => {
     if (!infoOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -102,6 +114,7 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
             <div key={m.mode} role="none" className="relative flex min-h-[44px] items-start gap-2 px-2 py-2">
               <button type="button" role="menuitemradio" aria-checked={m.mode === chosen}
                 aria-labelledby={m.mode === chosen ? `${ids}-name ${ids}-current` : `${ids}-name`}
+                aria-describedby={`${ids}-line`}
                 onClick={() => { setOpen(false); if (m.mode !== chosen) void pm.pick(m.mode); }}
                 className="absolute inset-0 min-h-[44px] w-full rounded-lg hover:bg-fill focus:bg-fill focus:outline-none" />
               <span className={`pointer-events-none relative mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${m.dot}`} aria-hidden />
@@ -154,7 +167,7 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
               {showing && <AnchoredPortal open anchorRef={infoAnchorRef} floatingRef={infoFloatingRef} align="left">
                 {/* A press inside the description is not a click outside the menu: stop it before the menu's
                     document listener (the portal is not inside the menu's DOM). */}
-                <div id={`${ids}-tip`} role="tooltip" onMouseDown={(e) => e.stopPropagation()}
+                <div id={`${ids}-tip`} role="tooltip" style={{ maxHeight: tipMaxHeight(), overflowY: "auto" }} onMouseDown={(e) => e.stopPropagation()}
                   onMouseEnter={cancelClose} onMouseLeave={() => closeHoverSoon(m.mode)}
                   onTouchStart={(e) => e.stopPropagation()}
                   className="w-72 max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-background px-3 py-2 text-[11.5px] leading-snug text-muted-foreground shadow-lg">

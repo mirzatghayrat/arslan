@@ -209,6 +209,33 @@ describe("round 1", () => {
   });
 });
 
+// Cloud audit of 46e65acb7.
+describe("audit", () => {
+  it.each(LINES)("%s: the row itself is described by the mode's line", (key, line) => {
+    renderPill();
+    expect(screen.getByRole("menuitemradio", { name: new RegExp(`^${en.modes[key]}\\b`) }))
+      .toHaveAccessibleDescription(line);
+  });
+
+  it("in a short window the description is capped to the larger space by the button and scrolls", () => {
+    const h = window.innerHeight;
+    window.innerHeight = 300;
+    try {
+      renderPill();
+      const button = info(en.modes.fullAccess);
+      button.getBoundingClientRect = () =>
+        ({ top: 100, bottom: 120, left: 10, right: 30, width: 20, height: 20, x: 10, y: 100, toJSON: () => ({}) });
+      fireEvent.click(button);
+      const tip = screen.getByRole("tooltip");
+      expect(tip.style.maxHeight).toBe("166px");          // 300 - 120 below the button, less the gap and margin
+      expect(tip.style.overflowY).toBe("auto");
+      expect(tip.textContent).toBe(en.modes.fullAccessLine);
+    } finally {
+      window.innerHeight = h;
+    }
+  });
+});
+
 describe("the info button's label", () => {
   it.each(Object.entries({ en, de, es, fr, ja, zh }))("%s has its own aboutMode with the name in it", (_, loc) => {
     const text = (loc.modes as Record<string, string>).aboutMode;
