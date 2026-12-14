@@ -58,7 +58,8 @@ def restore_child_tables(db_path) -> None:
     Such an install also predates 0104 (v0.1.66) and every migration after it: none of them is recorded, and
     `memory_legacy_map` is back, so the next boot runs 0103, 0104 and the later ones, as an upgrade from it does.
     (#1299: 0107 adds columns to `runs`, which the frozen CREATE text below doesn't have; left recorded, the next
-    boot skipped it and the ORM wrote columns the table lacked.)
+    boot skipped it and the ORM wrote columns the table lacked.) Its `run_evaluations` table, which 0109 drops, is
+    made again (0007's shape) when a boot already dropped it.
 
     The CREATE text differs only in those clauses, so the stored rows are laid out the same; it is rewritten in
     place. Close every other connection to the file first.
@@ -72,6 +73,8 @@ def restore_child_tables(db_path) -> None:
     try:
         with engine.begin() as conn:
             MemoryLegacyMap.create(conn, checkfirst=True)
+            from server.db.migrations.versions._0007_runs import upgrade_sync as runs_tables
+            runs_tables(conn)                                    # creates only what is missing: run_evaluations
     finally:
         engine.dispose()
     with closing(sqlite3.connect(db_path)) as conn:
