@@ -10,6 +10,7 @@ import AskSlot from "../components/AskSlot";
 import { AskCard } from "../components/kit";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";
 import { serverSummary } from "./serverReading";
+import { summaryOf } from "../lib/commandRisk";
 
 afterEach(async () => { cleanup(); await i18n.changeLanguage("en"); });
 
@@ -77,13 +78,15 @@ describe("a local command card, as the mock draws it", () => {
     expect(screen.getByTestId("runcmd-show-command")).toHaveTextContent("Hide command");
   });
 
-  it("a frame without the server's reading names the first word and shows the whole command (LOOP1 d1)", () => {
-    render(<RunCommandCard callId="c1" pretty={local} onConfirm={vi.fn()} onCancel={vi.fn()} />);
-    expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("Run rm");
+  it("a frame whose reading is not in the server's shape says it was not read whole, and shows the whole command", () => {
+    // The server puts a reading on every command frame; this is the store's answer to one that is broken.
+    render(<RunCommandCard callId="c1" pretty={local} summary={summaryOf({ purpose: "rm" }, local)} onConfirm={vi.fn()}
+      onCancel={vi.fn()} />);
+    expect(screen.getByTestId("runcmd-purpose")).toHaveTextContent("rm");
     expect(screen.queryByTestId("ask-touches")).toBeNull();
     expect(screen.getByTestId("runcmd-command")).toHaveTextContent(local);
     expect(screen.queryByTestId("runcmd-show-command")).toBeNull();
-    expect(screen.getByTestId("ask-risk-row")).not.toHaveTextContent("may send local data");
+    expect(screen.getByTestId("ask-risk-row")).toHaveTextContent("may send local data");
   });
 });
 

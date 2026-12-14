@@ -2,6 +2,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, test, expect, vi } from "vitest";
 import RunCommandCard from "./RunCommandCard";
 import "../i18n";
+import { serverSummary } from "../__tests__/serverReading";
 
 describe("RunCommandCard", () => {
   test("shows the full command and fires confirm with the choice ticked", () => {
@@ -9,7 +10,7 @@ describe("RunCommandCard", () => {
     render(
       <RunCommandCard
         callId="c1"
-        pretty="git status"
+        pretty="git status" summary={serverSummary("git status")}
         reason="check repo"
         options={["once", "conversation"]}
         onConfirm={onConfirm}
@@ -27,7 +28,7 @@ describe("RunCommandCard", () => {
     render(
       <RunCommandCard
         callId="c1"
-        pretty="git status"
+        pretty="git status" summary={serverSummary("git status")}
         reason=""
         onConfirm={vi.fn()}
         onCancel={onCancel}
@@ -41,7 +42,7 @@ describe("RunCommandCard", () => {
     render(
       <RunCommandCard
         callId="c9"
-        pretty="git status"
+        pretty="git status" summary={serverSummary("git status")}
         reason="risk: HIGH"
         remoteHost="me@192.168.1.8"
         fingerprints={["256 SHA256:abc123 (ED25519)"]}
@@ -62,7 +63,7 @@ describe("RunCommandCard", () => {
     render(
       <RunCommandCard
         callId="c9"
-        pretty="git status"
+        pretty="git status" summary={serverSummary("git status")}
         reason="risk: HIGH"
         remoteHost="me@192.168.1.8"
         fingerprints={["fp"]}
@@ -81,7 +82,7 @@ describe("RunCommandCard", () => {
     render(
       <RunCommandCard
         callId="c1"
-        pretty="git status"
+        pretty="git status" summary={serverSummary("git status")}
         reason=""
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
@@ -94,7 +95,7 @@ describe("RunCommandCard", () => {
   test("a background job's card says so", () => {
     const onConfirm = vi.fn();
     render(
-      <RunCommandCard callId="bg1" pretty="ls" reason="" background onConfirm={onConfirm} onCancel={vi.fn()} />,
+      <RunCommandCard callId="bg1" pretty="ls" summary={serverSummary("ls")} reason="" background onConfirm={onConfirm} onCancel={vi.fn()} />,
     );
     expect(screen.getByTestId("runcmd-background")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("runcmd-run"));

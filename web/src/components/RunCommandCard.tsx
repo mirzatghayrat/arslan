@@ -4,7 +4,7 @@ import { Globe2, ShieldAlert, Terminal } from "lucide-react";
 import { AskCard, CodeBox } from "./kit";
 import { useCardLook } from "./kit/cardLook";
 import { DeclineNote, Fingerprints, RED_KINDS, ScopeChoice, lineIcon, offeredScopes, scopeToSend } from "./kit/askParts";
-import { TOUCHES_MAX, commandRisk, deletePurpose, purposeText, unread, type CommandSummary } from "../lib/commandRisk";
+import { TOUCHES_MAX, commandRisk, deletePurpose, purposeText, type CommandSummary } from "../lib/commandRisk";
 import { Escaped } from "../lib/outsideText";
 
 interface Props {
@@ -32,8 +32,8 @@ interface Props {
    *  ones too. An older frame has only `rule`. */
   rules?: string[];
   /** What the command is for and what it touches, read by the server from `pretty` (the frame's `summary`,
-   *  card_purpose.summarize). Absent, the card names the first word and shows the whole command. */
-  summary?: CommandSummary;
+   *  card_purpose.summarize; on every command frame). */
+  summary: CommandSummary;
   /** Why the server could not read it (fetched-code, script-reach, quoting, complex, option-command), when one of its rules is
    *  `unreadable` (#688 review 5). */
   unreadable?: string;
@@ -74,7 +74,7 @@ interface Props {
  * and takes a note on No. (S4a deleted the old "remember" tick: every command card carries choices.)
  */
 export default function RunCommandCard({ callId, pretty, remoteHost, fingerprints, background,
-                                         sandbox, why, rule, rules, summary: read, unreadable, deleteMode, deleteTargets, network, unsandboxed, expiresAt, options, alwaysLabel,
+                                         sandbox, why, rule, rules, summary, unreadable, deleteMode, deleteTargets, network, unsandboxed, expiresAt, options, alwaysLabel,
                                          permKind, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: Props) {
   const { t } = useTranslation();
   // 0.1.66-final D3: in the window's conversation the command sits in its own one-line box (whole when it must be, D7).
@@ -88,7 +88,6 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   // SMART-8 (the card mock the user OK'd): the purpose first, Arslan's own reason when it gave one, else the server's
   // reading of the command; then what it touches and the risk, read by code; the command itself folded, whole when opened.
   const matched = rules?.length ? rules : rule ? [rule] : [];
-  const summary = read ?? unread(pretty);
   // v0.1.66 (the effect line, plan :419; S1: the leave-sandbox click is the boundary): the card to leave the sandbox
   // leads with what the command does, read by code, and the model's reason follows in the kit's own row for the
   // model's words, never as the title. Every other card keeps SMART-8's order (the 2026-11-07 calibration).
@@ -102,7 +101,7 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
   const notRead = leadsWithReading && matched.includes("unreadable");
   // The user's decision (2026-12-02): a card for a command that runs outside the sandbox (leaving it, or let out
   // already) always shows the whole command; another card keeps SMART-8's fold.
-  const unfolded = summary.unsure || !read || leadsWithReading;
+  const unfolded = summary.unsure || leadsWithReading;
   const said = (why ?? "").trim();
   const shownPurpose = notRead && summary.purpose.key === "run" ? { ...summary.purpose, key: "notAllRead" } : summary.purpose;
   const reading = purposeText(t, deletePurpose(shownPurpose, deleteMode)) + (summary.more ? t("runcmd.purpose.more", { count: summary.more }) : "");
