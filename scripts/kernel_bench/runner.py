@@ -25,6 +25,7 @@ import contextlib
 import datetime
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -352,9 +353,9 @@ def invalid_reason(label: str, since: float = 0.0) -> str | None:
     """Why this run says nothing about the agent, else None (the user's rule, 2026-11-18): an upstream 402 in its
     window, no real (200) model call, or $0. Such a run is excluded and rerun, never counted as a fail. The meter's own
     cap refusals return before it records, so a `"status": 402` row is always upstream (DeepSeek's balance); Anthropic
-    reports a low credit balance as a 400 that billed nothing, which counts as the same. A run with no real call whose
-    calls Anthropic refused as an invalid request (e.g. a request setting the model does not accept) is
-    `upstream_invalid_request`: the entrant's request is wrong, the balance is fine, so the round goes on."""
+    reports a low credit balance or a usage limit as a 400 that billed nothing, which counts as the same. Only a 400
+    whose recorded message is a known request-shape error (REQUEST_SHAPE) is not: a run with no real call and such
+    400s is `upstream_invalid_request` (the entrant sent a setting the model does not accept), and the round goes on."""
     mine = [r for r in _usage_rows() if r.get("cand") == label and r.get("t", 0) >= since]
     if any(balance_refused(r) for r in mine):
         return "upstream_balance"
@@ -365,25 +366,30 @@ def invalid_reason(label: str, since: float = 0.0) -> str | None:
     return None
 
 
+#: Anthropic 400 messages about the request's shape, not the account. Narrow on purpose: any other unbilled 400 (a low
+#: credit balance, "You have reached your specified API usage limits", anything new) stops the round. The first is
+#: r67b1-sonnet5's (2026-12-14): Claude Code 2.1.96 on claude-sonnet-5, '"thinking.type.enabled" is not supported for
+#: this model. Use "thinking.type.adaptive" ...'.
+REQUEST_SHAPE = re.compile(r"is not supported for this model|Extra inputs are not permitted")
+
+
 def _unbilled_messages_400(row: dict) -> bool:
     return (row.get("status") == 400 and "/messages" in (row.get("path") or "")
             and not row.get("miss") and not row.get("out"))
 
 
-def balance_refused(row: dict) -> bool:
-    """An upstream refusal for balance: DeepSeek's 402, or Anthropic's 400 with nothing billed whose error is about
-    the credit balance. A row from a meter that recorded no error (before 2026-12-14) counts as balance, as before."""
-    if row.get("status") == 402:
-        return True
-    if not _unbilled_messages_400(row):
-        return False
-    error = row.get("error")
-    return not isinstance(error, dict) or "credit balance" in str(error.get("message") or "").lower()
-
-
 def request_refused(row: dict) -> bool:
-    """Anthropic's 400 with nothing billed whose recorded error is not about the credit balance (invalid request)."""
-    return _unbilled_messages_400(row) and isinstance(row.get("error"), dict) and not balance_refused(row)
+    """Anthropic's unbilled 400 whose recorded error is a known request-shape error (REQUEST_SHAPE)."""
+    error = row.get("error")
+    return (_unbilled_messages_400(row) and isinstance(error, dict)
+            and bool(REQUEST_SHAPE.search(str(error.get("message") or ""))))
+
+
+def balance_refused(row: dict) -> bool:
+    """An upstream refusal that stops the round: DeepSeek's 402, or Anthropic's unbilled 400 unless it is a known
+    request-shape error. Fails safe: a 400 with no recorded error (a meter before 2026-12-14) or an unknown message
+    stops, as before."""
+    return row.get("status") == 402 or (_unbilled_messages_400(row) and not request_refused(row))
 
 
 def require_checkers(tasks: list[str]) -> None:

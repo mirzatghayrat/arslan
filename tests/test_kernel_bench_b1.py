@@ -91,6 +91,15 @@ def _usage(tmp_path, monkeypatch, rows: list[dict]) -> None:
                                                   for r in rows))
 
 
+SONNET5_THINKING = ('"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and '
+                    '"output_config.effort" to control thinking behavior.')
+
+
+def _refusal(message: str) -> dict:
+    return {"status": 400, "path": "/v1/messages", "miss": 0, "out": 0, "usd_peak": 0,
+            "error": {"type": "invalid_request_error", "message": message}}
+
+
 @pytest.mark.parametrize("rows, reason", [
     ([{"status": 200, "usd_peak": 0.01}, {"status": 402, "usd_peak": 0}], "upstream_balance"),
     ([{"status": 400, "path": "/v1/messages", "miss": 0, "out": 0, "usd_peak": 0}], "upstream_balance"),
@@ -100,17 +109,17 @@ def _usage(tmp_path, monkeypatch, rows: list[dict]) -> None:
     ([{"status": 200, "usd_peak": 0.02}, {"status": 429, "usd_peak": 0}], None),
     # A DeepSeek 400 is a bad request, not a balance: the run is judged on what happened.
     ([{"status": 200, "usd_peak": 0.02}, {"status": 400, "path": "/chat/completions", "miss": 0, "out": 0}], None),
-    # Anthropic answers a low credit balance and an invalid request both with 400; the recorded error tells them apart.
-    ([{"status": 400, "path": "/v1/messages", "miss": 0, "out": 0, "usd_peak": 0,
-       "error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the API."}}],
+    # Anthropic answers a low balance, a usage limit and a bad request all with an unbilled 400 invalid_request_error.
+    # Fail safe: it stops the round unless the recorded message is a known request-shape error.
+    ([_refusal("Your credit balance is too low to access the Anthropic API.")], "upstream_balance"),
+    ([_refusal("You have reached your specified API usage limits. You will regain access on 2027-01-01.")],
      "upstream_balance"),
-    ([{"status": 400, "path": "/v1/messages", "miss": 0, "out": 0, "usd_peak": 0,
-       "error": {"type": "invalid_request_error", "message": "thinking.type.enabled is not supported for this model"}}],
-     "upstream_invalid_request"),
+    ([_refusal("Something new the bench has not seen")], "upstream_balance"),
+    # r67b1-sonnet5's message, as Claude Code 2.1.96 printed it (2026-12-14).
+    ([_refusal(SONNET5_THINKING)], "upstream_invalid_request"),
+    ([_refusal("tools.0.foo: Extra inputs are not permitted")], "upstream_invalid_request"),
     # One refused request in a run that otherwise worked: judged on what happened, like any other run.
-    ([{"status": 200, "usd_peak": 0.02}, {"status": 400, "path": "/v1/messages", "miss": 0, "out": 0,
-                                          "error": {"type": "invalid_request_error", "message": "prompt is too long"}}],
-     None),
+    ([{"status": 200, "usd_peak": 0.02}, _refusal(SONNET5_THINKING)], None),
 ])
 def test_invalid_reason(tmp_path, monkeypatch, rows, reason):
     _usage(tmp_path, monkeypatch, rows)
@@ -196,3 +205,14 @@ def test_a_task_with_no_checker_stops_the_round_before_any_run(tmp_path, monkeyp
         runner.main()
     assert ran == []
     assert "E16" in runner.CHECKS
+
+
+@pytest.mark.parametrize("cell", ["T3:arslan", "T3:arslan:one", "T3::1", "T3:arslan:1:x"])
+def test_rerun_a_malformed_cell_stops_before_any_run(monkeypatch, cell):
+    from scripts.kernel_bench import rerun
+    ran = []
+    monkeypatch.setattr(runner, "run_one", lambda *a, **k: ran.append(a))
+    monkeypatch.setattr(runner, "sandbox_profile", lambda: "sb")
+    with pytest.raises(SystemExit, match="bad cell"):
+        rerun.main(["T3:arslan:1", cell])
+    assert ran == []
