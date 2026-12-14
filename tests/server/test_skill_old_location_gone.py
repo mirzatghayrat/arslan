@@ -104,3 +104,23 @@ async def test_a_manifest_write_keeps_the_old_export_record_as_it_is(env):
     agent_skills.record("another", by=agent_skills.ARSLAN, files=None)
     data = json.loads((config.data_dir() / agent_skills.MANIFEST).read_text())
     assert data["export"] == EXPORT and list(data["skills"]) == ["another"]
+
+
+@pytest.mark.parametrize("ref", [f"{OLD}/", f"{OLD}/../x.py", f"{OLD}/sub/main.py", f"{OLD}"])
+async def test_a_ref_that_is_not_key_slash_file_is_invalid_not_old_location(env, ref):
+    out = await RunPythonExecutor().execute({"skill_script": ref})
+    assert out == {"ok": False, "external": False, "error": "invalid 'skill_script' — expected '<skill-key>/<file>.py'"}
+    assert env["handed"] == []
+
+
+async def test_nothing_touches_the_old_location_when_the_skill_is_deleted(env, monkeypatch, tmp_path):
+    """#1362: deleting a skill with no folder sends a copy of its text to the Trash, made in a folder of Arslan's
+    own; whatever is in the old location under its key stays where it is."""
+    from server.services import capability_list
+    async with db_session.AsyncSessionLocal() as db:
+        pack = await db.get(SkillPack, OLD)
+    capability_list.skill_to_trash(pack)
+    trashed = tmp_path / "home" / ".Trash" / f"Arslan capability {OLD}"
+    assert sorted(p.name for p in trashed.iterdir()) == ["SKILL.md"]
+    assert not list(config.data_dir().glob(".skill-text-*"))         # the staging folder went
+    _untouched(env["old"])

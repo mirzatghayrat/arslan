@@ -3,7 +3,6 @@ import { fetchUpdateStatus } from "../lib/updater";
 import type { CryptoHealth } from "../lib/cryptoHealth";
 import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   AccessTokenInfo,
-  AnomalyDto,
   AppSettings,
   CollectionOut,
   ConversationUsage,
@@ -307,7 +306,6 @@ export const api = {
       body: JSON.stringify({ what, ...(what === "files" ? {} : { last_message_id: lastMessageId }),
         ...(keep.length ? { keep } : {}), ...(add.length ? { add } : {}) }) }),
   /** Deterministic threshold-rule findings, severity-sorted (diagnosis dashboard). */
-  getRunAnomalies: (range: string) => request<AnomalyDto[]>(`/runs/anomalies?range=${range}`),
   /** Bucketed run-rate + error overlay + duration heatmap (diagnosis vitals). */
   getRunVitals: (range: string) => request<RunVitalsDto>(`/runs/vitals?range=${range}`),
   /** This conversation's recap timeline — runs + growth events merged, newest first. */

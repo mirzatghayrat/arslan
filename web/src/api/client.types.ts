@@ -1056,22 +1056,6 @@ export interface RunListItem {
   used_apps?: boolean;
 }
 
-/** One deterministic threshold-rule finding (GET /runs/anomalies). */
-export interface AnomalyDto {
-  severity: string;
-  kind: string;
-  /** USER DATA — never part of a translatable string, interpolated separately. */
-  spawn_name: string | null;
-  /** Locale keys + their numbers. The server used to send assembled Chinese
-   *  sentences, which an English interface displayed verbatim because nothing
-   *  downstream could translate them. */
-  title_key: string;
-  detail_key: string | null;
-  params: Record<string, string | number>;
-  since: string | null;
-  run_id: number | null;
-}
-
 /** GET /runs/vitals — bucketed run-rate + error overlay + duration heatmap. */
 export interface VitalsBucketDto { t: string; count: number; errors: number }
 export interface RunVitalsDto {

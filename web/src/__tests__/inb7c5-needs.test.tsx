@@ -14,7 +14,7 @@ const { getUsageSummary, listRuns, runProcess, runCounts, runChanges, listSchedu
 vi.mock("../api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/client")>()),
   api: { getUsageSummary, listRuns, runProcess, runCounts, runChanges, listScheduledTasks,
-    getRun: () => new Promise(() => {}), getRunAnomalies: () => new Promise(() => {}) }, request,
+    getRun: () => new Promise(() => {}) }, request,
 }));
 
 import ActivityView from "../components/ActivityView";

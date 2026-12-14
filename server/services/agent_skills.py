@@ -14,8 +14,8 @@ longer match is switched off, and switching it on shows the card again.
 The registry still lists skills from `SkillPack`: a folder skill has a row like any other (its text, as approved, in
 `body`), and the manifest says which rows are backed by a folder. A row with no manifest entry has no scripts or
 references: Arslan's old location for them (`<data>/skill_scripts/<key>/`, before CAP6a) is no longer read, and the
-one-time export that moved them out of it is gone too (the owner's decision, 2026-12-14). Nothing there is deleted
-or moved; a manifest's old `export` record is kept as it is and not read.
+one-time export that moved them out of it is gone too (the owner's decision, 2026-12-14). No code reads, moves or
+deletes anything there any more (#1362); a manifest's old `export` record is kept as it is and not read.
 
 Every change to the manifest that goes with a commit of the rows holds `manifest_lock()` from its first write to its
 last, and so does every switch-off after a reading of the folder (the reading itself is done before it): a reload

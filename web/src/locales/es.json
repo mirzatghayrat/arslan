@@ -1199,18 +1199,6 @@
     "failed": "No se pudo instalar la actualización",
     "checking": "Buscando actualizaciones…"
   },
-  "anomaly": {
-    "error_rate": {
-      "high": "La tasa de errores de {{name}} es alta",
-      "rising": "La tasa de errores de {{name}} está subiendo",
-      "detail": "{{pct}}% · {{errs}}/{{n}} con error",
-      "pct_only": "{{pct}}%"
-    },
-    "tool_error": {
-      "title": "{{name}} tuvo un error de herramienta",
-      "detail": "{{tool}} falló · run #{{run_id}}"
-    }
-  },
   "wswrite": {
     "label": "Acceso al espacio de trabajo",
     "noUndoLabel": "Reemplazar un archivo que «Deshacer» no recupera",

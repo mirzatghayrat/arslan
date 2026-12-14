@@ -87,10 +87,11 @@ async def _state(execution_db, tmp_path) -> dict:
 
 
 def _without(state: dict, *, skill: str | None = None, server: int | None = None, source: str | None = None) -> dict:
-    """`state` with one thing deleted, and nothing else touched."""
+    """`state` with one thing deleted, and nothing else touched: Arslan's old skill location (`skill_scripts`) is
+    never touched, the deleted skill's folder there included (#1362)."""
     return {"skills": state["skills"] - {skill}, "servers": state["servers"] - {server},
             "sources": {**state["sources"], **({source: "removed"} if source else {})},
-            "scripts": state["scripts"] - {skill}}
+            "scripts": state["scripts"]}
 
 
 async def _rows(api) -> dict[str, dict]:
@@ -177,7 +178,8 @@ async def test_a_skill_the_user_has_is_deleted_and_its_files_go_to_the_trash(api
     assert await _state(execution_db, tmp_path) == _without(before, skill=key)
     assert f"skill:{key}" not in await _rows(api)
     if key == "csv-tidy":
-        assert (tmp_path / "home" / ".Trash" / "Arslan capability csv-tidy" / "run.py").is_file()
+        assert {p.name for p in (tmp_path / "home" / ".Trash" / "Arslan capability csv-tidy").iterdir()} == {"SKILL.md"}
+        assert (tmp_path / "data" / "skill_scripts" / "csv-tidy" / "run.py").is_file()       # left alone (#1362)
 
 
 async def test_an_installed_skill_is_deleted_and_its_source_marked_removed(api, execution_db, tmp_path):
@@ -185,7 +187,7 @@ async def test_an_installed_skill_is_deleted_and_its_source_marked_removed(api, 
     before = await _state(execution_db, tmp_path)
     assert (await api.delete("/api/v1/capabilities/skill:xlsx")).status_code == 200
     assert await _state(execution_db, tmp_path) == _without(before, skill="xlsx", source="sk1")
-    assert (tmp_path / "home" / ".Trash" / "Arslan capability xlsx" / "run.py").is_file()
+    assert {p.name for p in (tmp_path / "home" / ".Trash" / "Arslan capability xlsx").iterdir()} == {"SKILL.md"}
 
 
 async def test_a_connection_added_by_hand_is_deleted(api, execution_db, tmp_path):
@@ -272,7 +274,7 @@ async def test_a_deleted_skills_text_goes_to_the_trash_with_its_files(api, execu
     assert skill_import.parse_skill_md((folder / "SKILL.md").read_text(encoding="utf-8")) == {
         "key": key, "name": key.replace("-", " ").title(), "description": "d", "body": "## Trigger\nx", "cleaned": False,
         "frontmatter": key.replace("-", " ").title() + "\nd"}
-    assert {p.name for p in folder.iterdir()} == ({"SKILL.md"} if key == "weekly-report" else {"SKILL.md", "run.py"})
+    assert {p.name for p in folder.iterdir()} == {"SKILL.md"}         # the old location's files stay (#1362)
 
 
 async def test_a_failed_move_to_the_trash_keeps_an_installed_connection(api, execution_db, monkeypatch, tmp_path):
@@ -344,9 +346,9 @@ async def test_a_dossier_source_naming_a_skill_it_did_not_install_removes_only_i
     assert await _state(execution_db, tmp_path) == {**before, "sources": {**before["sources"], "sk3": "removed"}}
 
 
-async def test_the_dossier_moves_a_folder_whose_skill_is_already_gone(api, execution_db, tmp_path):
-    """#499 recheck nit: a source whose skill row is gone left skill_scripts/<key> on disk, where run_python's
-    skill_script could still load it. Nothing holds the key, so its folder goes to the Trash (no copy: no text)."""
+async def test_the_dossier_leaves_an_old_location_folder_whose_skill_is_already_gone(api, execution_db, tmp_path):
+    """#499 recheck nit moved a gone skill's `skill_scripts/<key>` to the Trash. Nothing reads that location any more
+    (#1362), so the dossier's remove leaves it where it is and only marks the source removed."""
     await _seed(execution_db, tmp_path)
     (tmp_path / "data" / "skill_scripts" / "orphan").mkdir()
     (tmp_path / "data" / "skill_scripts" / "orphan" / "run.py").write_text("print('hi')\n")
@@ -357,7 +359,8 @@ async def test_the_dossier_moves_a_folder_whose_skill_is_already_gone(api, execu
     before = await _state(execution_db, tmp_path)
     assert (await api.delete("/api/v1/capability-sources/sk4")).status_code == 200
     assert await _state(execution_db, tmp_path) == _without(before, skill="orphan", source="sk4")
-    assert {p.name for p in (tmp_path / "home" / ".Trash" / "Arslan capability orphan").iterdir()} == {"run.py"}
+    assert (tmp_path / "data" / "skill_scripts" / "orphan" / "run.py").is_file()
+    assert not (tmp_path / "home" / ".Trash" / "Arslan capability orphan").exists()
 
 
 async def test_the_dossier_removes_its_own_skill_and_keeps_it_on_a_failed_move(api, execution_db, monkeypatch, tmp_path):
@@ -372,7 +375,7 @@ async def test_the_dossier_removes_its_own_skill_and_keeps_it_on_a_failed_move(a
     assert await _state(execution_db, tmp_path) == before
     await capability_dossier.remove("sk2")
     assert await _state(execution_db, tmp_path) == _without(before, skill="deck", source="sk2")
-    assert {p.name for p in (tmp_path / "home" / ".Trash" / "Arslan capability deck").iterdir()} == {"run.py", "SKILL.md"}
+    assert {p.name for p in (tmp_path / "home" / ".Trash" / "Arslan capability deck").iterdir()} == {"SKILL.md"}
 
 
 @pytest.mark.parametrize("key", [".", ".."])
@@ -414,47 +417,6 @@ def _linked(folder: Path, target: Path) -> None:
     import shutil
     shutil.rmtree(folder)
     folder.symlink_to(target, target_is_directory=True)
-
-
-@pytest.mark.parametrize("via", ["list", "dossier"])
-async def test_a_scripts_folder_that_is_a_link_is_never_written_through(api, execution_db, tmp_path, via):
-    """#499 recheck 1: the copy of the text would overwrite the link target's own SKILL.md, and only the link
-    would go to the Trash. Arslan never makes such a link; the delete is refused and nothing changes."""
-    await _seed(execution_db, tmp_path)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "SKILL.md").write_text("theirs\n")
-    _linked(tmp_path / "data" / "skill_scripts" / "deck", outside)
-    before = await _state(execution_db, tmp_path)
-    url = "/api/v1/capabilities/skill:deck" if via == "list" else "/api/v1/capability-sources/sk2"
-    response = await api.delete(url)
-    assert (response.status_code, response.json()["detail"]) == (409, {"code": "not_removable"})
-    assert await _state(execution_db, tmp_path) == before
-    assert (outside / "SKILL.md").read_text() == "theirs\n" and (tmp_path / "data" / "skill_scripts" / "deck").is_symlink()
-
-
-@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
-async def test_a_skill_md_name_inside_the_folder_never_reaches_its_target(api, execution_db, monkeypatch, tmp_path, kind):
-    """#499 recheck 1: a SKILL.md link (or a second name of another file) inside the folder: the copy is a new
-    file of its own, and the target is never written, neither when the delete goes through nor when it fails."""
-    import os
-    from server.services import capability_install, capability_list
-    await _seed(execution_db, tmp_path)
-    victim = tmp_path / "victim.md"
-    victim.write_text("theirs\n")
-    name = tmp_path / "data" / "skill_scripts" / "xlsx" / "SKILL.md"
-    name.symlink_to(victim) if kind == "symlink" else os.link(victim, name)
-    with monkeypatch.context() as patch:
-        patch.setattr(capability_install, "to_trash", _stuck)
-        with pytest.raises(OSError):
-            await capability_list.remove("skill:xlsx")
-    assert victim.read_text() == "theirs\n"
-    before = await _state(execution_db, tmp_path)
-    assert (await api.delete("/api/v1/capabilities/skill:xlsx")).status_code == 200
-    assert victim.read_text() == "theirs\n"
-    copy = tmp_path / "home" / ".Trash" / "Arslan capability xlsx" / "SKILL.md"
-    assert not copy.is_symlink() and "## Trigger" in copy.read_text()
-    assert await _state(execution_db, tmp_path) == _without(before, skill="xlsx", source="sk1")
 
 
 async def test_a_failed_write_of_the_copy_leaves_no_folder(api, execution_db, monkeypatch, tmp_path):

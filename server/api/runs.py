@@ -20,7 +20,6 @@ from server.db.models import Run, RunStep
 from server.run_kinds import USER_RUN_KINDS
 from server.services import run_registry
 from server.schemas import (
-    AnomalyOut,
     RunDetailOut,
     RunListItemOut,
     RunOut,
@@ -30,10 +29,6 @@ from server.schemas import (
 )
 
 router = APIRouter(dependencies=[Depends(require_auth)])
-
-# --- /runs/anomalies error-rate thresholds ----------------------------------
-ERR_RED, ERR_AMBER = 0.15, 0.05
-
 
 def _window_start(rng: str) -> datetime | None:
     if rng == "1h":
@@ -415,49 +410,6 @@ async def runs_vitals(rng: str = Query("1h", alias="range"),
         duration_bins=list(DURATION_LABELS),
         duration_matrix=matrix,
     )
-
-
-# NOTE: must stay registered BEFORE /runs/{run_id}, or FastAPI tries to parse
-# "anomalies" as an int path param (422).
-@router.get("/runs/anomalies", response_model=list[AnomalyOut])
-async def runs_anomalies(range: str = Query("1h"),
-                         db: AsyncSession = Depends(get_session)) -> list[AnomalyOut]:
-    start = _window_start(range)
-    q = select(Run).where(Run.kind.in_(USER_RUN_KINDS))  # E2: replay runs never surface in diagnosis
-    if start is not None:
-        q = q.where(Run.created_at >= start)
-    runs = (await db.execute(q.order_by(Run.created_at))).scalars().all()
-    run_ids = [r.id for r in runs]
-    out: list[AnomalyOut] = []
-    # One group: every run since C7c-5 is Arslan's (the expert grouping went with the run scores, v0.1.67).
-    name = next((r.spawn_name for r in reversed(runs) if r.spawn_name), None)
-    n = len(runs)
-    errs = [r for r in runs if r.error_kind]
-    err_ratio = len(errs) / n if n else 0.0
-    since0 = errs[0].created_at.isoformat() if errs and errs[0].created_at else None
-    if n >= 3 and err_ratio > ERR_RED:
-        out.append(AnomalyOut(severity="red", kind="error_rate", spawn_name=name,
-            title_key="anomaly.error_rate.high", detail_key="anomaly.error_rate.detail",
-            params={"pct": round(err_ratio * 100), "errs": len(errs), "n": n}, since=since0))
-    elif n >= 3 and err_ratio > ERR_AMBER:
-        out.append(AnomalyOut(severity="amber", kind="error_rate", spawn_name=name,
-            title_key="anomaly.error_rate.rising", detail_key="anomaly.error_rate.pct_only",
-            params={"pct": round(err_ratio * 100)}, since=since0))
-
-    if run_ids:
-        for rid, ref in (await db.execute(
-            select(RunStep.run_id, RunStep.ref).where(RunStep.run_id.in_(run_ids), RunStep.kind == "tool_call")
-        )).all():
-            if isinstance(ref, dict) and ref.get("ok") is False:
-                rn = next((r for r in runs if r.id == rid), None)
-                out.append(AnomalyOut(severity="amber", kind="tool_error",
-                    spawn_name=(rn.spawn_name if rn else None),
-                    title_key="anomaly.tool_error.title", detail_key="anomaly.tool_error.detail",
-                    params={"tool": ref.get("tool", "tool"), "run_id": rid},
-                    since=(rn.created_at.isoformat() if rn and rn.created_at else None), run_id=rid))
-                break
-    out.sort(key=lambda a: 0 if a.severity == "red" else 1)
-    return out
 
 
 # Registered BEFORE /runs/{run_id} (codebase convention for the catch-all gotcha).

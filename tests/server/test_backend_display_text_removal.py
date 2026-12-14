@@ -7,9 +7,9 @@ green — not the guard relaxed to accommodate them.
 Each module had a different reason for being hard, and each is asserted here on
 the shape that made it hard:
 
-  runs.py             six sentences ASSEMBLED FROM NUMBERS. Keying them means
-                      shipping the numbers separately, so the interface can
-                      compose the sentence in the reader's language.
+  runs.py             six sentences ASSEMBLED FROM NUMBERS, all in the anomaly
+                      route, which had no caller left and went (#1362); the
+                      module stays out of the allowlist.
   conversations.py    one composed sentence that was PERSISTED into
                       ConversationEvent.summary by manual distill. That route
                       went in C8-5 (v0.1.63), so nothing here writes one now;
@@ -23,62 +23,8 @@ from __future__ import annotations
 
 import re
 
-import pytest
 
 CJK = re.compile(r"[一-鿿぀-ヿ가-힯]")
-
-
-# ---------------------------------------------------------------------------
-# runs.py — anomalies carry keys + params
-# ---------------------------------------------------------------------------
-
-def _anomaly(**kw):
-    from server.schemas import AnomalyOut
-
-    base = dict(severity="red", kind="error_rate", spawn_id=1, spawn_name="小美",
-                title_key="anomaly.error_rate.high", detail_key="anomaly.error_rate.detail",
-                params={"pct": 60, "errs": 3, "n": 5})
-    base.update(kw)
-    return AnomalyOut(**base)
-
-
-def test_anomaly_carries_a_key_and_the_numbers_separately():
-    a = _anomaly()
-    assert a.title_key and a.detail_key
-    assert a.params["pct"] == 60
-    # The spawn name is a separate field already — it is USER DATA and must not
-    # be baked into a translatable string.
-    assert a.spawn_name == "小美"
-
-
-def test_no_anomaly_field_carries_an_assembled_sentence():
-    """Discriminating: a key plus a leftover Chinese `title` would satisfy any
-    test that only checked for the key's presence."""
-    a = _anomaly()
-    dumped = a.model_dump()
-    for field in ("title_key", "detail_key"):
-        assert not CJK.search(str(dumped[field])), f"{field} still holds display text"
-    # spawn_name is the only field allowed to hold user text
-    for field, value in dumped.items():
-        if field in ("spawn_name", "params"):
-            continue
-        assert not CJK.search(str(value)), f"{field} = {value!r} is display text"
-
-
-@pytest.mark.asyncio
-async def test_every_anomaly_rule_emits_a_key(monkeypatch):
-    """Drives the real endpoint over synthetic runs so each rule is exercised.
-
-    A rule that kept its f-string would show up here as a missing key rather
-    than as a passing test about a different rule."""
-    from server.api import runs as runs_api
-
-    rows = _fake_runs()
-    out = await _anomalies_with(runs_api, monkeypatch, rows)
-    assert out, "no anomalies produced — the fixture no longer triggers any rule"
-    for a in out:
-        assert a.title_key, f"{a.kind} has no title_key"
-        assert not CJK.search(a.title_key)
 
 
 # ---------------------------------------------------------------------------
@@ -118,48 +64,3 @@ def test_the_three_modules_are_out_of_the_allowlist():
     # registry.py stays: it is operator-facing, and the user placed it OUTSIDE
     # the gate deliberately.
     assert "registry.py" in ALLOWED
-
-
-# ---------------------------------------------------------------------------
-# helpers
-# ---------------------------------------------------------------------------
-
-def _fake_runs():
-    from datetime import datetime, timezone
-
-    now = datetime.now(timezone.utc)
-
-    class R:
-        def __init__(self, rid, status, score):
-            self.id = rid
-            self.spawn_id = 1
-            self.spawn_name = "小美"
-            self.status = status
-            self.overall_score = score
-            self.created_at = now
-            # The rule reads error_kind, not status — a fixture missing it
-            # produced an AttributeError rather than a wrong answer, which is
-            # the better failure but still a fixture that did not resemble a Run.
-            self.error_kind = "LLMError" if status == "error" else None
-
-    # 5 runs, 4 errored -> error_rate red; scores below threshold -> pass_rate
-    return [R(1, "error", None), R(2, "error", None), R(3, "error", None),
-            R(4, "error", None), R(5, "scored", 0.1)]
-
-
-async def _anomalies_with(runs_api, monkeypatch, rows):
-    """Call the anomaly endpoint against a stubbed session returning `rows`."""
-    class _Res:
-        def __init__(self, items): self._items = items
-        def scalars(self):
-            class _S:
-                def __init__(self, it): self._it = it
-                def all(self_inner): return self_inner._it
-            return _S(self._items)
-        def all(self): return []
-
-    class _Session:
-        async def execute(self, *a, **k):
-            return _Res(rows)
-
-    return await runs_api.runs_anomalies(range="7d", db=_Session())

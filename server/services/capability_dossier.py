@@ -156,9 +156,7 @@ async def remove(source_id: str) -> None:
             except capability_list.NotRemovable as exc:            # its folder is a link (#499 recheck 1)
                 raise DossierError("not_removable") from exc
         elif pack is None and capability_list.safe_skill_key(row.skill_key):
-            # Nothing holds the key: the folder is this source's leftover, which run_python could still load
-            # (#499 recheck nit). to_trash moves a link itself.
-            from server import config
+            # Nothing holds the key: its folder in ~/.agents/skills is this source's leftover (#499 recheck nit).
             from server.services import agent_skills
             async with agent_skills.manifest_lock():
                 # Asked again under the lock, as an install does (#808 review): an install of the key may have held
@@ -166,8 +164,7 @@ async def remove(source_id: str) -> None:
                 async with db_session.AsyncSessionLocal() as db:
                     taken = await db.get(SkillPack, row.skill_key) is not None
                 if not taken:
-                    capability_install.to_trash(config.data_dir() / "skill_scripts" / row.skill_key)
-                    # CAP6a: and its folder in ~/.agents/skills, with its hashes, only while it is still exactly what
+                    # CAP6a: its folder in ~/.agents/skills, with its hashes, only while it is still exactly what
                     # Arslan installed (never another tool's, nor one the user put there since).
                     if agent_skills.still_arslans(row.skill_key):
                         capability_install.to_trash(agent_skills.folder(row.skill_key), prefix="Arslan skill")

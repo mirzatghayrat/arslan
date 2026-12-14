@@ -11,11 +11,9 @@ import asyncio
 import json
 from typing import NamedTuple
 import logging
-from pathlib import Path
 
 import httpx
 
-from server import config
 from server.db.session import AsyncSessionLocal
 from server.registry.memory_executors import (
     ConversationSearchExecutor,
@@ -44,15 +42,6 @@ from server.registry import hands_tools as _hands_tools
 from server.services import chart_echarts, settings_service
 
 logger = logging.getLogger(__name__)
-
-
-def _skill_scripts_root() -> Path:
-    """Root for bundled skill scripts/references: ``<data_dir>/skill_scripts``.
-
-    Resolved from the single ``config.data_dir()`` root (unset ARSLAN_DATA_DIR -> the
-    platform app-data dir, NOT CWD/data) so scripts co-locate with the brain. Mirrored
-    by ``server.registry.service._skill_scripts_root`` (same value, kept in lockstep)."""
-    return config.data_dir() / "skill_scripts"
 
 
 class SearchConfig(NamedTuple):
@@ -148,7 +137,6 @@ _SEARCH_UNAVAILABLE = {
 }
 
 
-
 #: Seam so tests assert the retry COUNT without paying the clock.
 async def _RETRY_SLEEP(seconds: float) -> None:
     await asyncio.sleep(seconds)
@@ -169,8 +157,6 @@ async def _search_with_one_retry(provider, query: str, num_results: int):
         logger.info("web_search rate-limited; one retry after a short pause")
         await _RETRY_SLEEP(1.5)
         return await provider.search(query, num_results=num_results)
-
-
 
 
 def _native_providers() -> list:
@@ -673,10 +659,16 @@ class RunPythonExecutor:
 
     @staticmethod
     def _load_skill_script(ref: str) -> str:
-        """A skill with no folder in ~/.agents/skills (no manifest entry) has no scripts: refused with a plain reason.
-        Arslan's old location for them (data_dir/skill_scripts/<key>/, before CAP6a) is no longer read, whatever is
-        left there (the owner's decision, 2026-12-14); nothing in it is run, read, moved or deleted."""
-        key = (ref or "").strip().partition("/")[0]
+        """A ref with no folder skill behind it: "invalid 'skill_script'" when it is not `<plain key>/<file>`; for a
+        plain key with no folder in ~/.agents/skills (no manifest entry), a plain reason. Arslan's old location for a
+        skill's scripts (data_dir/skill_scripts/<key>/, before CAP6a) is no longer read, whatever is left there (the
+        owner's decision, 2026-12-14); nothing in it is run, read, moved or deleted."""
+        import re as _re
+        from server.services import agent_skills
+        m = _re.fullmatch(r"([a-z0-9-]+)/([A-Za-z0-9._-]+\.[A-Za-z0-9]+)", (ref or "").strip())
+        if not m or not agent_skills.plain_key(m.group(1)):
+            return "invalid 'skill_script' — expected '<skill-key>/<file>.py'"
+        key = m.group(1)
         return (f"skill {key} has no folder in ~/.agents/skills, so its scripts don't run. Skills left in Arslan's "
                 "old skill location are no longer loaded.")
 

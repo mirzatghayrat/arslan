@@ -1199,18 +1199,6 @@
     "failed": "Das Update konnte nicht installiert werden",
     "checking": "Suche nach Updates…"
   },
-  "anomaly": {
-    "error_rate": {
-      "high": "Fehlerrate von {{name}} ist hoch",
-      "rising": "Fehlerrate von {{name}} steigt",
-      "detail": "{{pct}}% · {{errs}}/{{n}} fehlerhaft",
-      "pct_only": "{{pct}}%"
-    },
-    "tool_error": {
-      "title": "{{name}} hatte einen Werkzeugfehler",
-      "detail": "{{tool}} fehlgeschlagen · run #{{run_id}}"
-    }
-  },
   "wswrite": {
     "label": "Workspace-Zugriff",
     "noUndoLabel": "Eine Datei ersetzen, die „Rückgängig“ nicht zurückholt",

@@ -17,7 +17,6 @@ Safety/discipline:
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 from urllib.parse import quote
 from datetime import datetime, timezone
@@ -54,13 +53,6 @@ _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _MAX_FRONTMATTER = 20_000
 _MAX_NAME = 1_000
 _MAX_DESCRIPTION = 5_000
-
-
-def _data_dir() -> Path:
-    # Single resolved root (config.data_dir(), same convention as code_sandbox): unset
-    # ARSLAN_DATA_DIR -> the platform app-data dir, not CWD/data. Absolute + resolved.
-    from server import config
-    return config.data_dir()
 
 
 class _NoAliases(yaml.SafeLoader):
@@ -526,9 +518,6 @@ async def install_prepared(prepared: dict, *, source_id: str | None = None, appr
         async with db_session.AsyncSessionLocal() as db:
             if await db.get(SkillPack, key) is not None:
                 raise ValueError(f"skill '{key}' already exists in the library")
-        leftover = _data_dir() / "skill_scripts" / key
-        if os.path.lexists(leftover):
-            capability_install.to_trash(leftover, prefix="Arslan leftover skill files")
         if agent_skills.still_arslans(key):
             # Arslan's own folder with no row (a removal cut short), exactly as it installed it: a leftover too,
             # never joined to the new skill. One that differs from its hashes may be someone else's now: refused.
