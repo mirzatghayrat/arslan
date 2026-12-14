@@ -2522,5 +2522,30 @@
       }
     ],
     "commit_count_no_merges_since_previous_tag": 46
+  },
+  {
+    "version": "v0.1.66",
+    "title": "沙箱即边界、Claude Code 的默认做法、工具结果和图片跨轮保留",
+    "date": "2026-12-14",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-14T02:27:54Z",
+    "published_at_shanghai": "2026-12-14T10:27:54+08:00",
+    "summary": "沙箱内按 Claude Code 的默认做法少问：长命令转入后台而不是被停掉，可以运行开发服务器，工作文件夹内有撤销保护的写入不弹卡片，完全访问只问它的“允许”兜不住的事；离开沙箱改为逐条命令询问。按 Claude Code 的方式调用工具，工具结果和粘贴的图片跨轮保留，撤销默认只放回本轮确定写过的内容。工作文件夹外的删除不再执行；卡片放在对话里，只在完整显示卡片的地方才能批准。安全修复：服务器的密钥从环境中移除，废纸篓和每次运行的临时文件夹对其他命令关闭，每个工作文件夹有自己的下载缓存，SSH 私钥不再写入磁盘，藏有私有地址的 IPv6 地址被拒绝；凭据文件只以遮蔽视图给模型；迁移 0104 删除 memory v1。此前发布了四个公开测试版。",
+    "status": "published_stable",
+    "tagged_commit": "753c73d76f092a234b115e886f29a67c61056f9f",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66",
+        "published_at": "2026-12-14T02:27:54Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.65...v0.1.66"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 238
   }
 ]
