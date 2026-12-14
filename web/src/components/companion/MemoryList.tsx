@@ -443,7 +443,8 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
             pushed or counted in the badge, and nothing is answered on its own: every row stays as it was until
             the user answers it, and "Use all" for what was noticed earlier stays.
             v0.1.66 (memory merge): the one review inbox; the graph's inbox and the v1 curation cards are gone.
-            DELETE-BY: v0.1.67 when memory files land (the "To sort" rows are merged into them) */}
+            DELETE-BY: v0.1.70 when memory files land (the "To sort" rows are merged into them). Re-dated 2026-12-14
+            (owner): memory files landing not met (they are unscheduled). */}
         {(pending.length > 0 || noticed > 0) && <section data-testid="memory-to-sort" className="overflow-hidden rounded-xl bg-ask-soft">
           <h2 className="text-[12px]">
             <button type="button" aria-expanded={showPending} onClick={() => setShowPending(value => !value)}
