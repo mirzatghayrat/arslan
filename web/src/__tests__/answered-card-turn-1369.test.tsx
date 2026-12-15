@@ -5,7 +5,7 @@
  * A card that still waits keeps its place at the end, as before.
  */
 import { useMemo } from "react";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-i18next", () => ({
@@ -16,12 +16,13 @@ vi.mock("react-i18next", () => ({
 import OrchestratorChat from "../components/OrchestratorChat";
 import ConversationStage from "../components/conversation/ConversationStage";
 import { toUiMessages } from "../api/adapters";
+import { ANSWER_GUARD_MS } from "../components/kit";
 import { useArslanStore, initialArslanState } from "../stores/arslanStore";
 import { useCardRecords } from "../stores/cardRecords";
 
 beforeAll(() => { window.HTMLElement.prototype.scrollIntoView = vi.fn(); });
 beforeEach(() => { useArslanStore.setState(initialArslanState(), true); useCardRecords.getState().reset(); });
-afterEach(() => { cleanup(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 const frame = (f: Record<string, unknown>) => act(() => { useArslanStore.getState().handleFrame(f as never); });
 const say = (text: string) => act(() => { useArslanStore.getState().addUserMessage(text); });
@@ -104,13 +105,37 @@ describe("#1369: an answered card stays in the turn it was answered in", () => {
     render(<Window />);
     say("first question");
     frame(ENROL("n1"));
-    act(() => { useCardRecords.getState().setConversation("c2"); });   // another conversation is open when the answer comes
+    // Another conversation is open when the answer comes: the store then holds that conversation's messages (three of yours).
+    const c1 = useArslanStore.getState().items;
+    act(() => {
+      useCardRecords.getState().setConversation("c2");
+      useArslanStore.setState({ items: [1, 2, 3].map((n) => ({ id: 900 + n, kind: "message" as const, role: "user" as const,
+        content: `elsewhere ${n}` })) });
+    });
     resolved("n1");
-    act(() => { useCardRecords.getState().setConversation("c1"); });
+    act(() => { useCardRecords.getState().setConversation("c1"); useArslanStore.setState({ items: c1 }); });
     reply("first answer");
     say("second question");
     expect(within(endBlock()).queryByTestId("card-folded")).toBeNull();
     expect(before(screen.getByTestId("card-folded"), bubble("second question"))).toBe(true);
+  });
+
+  it("answered here in its turn, the server's word that lands after your next message keeps the row in that turn", () => {
+    vi.useFakeTimers();
+    render(<Window />);
+    say("first question");
+    frame(ENROL("n1"));
+    act(() => { vi.advanceTimersByTime(ANSWER_GUARD_MS); });
+    fireEvent.click(screen.getByTestId("enroll-cancel"));            // answered here, in turn 1
+    expect(useCardRecords.getState().records.n1).toMatchObject({ outcome: "declined", turn: 1 });
+    reply("first answer");
+    say("second question");
+    frame({ type: "card_resolved", call_id: "n1", outcome: "declined" });   // the server's end arrives in turn 2
+    expect(useCardRecords.getState().records.n1).toMatchObject({ fromServer: true, turn: 1 });
+    expect(within(endBlock()).queryByTestId("card-folded")).toBeNull();
+    const row = screen.getByTestId("card-folded");
+    expect(before(bubble("first question"), row)).toBe(true);
+    expect(before(row, bubble("second question"))).toBe(true);
   });
 
   it("a row of another conversation is not drawn in this one", () => {
