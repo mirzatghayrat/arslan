@@ -214,6 +214,37 @@ export function FoldedCardRow({ record }: { record: CardRecord }) {
   );
 }
 
+/** #1369: the end block is drawn after the newest message, so a row folded there belongs to it only during the turn the card was
+ *  answered in. Once you send the next message the row stays at the end of its own turn, just before that message: these are the
+ *  rows of the open conversation's earlier turns, by the id of the message that follows them. The end block keeps the rest. */
+export function rowsBeforeMessages(history: { id: string; sender: string }[], records: Record<string, CardRecord>,
+                                   conversationId: string | undefined): Map<string, CardRecord[]> {
+  const byTurn = new Map<number, CardRecord[]>();
+  for (const r of Object.values(records)) {
+    if (!r.outcome || r.placedAt !== "end" || r.turn === undefined || r.conversationId !== conversationId) continue;
+    byTurn.set(r.turn, [...(byTurn.get(r.turn) ?? []), r]);
+  }
+  const out = new Map<string, CardRecord[]>();
+  if (!byTurn.size) return out;
+  let turn = 0;
+  for (const m of history) {
+    if (m.sender !== "user") continue;
+    const rows = byTurn.get(turn++);
+    if (rows) out.set(m.id, rows.sort((a, b) => a.seq - b.seq));
+  }
+  return out;
+}
+
+/** #1369: the conversation's messages, each earlier turn's folded rows drawn before the message that ended it. */
+export function withRowsBefore(history: { id: string }[], rows: Map<string, CardRecord[]>, nodes: ReactNode[]): ReactNode[] {
+  if (!rows.size) return nodes;
+  return history.flatMap((m, i) => {
+    const at = rows.get(m.id);
+    return at ? [<div key={`cards-turn-end:${m.id}`} data-testid="cards-turn-end" className="flex w-full flex-col gap-2">
+      {at.map((r) => <FoldedCardRow key={r.callId} record={r} />)}</div>, nodes[i]] : [nodes[i]];
+  });
+}
+
 /** D2: when a waiting card is off screen, one line above the composer: "有 N 步在等你确认"; a click scrolls to the oldest. */
 export function WaitingJump({ callIds, placement }: { callIds: string[]; placement?: string }) {
   const { t } = useTranslation();

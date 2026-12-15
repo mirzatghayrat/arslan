@@ -1,6 +1,6 @@
 import { runKeyOf, stepKeyOf as rowStepKey } from "../lib/stepKinds";
 import { create } from "zustand";
-import type { ToolStep } from "../api/client.types";
+import type { ArslanThreadItem, ToolStep } from "../api/client.types";
 
 /**
  * 0.1.66-final (spec D1, D6): where each of the Mac window's cards sits, and how it ended.
@@ -41,6 +41,14 @@ export interface CardRecord {
   gone?: boolean;
   /** Where it was last drawn: at its step (U1's row then says how it ended) or in the end block (its folded row is there). */
   placedAt?: "step" | "end";
+  /** #1369: how many of your messages the conversation had when it ended (until then: when it arrived). A row folded in the end
+   *  block belongs to that turn: once you send the next message it stays before it, not in the new turn's live area. */
+  turn?: number;
+}
+
+/** #1369: the turns of a conversation so far: your messages in it (each one starts a turn). */
+export function turnsIn(items: ArslanThreadItem[]): number {
+  return items.filter((it) => it.kind === "message" && it.role === "user").length;
 }
 
 /** A live step's key, by the one builder every row uses (lib/stepKinds `stepKeyOf`): the tool index counts over the turn's
@@ -71,13 +79,14 @@ interface CardRecordsState {
   conversationId?: string;
   setConversation: (id: string | undefined) => void;
   /** A card arrived: where it sits. `stepKey` only for a card of this window's own turn. */
-  arrived: (callId: string, at: { stepKey?: string | null; background?: boolean }) => void;
+  arrived: (callId: string, at: { stepKey?: string | null; background?: boolean; turn?: number }) => void;
   placed: (callId: string, at: "step" | "end") => void;
   /** The card was drawn with this title. */
   titled: (callId: string, title: string) => void;
   /** It ended. The server's `card_resolved` is the authority: it overrides an end recorded here (an answer here, then the island's
-   *  No that won), keeping the scope's words only when it says the same. An answer recorded here after the server's is ignored. */
-  ended: (callId: string, outcome: CardOutcome, extra?: { scopeText?: string; by?: string }, fromServer?: boolean) => void;
+   *  No that won), keeping the scope's words only when it says the same. An answer recorded here after the server's is ignored.
+   *  `turn` (#1369): the turn it ended in; the first end's is kept. */
+  ended: (callId: string, outcome: CardOutcome, extra?: { scopeText?: string; by?: string; turn?: number }, fromServer?: boolean) => void;
   /** These left this window with no end known here. */
   gone: (callIds: string[]) => void;
   reset: () => void;
@@ -98,6 +107,7 @@ export const useCardRecords = create<CardRecordsState>((set, get) => ({
       callId, seq: ++_seq, conversationId: s.conversationId,
       ...(at.stepKey && !at.background ? { stepKey: at.stepKey } : {}),
       ...(at.background ? { background: true } : {}),
+      ...(at.turn !== undefined ? { turn: at.turn } : {}),
     } } }));
   },
   placed: (callId, at) => {
@@ -112,7 +122,10 @@ export const useCardRecords = create<CardRecordsState>((set, get) => ({
     const r = get().records[callId];
     if (!r || (r.outcome && (!fromServer || r.fromServer))) return;   // not this window's card, or its end is settled
     const keep = r.outcome === outcome ? { scopeText: r.scopeText } : { scopeText: undefined };
-    set((s) => ({ records: { ...s.records, [callId]: { ...r, ...(fromServer ? keep : {}), outcome, gone: false, fromServer: !!fromServer, ...extra } } }));
+    const { turn, ...said } = extra ?? {};
+    const at = r.outcome || turn === undefined ? r.turn : turn;     // #1369: the turn it was first answered in stays its turn
+    set((s) => ({ records: { ...s.records, [callId]: { ...r, ...(fromServer ? keep : {}), outcome, gone: false, fromServer: !!fromServer, ...said,
+      ...(at !== undefined ? { turn: at } : {}) } } }));
   },
   gone: (callIds) => {
     const records = get().records;

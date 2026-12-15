@@ -4,7 +4,7 @@ import { announceProactiveChange } from "../api/proactive";
 import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { createSpeaker } from "../lib/speech";
-import { soleRunningStepKey, stepAtKey, useCardRecords, type CardOutcome } from "./cardRecords";
+import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
 import type { ActionKind, ArslanServerMessage, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep } from "../api/client.types";
 import type { MessageAttachment } from "../types";
 
@@ -272,16 +272,19 @@ function _withoutCard(state: CardLists & { cardApply: Record<string, CardApply> 
 
 /** 0.1.66-final D1: a card that arrives is placed — at the one tool step running now when it is this window's own turn's, else at the end of
  *  the conversation (cardRecords.ts). Its frame is never changed. */
-function _place(state: { activitySteps: ToolStep[]; activeRunId: number | null }, callId: string,
+function _place(state: { activitySteps: ToolStep[]; activeRunId: number | null; items: ArslanThreadItem[] }, callId: string,
                 frame: { background?: unknown; sub_session?: unknown }) {
   const own = frame.background !== true && frame.sub_session !== true;
   useCardRecords.getState().arrived(callId, { stepKey: own ? soleRunningStepKey(state.activitySteps, state.activeRunId) : null,
-                                              background: frame.background === true });
+                                              background: frame.background === true, turn: turnsIn(state.items) });
 }
 
 /** D6: how a card ended, for its folded row; and a yes marks its step `confirmed` (U1's step row reads it: "你确认过"). */
 export function recordCardEnd(callId: string, outcome: CardOutcome, extra?: { scopeText?: string; by?: string }, fromServer = false) {
-  useCardRecords.getState().ended(callId, outcome, extra, fromServer);
+  // #1369: the turn it ended in, when its conversation is the one open (the store's messages are that conversation's).
+  const cards = useCardRecords.getState();
+  const own = cards.records[callId] && cards.records[callId].conversationId === cards.conversationId;
+  cards.ended(callId, outcome, { ...extra, ...(own ? { turn: turnsIn(useArslanStore.getState().items) } : {}) }, fromServer);
   const record = useCardRecords.getState().records[callId];
   const key = record?.stepKey;
   if (!key) return;

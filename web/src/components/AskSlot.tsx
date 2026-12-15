@@ -14,7 +14,7 @@ import { AnswerGuardScope, CARD_MS, Notice, scopeToSend } from "./kit";
 import { cardDrafts } from "./kit/cardLook";
 import { CardHostsProvider, FoldedCardRow, PlacedCards, WaitingJump, useCardHosts, type PlacedCard } from "./cards/placement";
 import { recordCardEnd } from "../stores/arslanStore";
-import { useCardRecords } from "../stores/cardRecords";
+import { turnsIn, useCardRecords } from "../stores/cardRecords";
 import { useQueueGuard } from "./kit/guard";
 
 /** A window's own card gets no word from the server when it runs out; it leaves this slot
@@ -88,6 +88,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   const scopeWords = useRef(new Map<string, string>());
   const records = useCardRecords((s) => s.records);
   const openConversation = useCardRecords((s) => s.conversationId);
+  const turns = useArslanStore((s) => turnsIn(s.items));
   const hostsApi = useCardHosts();
   const hosted = hostsApi !== null;
 
@@ -217,6 +218,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   useEffect(() => { for (const id of [...cardDrafts.keys()]) if (!waiting.has(id)) cardDrafts.delete(id); }, [waitingIds]); // eslint-disable-line react-hooks/exhaustive-deps
   const folded = hosted ? Object.values(records)
     .filter((r) => r.outcome && !waiting.has(r.callId) && r.placedAt === "end" && r.conversationId === openConversation)
+    .filter((r) => r.turn === undefined || r.turn >= turns)   // #1369: an earlier turn's row stays in that turn (cards/placement `rowsBeforeMessages`)
     .sort((a, b) => a.seq - b.seq) : [];
   const endExtra: ReactNode = folded.length || expiredNotice ? <>
     {folded.map((r) => <FoldedCardRow key={r.callId} record={r} />)}

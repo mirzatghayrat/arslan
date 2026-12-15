@@ -58,6 +58,8 @@ import { preferredVoiceLocale } from '../lib/speech';
 import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
 import { ComposerInput } from './ComposerInput';
 import { composerDrafts, getAttachmentDraft, discardComposerDraft } from '../lib/composerDrafts';
+import { rowsBeforeMessages, withRowsBefore } from './cards/placement';
+import { useCardRecords } from '../stores/cardRecords';
 import ClarifyOptionsCard from './ClarifyOptionsCard';
 
 /** A message that renders as an Arslan reply with its footer row; the other Arslan entries return a card or a line. */
@@ -251,6 +253,9 @@ export default function OrchestratorChat({
   const lastReplyId = [...chatHistory].reverse().find((m) => m.sender === 'arslan' && m.id !== '__streaming__')?.id;
   const learnedAt = useMemo(() => learnedByReply(chatHistory), [chatHistory]);
   const learnedInFooter = useMemo(() => new Set([...learnedAt.values()].flat().map((m) => m.id)), [learnedAt]);
+  // Issue 1369: a card answered at the end of the conversation keeps its folded row in the turn it was answered in.
+  const cardRecords = useCardRecords((s) => s.records);
+  const cardRowsBefore = useMemo(() => rowsBeforeMessages(chatHistory, cardRecords, conversationId), [chatHistory, cardRecords, conversationId]);
   const liveStreaming = useArslanStore((s) => (s as any).streaming as boolean);
   const workStartedAt = useArslanStore((s) => (s as any).workStartedAt as number | null);
   const queued = useArslanStore((s) => s.queued);
@@ -650,7 +655,7 @@ export default function OrchestratorChat({
             </div>
           </div>
         ) : (
-          chatHistory.map((msg, index) => {
+          withRowsBefore(chatHistory, cardRowsBefore, chatHistory.map((msg, index) => {
             const isUser = msg.sender === 'user';
             const isArslan = msg.sender === 'arslan';
             const isSpawn = msg.sender === 'spawn';
@@ -946,7 +951,7 @@ export default function OrchestratorChat({
             }
 
             return null;
-          })
+          }))
         )}
         {footer}
         {/* LLM error banner: shown when the backend emits an error frame (e.g. LLM timeout, auth failure) */}
