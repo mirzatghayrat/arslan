@@ -230,13 +230,44 @@ def close_private(rules: Profile, *, own_run: Path | None = None, own_verify: Pa
         rules.deny("network-outbound", inside)
 
 
-def trash_paths(home: Path | None = None, *, volumes: Path = Path("/Volumes")) -> list[Path]:
-    """#1168 review: the Trash folders on disk now, for server code that copies, lists or reports what it reads
-    outside any profile (`project_verify`, `move_report`): the home folder's `.Trash` as spelt and resolved, the boot
-    disk's `.Trashes`, and each disk mounted in `volumes`. `is_trash` also judges by name, for a disk mounted elsewhere."""
+#: Where macOS mounts disks. A module name, so a test can stand a scratch folder in for it.
+VOLUMES = Path("/Volumes")
+
+
+def _disk_trashes(volumes: Path) -> list[Path]:
+    """`<disk>/.Trashes` for each entry in `volumes`, by name only: the entries are read from `volumes` itself (a
+    folder on the boot disk) and nothing on a mounted disk is looked at, so a disk that stalls (a slow USB disk being
+    written to) can't stall the caller, which may be on the event loop. Before, `volumes.glob("*/.Trashes")` stat'ed
+    each disk's `.Trashes` and `real` resolved it there: one stalled disk froze the whole server for minutes. A path
+    listed that isn't there is harmless (nothing is under it to refuse). An entry that is a link (`Macintosh HD` to
+    `/`) is read as a link on the boot disk (its kind comes with the folder's entry, and `readlink` reads the link,
+    not what it names), and the folder it names is listed too, spelt from the link's text, never resolved."""
+    try:
+        with os.scandir(volumes) as found:
+            entries = sorted((entry.name, entry.is_symlink()) for entry in found)
+    except OSError:
+        return []
+    out = []
+    for name, link in entries:
+        out.append(volumes / name / ".Trashes")
+        if link:
+            try:
+                target = os.readlink(volumes / name)
+            except OSError:
+                continue
+            out.append(Path(os.path.normpath(os.path.join(volumes, target))) / ".Trashes")
+    return out
+
+
+def trash_paths(home: Path | None = None, *, volumes: Path | None = None) -> list[Path]:
+    """#1168 review: the Trash folders, for server code that copies, lists or reports what it reads outside any
+    profile (`project_verify`, `move_report`): the home folder's `.Trash` as spelt and resolved, the boot disk's
+    `.Trashes`, and each disk mounted in `volumes` (`VOLUMES`), whether or not it has one yet, named without looking
+    at the disk (`_disk_trashes`). `is_trash` also judges by name, for a disk mounted elsewhere."""
     spelt = (Path.home() if home is None else home) / ".Trash"
-    disks = [Path("/.Trashes"), *sorted(volumes.glob("*/.Trashes"))]
-    return list(dict.fromkeys([spelt, real(spelt), *disks, *map(real, disks)]))
+    boot = Path("/.Trashes")
+    disks = _disk_trashes(VOLUMES if volumes is None else volumes)
+    return list(dict.fromkeys([spelt, real(spelt), boot, real(boot), *disks]))
 
 
 def is_trash(path: Path) -> bool:

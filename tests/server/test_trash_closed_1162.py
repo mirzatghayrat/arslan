@@ -220,13 +220,14 @@ def test_verify_refuses_a_disk_root_that_holds_its_trashes(home, monkeypatch):
 
 def test_trash_paths_lists_the_boot_disk_and_each_mounted_disk(home, tmp_path):
     """The review's M4/M5: `trash_paths` lists the home folder's Trash, the boot disk's `.Trashes` and each mounted
-    disk's (a stand-in for `/Volumes`); a disk without one isn't listed."""
+    disk's (a stand-in for `/Volumes`); a disk without one yet is listed too, by name, since the disk itself is never
+    looked at (`test_trash_paths_no_disk_stat`)."""
     volumes = tmp_path / "Volumes"
     (volumes / "One" / ".Trashes").mkdir(parents=True)
     (volumes / "Two").mkdir()
     listed = sandbox_profile.trash_paths(volumes=volumes)
     assert home / ".Trash" in listed and Path("/.Trashes") in listed
-    assert volumes / "One" / ".Trashes" in listed and not any(p.is_relative_to(volumes / "Two") for p in listed)
+    assert volumes / "One" / ".Trashes" in listed and volumes / "Two" / ".Trashes" in listed
 
 
 def test_a_copy_leaves_every_trash_out(home, tmp_path):

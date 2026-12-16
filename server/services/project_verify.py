@@ -884,7 +884,9 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
     # working folder: that is the user's own folder there, reopened as run_command's is (0.1.59).
     top = Path(os.path.abspath(workspace if workspace is not None else folder))
     also = [p for p in map(real, closed) if not (p == top or p in top.parents)]
-    if _overlaps_protected(here, also):
+    # Every check against the closed list is off the event loop: it names each mounted disk's Trash, and a stalled
+    # external disk must stall only this run, never the server
+    if await asyncio.to_thread(_overlaps_protected, here, also):
         return _refused("protected", PROTECTED)
     plan = await asyncio.to_thread(discover, here)      # #1177 review (P7): never on the event loop
     if plan is None:
@@ -919,13 +921,14 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
         return _refused("copy_failed", f"the folder could not be opened to copy: {exc}")
     try:
         try:
-            inside = _inside_closed(root, also)
+            inside = await asyncio.to_thread(_inside_closed, root, also)
         except OSError as exc:
             return _refused("copy_failed", f"the folders above this one couldn't be checked ({exc.strerror or exc}): "
                                            "nothing was run")
         if inside:
             return _refused("protected", PROTECTED)
-        held = held | _holds_closed(root, closed)       # #1182 round 1 (P3-1): by identity too, whatever the spelling
+        # #1182 round 1 (P3-1): by identity too, whatever the spelling
+        held = held | await asyncio.to_thread(_holds_closed, root, closed)
         # #1188: the copy, the run's temp and its cache are in an area of its own in verify's root, which every other
         # profile closes; the area goes when the run has ended (`_cleanup`), and what can't go stays closed until the
         # next start's `sweep`.
@@ -937,7 +940,7 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
             copy = area / "project" / (folder.name or "project")
             try:
                 # #1182: whether the project is inside a closed folder (by identity), for its literal grant below
-                inside_any = _inside_closed(root, closed)
+                inside_any = await asyncio.to_thread(_inside_closed, root, closed)
                 await asyncio.to_thread(copy_project, here, copy, left_out=held, root=root, also=also)
             except TooBig as exc:
                 return _refused("too_big", f"this folder is too big to copy for a smoke test ({exc}): nothing was run")
@@ -967,7 +970,8 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
             os.close(root)
             root = None
             settings_left: list[str] = []
-            pins = [*([literal] if literal is not None else []), *_pinned_folders(readable, closed, settings_left)]
+            pins = [*([literal] if literal is not None else []),
+                    *await asyncio.to_thread(_pinned_folders, readable, closed, settings_left)]
             with root_pin.carried(pins):     # a swap: terminal_exec doesn't start it
                 out = await terminal_exec.run(plan.command, cwd=copy, timeout_s=timeout_s, offline=not online,
                                               sandbox=True, closed=closed, readable=[pin.path for pin in pins],

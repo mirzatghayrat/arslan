@@ -1848,12 +1848,17 @@ async def _readable(raw: str):
     text = raw.strip()
     if not (text.startswith("~") or text.startswith("/")):
         return None, False, _path_refused(raw)
-    path = Path(text).expanduser().resolve()
-    closed = [*command_sandbox.closed_to_reads(), *command_sandbox.unread_secrets()]
-    if workspace_paths.is_secret_name(path.name) or any(workspace_paths._within(path, c) for c in closed):
-        return None, False, _path_refused(raw)
     from server.services.sandbox_profile import is_trash
-    if is_trash(path):
+
+    def outside() -> tuple[Path, bool]:
+        # Off the event loop: resolving a path may wait on the disk it names (an external disk can stall for minutes)
+        path = Path(text).expanduser().resolve()
+        closed = [*command_sandbox.closed_to_reads(), *command_sandbox.unread_secrets()]
+        refused = workspace_paths.is_secret_name(path.name) or any(workspace_paths._within(path, c) for c in closed)
+        return path, refused or is_trash(path)
+
+    path, refused = await asyncio.to_thread(outside)
+    if refused:
         return None, False, _path_refused(raw)
     return path, True, None
 

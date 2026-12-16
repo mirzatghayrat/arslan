@@ -901,8 +901,11 @@ class RunCommandExecutor:
         # what is new in a folder an `mv` names, read from the folder (L7-7 T11); never a folder outside `cwd`
         # never a folder the sandbox closes to reads (#982 review round 2): this server runs outside it
         from server.services import command_sandbox
-        denied = command_sandbox.closed_to_reads(closed)
-        before = await asyncio.to_thread(move_report.snapshot, command, cwd, denied) if "mv" in command else {}
+        # The closed list names each mounted disk's Trash: worked out with the snapshot, off the event loop, as is
+        # everything here that touches the disk (a stalled external disk froze the server once, on this line)
+        before = await asyncio.to_thread(
+            lambda: move_report.snapshot(command, cwd, command_sandbox.closed_to_reads(closed))) \
+            if "mv" in command else {}
         import time as _time
         started = _time.time()       # v0.1.66: the process's own window (any card was answered before this)
         run_id = execution_context.current_run_id()
