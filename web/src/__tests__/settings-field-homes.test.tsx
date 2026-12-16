@@ -22,7 +22,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  SETTINGS_SECTIONS, SETTINGS_GROUPS, FIELD_HOMES, LEGACY_SECTION, resolveSection, sectionsByGroup,
+  SETTINGS_SECTIONS, SETTINGS_GROUPS, FIELD_HOMES, resolveSection, sectionsByGroup,
   type SettingsSectionId,
 } from "../components/settings/sectionRegistry";
 import en from "../locales/en.json";
@@ -104,27 +104,10 @@ describe("0.1.55: seven places", () => {
       ["general", "models", "abilities", "background", "memory", "connections", "about"]);
   });
 
-  it("every id from before 0.1.55 still lands somewhere real", () => {
-    // Old deep links (App's "open Settings › Automation", the island's
-    // "notification settings") must not fall through to General by accident.
-    const OLD = ["modelroles", "search", "appearance", "automation", "proactive",
-      "desktop", "phone", "access", "advanced"];
-    const ids = new Set<string>(SETTINGS_SECTIONS.map((s) => s.id));
-    for (const old of OLD) {
-      expect(ids.has(LEGACY_SECTION[old]), `${old} maps to nothing`).toBe(true);
-      expect(resolveSection(old)).toBe(LEGACY_SECTION[old]);
-    }
-    expect(resolveSection("automation")).toBe("background");
-    expect(resolveSection("phone")).toBe("connections");
-    expect(resolveSection("models")).toBe("models");
+  it("a section id resolves to itself; an id that is no section or anchor resolves to nothing (Settings opens General)", () => {
+    for (const { id } of SETTINGS_SECTIONS) expect(resolveSection(id)).toBe(id);
     expect(resolveSection("nonsense")).toBeUndefined();
-  });
-
-  it("no field kept a pre-0.1.55 section name", () => {
-    const OLD = new Set(Object.keys(LEGACY_SECTION));
-    for (const [field, home] of Object.entries(FIELD_HOMES)) {
-      expect(OLD.has(home), `${field} still points at "${home}"`).toBe(false);
-    }
+    expect(resolveSection(undefined)).toBeUndefined();
   });
 });
 

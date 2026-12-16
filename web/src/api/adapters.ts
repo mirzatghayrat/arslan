@@ -446,8 +446,6 @@ const TOOL_LABEL_KEYS: Record<string, string> = {
 function stepLabel(step: RunStepDto, t: TranslateFn): string {
   const spawn = (step.ref.spawn_name as string) ?? "";
   switch (step.kind) {
-    case "route":
-      return t("replay.step_route", { spawn }).trim();
     case "dispatch":
       return t("replay.step_dispatch", { spawn }).trim();
     case "tool_call": {

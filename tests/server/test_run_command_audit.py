@@ -28,11 +28,10 @@ async def memdb(monkeypatch):
 async def test_run_command_execution_recorded_as_runstep(memdb):
     rec = await run_recorder.RunRecorder.start(
         conversation_id="c1", spawn_name="Mermer",
-        user_message="run the tests", route_ms=40,
+        user_message="run the tests",
     )
     tee = rec.tee(lambda e: None)
 
-    tee({"type": "routing", "spawn_id": 1, "spawn_name": "Mermer"})
     tee({"type": "stream_start", "source": "spawn", "spawn_id": 1})
     tee({"type": "tool_call", "tool": "run_command",
          "args_summary": "{\"command\":\"pytest -q\"}"})
@@ -62,11 +61,10 @@ async def test_run_command_execution_recorded_as_runstep(memdb):
 async def test_failed_run_command_recorded_with_ok_false(memdb):
     rec = await run_recorder.RunRecorder.start(
         conversation_id="c1", spawn_name="Mermer",
-        user_message="run the build", route_ms=0,
+        user_message="run the build",
     )
     tee = rec.tee(lambda e: None)
 
-    tee({"type": "routing", "spawn_id": 1, "spawn_name": "Mermer"})
     tee({"type": "stream_start", "source": "spawn", "spawn_id": 1})
     tee({"type": "tool_call", "tool": "run_command",
          "args_summary": "{\"command\":\"make build\"}"})

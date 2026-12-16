@@ -111,6 +111,8 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   const lines = useMemo(() => (loaded?.kind === "text" ? loaded.text.split("\n") : []), [loaded]);
+  /** An HTML page (a file's, or a document turned into one) is drawn in a frame that fills the pane. */
+  const framed = !error && ((loaded?.kind === "text" && kind === "html" && mode === "rendered") || loaded?.kind === "html");
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="reader" data-kind={kind}>
@@ -141,7 +143,8 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
           onClick={() => void download()}><Download size={15} /></button>}
       </div>
       {note && <div role="status" className="px-3 pt-1 text-[11px] text-subtle-foreground">{note}</div>}
-      <div className="min-h-0 flex-1 overflow-auto p-3">
+      {/* An HTML page fills the pane's height: the content area turns into a column and the frame takes what is left. */}
+      <div className={`min-h-0 flex-1 overflow-auto p-3 ${framed ? "flex flex-col" : ""}`} data-testid="reader-content">
         {error && <p role="alert" className="text-[13px] text-muted-foreground" data-testid="reader-error">{t(error)}</p>}
         {!error && !loaded && <p role="status" className="text-[13px] text-subtle-foreground">{t("workbench.loading")}</p>}
         {loaded?.kind === "text" && kind === "markdown" && mode === "rendered" && (
@@ -149,8 +152,8 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
         {loaded?.kind === "text" && kind === "html" && mode === "rendered" && (<>
           {/* 🔒 sandbox="" — no scripts, no same-origin: a file's HTML can never reach Arslan's page.
               IMG1: the CSP meta first, so it loads nothing from the web either. */}
-          <iframe title={name} sandbox="" srcDoc={withFrameCsp(loaded.text)} className="h-[70vh] w-full rounded-lg border border-border bg-white" data-testid="reader-html" />
-          {path && <button type="button" onClick={() => void filesApi.open(path)} className="mt-2 text-[12px] text-subtle-foreground hover:text-foreground">
+          <iframe title={name} sandbox="" srcDoc={withFrameCsp(loaded.text)} className="min-h-0 w-full flex-1 rounded-lg border border-border bg-white" data-testid="reader-html" />
+          {path && <button type="button" onClick={() => void filesApi.open(path)} className="mt-2 shrink-0 self-start text-[12px] text-subtle-foreground hover:text-foreground">
             {t("workbench.openInBrowser")}</button>}
         </>)}
         {loaded?.kind === "text" && !(mode === "rendered" && (kind === "markdown" || kind === "html")) && (<>
@@ -163,7 +166,7 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
           {loaded.cut && <p className="mt-2 text-[11.5px] text-subtle-foreground">{t("workbench.textCut")}</p>}
         </>)}
         {loaded?.kind === "html" && <iframe title={name} sandbox="" srcDoc={withFrameCsp(loaded.html)}
-          className="h-[70vh] w-full rounded-lg border border-border bg-white" data-testid="reader-doc" />}
+          className="min-h-0 w-full flex-1 rounded-lg border border-border bg-white" data-testid="reader-doc" />}
         {loaded?.kind === "table" && (() => {
           const s = loaded.sheets[sheet] ?? loaded.sheets[0];
           if (!s) return null;

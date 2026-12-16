@@ -64,12 +64,11 @@ def _said(event: dict) -> dict:
 
 
 class RunRecorder:
-    def __init__(self, run_id: int, started_at: datetime, route_ms: int | None,
+    def __init__(self, run_id: int, started_at: datetime,
                  spawn_name: str | None = None, continuation: bool = False, kind: str = "live",
                  memory_snapshot_token: tuple[str, int] | None = None) -> None:
         self.run_id = run_id
         self.started_at = started_at
-        self.route_ms = route_ms
         self.spawn_name = spawn_name
         self.continuation = continuation
         self.kind = kind
@@ -95,7 +94,6 @@ class RunRecorder:
         conversation_id: str,
         spawn_name: str | None,
         user_message: str,
-        route_ms: int | None = None,
         continuation: bool = False,
         kind: str = "live",
         has_images: bool = False,
@@ -140,7 +138,7 @@ class RunRecorder:
         from server.services.task_service import current as current_task
         if current_task() is not None:
             await current_task().link_run(run_id)
-        return cls(run_id, started, route_ms, spawn_name, continuation, kind, snapshot_token)
+        return cls(run_id, started, spawn_name, continuation, kind, snapshot_token)
 
     def tee(self, emit: Callable[[dict], None]) -> Callable[[dict], None]:
         def _emit(ev: dict) -> None:
@@ -232,10 +230,7 @@ class RunRecorder:
 
         for idx, (ts, ev) in enumerate(self._events):
             t = ev.get("type")
-            if t == "routing":
-                add("route", {"spawn_name": ev.get("spawn_name")}, {},
-                    self.started_at, ts, idx, duration_ms=self.route_ms)
-            elif t == "stream_start" and ev.get("source") in {"spawn", "arslan"}:
+            if t == "stream_start" and ev.get("source") in {"spawn", "arslan"}:
                 dispatch_start = ts
                 dispatch_start_order = idx
             elif t == "note":

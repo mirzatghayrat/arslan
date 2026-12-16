@@ -13,8 +13,7 @@ const scored: RunDetailDto = {
     system_prompt: null, injected_kb: null, injected_kb_sources: null,
     final_output: null },
   steps: [
-    { seq: 0, kind: "route", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 80 },
-    { seq: 1, kind: "dispatch", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 1200 },
+    { seq: 0, kind: "dispatch", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 1200 },
   ],
 };
 
@@ -23,7 +22,7 @@ const scoredWithTool: RunDetailDto = {
   steps: [
     ...scored.steps,
     {
-      seq: 2,
+      seq: 1,
       kind: "tool_call",
       ref: { tool: "web_search", ok: true },
       detail: { args_summary: '{"query":"OKX"}', summary: "5 results" },
@@ -35,16 +34,15 @@ const scoredWithTool: RunDetailDto = {
 const scoredWithBreakdown: RunDetailDto = {
   ...scored,
   steps: [
-    { seq: 0, kind: "route", ref: {}, detail: {}, duration_ms: 20 },
     {
-      seq: 1,
+      seq: 0,
       kind: "tool_call",
       ref: { tool: "web_search", ok: true },
       detail: { args_summary: '{"query":"OKX"}', summary: "8 results" },
       duration_ms: 1200,
     },
     {
-      seq: 2,
+      seq: 1,
       kind: "dispatch",
       ref: {},
       detail: { output_preview: "半导体 2025 调研…" },
@@ -252,7 +250,7 @@ describe("RunReplay", () => {
     const withWaterfall: RunDetailDto = {
       ...scored,
       steps: [
-        { seq: 0, kind: "route", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 100 },
+        { seq: 0, kind: "tool_call", ref: { tool: "web_search", ok: true }, detail: {}, duration_ms: 100 },
         { seq: 1, kind: "tool_call", ref: { tool: "web_search", ok: false }, detail: {}, duration_ms: 0 },
         { seq: 2, kind: "dispatch", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 300 },
       ],

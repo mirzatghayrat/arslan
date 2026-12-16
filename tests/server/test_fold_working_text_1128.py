@@ -115,7 +115,7 @@ def narrations(log: list[dict]) -> list:
     """Each recorded tool step's narration, as the run record keeps it for the step list after a reload."""
     from datetime import datetime, timedelta
     from server.services.run_recorder import RunRecorder
-    rec = RunRecorder(run_id=1, started_at=datetime(2026, 12, 13, 12), route_ms=None, spawn_name="Arslan", kind="host")
+    rec = RunRecorder(run_id=1, started_at=datetime(2026, 12, 13, 12), spawn_name="Arslan", kind="host")
     rec._events = [(datetime(2026, 12, 13, 12) + timedelta(seconds=i), e)
                    for i, e in enumerate(e for e in log if e["type"] != "stream_chunk")]
     steps = rec._derive_steps("answer")

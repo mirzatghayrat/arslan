@@ -46,7 +46,7 @@ _STRICT = {"type": "object", "properties": {"tag": {"type": "string"}}, "require
 async def _run(monkeypatch, *replies, tools=None):
     tools = tools or {"read_file": _Tool(), "list_dir": _Tool(), "fixture_write": _Tool()}
     frames: list[dict] = []
-    recorder = RunRecorder(run_id=1, started_at=datetime(2026, 12, 2), route_ms=None)
+    recorder = RunRecorder(run_id=1, started_at=datetime(2026, 12, 2))
     with run_trace.collecting():
         for key, executor in tools.items():
             monkeypatch.setitem(tool_loop.EXECUTORS, key, executor)

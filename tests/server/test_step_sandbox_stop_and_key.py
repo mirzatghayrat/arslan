@@ -19,7 +19,7 @@ STOPPED = {"ok": False, "exit_code": 1, "sandbox": "workspace", "sandbox_denied"
 
 
 def _recorder(events):
-    rec = RunRecorder(run_id=1, started_at=datetime(2026, 12, 13, 12), route_ms=None, spawn_name="Arslan", kind="host")
+    rec = RunRecorder(run_id=1, started_at=datetime(2026, 12, 13, 12), spawn_name="Arslan", kind="host")
     t = datetime(2026, 12, 13, 12)
     rec._events = [(t + timedelta(seconds=i), ev) for i, ev in enumerate(events)]
     return rec

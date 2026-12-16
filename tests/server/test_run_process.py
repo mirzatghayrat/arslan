@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _recorder(events):
-    rec = RunRecorder(run_id=1, started_at=datetime(2026, 10, 9, 12), route_ms=None, spawn_name="Arslan", kind="host")
+    rec = RunRecorder(run_id=1, started_at=datetime(2026, 10, 9, 12), spawn_name="Arslan", kind="host")
     t = datetime(2026, 10, 9, 12)
     rec._events = [(t + timedelta(seconds=i), ev) for i, ev in enumerate(events)]
     return rec

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { proactiveApi, type ProactiveItem } from "../../api/proactive";
-import { hasRow } from "../../lib/proactive";
+import { isOpen } from "../../lib/proactive";
 import NotDoneList from "../proactive/NotDoneList";
 import { ReminderCard, useReminderActions } from "../proactive/reminders";
 import { Notice } from "../kit";
@@ -22,8 +22,9 @@ export function AwayEntries({ conversationId }: { conversationId: string }) {
     className="mx-auto w-full max-w-3xl rounded-xl border border-border bg-surface p-4" />;
 }
 
-/** A job that stopped here: its card sits in the conversation with 「接着做」/「先放着」/「不用了」 (the shared reminder card). A card set
- *  aside or handled stays on its row with its state (Q7), so nothing about it needs a list of its own. */
+/** A job that stopped here: its card sits at the end of the conversation with 「接着做」/「先放着」/「不用了」 (the shared reminder card)
+ *  while it still waits for an answer. Once it is started, set aside or dismissed it is no longer drawn here: it would otherwise
+ *  follow every new message down for days. A card set aside comes back here when it wakes (the server makes it new again). */
 export function StoppedJobCards({ conversationId, onOpenConversation, onOpenModelSettings }: {
   conversationId: string;
   /** `created` is true when the app must first make a conversation with this id for the job to report into. */
@@ -38,8 +39,8 @@ export function StoppedJobCards({ conversationId, onOpenConversation, onOpenMode
   const load = useCallback(async () => {
     try {
       const body = await proactiveApi.items("all", { conversationId, kind: "job_followup" });
-      // Q7: a card set aside stays while it is set aside, a handled one for a job reminder's 7 days, an expired one goes.
-      if (alive.current) setItems(body.items.filter((item) => hasRow(item)).sort((a, b) => a.id - b.id));   // oldest first, as the conversation reads
+      // Only what still waits for the user (new or seen); handled, set-aside and expired ones are not drawn.
+      if (alive.current) setItems(body.items.filter((item) => isOpen(item)).sort((a, b) => a.id - b.id));   // oldest first, as the conversation reads
     } catch { /* an older server has no such filter: the conversation still works */ }
   }, [conversationId]);
   useEffect(() => {

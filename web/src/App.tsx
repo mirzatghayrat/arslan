@@ -34,8 +34,6 @@ import ActivityView from './components/ActivityView';
 import MemorySection from './components/companion/MemorySection';
 import ProjectsSection from './components/companion/ProjectsSection';
 import { projectsApi } from './api/projects';
-import ConversationControls from './components/companion/ConversationControls';
-import TaskPanel from './components/companion/TaskPanel';
 import { companionApi, type Project } from './api/companion';
 import { useActivityStore } from './stores/activityStore';
 import { OPEN_ACTIVITY_RUN_EVENT } from './components/reply/ReplyFooter';
@@ -214,7 +212,6 @@ export default function App() {
   const arslanItems = useArslanStore((s) => s.items);
   const dockTaskFrame = useArslanStore((s) => s.taskState);
   const arslanStreaming = useArslanStore((s) => s.streaming);
-  const arslanRunning = useArslanStore((s) => s.thinking || s.streaming || s.pending || s.activeRunId != null);
   const arslanStreamingText = useStreamingText();
   const arslanStreamingDrafts = useArslanStore((s) => s.streamingDrafts);
 
@@ -697,17 +694,9 @@ export default function App() {
                 layout shift (decision A). */}
             <div className="flex flex-1 items-center gap-2 min-w-0">
               {activeSection === 'arslan' ? (
-                /* 0.1.42: one header row — title · project (opens project and memory settings) · a status chip only
-                   for work that needs a look. v0.1.64: the title is first and renames the conversation on click, and
-                   the chips give way by the header's own width (ConversationHeader). */
+                /* The conversation's line: the status dot and the title, which renames the conversation on click. */
                 <ConversationHeader title={threadDisplayTitle(activeThread, t)}
-                  onRename={activeThread && !activeThread.temporary ? title => renameConversation(activeThread.id, title) : undefined}>
-                  <ConversationControls compact key={`context:${activeThreadId}`} conversationId={activeThreadId} running={arslanRunning} empty={orchestratorChatHistory.length === 0}
-                    onChanged={context => setThreads(prev => prev.map(thread => thread.id === context.conversation_id && thread.temporary !== context.temporary
-                      ? { ...thread, temporary: context.temporary, ...(context.temporary ? { title: t('companion.temporary') } : {}) } : thread))} />
-                  {!activeThread?.temporary && <TaskPanel compact key={`task:${activeThreadId}`} conversationId={activeThreadId}
-                    onResume={task => { useArslanStore.getState().clearError(); wsSend({ type: 'resume_task', task_id: task.spec.id, expected_version: task.version }); }} />}
-                </ConversationHeader>
+                  onRename={activeThread && !activeThread.temporary ? title => renameConversation(activeThread.id, title) : undefined} />
               ) : (
                 /* 🔴 The bar itself must stay on EVERY section — it carries
                    data-tauri-drag-region, and v0.1.7 shipped with it only on

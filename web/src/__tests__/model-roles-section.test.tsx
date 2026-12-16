@@ -194,7 +194,6 @@ describe("locale coverage", () => {
       "slotFallbackNoConfigs",
       "modelRolesEmbeddingPointer",
       "modelRolesLede",
-      "slotUnset",
       "slotGoToProviders",
       "navModelRoles",
       "modelRolesResetNotice",
@@ -225,10 +224,10 @@ describe("locale coverage", () => {
 
 
 describe("the section is wired into Settings", () => {
-  it("lives on the Models page, and the old id still lands there", async () => {
+  it("lives on the Models page", async () => {
     const { SETTINGS_SECTIONS, resolveSection } = await import("../components/settings/sectionRegistry");
     expect(SETTINGS_SECTIONS.some((s) => s.id === "models")).toBe(true);
-    expect(resolveSection("modelroles")).toBe("models");
+    expect(resolveSection("models")).toBe("models");
   });
 
   it("gives every slot a home in FIELD_HOMES", async () => {
