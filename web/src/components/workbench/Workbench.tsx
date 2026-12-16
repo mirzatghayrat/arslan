@@ -9,7 +9,7 @@ import { useDividerDrag } from "../../hooks/useDividerDrag";
 import { OPEN_ARTIFACT, validArtifact } from "../../lib/workDock";
 import { useArslanStore } from "../../stores/arslanStore";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { MAX_WIDTH, READER_WIDTH, isSideTab, useWorkbench, type FixedTab, type SideTab } from "../../stores/workbenchStore";
+import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, useWorkbench, type FixedTab, type SideTab } from "../../stores/workbenchStore";
 import { toast } from "../kit";
 import SideChatTab from "./SideChatTab";
 import { sideName } from "./SideChatsList";
@@ -35,16 +35,17 @@ export const MIN_CONVERSATION_WIDTH = 480;
 
 /**
  * Issue 1374: maximum workbench width inside its shared flex container (`window - sidebar`),
- * ensuring the conversation column keeps at least `MIN_CONVERSATION_WIDTH` px.
+ * ensuring the conversation column keeps at least `MIN_CONVERSATION_WIDTH` px while never
+ * shrinking the workbench below `MIN_WIDTH` (320px).
  * Returns `MAX_WIDTH` when unmeasured (`containerWidth <= 0`, e.g. jsdom).
  */
 export function maxWorkbenchWidth(containerWidth: number): number {
   if (containerWidth <= 0) return MAX_WIDTH;
-  return Math.max(0, Math.min(MAX_WIDTH, containerWidth - MIN_CONVERSATION_WIDTH));
+  return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, containerWidth - MIN_CONVERSATION_WIDTH));
 }
 
 export function clampWorkbenchWidth(desiredWidth: number, containerWidth: number): number {
-  return Math.min(desiredWidth, maxWorkbenchWidth(containerWidth));
+  return Math.max(MIN_WIDTH, Math.min(desiredWidth, maxWorkbenchWidth(containerWidth)));
 }
 
 function MoreMenu({ onClose }: { onClose: () => void }) {

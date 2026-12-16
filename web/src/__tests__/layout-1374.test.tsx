@@ -20,7 +20,7 @@ import Workbench, {
   clampWorkbenchWidth,
   maxWorkbenchWidth,
 } from '../components/workbench/Workbench';
-import { MAX_WIDTH, useWorkbench } from '../stores/workbenchStore';
+import { MAX_WIDTH, MIN_WIDTH, useWorkbench } from '../stores/workbenchStore';
 import type { Message } from '../types';
 import type { ProviderConfig } from '../api/client.types';
 
@@ -204,18 +204,22 @@ describe('#1374 bug 3: workbench panel clamping and container-query composer', (
     useWorkbench.setState({ open: true, tab: 'overview', reader: null, width: 640, expanded: false });
   });
 
-  it('clamps panel width so window - sidebar - panel >= MIN_CONVERSATION_WIDTH', () => {
+  it('clamps panel width so window - sidebar - panel >= MIN_CONVERSATION_WIDTH while never dropping below MIN_WIDTH', () => {
     expect(MIN_CONVERSATION_WIDTH).toBe(480);
+    expect(MIN_WIDTH).toBe(320);
     expect(maxWorkbenchWidth(0)).toBe(MAX_WIDTH);
     expect(maxWorkbenchWidth(1400)).toBe(MAX_WIDTH);
     expect(maxWorkbenchWidth(900)).toBe(420);
     expect(clampWorkbenchWidth(640, 900)).toBe(420);
     expect(900 - clampWorkbenchWidth(640, 900)).toBeGreaterThanOrEqual(MIN_CONVERSATION_WIDTH);
-    expect(clampWorkbenchWidth(360, 650)).toBe(170);
-    expect(650 - clampWorkbenchWidth(360, 650)).toBe(MIN_CONVERSATION_WIDTH);
+    // P2 review: never render the workbench narrower than MIN_WIDTH (320px), even in a 700px container.
+    expect(maxWorkbenchWidth(700)).toBe(MIN_WIDTH);
+    expect(clampWorkbenchWidth(640, 700)).toBeGreaterThanOrEqual(MIN_WIDTH);
+    expect(clampWorkbenchWidth(380, 700)).toBe(MIN_WIDTH);
+    expect(clampWorkbenchWidth(200, 700)).toBe(MIN_WIDTH);
   });
 
-  it('clamps rendered Workbench width to its container and re-clamps on window resize', () => {
+  it('clamps rendered Workbench width to its container and re-clamps on window resize without dropping below MIN_WIDTH', () => {
     let parentWidth = 900;
     const { container } = render(
       <div data-testid="split-host">
@@ -232,12 +236,20 @@ describe('#1374 bug 3: workbench panel clamping and container-query composer', (
     expect(aside.style.width).toBe('420px');
     expect(aside.style.maxWidth).toBe('420px');
 
-    parentWidth = 760;
+    parentWidth = 840;
     act(() => {
       window.dispatchEvent(new Event('resize'));
     });
-    expect(aside.style.width).toBe('280px');
-    expect(aside.style.maxWidth).toBe('280px');
+    expect(aside.style.width).toBe('360px');
+    expect(aside.style.maxWidth).toBe('360px');
+
+    parentWidth = 700;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(Number.parseInt(aside.style.width, 10)).toBeGreaterThanOrEqual(MIN_WIDTH);
+    expect(aside.style.width).toBe('320px');
+    expect(aside.style.maxWidth).toBe('320px');
   });
 
   it('marks the conversation column as a @container and wraps composer tool rows', () => {
