@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Activity, Folder, Globe, LayoutList, Maximize2, Minimize2, MoreHorizontal, Plus, X, type LucideIcon } from "lucide-react";
 import { api } from "../../api/client";
@@ -9,7 +9,7 @@ import { useDividerDrag } from "../../hooks/useDividerDrag";
 import { OPEN_ARTIFACT, validArtifact } from "../../lib/workDock";
 import { useArslanStore } from "../../stores/arslanStore";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { MAX_WIDTH, READER_WIDTH, isSideTab, useWorkbench, type FixedTab, type SideTab } from "../../stores/workbenchStore";
+import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, useWorkbench, type FixedTab, type SideTab } from "../../stores/workbenchStore";
 import { toast } from "../kit";
 import SideChatTab from "./SideChatTab";
 import { sideName } from "./SideChatsList";
@@ -29,6 +29,24 @@ const EMPTY: never[] = [];
 const iconButton = "rounded-md p-1.5 text-muted-foreground hover:bg-foreground/5 disabled:opacity-40";
 const REFRESH_MS = 10_000;
 const JOBS_MS = 5_000;
+
+/** Issue 1374: minimum readable width preserved for the conversation column next to the workbench. */
+export const MIN_CONVERSATION_WIDTH = 480;
+
+/**
+ * Issue 1374: maximum workbench width inside its shared flex container (`window - sidebar`),
+ * ensuring the conversation column keeps at least `MIN_CONVERSATION_WIDTH` px while never
+ * shrinking the workbench below `MIN_WIDTH` (320px).
+ * Returns `MAX_WIDTH` when unmeasured (`containerWidth <= 0`, e.g. jsdom).
+ */
+export function maxWorkbenchWidth(containerWidth: number): number {
+  if (containerWidth <= 0) return MAX_WIDTH;
+  return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, containerWidth - MIN_CONVERSATION_WIDTH));
+}
+
+export function clampWorkbenchWidth(desiredWidth: number, containerWidth: number): number {
+  return Math.max(MIN_WIDTH, Math.min(desiredWidth, maxWorkbenchWidth(containerWidth)));
+}
 
 function MoreMenu({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
@@ -130,20 +148,50 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
   }, [conversationId, reader, closeReader]);
 
   const touched = useMemo(() => new Set(files.map((f) => f.title)), [files]);
-  const drag = useDividerDrag(open, (clientX) => setWidth(window.innerWidth - clientX));
+  const asideRef = useRef<HTMLElement>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const parent = asideRef.current?.parentElement;
+    if (!parent) return;
+    const measure = () => setContainerWidth(parent.clientWidth);
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(parent);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [open]);
+
+  const drag = useDividerDrag(open, (clientX) => {
+    const desired = window.innerWidth - clientX;
+    setWidth(containerWidth > 0 ? clampWorkbenchWidth(desired, containerWidth) : desired);
+  });
   if (!open) return null;
-  // DIFF1: two columns side by side need the panel's full width.
+  // DIFF1: two columns side by side need the panel's full width, still bounded so the
+  // conversation column keeps MIN_CONVERSATION_WIDTH (issue 1374).
   const shownWidth = reader?.kind === "diff" || reader?.kind === "repo-diff" || expanded ? MAX_WIDTH
     : reader ? Math.max(width, READER_WIDTH) : width;
+  const maxWidth = maxWorkbenchWidth(containerWidth);
+  const clampedWidth = clampWorkbenchWidth(shownWidth, containerWidth);
   const selected = (k: string) => shownTab === k && !reader;
   return (
-    <aside aria-label={t("workbench.toggle")} data-testid="workbench" style={{ width: shownWidth, maxWidth: "60vw" }}
+    <aside ref={asideRef} aria-label={t("workbench.toggle")} data-testid="workbench"
+      style={{ width: clampedWidth, maxWidth: containerWidth > 0 ? maxWidth : "60vw" }}
       className="relative z-20 flex h-full min-w-0 shrink-0 flex-col border-l border-border bg-sidebar">
       {/* WB1: the panel's 1 px border is the line; this 8 px strip is only the hit area. Hover darkens the
           line a little; only a keyboard focus shows a ring, so a mouse drag never leaves it lit. */}
       <div role="separator" aria-orientation="vertical" tabIndex={0} aria-label={t("dock.resize")}
         className="absolute -left-1 top-0 z-30 h-full w-2 cursor-col-resize touch-none outline-none after:absolute after:left-1 after:top-0 after:h-full after:w-px after:content-[''] hover:after:bg-border-strong focus-visible:ring-2 focus-visible:ring-ring"
-        onKeyDown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setWidth(width + (e.key === "ArrowLeft" ? 20 : -20)); } }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+            e.preventDefault();
+            const next = clampedWidth + (e.key === "ArrowLeft" ? 20 : -20);
+            setWidth(containerWidth > 0 ? clampWorkbenchWidth(next, containerWidth) : next);
+          }
+        }}
         {...drag} />
       <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
         <div role="tablist" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
