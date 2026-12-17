@@ -97,5 +97,49 @@
     "draft_file": null,
     "title": "0.1.59 beta",
     "summary": "Public prerelease before 0.1.59."
+  },
+  {
+    "version": "v0.1.66-beta.1",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-04T18:06:59Z",
+    "published_at_shanghai": "2026-12-05T02:06:59+08:00",
+    "tagged_commit": "5a8f5b175e4e6a5dabe5908af03ced5f7226acec",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.1",
+    "draft_file": "docs/releases/v0.1.66-beta.1.md",
+    "title": "0.1.66 beta: the sandbox is the boundary, clearer cards and steps, one memory",
+    "summary": "Public preview before 0.1.66, published without GitHub's prerelease mark, so 0.1.65 offered it as an update."
+  },
+  {
+    "version": "v0.1.66-beta.2",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-07T09:37:09Z",
+    "published_at_shanghai": "2026-12-07T17:37:09+08:00",
+    "tagged_commit": "d3f61502bb53507434e3ad5ec46dfb1b63e07d76",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.2",
+    "draft_file": "docs/releases/v0.1.66-beta.2.md",
+    "title": "0.1.66 beta: most of beta.1's Known issues fixed, your secrets and temp files kept to yourself",
+    "summary": "Public preview before 0.1.66, published without GitHub's prerelease mark, so 0.1.65 offered it as an update."
+  },
+  {
+    "version": "v0.1.66-beta.3",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-12T09:02:05Z",
+    "published_at_shanghai": "2026-12-12T17:02:05+08:00",
+    "tagged_commit": "f6619c7c6bcec1dfa96b53e91c075a13a4d31840",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.3",
+    "draft_file": "docs/releases/v0.1.66-beta.3.md",
+    "title": "0.1.66 beta: Claude Code's defaults: background commands, dev servers in the sandbox, fewer cards",
+    "summary": "Public preview before 0.1.66, published without GitHub's prerelease mark, so 0.1.65 offered it as an update."
+  },
+  {
+    "version": "v0.1.66-beta.4",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-13T03:47:44Z",
+    "published_at_shanghai": "2026-12-13T11:47:44+08:00",
+    "tagged_commit": "db0933c5ac5b3880cd4a1e79b7f6ba0f4db857f1",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.4",
+    "draft_file": "docs/releases/v0.1.66-beta.4.md",
+    "title": "0.1.66 beta: tool calling as Claude Code does it: file tools first, results and pictures kept across turns",
+    "summary": "Public preview before 0.1.66, published without GitHub's prerelease mark, so 0.1.65 offered it as an update."
   }
 ]
