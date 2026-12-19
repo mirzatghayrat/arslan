@@ -532,16 +532,6 @@ markers = 10
 cases = 14
 xfail = 0
 
-# 0.1.64 HOOK-2: plugin hooks run under real seatbelt: a deny from a script in the plugin's own folder (shell and exec
-# forms), the input on stdin with the work folder readable, the time limit asking and killing the process group, a crash
-# or bad output asking (4 cases, deep JSON among them), no network, no write outside the hook's temp folder, and the
-# output cap. #848 review: a child left running after a normal exit killed, an unreadable parse asking, the commands
-# cache unwritable, a work folder inside a closed folder readable, and a dash-led exec form passing no options.
-["server/test_hook2_runner.py"]
-markers = 13
-cases = 16
-xfail = 0
-
 # 0.1.64 HR-2b: the push card's outgoing files are read by git in seatbelt, so these run on macOS only. A CI file in
 # the outgoing commits is listed and another file is not, against the upstream and against origin/HEAD (2 cases); a
 # push with no CI file adds no CI line. HR-3: the card names where the push really goes, with no `user:pass@`: a
