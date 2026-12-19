@@ -31,6 +31,7 @@ import re
 import stat
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import NamedTuple
 
@@ -420,11 +421,47 @@ def _overlaps_protected(folder: Path, also=()) -> bool:
     """The folder is inside a path the sandbox keeps closed, or holds one: copying it would carry that path's files
     to where the run can read them. `also` (#1177 review, C): the user's closed folders that don't hold the working
     folder; the folder may not be, or be inside, one (one it holds is left out of the copy). By path, a first look:
-    `run` judges the held folder again by identity, and the copy every folder and file it reaches."""
+    `run` judges the held folder again by identity, and the copy every folder and file it reaches. A disk is listed with
+    its `.Trashes` whether or not it has one: a disk that has none holds no Trash, so a project at its root runs."""
     from server.services.sandbox_profile import is_trash, real
+
+    def no_trash_yet(path: Path) -> bool:
+        if path.name != ".Trashes":
+            return False
+        try:
+            os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return True
+        except OSError:
+            pass                    # can't be told: it counts as there
+        return False
+
     here = real(folder)
-    return is_trash(here) or any(here == p or p in here.parents or here in p.parents for p in map(real, _closed())) or \
-        any(here == p or p in here.parents for p in map(real, also))
+    if is_trash(here) or any(here == p or p in here.parents for p in map(real, [*_closed(), *also])):
+        return True
+    return any(here in real(p).parents and not no_trash_yet(p) for p in _closed())
+
+
+async def _off_loop(work, fd: int, *args):
+    """`work(own, *args)` in a thread, `own` a duplicate of `fd` that the thread closes. A run stopped while a disk
+    stalls closes `fd` at once and leaves the thread behind: with `fd` itself, the thread would go on to use, and
+    close, whatever file had been given that number since. Whoever takes `turn` first closes the duplicate: the thread,
+    or this call when it was stopped before the thread began."""
+    own = os.dup(fd)
+    turn = threading.Lock()
+
+    def run():
+        if not turn.acquire(blocking=False):
+            return None
+        try:
+            return work(own, *args)
+        finally:
+            os.close(own)
+    try:
+        return await asyncio.to_thread(run)
+    finally:
+        if turn.acquire(blocking=False):
+            os.close(own)
 
 
 # ── #1188: each run's own area, and its removal ─────────────────────────────────────────────────────────────────────
@@ -884,8 +921,8 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
     # working folder: that is the user's own folder there, reopened as run_command's is (0.1.59).
     top = Path(os.path.abspath(workspace if workspace is not None else folder))
     also = [p for p in map(real, closed) if not (p == top or p in top.parents)]
-    # Every check against the closed list is off the event loop: it names each mounted disk's Trash, and a stalled
-    # external disk must stall only this run, never the server
+    # The checks against the list that names each mounted disk's Trash are off the event loop: a stalled external disk
+    # must stall only this run. The user's own closed folders and the project folder are still resolved and opened on it.
     if await asyncio.to_thread(_overlaps_protected, here, also):
         return _refused("protected", PROTECTED)
     plan = await asyncio.to_thread(discover, here)      # #1177 review (P7): never on the event loop
@@ -921,14 +958,14 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
         return _refused("copy_failed", f"the folder could not be opened to copy: {exc}")
     try:
         try:
-            inside = await asyncio.to_thread(_inside_closed, root, also)
+            inside = await _off_loop(_inside_closed, root, also)
         except OSError as exc:
             return _refused("copy_failed", f"the folders above this one couldn't be checked ({exc.strerror or exc}): "
                                            "nothing was run")
         if inside:
             return _refused("protected", PROTECTED)
         # #1182 round 1 (P3-1): by identity too, whatever the spelling
-        held = held | await asyncio.to_thread(_holds_closed, root, closed)
+        held = held | await _off_loop(_holds_closed, root, closed)
         # #1188: the copy, the run's temp and its cache are in an area of its own in verify's root, which every other
         # profile closes; the area goes when the run has ended (`_cleanup`), and what can't go stays closed until the
         # next start's `sweep`.
@@ -940,8 +977,8 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
             copy = area / "project" / (folder.name or "project")
             try:
                 # #1182: whether the project is inside a closed folder (by identity), for its literal grant below
-                inside_any = await asyncio.to_thread(_inside_closed, root, closed)
-                await asyncio.to_thread(copy_project, here, copy, left_out=held, root=root, also=also)
+                inside_any = await _off_loop(_inside_closed, root, closed)
+                await _off_loop(lambda own: copy_project(here, copy, left_out=held, root=own, also=also), root)
             except TooBig as exc:
                 return _refused("too_big", f"this folder is too big to copy for a smoke test ({exc}): nothing was run")
             except Reached:

@@ -6,6 +6,7 @@ wrote that nothing was deleted and "the files are still there". Now a run_comman
 lists that folder before and after the command and reports what is new there: what the folder shows, not a guess.
 """
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,21 @@ async def test_no_move_report_when_nothing_was_moved_or_the_destination_is_not_k
     (work / "bin").mkdir()
     r = await run({"command": f"cd '{work}' && {command}"})
     assert "moved" not in r and "moved" not in r["summary"]
+
+
+async def test_the_closed_list_is_worked_out_off_the_event_loop(work, monkeypatch):
+    """The list names each mounted disk's Trash and the snapshot looks at it: on the event loop, a stalled external
+    disk froze every request the server had."""
+    from server.services import command_sandbox, move_report
+    on_the_loop = []
+    for module, name in ((command_sandbox, "closed_to_reads"), (move_report, "snapshot")):
+        def recorded(*args, _real=getattr(module, name), _name=name, **kw):
+            on_the_loop.append((_name, threading.current_thread() is threading.main_thread()))
+            return _real(*args, **kw)
+        monkeypatch.setattr(module, name, recorded)
+    (work / "bin").mkdir()
+    await run({"command": f"cd '{work}' && mv data.csv.bak bin/"})
+    assert sorted(on_the_loop) == [("closed_to_reads", False), ("snapshot", False)]
 
 
 async def test_many_items_are_listed_up_to_ten(work):

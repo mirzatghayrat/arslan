@@ -33,6 +33,7 @@ import asyncio
 import os
 import plistlib
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -296,6 +297,55 @@ async def test_outside_nothing_on_disk_is_looked_at_before_the_card(home, hands,
     answer["value"] = False
     result = await _open(f"~/Movies/{kind}", "Preview")
     assert result["code"] == "declined" and len(seen) == 1 and opener == [], result
+
+
+@pytest.fixture
+def disks(tmp_path, monkeypatch):
+    """A stand-in for `/Volumes`: a disk this process can't search, and one whose `.Trashes` is a link to itself."""
+    from server.services import sandbox_profile
+    volumes = (tmp_path / "Volumes").resolve()
+    (volumes / "Locked").mkdir(parents=True)
+    (volumes / "Loop").mkdir()
+    (volumes / "Loop" / ".Trashes").symlink_to(volumes / "Loop" / ".Trashes")
+    (volumes / "Locked" / "a.txt").write_text("x")
+    (volumes / "Locked").chmod(0)
+    if os.access(volumes / "Locked", os.X_OK):
+        (volumes / "Locked").chmod(0o755)
+        pytest.skip("this user can search any folder")
+    monkeypatch.setattr(sandbox_profile, "VOLUMES", volumes)
+    yield volumes
+    (volumes / "Locked").chmod(0o755)
+
+
+async def test_a_disk_that_can_t_be_looked_at_doesn_t_stop_other_files(home, hands, asks, in_job, opener, disks):
+    """#1373's max review, P2-2: every disk's Trash is listed now, and one that can't be checked raised out of the
+    call, so one such disk refused every file outside the readable folders."""
+    seen, _ = asks
+    result = await _open("~/Movies/clip.txt")
+    assert result["ok"] and len(seen) == 1 and len(opener) == 1, result
+
+
+@pytest.mark.parametrize("where", ["Locked/a.txt", "Locked/.Trashes/501/a.txt"])
+async def test_a_file_that_can_t_be_checked_is_refused_with_the_one_answer(home, hands, asks, in_job, opener, disks,
+                                                                           where):
+    """CONTROL: a path on such a disk, or in its Trash, is refused before any card."""
+    seen, _ = asks
+    result = await _open(disks / where)
+    assert result["code"] == "path_refused" and seen == [] and opener == [], result
+
+
+async def test_a_path_is_resolved_and_checked_off_the_event_loop(home, hands, asks, in_job, opener, monkeypatch):
+    """A path may be on an external disk that stalls: resolved on the event loop, it froze the whole server."""
+    from server.services import command_sandbox, workspace_paths
+    on_the_loop = []
+    for module, name in ((workspace_paths, "resolve_for_read"), (command_sandbox, "closed_to_reads"),
+                         (workspace_paths, "_within")):
+        def recorded(*args, _real=getattr(module, name), _name=name, **kw):
+            on_the_loop.append((_name, threading.current_thread() is threading.main_thread()))
+            return _real(*args, **kw)
+        monkeypatch.setattr(module, name, recorded)
+    assert (await _open("~/Movies/clip.txt"))["ok"]
+    assert set(on_the_loop) == {("resolve_for_read", False), ("closed_to_reads", False), ("_within", False)}
 
 
 async def test_an_outside_yes_promises_nothing_beyond_this_open(home, hands, asks, in_job, opener):

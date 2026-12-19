@@ -218,6 +218,27 @@ def test_verify_refuses_a_disk_root_that_holds_its_trashes(home, monkeypatch):
     assert not project_verify._overlaps_protected(home / "Projects" / "app")          # CONTROL
 
 
+def test_verify_runs_at_the_root_of_a_disk_with_no_trash(home, tmp_path, monkeypatch):
+    """#1373's max review, P2-3: a disk is listed with its `.Trashes` whether or not it has one. A disk with none (a
+    network share, a fresh disk image) holds no Trash, so a project at its root runs; one whose Trash can't be looked
+    at counts as having one."""
+    from server.services import project_verify
+    volumes = (tmp_path / "Volumes").resolve()
+    (volumes / "Fresh").mkdir(parents=True)
+    (volumes / "Used" / ".Trashes").mkdir(parents=True)
+    (volumes / "Locked").mkdir()
+    monkeypatch.setattr(sandbox_profile, "VOLUMES", volumes)
+    assert not project_verify._overlaps_protected(volumes / "Fresh")
+    assert project_verify._overlaps_protected(volumes / "Used")
+    assert project_verify._overlaps_protected(volumes / "Fresh" / ".Trashes" / "501")       # by name, there or not
+    (volumes / "Locked").chmod(0)
+    try:
+        if not os.access(volumes / "Locked", os.X_OK):
+            assert project_verify._overlaps_protected(volumes / "Locked")
+    finally:
+        (volumes / "Locked").chmod(0o755)
+
+
 def test_trash_paths_lists_the_boot_disk_and_each_mounted_disk(home, tmp_path):
     """The review's M4/M5: `trash_paths` lists the home folder's Trash, the boot disk's `.Trashes` and each mounted
     disk's (a stand-in for `/Volumes`); a disk without one yet is listed too, by name, since the disk itself is never

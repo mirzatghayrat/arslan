@@ -29,6 +29,7 @@ What every profile relies on:
 """
 from __future__ import annotations
 
+import errno
 import os
 import re
 from collections.abc import Callable, Iterable
@@ -238,14 +239,16 @@ def _disk_trashes(volumes: Path) -> list[Path]:
     """`<disk>/.Trashes` for each entry in `volumes`, by name only: the entries are read from `volumes` itself (a
     folder on the boot disk) and nothing on a mounted disk is looked at, so a disk that stalls (a slow USB disk being
     written to) can't stall the caller, which may be on the event loop. Before, `volumes.glob("*/.Trashes")` stat'ed
-    each disk's `.Trashes` and `real` resolved it there: one stalled disk froze the whole server for minutes. A path
-    listed that isn't there is harmless (nothing is under it to refuse). An entry that is a link (`Macintosh HD` to
+    each disk's `.Trashes` and `real` resolved it there: one stalled disk froze the whole server for minutes. So a
+    disk with no Trash yet is listed too: a caller that refuses a folder for holding a listed path checks that the path
+    is there (`project_verify._overlaps_protected`). An error other than "not there" or "not allowed" is raised, as
+    `glob` raised it: the list would otherwise lose every disk's Trash without a word. An entry that is a link (`Macintosh HD` to
     `/`) is read as a link on the boot disk (its kind comes with the folder's entry, and `readlink` reads the link,
     not what it names), and the folder it names is listed too, spelt from the link's text, never resolved."""
     try:
         with os.scandir(volumes) as found:
             entries = sorted((entry.name, entry.is_symlink()) for entry in found)
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
         return []
     out = []
     for name, link in entries:
@@ -268,6 +271,20 @@ def trash_paths(home: Path | None = None, *, volumes: Path | None = None) -> lis
     boot = Path("/.Trashes")
     disks = _disk_trashes(VOLUMES if volumes is None else volumes)
     return list(dict.fromkeys([spelt, real(spelt), boot, real(boot), *disks]))
+
+
+def unreachable_trash(path: Path) -> bool:
+    """A listed `.Trashes` that isn't there, or that this process may not reach (a disk it can't search, a link loop).
+    No path leads into one, and a path that names one is a Trash by name (`is_trash`), so a caller that compares by
+    identity leaves it out, as the list itself did while it was read with `glob`. Any other error is False: the caller
+    looks, and refuses what it can't check. Looks at the disk: never on the event loop."""
+    if path.name != ".Trashes":
+        return False
+    try:
+        os.stat(path)
+    except OSError as exc:
+        return isinstance(exc, (FileNotFoundError, NotADirectoryError, PermissionError)) or exc.errno == errno.ELOOP
+    return False
 
 
 def is_trash(path: Path) -> bool:
