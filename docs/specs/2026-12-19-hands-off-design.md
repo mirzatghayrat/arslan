@@ -224,7 +224,7 @@ work); making browser tools resident (one `find_tools` call, 11 ms in the run).
 
 | # | Question | Recommendation | What it exposes |
 |---|---|---|---|
-| D1 | In Full access with the sandbox off, run commands the reader can't parse without a card? | Yes | A script could contain something that runs later (a LaunchAgent, a git hook) unseen; undo does not cover that. Nor does it cover a leak: a command that reads a secret and sends it out (14.3, point 1) |
+| D1 | In Full access with the sandbox off, run commands the reader can't parse without a card? | Yes | A script could contain something that runs later (a LaunchAgent, a git hook) unseen; undo does not cover that. Nor does it cover a delete outside the working folder, or a leak: a command that reads a secret and sends it out (14.3, point 1). Commands with `$` or backticks still get a card under the owner's delete rule of 2026-12-12, so in the run of 2.1 this lets through one of the three such commands; the rest waits for the sandbox or the classifier (W7) |
 | D2 | With the sandbox off, should "Ask only when risky" ask only for risky steps? | Yes | Ordinary commands then run outside any sandbox without a card in that mode too |
 | D3 | May one yes cover an MCP tool for the rest of the conversation? | Yes | A later call of the same tool with different arguments is not shown, including a tool that really deletes something |
 | D4 | Default spend cap per task | $10; stops at the cap as today (the pause-and-ask half is dropped, see 6.4 #7) | A runaway task can spend up to the cap before it stops; one reply can pass it by up to about $2.56 (6.4 #4) |
