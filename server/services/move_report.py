@@ -131,7 +131,9 @@ def _identity(fd: int) -> tuple[int, int]:
 
 
 def denied_identities(denied) -> frozenset:
-    """(device, inode) of each denied folder that is there; one that isn't can't be reached either."""
+    """(device, inode) of each denied folder that is there; one that isn't can't be reached either. One that answers
+    with any other error (a dead disk's `.Trashes`) is left out too: failing here would stop every command that moves
+    files while that disk is mounted. `_closed` still compares the spelling."""
     out = set()
     for path in denied:
         try:
@@ -187,10 +189,13 @@ def _identities(move: Move, root: Path) -> set[tuple[int, int]]:
 
 
 def _closed(folder: Path, denied) -> bool:
+    from server.services.sandbox_profile import unreachable_trash
     for path in denied:
         try:
             closed = Path(path).resolve()
         except (OSError, RuntimeError):
+            if unreachable_trash(Path(path)):    # a disk's `.Trashes` that links to itself: no folder is in it
+                continue
             return True                          # can't tell: treat it as closed
         if folder == closed or closed in folder.parents:
             return True

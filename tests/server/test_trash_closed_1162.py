@@ -218,6 +218,16 @@ def test_verify_refuses_a_disk_root_that_holds_its_trashes(home, monkeypatch):
     assert not project_verify._overlaps_protected(home / "Projects" / "app")          # CONTROL
 
 
+def test_verify_refuses_a_folder_holding_a_closed_one_that_isnt_there_yet(home, monkeypatch):
+    """Only a disk's Trash must be there to count as held, never another closed folder."""
+    from server.services import project_verify
+    project = home / "Projects" / "holds"
+    project.mkdir(parents=True)
+    assert not project_verify._overlaps_protected(project)                             # CONTROL
+    monkeypatch.setattr(command_sandbox, "default_protected", lambda: [project / "later"])
+    assert project_verify._overlaps_protected(project)
+
+
 def test_verify_runs_at_the_root_of_a_disk_with_no_trash(home, tmp_path, monkeypatch):
     """#1373's max review, P2-3: a disk is listed with its `.Trashes` whether or not it has one. A disk with none (a
     network share, a fresh disk image) holds no Trash, so a project at its root runs; one whose Trash can't be looked
@@ -301,6 +311,23 @@ def test_the_move_summary_never_lists_what_reached_the_trash(home):
     shown = move_report.snapshot("mv a.txt .Trash/", home, denied=[])      # CONTROL: without it, the Trash is listed
     (home / ".Trash" / "b.txt").write_text("y")
     assert "b.txt" in move_report.report(shown)
+
+
+def test_a_trash_that_links_to_itself_doesnt_silence_the_move_summary(home, tmp_path, monkeypatch):
+    """#1373's max review, round 2: every disk's `.Trashes` is listed now, and one that can't be resolved counted as
+    closing every folder, so no `mv` was reported while that disk was mounted."""
+    from server.services import move_report
+    disk = (tmp_path / "Volumes").resolve() / "Loop"
+    disk.mkdir(parents=True)
+    (disk / ".Trashes").symlink_to(disk / ".Trashes")
+    monkeypatch.setattr(sandbox_profile, "VOLUMES", disk.parent)
+    (home / "bin").mkdir()
+    before = move_report.snapshot("mv a.txt bin/", home, denied=command_sandbox.closed_to_reads([]))
+    (home / "bin" / "a.txt").write_text("x")
+    assert "a.txt" in move_report.report(before)
+    loop = home / "loop"                                       # CONTROL: any other closed folder that can't be told
+    loop.symlink_to(loop)
+    assert move_report.snapshot("mv a.txt bin/", home, denied=[loop])["moves"] == []
 
 
 # ── every server-side user of the closed list (the audit's sweep) ────────────────────────────────────────────────────

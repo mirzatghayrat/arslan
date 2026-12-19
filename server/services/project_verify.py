@@ -180,7 +180,9 @@ _ABOVE = (getattr(os, "O_SEARCH", 0) or os.O_RDONLY) | os.O_DIRECTORY | os.O_NOF
 
 
 def _identities(paths) -> frozenset[tuple[int, int]]:
-    """(device, inode) of each folder that is there; one that isn't can't be reached either."""
+    """(device, inode) of each folder that is there; one that isn't can't be reached either. One that answers with any
+    other error (a dead disk's `.Trashes`) is left out too: failing here would stop every verify while that disk is
+    mounted. A Trash is still refused by name (`is_trash`)."""
     out = set()
     for path in paths:
         try:
@@ -959,13 +961,13 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
     try:
         try:
             inside = await _off_loop(_inside_closed, root, also)
+            # #1182 round 1 (P3-1): by identity too, whatever the spelling
+            held = held | await _off_loop(_holds_closed, root, closed)
         except OSError as exc:
             return _refused("copy_failed", f"the folders above this one couldn't be checked ({exc.strerror or exc}): "
                                            "nothing was run")
         if inside:
             return _refused("protected", PROTECTED)
-        # #1182 round 1 (P3-1): by identity too, whatever the spelling
-        held = held | await _off_loop(_holds_closed, root, closed)
         # #1188: the copy, the run's temp and its cache are in an area of its own in verify's root, which every other
         # profile closes; the area goes when the run has ended (`_cleanup`), and what can't go stays closed until the
         # next start's `sweep`.

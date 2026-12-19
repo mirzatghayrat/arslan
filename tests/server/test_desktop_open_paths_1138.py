@@ -30,7 +30,9 @@ Hands is faked; `open` is recorded, never run.
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
+import shutil
 import plistlib
 import sys
 import threading
@@ -332,6 +334,37 @@ async def test_a_file_that_can_t_be_checked_is_refused_with_the_one_answer(home,
     seen, _ = asks
     result = await _open(disks / where)
     assert result["code"] == "path_refused" and seen == [] and opener == [], result
+
+
+@pytest.mark.parametrize("error", [None, errno.EIO])
+async def test_a_disk_s_trash_that_is_a_link_closes_the_folder_it_names(home, hands, asks, in_job, opener, tmp_path,
+                                                                        monkeypatch, error):
+    """A `.Trashes` that is a link to another folder closes that folder, compared by where it is: its files' paths don't
+    say `.Trashes`. One that answers with an I/O error can't be compared, so the file is refused all the same."""
+    from server.services import sandbox_profile
+    disk = (tmp_path / "Volumes").resolve() / "Disk"
+    disk.mkdir(parents=True)
+    monkeypatch.setattr(sandbox_profile, "VOLUMES", disk.parent)
+    assert (await _open("~/Movies/clip.txt"))["ok"] and len(opener) == 1                             # CONTROL
+    (disk / ".Trashes").symlink_to(home["home"] / "Movies")
+    real = os.stat
+
+    def stat(path, *args, **kw):
+        if error and not isinstance(path, int) and os.fspath(path) == str(disk / ".Trashes"):
+            raise OSError(error, os.strerror(error), str(path))
+        return real(path, *args, **kw)
+    monkeypatch.setattr(os, "stat", stat)
+    seen, _ = asks
+    before = len(seen)
+    result = await _open("~/Movies/clip.txt")
+    assert result["code"] == "path_refused" and len(seen) == before and len(opener) == 1, result
+
+
+async def test_a_closed_folder_that_isn_t_there_is_still_refused(home, hands, asks, in_job, opener):
+    """Only a disk's `.Trashes` is left out of the comparison when it isn't there, never another closed folder."""
+    shutil.rmtree(home["home"] / ".aws")
+    result = await _open("~/.aws/config")
+    assert result["code"] == "path_refused" and asks[0] == [] and opener == [], result
 
 
 async def test_a_path_is_resolved_and_checked_off_the_event_loop(home, hands, asks, in_job, opener, monkeypatch):
