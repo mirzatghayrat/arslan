@@ -460,6 +460,13 @@ Cost: W4 rises by one point for the eval set. The total is about 31.
   anything in a folder past the checkpoint's limits. The first two groups can be rebuilt. For secret files the
   builder proposes the smaller of two fixes: the checkpoint keeps them, or deleting them asks.
 
+- **Secret files and undo: not changed now.** The checkpoint skips `.env` and key files by name on purpose
+  (`checkpoints.py`, decided in review when checkpoints were built), so that no second copy of a secret sits in the
+  data folder; the undo sheet lists them as not saved. Keeping a copy would close the gap for a script that deletes
+  them, at the price of that second copy living until the retention limit. A card cannot close it (what a script
+  deletes is not visible before it runs). This is the owner's trade-off; it goes on the owner's list for v0.1.68
+  with the undo surfaces of W9, and is recorded here as a known limit until then.
+
 W1 after these decisions: items 3 (MCP card scope), 4, 5, 6, 7 and 8 (done or in review), 10 (tools offered in chat),
 and the notice above. Items 1 and 2 are dropped; item 9 waits.
 
