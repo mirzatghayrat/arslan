@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import httpx
 import pytest
 
@@ -30,9 +32,10 @@ async def _noop_token(): return ""
 
 async def test_search_parses_and_inlines_trust(monkeypatch):
     monkeypatch.setattr(ge, "_token", _noop_token)
+    recent = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()      # a fixed date stops being recent
     cli = _stub_search(monkeypatch, status=200, json_body={"items": [
         {"full_name": "o/a", "html_url": "ha", "stargazers_count": 1500, "forks_count": 3,
-         "license": {"spdx_id": "MIT"}, "pushed_at": "2026-06-20T00:00:00Z", "description": "mcp a"},
+         "license": {"spdx_id": "MIT"}, "pushed_at": recent, "description": "mcp a"},
         {"full_name": "o/b", "html_url": "hb", "stargazers_count": 5, "forks_count": 0,
          "license": None, "pushed_at": "2026-01-01T00:00:00Z", "description": "mcp b"},
     ]})
