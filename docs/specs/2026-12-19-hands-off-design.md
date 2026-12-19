@@ -517,6 +517,8 @@ Next in W4: a fixture built from scratch for each task and a scripted check wher
 
 ### 14.6 Stage 0, first leg (2026-12-19, aggregates only)
 
+> **Corrected in 14.9.** The cause suggested in this section was wrong; the numbers stand.
+
 Run on the owner's installed v0.1.67-beta.2 by the design session, at the owner's request: sandbox on, the mode
 the owner's default gives a new conversation ("Ask only when risky"; the design session did not change a mode),
 model `claude-fable-5-2` (the earlier run's model was not in the picker), the task of 2.1 restated as one complete
@@ -573,6 +575,8 @@ and on the phone and the island, where only "this time" can be answered, it asks
 
 ### 14.8 Stage 0, second leg (2026-12-19, aggregates only)
 
+> **Corrected in 14.9.** The cause suggested in this section was wrong; the numbers stand.
+
 The owner answered the first leg's question with one word, "continue", in the same conversation, about an hour and a
 half later. Same install, mode and model as 14.6.
 
@@ -608,4 +612,38 @@ What follows:
   they go is the first thing to measure.
 - The record should say what was sent: the number of earlier turns in each request belongs in the context
   receipt, so that this question can be answered next time without guessing.
+
+### 14.9 Correction: both legs were one harness defect, not the prompt and not memory (2026-12-19)
+
+The design session named two causes, the prompt rule `WORK_INTENT` (14.6) and injected memories (14.8). Both were
+wrong. The builder found the cause from the per-request usage in the task checkpoints and reproduced the second
+leg against the fake model through the real message path.
+
+- The installed beta.2 sends an output limit of 16,384 tokens per request. In each leg one request spent exactly
+  that and came back with no usable answer. What it was producing when it was cut is not recorded; the likeliest
+  reading is the page itself, written in one tool call, since both cuts come at the point where the build would
+  start. That is a reading, not a measurement.
+- The harness then treated the cut answer as an empty answer and made a second, "salvage" request. In the second
+  leg that request was built with no conversation history and no tools (`answer_salvage.py`), so the model saw one
+  word and the memories and answered accordingly. In the first leg a different salvage request told the model it
+  had no tools and should write its final answer, so it could only describe a plan.
+- So the model did not stop to ask and did not forget. It was cut off, and the harness hid the cut and asked a
+  different question in its place. The injected memories mattered only because nothing else was in the request.
+
+What changes in this design:
+
+1. The comparison of `WORK_INTENT` on and off (14.6) is cancelled unspent. It would have run on main, where the
+   limit is already 128,000, so it would not have measured what the owner met. The original task is run again on
+   the next beta; only if it still stops to ask is the prompt rule looked at.
+2. The rule for memory and short replies written into 14.8 has no evidence behind it from this run. It stays as a
+   question for W9, not as a finding.
+3. A rule for the harness, which this does support: **a request for a user's turn is never built without the
+   conversation, and a cut or failed answer is never replaced by a different question.** A cut answer is asked
+   again with the whole conversation and the tools, a bounded number of times; a tool call that arrived cut is
+   never run; if it still fails, the reply says the answer was cut and what was not done. Salvage paths are
+   deleted unless each one that stays has a stated reason.
+4. The record says what happened: for each request, how many earlier turns it carried, why it stopped, and what
+   kind of request it was. Neither leg could be diagnosed from the record as it is.
+5. This is the kind of crutch the design set out to remove (section 6): a path added to rescue weak answers that
+   turned a recoverable limit into a wrong answer for a strong model.
 
