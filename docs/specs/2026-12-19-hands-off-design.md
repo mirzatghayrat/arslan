@@ -255,22 +255,7 @@ work); making browser tools resident (one `find_tools` call, 11 ms in the run).
   requires. One round; a second round only for a blocking finding.
 - Everything else: CI green and one ordinary review. No cloud audit round, no second reviewer.
 
-**Releases**
-
-| Release | Holds |
-|---|---|
-| v0.1.67-beta.3 | What is on main now, #1382, and stage 1 (6.4) |
-| v0.1.67 | Stage 2 (6.5), which is v0.1.67's two tiers given their meaning, the acceptance runs of section 7, and the no-caller deletions of 6.6 |
-| v0.1.68 | Feature removals (D7), the classifier and the advisor (section 12) |
-
-Not continued: draft PRs #1268 and #1273 (more command-card rules) are left as they are until stage 0 shows whether
-anything in them is still needed.
-
-**Budget**
-
-The owner's limit is half of one week's plan quota for all of this work; 8% was used when this section was written.
-Usage is read at the end of each stage. At 35% the remaining scope is listed for the owner; at 45% work stops and
-what is unfinished moves to v0.1.68. Feature removals are cut first, then the no-caller deletions.
+**Releases, models and budget:** section 13.
 
 ## 12. Tier, classifier, advisor: one job each
 
@@ -298,4 +283,47 @@ frozen behaviour checks. Not run here: this repository's security boundaries are
 checks, a full rewrite cannot be reviewed in 800-line PRs, and the token cost is large. Deleting unused features
 (6.6) removes more than rewriting them. Its always-on lean-coding skill is a candidate for the build sessions; the
 owner decides after reading it.
+
+## 13. The whole job (owner, 2026-12-19, second decision)
+
+The goal is the finished Arslan, not one release. Every piece of it is planned here with a release, a builder and a
+cost; nothing is moved to a later version without the owner being told what and why. v0.1.68 is planned work, not
+what is left over.
+
+### 13.1 Workstreams
+
+| # | Workstream | Done means | Release | Built by | Quota (points of one week) |
+|---|---|---|---|---|---|
+| W1 | Hands-off execution (6.4, ten items; two ready) | The acceptance run of 7.1 passes | v0.1.67-beta.3 | Opus 5.5 medium for the permission items; Sonnet 5.5 for the rest | 4 |
+| W2 | Short prompt and the two tiers (6.5) | The hands-off tier runs the short prompt; bench not below today's | v0.1.67 | Prompt text: design session. Wiring: Sonnet 5.5 | 3 |
+| W3 | Context diet | Input per request on the acceptance run is measured, split into history, tools and results, and cut; the stale 200K window value is corrected | v0.1.67 | Measured by script; decided by the design session; built by Sonnet 5.5 | 2 |
+| W4 | Acceptance (section 7) | Same task on Arslan, OpenClaw and Freehand side by side; the owner's own tasks pass | gates v0.1.67 | Run and tabulated by Haiku 5.5; read by the design session | 1 |
+| W5 | Deletions without a decision (6.6: no-caller code, expired markers, dead flags) | Each removal has a search that found no caller and green tests | v0.1.67 | A Sonnet 5.5 session in its own worktree, started now | 2 |
+| W6 | Feature removals (D7) | The owner's list, drawn from how often each feature was used, is removed with its tests, settings and docs | v0.1.68 | List: design session. Removal: Sonnet 5.5 | 4 |
+| W7 | Classifier (section 12) | Unreadable commands are read, not asked or run blind; each policy rule it replaces is deleted | v0.1.68 | Opus 5.5 medium; one review at the highest effort | 5 |
+| W8 | Advisor (section 12) | Ships only if the bench shows the pair cheaper than the strong model alone at no lower pass rate | v0.1.68 | Sonnet 5.5 | 2 |
+| W9 | Window and phone interaction | Its own short design after a survey of today's screens: fewer modes shown, an undo the owner can find after every run, cards that state the consequence, memory the owner can open and edit | v0.1.68 | Design: design session. Build: Sonnet 5.5 | 5 |
+| W10 | Releases, notes, docs | Tags and notes for beta.3, v0.1.67, v0.1.68 | each | The coordinator | 2 |
+
+About 30 points in all. 9 of the week's 100 were used when this table was written, so the estimate ends near 40,
+inside the owner's limit of 50. The estimate rests on one measurement: the first two items of W1, built, reviewed
+and checked against this design, cost about one point together.
+
+### 13.2 Which model does what
+
+- **Fable 5.2 (the design session):** designs, the short prompt's text, the classifier's and advisor's instructions,
+  decisions, and a short check of each PR against the design. Few turns, no fan-out.
+- **Opus 5.5, medium:** code on a security boundary (permissions, command policy, sandbox, outside content, memory
+  writes) and the releases. High effort only for the one review such a PR needs.
+- **Sonnet 5.5:** every other change, ordinary reviews, deletions, the window's front end.
+- **Haiku 5.5:** searches for callers, running tests and reading their output, CI logs, locale files, bench runs.
+
+Work runs in parallel where files do not overlap: the permission lane (coordinator), the execution lane, the
+deletion lane and later the front-end lane, each in its own worktree.
+
+### 13.3 Budget rule
+
+Usage is read at the end of each workstream and the table's last column is corrected with what it cost. At 45% the
+owner is told, with what is left and what it is expected to cost; work continues. 50% is the owner's limit: nothing
+runs past it without the owner's word.
 
