@@ -155,7 +155,7 @@ Each item is its own PR. "Owner" marks an item that needs a decision from sectio
 | 2 | "Ask only when risky" with the sandbox off asks for risky steps only, as its name says, instead of every step | `permissions._fallback`, `mode_for` | D2 |
 | 3 | An MCP tool's card offers "for this conversation", so one yes covers the same tool's later calls | `server/mcp/executor.py:306` (kind `destructive`), `permissions._NEVER_GRANTED`, `options_for` | D3 |
 | 4 | Claude's output cap opens at the model's documented maximum (as the OpenAI and Gemini paths do since v0.1.64); a file of ordinary size is written in one call | `output_budget.for_endpoint`, `anthropic_provider.py:205-218` | |
-| 5 | Files an MCP server writes (screenshots, downloads) land in a folder the agent can read, under the working folder; the app's data folder stays closed | where MCP servers are started with their output folder | |
+| 5 | An image an MCP tool returns in its result reaches a model that reads images, as an image, marked as outside content like the text beside it. Today only text blocks are kept. The server's working folder and the app's data folder are not touched; copying an MCP server's files out is not built unless a task needs a file that is not an image | `server/mcp/executor.py:199-203` (`_summarize_content`), `:409` | |
 | 6 | Command timeout is the model's to set, up to one hour and never past the task's remaining time (the tool says so, and says when it shortened a request); the default stays 120 s. Pausing the task clock while a command runs is not built unless an acceptance task needs it | `terminal_exec.py:90-92`, `tool_defs/terminal.py:41-44` | |
 | 7 | Spend cap: default raised; reaching it pauses with one question instead of wrapping up | `execution_budget.py:60-75` | D4 |
 | 8 | The repeat refusal no longer applies to `run_command`; it stays for once-only kinds | `task_service.effect_of`, `task_repository.py:485-510` | |
@@ -229,7 +229,7 @@ work); making browser tools resident (one `find_tools` call, 11 ms in the run).
 
 ## 10. Left to the builder
 
-- The exact folder name for MCP output under the working folder, and whether old files are moved.
+- Item 5: confirm with a probe that the browser server returns the screenshot as an image block; the size and count limits for images in one result; what a model that does not read images is told instead.
 - The exact wording of the short prompt, inside the keep and drop lists of 6.5.
 - How the pause at the spend cap is shown, reusing an existing card.
 - The order of stage 1's PRs after #1 to #3.
