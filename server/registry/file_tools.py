@@ -672,6 +672,20 @@ def _image_payload(data: bytes, kind: str, *, max_pixels: int | None = None, max
         flat = flat.resize((max(1, flat.width * 3 // 4), max(1, flat.height * 3 // 4)), Image.Resampling.LANCZOS)
 
 
+#: #1393: a picture made this many times smaller, and left this narrow, is said to be hard to read: a whole page taken
+#: as one tall screenshot (1280×16384 is sent as 122×1568). A large photo or a 5K screen stays wider than this.
+_SHRUNK_TIMES, _NARROW = 2.5, 800
+
+
+def _too_small_note(original: tuple[int, int], shown: tuple[int, int]) -> str:
+    """What is said of a picture too small to read once shrunk, else nothing. The long sides are compared: a photo's
+    stored size can be turned a quarter from how it is shown."""
+    if max(original) < _SHRUNK_TIMES * max(shown) or min(shown) >= _NARROW:
+        return ""
+    return (f"It was shrunk {max(original) / max(shown):.0f} times, so text and small details in it may be unreadable: don't "
+            "judge them from it; take a picture of one screen or of a part instead.")
+
+
 _FORMAT_NAMES = {"png": "PNG", "jpeg": "JPEG", "gif": "GIF", "webp": "WebP", "bmp": "BMP", "heic": "HEIC",
                  "avif": "AVIF"}
 
@@ -710,7 +724,8 @@ async def _read_image(handle, head: bytes, size: int, rel: str, kind: str) -> di
     said = f"{width}×{height} px" + (f", shown at {shown_w}×{shown_h}" if (shown_w, shown_h) != (width, height) else "")
     # Never "attached": with more than IMAGES_KEPT in a step, the oldest is no longer shown, and its stub says so.
     return {**out, "width": shown_w, "height": shown_h,
-            "content": f"An image ({said})." + (" Only its first frame is in it." if multiple else ""),
+            "content": " ".join(filter(None, [f"An image ({said}).", "Only its first frame is in it." if multiple else "",
+                                              _too_small_note((width, height), (shown_w, shown_h))])),
             "images": [{"mime_type": mime, "data": base64.b64encode(sent).decode()}], "image_label": IMAGE_LABEL}
 
 
