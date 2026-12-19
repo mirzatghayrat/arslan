@@ -1,7 +1,7 @@
 """v0.1.64: one resend at 8,192 when an endpoint refuses the declared output cap.
 
-OpenAI-compatible and Gemini keys now declare the model's documented maximum, or 32,768 for an
-unknown model (output_budget.for_model). A custom or smaller model may allow less, and OpenRouter
+OpenAI-compatible, Gemini and streamed Claude requests declare the model's documented maximum, or 32,768 for an
+unknown model (output_budget). A custom or smaller model may allow less, and OpenRouter
 refuses a cap the key's credit cannot cover (402 "... or fewer max_tokens"). Such a refusal (400, 402
 or 422 whose message names the cap parameter this request sent) is answered by sending the same
 request again, once, at output_budget.REFUSED_CAP_FALLBACK. Anything else is raised as before. A
@@ -67,8 +67,9 @@ def _slot(payload: dict[str, Any]) -> tuple[dict[str, Any], str] | None:
 
 
 def lowered(exc: httpx.HTTPStatusError, payload: dict[str, Any]) -> bool:
-    """Set the cap to the fallback when `exc` refused it; True when `payload` changed."""
-    if exc.response.status_code not in _STATUSES:
+    """Set the cap to the fallback when `exc` refused it; True when `payload` changed. An error sent inside a
+    reply that had started is no refusal: text may be out already."""
+    if param_heal.in_stream(exc) or exc.response.status_code not in _STATUSES:
         return False
     slot = _slot(payload)
     if slot is None:

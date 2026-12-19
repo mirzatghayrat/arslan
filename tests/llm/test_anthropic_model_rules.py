@@ -210,9 +210,9 @@ async def test_non_streamed_reply_gets_the_same_first_byte_timeout_as_openai():
     # Another Anthropic-protocol endpoint opens at 8,192: a cut is re-sent at the ceiling, then continued.
     ("https://api.example.test/anthropic", [("Hel", "max_tokens"), ("Hello wor", "max_tokens"), ("ld.", "end_turn")],
      [8192, 16384, 16384]),
-    # Anthropic's host streams the turn's steps, which open at the ceiling (v0.1.66, E4): a cut is continued,
+    # Anthropic's host streams the turn's steps, which open at the model's documented maximum: a cut is continued,
     # never re-sent whole (tests/llm/test_claude_opens_at_ceiling.py).
-    ("", [("Hello wor", "max_tokens"), ("ld.", "end_turn")], [16384, 16384]),
+    ("", [("Hello wor", "max_tokens"), ("ld.", "end_turn")], [128000, 128000]),
     # The legacy-protocol rollback on Anthropic's host is not streamed: it opens at 8,192 and is raised.
     ("legacy", [("Hel", "max_tokens"), ("Hello wor", "max_tokens"), ("ld.", "end_turn")], [8192, 16384, 16384]),
 ])

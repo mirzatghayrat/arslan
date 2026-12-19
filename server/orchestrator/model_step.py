@@ -618,7 +618,7 @@ async def _recover_truncation(a, resp, request, state, remaining, step=None, *, 
     would spin: raise -> clamp -> cut). Per-turn caps live on `state`. Once the
     answer was shown as it was written (K8a), only continuing it is allowed.
     `streamed`: the request went through `chat_trajectory` to an endpoint that streams, so it opened at
-    the provider's `streamed_max_tokens` where it has one (Claude on Anthropic's host, v0.1.66)."""
+    the provider's `streamed_max_tokens` where it has one (Claude on Anthropic's host), past any raise."""
     from server.orchestrator import model_call as mc
     if getattr(resp, "finish_reason", None) != "length" or _output_clamped():
         return resp
