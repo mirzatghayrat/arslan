@@ -65,7 +65,7 @@ def _conversation_and_job() -> tuple[str | None, str | None]:
 # the code, because no action request had been sent yet in that call (`_failed(nothing_sent=True)`).
 NOT_EXECUTED = frozenset({
     # cards (`_no`) and checks in this file
-    "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background", "page_changed",
+    "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background", "page_changed", "browser_in_use",
     "browser_version_unknown", "page_silent",
     "bad_request", "no_such_file", "path_refused", "runs_code", "not_openable", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
     "too_long", "append_unreadable", "window_not_found",
@@ -249,6 +249,8 @@ def _no(decision, what: str) -> dict:
 
 
 def forget_job(job_id: str) -> None:
+    from server.services import agent_browser
+    agent_browser.forget(job_id)
     _session_locks.pop(job_id, None)
     if job_id in _takeovers:                     # a job's takeover ends with it (§6.4)
         _takeovers.discard(job_id)
@@ -309,6 +311,11 @@ def _script_heading(lang: str, kind: str, apps: list[str]) -> str:
 
 # ── browser ──────────────────────────────────────────────────────────────────
 
+_IN_USE = {"ok": False, "external": False, "code": "browser_in_use",
+           "error": "Not done: another chat or background task used Arslan's browser since your last look, so your page "
+                    "may be gone. Look again with browser_look, or open your page again, before acting."}
+
+
 class _BrowserTool:
     action = ""
     acts = False
@@ -342,10 +349,12 @@ class _BrowserTool:
                                     "e12, not a selector or its text. Find the element in the snapshot (browser_look "
                                     "shows it again) and call this again with the number after ref=.")
             seen = agent_browser.last_seen(who)
+            if seen is None and agent_browser.displaced(who):
+                return _not_run(_IN_USE)
             if seen is None or not seen.origin:
                 return _not_run({"ok": False, "external": False, "code": "no_page", "error": (
-                    "You haven't seen the page Arslan's browser is on now (a chat or background task may have used it "
-                    "since your last look). Read it with browser_look, or open one with browser_open, first."
+                    "You haven't looked at the page Arslan's browser is on now. Read it with browser_look, or open one "
+                    "with browser_open, first."
                     if seen is None else
                     "When you last looked, Arslan couldn't tell which page this was, so it does nothing on it, to be "
                     "safe. Read it again with browser_look, or open it again with browser_open."
@@ -375,12 +384,13 @@ class _BrowserTool:
             return _not_run({"ok": False, "external": False, "code": "page_silent",
                              "error": "The page didn't answer within 5 seconds, so nothing was done, to be safe. It may "
                                       "be busy: wait a moment, then try browser_look."})
-        except agent_browser.PageMoved:
+        except agent_browser.PageMoved as moved:
+            if moved.other:
+                return _not_run(_IN_USE)
             return _not_run({"ok": False, "external": False, "code": "page_changed",
                              "error": f"Not done: the page you last saw on {origin} is no longer the one open in Arslan's "
-                                      "browser, or that couldn't be checked. Another chat or background task may have "
-                                      "used it, or the page moved. Look again with browser_look, or open your page "
-                                      "again, before acting."})
+                                      "browser: it changed by itself, or that couldn't be checked. Look again with "
+                                      "browser_look, or open your page again, before acting."})
         except agent_browser.BrowserUnavailable as exc:
             return {"ok": False, "external": False, "code": "browser_unavailable",
                     "error": _unavailable_message(str(exc))}
