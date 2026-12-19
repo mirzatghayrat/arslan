@@ -408,6 +408,12 @@ export default function AdvancedSection({
               <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
                 {t('settings.terminalSandboxDesc')}
               </p>
+              {!terminalSandboxEnabled && (
+                <p data-testid="settings-terminal-sandbox-off-note" role="note"
+                  className="text-[12px] leading-snug text-warning mt-1 max-w-xl">
+                  {t('settings.terminalSandboxOffNote')}
+                </p>
+              )}
             </div>
             <input
               id="settings-terminal-sandbox-toggle"
