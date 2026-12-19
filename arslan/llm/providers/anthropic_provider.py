@@ -802,7 +802,10 @@ def _mark_block(convo: list[dict[str, Any]], at: int, block: int, marker: dict[s
 
 
 _ANTHROPIC_FINISH = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length",
-                     "tool_use": "tool_calls", "refusal": "content_filter"}
+                     "tool_use": "tool_calls", "refusal": "content_filter",
+                     # The reply filled the model's context window: truncated, its calls never run (docs: "Treat the
+                     # response as truncated"), and asking again unchanged would fill it again.
+                     "model_context_window_exceeded": "context_length"}
 
 
 def _note_context(entries: list[dict[str, Any]] | None, management: Any, *, clearing_off: bool,

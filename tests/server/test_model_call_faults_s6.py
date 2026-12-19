@@ -213,6 +213,14 @@ async def test_budget_clamped_cut_is_not_raised(monkeypatch):
     assert result["final"].startswith("partial") and "not finished" in result["final"]     # cut text is not left looking done
 
 
+async def test_an_empty_cut_made_by_the_work_limit_blames_the_work_limit_not_the_model(monkeypatch):
+    h = Harness(monkeypatch, [ok({"content": ""}, "length"), ok({"content": "never"})])
+    result = await h.run(budget=Budget(Limits(tokens=20_000)))
+    assert len(h.bodies) == 1
+    assert "work limit" in result["final"] and "model’s output limit" not in result["final"]
+    assert result["stop_reason"] == "task_budget_exhausted"
+
+
 async def test_repeated_cut_calls_trip_the_breaker_and_force_an_answer(monkeypatch):
     raw = '{"path": "a.md", "content": "x'
     cut = ok({"content": "", "tool_calls": [call("c", "write_file", raw)]}, "length")

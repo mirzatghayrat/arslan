@@ -106,7 +106,7 @@ class _Assembler:
     def result(self) -> dict[str, Any]:
         if not self.stopped:
             raise httpx.RemoteProtocolError("model stream ended before the reply finished")
-        if self.unparsed and self.message.get("stop_reason") != "max_tokens":
+        if self.unparsed and self.message.get("stop_reason") not in ("max_tokens", "model_context_window_exceeded"):
             raise httpx.RemoteProtocolError("a streamed tool call's arguments did not parse")
         # A call cut by the output limit has half its arguments: it is kept as the cut reply it is (finish "length"),
         # so the host runs none of it and says so, instead of sending the same request again for the same cut.

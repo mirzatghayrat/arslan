@@ -199,7 +199,12 @@ def _clean_findings(tool_trace: list, *, limit: int = 8000) -> str:
 
 async def _synthesize_from_findings(a, system: str, user_content: str, tool_trace: list, *,
                                     history: list[dict], or_none: bool = False) -> str | None:
-    """Forced-step / salvage synthesis. Instead of asking the model to answer from the messy
+    """SALVAGE 2 of 2 (receipt kind "salvage_findings"). For: a reply that cannot stand (tool-call text, a promise, a
+    claim) after the two corrections, or a forced step that answered with calls, when tools ran. Never after a cut or an
+    empty reply. DELETE when the evaluations (W2) show frontier models do not need it: switch it off for them first,
+    then look at the weaker models.
+
+    Forced-step / salvage synthesis. Instead of asking the model to answer from the messy
     tool-loop convo (which DeepSeek resists — it keeps wanting to search), hand it its OWN gathered
     findings in a CLEAN, isolated prompt and demand the finished answer. Falls back to an honest
     findings digest only if even this refuses (or_none: None instead, for a caller with a better fallback)."""
@@ -224,10 +229,10 @@ async def _synthesize_from_findings(a, system: str, user_content: str, tool_trac
     try:
         sent = output_fallback.track()
         resp = await _chat_retry(a, synth_system, synth_user, history=history, tools=None)
-        await _note_salvage(resp, history, sent)
+        await _note_salvage(resp, history, sent, "salvage_findings")
         s = (resp.content or "").strip()
         if s and not _embeds_protocol(s) and not _is_deferral_stub(s):
-            return s
+            return await _marked(resp, s)
     except BudgetExceeded:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -275,25 +280,39 @@ _PLAIN_ANSWER_SYS = (
     "answer using what you already know.")
 
 
-async def _note_salvage(resp, history: list[dict], sent: dict) -> None:
-    """The turn's receipt learns of this request: it carried `len(history)` earlier messages, and is a salvage."""
+async def _note_salvage(resp, history: list[dict], sent: dict, kind: str) -> None:
+    """The turn's receipt learns of this request: it carried `len(history)` earlier messages, and which salvage it is."""
     from server.services import personal_context
     await personal_context.note_request(history=len(history), finish=getattr(resp, "finish_reason", None),
-                                        kind="salvage", output_limit=sent.get("limit"))
+                                        kind=kind, output_limit=sent.get("limit"))
+
+
+async def _marked(resp, text: str) -> str:
+    """A salvage that was itself cut at a limit is not an answer that looks finished."""
+    if getattr(resp, "finish_reason", None) not in ("length", "context_length"):
+        return text
+    from server.services import runtime_messages
+    key = "cut_off_window" if resp.finish_reason == "context_length" else "cut_off_tail"
+    return f"{text}\n\n{runtime_messages.render(key, await runtime_messages.selected_locale())}"
 
 
 async def _salvage_plain(a, system: str, user_content: str, *, history: list[dict]) -> str | None:
-    """Direct-answer salvage for a turn where NO tool ran but the model's content was empty, a raw
+    """SALVAGE 1 of 2 (receipt kind "salvage_plain"). For: tool-call text or a bare promise or claim as the answer
+    after the two corrections, with no tool run (weak models), or a forced step that answered with calls. Never after a
+    cut or an empty reply. DELETE when the evaluations (W2) show frontier models do not need it: switch it off for them
+    first, then look at the weaker models.
+
+    Direct-answer salvage for a turn where NO tool ran but the model's content was empty, a raw
     tool-call, or tripped the promises-action guard. With no findings there is nothing to synthesize
     and nothing 'unfinished', so we must NOT show the research 「继续」 nudge — re-ask for a plain,
     tool-free answer instead. Returns clean prose, or None if even this won't produce usable text."""
     try:
         sent = output_fallback.track()
         resp = await _chat_retry(a, system + _PLAIN_ANSWER_SYS, user_content, history=history, tools=None)
-        await _note_salvage(resp, history, sent)
+        await _note_salvage(resp, history, sent, "salvage_plain")
         s = (resp.content or "").strip()
         if s and not _embeds_protocol(s) and not _is_deferral_stub(s) and not getattr(resp, "tool_calls", None):
-            return s
+            return await _marked(resp, s)
     except BudgetExceeded:
         raise
     except Exception as exc:  # noqa: BLE001

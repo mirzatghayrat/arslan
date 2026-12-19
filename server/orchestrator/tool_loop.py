@@ -978,15 +978,12 @@ def _learn_after(request: TurnRequest, state: TurnState, result: dict) -> None:
 async def _stop_records(request: TurnRequest, state: TurnState) -> str:
     """Done / Blocked / Left for a turn a limit stopped, from its own records (`answer_salvage._records_closing`):
     a job's against the goal the user gave it, a chat turn's against the user's message. "" if it failed."""
-    from server.orchestrator import answer_salvage, turn_answer
+    from server.orchestrator import answer_salvage
     from server.services import background_jobs, personal_context, runtime_messages
     ctx = personal_context.current()
     request_text = (background_jobs.current_goal() or (ctx.query if ctx is not None else "")
                     or (request.user_content if isinstance(request.user_content, str) else ""))
     try:
-        if background_jobs.current_goal() is None:
-            # A chat turn names the request that is really open, which after "continue" is the one before it.
-            request_text = turn_answer.open_request(request_text, request.history)
         return answer_salvage._records_closing(request_text, state.tool_trace, state.plan.items if state.plan else [],
                                                locale=await runtime_messages.selected_locale())
     except Exception:  # noqa: BLE001 — broad on purpose, and loud: see below
@@ -1520,7 +1517,8 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
         if isinstance(reply, dict):
             return reply
 
-        if not mode.forced and reply.tool_calls:
+        # A reply that filled the model's context window is not run, whatever calls it holds: its answer is the end.
+        if not mode.forced and reply.tool_calls and getattr(reply.resp, "finish_reason", None) != "context_length":
             # Each call through its stages: arguments, host tools, the unwrap, the gates, execute and after.
             ended = await tool_batch.run_batch(request, state, step, mode, reply, wrap_up)
             if ended is not None:

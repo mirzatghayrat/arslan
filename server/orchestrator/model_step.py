@@ -653,7 +653,7 @@ def repeat_change(a, state) -> dict | None:
     top = max([v for v in (getattr(provider, "output_ceiling", None), getattr(provider, "streamed_max_tokens", None))
                if isinstance(v, int)] or [0])
     sent = (output_fallback._sent.get() or {}).get("limit")        # the latest request of this turn, as it went out
-    if isinstance(sent, int) and top > sent:
+    if isinstance(sent, int) and output_fallback.REFUSED_CAP_FALLBACK < sent < top:
         return {"max_tokens": top}
     if not state.effort_lowered and getattr(a, "lowers_effort", lambda: False)():
         return {"effort": "low"}
@@ -704,7 +704,9 @@ async def _recover_truncation(a, resp, request, state, remaining, step=None, *, 
                 or _output_clamped():
             break
     # The joined text is no single reply's output: no continuation state.
-    return _replaced(resp, content=text, finish_reason=getattr(last, "finish_reason", None),
+    # A continuation that holds a call (dropped here, never run) is a cut one: the answer is not finished.
+    ended = "length" if getattr(last, "tool_calls", None) else getattr(last, "finish_reason", None)
+    return _replaced(resp, content=text, finish_reason=ended,
                      tool_calls=[], continuation=None)
 
 

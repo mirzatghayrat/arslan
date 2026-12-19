@@ -67,6 +67,7 @@ def _not_the_turn():
     own input, so the earlier messages do not go with them. Anything else that reaches the transport of a turn is
     held to the rule (Guard)."""
     from server.orchestrator import promise_guard
+    from server.services import goal_command
     from server.services import (classifier, ingest, judgment, lessons, proactive_diagnosis, project_drafter,
                                  project_retro, titler, turn_facts)
     return {
@@ -80,6 +81,12 @@ def _not_the_turn():
         "proactive_diagnosis": (proactive_diagnosis.SYSTEM, "diagnoses a background signal"),
         "project_drafter": (project_drafter._SYSTEM, "drafts a project from a brief"),
         "project_retro": (project_retro._SYSTEM, "writes a project's retrospective"),
+        # inline prompts (their text is in the code, so the first words are matched here)
+        "goal judge": ("Assess only the stated non-critical criterion.",
+                       "judges one criterion of a finished job's output; it acts for the job, not for a chat turn"),
+        "goal blocked step": ("This goal is blocked: its checks made no progress.",
+                              "writes the one unblock step for a blocked goal from its objective and unmet checks"),
+        "goal draft": (goal_command.DRAFT_SYSTEM, "drafts a goal's checks from its objective, before any turn exists"),
     }
 
 
@@ -251,19 +258,18 @@ def test_a_cut_asked_again_with_a_lower_effort_and_cut_again_says_what_happened(
     assert ASK in json.dumps(repeat["messages"], ensure_ascii=False)                 # and the conversation
     assert all(b.get("tools") for b in p.bodies)
     stored = [c for _i, role, c in rows(client, "cut-5") if role == "arslan"][-1]
-    assert "cut off at the output limit" in stored and "Reply “continue”" in stored
-    assert "no setting" in stored and ASK[:30] in stored and "“继续”" not in stored      # names the open request
+    assert "cut off at the model’s output limit" in stored and "Reply “continue”" in stored
+    assert "no setting" in stored and ASK[:30] not in stored and "继续" not in stored      # the request is never quoted
     assert "earlier question" not in stored and "reply 继续" not in stored
     receipt = receipt_requests(client, "cut-5")[-1]
     assert [(r["kind"], r["finish"], r["effort"]) for r in receipt] == [
         ("normal", "tool_calls", None), ("normal", "length", None), ("carried_on", "length", "low")]
-    # and answering it works: the next turn carries the whole conversation, the message included; a cut
-    # (continue -> cut -> message -> continue -> done) still names the first request, never "continue"
+    # and answering it works because the next request carries the whole conversation, not because of what the
+    # message says: continue -> cut -> message -> continue -> done
     again = wire([cut_reply(), cut_reply()], False)
     send(client, "cut-5", "continue")
-    second = [c for _i, role, c in rows(client, "cut-5") if role == "arslan"][-1]
-    assert ASK[:30] in second and "“continue”" not in second.split("Not finished")[1][:8]
-    assert "cut off at the output limit" in json.dumps(again.bodies[0]["messages"], ensure_ascii=False)
+    assert ASK[:30] in json.dumps(again.bodies[0]["messages"], ensure_ascii=False)
+    assert "cut off at the model’s output limit" in json.dumps(again.bodies[0]["messages"], ensure_ascii=False)
     done = wire([text_reply("继续做了。", out=10)], False)
     send(client, "cut-5", "continue")
     assert ASK[:30] in json.dumps(done.bodies[0]["messages"], ensure_ascii=False)
@@ -280,7 +286,7 @@ def test_an_empty_reply_twice_is_asked_twice_then_says_so_with_no_salvage(make_c
     assert len(p.bodies) == 4 and all(b.get("tools") for b in p.bodies)        # 2 repeats, unchanged, no third request
     assert all("output_config" not in b for b in p.bodies)
     stored = [c for _i, role, c in rows(client, "cut-5b") if role == "arslan"][-1]
-    assert "empty reply" in stored and ASK[:30] in stored and "no setting" not in stored
+    assert "empty reply" in stored and ASK[:30] not in stored and "no setting" not in stored
 
 
 def test_the_guard_flags_a_request_without_the_history_and_the_named_calls_exist():
@@ -298,24 +304,13 @@ def test_the_guard_flags_a_request_without_the_history_and_the_named_calls_exist
     assert len(guard.violations) == 1 and all(why for _system, why in named.values())
 
 
-def test_the_honest_message_is_true_in_every_locale_and_only_claims_what_is_known():
-    from server.orchestrator.turn_answer import _other_writers
+def test_the_message_says_only_what_is_certain_in_every_locale():
     from server.services import runtime_messages
     for locale in ("en", "zh", "ja", "es", "de", "fr"):
         parts = [runtime_messages.render(key, locale, step="STEP", files="a.txt") for key in (
-            "cut_off_cut", "cut_off_empty", "cut_off_files", "cut_off_none", "cut_off_maybe", "cut_off_limit",
-            "cut_off_go", "cut_off_tail")]
-        assert "STEP" in parts[0] and "STEP" in parts[1] and "a.txt" in parts[2] and "{" not in "".join(parts)
-        assert len(set(parts)) == len(parts)
-    # "nothing written" is said only when no tool that can change things ran this turn
-    assert not _other_writers([])
-    assert not _other_writers([{"tool": "web_search", "args": {}, "result": {"ok": True}},
-                               {"tool": "write_file", "args": {"path": "a"}, "result": {"ok": True}}])
-    for name in ("run_command", "run_python", "browser_click", "fixture_unknown", "mcp__x__y"):
-        assert _other_writers([{"tool": name, "args": {}, "result": {"ok": False}}])        # even a failed command
-    from server.orchestrator import answer_salvage
-    refused = answer_salvage._REFUSED if isinstance(answer_salvage._REFUSED, str) else answer_salvage._REFUSED[0]
-    assert not _other_writers([{"tool": "run_command", "args": {}, "result": {"ok": False, "error": refused + " rm"}}])
+            "cut_off_cut", "cut_off_clamp", "cut_off_empty", "cut_off_declined", "cut_off_window", "cut_off_step",
+            "cut_off_files", "cut_off_limit", "cut_off_go", "cut_off_tail")]
+        assert "STEP" in parts[5] and "a.txt" in parts[6] and "{" not in "".join(parts) and len(set(parts)) == len(parts)
 
 
 def openai_reply(content="", calls=None, finish="stop"):
@@ -356,7 +351,7 @@ def test_openai_style_provider_a_cut_call_is_never_run_and_a_cut_empty_reply_wit
     assert write.ran == [] and len(bodies) == 2 and len(replies) == 1
     assert all(b.get("tools") and ASK in json.dumps(b["messages"], ensure_ascii=False) for b in bodies)
     stored = [c for _i, role, c in rows(client, "cut-6") if role == "arslan"][-1]
-    assert "cut off at the output limit" in stored and "no setting" in stored and "Reply “continue”" in stored
+    assert "output limit" in stored and "no setting" in stored and "Reply “continue”" in stored
     assert guard.violations == []
 
 
@@ -372,7 +367,7 @@ def test_the_salvage_that_remains_carries_the_conversation(make_client, world):
     last = p.bodies[-1]
     assert not last.get("tools") and ASK in json.dumps(last["messages"], ensure_ascii=False)
     kinds = [(r["kind"], r["history"]) for r in receipt_requests(client, "cut-7")[-1]]
-    assert kinds[-1] == ("salvage", 2) and all(h == 2 for _k, h in kinds)
+    assert kinds[-1] == ("salvage_plain", 2) and all(h == 2 for _k, h in kinds)
 
 
 def test_files_written_before_the_cut_are_named():
@@ -390,21 +385,6 @@ def cut_text_reply(text):
 
 def last_answer(client, cid):
     return [c for _i, role, c in rows(client, cid) if role == "arslan"][-1]
-
-
-def test_a_message_never_says_nothing_was_written_when_a_command_or_other_tool_ran(make_client, world):
-    """`fixture_write` stands for a command, run_python, an outside tool or a background job: not a file tool, so what
-    it wrote is unknown. The message says commands ran and may have changed things; with no tool at all it says
-    nothing was written."""
-    wire, read, write = world
-    wire([tool_reply("fixture_write", {"tag": "x"}, "w1"), cut_reply(), cut_reply()], False)
-    client = make_client()
-    send(client, "cut-8", ASK)
-    said = last_answer(client, "cut-8")
-    assert "other changes may exist" in said and "Nothing was written" not in said and write.ran == [{"tag": "x"}]
-    wire([cut_reply(), cut_reply()], False)
-    send(client, "cut-8b", ASK)
-    assert "Nothing was written to a file." in last_answer(client, "cut-8b")
 
 
 @pytest.mark.parametrize("streamed", [False, True])
@@ -468,51 +448,6 @@ def test_gemini_a_cut_call_is_never_run_whether_the_reply_came_whole_or_streamed
     assert last_answer(client, "cut-10").startswith("我分几次写。") and "output_truncated" in last_answer(client, "cut-10")
 
 
-@pytest.mark.asyncio
-async def test_a_work_limit_stop_says_the_limit_stopped_it_and_names_the_open_request_after_a_go_on(monkeypatch):
-    """A chat turn the work limit ends: the closing says the limit did, what was saved, and (when nothing ran) what is
-    left, which after "继续" is the request before it. Nothing was changed in the closing's wording; only the request
-    it names."""
-    from arslan.execution_budget import Budget, Limits, current, scope
-    from arslan.models import LLMResponse
-    from server.orchestrator import tool_loop
-    from server.orchestrator.tool_caller import ToolCaller
-    from server.registry import executors
-    from server.services import runtime_messages
-    from tests.server import test_trajectory_golden as golden
-
-    class Refused:
-        async def execute(self, args):
-            return {"ok": False, "error": "Arslan never runs this search"}
-
-    class Adapter:
-        def __init__(self):
-            self.calls = [LLMResponse(usage={}, content=None, tool_calls=[golden._tc("web_search", {"query": f"q{i}"}, f"s{i}")])
-                          for i in range(3)]
-
-        async def chat(self, system, user, history=None, tools=None, **kw):
-            current().model_request(100)
-            return self.calls.pop(0)
-
-    async def en():
-        return "en"
-    monkeypatch.setattr(runtime_messages, "selected_locale", en)
-    monkeypatch.setitem(executors.EXECUTORS, "web_search", Refused())
-    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: Adapter())
-
-    async def resolve():
-        return [{"key": "web_search", "description": "s"}]
-    with scope(Budget(Limits(model_requests=2))):
-        result = await tool_loop.run_native(
-            system="S", user_content="继续", history=[{"role": "user", "content": ASK}, {"role": "assistant", "content": PLAN}],
-            emit=lambda e: None, on_chunk=lambda c: None, resolve_tools=resolve,
-            caller=ToolCaller(actor="host", spawn_id=None, conversation_id="c"))
-    final = result["final"]
-    assert result["stop_reason"] == "task_budget_exhausted"
-    assert "work limit (model requests)" in final and "Done: no tool call succeeded." in final
-    assert f"Left: the request itself, {ASK[:30]}" in final and "request itself, 继续" not in final
-
-
 def test_the_receipt_of_model_requests_is_never_served_to_the_app(make_client, world):
     wire, *_ = world
     wire([text_reply(PLAN)], False)
@@ -561,15 +496,103 @@ def test_what_the_repeat_changes_is_a_raised_limit_then_lower_effort_then_nothin
     from server.orchestrator.model_call import TurnRecovery
     from server.orchestrator.model_step import repeat_change
 
-    def adapter(effort, ceiling=100, streamed=50):
+    def adapter(effort, ceiling=100000, streamed=50000):
         return SimpleNamespace(_provider=SimpleNamespace(output_ceiling=ceiling, streamed_max_tokens=streamed),
                                lowers_effort=lambda: effort)
     from arslan.llm import output_fallback
     sent_low, at_top = TurnRecovery(), TurnRecovery()
-    output_fallback.track()["limit"] = 50
-    assert repeat_change(adapter(False), sent_low) == {"max_tokens": 100}            # sent below what the endpoint takes
-    output_fallback.track()["limit"] = 100
+    output_fallback.track()["limit"] = 20000
+    assert repeat_change(adapter(False), sent_low) == {"max_tokens": 100000}         # sent below what the endpoint takes
+    output_fallback.track()["limit"] = 100000
     assert repeat_change(adapter(True), at_top) == {"effort": "low"}                 # at the top: lower effort instead
     assert repeat_change(adapter(False), at_top) is None                             # neither: no repeat
     at_top.effort_lowered = True
     assert repeat_change(adapter(True), at_top) is None                              # it was lowered once already
+
+
+def _stop(reply, reason):
+    return {**reply, "stop_reason": reason}
+
+
+def test_a_cut_reply_holding_tool_call_text_is_never_salvaged_and_says_it_is_not_finished(make_client, world):
+    wire, *_ = world
+    cut = _stop(text_reply('{"tool": "web_search", "args": {"q": "x"}}', out=16384), "max_tokens")
+    p = wire([text_reply(PLAN), cut, cut, cut, cut, cut], False)
+    client = make_client()
+    send(client, "cut-9", ASK)
+    send(client, "cut-9", "继续")
+    assert all(b.get("tools") for b in p.bodies)                         # no tool-less salvage request
+    receipt = receipt_requests(client, "cut-9")[-1]
+    assert not any(r["kind"].startswith("salvage") for r in receipt)
+    stored = [c for _i, role, c in rows(client, "cut-9") if role == "arslan"][-1]
+    assert "output limit" in stored and "web_search" not in stored
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_a_reply_that_filled_the_context_window_runs_no_call_and_is_not_asked_again_unchanged(make_client, world, streamed):
+    wire, read, write = world
+    full = tool_reply("fixture_write", {"tag": "half", "content": "x"}, "w1")
+    full["stop_reason"] = "model_context_window_exceeded"
+    p = wire([full, text_reply("never", out=5)], streamed)
+    client = make_client()
+    send(client, "cut-10", ASK)
+    assert write.ran == [] and len(p.bodies) == 1
+    stored = [c for _i, role, c in rows(client, "cut-10") if role == "arslan"][-1]
+    assert "too long for this model" in stored and "Reply “continue”" not in stored
+
+
+def test_a_refusal_is_not_repeated_and_the_user_is_told_the_model_declined(make_client, world):
+    wire, *_ = world
+    refused = {"role": "assistant", "stop_reason": "refusal", "usage": {"input_tokens": 9, "output_tokens": 0}, "content": []}
+    p = wire([refused, text_reply("never", out=5)], False)
+    client = make_client()
+    send(client, "cut-11", ASK)
+    assert len(p.bodies) == 1
+    assert "declined" in [c for _i, role, c in rows(client, "cut-11") if role == "arslan"][-1]
+
+
+def test_after_a_refused_cap_the_repeat_is_never_the_same_limit_again():
+    from types import SimpleNamespace
+    from arslan.llm import output_fallback
+    from server.orchestrator.model_call import TurnRecovery
+    from server.orchestrator.model_step import repeat_change
+    adapter = SimpleNamespace(_provider=SimpleNamespace(output_ceiling=100000, streamed_max_tokens=50000),
+                              lowers_effort=lambda: False)
+    output_fallback.track()["limit"] = output_fallback.REFUSED_CAP_FALLBACK
+    assert repeat_change(adapter, TurnRecovery()) is None
+
+
+def test_the_findings_salvage_carries_the_conversation_and_is_named_in_the_receipt(make_client, world):
+    wire, *_ = world
+    stub = text_reply("好的，我这就去搜索。", out=30)
+    p = wire([text_reply(PLAN), tool_reply("fixture_read", {"tag": "a"}, "c1"), stub, stub, stub,
+              text_reply("这是结果。", out=20)], False)
+    client = make_client()
+    send(client, "cut-12", ASK)
+    send(client, "cut-12", "继续")
+    last = p.bodies[-1]
+    assert not last.get("tools") and ASK in json.dumps(last["messages"], ensure_ascii=False)
+    kinds = [(r["kind"], r["history"]) for r in receipt_requests(client, "cut-12")[-1]]
+    assert kinds[-1] == ("salvage_findings", 2)
+
+
+def test_a_salvage_that_is_itself_cut_is_not_left_looking_finished(make_client, world):
+    wire, *_ = world
+    stub = text_reply("好的，我这就去搜索。", out=30)
+    wire([text_reply(PLAN), stub, stub, stub, cut_text_reply("这是结果的前半")], False)
+    client = make_client()
+    send(client, "cut-13", ASK)
+    send(client, "cut-13", "继续")
+    stored = [c for _i, role, c in rows(client, "cut-13") if role == "arslan"][-1]
+    assert stored.startswith("这是结果的前半") and "not finished" in stored
+
+
+def test_a_continuation_that_holds_a_call_is_dropped_and_the_answer_is_not_finished(make_client, world):
+    wire, read, write = world
+    call = tool_reply("fixture_write", {"tag": "x", "content": "y"}, "w9")
+    wire([cut_text_reply("第一段"), call], False)
+    client = make_client()
+    send(client, "cut-14", ASK)
+    assert write.ran == []
+    stored = [c for _i, role, c in rows(client, "cut-14") if role == "arslan"][-1]
+    assert stored.startswith("第一段") and "not finished" in stored
