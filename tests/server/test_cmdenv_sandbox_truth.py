@@ -237,18 +237,3 @@ def test_the_wrapper_opens_tmp_for_run_command_and_not_for_verify(tmp_path, monk
     assert seen["shared_tmp"] is (not private)
 
 
-def test_a_plugin_hooks_profile_doesnt_open_tmp(tmp_path, monkeypatch):
-    from server.services import plugin_hook_runner
-    real, texts = command_sandbox.commands_profile, []
-
-    def build(*args, **kw):
-        kw.pop("plugin_read", None)          # the plugin folder's own checks aren't what this measures
-        texts.append(real(*args, **kw))
-        raise _Built
-
-    monkeypatch.setattr(command_sandbox, "commands_profile", build)
-    (tmp_path / "t").mkdir()
-    (tmp_path / "w").mkdir()
-    with pytest.raises(_Built):
-        plugin_hook_runner._prefix(tmp_path / "t", tmp_path / "w", tmp_path / "plugin", [])
-    assert texts and not _writes_shared_tmp(texts[0])

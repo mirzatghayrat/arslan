@@ -522,7 +522,6 @@ STARTERS = {
     "server/services/lan_scan.py": (2, "fixed network readers"),
     "server/services/leftover_processes.py": (1, "a fixed process reader"),
     "server/services/managed_browser.py": (2, "the runtime's npm/playwright install; the page preview's browser"),
-    "server/services/plugin_hook_runner.py": (1, "plugin hooks: the commands profile, offline"),
     "server/services/sandbox_proxy.py": (3, "lsof, scutil, ifconfig: fixed readers"),
     "server/services/ssh_exec.py": (3, "/usr/bin/ssh with its own profile (network only); the run's own "
                                        "ssh-agent and ssh-add, fixed tools (#1216)"),

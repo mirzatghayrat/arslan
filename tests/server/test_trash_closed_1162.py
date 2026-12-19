@@ -48,7 +48,7 @@ def _profile(kind: str, home: Path, tmp: Path) -> tuple[str, Path]:
         work = {"commands, the home folder as work folder": home, "commands, a project as work folder":
                 home / "Projects" / "app", "commands, plan mode": home, "a plugin hook": tmp / "temp",
                 "commands, the home folder closed and reopened as work folder": home}[kind]
-        if kind == "a plugin hook":         # as plugin_hook_runner builds it: offline, its temp, the work folder read
+        if kind == "a plugin hook":         # offline, its temp, the work folder read
             text = command_sandbox.commands_profile(work, cache=work, offline=True, readable=[home])
         else:
             text = command_sandbox.commands_profile(work, temp=tmp / "temp", proxy_port=41999, bound_ports=[],
