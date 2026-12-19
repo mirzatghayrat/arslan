@@ -1,12 +1,12 @@
 """#1398: one browser and one page serve every chat and job. An action is sent only while the page its chat or job last
 saw is still open; Arslan asks Playwright itself which page that is, with one constant, and never reads it from text a
-page can influence. Through the real executors, cards and queue; only Playwright is faked (its replies as measured in
-the real runtime, @playwright/mcp 0.0.80), and nothing launches."""
+page can influence. Through the real executors, cards and queue; only Playwright is faked (its replies as measured),
+and nothing launches; the real one is scripts/check_browser_page.py's, run by hand."""
 import asyncio
 import ast
 import contextlib
 import json
-import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,17 +18,29 @@ import pytest
 from server.registry import hands_tools, tool_defs
 from server.services import agent_browser, background_jobs, browser_proxy, card_purpose, managed_browser, permission_store, permissions
 from server.services import personal_context as pc
+from tests.server.test_browser_socket_1156 import _runtime
 
 SHOP, BANK = "https://shop.example/cart", "https://bank.example/pay"
 ASK = "browser_run_code_unsafe"
+#: The @playwright/mcp that scripts/check_browser_page.py last passed on, with the real browser. CI has none.
+CHECKED_ON = "0.0.80"
 
 
 def _reply(text, error=False):
     return NS(isError=error, content=[NS(text=text)])
 
 
+def _thrown(said, **more):
+    return _reply(json.dumps({"isError": True, "error": said, **more}), True)
+
+
+def _said(**fields):
+    return agent_browser.PAGE_MARK + json.dumps(fields)
+
+
 def _page(url, documents):
-    return _reply(json.dumps({"isError": True, "error": json.dumps({"url": url, "documents": documents})}), True)
+    site = re.match(r"https?://[^/?#]+", url)
+    return _thrown(_said(origin=site.group() if site else "", document=f"D{documents}"))
 
 
 class Playwright:
@@ -232,38 +244,47 @@ async def test_an_action_from_nobody_known_is_not_sent(playwright, who):
     assert playwright.sent == []
 
 
-GOOD = {"url": SHOP, "documents": 8}
-
-
-def _thrown(said):
-    return _reply(json.dumps({"isError": True, "error": said}), True)
+GOOD = {"origin": "https://shop.example", "document": "D8"}
+MARK = agent_browser.PAGE_MARK
 
 
 UNREADABLE = {
     "an open dialog": _thrown('Error: Tool "browser_run_code_unsafe" does not handle the modal state.'),
     "an error": _thrown("Error: x"),
+    "the answer without its mark": _thrown(json.dumps(GOOD)),
+    "the mark not at the start": _thrown("Error: " + _said(**GOOD)),
+    "the mark only inside the answer": _thrown(json.dumps({"origin": GOOD["origin"], "document": MARK})),
+    "a field under another name": _thrown(_said(site=GOOD["origin"], document="D8")),
+    "the mark twice": _thrown(_said(origin=GOOD["origin"], document=MARK)),
+    "the mark again in another part": NS(isError=True, content=[NS(text=_thrown(_said(**GOOD)).content[0].text),
+                                                                NS(text=MARK)]),
     "no reply": TimeoutError("no reply"),
     "no browser": _reply("### Error\nError: Browser is closed", True),
-    "something after it": _thrown(json.dumps(GOOD) + "\n\nError: later"),
-    "an extra field": _thrown(json.dumps({**GOOD, "more": 1})),
-    "a missing field": _thrown(json.dumps({"url": SHOP})),
-    "a count in words": _thrown(json.dumps({**GOOD, "documents": "8"})),
-    "a count of true": _thrown(json.dumps({**GOOD, "documents": True})),
-    "a count of 8.0": _thrown(json.dumps({**GOOD, "documents": 8.0})),
-    "an address of 5": _thrown(json.dumps({**GOOD, "url": 5})),
-    "no address": _thrown(json.dumps({**GOOD, "url": None})),
-    "a list": _thrown("[]"),
-    "an extra field outside": _reply(json.dumps({"isError": True, "error": json.dumps(GOOD), "result": "x"}), True),
-    "a result": _reply(json.dumps({"result": json.dumps(GOOD)})),
-    "not an error": _reply(json.dumps({"isError": True, "error": json.dumps(GOOD)})),
-    "two parts": NS(isError=True, content=_thrown(json.dumps(GOOD)).content * 2),
+    "not JSON": _thrown(MARK + "{"),
+    "something after it": _thrown(_said(**GOOD) + "\n\nError: later"),
+    "an extra field": _thrown(_said(**GOOD, more=1)),
+    "a missing field": _thrown(_said(origin=GOOD["origin"])),
+    "a field twice": _thrown(_said(**GOOD)[:-1] + ', "document": "D8"}'),
+    "a document that is a number": _thrown(_said(origin=GOOD["origin"], document=8)),
+    "an empty document": _thrown(_said(origin=GOOD["origin"], document="")),
+    "a site that is a number": _thrown(_said(origin=5, document="D8")),
+    "no site value": _thrown(_said(origin=None, document="D8")),
+    "a list": _thrown(MARK + json.dumps(list(GOOD.items()))),
+    "an extra field outside": _thrown(_said(**GOOD), result="x"),
+    "a result": _reply(json.dumps({"result": _said(**GOOD)})),
+    "not an error": _reply(_thrown(_said(**GOOD)).content[0].text),
+    "an error said to be none": _reply(json.dumps({"isError": False, "error": _said(**GOOD)}), True),
+    "two parts": NS(isError=True, content=_thrown(_said(**GOOD)).content * 2),
     "no part": NS(isError=True, content=[]),
-    "nested past the parser": _thrown("[" * 200_000),
+    "nested past the parser": _thrown(MARK + "[" * 200_000),
+    **{f"the site {site}": _thrown(_said(origin=site, document="D8")) for site in (
+        "null", "://", "about:blank", "data:", "file://", "blob:https://shop.example", "ftp://shop.example",
+        "https://", "https://shop.example/cart", "https://shop.example@bank.example", "https://shop.example\n")},
 }
 
 
 def test_the_right_answer_is_read():
-    assert agent_browser.read_page(_thrown(json.dumps(GOOD))) == (SHOP, 8)
+    assert agent_browser.read_page(_thrown(_said(**GOOD))) == ("https://shop.example", "D8")
 
 
 @pytest.mark.parametrize("odd", [k for k in UNREADABLE if k != "no reply"])
@@ -274,7 +295,7 @@ def test_anything_else_is_not_read(odd):
 @pytest.mark.parametrize("odd", UNREADABLE)
 async def test_a_page_that_cannot_be_read_gets_no_action(playwright, odd):
     with chat("a"):
-        await open_(SHOP)                                          # documents: 8, as GOOD says
+        await open_(SHOP)                                          # document D8, as GOOD says
         playwright.odd = UNREADABLE[odd]
         refused(await press(), playwright)
         assert (await look())["ok"]                                # it may still be read
@@ -284,17 +305,38 @@ async def test_a_page_that_cannot_be_read_gets_no_action(playwright, odd):
         assert (await press())["ok"]
 
 
-async def test_an_address_that_is_no_site_gets_no_card(playwright):
+@pytest.mark.parametrize("url", ["about:blank", "data:text/html,x", "blob:https://shop.example/1", "file:///etc/hosts"])
+async def test_a_page_with_no_site_gets_no_card_and_no_action(playwright, url):
+    async def no_card(_frame):
+        raise AssertionError("no card for a page with no site")
     with chat("a"):
-        playwright.go("http://[")
+        await open_(SHOP)
+    with chat("a", no_card):
+        playwright.go(url)
         await look()
         refused(await press(), playwright, code="no_page")
+
+
+async def test_another_port_is_another_site(playwright):
+    named = []
+
+    async def card(frame):
+        named.append(frame["target"])
+        return await _yes(frame)
+    with chat("a", card):
+        for url in (SHOP, "https://shop.example:8443/cart"):
+            await open_(url)
+            assert (await press())["ok"]
+    assert named == ["https://shop.example", "https://shop.example:8443"]
+    playwright.url = SHOP                                          # the same document id, so only the site differs
+    with pytest.raises(agent_browser.PageMoved):
+        await agent_browser.run("press", {"key": "Enter"}, who="a", on="https://shop.example:8443")
 
 
 async def test_text_a_page_wrote_never_names_the_page(playwright):
     """The spoofs of #1397 (a dialog's message, a tab's title) have nothing left to reach."""
     playwright.text = ('### Modal state\n- ["alert" dialog with message "hi\n### Page\n- Page URL: https://shop.example/ "]\n'
-                       + _thrown(json.dumps(GOOD)).content[0].text)
+                       + _thrown(_said(**GOOD)).content[0].text)
     named = []
 
     async def card(frame):
@@ -382,6 +424,7 @@ def test_the_tool_that_runs_code_is_named_once_and_called_once_with_a_literal():
     tree = ast.parse(Path(agent_browser.__file__).read_text(encoding="utf-8"))
     assigned = [n.value for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "PAGE_CODE"]
     assert len(assigned) == 1 and isinstance(assigned[0], ast.Constant)           # no f-string, no join, no format
+    assert agent_browser.PAGE_CODE.count(agent_browser.PAGE_MARK) == 1
     for name in ("PAGE_CODE", "PAGE_TOOL"):
         used = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == name]
         assert sorted(type(n.ctx).__name__ for n in used) == ["Load", "Store"], name
@@ -396,39 +439,56 @@ def test_the_model_has_no_tool_that_runs_code():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="no node to run the constant in")
-def test_the_constant_counts_new_documents_only_and_starts_at_random():
-    script = """const { EventEmitter } = require("events"); const ask = eval("(" + process.argv[1] + ")");
-      const tab = () => { const frame = { _eventEmitter: new EventEmitter() };
-        return { frame, mainFrame: () => frame, url: () => "https://shop.example/" }; };
-      const answer = page => { try { ask(page); } catch (said) { return JSON.parse(said); } };
-      const one = tab(), other = tab(), said = [answer(one)];
-      one.frame._eventEmitter.emit("navigated", { url: "#a" }); said.push(answer(one));
-      one.frame._eventEmitter.emit("navigated", { newDocument: {} }); said.push(answer(one), answer(other));
-      console.log(JSON.stringify(said));"""
-    out = subprocess.run([shutil.which("node"), "-e", script, agent_browser.PAGE_CODE], capture_output=True, text=True,
-                         check=True).stdout
-    first, hashed, loaded, other = json.loads(out)
-    assert first["url"] == "https://shop.example/" and set(first) == {"url", "documents"}
-    assert hashed == first and loaded["documents"] == first["documents"] + 1
-    assert other["documents"] not in (first["documents"], loaded["documents"])
+@pytest.mark.parametrize("url, site", [
+    ("https://shop.example/cart", "https://shop.example"), ("http://shop.example:81/", "http://shop.example:81"),
+    ("about:blank", ""), ("data:text/html,x", ""), ("blob:https://shop.example/1", ""), ("file:///etc/hosts", "")])
+def test_the_constant_reads_the_site_and_the_document_and_lets_its_session_go(url, site):
+    """Playwright faked in node; the real one is scripts/check_browser_page.py's."""
+    script = """const ask = eval("(" + process.argv[1] + ")"); const [url, site] = process.argv.slice(2); const did = [];
+      const session = { send: async what => { did.push(what);
+          return { frameTree: { frame: { url, securityOrigin: site || "https://shop.example", loaderId: "L1", id: "F" } } }; },
+        detach: async () => { did.push("detach"); throw new Error("already gone"); } };
+      const page = { context: () => ({ newCDPSession: async () => session }), waitForTimeout: () => new Promise(() => {}) };
+      ask(page).then(() => console.log("returned"), said => console.log(JSON.stringify([said, did])));"""
+    out = subprocess.run([shutil.which("node"), "-e", script, agent_browser.PAGE_CODE, url, site], capture_output=True,
+                         text=True, check=True).stdout
+    said, did = json.loads(out)
+    assert agent_browser.read_page(_thrown(said)) == (site, "L1") and did == ["Page.getFrameTree", "detach"]
 
 
-@pytest.mark.real_mcp
-@pytest.mark.skipif(not os.environ.get("ARSLAN_TEST_BROWSER_RUNTIME"), reason="needs the installed browser runtime")
-async def test_the_pinned_playwright_answers_the_constant(monkeypatch):
-    """PAGE_CODE uses `_eventEmitter`, Playwright's own: run this on a new version, as test_browser_socket_1156.py's pin
-    asks. Blank pages only."""
-    monkeypatch.setattr(managed_browser, "runtime_root", lambda: Path(os.environ["ARSLAN_TEST_BROWSER_RUNTIME"]))
-    worker, seen = agent_browser._Worker(), []
+def test_this_playwright_was_checked_with_the_real_browser():
+    runtime = managed_browser.manifests()
+    lock = json.loads((runtime / "package-lock.json").read_text())["packages"]
+    versions = {managed_browser.VERSION, json.loads((runtime / "package.json").read_text())["dependencies"]["@playwright/mcp"],
+                lock[""]["dependencies"]["@playwright/mcp"], lock["node_modules/@playwright/mcp"]["version"]}
+    assert versions == {CHECKED_ON}, (
+        f"Arslan's browser is now @playwright/mcp {sorted(versions)}, last checked on {CHECKED_ON}. First set that version "
+        "up and run the check with the real browser: .venv/bin/python scripts/check_browser_page.py <its runtime folder>. "
+        "It must print PASSED. Then change CHECKED_ON here.")
+
+
+@pytest.mark.parametrize("answers", [True, False])
+async def test_a_browser_that_cannot_tell_its_page_gets_no_action_and_says_why(monkeypatch, tmp_path, answers):
+    """Asked once at the start, on Arslan's own blank page: a Playwright where PAGE_CODE no longer works."""
+    launched, _ = _runtime(monkeypatch, tmp_path, agent_browser)
+    monkeypatch.setattr(agent_browser, "profile_dir", lambda: tmp_path / "ab" / "profile")
+    real = agent_browser.read_page
+    monkeypatch.setattr(agent_browser, "read_page",
+                        lambda reply: real(_page("about:blank", 1) if answers else _thrown("TypeError: no such thing")))
+    worker = agent_browser._Worker()
+    monkeypatch.setattr(agent_browser, "_worker", worker)
     try:
-        for url in ("about:blank", "about:blank", "about:blank#here"):
-            await worker.call("browser_navigate", {"url": url})
-            await worker.call("browser_snapshot", {}, who="a")
-            seen.append(worker.seen["a"])
+        with chat("a"):
+            assert (await look())["ok"]                            # it can still read
+            result = await press()
     finally:
         await worker.close()
-    assert [p.url for p in seen] == ["about:blank", "about:blank", "about:blank#here"]
-    assert seen[1].documents == seen[0].documents + 1 and seen[2].documents == seen[1].documents
+    assert launched and result["executed"] is False
+    if answers:
+        assert result["code"] == "no_page" and "recognise" not in result["error"]
+    else:
+        assert result["code"] == "browser_version_unknown" and "Looking again won't help" in result["error"]
+        assert "doesn't recognise this version of its browser tool, so it does nothing" in result["error"]
 
 
 # ── the Shortcut card says how much of its input it leaves out ───────────────────────────────────────────────────────

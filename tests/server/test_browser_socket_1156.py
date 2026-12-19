@@ -201,7 +201,8 @@ async def test_the_agent_browser_starts_on_about_blank_and_unnames_its_socket_fi
         calls = FAKES["calls"]
         # Arslan's own first call: no network (the tunnel serves nobody yet), not the model's step
         assert calls[0] == ("browser_navigate", {"url": "about:blank"}, None)
-        assert calls[1][0] == "browser_snapshot" and calls[1][2] == tunnels[0].root == 4242
+        assert calls[1][0] == agent_browser.PAGE_TOOL               # #1398: its own second, on the same blank page
+        assert calls[2][0] == "browser_snapshot" and calls[2][2] == tunnels[0].root == 4242
         assert worker.seen == {}
         assert not [p for p in launch.rglob("*") if p.is_socket()]
         assert launched[0].env["TMPDIR"] == str(launch)         # wherever the data folder is
@@ -551,9 +552,8 @@ def test_every_place_server_code_starts_a_process_is_listed():
 
 def test_the_pinned_runtime_is_the_one_the_socket_place_was_measured_on():
     """`PWTEST_SOCKETS_DIR` and `PWTEST_SERVER_REGISTRY` are Playwright's internal settings, and the relative bind and
-    the bind-at-first-call were measured on these versions (2026-12-04), and so was `agent_browser.PAGE_CODE` (#1398). A
-    new version must be measured again: the real-runtime tests below and in test_browser_page_check_1398.py, then this
-    pin."""
+    the bind-at-first-call were measured on these versions (2026-12-04). A new version must be measured again: the
+    real-runtime test below, then this pin."""
     from server.services import managed_browser
     lock = json.loads((managed_browser.manifests() / "package-lock.json").read_text())
     packages = lock["packages"]

@@ -16,8 +16,11 @@ from server.services import agent_browser, approvals, background_jobs, personal_
 def browser(monkeypatch):
     state = {"url": "https://github.com/me/repo", "calls": []}
 
+    def site():
+        return "/".join(state["url"].split("/")[:3])
+
     async def run(action, arguments, *, who=None, on=None):
-        if on is not None and agent_browser.origin(state["url"]) != on:      # as the real queue checks it
+        if on is not None and site() != on:      # as the real queue checks it
             raise agent_browser.PageMoved(on)
         state["calls"].append((action, arguments))
         if action == "open":
@@ -25,7 +28,7 @@ def browser(monkeypatch):
             state["url"] = arguments["url"]
         return f"- Page URL: {state['url']}\n- button \"Star\" [ref=e1]"
     monkeypatch.setattr(agent_browser, "run", run)
-    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: state["url"])
+    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: site())
     monkeypatch.setattr(agent_browser, "available", lambda: True)
     return state
 

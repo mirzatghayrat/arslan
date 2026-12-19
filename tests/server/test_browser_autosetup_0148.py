@@ -21,7 +21,7 @@ def _stub(monkeypatch, *, first_error, setup_error=None):
 
     monkeypatch.setattr(agent_browser, "run", run)
     monkeypatch.setattr(managed_browser, "setup", setup)
-    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: "https://example.com/")
+    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: "https://example.com")
     return calls, setups
 
 

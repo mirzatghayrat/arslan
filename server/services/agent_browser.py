@@ -27,9 +27,9 @@ import asyncio
 from contextlib import suppress
 import json
 import logging
+import re
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import urlsplit
 
 from server import config
 from server.mcp import spawn_env
@@ -48,20 +48,24 @@ TEXT_LIMIT = 16_000
 #: Playwright's own tool that runs code in its process (its "core" set: no capability is turned on for it). It never
 #: gets anything but PAGE_CODE, and the model has no tool that reaches it.
 PAGE_TOOL = "browser_run_code_unsafe"
-#: Says which page is open: its address, and how many documents its main frame has loaded since it was first asked.
-#: The number starts at random, so no two tabs, and no two starts of the browser, share one. Only a new document counts:
-#: a page that changes its own address in place (pushState, replaceState, a #hash) is still the page that was looked at.
-#: `_eventEmitter` is the pinned Playwright's own: its public `framenavigated` doesn't say which of the two happened; in
-#: a Playwright without it this fails, and so does every action. The answer is thrown, not returned: a return makes
-#: Playwright wait for the page to settle first (measured: 0.5 to 6 s, not 1 ms), which the page could then move in.
-PAGE_CODE = """page => {
-  if (page.arslanDocuments === undefined) {
-    page.arslanDocuments = Math.floor(Math.random() * 2 ** 40);
-    page.mainFrame()._eventEmitter.on("navigated", event => { if (event.newDocument) page.arslanDocuments += 1; });
-  }
-  throw JSON.stringify({url: page.url(), documents: page.arslanDocuments});
+#: Says which page is open: its site, and Chromium's own id for the document its top frame shows (`loaderId`). Every
+#: new document has another id, in any tab and after any start of the browser; a page that changes its own address in
+#: place (pushState, replaceState, a #hash) keeps it, as it is still the page that was looked at. A page with no normal
+#: http(s) address (about:, data:, blob:, file:) has no site.
+#: The answer is thrown, not returned: a return makes Playwright wait for the page to settle first (measured: 0.5 to
+#: 6 s, not 2 ms), which the page could then move in. PAGE_MARK, which no error of Playwright's starts with, tells the
+#: answer from a real error. A page too busy to answer is given up on after 5 s; its session goes once it is free.
+PAGE_MARK = "ARSLAN-PAGE "
+PAGE_CODE = """async page => {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const tree = await Promise.race([session.send("Page.getFrameTree"), page.waitForTimeout(5000)]);
+    const {url, securityOrigin, loaderId} = tree.frameTree.frame;
+    const origin = /^https?:/.test(url) ? securityOrigin : "";
+    throw "ARSLAN-PAGE " + JSON.stringify({origin, document: loaderId});
+  } finally { session.detach().catch(() => {}); }
 }"""
-
+_SITE = re.compile(r"https?://[^\s/?#@\\]+")
 
 class BrowserUnavailable(RuntimeError):
     pass
@@ -72,32 +76,31 @@ class PageMoved(RuntimeError):
 
 
 class Page(NamedTuple):
-    url: str
-    documents: int
+    origin: str                  # as its card names it and its grant is stored: scheme, host and any port; "" for no site
+    document: str
+
+
+def _fields(text: str, *names: str) -> tuple:
+    """The values of a JSON object that has exactly these fields, once each, in this order; ValueError for any other."""
+    said = json.loads(text, object_pairs_hook=tuple)
+    if type(said) is not tuple or tuple(name for name, _ in said) != names:
+        raise ValueError("not the answer's shape")
+    return tuple(value for _, value in said)
 
 
 def read_page(reply) -> Page | None:
     """PAGE_CODE's answer, or None for anything else (an open dialog, an error of Playwright's, any other shape)."""
     try:
         (part,) = reply.content
-        outer = json.loads(part.text)
-        if not reply.isError or outer.keys() != {"isError", "error"}:
+        failed, error = _fields(part.text, "isError", "error")
+        if not reply.isError or failed is not True or part.text.count(PAGE_MARK) != 1 or not error.startswith(PAGE_MARK):
             return None
-        said = json.loads(outer["error"])
-        if said.keys() != {"url", "documents"} or type(said["url"]) is not str or type(said["documents"]) is not int:
+        origin, document = _fields(error.removeprefix(PAGE_MARK), "origin", "document")
+        if type(origin) is not str or type(document) is not str or not document or (origin and not _SITE.fullmatch(origin)):
             return None
-        return Page(**said)
+        return Page(origin, document)
     except (ValueError, TypeError, AttributeError, RecursionError):
         return None
-
-
-def origin(url: str | None) -> str | None:
-    """A page's site, as its card names it and its grant is stored; None for an address that can't be read."""
-    try:
-        parts = urlsplit(url) if url else None
-    except ValueError:
-        return None
-    return f"{parts.scheme}://{parts.hostname}" if parts and parts.hostname else None
 
 
 def profile_dir() -> Path:
@@ -110,6 +113,8 @@ class _Worker:
         self.task: asyncio.Task | None = None
         #: The page each chat or job last saw. Any call but a look may change the page, so it drops every record.
         self.seen: dict[str, Page] = {}
+        #: False once this browser, on its own blank page, gave PAGE_CODE no answer: a version Arslan doesn't know.
+        self.tells_page = True
 
     async def call(self, tool: str, arguments: dict, *, who: str | None = None, on: str | None = None) -> str:
         """`who`: the chat or job that calls. `on`: the site an action was allowed on."""
@@ -169,6 +174,7 @@ class _Worker:
                                 # Never one of the model's steps.
                                 await client.call_tool("browser_navigate", {"url": "about:blank"})
                                 browser_proxy.seal(launch, first=True)
+                                self.tells_page = await self._page(client, launch) is not None
                                 proxy.serve(browser_proxy.read_root(pidfile))     # written before its exec
                                 ready.set_result(True)
                                 while True:
@@ -204,8 +210,8 @@ class _Worker:
         try:
             page = await self._page(client, launch) if on is not None or (look and who is not None) else None
             last = self.seen.pop(who, None)
-            if on is not None and (page is None or last is None or origin(page.url) != on
-                                   or page.documents != last.documents):
+            if on is not None and (page is None or last is None or page.origin != on
+                                   or page.document != last.document):
                 raise PageMoved(on)
             if future.cancelled():                                 # its turn was stopped while it waited: never sent
                 return
@@ -255,9 +261,14 @@ def offered(state: dict) -> bool:
 
 
 def last_seen(who: str | None) -> str | None:
-    """The address of the page this chat or job last saw; None if it must look first."""
+    """The site of the page this chat or job last saw; None if it must look first, or that page has no site."""
     page = _worker.seen.get(who)
-    return page.url if page else None
+    return page.origin or None if page else None
+
+
+def tells_page() -> bool:
+    """False if the browser that is running can't say which page is open (`_Worker.tells_page`)."""
+    return _worker.tells_page
 
 
 async def run(action: str, arguments: dict, *, who: str | None = None, on: str | None = None) -> str:

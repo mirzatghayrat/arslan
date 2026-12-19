@@ -66,6 +66,7 @@ def _conversation_and_job() -> tuple[str | None, str | None]:
 NOT_EXECUTED = frozenset({
     # cards (`_no`) and checks in this file
     "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background", "page_changed",
+    "browser_version_unknown",
     "bad_request", "no_such_file", "path_refused", "runs_code", "not_openable", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
     "too_long", "append_unreadable", "window_not_found",
     "empties_trash",                 # SMART-8: refused before any card
@@ -273,11 +274,6 @@ async def _end_session(session: str) -> None:
         pass
 
 
-def _origin(url: str | None) -> str | None:
-    from server.services import agent_browser
-    return agent_browser.origin(url)
-
-
 async def _language() -> str:
     """The user's language, for a card's heading (`card_purpose.language`)."""
     from server.services import card_purpose
@@ -324,7 +320,7 @@ class _BrowserTool:
         who = job_id or conversation_id              # whose last look an action is compared with
         if self.acts:
             if job_id is None:
-                where = _origin(agent_browser.last_seen(who)) or "*"
+                where = agent_browser.last_seen(who) or "*"
                 if (refused := await _not_in_a_scheduled_run("site", where, f"Act on {where}?")) is not None:
                     return refused
             if self.action == "type" and _PASSWORD.search(str(args.get("element", ""))):
@@ -333,12 +329,17 @@ class _BrowserTool:
                                           "the Arslan browser window, then continue."})
             if (stop := _stopped(job_id)) is not None:
                 return stop
-            origin = _origin(agent_browser.last_seen(who))
+            if not agent_browser.tells_page():
+                return _not_run({"ok": False, "external": False, "code": "browser_version_unknown",
+                                 "error": "Arslan doesn't recognise this version of its browser tool, so it does nothing "
+                                          "on pages, to be safe. It can still read them. Looking again won't help: tell "
+                                          "the user this, in their language."})
+            origin = agent_browser.last_seen(who)
             if origin is None:
                 return _not_run({"ok": False, "external": False, "code": "no_page",
                                  "error": "You haven't seen the page Arslan's browser is on now (a chat or background task may "
-                                          "have used it since your last look). Read it with browser_look, or open one "
-                                          "with browser_open, first."})
+                                          "have used it since your last look), or it isn't a website. Read it with "
+                                          "browser_look, or open one with browser_open, first."})
             summary = {"click": "click", "type": "type text", "select": "choose options",
                        "press": "press keys"}[self.action]
             element = str(args.get("element") or args.get("key") or "")
