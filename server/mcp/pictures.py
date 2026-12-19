@@ -137,8 +137,8 @@ def _check_layout(raw: bytes, kind: str) -> None:
         raise odd from None
 
 
-def _read(data) -> tuple[dict, str]:
-    """One picture as it is sent, and its size in words. Runs in a thread."""
+def _read(data) -> tuple[dict, str, str]:
+    """One picture as it is sent, its size in words, and what is said when it is too small to read. Runs in a thread."""
     from server.registry import file_tools
     if not isinstance(data, str) or not data:
         raise _NotSent("no data")
@@ -161,7 +161,8 @@ def _read(data) -> tuple[dict, str]:
         raise _NotSent(f"broken, or over {MAX_PIXELS // 1_000_000} million pixels") from None
     said = f"{width}×{height} px" + (f" made smaller to {shown[0]}×{shown[1]}" if shown != (width, height) else "")
     return ({"mime_type": mime, "data": base64.b64encode(sent).decode()},
-            said + (" (first frame only)" if multiple else ""))
+            said + (" (first frame only)" if multiple else ""),
+            file_tools._too_small_note((width, height), shown))
 
 
 async def read(content) -> dict:
@@ -170,11 +171,11 @@ async def read(content) -> dict:
     blocks = _blocks(content)
     if not blocks:
         return {}
-    images, sizes, why, loop = [], [], Counter(), asyncio.get_running_loop()
+    images, sizes, small, why, loop = [], [], [], Counter(), asyncio.get_running_loop()
     for block in blocks[:MAX_PICTURES]:
         try:
-            image, size = await within(loop.run_in_executor(_READERS, _read, getattr(block, "data", None)),
-                                       READ_BOUND_S)
+            image, size, too_small = await within(loop.run_in_executor(_READERS, _read, getattr(block, "data", None)),
+                                                  READ_BOUND_S)
         except _NotSent as exc:
             why[str(exc)] += 1
         except TimeoutError:
@@ -185,9 +186,11 @@ async def read(content) -> dict:
         else:
             images.append(image)
             sizes.append(size)
+            if too_small:
+                small.append(f"Picture {len(images)}: {too_small}")
     if len(blocks) > MAX_PICTURES:
         why[_TOO_MANY] += len(blocks) - MAX_PICTURES
-    lines = [f"{_count(len(images))} passed on with this result: {'; '.join(sizes)}."] if images else []
+    lines = [f"{_count(len(images))} passed on with this result: {'; '.join(sizes)}.", *small] if images else []
     if missed := sum(why.values()):
         reasons = "; ".join(reason if len(why) == 1 else f"{n} {reason}" for reason, n in why.items())
         lines.append(f"{_count(missed)} {'was' if missed == 1 else 'were'} not passed on: {reasons}.")
