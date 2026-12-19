@@ -651,6 +651,9 @@ def _reached(budget: dict) -> dict | None:
     usd, cap = spend.get("usd"), spend.get("usd_cap")
     if isinstance(usd, (int, float)) and isinstance(cap, (int, float)) and cap > 0 and usd >= cap / HARD_OVER_SOFT:
         return {"reason": "usd", "used": f"${usd:.2f}", "limit": f"${cap / HARD_OVER_SOFT:.2f}", "soft": True}
+    closing = spend.get("closing_usd") or 0           # K4a: the money left pays for about two closing answers
+    if isinstance(usd, (int, float)) and isinstance(cap, (int, float)) and closing and cap - usd <= 2 * closing:
+        return {"reason": "usd", "used": f"${usd:.2f}", "limit": f"${cap:.2f}", "soft": True}
     if timed and isinstance(soft_wall, (int, float)) and wall >= soft_wall:
         return {"reason": "wall_seconds", "used": round(wall), "limit": round(soft_wall), "soft": True}
     return None
@@ -673,7 +676,7 @@ def budget_stop_of(budget: dict, *, pause_reason: str | None, tier: str) -> dict
         spend = budget.get("spend") or {}
         used, limit = spend.get("usd") or 0.0, spend.get("usd_cap")
         if isinstance(limit, (int, float)):
-            return {"reason": reason, "used": f"${max(used, limit):.2f}", "limit": f"${limit:.2f}", "tier": tier}
+            return {"reason": reason, "used": f"${used:.2f}", "limit": f"${limit:.2f}", "tier": tier}
         return {"reason": reason, "used": f"${used:.2f}", "limit": None, "tier": tier}
     # A stop reason means that limit was reached; the last saved checkpoint
     # can lag the final count, so never show less than the limit.

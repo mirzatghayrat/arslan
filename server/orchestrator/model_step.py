@@ -619,7 +619,10 @@ def _remaining_seconds():
 def _output_clamped() -> bool:
     from arslan.execution_budget import current
     budget = current()
-    return bool(budget is not None and budget.last_output_clamped)
+    # A cut by the money, with enough left for a closing answer, is continued as any other cut (the repeat's own
+    # limit is cut to the money left again); only a real lack of money stops it.
+    return bool(budget is not None and budget.last_output_clamped
+                and not (budget.usd_clamped and (budget.usd_left() or 0.0) >= budget.closing_usd))
 
 
 def _replaced(resp, **fields):

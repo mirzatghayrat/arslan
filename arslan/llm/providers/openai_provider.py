@@ -231,7 +231,7 @@ class OpenAIProvider(BaseLLMProvider):
         if max_tokens:
             payload["max_tokens"] = max_tokens
         from arslan.execution_budget import model_request
-        payload["max_tokens"] = model_request(payload["max_tokens"])
+        payload["max_tokens"] = model_request(payload["max_tokens"], self.model, payload)
         self._name_output_param(payload)
         from arslan.execution_checkpoint import save
         await save("before_model")
@@ -367,7 +367,7 @@ class OpenAIProvider(BaseLLMProvider):
         """Single SSE request: yield content deltas, capture the usage frame."""
         self._last_stream_usage = None  # reset per attempt — no stale carry-over
         from arslan.execution_budget import model_request
-        payload = {**payload, "max_tokens": model_request(payload["max_tokens"])}
+        payload = {**payload, "max_tokens": model_request(payload["max_tokens"], self.model, payload)}
         self._name_output_param(payload)
         from arslan.execution_checkpoint import save
         await save("before_model")

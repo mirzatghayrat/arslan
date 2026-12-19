@@ -41,7 +41,7 @@ def _written_files(tool_trace: list) -> list[str]:
 
 
 #: Why a turn ended with nothing usable, as the status the job, goal and scheduled-run code reads (never the text).
-_STOPS = {"cut": "output_cut", "clamp": "task_budget_exhausted", "empty": "empty_reply",
+_STOPS = {"cut": "output_cut", "clamp": "task_budget_exhausted", "spend": "task_budget_exhausted", "empty": "empty_reply",
           "declined": "model_declined", "window": "context_too_long"}
 
 
@@ -51,6 +51,10 @@ def _why(resp, tool_calls) -> str:
     from server.orchestrator import model_step
     finish = getattr(resp, "finish_reason", None)
     if finish == "length":
+        from arslan.execution_budget import current
+        budget = current()
+        if budget is not None and budget.last_output_clamped and budget.usd_clamped:
+            return "spend"
         return "clamp" if model_step._output_clamped() else "cut"
     return {"context_length": "window", "content_filter": "declined"}.get(finish, "empty")
 
@@ -75,7 +79,7 @@ async def _unfinished_message(state: TurnState, locale, why: str) -> str:
 
     def say(key, **values):
         return runtime_messages.render(key, locale, **values)
-    lines = [say({"cut": "cut_off_cut", "clamp": "cut_off_clamp", "empty": "cut_off_empty",
+    lines = [say({"cut": "cut_off_cut", "clamp": "cut_off_clamp", "spend": "cut_off_spend", "empty": "cut_off_empty",
                   "declined": "cut_off_declined", "window": "cut_off_window"}[why])]
     open_steps = [i for i in (state.plan.items if state.plan else []) if i.get("status") != "done" and i.get("text")]
     if open_steps:
@@ -87,6 +91,8 @@ async def _unfinished_message(state: TurnState, locale, why: str) -> str:
         lines.append(say("cut_off_limit"))
     if why in ("cut", "clamp", "empty", "window"):
         lines.append(say("cut_off_go"))
+    if why == "spend":
+        lines.append(say("cut_off_spend_go"))
     return "\n".join(lines)
 
 
@@ -121,10 +127,11 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     # of times as an unverified answer; each one is a model request of the turn, counted in its budget.
     # A cut one is asked once, and the repeat must differ (a lower effort, or a raised limit; else it only cuts at the
     # same place, so it is not asked and the user is told). An empty one, never cut, is asked up to the same number.
-    if why in ("cut", "empty") and not final_text and not tool_calls and not streamed and not turn_state.exhausted:
-        from server.orchestrator import model_step
-        cut = why == "cut"
-        change = model_step.repeat_change(a, turn_state) if cut else {}
+    from server.orchestrator import model_step
+    more = why == "spend" and not model_step._output_clamped()      # cut by the money, which still pays for a closing answer
+    if (why in ("cut", "empty") or more) and not final_text and not tool_calls and not streamed and not turn_state.exhausted:
+        cut = why != "empty"
+        change = (model_step.repeat_change(a, turn_state) or ({} if more else None)) if cut else {}
         if change is not None and turn_state.cut_bounces < (1 if cut else _UNVERIFIED_BOUNCES):
             turn_state.cut_bounces += 1
             turn_state.next_kind = "carried_on"
@@ -217,14 +224,16 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     # K8a: what is still to be shown at the end (nothing when this step's text already went out), and
     # the whole answer as the user will have read it.
     to_show = final_text if replaced or not streamed else ""
-    if why in ("cut", "clamp", "window") and final_text and not replaced and not tool_calls:
+    if why in ("cut", "clamp", "spend", "window") and final_text and not replaced and not tool_calls:
         # Text, then cut at a limit with the continuations used up: it must not read as finished.
         from server.services import runtime_messages
-        tail = runtime_messages.render({"cut": "cut_off_tail", "clamp": "cut_off_clamp", "window": "cut_off_window"}[why],
+        tail = runtime_messages.render({"cut": "cut_off_tail", "clamp": "cut_off_clamp", "spend": "cut_off_spend",
+                                         "window": "cut_off_window"}[why],
                                        await runtime_messages.selected_locale())
         ending = why
-        if why == "window":
-            tail += "\n" + runtime_messages.render("cut_off_go", await runtime_messages.selected_locale())
+        if why in ("window", "spend"):
+            tail += "\n" + runtime_messages.render("cut_off_go" if why == "window" else "cut_off_spend_go",
+                                                   await runtime_messages.selected_locale())
         if streamed:
             to_show = tail
         else:
