@@ -8,6 +8,7 @@ import pytest
 
 from server.registry import hands_tools
 from server.services import background_jobs, desktop_status, hands_client, hands_contract, hands_service
+from server.services import personal_context as pc
 from tests.server import test_hands_0153 as base
 
 _case = base._case
@@ -220,8 +221,10 @@ async def test_acting_in_a_chat_reply_after_stop_did_not_run(hands, asks, in_tur
     assert hands.ops("click") == []
 
 
-async def test_a_script_outside_background_work_did_not_run():
-    result = await hands_tools.MacAppleScriptExecutor().execute({"script": 'tell application "Notes" to activate'})
+async def test_a_script_in_a_scheduled_run_did_not_run():
+    with pc.bind(pc.TaskMemoryContext(task_id="s", run_id="fire", conversation_id="scheduled-1")), \
+            desktop_status.working("scheduled-1", kind="scheduled"):
+        result = await hands_tools.MacAppleScriptExecutor().execute({"script": 'tell application "Notes" to activate'})
     assert result["code"] == "act_in_background" and result["executed"] is False
 
 

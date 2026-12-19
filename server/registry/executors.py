@@ -1223,7 +1223,7 @@ EXECUTORS = {e.key: e for e in (
     ReadSkillExecutor(), RecallExecutor(), RememberExecutor(), ConversationSearchExecutor(), MemoryNoteExecutor(),
     TaskProgressExecutor(), StartSubSessionExecutor(),   # SUB5e: sub_sessions.start
     StartBackgroundWorkExecutor(), BackgroundStatusExecutor(), StopBackgroundWorkExecutor(),
-    # 0.1.45 hands: Arslan's browser and Mac automation (acting only inside background jobs).
+    # 0.1.45 hands: Arslan's browser and Mac automation (acting in a job or a chat turn, each asking first).
     BrowserOpenExecutor(), BrowserLookExecutor(), BrowserBackExecutor(), BrowserClickExecutor(),
     BrowserTypeExecutor(), BrowserSelectExecutor(), BrowserPressExecutor(),
     MacListShortcutsExecutor(), MacRunShortcutExecutor(), MacAppleScriptExecutor(),

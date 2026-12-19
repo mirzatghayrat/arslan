@@ -1,9 +1,9 @@
 """0.1.45 hands: Arslan's browser and Mac automation.
 
 Looking (open a page, read it, go back, list Shortcuts) is free. Acting in the
-browser and running a Shortcut or an AppleScript happen only inside a background
-job; acting in a Mac app through Hands happens in a chat reply too, under the
-run's own limits (H3, v0.1.63). Everything asks first. Every card goes through `permissions.decide`
+browser and running a Shortcut or an AppleScript happen in a background job and in a chat
+turn (design item 10, D6), and never in a scheduled run, which has nobody to ask; acting in a Mac
+app through Hands happens in a chat reply too, under the run's own limits (H3, v0.1.63). Everything asks first. Every card goes through `permissions.decide`
 (0.1.61 §A11): an AppleScript is asked every time, with the whole script shown,
 and never remembered (a script runs outside the sandbox and what it does past
 its app is read from its words only, so no app's yes stands for one: release
@@ -34,7 +34,6 @@ import stat
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from arslan.aio import within
 from server.services import approvals
@@ -66,7 +65,7 @@ def _conversation_and_job() -> tuple[str | None, str | None]:
 # the code, because no action request had been sent yet in that call (`_failed(nothing_sent=True)`).
 NOT_EXECUTED = frozenset({
     # cards (`_no`) and checks in this file
-    "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background",
+    "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background", "page_changed",
     "bad_request", "no_such_file", "path_refused", "runs_code", "not_openable", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
     "too_long", "append_unreadable", "window_not_found",
     "empties_trash",                 # SMART-8: refused before any card
@@ -101,12 +100,13 @@ _SCHEDULED_INSTEAD = ("A scheduled run cannot act on this Mac: nobody is there t
                       "you would have done, so they can do it or ask you in a conversation.")
 
 
-async def _not_in_job(kind: str, target: str, title: str) -> dict:
+async def _not_in_a_scheduled_run(kind: str, target: str, title: str) -> dict | None:
+    """Design item 10 (D6): acting in the browser and running a Shortcut or an AppleScript happen in a job or a chat
+    turn, each asking on its own card surface. A scheduled run has none, so it is refused here before any card, with a
+    row for the Inbox (S1b). A turn with nobody else to ask is refused by `permissions.decide` itself (by policy)."""
     if _scheduled_run() is not None:
         return await _refused_unattended(kind, target, title)
-    return _not_run({"ok": False, "external": False, "code": "act_in_background",
-                     "error": "Acting in the browser and running Shortcuts or scripts happen in background work. "
-                              "Call start_background_work with this goal; looking at pages is fine here."})
+    return None
 
 
 async def _refused_unattended(kind: str, target: str, title: str) -> dict:
@@ -274,10 +274,8 @@ async def _end_session(session: str) -> None:
 
 
 def _origin(url: str | None) -> str | None:
-    if not url:
-        return None
-    parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.hostname}" if parts.hostname else None
+    from server.services import agent_browser
+    return agent_browser.origin(url)
 
 
 async def _language() -> str:
@@ -321,20 +319,24 @@ class _BrowserTool:
 
     async def execute(self, args: dict) -> dict:
         from server.services import agent_browser
-        args = dict(args or {})
+        args, origin = dict(args or {}), None
         if self.acts:
             _, job_id = _conversation_and_job()
             if job_id is None:
                 where = _origin(agent_browser.current_url()) or "*"
-                return await _not_in_job("site", where, f"Act on {where}?")
+                if (refused := await _not_in_a_scheduled_run("site", where, f"Act on {where}?")) is not None:
+                    return refused
             if self.action == "type" and _PASSWORD.search(str(args.get("element", ""))):
                 return _not_run({"ok": False, "external": False, "code": "no_passwords",
                                  "error": "Arslan never types passwords. Ask the user to log in themselves in "
                                           "the Arslan browser window, then continue."})
+            if (stop := _stopped(job_id)) is not None:
+                return stop
             origin = _origin(agent_browser.current_url())
             if origin is None:
                 return _not_run({"ok": False, "external": False, "code": "no_page",
-                                 "error": "Open a page with browser_open first."})
+                                 "error": "Arslan doesn't know which page its browser is on. Read it with browser_look, or "
+                                          "open one with browser_open, first."})
             summary = {"click": "click", "type": "type text", "select": "choose options",
                        "press": "press keys"}[self.action]
             element = str(args.get("element") or args.get("key") or "")
@@ -345,8 +347,15 @@ class _BrowserTool:
                 model_title=_site_heading("en", self.action, element, origin))
             if not decision.allowed:
                 return _no(decision, "acting on this website")
+            if (stop := _stopped(job_id)) is not None:          # a card can be answered after Stop
+                return stop
         try:
-            text = await _run_setting_up_once(self.action, args)
+            text = await _run_setting_up_once(self.action, args, on=origin)
+        except agent_browser.PageMoved:
+            return _not_run({"ok": False, "external": False, "code": "page_changed",
+                             "error": f"Not done: Arslan's browser is no longer on {origin}, the site this was allowed "
+                                      "on. Another chat or background task may be using it. Open the page again "
+                                      "before acting."})
         except agent_browser.BrowserUnavailable as exc:
             return {"ok": False, "external": False, "code": "browser_unavailable",
                     "error": _unavailable_message(str(exc))}
@@ -360,13 +369,13 @@ class _BrowserTool:
                 "summary": f"{self.action} · {agent_browser.current_url() or ''}"[:200]}
 
 
-async def _run_setting_up_once(action: str, args: dict) -> str:
+async def _run_setting_up_once(action: str, args: dict, *, on: str | None = None) -> str:
     """0.1.48: the first time Arslan needs its browser, it sets it up itself (a pinned,
     lockfile-exact download, ~1–2 minutes) instead of telling the user to go to Advanced
     and click. Only the "not set up yet" case is handled; a missing Node is reported."""
     from server.services import agent_browser, managed_browser
     try:
-        return await agent_browser.run(action, args)
+        return await agent_browser.run(action, args, on=on)
     except agent_browser.BrowserUnavailable as exc:
         if "setup_required" not in str(exc):
             raise
@@ -374,7 +383,7 @@ async def _run_setting_up_once(action: str, args: dict) -> str:
         await managed_browser.setup()
     except Exception as exc:  # noqa: BLE001
         raise agent_browser.BrowserUnavailable(f"setup_failed: {str(exc)[:300]}") from exc
-    return await agent_browser.run(action, args)
+    return await agent_browser.run(action, args, on=on)
 
 
 def _unavailable_message(reason: str) -> str:
@@ -461,8 +470,9 @@ class MacRunShortcutExecutor:
         if not name or len(name) > 200:
             return _bad_request("name required")
         job_id = _conversation_and_job()[1]
-        if job_id is None:
-            return await _not_in_job("shortcut", name, f"Run the Shortcut “{name}”?")
+        if job_id is None and (refused := await _not_in_a_scheduled_run(
+                "shortcut", name, f"Run the Shortcut “{name}”?")) is not None:
+            return refused
         if (stop := _stopped(job_id)) is not None:
             return stop
         text_input = (args or {}).get("input")
@@ -500,8 +510,9 @@ class MacAppleScriptExecutor:
                     "error": "Arslan never runs this: it empties the Trash, which is the user's to do",
                     "note": "Tell the user what is in the Trash and let them empty it themselves."}
         job_id = _conversation_and_job()[1]
-        if job_id is None:
-            return await _not_in_job("app_risky", "AppleScript", "Run this AppleScript?")
+        if job_id is None and (refused := await _not_in_a_scheduled_run(
+                "app_risky", "AppleScript", "Run this AppleScript?")) is not None:
+            return refused
         if (stop := _stopped(job_id)) is not None:
             return stop
         from server.services import hands_contract, hands_service

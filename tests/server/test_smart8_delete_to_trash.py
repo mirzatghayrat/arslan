@@ -458,7 +458,7 @@ async def test_an_applescript_that_empties_the_trash_is_refused_before_any_card(
     async def no_card(*a, **k):
         raise AssertionError("a card was shown")
     monkeypatch.setattr(hands_tools, "_decide", no_card)
-    monkeypatch.setattr(hands_tools, "_not_in_job", no_card)
+    monkeypatch.setattr(hands_tools, "_not_in_a_scheduled_run", no_card)
     out = await hands_tools.MacAppleScriptExecutor().execute({"script": script})
     assert out["ok"] is False and out["code"] == "empties_trash" and out["refused"] is True
 

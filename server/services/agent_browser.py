@@ -23,6 +23,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from server import config
 from server.mcp import spawn_env
@@ -38,11 +39,27 @@ PLAYWRIGHT_TOOLS = {
     "press": "browser_press_key",
 }
 TEXT_LIMIT = 16_000
-_PAGE_URL = re.compile(r"Page URL:\s*(\S+)")
+#: Playwright's own line, at a line's start: a tab's title, which a page chooses, can hold these words too.
+_PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.MULTILINE)
+#: From here on a reply quotes a page's dialog, line breaks included. A whole line too: a title can hold the words.
+_DIALOG = re.compile(r"^### Modal state$", re.MULTILINE)
 
 
 class BrowserUnavailable(RuntimeError):
     pass
+
+
+class PageMoved(RuntimeError):
+    """The browser is no longer on the site the action was allowed on: the action was not sent."""
+
+
+def origin(url: str | None) -> str | None:
+    """A page's site, as its card names it and its grant is stored; None for an address that can't be read."""
+    try:
+        parts = urlsplit(url) if url else None
+    except ValueError:
+        return None
+    return f"{parts.scheme}://{parts.hostname}" if parts and parts.hostname else None
 
 
 def profile_dir() -> Path:
@@ -55,13 +72,15 @@ class _Worker:
         self.task: asyncio.Task | None = None
         self.url: str | None = None
 
-    async def call(self, tool: str, arguments: dict) -> str:
+    async def call(self, tool: str, arguments: dict, *, on: str | None = None) -> str:
+        """`on`: the site an action was allowed on. One browser serves every chat and job, so it is compared when the
+        call's turn comes, not when it is queued: another may have opened another page while the card waited."""
         if self.task is None or self.task.done():
             ready = asyncio.get_running_loop().create_future()
             self.task = asyncio.create_task(self._run(ready))
             await ready                               # raises if the browser cannot start
         future = asyncio.get_running_loop().create_future()
-        await self.queue.put((tool, arguments, future))
+        await self.queue.put((tool, arguments, on, future))
         return await future
 
     async def _run(self, ready: asyncio.Future) -> None:
@@ -127,7 +146,12 @@ class _Worker:
     async def _serve_one(self, client, launch) -> None:
         """One queued call. #1156: a relaunch binds a new socket, so after every call (a failure, a time limit or a
         cancel too) its name is taken before the result goes back; one that can't be stops the browser."""
-        tool, arguments, future = await self.queue.get()
+        tool, arguments, on, future = await self.queue.get()
+        if future.cancelled():                                     # its turn was stopped while it waited: never sent
+            return
+        if on is not None and origin(self.url) != on:
+            future.set_exception(PageMoved(on))
+            return
         try:
             try:
                 result = await client.call_tool(tool, arguments)
@@ -135,17 +159,22 @@ class _Worker:
                 browser_proxy.seal(launch)
             text = " ".join(getattr(part, "text", "") for part in result.content)
             if result.isError:
+                # It may have moved the page before it failed, and a failed reply can carry a dialog's own words.
+                self.url = None
                 future.set_exception(RuntimeError(text[:1500] or "browser action failed"))
             else:
-                found = _PAGE_URL.search(text)
+                found = _PAGE_URL.search(_DIALOG.split(text, maxsplit=1)[0])
                 if found:
                     self.url = found.group(1)
+                elif tool == PLAYWRIGHT_TOOLS["look"]:
+                    self.url = None                                # a look always names the page
                 future.set_result(text)
         except browser_proxy.SocketLeft as exc:
             if not future.done():
                 future.set_exception(BrowserUnavailable(f"stopped: {exc}"))
             raise                                                  # the browser stops
         except Exception as exc:  # noqa: BLE001 — one failed call never kills the browser
+            self.url = None                                        # no reply: the page may have moved
             if not future.done():
                 future.set_exception(exc)
 
@@ -177,14 +206,14 @@ def current_url() -> str | None:
     return _worker.url
 
 
-async def run(action: str, arguments: dict) -> str:
+async def run(action: str, arguments: dict, *, on: str | None = None) -> str:
     """Call one allowed Playwright tool, then return the page as the model needs
     it: an inline accessibility snapshot with element refs.
 
     Playwright MCP 0.0.80 (probed in the real runtime, 2026-09-30): navigation
     and actions reply with a LINK to a snapshot file, and element arguments are
     named `target`, not `ref`. A second `browser_snapshot` call (no filename)
-    returns the snapshot inline."""
+    returns the snapshot inline. `on`: the site an action was allowed on (`PageMoved` if the browser left it)."""
     tool = PLAYWRIGHT_TOOLS[action]
     args = dict(arguments)
     if action == "open":
@@ -193,7 +222,7 @@ async def run(action: str, arguments: dict) -> str:
         args["target"] = args.pop("ref")
     if action == "press":
         args = {"key": args.get("key", "")}
-    reply = "" if action == "look" else await _worker.call(tool, args)
+    reply = "" if action == "look" else await _worker.call(tool, args, on=on)
     snapshot = await _worker.call(PLAYWRIGHT_TOOLS["look"], {})
     note = ""
     if reply and "### Error" in reply:

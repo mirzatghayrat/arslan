@@ -7,7 +7,7 @@ from server.services import agent_browser, managed_browser
 def _stub(monkeypatch, *, first_error, setup_error=None):
     calls, setups = [], []
 
-    async def run(action, args):
+    async def run(action, args, *, on=None):
         calls.append(action)
         if len(calls) == 1 and first_error:
             raise agent_browser.BrowserUnavailable(first_error)

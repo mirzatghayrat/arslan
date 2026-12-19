@@ -1,4 +1,4 @@
-"""0.1.45 hands: looking is free; acting happens only inside a background job and
+"""0.1.45 hands: looking is free; acting happens in a background job or a chat turn and
 asks first (once per website / per Shortcut, every time for an AppleScript);
 passwords are never typed. The browser itself is faked here — nothing launches."""
 import sys
@@ -16,7 +16,9 @@ from server.services import agent_browser, approvals, background_jobs, personal_
 def browser(monkeypatch):
     state = {"url": "https://github.com/me/repo", "calls": []}
 
-    async def run(action, arguments):
+    async def run(action, arguments, *, on=None):
+        if on is not None and agent_browser.origin(state["url"]) != on:      # as the real queue checks it
+            raise agent_browser.PageMoved(on)
         state["calls"].append((action, arguments))
         if action == "open":
             agent_browser.validate_url(arguments["url"])
@@ -55,14 +57,17 @@ def in_job():
     hands_tools.forget_job("job-1")
 
 
-async def test_a_turn_can_look_but_is_told_to_act_in_the_background(execution_db, browser, monkeypatch):
+async def test_a_turn_nobody_can_be_asked_in_can_look_but_not_act(execution_db, browser, monkeypatch):
+    """Design item 10 (D6): acting is offered in a chat turn with a card surface (test_acting_tools_in_chat.py); with
+    none, as here, only looking is, and the executor refuses by policy with no card and nothing done."""
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(task_service, "current", lambda: object())
     keys = [t["key"] for t in await arslan._callable_tools()]
     assert {"browser_open", "browser_look", "mac_list_shortcuts"} <= set(keys)   # C3b: back is not resident
     assert not {"browser_click", "browser_type", "mac_run_shortcut", "mac_applescript"} & set(keys)
-    result = await hands_tools.BrowserClickExecutor().execute({"element": "Star", "ref": "e1"})
-    assert result["code"] == "act_in_background" and browser["calls"] == []
+    with pc.bind(pc.TaskMemoryContext(task_id="t", run_id="r", conversation_id="c1")):
+        result = await hands_tools.BrowserClickExecutor().execute({"element": "Star", "ref": "e1"})
+    assert result["code"] == "no_one_to_ask" and result["executed"] is False and browser["calls"] == []
 
 
 async def test_inside_a_job_the_hands_are_offered(execution_db, browser, in_job, monkeypatch):
@@ -178,7 +183,7 @@ async def test_run_translates_to_playwright_0_0_80_and_always_returns_an_inline_
     snapshot FILE link, so every call is followed by an inline browser_snapshot."""
     calls = []
 
-    async def call(tool, arguments):
+    async def call(tool, arguments, *, on=None):
         calls.append((tool, arguments))
         return "- Page URL: https://example.com/\n- link [ref=e13]" if tool == "browser_snapshot" else "[Snapshot](file.yml)"
     monkeypatch.setattr(agent_browser._worker, "call", call)

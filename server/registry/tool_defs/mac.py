@@ -7,7 +7,7 @@ def _on_a_mac(offer: Offer) -> bool:
 
 
 def _acts(offer: Offer) -> bool:
-    return offer.mac and offer.in_job
+    return offer.mac and offer.acts_here
 
 
 MAC = (
