@@ -571,3 +571,41 @@ Known limits: the annotation is the server's own word, so a server that calls a 
 caught (stated in SECURITY.md). Cost: a server that marks nothing now asks once per conversation in every mode,
 and on the phone and the island, where only "this time" can be answered, it asks each time.
 
+### 14.8 Stage 0, second leg (2026-12-19, aggregates only)
+
+The owner answered the first leg's question with one word, "continue", in the same conversation, about an hour and a
+half later. Same install, mode and model as 14.6.
+
+- 180 seconds, 2 model requests, no tool call, no card, about $1.58, about 16,600 output tokens for a reply of
+  about 100 characters.
+- **The reply said there was no earlier question in this conversation and asked what to continue.** The page was
+  not built. The two legs together cost about $3.32 and produced no file.
+- So the comparison with the earlier run (18 cards, 34 calls, 19.4 minutes) is still not made: the build never
+  started.
+
+What the record shows, and what it does not:
+
+1. The conversation holds all four messages, in order, so nothing was lost in storage.
+2. Fourteen memories were injected into that turn. Five of them describe a different habit of the owner's that
+   uses the same word (sending a series of pictures and saying "continue" for the next one). The reply follows
+   those memories, not the conversation.
+3. **Not known: whether the earlier turn was sent to the model at all.** The record does not say. Either the
+   history was missing from the request, or it was there and the injected memories outweighed it. Both are
+   defects; they have different fixes.
+4. Two model requests with no tool call between them means the first answer was replaced or redone. Why is not
+   recorded either.
+
+What follows:
+
+- The builder finds which of the two it was, at no model cost: a two-turn conversation against the fake model, the
+  second message a single word, asserting that the request for turn two carries turn one; then the same with
+  memories that mention that word. No more of the owner's money goes into this task until the cause is known.
+- For W9 (memory): a memory is background, never a reading of the current message. Memories picked by matching
+  the words of a short message ("continue", "yes", "go on") are the worst case, because the message has no
+  content of its own to outweigh them. The rule to design and test: a short reply to an open question is read
+  against the conversation first, and memory retrieval for such a turn uses the open task, not the reply's words.
+- For W3: both legs spent thousands of output tokens per request that never reached the reply or a tool. Where
+  they go is the first thing to measure.
+- The record should say what was sent: the number of earlier turns in each request belongs in the context
+  receipt, so that this question can be answered next time without guessing.
+
