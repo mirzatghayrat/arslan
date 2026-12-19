@@ -467,6 +467,16 @@ Cost: W4 rises by one point for the eval set. The total is about 31.
   deletes is not visible before it runs). This is the owner's trade-off; it goes on the owner's list for v0.1.68
   with the undo surfaces of W9, and is recorded here as a known limit until then.
 
+- **MCP tools that may change or delete, in Full access (owner, 2026-12-19): asked once per server per
+  conversation.** The owner's list of 2026-11-14 and the window's text said Full access runs these without asking;
+  the code has always asked, once only, each time (a marker on the request kept the mode from answering, and the
+  tests did not build the request the way the executor does). Offered three choices (never ask; once per tool;
+  once per server), the owner chose once per server: one answer of "for this conversation" covers every tool of
+  that server marked as possibly destructive, including ones not yet used, in that conversation only, and only
+  from the Mac window. In Full access that choice is listed first on the card. The window's text and the model's
+  self-description are corrected to match. On the run of 2.1 this leaves 1 card of the 11 (per tool would have
+  left 4). It is revisited when the classifier (W7) can take this card.
+
 W1 after these decisions: items 3 (MCP card scope), 4, 5, 6, 7 and 8 (done or in review), 10 (tools offered in chat),
 and the notice above. Items 1 and 2 are dropped; item 9 waits.
 
