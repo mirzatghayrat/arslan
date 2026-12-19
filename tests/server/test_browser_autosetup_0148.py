@@ -7,7 +7,7 @@ from server.services import agent_browser, managed_browser
 def _stub(monkeypatch, *, first_error, setup_error=None):
     calls, setups = [], []
 
-    async def run(action, args, *, on=None):
+    async def run(action, args, *, who=None, on=None):
         calls.append(action)
         if len(calls) == 1 and first_error:
             raise agent_browser.BrowserUnavailable(first_error)
@@ -21,7 +21,7 @@ def _stub(monkeypatch, *, first_error, setup_error=None):
 
     monkeypatch.setattr(agent_browser, "run", run)
     monkeypatch.setattr(managed_browser, "setup", setup)
-    monkeypatch.setattr(agent_browser, "current_url", lambda: "https://example.com/")
+    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: "https://example.com/")
     return calls, setups
 
 
