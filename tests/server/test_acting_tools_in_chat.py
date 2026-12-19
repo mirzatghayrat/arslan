@@ -431,6 +431,25 @@ async def test_a_tabs_title_cannot_name_the_page(worker):
     assert worker.url == "https://evil.example/"
 
 
+@pytest.mark.parametrize("tool, reply, known", [
+    ("browser_click", "### Open tabs\n- 0: [### Modal state](https://evil.example/)\n### Page\n- Page URL: https://evil.example/",
+     "https://evil.example/"),                                         # a title can't hide the page's own line
+    ("browser_snapshot", "### Snapshot\n- button", None),              # a look that names no page: unknown
+    ("browser_click", "### Ran Playwright code\nx", "https://old.example/"),      # an action names it only when it changed
+])
+async def test_the_pages_own_line_is_always_the_one_read(worker, tool, reply, known):
+    from types import SimpleNamespace as NS
+
+    class Replies:
+        async def call_tool(self, *_a):
+            return NS(isError=False, content=[NS(text=reply)])
+    worker.url = "https://old.example/"
+    future = asyncio.get_running_loop().create_future()
+    worker.queue.put_nowait((tool, {}, None, future))
+    await worker._serve_one(Replies(), None)
+    assert future.result() == reply and worker.url == known
+
+
 async def test_an_address_that_cannot_be_read_is_no_site_and_leaves_the_browser_running(worker):
     from server.services import agent_browser
     worker.url, client = "http://[", _Client()

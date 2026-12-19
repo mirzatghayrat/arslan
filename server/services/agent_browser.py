@@ -41,6 +41,8 @@ PLAYWRIGHT_TOOLS = {
 TEXT_LIMIT = 16_000
 #: Playwright's own line, at a line's start: a tab's title, which a page chooses, can hold these words too.
 _PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.MULTILINE)
+#: From here on a reply quotes a page's dialog, line breaks included. A whole line too: a title can hold the words.
+_DIALOG = re.compile(r"^### Modal state$", re.MULTILINE)
 
 
 class BrowserUnavailable(RuntimeError):
@@ -161,10 +163,11 @@ class _Worker:
                 self.url = None
                 future.set_exception(RuntimeError(text[:1500] or "browser action failed"))
             else:
-                # "Modal state" quotes a page's dialog, line breaks included; Playwright's own page line comes before it.
-                found = _PAGE_URL.search(text.partition("### Modal state")[0])
+                found = _PAGE_URL.search(_DIALOG.split(text, maxsplit=1)[0])
                 if found:
                     self.url = found.group(1)
+                elif tool == PLAYWRIGHT_TOOLS["look"]:
+                    self.url = None                                # a look always names the page
                 future.set_result(text)
         except browser_proxy.SocketLeft as exc:
             if not future.done():
