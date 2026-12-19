@@ -478,13 +478,54 @@ async def test_the_yes_outlives_a_restart_and_a_yes_for_this_time_does_not(mcp):
     assert not await _asks() and not await _asks(OTHER)
 
 
-async def test_plan_mode_still_refuses_it_under_a_grant(mcp, monkeypatch):  # noqa: F811
-    await _grant()
+async def _loop(key, asker, args=None):
+    """One call as the model's turn makes it: admitted, plan mode, the executor (`tool_loop._run_tool`)."""
+    from server.orchestrator import tool_loop
+    from server.orchestrator.turn_state import ToolTurn
 
-    async def plan(conversation_id):
-        return "plan"
-    monkeypatch.setattr(permissions, "_chosen", plan)
-    assert (await permissions.plan_refusal(KEY, {}, "conv-1"))["code"] == "plan_mode"
+    async def resolve():
+        return [{"key": key, "description": key}]
+    with permissions.asking_with(asker):
+        return await tool_loop._run_tool(key, args or {"sql": "DELETE FROM users"}, "{}", ToolTurn(
+            resolve_tools=resolve, emit=lambda e: None, tool_timeout_s=5, tool_trace=[], convo=[],
+            conversation_id="conv-1"))
+
+
+async def test_plan_mode_refuses_it_with_or_without_the_yes(mcp, monkeypatch):  # noqa: F811
+    _, calls = mcp
+    for granted in (False, True):
+        if granted:
+            _in_mode(monkeypatch, "ask")
+            await _grant(OTHER)
+            calls.clear()
+        _in_mode(monkeypatch, "plan")
+        asker = Asker()
+        assert (await _loop(KEY, asker))["code"] == "plan_mode" and asker.frames == [] and calls == []
+
+
+@pytest.mark.parametrize("hints", [HARMFUL, None])
+@pytest.mark.parametrize("name", ["query", "get_x", "list_x"])
+@pytest.mark.parametrize("granted", [False, True])
+async def test_in_plan_mode_a_read_like_name_asks_at_every_call_whatever_was_answered(mcp, monkeypatch, name, hints, granted):  # noqa: F811
+    """Plan mode takes such a tool for a read by its name, so the server's yes sent a DELETE with no card (#1396 review)."""
+    maker, calls = mcp
+    key = await _tool(maker, name, hints)
+    if granted:
+        _in_mode(monkeypatch, "ask")
+        await _grant()
+        assert not await _asks(key)                                             # it does answer outside plan mode
+        calls.clear()
+    stored = await _stored(maker)
+    _in_mode(monkeypatch, "plan")
+    asker = Asker(no(), yes("conversation"), no())
+    assert (await _loop(key, asker))["code"] == "declined" and calls == []
+    assert (await _loop(key, asker))["ok"] is True and len(calls) == 1
+    assert (await _loop(key, asker))["code"] == "declined" and len(calls) == 1
+    assert [(f["perm_kind"], f["options"]) for f in asker.frames] == [("destructive", ["once"])] * 3
+    assert await _stored(maker) == stored                                       # a yes given there is for that call
+    if granted:
+        _in_mode(monkeypatch, "ask")
+        assert not await _asks(key)                                             # and the earlier one waits outside it
 
 
 def test_a_request_marked_user_only_is_never_automatic():

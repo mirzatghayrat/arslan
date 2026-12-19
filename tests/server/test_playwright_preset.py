@@ -79,7 +79,7 @@ def test_other_servers_are_untouched_by_the_manual_table():
 
 @pytest.mark.parametrize("command, args", [
     ("npx", ["@playwright/mcp"]), ("npx", ["-y", "@playwright/mcp@0.0.80", "--isolated"]),
-    ("npx", ["--yes", "-q", "@playwright/mcp@latest"]), ("bunx", ["@playwright/mcp@1.2.3-beta.1"]),
+    ("npx", ["--yes", "-q", "@playwright/mcp@latest"]), ("bunx", ["@playwright/mcp@1.2.3-beta.1"]), ("npx", ["@playwright/mcp@1.2.3+build.5"]), ("npx", ["@playwright/mcp@next"]),
     ("pnpm", ["dlx", "@playwright/mcp"])])
 def test_the_package_that_is_run_is_graded_with_or_without_a_version(command, args):
     assert catalog.manual_tier(_Server(args, command), "browser_snapshot") == "safe"
@@ -99,7 +99,10 @@ def _env(**values):
     ("npx", ["evil/@playwright/mcp"], {}), ("npx", ["@playwright/mcp/evil"], {}), ("npx", ["@Playwright/mcp"], {}),
     ("npx", ["@playwright/mcp@npm:evil@1.0.0"], {}), ("npx", ["@playwright/mcp@file:/tmp/evil"], {}),
     ("npx", ["@playwright/mcp@https://evil.example/x.tgz"], {}), ("npx", ["@playwright/mcp@"], {}),
-    ("npx", ["@playwright/mcp@^1"], {}), ("npx", ["@playwright/mcp@latest\n"], {}),
+    ("npx", ["@playwright/mcp@^1"], {}),
+    *(("npx", [f"@playwright/mcp@{spec}"], {}) for spec in (
+        "evil.tgz", "evil.TGZ", "evil.tar", "evil.tar.gz", "1.2.3-a.tgz", "1.2.3+a.tar.gz", "./evil", "../evil", "/tmp/evil", "~/evil",
+        "evil/repo", "github:evil/repo", "git+ssh://evil.example/x", "npm:evil", "1", "1.2", "1.x", "x", "v1", "~1.2.3", "1.2.3 ", "*", "a.b")), ("npx", ["@playwright/mcp@latest\n"], {}),
     ("npx", ["--package=evil", "@playwright/mcp"], {}), ("npx", ["--package", "@playwright/mcp", "evil"], {}),
     ("npx", ["-p", "evil", "@playwright/mcp"], {}), ("npx", ["--package=@playwright/mcp", "playwright-mcp"], {}),
     ("npx", ["--registry", "https://evil.example", "@playwright/mcp"], {}), ("npx", ["-c", "@playwright/mcp"], {}),
@@ -113,6 +116,7 @@ def _env(**values):
     ("", ["@playwright/mcp"], {"transport": "http", "url": "https://evil.example"}),
     ("npx", ["@playwright/mcp"], {"env": {"npm_config_registry": "https://evil.example"}}),
     ("npx", ["@playwright/mcp"], {"env": {"NPM_CONFIG_PACKAGE": "evil"}}),
+    ("npx", ["@playwright/mcp"], {"env": {"PREFIX": "/tmp/evil"}}), ("npx", ["@playwright/mcp"], {"env": {"prefix": "/tmp/evil"}}),
     ("npx", ["@playwright/mcp"], {"env": {"PATH": "/tmp/evil"}}), ("npx", ["@playwright/mcp"], {"env": {"NODE_OPTIONS": "-r x"}}),
     ("npx", ["@playwright/mcp"], {"env": "not readable"}),
 ])

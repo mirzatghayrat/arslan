@@ -275,7 +275,7 @@ def current_asker() -> Asker | None:
 
 
 def options_for(req: Request, mode: str = "") -> list[str]:
-    if req.once_only:
+    if req.once_only or (mode == "plan" and req.kind == "destructive"):    # in plan mode its longer yes wouldn't hold
         return ["once"]
     if req.conversation_only or req.kind in _CONVERSATION_ONLY:
         # v0.1.66: a conversation-only card may also offer "Always" (NET-a's site card), after its first choice
@@ -499,6 +499,10 @@ def _check(req: Request) -> None:
 # ── the ladder ────────────────────────────────────────────────────────────────
 
 async def _standing(req: Request, ctx: Context, mode: str) -> Decision | None:
+    if mode == "plan" and req.kind == "destructive":
+        # Plan mode lets a tool through as a read by its name too (`plan_refusal`: a server's `query`), so there no yes
+        # given before answers for one that may delete or change things: each call asks (#1396 review).
+        return None
     async with db_session.AsyncSessionLocal() as db:
         decision, rule, grant = await _find_standing(db, req, ctx)
         if decision is not None:

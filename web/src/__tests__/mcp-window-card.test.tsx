@@ -105,6 +105,14 @@ const RED: [string, object, string][] = [
   ["a delete that isn't an MCP server's", action("app", "destructive"), "action-allow"],
   ["a paying MCP tool", action("mcp_tool", "money"), "action-allow"],
 ];
+it.each(["money", "app_risky"])("a red MCP card of a once-only kind (%s) draws no rows even for a frame that lists 'Always' first", (permKind) => {
+  const send = show({ ...action("mcp_tool", permKind), options: ["always", "once"] });
+  expect(screen.getByTestId("action-card").dataset.irreversible).toBe("true");
+  expect(rows()).toEqual([]);
+  fireEvent.click(screen.getByTestId("action-allow"));
+  for (const frame of sent(send)) expect([undefined, "once"]).toContain(frame.scope);
+});
+
 it.each(RED)("%s: red, draws no choices, and its yes is this time only", (_name, frame, allow) => {
   const send = show(frame);
   expect(document.querySelector("[data-irreversible=true]")).not.toBeNull();

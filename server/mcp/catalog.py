@@ -53,11 +53,13 @@ _RUNNERS: dict[tuple[str, ...], frozenset[str]] = {
     ("bunx",): frozenset(),
     ("pnpm", "dlx"): frozenset(),
 }
-# After the name: nothing, or `@` and one version or tag. Never an alias, a URL, a path or a range.
-_VERSION = re.compile(r"(@[A-Za-z0-9][A-Za-z0-9.+_-]*)?")
+# After the name: nothing, or `@` and one whole version number (1.2.3, 1.2.3-beta.1) or one plain tag (latest). Never a
+# range (1, v1, 1.x), an alias, a URL, a path or an archive, which npm reads as a file even as `1.2.3-a.tgz`.
+_VERSION = re.compile(r"(@(?!.*\.(tgz|tar|tar\.gz)$)(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
+                      r"|(?![vV]\d|[xX]$)[A-Za-z][A-Za-z0-9-]*))?", re.I)
 # A connection's own variables that can change which program or package a runner starts (another registry, npm's
-# `package` option, another config file, another PATH).
-_STEERS = re.compile(r"(npm|pnpm|bun)_.*|node_options|path|home|xdg_.*", re.I)
+# `package` option, another config file or prefix, another PATH).
+_STEERS = re.compile(r"(npm|pnpm|bun)_.*|node_options|path|prefix|home|xdg_.*", re.I)
 
 
 def _steered(srv) -> bool:
