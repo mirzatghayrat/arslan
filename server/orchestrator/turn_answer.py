@@ -230,7 +230,7 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
         else:
             final_text = to_show = f"{final_text}\n\n{tail}"
     answer = final_text if turn_text is None else turn_text.after(to_show)
-    if acceptance_runtime is not None and not (replaced and honest):
+    if acceptance_runtime is not None and (request.goal is not None or not (replaced and honest)):
         from server.services import task_validation
         host = None
         if request.goal is not None:
@@ -301,7 +301,8 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
                 await _not_verified(turn_text, links)
             else:
                 final_text = task_validation.failure_output(final_text, report, acceptance_runtime.spec.locale)
-    if ending:          # only now: a check that sent the turn back for a repair has not ended it
+    goal_done = request.goal is not None and getattr(acceptance_runtime.progress.goal, "status", None) == "complete"
+    if ending and not goal_done:      # only now: a check that sent the turn back has not ended it; a met goal is done
         _note_ending(state, acceptance_runtime, tool_trace, ending)
     if not replaced and final_text == (resp.content or "").strip():
         # T1b: the model's own answer, as the next turns replay it natively (turn_replay); a host-written one isn't.

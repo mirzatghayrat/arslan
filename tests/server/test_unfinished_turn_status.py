@@ -183,3 +183,72 @@ async def test_cut_text_that_streamed_ends_with_the_tail_and_the_status(monkeypa
     await run_turn(turn, monkeypatch, turn_db, [Reply("A long streamed answer. " * 12, finish=finish)] * 3)
     assert turn.returned["stop_reason"] == reason
     assert turn.returned["final"].rstrip().endswith("for the rest.") and "not finished" in turn.returned["final"]
+
+
+# -- goals: the round runs on every ending, so a met goal is complete and an unmet one is not --------------------------
+
+def _cut_or_empty(finish):
+    from arslan.models import LLMResponse
+    from tests.server import test_l7_goal_round as goal
+
+    def build(usage, content):
+        return LLMResponse(usage=usage, content=content, finish_reason=finish)
+    return goal, build
+
+
+@pytest.mark.parametrize("finish", ["stop", "length"], ids=["empty reply", "cut reply"])
+async def test_a_goal_that_saved_its_file_and_ends_empty_or_cut_is_complete(execution_db, monkeypatch, tmp_path, finish):
+    goal, build = _cut_or_empty(finish)
+    monkeypatch.setattr(goal, "LLMResponse", build)
+
+    def replies(n):
+        (tmp_path / "notes.md").write_text(goal.PHRASE)       # the work is on disk; the reply says nothing
+        return ""
+    result, task, record, rounds, _ = await goal._goal_turn(goal._goal(), monkeypatch, tmp_path, replies)
+    assert record.status == "complete" and task.phase == "succeeded" and task.pause_reason is None
+
+
+@pytest.mark.parametrize("finish", ["stop", "length"], ids=["empty reply", "cut reply"])
+async def test_a_goal_not_met_that_ends_empty_or_cut_is_not_complete_and_stops_at_its_round_limit(
+        execution_db, monkeypatch, tmp_path, finish):
+    goal, build = _cut_or_empty(finish)
+    monkeypatch.setattr(goal, "LLMResponse", build)
+    result, task, record, rounds, _ = await goal._goal_turn(goal._goal(), monkeypatch, tmp_path, lambda n: "")
+    assert record.status != "complete" and task.phase != "succeeded"
+    assert rounds <= 8, rounds
+
+
+async def test_a_goal_whose_cut_round_is_followed_by_the_work_is_done(execution_db, monkeypatch, tmp_path):
+    from arslan.models import LLMResponse
+    from tests.server import test_l7_goal_round as goal
+    monkeypatch.setattr(goal, "LLMResponse", lambda usage, content: LLMResponse(
+        usage=usage, content=content, finish_reason="stop" if content == "Done." else "length"))
+
+    def replies(n):             # round 1: text and its two continuations, all cut; round 2 does the work
+        if n > 3:
+            (tmp_path / "notes.md").write_text(goal.PHRASE)
+        return "Done." if n > 3 else "A first part. "
+    result, task, record, rounds, _ = await goal._goal_turn(goal._goal(), monkeypatch, tmp_path, replies)
+    assert (record.status, rounds, task.phase, task.pause_reason, result["stop_reason"]) == (
+        "complete", 2, "succeeded", None, None)
+
+
+# -- the true reason ---------------------------------------------------------------------------------------------------
+
+def test_the_reason_is_the_models_limit_arslans_work_limit_the_window_or_a_refusal(monkeypatch):
+    from types import SimpleNamespace
+    from server.orchestrator import model_step, turn_answer
+    reply = lambda finish: SimpleNamespace(finish_reason=finish)  # noqa: E731
+    monkeypatch.setattr(model_step, "_output_clamped", lambda: False)
+    assert [turn_answer._why(reply(f), []) for f in ("length", "context_length", "content_filter", "stop")] == [
+        "cut", "window", "declined", "empty"]
+    monkeypatch.setattr(model_step, "_output_clamped", lambda: True)
+    assert turn_answer._why(reply("length"), []) == "clamp"
+
+
+@pytest.mark.parametrize("finish,words,status", [("length", "model’s output limit", "output_cut"),
+                                                 ("context_length", "too long for this model", "context_too_long")])
+async def test_cut_text_names_the_true_reason_and_carries_its_status(monkeypatch, turn_db, finish, words, status):
+    turn = Turn()
+    await run_turn(turn, monkeypatch, turn_db, [Reply("A long answer. " * 12, finish=finish)] * 3)
+    assert words in turn.returned["final"] and turn.returned["stop_reason"] == status
