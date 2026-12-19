@@ -337,3 +337,90 @@ async def test_a_memory_tools_answer_after_the_switch_goes_off_has_none(store, n
         recalled = await memory_tools_v2.recall({"query": "metformin"}, caller)
     assert listed["code"] == "memory_note_not_in_set"
     assert ("metformin" in str(listed)) is ("metformin" in str(recalled)) is (now == "true")
+
+
+# ── #1381: what the round-2 review of #1372 left ────────────────────────────────────────────────────────────────────
+
+async def _list_about_you(store, monkeypatch, use_policy):
+    """A local model's `memory_note` answer lists the set word for word: its receipt, as stored."""
+    from server.orchestrator.tool_caller import ToolCaller
+    from server.services import memory_tools_v2
+
+    async def local(db):
+        return True
+    monkeypatch.setattr(llm_factory, "memory_models_are_local", local)
+    async with repository() as repo:
+        await repo.create(MemoryWrite(content="Lives near the station", core="about_you", kind="preference",
+                                      scope=MemoryScope(kind="global"), use_policy=use_policy), MemoryActor(origin="user"))
+    async with store() as session:
+        session.add(ArslanMessage(conversation_id="c1", role="arslan", content="You live near the station."))
+        await session.commit()
+    with pc.bind(await task_context.load("c1", user_message="hello")):
+        listed = await memory_tools_v2.note({"action": "remove", "set": "about_you", "id": "no-such-entry"},
+                                            ToolCaller("host", None, "c1"))
+    assert "near the station" in str(listed)
+    async with store() as session:
+        return (await session.scalars(select(ContextReceiptRecord))).one().receipt
+
+
+@pytest.mark.parametrize("use_policy", ["local_only", "cloud_allowed"])
+async def test_a_listed_entry_kept_on_this_mac_keeps_its_conversation_from_a_cloud_model(store, monkeypatch, use_policy):
+    """The block may leave such an entry out (the set is over its room) while memory_note lists it: the receipt said
+    nothing of it, so a cloud model went on with the conversation, or found the reply from another one."""
+    from server.services import conversation_search
+    private = use_policy == "local_only"
+    assert (await _list_about_you(store, monkeypatch, use_policy))["local_only_used"] is private
+
+    async def cloud(db):
+        return False
+    monkeypatch.setattr(llm_factory, "memory_models_are_local", cloud)
+    with pc.bind(await task_context.load("another", user_message="where do I live?")):
+        assert len(await conversation_search.search("near the station")) == (0 if private else 1)
+    if private:
+        with pytest.raises(Exception, match="conversation_local_history"):
+            await task_context.load("c1", user_message="and where is it?")
+    else:
+        assert (await task_context.load("c1", user_message="and where is it?")).model_is_local is False
+
+
+async def test_an_old_receipt_is_judged_by_what_it_has_and_no_context_is_a_cloud_model(store):
+    """Receipts from before `local_only_used`: one that used memory and sent nothing counts as private. With no turn
+    bound, nothing says the model is local."""
+    from server.services import conversation_search
+    used = [{"kind": "memory", "id": "m", "revision": 1}]
+    async with store() as session:
+        for cid, receipt in (("old-private", {"cloud_use": "not_sent", "used": used}),
+                             ("old-sent", {"cloud_use": "approved", "used": used}),
+                             ("old-nothing", {"cloud_use": "not_sent", "used": []})):
+            session.add(ArslanMessage(conversation_id=cid, role="arslan", content="Near the station."))
+            session.add(ContextReceiptRecord(id=cid, conversation_id=cid, task_id="t", run_id="r", receipt=receipt))
+        await session.commit()
+    assert pc.current() is None
+    found = {r["conversation_id"] for r in await conversation_search.search("near the station")}
+    assert found == {"old-sent", "old-nothing"}
+
+
+async def test_a_search_reads_the_receipts_once_not_for_every_message_it_finds(store):
+    """Asked per message, one conversation of 3,000 turns took seconds. Read from the query's plan, not from a clock."""
+    from sqlalchemy import event
+    from server.services import conversation_search
+    engine, ran = store.kw["bind"].sync_engine, []
+
+    def keep(conn, cursor, statement, parameters, context, executemany):
+        if "context_receipts" in statement:
+            ran.append((statement, parameters))
+    event.listen(engine, "before_cursor_execute", keep)
+    try:
+        await conversation_search.search("near the station")
+    finally:
+        event.remove(engine, "before_cursor_execute", keep)
+    (statement, parameters), = ran
+    async with store.kw["bind"].connect() as db:
+        rows = (await db.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters)).all()
+    plan = {row[0]: (row[1], row[3]) for row in rows}
+    inside = [row[1] for row in rows if "context_receipts" in row[3]]
+    assert inside, plan
+    for parent in inside:
+        while parent:
+            parent, detail = plan[parent]
+            assert "CORRELATED" not in detail, plan
