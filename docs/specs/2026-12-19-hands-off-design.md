@@ -156,7 +156,7 @@ Each item is its own PR. "Owner" marks an item that needs a decision from sectio
 | 3 | An MCP tool's card offers "for this conversation", so one yes covers the same tool's later calls | `server/mcp/executor.py:306` (kind `destructive`), `permissions._NEVER_GRANTED`, `options_for` | D3 |
 | 4 | Claude's output cap opens at the model's documented maximum (as the OpenAI and Gemini paths do since v0.1.64); a file of ordinary size is written in one call | `output_budget.for_endpoint`, `anthropic_provider.py:205-218` | |
 | 5 | Files an MCP server writes (screenshots, downloads) land in a folder the agent can read, under the working folder; the app's data folder stays closed | where MCP servers are started with their output folder | |
-| 6 | Command timeout is the model's to set, up to one hour; the default stays 120 s | `terminal_exec.py:90-92`, `tool_defs/terminal.py:41-44` | |
+| 6 | Command timeout is the model's to set, up to one hour and never past the task's remaining time (the tool says so, and says when it shortened a request); the default stays 120 s. Pausing the task clock while a command runs is not built unless an acceptance task needs it | `terminal_exec.py:90-92`, `tool_defs/terminal.py:41-44` | |
 | 7 | Spend cap: default raised; reaching it pauses with one question instead of wrapping up | `execution_budget.py:60-75` | D4 |
 | 8 | The repeat refusal no longer applies to `run_command`; it stays for once-only kinds | `task_service.effect_of`, `task_repository.py:485-510` | |
 | 9 | In Full access the file tools write under the home folder, each file saved for undo before its first write; protected files keep their card | `tool_defs/files.py`, `tool_gates.py:361`, `checkpoints` (the `written` list) | D5 |
