@@ -651,3 +651,17 @@ What changes in this design:
 5. This is the kind of crutch the design set out to remove (section 6): a path added to rescue weak answers that
    turned a recoverable limit into a wrong answer for a strong model.
 
+### 14.10 Another site's frame inside a page: left for v0.1.68 (2026-12-19)
+
+Found by the review of #1400, present before it: a page can steer a click or a key press into a frame that belongs
+to another site, and the action is then counted against the top page's site. The right rule is that an action
+belongs to the site of the frame its target, or the focus, is in.
+
+Not built for v0.1.67. Reading the frame's site before an action works (measured on the pinned browser runtime,
+3 to 5 ms), but: it asks once more for every embedded sign-in box, payment box or video from another site, which
+is the direction this design moves away from; the three other agents looked at (documentation only) do not treat
+frames separately; it means passing a checked element reference into code that is now a fixed constant; and the
+exposure is narrowed by sites that refuse to be framed and by how few sign-ins the built-in browser holds.
+SECURITY.md states the gap as it is. For v0.1.68, with W9: look first for a version that asks only where it
+matters (a frame whose site has its own rule or a sign-in in this browser), not for every frame.
+
