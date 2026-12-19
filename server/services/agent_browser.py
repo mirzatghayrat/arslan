@@ -156,14 +156,15 @@ class _Worker:
             finally:
                 browser_proxy.seal(launch)
             text = " ".join(getattr(part, "text", "") for part in result.content)
-            found = _PAGE_URL.search(text)
-            if found:
-                self.url = found.group(1)
             if result.isError:
-                if not found:
-                    self.url = None                                # it may have moved the page before it failed
+                # It may have moved the page before it failed, and a failed reply can carry a dialog's own words.
+                self.url = None
                 future.set_exception(RuntimeError(text[:1500] or "browser action failed"))
             else:
+                # "Modal state" quotes a page's dialog, line breaks included; Playwright's own page line comes before it.
+                found = _PAGE_URL.search(text.partition("### Modal state")[0])
+                if found:
+                    self.url = found.group(1)
                 future.set_result(text)
         except browser_proxy.SocketLeft as exc:
             if not future.done():
