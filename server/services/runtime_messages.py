@@ -65,6 +65,7 @@ MESSAGES = {
         "cut_off_files": "Files saved with the file tools this turn: {files}.",
         "cut_off_limit": "Arslan has no setting for the model’s output limit, so ask for one smaller piece at a time, or pick another model.",
         "cut_off_go": "Reply “continue” and I will carry on from there.",
+        "browser_busy": "Arslan’s browser is being used by another task, so this stopped. Wait a little and reply “continue”, or stop the other task.",
         "cut_off_tail": "This answer was cut off at the model’s output limit and is not finished. Reply “continue” for the rest.",
         "correction": "Correction: the answer above is my own; nothing is running in the background for it.",  # K5
         "job_interrupted": "Background work was interrupted when Arslan restarted, before it finished: {goal}. Nothing more was done. Ask me to start it again if you still want it.",
@@ -187,6 +188,7 @@ MESSAGES = {
         "cut_off_files": "这一轮用文件工具保存的文件：{files}。",
         "cut_off_limit": "Arslan 里没有可以调整模型输出上限的设置，请一次只让我做一小部分，或换一个模型。",
         "cut_off_go": "回复“继续”，我会从这里接着做。",
+        "browser_busy": "Arslan 的浏览器正被另一个任务占用，所以这里停下了。稍等一会儿再回复“继续”，或者先停掉另一个任务。",
         "cut_off_tail": "这段回答在达到模型的输出上限时被截断，没有写完。回复“继续”获取其余部分。",
         "correction": "更正:上面的内容是我自己作答的,没有为它在后台运行任何任务。",  # K5
         "job_interrupted": "后台作业在 Arslan 重启时中断，没有做完：{goal}。之后没有再继续。如果还需要，跟我说一声，我重新开始。",
@@ -304,6 +306,7 @@ MESSAGES = {
         "cut_off_files": "このターンでファイルツールが保存したファイル：{files}。",
         "cut_off_limit": "Arslan にはモデルの出力上限を変える設定がないため、一度に小さな部分ずつ頼むか、別のモデルを選んでください。",
         "cut_off_go": "「続けて」と返信すると、そこから再開します。",
+        "browser_busy": "Arslan のブラウザは別のタスクが使用中のため、ここで止まりました。少し待って「続けて」と返信するか、もう一方のタスクを止めてください。",
         "cut_off_tail": "この回答はモデルの出力上限で途中で切れ、最後まで書けていません。「続けて」と返信すると残りを出します。",
         "correction": "訂正：上の回答は私自身のものです。これのためにバックグラウンドで動いている処理はありません。",  # K5
         "job_interrupted": "Arslan の再起動でバックグラウンド作業が完了前に中断されました：{goal}。その後は何も行っていません。必要なら、もう一度始めるよう伝えてください。",
@@ -421,6 +424,7 @@ MESSAGES = {
         "cut_off_files": "Archivos guardados con las herramientas de archivos en este turno: {files}.",
         "cut_off_limit": "Arslan no tiene un ajuste para el límite de salida del modelo; pide una parte más pequeña cada vez o elige otro modelo.",
         "cut_off_go": "Responde «continúa» y seguiré desde ahí.",
+        "browser_busy": "El navegador de Arslan lo está usando otra tarea, así que esto se detuvo. Espera un poco y responde «continúa», o detén la otra tarea.",
         "cut_off_tail": "Esta respuesta se cortó en el límite de salida del modelo y no está terminada. Responde «continúa» para recibir el resto.",
         "correction": "Corrección: la respuesta anterior es mía; no hay nada ejecutándose en segundo plano para ella.",  # K5
         "job_interrupted": "El trabajo en segundo plano se interrumpió al reiniciarse Arslan, antes de terminar: {goal}. No se hizo nada más. Pídeme que lo empiece de nuevo si todavía lo necesitas.",
@@ -538,6 +542,7 @@ MESSAGES = {
         "cut_off_files": "In diesem Durchgang mit den Dateiwerkzeugen gespeicherte Dateien: {files}.",
         "cut_off_limit": "Arslan hat keine Einstellung für das Ausgabelimit des Modells; bitte verlange nur einen kleineren Teil auf einmal oder wähle ein anderes Modell.",
         "cut_off_go": "Antworte „weiter“, dann mache ich von dort weiter.",
+        "browser_busy": "Arslans Browser wird gerade von einer anderen Aufgabe benutzt, deshalb wurde hier angehalten. Warte kurz und antworte „weiter“, oder beende die andere Aufgabe.",
         "cut_off_tail": "Diese Antwort wurde am Ausgabelimit des Modells abgeschnitten und ist nicht fertig. Antworte „weiter“ für den Rest.",
         "correction": "Korrektur: Die Antwort oben ist meine eigene; dafür läuft nichts im Hintergrund.",  # K5
         "job_interrupted": "Die Hintergrundarbeit wurde beim Neustart von Arslan unterbrochen, bevor sie fertig war: {goal}. Seitdem ist nichts weiter passiert. Sag mir, wenn ich neu anfangen soll.",
@@ -655,6 +660,7 @@ MESSAGES = {
         "cut_off_files": "Fichiers enregistrés avec les outils de fichiers pendant ce tour : {files}.",
         "cut_off_limit": "Arslan n’a pas de réglage pour la limite de sortie du modèle ; demande une plus petite partie à la fois ou choisis un autre modèle.",
         "cut_off_go": "Réponds « continue » et je reprendrai à partir de là.",
+        "browser_busy": "Le navigateur d’Arslan est utilisé par une autre tâche, donc l’exécution s’est arrêtée ici. Attends un peu et réponds « continue », ou arrête l’autre tâche.",
         "cut_off_tail": "Cette réponse a été coupée à la limite de sortie du modèle et n’est pas terminée. Réponds « continue » pour la suite.",
         "correction": "Correction : la réponse ci-dessus est la mienne ; rien ne tourne en arrière-plan pour elle.",  # K5
         "job_interrupted": "Le travail en arrière-plan a été interrompu au redémarrage d’Arslan, avant la fin : {goal}. Rien d’autre n’a été fait. Demandez-moi de le relancer si vous en avez encore besoin.",

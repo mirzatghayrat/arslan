@@ -104,6 +104,7 @@ class TurnState:
     convo: list[dict] = field(default_factory=list)  # rebound when the history is fitted (`_fit_history`)
     pending_feedback: int = 0                        # the newest batch's records, delivered whole once
     history_compacted: bool = False
+    browser_busy: int = 0                            # browser actions in a row refused as another user's interruption
     stop_reason: str | None = None                   # kept from the step that set it to the answer
     # 0.1.50 completion first after a stop (S6 bench, T2): repeated failure ends RESEARCH, not the
     # deliverable. The run enters finish mode once (sticky): up to two steps where only the save tools

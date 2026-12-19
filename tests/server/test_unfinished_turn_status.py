@@ -252,3 +252,12 @@ async def test_cut_text_names_the_true_reason_and_carries_its_status(monkeypatch
     turn = Turn()
     await run_turn(turn, monkeypatch, turn_db, [Reply("A long answer. " * 12, finish=finish)] * 3)
     assert words in turn.returned["final"] and turn.returned["stop_reason"] == status
+
+
+async def test_cut_text_from_arslans_own_work_limit_names_that_limit(monkeypatch, turn_db):
+    from server.orchestrator import model_step
+    monkeypatch.setattr(model_step, "_output_clamped", lambda: True)
+    turn = Turn()
+    await run_turn(turn, monkeypatch, turn_db, [Reply("A long answer. " * 12, finish="length")] * 3)
+    assert "own work limit" in turn.returned["final"] and "output limit" not in turn.returned["final"]
+    assert turn.returned["stop_reason"] == "task_budget_exhausted"

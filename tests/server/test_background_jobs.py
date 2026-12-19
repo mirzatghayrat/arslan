@@ -787,6 +787,20 @@ async def test_a_closing_left_from_before_is_never_carried_into_a_later_stop(exe
     assert "Background work ran out of budget" in content and "STALE" not in content
 
 
+async def test_a_job_whose_last_reply_was_cut_after_its_file_was_saved_says_so_on_its_card(
+        execution_db, active, frames, monkeypatch):
+    from server.orchestrator import arslan as arslan_mod
+    from server.services import task_service
+
+    async def body(conversation_id, goal, emit, confirmations, **_):
+        task_service.current().limit_reason = "output_cut"       # what the loop notes when a saved file is kept
+        return f"Saved report.md, {PHRASE}. The rest of the sum"
+    monkeypatch.setattr(arslan_mod, "background_body", body)
+    job = await background_jobs.start(CID, "Write the report", _criteria(), outside_seen=False)
+    await _wait(lambda: job.phase == "finished", seconds=10)
+    assert job.detail == "output_cut" and job.frame()["detail"] == "output_cut"
+
+
 def test_outcome_names_a_budget_stop_apart_from_being_stuck():
     assert background_jobs.outcome_of("waiting_user", {}, "task_budget_exhausted") == "out_of_budget"
     assert background_jobs.outcome_of("waiting_user", {}, "task_validation_failed") == "blocked"

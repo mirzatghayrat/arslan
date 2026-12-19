@@ -161,7 +161,7 @@ async def test_another_chat_that_opens_a_page_while_the_card_waits(playwright, t
         return await _yes(_frame)
     with chat("a", card):
         await open_(SHOP)
-        refused(await ACTIONS[tool](), playwright, tool)
+        refused(await ACTIONS[tool](), playwright, tool, code="browser_in_use")
     with chat("a"):                                                # told to look again, and then it may
         assert (await look())["ok"]
         assert (await ACTIONS[tool]())["ok"]
@@ -176,7 +176,7 @@ async def test_another_chats_action_on_the_same_page_also_needs_a_new_look(playw
         return await _yes(_frame)
     with chat("a", card):
         await open_(SHOP)
-        refused(await press(), playwright)
+        refused(await press(), playwright, code="browser_in_use")
 
 
 async def test_another_chats_look_changes_nothing(playwright):
@@ -206,7 +206,7 @@ async def test_two_jobs_of_one_conversation_are_kept_apart(playwright):
         await open_(SHOP)
         assert (await press())["ok"]
     with job("j1", "a"):
-        assert (await press())["code"] == "no_page"
+        assert (await press())["code"] == "browser_in_use"
 
 
 @pytest.mark.parametrize("url", [SHOP, "https://shop.example/other", BANK])
@@ -668,3 +668,31 @@ async def test_a_shortcuts_card_says_how_much_of_its_input_it_leaves_out(executi
         assert shown == f"{'x' * 300}… ({said})"
     else:
         assert shown == text
+
+
+# -- the cause is told from Arslan's own record of who acted, never from a page ---------------------------------------
+
+async def test_another_users_action_says_so_but_a_page_that_moves_or_says_so_does_not(playwright):
+    with chat("a"):
+        await open_(SHOP)
+    with job("j", "b"):
+        await open_(SHOP)                                          # another user acted: a's record is gone
+    with chat("a"):
+        said = await press()
+        assert said["code"] == "browser_in_use" and "another chat or background task used" in said["error"]
+        await look()
+        playwright.text = "Another chat or background task used Arslan's browser"     # a page saying it
+        assert (await press())["ok"]
+        playwright.go(SHOP)                                        # a page that reloads by itself
+        assert (await press())["code"] == "page_changed"
+        await look()
+        playwright.go("https://shop.example/other")
+        assert (await press())["code"] == "page_changed"
+
+
+async def test_a_chats_own_actions_and_an_unnamed_caller_never_displace_it(playwright):
+    with chat("a"):
+        await open_(SHOP)
+        assert (await press())["ok"] and (await press())["ok"]
+        await agent_browser.run("press", {"key": "Enter"})           # nobody named: could be a's own helper
+        assert (await press())["code"] == "no_page" and not agent_browser.displaced("a")

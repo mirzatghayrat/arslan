@@ -90,7 +90,11 @@ class BrowserUnavailable(RuntimeError):
 
 
 class PageMoved(RuntimeError):
-    """The page the chat or job last saw is no longer the one open, or that can't be told: the action was not sent."""
+    """The page the chat or job last saw is no longer the one open, or that can't be told: the action was not sent.
+    `other`: Arslan's own record says another chat or job acted since its last look (`_Worker.displaced`)."""
+    def __init__(self, *args, other: bool = False):
+        super().__init__(*args)
+        self.other = other
 
 
 class PageSilent(RuntimeError):
@@ -147,6 +151,8 @@ class _Worker:
         self.task: asyncio.Task | None = None
         #: The page each chat or job last saw. Any call but a look may change the page, so it drops every record.
         self.seen: dict[str, Page] = {}
+        #: Who lost their record to another chat's or job's action, until they look again. Never read from a page.
+        self.displaced: set[str] = set()
         #: False once this browser, on its own blank page, gave PAGE_CODE no answer: a version Arslan doesn't know.
         self.tells_page = True
 
@@ -223,6 +229,7 @@ class _Worker:
             logger.warning("agent browser stopped: %s", type(exc).__name__)
         finally:
             self.seen.clear()
+            self.displaced.clear()
 
     async def _page(self, client, launch) -> Page | None:
         try:
@@ -247,10 +254,12 @@ class _Worker:
             last = self.seen.pop(who, None)
             if on is not None and (page is None or last is None or page.origin != on
                                    or page.document != last.document):
-                raise PageMoved(on)
+                raise PageMoved(on, other=last is None and who in self.displaced)
             if future.cancelled():                                 # its turn was stopped while it waited: never sent
                 return
             if not look:
+                if who is not None:                                # an unnamed caller could be the chat's own helper
+                    self.displaced |= self.seen.keys() - {who}
                 self.seen.clear()
             try:
                 result = await client.call_tool(tool, arguments)
@@ -263,6 +272,7 @@ class _Worker:
                 future.set_result(text)                            # raises if its turn was stopped: nobody saw this look
                 if look and who is not None:
                     self.seen[who] = page or UNREAD
+                    self.displaced.discard(who)
         except browser_proxy.SocketLeft as exc:
             if not future.done():
                 future.set_exception(BrowserUnavailable(f"stopped: {exc}"))
@@ -293,6 +303,11 @@ def available() -> bool:
 def offered(state: dict) -> bool:
     """`available()` for a status already read (in a thread: it looks node and npm up on the user's PATH)."""
     return bool(state["ready"] or state["reason"] == "setup_required")
+
+
+def displaced(who: str | None) -> bool:
+    """Whether another chat or job acted in the browser since this one's last look (Arslan's own record)."""
+    return who in _worker.displaced
 
 
 def last_seen(who: str | None) -> Page | None:

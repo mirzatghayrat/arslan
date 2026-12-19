@@ -228,8 +228,7 @@ async def _one_call(request: TurnRequest, state: TurnState, batch: StepBatch, in
     if not isinstance(verdict, Call):
         return verdict
     result = await _execute(request, state, batch, index, call, assistant_content)
-    await _after_call(request, state, batch, call, result)
-    return HANDLED
+    return await _after_call(request, state, batch, call, result) or HANDLED
 
 
 def _check_arguments(request: TurnRequest, state: TurnState, batch: StepBatch, name: str, fn: dict,
@@ -499,13 +498,48 @@ async def _execute(request: TurnRequest, state: TurnState, batch: StepBatch, ind
     return result
 
 
-async def _after_call(request: TurnRequest, state: TurnState, batch: StepBatch, call: Call, result: dict) -> None:
+_BROWSER_ACTIONS = frozenset({"browser_click", "browser_type", "browser_select", "browser_press"})
+BROWSER_BUSY_LIMIT = 3
+
+
+def _browser_busy(state: TurnState, name: str, result: dict) -> bool:
+    """Whether the call was refused because another chat or job used the browser (the host's own code, set from
+    its record of who acted: never from page text). Those never reach ProgressPolicy; they count here, in a row:
+    an action of this turn that succeeds starts the count again."""
+    if result.get("code") == "browser_in_use" and result.get("executed") is False:
+        state.browser_busy += 1
+        return True
+    if name in _BROWSER_ACTIONS and result.get("ok") is True:
+        state.browser_busy = 0
+    return False
+
+
+async def _browser_busy_ends(request: TurnRequest, state: TurnState) -> Ends:
+    """Three interruptions in a row end the turn with what is true, and (for a job) as a status it reads."""
+    from server.orchestrator.tool_loop import _stop_for_limit
+    from server.services import runtime_messages
+    text = runtime_messages.render("browser_busy", await runtime_messages.selected_locale())
+    if state.runtime:
+        _stop_for_limit(state.runtime, "browser_busy", state.tool_trace)
+    turn_text = state.turn_text
+    if turn_text is not None and turn_text.parts:
+        turn_text.append(text, answer=False)
+        text = turn_text.text
+    else:
+        request.on_chunk(text)
+    return Ends({"final": text, "escalation": None, "tool_trace": state.tool_trace, "stop_reason": "browser_busy",
+                 "history_compacted": False})
+
+
+async def _after_call(request: TurnRequest, state: TurnState, batch: StepBatch, call: Call,
+                      result: dict) -> Ends | None:
     """What follows a call that ran: the progress check, the link check of a saved table, the web reads kept for a
-    later compaction, and the lane's progress."""
+    later compaction, and the lane's progress. Ends the turn after the third browser interruption in a row."""
     tool_trace, convo, policy, runtime = state.tool_trace, state.convo, state.policy, state.runtime
     research_source_feedback, link_hints = state.research_source_feedback, state.link_hints
     provider_content, name, args = batch.provider_content, call.name, call.args
-    if not policy.observe(name, args, result) and policy.count >= 2 and convo \
+    busy = _browser_busy(state, name, result)
+    if not busy and not policy.observe(name, args, result) and policy.count >= 2 and convo \
             and convo[-1].get("role") == "tool":
         convo[-1]["content"] += _progress_note(policy)
     # 0.1.50: a saved table of links gets the host link check (link_check).
@@ -530,3 +564,6 @@ async def _after_call(request: TurnRequest, state: TurnState, batch: StepBatch, 
         runtime.progress = runtime.progress.model_copy(update={
             "loop_fingerprints": tuple(sorted(policy.seen))[-256:]})
         await runtime.checkpoint("loop_progress")
+    if state.browser_busy >= BROWSER_BUSY_LIMIT:
+        return await _browser_busy_ends(request, state)
+    return None
