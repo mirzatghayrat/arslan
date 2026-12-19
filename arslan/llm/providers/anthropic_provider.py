@@ -37,8 +37,8 @@ from urllib.parse import urlparse
 import httpx
 
 from arslan.llm.providers import errors as provider_errors
-from arslan.llm import (anthropic_stream, http_pool, model_windows, param_heal, request_evidence, tool_schema,
-                        trajectory)
+from arslan.llm import (anthropic_stream, http_pool, model_windows, output_fallback, param_heal, request_evidence,
+                        tool_schema, trajectory)
 
 from arslan.llm.cached_system import CachedSystem
 from arslan.llm.providers.base import BaseLLMProvider
@@ -202,20 +202,21 @@ class AnthropicProvider(BaseLLMProvider):
         # 4096 could be spent before the reply was written. Same opening budget
         # and length-cut ceiling as the OpenAI-compatible path; tool_loop's
         # _recover_truncation raises a cut request via chat(max_tokens=...).
-        from arslan.llm.output_budget import for_endpoint
+        from arslan.llm.output_budget import for_endpoint, for_streamed_claude
         budget = for_endpoint(self.base_url, model)
         self.max_tokens = budget.initial
         self.output_ceiling = max(self.max_tokens, budget.ceiling)
-        # v0.1.66 (Exec's E4 cost breakdown): a streamed request from Claude 4 and later on Anthropic's host
-        # opens at the ceiling. A file write cut at 8,192 was sent again whole at 16,384 (a cut tool call can't
-        # be continued), so the first attempt was wasted: 27% of one run. All of them write at least 32k. Only a
-        # streamed request (the turn's own steps, `chat_trajectory` where `streams_tool_calls`) reads under the
-        # idle watchdog; a non-streamed one (`LLMAdapter.chat`: helper roles, the legacy rollback) waits for its
-        # first byte under httpx's 300 s and keeps `max_tokens`. Another Anthropic-protocol endpoint, whose
-        # limits are unknown, keeps it too.
-        version = _claude_version(model.lower())
-        self.streamed_max_tokens = (self.output_ceiling if version is not None and version >= (4, 0)
-                                    and self._clears_server_side() else self.max_tokens)
+        # A streamed request from Claude 4 and later on Anthropic's host opens at the model's documented maximum
+        # (output_budget.CLAUDE_MAX_OUTPUT; v0.1.66 opened it at 16,384), so a long file is written in one call: a
+        # cut tool call can't be continued, only written again. Only what is generated is billed. Only a streamed
+        # request (the turn's own steps, `chat_trajectory` where `streams_tool_calls`) reads under the idle
+        # watchdog; a non-streamed one (`LLMAdapter.chat`: helper roles, the legacy rollback) waits for its first
+        # byte under httpx's 300 s and keeps `max_tokens`, raised to `output_ceiling` after a cut. Another
+        # Anthropic-protocol endpoint, whose limits are unknown, keeps them too.
+        placed, version = _CLAUDE_NEW.search(model.lower()), _claude_version(model.lower())
+        self.streamed_max_tokens = (for_streamed_claude(placed.group(0), version)
+                                    if placed and version >= (4, 0) and self._clears_server_side()
+                                    else self.max_tokens)
 
     @property
     def provider_name(self) -> str:
@@ -577,10 +578,11 @@ class AnthropicProvider(BaseLLMProvider):
         payload["max_tokens"] = model_request(payload["max_tokens"])
         from arslan.execution_checkpoint import save
         await save("before_model")
-        # A resend (param_heal) follows an error status, raised before any body is read: no text first.
+        # A resend (param_heal, or output_fallback at 8,192 when the cap was refused) follows an error status,
+        # raised before any body is read: no text first.
         native = any(m.get(_TRAJECTORY) for m in messages if m.get("role") == "system")
         send = (lambda p: self._chat_streamed(p, on_text, native=native)) if stream else self._post
-        data = await param_heal.send(self.endpoint_fingerprint(), payload, send)
+        data = await output_fallback.send(self.endpoint_fingerprint(), payload, send)
         response = self._parse_response(data)
         # K8b: the request that was answered asked for progress updates (param_heal may have dropped them on
         # the way): its thinking blocks are updates, never reasoning. tool_loop shows them only then.
