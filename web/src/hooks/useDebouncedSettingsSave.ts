@@ -62,6 +62,11 @@ export interface UseDebouncedSettingsSaveArgs {
    * buffer (offline edits are not silently lost).
    */
   enabled?: boolean;
+  /**
+   * Called when the last save, sent as the screen was left, fails. The screen is
+   * gone by then, so this is the only way the user can learn of it (a toast).
+   */
+  onLeaveSaveFailed?: () => void;
   /** Debounce window for non-key saves. */
   debounceMs?: number;
   /** How long the transient 'saved' status lingers before fading to 'idle'. */
@@ -90,6 +95,7 @@ export function useDebouncedSettingsSave({
   setLocalSettings,
   onPersisted,
   enabled = true,
+  onLeaveSaveFailed,
   debounceMs = DEFAULT_DEBOUNCE_MS,
   savedLingerMs = DEFAULT_SAVED_LINGER_MS,
 }: UseDebouncedSettingsSaveArgs): UseDebouncedSettingsSave {
@@ -106,6 +112,11 @@ export function useDebouncedSettingsSave({
   onPersistedRef.current = onPersisted;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
+  const onLeaveSaveFailedRef = useRef(onLeaveSaveFailed);
+  onLeaveSaveFailedRef.current = onLeaveSaveFailed;
+  // True once the screen is leaving: a failure then has no screen to show it.
+  const leavingRef = useRef(false);
+  const runPutRef = useRef<() => Promise<void>>(async () => {});
 
   // Accumulated pending patch (collapses rapid changes) + pre-change snapshot
   // for rollback (NON-key fields only). Distinct object identities per batch
@@ -123,9 +134,18 @@ export function useDebouncedSettingsSave({
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    leavingRef.current = false; // StrictMode re-mount: not leaving after all
     return () => {
       if (debounceTimer.current !== null) clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
       if (savedTimer.current !== null) clearTimeout(savedTimer.current);
+      // Leaving with a save still waiting: send it now, or the change is lost.
+      // `pendingRef` holds only what saveField/flushField buffered, so a typed,
+      // un-blurred key is never in it. Offline: left buffered, as before.
+      if (enabledRef.current && Object.keys(pendingRef.current).length > 0) {
+        leavingRef.current = true;
+        void runPutRef.current();
+      }
     };
   }, []);
 
@@ -198,8 +218,10 @@ export function useDebouncedSettingsSave({
       setLocalSettings((prev) => ({ ...prev, ...revert }));
       setError(err instanceof Error ? err.message : "Save failed");
       setStatus("error");
+      if (leavingRef.current) onLeaveSaveFailedRef.current?.();
     }
   }, [scheduleSavedFade, setLocalSettings]);
+  runPutRef.current = runPut;
 
   // Snapshot pre-change values for rollback — NON-key fields only (key fields are
   // never reverted; see the module doc + FIX note #4).

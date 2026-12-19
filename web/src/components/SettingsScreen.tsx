@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 
 import type { CryptoHealth } from '../lib/cryptoHealth';
 import { useTranslation } from 'react-i18next';
+import { toast as showToast } from './kit';
 import { AppSettings } from '../types';
 import { api, listProviderConfigs, setPrimaryProviderConfig, updateProviderConfig } from '../api/client';
 import type { ProviderOption, ProviderConfig } from '../api/client.types';
@@ -113,6 +114,8 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
       // still editing.
       onPersisted: (patch) => setSettings((prev) => ({ ...prev, ...patch })),
       enabled: backendStatus !== 'offline',
+      // A save sent as the user leaves has no screen left to show a failure.
+      onLeaveSaveFailed: () => showToast(t('settings.saveFailed')),
     });
 
   // Sync local form when parent settings update (e.g. after initial backend fetch),
