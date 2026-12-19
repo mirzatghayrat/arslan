@@ -21,6 +21,7 @@ import SshIdentityPanel from './SshIdentityPanel';
 import SshNodesPanel from './SshNodesPanel';
 import SandboxNetworkPanel from './SandboxNetworkPanel';
 import BrowserPanel from '../BrowserPanel';
+import { DEFAULT_TASK_USD_CAP } from '../../api/adapters';
 import type { VoiceMode } from '../../types';
 import type { PermissionMode } from '../../api/permissionMode';
 import { MODES } from '../modes/modes';
@@ -116,7 +117,7 @@ export default function AdvancedSection({
   onSandboxSystemCertificatesChange,
   backgroundJobBudget = 'standard',
   onBackgroundJobBudgetChange,
-  taskUsdCap = 2,
+  taskUsdCap = DEFAULT_TASK_USD_CAP,
   onTaskUsdCapChange,
   taskUsdCapEnabled = true,
   onTaskUsdCapEnabledChange,
