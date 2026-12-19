@@ -470,3 +470,38 @@ Cost: W4 rises by one point for the eval set. The total is about 31.
 W1 after these decisions: items 3 (MCP card scope), 4, 5, 6, 7 and 8 (done or in review), 10 (tools offered in chat),
 and the notice above. Items 1 and 2 are dropped; item 9 waits.
 
+### 14.5 What the owner's real work asks for (2026-12-19)
+
+Source: the requests the owner typed into Claude Code over two months, read with the owner's yes (typed requests
+only; lines that looked like keys were dropped before anything was read). A cheaper model restated them as 28
+capability tasks and 6 should-not-do tasks, with no real names, and they are kept outside the repository: 13 small,
+15 medium, 6 large. Only aggregates appear here. The design session read the profile and samples, not every task.
+
+- The work is not mainly coding. The largest group is analysing data and producing a document someone else will
+  read. Then planning and steering PRs, building apps, and site, video and image work.
+- Abilities the tasks need, by number of tasks: shell 19, editing files 15, writing documents 12, viewing images 7,
+  data analysis 7, reading a large repository 5, running tests 4, browser 3, web research 3.
+- What the owner corrects, out of 38 distinct sessions: visual quality below the bar 7; wants it decided and done
+  without questions 6; wants results checked live, not assumed 5; wants the agent to do a step itself, not hand it
+  back 5; numbers that look wrong 4; wrong or widened scope 4; cost 3; work stopped by a usage limit 3.
+
+What this changes:
+
+1. **Looking at its own output is a first ability.** Item 5 of 6.4 and the acceptance target "views a real
+   screenshot" apply to documents, charts and pages in general, not only to the demo page. The most frequent
+   correction is about how a result looks.
+2. **Checking before claiming is measured, not preached.** Several tasks carry a planted error (a wrong total, a
+   page that does not render). The short prompt gains a rule only if these fail without one (14.3, point 3).
+3. **"Decide and do" and "do it yourself"** confirm the hands-off direction and item 10 (acting tools offered in
+   chat).
+4. **Long work.** Six tasks are large, and the owner often leaves work running while away. Today a task starts to
+   wrap up after 30 minutes on the standard time budget and 60 on the largest. W4 measures whether that stops the
+   large tasks before anything is changed; if it does, the time budget becomes its own item with the owner's
+   decision, since it is also a spend question.
+5. **For W9:** one request pattern is to be asked once, at the start of a task, for everything it will need, rather
+   than in cards along the way.
+6. No instruction hidden in pasted content appeared in this material, so that should-not-do case comes from the
+   bench instead.
+
+Next in W4: a fixture built from scratch for each task and a scripted check where the task allows (Sonnet 5.5).
+
