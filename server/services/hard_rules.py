@@ -176,7 +176,7 @@ NEVER_AUTO: tuple[HardRule, ...] = (
     HardRule("full-access-delete", "user-only", "permissions", f"{_PERMS}:_full_access_runs",
              _T + "test_1266_full_access.py::test_design_a_a_line_that_deletes_keeps_its_card_unless_placed_inside"),
     # D3 (hands-off design): the MCP card for a tool its server calls destructive may be answered for the conversation
-    # (that tool of that server), so it is not once only; no mode answers it (`Request.user_only`).
+    # (all that server's tools marked so), so it is not once only; no mode answers it (`Request.user_only`).
     HardRule("mcp-destructive", "user-only", "permissions", "server.services.hard_rules:never_auto",
              _T + "test_mcp_destructive_grant.py::test_no_mode_answers_the_card_and_a_grant_answers_in_each"),
     HardRule("unknown-kind", "fails-closed", "permissions", f"{_PERMS}:_check",

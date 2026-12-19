@@ -31,7 +31,7 @@ const KINDS: Record<string, { icon: LucideIcon; mono?: boolean; note?: string; w
   workspace_write: { icon: Folder, mono: true },
   schedule: { icon: CalendarClock },
   mcp_tool: { icon: Plug },
-  destructive: { icon: Plug },        // an MCP tool its server calls destructive
+  destructive: { icon: Plug },        // every tool of one MCP server that it calls destructive
   app: { icon: AppWindow },
   site: { icon: Globe, mono: true },
   shortcut: { icon: Zap },

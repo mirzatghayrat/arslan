@@ -130,7 +130,7 @@ _LIVE_GRANT_TARGETS = {
     "schedule": lambda t: t == "*",
     "workspace_write": bool,                                               # the working folder's path (or "*")
     "mcp_tool": lambda t: t.startswith("mcp_"),                            # discovery.mcp_tool_key
-    "destructive": lambda t: t.startswith("mcp_"),                         # the same key; only the MCP card asks as this kind
+    "destructive": lambda t: t.startswith("mcp_server:"),                  # discovery.mcp_server_key; only the MCP card asks as this kind
     "app": bool, "site": bool, "shortcut": bool,                           # a bundle id, an origin, a name
 }
 #: Kinds no current request is granted for, besides `_ONCE_ONLY`: nothing builds a `folder`, `send` or `screen`
@@ -186,6 +186,9 @@ class Request:
     #: An entry without a label stores `always_label`.
     remember_as: tuple[tuple[str, str] | tuple[str, str, str], ...] = ()
     grant_as: tuple[tuple[str, str], ...] = ()      # what a task/conversation grant stores
+    #: D3: the target a conversation's yes is stored and looked up under, when wider than `target` (which the ledger and
+    #: the card keep): an MCP server's for one of its destructive tools (`discovery.mcp_server_key`). "" → `target`.
+    grant_target: str = ""
     #: 0.1.62 F4a: this card answers for this one time only, whatever its kind: only "once" is
     #: offered, and no stored rule or grant answers it (S1, S2a and S5 use this name).
     once_only: bool = False
@@ -271,7 +274,7 @@ def current_asker() -> Asker | None:
     return _ASKER.get()
 
 
-def options_for(req: Request) -> list[str]:
+def options_for(req: Request, mode: str = "") -> list[str]:
     if req.once_only:
         return ["once"]
     if req.conversation_only or req.kind in _CONVERSATION_ONLY:
@@ -282,6 +285,8 @@ def options_for(req: Request) -> list[str]:
         opts.append("conversation")
     if req.always_label and req.kind not in _NEVER_ALWAYS:
         opts.append("always")
+    if mode == "full_access" and req.kind == "destructive" and "conversation" in opts:
+        opts.sort(key=lambda o: o != "conversation")     # D3: there this card asks once per server, so that comes first
     return opts
 
 
@@ -513,7 +518,8 @@ async def _find_standing(db, req: Request, ctx: Context):
             if req.kind not in _NEVER_ALWAYS and (req.kind != "network" or _a_site(req.target)) else None)
     if rule is not None:
         return Decision(True, "rule", "always"), rule, None
-    grant = await permission_store.find_grant(db, ctx.conversation_id, ctx.task_id, req.kind, req.target)
+    grant = await permission_store.find_grant(db, ctx.conversation_id, ctx.task_id, req.kind,
+                                              req.grant_target or req.target)
     if grant is not None:
         return Decision(True, "grant", "task" if grant.task_id else "conversation"), None, grant
     return None, None, None
@@ -557,7 +563,8 @@ async def refuse_unattended(req: Request, ctx: Context) -> str:
 
 async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
     asker = _ASKER.get()
-    opts = options_for(req)
+    opts = options_for(req, mode)
+    least = approvals.narrowest(opts)
     if asker is None:
         # S1 (U14 a, ⓪Plan Q2): refused by policy, and no "Always" set is recorded: the Inbox never offers
         # an "Always" that would read as fixing the scheduled run, which reads no rule.
@@ -598,13 +605,13 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
         decision = Decision(False, "expired", model_text=_EXPIRED.format(
             title=req.title_for_model, minutes=max(1, int(approvals.TIMEOUT_S // 60))))
     elif answer.get("approved"):
-        scope = answer.get("scope") if answer.get("scope") in opts else opts[0]
+        scope = answer.get("scope") if answer.get("scope") in opts else least
         if answer.get("by") in approvals.FIRST_CHOICE_ONLY:
-            scope = opts[0]                    # the phone and the island answer once only (§A4)
+            scope = least                      # the phone and the island answer once only (§A4)
         elif req.kind in _WINDOW_SCOPE_ONLY and answer.get("by") != "mac":
-            scope = opts[0]                    # only a Mac window gives this kind more than this time
+            scope = least                      # only a Mac window gives this kind more than this time
         elif scope == "always" and req.kind in _WINDOW_ALWAYS_ONLY and answer.get("by") != "mac":
-            scope = opts[0]                    # v0.1.66: only a Mac window gives this kind "Always"
+            scope = least                      # v0.1.66: only a Mac window gives this kind "Always"
         decision = Decision(True, "user", scope)
     else:
         decision = Decision(False, "user", note=note, model_text=_declined_text(req.title_for_model, note))
@@ -624,7 +631,7 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
             else:
                 if task:
                     _GRANTED_TASKS.add(task)   # before the write: the task's end must not miss it
-                for kind, target in req.grant_as or ((req.kind, req.target),):
+                for kind, target in req.grant_as or ((req.kind, req.grant_target or req.target),):
                     grant = await permission_store.add_grant(db, ctx.conversation_id, task, kind,
                                                              target, call_id=card_id)
                     grant_id = grant_id or grant.id
@@ -666,7 +673,7 @@ def _dedupe(req: Request) -> str:
     """Identical asks share one card (§A4): the same kind and target, what the card shows — its
     title, its detail and the caller's own frame (without its call_id) — AND everything an answer
     on it can grant: what "Always" stores (`always_label`, `remember_as`), what a grant stores
-    (`grant_as`) and whether "In this conversation" is offered (`conversation_ok`). Two commands
+    (`grant_as`, `grant_target`) and whether "In this conversation" is offered (`conversation_ok`). Two commands
     under one rule, two schedules, two writes in one folder, writing vs editing one file, or one
     app vs that app plus another under "Always" are not identical: one answer must never approve
     or store what its card did not show. JSON with sorted keys, so no separator inside a field can
@@ -676,7 +683,8 @@ def _dedupe(req: Request) -> str:
     return json.dumps([req.kind, req.target, req.title, req.detail, shown, req.always_label,
                        req.conversation_ok, [list(e) for e in req.remember_as],
                        [list(e) for e in req.grant_as]] + (["once_only"] if req.once_only else [])
-                      + (["conversation_only"] if req.conversation_only else []),
+                      + (["conversation_only"] if req.conversation_only else [])
+                      + ([req.grant_target] if req.grant_target else []),
                       sort_keys=True, default=str)
 
 
@@ -866,11 +874,12 @@ async def _fallback(check_save: bool = False) -> str:
     return ""
 
 
-#: What full access answers with no card: exactly the user's list (2026-11-14, #893 review 5): a schedule, an MCP tool
-#: (a destructive one too), an app, a command (leaving the sandbox too: `outside`; since #1266 row 4 whatever its
+#: What full access answers with no card: the user's list (2026-11-14, #893 review 5): a schedule, an MCP tool (a
+#: destructive one was on the list, but its card always asked; since the user's decision of 2026-12-19 it asks once per
+#: server in each conversation, and isn't here), an app, a command (leaving the sandbox too: `outside`; since #1266 row 4 whatever its
 #: layer ② rules, but `launchctl` and files that run later: `_full_access_runs`), and "Ask only when risky"'s edit in
 #: the work folder. Written out; `hard_rules.never_auto` still holds each one but a command's rules.
-_FULL_ACCESS_KINDS = frozenset({"schedule", "mcp_tool", "destructive", "app", "command", "outside", "workspace_write"})
+_FULL_ACCESS_KINDS = frozenset({"schedule", "mcp_tool", "app", "command", "outside", "workspace_write"})
 
 
 #: #1266 row 4 review: layer ② rules Full access still asks for, each for a named risk the mode's yes can't hold:

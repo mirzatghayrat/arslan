@@ -65,6 +65,12 @@ def mcp_tool_key(server_id: int, name: str) -> str:
     return (prefix + name)[: 50 - 9] + "_" + digest     # keep prefix + 8-char hash, fits 50
 
 
+def mcp_server_key(srv) -> str:
+    """One added server, for a yes that covers its tools: its number and when it was added. Never its name, which is
+    shown text; and the number alone isn't enough, since a server added later can get a removed one's (no AUTOINCREMENT)."""
+    return f"mcp_server:{srv.id}:{srv.created_at.isoformat() if srv.created_at else ''}"
+
+
 def runtime_dict(srv) -> dict:
     """Decrypted, transport-aware server dict for the session manager."""
 

@@ -63,8 +63,9 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   const Icon = known ? ICONS[kind] : CircleQuestionMark;
   const script = kind === "mac_script";
   const offered = offeredScopes(options, permKind);
-  // Starts on the narrowest choice the card shows: Always is never the default, whatever its place. An MCP
-  // tool's card starts on "In this conversation" when it offers it (S1).
+  // Starts on the first choice the card shows: Always is never the default, whatever its place. An MCP tool's card
+  // starts on "In this conversation" when it offers it (S1); a destructive one's where the server lists that first
+  // (Full access).
   const [scope, setScope] = useState(() => scopeToSend(
     offered, permKind && CONVERSATION_FIRST_KINDS.has(permKind) ? "conversation" : undefined, alwaysLabel) ?? "");
   // A scope sentence ("for this task only") would contradict a choice shown below it.
@@ -128,7 +129,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
            { text: t(`hands.appData.once_${kind}`) }]
         : grantLine ? [{ icon: lineIcon(LockKeyhole), text: grantLine }] : []}
       options={<ScopeChoice options={offered} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
-        conversationLabel={kind === "mcp_tool" ? t("kit.scope.anyToolUse") : undefined} subSession={subSession}
+        conversationLabel={kind !== "mcp_tool" ? undefined
+          : t(permKind === "destructive" ? "kit.scope.anyServerDelete" : "kit.scope.anyToolUse")} subSession={subSession}
         testId="action-scope" />}
       extra={<DeclineNote testId="action-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(note) : onCancel())} />}

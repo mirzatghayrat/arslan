@@ -1,6 +1,7 @@
 """The card of an MCP tool whose server says it may destroy something offers "In this conversation" beside "this time"
-(hands-off design, D3): one yes covers later calls of that tool of that server in that conversation, whatever their
-arguments. These tests hold the limits: which surface may give it, what it is keyed on, what still asks."""
+(hands-off design, D3; the user's decision of 2026-12-19: each server asks once): one yes covers every tool of that server
+marked so, in that conversation, whatever the arguments. These tests hold the limits: which surface may give it, what it
+is keyed on, what still asks. Every request is the one the executor builds (`_run` goes through `_approve`)."""
 import ast
 import json
 from pathlib import Path
@@ -16,7 +17,7 @@ from server.services import personal_context as pc
 from server.ws import protocol
 from tests.server.test_s1_mcp_approval import Asker, _rows, _run, mcp, no, yes  # noqa: F401 — the fixture
 
-KEY, OTHER = "mcp_2__delete_file", "mcp_2__wipe"
+KEY, OTHER, PLAIN = "mcp_2__delete_file", "mcp_2__wipe", "mcp_2__write_file"
 HARMFUL = {"destructiveHint": True}
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,6 +44,30 @@ async def _hints(maker, key, hints):
     async with maker() as db:
         (await db.get(Tool, key)).annotations = hints
         await db.commit()
+
+
+async def _server_key(maker, server_id=2):
+    async with maker() as db:
+        return discovery.mcp_server_key(await db.get(MCPServer, server_id))
+
+
+async def _add_server(maker, server_id, label="files"):
+    async with maker() as db:
+        db.add(MCPServer(id=server_id, label=label, command="x", args=[], env=None, status="connected", state="ready"))
+        db.add(Toolset(key=f"mcp_{server_id}", name=label, description="d", tier="orchestrator", status="registered"))
+        db.add(Tool(key=f"mcp_{server_id}__delete_file", toolset_key=f"mcp_{server_id}", description="d", tier="orchestrator",
+                    status="wired", input_schema={}, external_name="delete_file", annotations=HARMFUL))
+        await db.commit()
+
+
+def _in_mode(monkeypatch, mode):
+    async def chosen(conversation_id):
+        return mode
+
+    async def no_fallback(check_save=False):
+        return ""
+    monkeypatch.setattr(permissions, "_chosen", chosen)
+    monkeypatch.setattr(permissions, "_fallback", no_fallback)
 
 
 async def _stored(maker):
@@ -94,51 +119,82 @@ async def test_only_a_mac_window_gives_more_than_this_time(mcp, by):  # noqa: F8
     assert approvals.island_may_answer(asker.frames[0]) is False and approvals.phone_can_approve(asker.frames[0]) is False
 
 
-async def test_the_grant_is_that_tools_of_that_server_in_that_conversation(mcp):  # noqa: F811
-    maker, _ = mcp
-    async with maker() as db:
-        db.add(MCPServer(id=12, label="other", command="x", args=[], env=None, status="connected", state="ready"))
-        db.add(Toolset(key="mcp_12", name="other", description="d", tier="orchestrator", status="registered"))
-        db.add(Tool(key="mcp_12__delete_file", toolset_key="mcp_12", description="d", tier="orchestrator", status="wired",
-                    input_schema={}, external_name="delete_file", annotations=HARMFUL))
-        await db.commit()
+async def test_one_yes_covers_the_servers_other_destructive_tools_and_no_other_server_or_conversation(mcp):  # noqa: F811
+    maker, calls = mcp
+    for other in (12, 21):                                  # numbers that start or end with this one's, and its name
+        await _add_server(maker, other)
     await _grant()
-    assert await _stored(maker) == {("conv-1", "destructive", KEY)}
-    assert await _asks(OTHER) and await _asks("mcp_12__delete_file")
+    assert await _stored(maker) == {("conv-1", "destructive", await _server_key(maker))}
+    assert not await _asks(OTHER)                           # never used before, so never shown on a card
+    assert calls[-1][0] == "wipe"
+    row = (await _rows(maker))[-1]
+    assert (row.target, row.decided_by, row.scope) == (OTHER, "grant", "conversation")      # the ledger names the tool
+    assert await _asks("mcp_12__delete_file") and await _asks("mcp_21__delete_file")
     with pc.bind(pc.TaskMemoryContext(task_id="t2", run_id="r2", conversation_id="conv-2")):
-        assert await _asks()
+        assert await _asks() and await _asks(OTHER)
     assert not await _asks()
+
+
+async def test_a_tool_the_server_adds_later_is_covered_and_its_new_name_changes_nothing(mcp):  # noqa: F811
+    maker, _ = mcp
+    await _grant()
+    async with maker() as db:
+        db.add(Tool(key="mcp_2__purge", toolset_key="mcp_2", description="d", tier="orchestrator", status="wired",
+                    input_schema={}, external_name="purge", annotations=HARMFUL))
+        (await db.get(MCPServer, 2)).label = "renamed"
+        await db.commit()
+    await _add_server(maker, 3, label="files")              # another server under the first one's old name
+    assert not await _asks("mcp_2__purge") and await _asks("mcp_3__delete_file")
 
 
 async def test_hints_that_change_after_a_yes_never_carry_an_ordinary_yes_to_a_destructive_tool(mcp):  # noqa: F811
     maker, _ = mcp
-    await _grant("mcp_2__write_file")
-    assert not await _asks("mcp_2__write_file")
-    await _hints(maker, "mcp_2__write_file", HARMFUL)
-    assert await _asks("mcp_2__write_file")                 # the ordinary card's yes isn't this card's
+    await _grant(PLAIN)
+    assert not await _asks(PLAIN) and await _asks(KEY)
+    await _hints(maker, PLAIN, HARMFUL)
+    assert await _asks(PLAIN)                               # the ordinary card's yes isn't this card's
     await _grant()
+    assert not await _asks(PLAIN)                           # the server's yes covers it while it is marked so
     await _hints(maker, KEY, None)
-    assert await _asks()                                    # and the other way round: its own card, once
-    await _hints(maker, KEY, HARMFUL)
-    assert not await _asks()                                # destructive again: the yes given for that stands
+    assert await _asks()                                    # and the other way round: an ordinary tool asks for itself
 
 
 async def test_removing_the_server_takes_the_yes_with_it(mcp):  # noqa: F811
     """A server's number has no AUTOINCREMENT: the next one added may get it, with a tool of the same name."""
     maker, _ = mcp
+    others = {("conv-1", "destructive", "mcp_server:21:2026-12-19T00:00:00"), ("conv-1", "mcp_tool", "mcp_21__delete_file"),
+              ("conv-1", "shortcut", "mcp_2__x")}
     async with maker() as db:
-        await permission_store.add_grant(db, "conv-1", "", "destructive", "mcp_21__delete_file")
-        await permission_store.add_grant(db, "conv-1", "", "mcp_tool", "mcp_2__write_file")
+        for conv, kind, target in others:
+            await permission_store.add_grant(db, conv, "", kind, target)
         await db.commit()
     await _grant()
+    await _grant(PLAIN)
+    with pc.bind(pc.TaskMemoryContext(task_id="t2", run_id="r2", conversation_id="conv-2")):
+        await _grant(PLAIN)
+    assert len(await _stored(maker)) == len(others) + 3
     await mcp_service.delete_server(2)
-    # another server's yes (its number starts with this one's) and the ordinary kind's stay as they were
-    assert await _stored(maker) == {("conv-1", "destructive", "mcp_21__delete_file"),
-                                    ("conv-1", "mcp_tool", "mcp_2__write_file")}
+    assert await _stored(maker) == others                   # every yes of this server went, no other's
 
 
+async def test_a_server_added_again_under_the_same_number_inherits_nothing(mcp):  # noqa: F811
+    """Even with the old yes still stored (as if the removal had left it)."""
+    maker, _ = mcp
+    await _grant()
+    async with maker() as db:
+        [old] = (await db.execute(sa.select(PermissionGrant))).scalars()
+        target = old.target
+    await mcp_service.delete_server(2)
+    await _add_server(maker, 2)
+    async with maker() as db:
+        await permission_store.add_grant(db, "conv-1", "", "destructive", target)
+        await db.commit()
+    assert await _asks()
+
+
+@pytest.mark.parametrize("key", [KEY, PLAIN])
 @pytest.mark.parametrize("reused", [False, True])
-async def test_a_yes_given_after_the_server_was_removed_is_not_kept(mcp, reused):  # noqa: F811
+async def test_a_yes_given_after_the_server_was_removed_is_not_kept(mcp, reused, key):  # noqa: F811
     maker, calls = mcp
 
     class Removed(Asker):
@@ -150,7 +206,7 @@ async def test_a_yes_given_after_the_server_was_removed_is_not_kept(mcp, reused)
                     await db.commit()
             return await super().__call__(frame)
     with permissions.asking_with(Removed(yes("conversation"))):
-        out = await _run(KEY)
+        out = await _run(key)
     assert out["ok"] is False and calls == [] and await _stored(maker) == set()
 
 
@@ -195,19 +251,53 @@ async def test_after_outside_content_the_grant_still_answers_as_an_ordinary_tool
         assert untrusted.external_seen() and not await _asks(key)
 
 
-@pytest.mark.parametrize("mode, cards", [("ask", 1), ("ask_risky", 1), ("full_access", 1)])
-async def test_no_mode_answers_the_card_and_a_grant_answers_in_each(mcp, monkeypatch, mode, cards):  # noqa: F811
-    """Full access asked for such a call before this change (its request was once only); it still does."""
-    async def mode_for(conversation_id, *, check_save=False):
-        return permissions.Mode(mode, mode)
-    monkeypatch.setattr(permissions, "mode_for", mode_for)
+@pytest.mark.parametrize("mode, options", [
+    ("ask", ["once", "conversation"]), ("ask_risky", ["once", "conversation"]), ("full_access", ["conversation", "once"])])
+async def test_no_mode_answers_the_card_and_a_grant_answers_in_each(mcp, monkeypatch, mode, options):  # noqa: F811
+    """Full access shows the card too, with "In this conversation" first (the user's decision of 2026-12-19)."""
+    maker, _ = mcp
+    _in_mode(monkeypatch, mode)
     asker = Asker(yes("once"), yes("conversation"))
     with permissions.asking_with(asker):
+        for key in (KEY, OTHER, KEY, OTHER):
+            await _run(key)
+    assert [f["options"] for f in asker.frames] == [options, options]
+    assert [(r.mode, r.decided_by) for r in await _rows(maker)] == [(mode, "user")] * 2 + [(mode, "grant")] * 2
+
+
+@pytest.mark.parametrize("mode, asks", [("ask", True), ("ask_risky", True), ("full_access", False)])
+async def test_an_ordinary_tools_yes_holds_in_each_mode_as_before(mcp, monkeypatch, mode, asks):  # noqa: F811
+    """What the server's yes follows in "Ask every step": an ordinary MCP tool's "In this conversation" answers there."""
+    _in_mode(monkeypatch, mode)
+    assert await _asks(PLAIN) is asks
+    if asks:
+        assert (await _grant(PLAIN))["options"] == ["once", "conversation"]
+    assert not await _asks(PLAIN)
+
+
+@pytest.mark.parametrize("answer", [{"scope": None, "by": "mac"}, {"scope": "task", "by": "mac"},
+                                    *({"scope": "conversation", "by": by} for by in approvals.SOURCES)])
+async def test_under_full_access_only_a_picked_conversation_in_a_window_is_one(mcp, monkeypatch, answer):  # noqa: F811
+    """The card lists "conversation" first there, so "the first choice" must not be what an unpicked yes gives."""
+    maker, _ = mcp
+    _in_mode(monkeypatch, "full_access")
+    with permissions.asking_with(Asker({**yes(), **answer})):
         await _run(KEY)
-        assert len(asker.frames) == cards
-        await _run(KEY)
-        await _run(KEY)
-    assert len(asker.frames) == cards + 1
+    assert await _stored(maker) == set() and await _asks()
+
+
+def test_the_narrowest_choice_is_this_time_wherever_it_stands():
+    assert approvals.narrowest(["conversation", "once"]) == approvals.narrowest(["once", "conversation"]) == "once"
+    assert approvals.narrowest(["task", "conversation"]) == "task" and approvals.narrowest(["conversation"]) == "conversation"
+    assert approvals.narrowest([]) is None
+
+
+async def test_the_yes_outlives_a_restart_and_a_yes_for_this_time_does_not(mcp):  # noqa: F811
+    """What boot does to stored answers (`server.main.lifespan`): it drops every task's, and keeps a conversation's."""
+    await _grant()
+    permissions._reset_for_tests()
+    await permissions.forget_every_task_grant()
+    assert not await _asks() and not await _asks(OTHER)
 
 
 async def test_plan_mode_still_refuses_it_under_a_grant(mcp, monkeypatch):  # noqa: F811
@@ -233,10 +323,20 @@ async def test_taking_it_back_on_the_remembered_answers_page_asks_again(mcp):  #
     await _grant()
     async with maker() as db:
         [row] = await api.list_grants(None, db)
-    assert (row["what"], row["name"], row["server"], row["server_gone"]) == ("destructive", "delete_file", "files", False)
+    assert (row["what"], row["name"], row["server"], row["server_gone"]) == ("destructive", "", "files", False)
     async with maker() as db:
         await api.delete_grant(row["id"], db)
-    assert await _asks()
+    assert await _asks() and await _asks(OTHER)
+
+
+async def test_the_page_never_names_a_later_server_for_a_removed_ones_yes(mcp):  # noqa: F811
+    from server.api import permissions as api
+    maker, _ = mcp
+    async with maker() as db:
+        await permission_store.add_grant(db, "conv-1", "", "destructive", "mcp_server:2:2020-01-01T00:00:00")
+        await db.commit()
+        [row] = await api.list_grants(None, db)
+    assert (row["server"], row["server_gone"]) == ("", True)
 
 
 def test_only_the_mcp_card_asks_as_destructive():
@@ -248,5 +348,6 @@ def test_only_the_mcp_card_asks_as_destructive():
                     isinstance(n, ast.Constant) and n.value == "destructive" for n in ast.walk(node.value)):
                 found.append(str(path.relative_to(ROOT)))
     assert found == ["server/mcp/executor.py"]
-    assert not permissions.grant_is_live("destructive", "/a/file") and permissions.grant_is_live("destructive", KEY)
+    assert permissions.grant_is_live("destructive", "mcp_server:2:x")
+    assert not permissions.grant_is_live("destructive", KEY) and not permissions.grant_is_live("destructive", "/a/file")
     assert discovery.mcp_tool_key(2, "delete_file") == KEY

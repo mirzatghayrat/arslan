@@ -157,4 +157,14 @@ describe("locales", () => {
   it.each(Object.keys(all))("%s: the Full access line says changing credential files asks, not reading", (l) => {
     expect(all[l].modes.fullAccessLine).toContain(changing[l]);
   });
+  // The owner's decision of 2026-12-19: Full access asks for these too, once per server in each conversation.
+  const perServer: Record<string, string> = {
+    en: "ask once per server in each conversation", zh: "每段对话里每个服务器问一次", ja: "会話ごとにサーバーにつき一度確認します",
+    de: "fragen einmal pro Server in jedem Gespräch", fr: "demandent une fois par serveur dans chaque conversation",
+    es: "preguntan una vez por servidor en cada conversación",
+  };
+  it.each(Object.keys(all))("%s: the Full access line says a server's deleting tools ask once per server", (l) => {
+    expect(all[l].modes.fullAccessLine).toContain(perServer[l]);
+    expect(all[l].modes.fullAccessLine).not.toMatch(/even ones that delete|会删除东西的|削除するものも|auch löschende|même ceux qui suppriment|incluso las que borran/);
+  });
 });

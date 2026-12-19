@@ -353,7 +353,7 @@ async def delete_server(server_id: int) -> None:
         ts = await db.get(Toolset, f"mcp_{server_id}")
         if ts is not None:
             await db.delete(ts)
-        await permission_store.delete_destructive_grants(db, server_id)     # the number may be reused (its docstring)
+        await permission_store.delete_mcp_grants(db, server_id)     # the number may be reused (its docstring)
         srv = await db.get(MCPServer, server_id)
         if srv is not None:
             await db.delete(srv)

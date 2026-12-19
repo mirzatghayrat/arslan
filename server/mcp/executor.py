@@ -274,11 +274,12 @@ class MCPProxyExecutor:
     async def _approve(self, srv: MCPServer, args: dict) -> dict | None:
         """S1 (R6): decided here, before the call leaves Arslan, by what the server says the tool does:
         read-only runs (one ledger row, the mode let it); anything else asks, this time or for this conversation.
-        Destructive is a kind of its own (hands-off design, D3): its yes and the ordinary card's never stand for each
-        other, so a tool whose hints change is asked for again, and no mode answers it (`user_only`).
+        Destructive is a kind of its own (hands-off design, D3): no mode answers it (`user_only`), and its yes for the
+        conversation covers every tool of this server marked so, seen yet or not (the user's decision of 2026-12-19:
+        each server asks once). Its yes and an ordinary tool's never stand for each other.
         With nobody to ask (a scheduled run) only read-only runs: the check above comes first (⓪Plan (i)). None means
         go ahead; otherwise the refusal, which never reached the server (`executed: False`) and is Arslan's own words."""
-        from server.mcp.discovery import destructive, read_only
+        from server.mcp.discovery import destructive, mcp_server_key, read_only
         from server.services import background_jobs, permissions, personal_context
         from server.ws import protocol
         detail = json.dumps(args or {}, ensure_ascii=False)
@@ -318,7 +319,8 @@ class MCPProxyExecutor:
         frame = protocol.propose_action(uuid.uuid4().hex, "mcp_tool", target, detail)
         if harmful:     # red on the web, never from the island, "delete" on the phone
             req = permissions.Request(kind="destructive", target=self.key, title=title, model_title=model_title,
-                                      detail=detail, user_only=True, extra=extra, frame=frame)
+                                      detail=detail, user_only=True, grant_target=mcp_server_key(srv),
+                                      extra=extra, frame=frame)
         else:
             req = permissions.Request(kind="mcp_tool", target=self.key, title=title, model_title=model_title,
                                       detail=detail, extra=extra, frame=frame)
@@ -361,7 +363,7 @@ class MCPProxyExecutor:
                 if srv is None or srv.created_at != added:
                     # Removed while its card was open, so the yes was stored after the removal took the others
                     # (`mcp_service.delete_server`); the number may be another server's by now.
-                    await permission_store.delete_destructive_grants(db, self.server_id)
+                    await permission_store.delete_mcp_grants(db, self.server_id)
                     await db.commit()
         if srv is None:
             return {"ok": False, "error": f"MCP server {self.server_id} not found"}
