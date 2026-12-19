@@ -169,6 +169,13 @@ describe("AdvancedSection · per-task dollar cap (K4a)", () => {
     expect(onTaskUsdCapChange).toHaveBeenCalledWith(5);
   });
 
+  it("shows $10.00, one of the choices, when no cap was passed in (the default)", () => {
+    setup({ backgroundJobBudget: "standard", onBackgroundJobBudgetChange: vi.fn(), onTaskUsdCapChange: vi.fn() });
+    const select = screen.getByTestId("settings-task-usd-cap") as HTMLSelectElement;
+    expect(select.value).toBe("10");
+    expect(Array.from(select.options).map((o) => o.textContent)).toContain("$10.00");
+  });
+
   it("has an off switch, on by default, that saves and disables the amount", () => {
     const onTaskUsdCapEnabledChange = vi.fn();
     const base = { backgroundJobBudget: "standard" as const, onBackgroundJobBudgetChange: vi.fn(), taskUsdCap: 2,

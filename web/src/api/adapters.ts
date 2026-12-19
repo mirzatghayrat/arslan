@@ -35,11 +35,14 @@ function looksMasked(value: string): boolean {
  * `voice_conversation_start`, so a clamp that only lived in the adapter was a
  * clamp on the path nobody took.
  */
-/** K4a: the per-task dollar cap as the server reads it (settings_service.task_usd_cap): $2 when unset or
+/** The default per-task dollar cap; the server's DEFAULT_USD_CAP (arslan/execution_budget.py) is the same number. */
+export const DEFAULT_TASK_USD_CAP = 10;
+
+/** K4a: the per-task dollar cap as the server reads it (settings_service.task_usd_cap): $10 when unset or
  * unusable, at most $100. */
 export function readTaskUsdCap(raw: string | number | undefined): number {
   const n = typeof raw === "number" ? raw : Number.parseFloat(raw ?? "");
-  return Number.isFinite(n) && n > 0 ? Math.min(100, n) : 2;
+  return Number.isFinite(n) && n > 0 ? Math.min(100, n) : DEFAULT_TASK_USD_CAP;
 }
 
 /** v0.1.66 (7): a tool's time limit in seconds, 10-120; 20 when unset or unreadable (the server clamps the same way). */

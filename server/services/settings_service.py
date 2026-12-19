@@ -526,7 +526,7 @@ async def task_usd_cap_enabled(session: AsyncSession) -> bool:
 
 
 async def task_usd_cap(session: AsyncSession) -> float | None:
-    """The per-task dollar cap (K4a): $2 by default; anything unreadable or not above zero is the default,
+    """The per-task dollar cap (K4a): $10 by default; anything unreadable or not above zero is the default,
     and at most MAX_USD_CAP. None when the user turned the cap off (no dollar limit; the amount stays
     stored for when it is turned back on)."""
     import math
