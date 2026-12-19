@@ -515,3 +515,27 @@ What this changes:
 
 Next in W4: a fixture built from scratch for each task and a scripted check where the task allows (Sonnet 5.5).
 
+### 14.6 Stage 0, first leg (2026-12-19, aggregates only)
+
+Run on the owner's installed v0.1.67-beta.2 by the design session, at the owner's request: sandbox on, the mode
+the owner's default gives a new conversation ("Ask only when risky"; the design session did not change a mode),
+model `claude-fable-5-2` (the earlier run's model was not in the picker), the task of 2.1 restated as one complete
+request that names the file, the content and the checks to make.
+
+- 219 seconds, 5 model requests, 7 tool calls (two commands, one of them reading outside the working folder), no
+  card, about $1.74.
+- **The page was not built.** The run read the folder and the colour tokens, then ended with a plan and asked the
+  owner to reply "continue". The request had already said what to build and how to check it.
+- Not yet measured: the build itself (cards, calls, minutes), which needs the owner's reply in that conversation.
+
+What it shows:
+
+1. **Sandbox on with "Ask only when risky" asked nothing** for the preparation. If the second leg agrees, the
+   recommended state is the default one, and the owner does not need Full access for this kind of work.
+2. **Stopping to ask on a complete request is the first measured case of what the owner calls dumb**, and it is the
+   owner's second most frequent correction in real work (14.5). The cause is not yet known: the candidates are the
+   prompt rule on settling the goal before a task of several steps, the work-intent guidance, and anything that
+   ends a turn early. The builder finds which, by reading code, before W2 changes anything; the fix is the first
+   change gated on the eval set (14.3, point 3).
+3. About 20,000 output tokens were spent to produce a reply of about 1,200 characters. W3 looks at where they went.
+
