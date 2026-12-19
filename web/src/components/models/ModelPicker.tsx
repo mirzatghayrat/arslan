@@ -47,9 +47,9 @@ function matches(q: string, ...fields: (string | null | undefined)[]): boolean {
  * included) — each row with context length, price per million tokens and what it can do. A row
  * the role cannot use is disabled with the reason.
  */
-export default function ModelPicker({ configs, current, need, onPick, label }: {
+export default function ModelPicker({ configs, current, need, onPick, label, constrained = false }: {
   configs: ProviderConfig[]; current: ModelChoice | null; need: ModelNeed;
-  onPick: (choice: ModelChoice) => void; label: (c: ProviderConfig) => string;
+  onPick: (choice: ModelChoice) => void; label: (c: ProviderConfig) => string; constrained?: boolean;
 }) {
   const { t } = useTranslation();
   const [q, setQ] = useState("");
@@ -122,8 +122,8 @@ export default function ModelPicker({ configs, current, need, onPick, label }: {
   }).filter((c) => configs.some((x) => x.id === c.configId) && (!q.trim() || matches(q, c.model))), [favs, configs, q]);
 
   return (
-    <div className="flex max-h-[60vh] w-[440px] max-w-[90vw] flex-col gap-1" data-testid="model-picker">
-      <label className="flex items-center gap-2 rounded-lg bg-fill px-2.5 py-1.5 text-[12.5px]">
+    <div className={`flex w-[440px] flex-col gap-1 ${constrained ? "min-h-0 flex-1 max-w-full" : "max-h-[60vh] max-w-[90vw]"}`} data-testid="model-picker">
+      <label className="flex shrink-0 items-center gap-2 rounded-lg bg-fill px-2.5 py-1.5 text-[12.5px]">
         <Search size={13} className="text-subtle-foreground" />
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("models.search")}
           className="min-w-0 flex-1 bg-transparent outline-none" data-testid="model-search" />
@@ -161,7 +161,7 @@ export default function ModelPicker({ configs, current, need, onPick, label }: {
           && configs.every((cfg) => !matches(q, cfg.model, label(cfg)) && !(Array.isArray(catalogs[cfg.id]) && (catalogs[cfg.id] as ModelInfo[]).some((m) => matches(q, m.id, m.display_name, label(cfg)))))
           && <p className="px-2 py-3 text-[12px] text-subtle-foreground">{t("models.noMatch")}</p>}
       </div>
-      <p className="px-2 text-[10.5px] text-subtle-foreground">{t("models.perMillion")}</p>
+      <p className="shrink-0 px-2 text-[10.5px] text-subtle-foreground">{t("models.perMillion")}</p>
     </div>
   );
 }
