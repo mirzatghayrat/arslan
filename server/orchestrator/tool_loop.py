@@ -1020,11 +1020,11 @@ async def _budget_closing(trace: list, ws_root, started: float, state: TurnState
     return text
 
 
-def _check_before_steers(budget) -> None:
+def _check_before_steers(budget, asked: float = 0.0) -> None:
     """K9b: a message read mid-turn is marked read only when the request carrying it can go: the tokens and dollars
     too, as the provider checks them when it sends (a stop here hands the message back)."""
     budget.check_request()
-    if (left := budget.usd_left()) is not None and left < budget.closing_usd:
+    if (left := budget.usd_left()) is not None and left < max(budget.closing_usd, asked):
         budget.stop("usd")          # the money left does not pay for even a closing answer
 
 
@@ -1444,7 +1444,7 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     if state.steers:
         # K9b: this request carries them, once it is sure to go (its tokens and dollars too, which the
         # provider checks as it sends; a stop here hands them back).
-        _check_before_steers(budget)
+        _check_before_steers(budget, state.asked_usd)    # a search or a title since then asked far less
         await _commit_steers(state.steers, conversation_id)
     stream = _StepStream(turn_text) if turn_text is not None else None
     try:
@@ -1466,6 +1466,7 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
             acceptance_runtime.pause_reason = "model_error_after_text"
         return {"final": turn_text.text, "escalation": None, "tool_trace": tool_trace,
                 "stop_reason": "model_error_after_text", "history_compacted": history_compacted}
+    state.asked_usd = budget.closing_usd        # what this turn's own request needed (not a small one after it)
     if stream is not None:
         stream.finish()
     if not _server_trims(a, turn_state):

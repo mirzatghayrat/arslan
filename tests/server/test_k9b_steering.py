@@ -453,6 +453,45 @@ async def test_a_message_read_that_no_request_carried_goes_back_to_run_on_its_ow
         assert (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == cid))).first() is None
 
 
+class _Priced(_Model):
+    """As a provider does with a priced model: the request is priced (its closing answer's price kept), then paid for."""
+
+    async def chat(self, system, user, history=None, tools=None, temperature=0.7, **kwargs):
+        from arslan import execution_budget
+        execution_budget.model_request(1024, "claude-fable-5-1", user)
+        response = await super().chat(system, user, history=history, tools=tools, temperature=temperature, **kwargs)
+        execution_budget.charge_usd(4.9)
+        return response
+
+
+class _Searches(_SteersIn):
+    async def execute(self, args):
+        from arslan import execution_budget
+        result = await super().execute(args)
+        execution_budget.model_request(2048, "claude-haiku-5-5", "a search")     # a small request after the turn's own
+        return result
+
+
+async def test_a_message_read_is_handed_back_when_the_money_left_pays_for_no_closing_answer(execution_db, monkeypatch):
+    """The money check before the message is marked read: $0.10 left, a closing answer costs about $0.20."""
+    from arslan import execution_budget
+    cid, model = "k9b-money", _Priced()
+    tool = _Searches(cid)
+    monkeypatch.setitem(tool_loop_mod.EXECUTORS, "fixture_wait", tool)
+
+    async def tools():
+        return [{"key": "fixture_wait", "description": "Waits."}]
+    steering.open_box(cid)
+    budget = execution_budget.run_budget(usd_cap=10.0)
+    budget.usd = 5.0
+    with execution_budget.scope(budget):
+        await tool_loop_mod.run_native(system="S", user_content="WANTS-TOOLS", history=[], emit=lambda _: None,
+                                       on_chunk=lambda _: None, resolve_tools=tools, adapter_override=model,
+                                       conversation_id=cid, steerable=True)
+    assert tool.ran == ["a"] and len(model.inputs) == 1 and tool.told == []
+    assert tool.inbox.get_nowait() == {"type": "user_message", "content": STEER}
+
+
 @pytest.mark.parametrize("ending", ["a stop lands as it is stored", "its store fails"])
 async def test_a_message_is_never_both_stored_and_handed_back(execution_db, monkeypatch, ending):
     """Review of #393: a stop that lands while the message is stored counts it as stored (handed back too, it

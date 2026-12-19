@@ -127,10 +127,11 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     # of times as an unverified answer; each one is a model request of the turn, counted in its budget.
     # A cut one is asked once, and the repeat must differ (a lower effort, or a raised limit; else it only cuts at the
     # same place, so it is not asked and the user is told). An empty one, never cut, is asked up to the same number.
-    if why in ("cut", "empty") and not final_text and not tool_calls and not streamed and not turn_state.exhausted:
-        from server.orchestrator import model_step
-        cut = why == "cut"
-        change = model_step.repeat_change(a, turn_state) if cut else {}
+    from server.orchestrator import model_step
+    more = why == "spend" and not model_step._output_clamped()      # cut by the money, which still pays for a closing answer
+    if (why in ("cut", "empty") or more) and not final_text and not tool_calls and not streamed and not turn_state.exhausted:
+        cut = why != "empty"
+        change = (model_step.repeat_change(a, turn_state) or ({} if more else None)) if cut else {}
         if change is not None and turn_state.cut_bounces < (1 if cut else _UNVERIFIED_BOUNCES):
             turn_state.cut_bounces += 1
             turn_state.next_kind = "carried_on"

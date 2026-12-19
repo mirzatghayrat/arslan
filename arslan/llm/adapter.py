@@ -224,7 +224,7 @@ class LLMAdapter:
         usage_sink.report(total, charged=charged_tokens(u), usd=usd)
         from arslan import execution_budget
         if (budget := execution_budget.current()) is not None and tout is not None:
-            budget.note_output(tout)
+            budget.note_output(tout + (u.get("thoughtsTokenCount") or 0))      # Gemini's thinking is not in `tout`
         usage_sink.report_detail(
             tokens_in=tin,
             tokens_out=tout,

@@ -329,7 +329,7 @@ def test_a_job_card_names_the_money_and_the_real_amount():
     early = background_jobs.budget_stop_of(
         {**base, "spend": {"usd": 4.7, "usd_cap": 10.0, "closing_usd": 2.7}},
         pause_reason="task_budget_exhausted", tier="standard")
-    assert early["reason"] == "usd" and early["used"] == "$4.70"
+    assert early["reason"] == "usd" and early["used"] == "$4.70" and early["limit"] == "$10.00"     # the real cap
 
 
 def test_the_money_left_survives_a_restart_with_the_closing_price():
@@ -389,3 +389,24 @@ async def test_every_path_that_sends_a_charged_request_passes_the_price_check(mo
             except (eb.BudgetExceeded, Exception):      # noqa: BLE001
                 pass
         assert asked == [] or asked[0] < provider_class.MAX_TOKENS
+
+
+async def test_gemini_thinking_counts_as_output_when_the_reply_is_blamed():
+    """Gemini reports thinking apart from the answer; a reply that spent the money's limit on thinking is the money's."""
+    from arslan.llm.adapter import LLMAdapter
+    from arslan.llm.providers.gemini_provider import GeminiProvider
+    seen: list = []
+
+    def handler(request):
+        limit = json.loads(request.content)["generationConfig"]["maxOutputTokens"]
+        seen.append(limit)
+        return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"text": "x"}]},
+                                                         "finishReason": "MAX_TOKENS"}],
+                                         "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5,
+                                                           "thoughtsTokenCount": limit - 5}})
+    adapter = LLMAdapter("gemini", "gemini-2.5-pro", api_key="k")
+    adapter._provider = GeminiProvider(model="gemini-2.5-pro", api_key="k", transport=httpx.MockTransport(handler))
+    budget = _spent(9.7)
+    with eb.scope(budget):
+        await adapter.chat("SYS", "ping")
+    assert seen[0] < 65_536 and budget.usd_clamped and budget.last_output_clamped

@@ -653,7 +653,7 @@ def _reached(budget: dict) -> dict | None:
         return {"reason": "usd", "used": f"${usd:.2f}", "limit": f"${cap / HARD_OVER_SOFT:.2f}", "soft": True}
     closing = spend.get("closing_usd") or 0           # K4a: the money left pays for about two closing answers
     if isinstance(usd, (int, float)) and isinstance(cap, (int, float)) and closing and cap - usd <= 2 * closing:
-        return {"reason": "usd", "used": f"${usd:.2f}", "limit": f"${cap - 2 * closing:.2f}", "soft": True}
+        return {"reason": "usd", "used": f"${usd:.2f}", "limit": f"${cap:.2f}", "soft": True}
     if timed and isinstance(soft_wall, (int, float)) and wall >= soft_wall:
         return {"reason": "wall_seconds", "used": round(wall), "limit": round(soft_wall), "soft": True}
     return None

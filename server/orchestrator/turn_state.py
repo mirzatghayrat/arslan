@@ -70,6 +70,7 @@ class TurnState:
     ws_root: Any = None
     started: float = 0.0
     turn_text: Any = None
+    asked_usd: float = 0.0       # what the turn's own last request needed at least (a search after it needs far less)
     steers: list = field(default_factory=list)      # read after a batch, and not yet carried by a request (K9b)
     # Set when the turn opens (`_open_turn`), then only read: the model, the budget, the task or lane, the progress
     # policy, how many requests the budget leaves, the system text (with the acceptance checks and the guard), the
