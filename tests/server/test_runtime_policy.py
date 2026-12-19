@@ -116,10 +116,10 @@ async def test_answer_salvage_never_swallows_runtime_control(monkeypatch, error,
             raise error
     with pytest.raises(type(error)):
         if salvage == "plain":
-            await answer_salvage._salvage_plain(Adapter(), "s", "u")
+            await answer_salvage._salvage_plain(Adapter(), "s", "u", history=[])
         else:
             await answer_salvage._synthesize_from_findings(Adapter(), "s", "u", [
-                {"tool": "read", "result": {"ok": True, "text": "synthetic evidence"}}])
+                {"tool": "read", "result": {"ok": True, "text": "synthetic evidence"}}], history=[])
 
 
 def test_failure_kinds_are_diagnostic_not_permission_grants():

@@ -46,6 +46,7 @@ class _Assembler:
         self.blocks: dict[int, dict[str, Any]] = {}
         self.arguments: dict[int, list[str]] = {}
         self.unknown = False
+        self.unparsed: set[Any] = set()      # tool calls whose arguments did not parse (a cut one is kept, see result)
         self.stopped = False
 
     def feed(self, frame: dict[str, Any], request: httpx.Request) -> None:
@@ -99,17 +100,23 @@ class _Assembler:
         try:
             self.blocks[index]["input"] = json.loads(raw) if raw.strip() else {}
         except json.JSONDecodeError:
-            raise httpx.RemoteProtocolError("a streamed tool call's arguments did not parse") from None
+            self.blocks[index]["input"] = {}
+            self.unparsed.add(index)
 
     def result(self) -> dict[str, Any]:
         if not self.stopped:
             raise httpx.RemoteProtocolError("model stream ended before the reply finished")
+        if self.unparsed and self.message.get("stop_reason") != "max_tokens":
+            raise httpx.RemoteProtocolError("a streamed tool call's arguments did not parse")
+        # A call cut by the output limit has half its arguments: it is kept as the cut reply it is (finish "length"),
+        # so the host runs none of it and says so, instead of sending the same request again for the same cut.
         content = [self.blocks[index] for index in sorted(self.blocks)]
         if self.unknown and any(block.get("type") == "tool_use" for block in content):
             raise stream_assembly.UnreadableReply(
                 "the reply streamed something this version cannot read (an unknown delta or line); "
                 "its tool call is not run")
-        return {**self.message, "content": content, **({NOT_VERBATIM: True} if self.unknown else {})}
+        return {**self.message, "content": content,
+                **({NOT_VERBATIM: True} if self.unknown or self.unparsed else {})}
 
 
 def _error(frame: dict[str, Any], request: httpx.Request) -> httpx.HTTPStatusError:

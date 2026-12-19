@@ -51,7 +51,7 @@ async def test_forced_synthesis_preserves_scope_and_untrusted_notes(monkeypatch)
 
     await answer_salvage._synthesize_from_findings(Adapter(), "Original system", "Compare briefly", [
         {"tool": "web_search", "result": {"ok": True, "results": [
-            {"title": "Synthetic snippet", "snippet": "An excerpt, not complete documentation."}]}}])
+            {"title": "Synthetic snippet", "snippet": "An excerpt, not complete documentation."}]}}], history=[])
     assert len(captured) == 1
     system, user = captured[0]
     assert "Not located in inspected material does not mean absent" in system

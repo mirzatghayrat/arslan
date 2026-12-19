@@ -7,6 +7,7 @@ import json
 
 from arslan.aio import within
 from arslan.execution_budget import BudgetExceeded
+from arslan.llm import output_fallback
 from arslan.runtime_policy import FailureKind, exception_kind
 
 from server.orchestrator.answer_contract import GROUNDED_ANSWER_RULES
@@ -197,7 +198,7 @@ def _clean_findings(tool_trace: list, *, limit: int = 8000) -> str:
 
 
 async def _synthesize_from_findings(a, system: str, user_content: str, tool_trace: list, *,
-                                    or_none: bool = False) -> str | None:
+                                    history: list[dict], or_none: bool = False) -> str | None:
     """Forced-step / salvage synthesis. Instead of asking the model to answer from the messy
     tool-loop convo (which DeepSeek resists — it keeps wanting to search), hand it its OWN gathered
     findings in a CLEAN, isolated prompt and demand the finished answer. Falls back to an honest
@@ -221,7 +222,9 @@ async def _synthesize_from_findings(a, system: str, user_content: str, tool_trac
     synth_user = (f"The user asked:\n{user_content}\n\nReference notes:\n{wrap_external(digest)}"
                   "\n\nNow write the final answer.")
     try:
-        resp = await _chat_retry(a, synth_system, synth_user, history=[], tools=None)
+        sent = output_fallback.track()
+        resp = await _chat_retry(a, synth_system, synth_user, history=history, tools=None)
+        await _note_salvage(resp, history, sent)
         s = (resp.content or "").strip()
         if s and not _embeds_protocol(s) and not _is_deferral_stub(s):
             return s
@@ -272,13 +275,22 @@ _PLAIN_ANSWER_SYS = (
     "answer using what you already know.")
 
 
-async def _salvage_plain(a, system: str, user_content: str) -> str | None:
+async def _note_salvage(resp, history: list[dict], sent: dict) -> None:
+    """The turn's receipt learns of this request: it carried `len(history)` earlier messages, and is a salvage."""
+    from server.services import personal_context
+    await personal_context.note_request(history=len(history), finish=getattr(resp, "finish_reason", None),
+                                        kind="salvage", output_limit=sent.get("limit"))
+
+
+async def _salvage_plain(a, system: str, user_content: str, *, history: list[dict]) -> str | None:
     """Direct-answer salvage for a turn where NO tool ran but the model's content was empty, a raw
     tool-call, or tripped the promises-action guard. With no findings there is nothing to synthesize
     and nothing 'unfinished', so we must NOT show the research 「继续」 nudge — re-ask for a plain,
     tool-free answer instead. Returns clean prose, or None if even this won't produce usable text."""
     try:
-        resp = await _chat_retry(a, system + _PLAIN_ANSWER_SYS, user_content, history=[], tools=None)
+        sent = output_fallback.track()
+        resp = await _chat_retry(a, system + _PLAIN_ANSWER_SYS, user_content, history=history, tools=None)
+        await _note_salvage(resp, history, sent)
         s = (resp.content or "").strip()
         if s and not _embeds_protocol(s) and not _is_deferral_stub(s) and not getattr(resp, "tool_calls", None):
             return s

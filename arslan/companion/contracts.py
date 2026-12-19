@@ -225,6 +225,10 @@ class ContextReceipt(Contract):
     local_only_used: bool = False
     request_attempts: NonnegativeInt = 0
     provider_responses: NonnegativeInt = 0
+    # One entry per model request of the turn: {"history": messages before the turn's own request, "finish": the
+    # provider's finish reason, "kind": "normal" | "carried_on" | "salvage", "output_limit": max_tokens as SENT}.
+    # Numbers and labels, never message text.
+    requests: tuple[dict[str, str | int | None], ...] = ()
 
     @model_validator(mode="after")
     def no_memory_when_disabled(self):

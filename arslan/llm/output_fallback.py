@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+from contextvars import ContextVar
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypeVar
 
@@ -88,16 +89,37 @@ def lowered(exc: httpx.HTTPStatusError, payload: dict[str, Any]) -> bool:
     return True
 
 
+#: The output cap of the latest request (after any lowering), for the turn's receipt.
+_sent: ContextVar[dict | None] = ContextVar("output_limit_sent", default=None)
+
+
+def track() -> dict:
+    """A holder the requests made from here on write their cap in (a child task shares it, as it would not a plain
+    ContextVar): `holder["limit"]` is the cap of the latest request, as it went out."""
+    holder: dict = {"limit": None}
+    _sent.set(holder)
+    return holder
+
+
+def _note_sent(payload: dict[str, Any]) -> None:
+    holder, slot = _sent.get(), _slot(payload)
+    if holder is not None:
+        value = slot[0][slot[1]] if slot else None
+        holder["limit"] = value if isinstance(value, int) else None
+
+
 async def send(fingerprint: str, payload: dict[str, Any],
                attempt: Callable[[dict[str, Any]], Awaitable[T]]) -> T:
     """param_heal.send, sent once more at the fallback cap when the cap was refused."""
     _opened_at_fallback(fingerprint, payload)
+    _note_sent(payload)
     try:
         return await param_heal.send(fingerprint, payload, attempt)
     except httpx.HTTPStatusError as exc:
         if not lowered(exc, payload):
             raise
     _refused_caps.add(fingerprint)
+    _note_sent(payload)
     return await param_heal.send(fingerprint, payload, attempt)
 
 
@@ -105,6 +127,7 @@ async def stream(fingerprint: str, payload: dict[str, Any],
                  attempt: Callable[[dict[str, Any]], AsyncIterator[T]]) -> AsyncIterator[T]:
     """param_heal.stream, likewise; only a refusal before the first item is sent again."""
     _opened_at_fallback(fingerprint, payload)
+    _note_sent(payload)
     started = False
     try:
         async for item in param_heal.stream(fingerprint, payload, attempt):
@@ -115,5 +138,6 @@ async def stream(fingerprint: str, payload: dict[str, Any],
         if started or not lowered(exc, payload):
             raise
     _refused_caps.add(fingerprint)
+    _note_sent(payload)
     async for item in param_heal.stream(fingerprint, payload, attempt):
         yield item

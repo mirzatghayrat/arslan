@@ -13,11 +13,46 @@ import json
 
 from arslan.llm import trajectory
 
+from server.orchestrator import turn_replay
+
 from server.orchestrator.answer_guards import _embeds_protocol, _is_deferral_stub, _stands, _unverified_claim
 from server.orchestrator.answer_salvage import (
     _chat_miss_message, _fallback_with_digest, _salvage_plain, _synthesize_from_findings)
 from server.orchestrator.turn_state import StepMode, StepReply, TurnRequest, TurnState
 from server.orchestrator.turn_stream import _UNVERIFIED_BOUNCES, _correct, _kept_note, _not_verified
+
+
+CUT_NOTE = ("Host note: your last reply was cut off by the output limit before you finished, and none of it was used. "
+            "The limit counts your thinking too. Carry on from where the conversation stands, in smaller steps: think "
+            "briefly, do the next step, and write a long file in parts, not in one piece.")
+EMPTY_NOTE = ("Host note: your last reply came back empty. Carry on from where the conversation stands: do the next "
+              "step, or answer the user.")
+
+
+def _written_files(tool_trace: list) -> list[str]:
+    """The paths write_file or edit_file reported written this turn, in order, each once."""
+    seen: list[str] = []
+    for step in tool_trace:
+        if step.get("tool") in ("write_file", "edit_file") and (step.get("result") or {}).get("ok"):
+            path = str((step.get("args") or {}).get("path") or "").strip()
+            if path and path not in seen:
+                seen.append(path)
+    return seen
+
+
+async def _cut_off_message(user_content, tool_trace: list, locale) -> str:
+    """The plain sentence for a reply that was cut off and stayed so: what was not finished, what was written, and
+    what to answer to carry on. Never a plan, never a question that was not asked."""
+    from server.orchestrator import turn_context
+    from server.services import runtime_messages
+    asked = turn_context.users_words(user_content)
+    if isinstance(asked, list):
+        asked = " ".join(str(b.get("text") or "") for b in asked if isinstance(b, dict))
+    step = " ".join(str(asked or "").split())[:80] or "…"
+    files = _written_files(tool_trace)
+    if files:
+        return runtime_messages.render("cut_off_saved", locale, step=step, files=", ".join(files[:6]))
+    return runtime_messages.render("cut_off_unsaved", locale, step=step)
 
 
 async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: StepReply) -> dict | None:
@@ -38,6 +73,7 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     # Even a provider ignoring tools=None still marks narration with tool_calls.
     # Never turn that narration into a final answer on a forced synthesis step.
     final_text = "" if tool_calls else agent_status.strip_echo((resp.content or "").strip())
+    cut = getattr(resp, "finish_reason", None) == "length"
     # The reply's continuation replays its own text verbatim (Claude: byte for byte); once the host
     # changed that text (an echo stripped, tool-call text replaced) it goes, as at the repair below.
     own_continuation = getattr(resp, "continuation", None) if final_text == (resp.content or "").strip() else None
@@ -45,6 +81,16 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     claimed = _unverified_claim(final_text, tool_trace, state.wired_keys)
     deferred = _is_deferral_stub(final_text)
     protocol_text = _embeds_protocol(final_text) or (stream is not None and stream.stopped)
+    # A reply with no text and no call, cut by the output limit (its thinking used it all) or just empty: the same
+    # conversation is asked again with a note saying so, never a fresh request without it. At most the same number
+    # of times as an unverified answer; each one is a model request of the turn, counted in its budget.
+    if not final_text and not tool_calls and not streamed and turn_state.cut_bounces < _UNVERIFIED_BOUNCES \
+            and not turn_state.exhausted:
+        turn_state.cut_bounces += 1
+        turn_state.next_kind = "carried_on"
+        turn_state.note("asked again after a cut-off reply" if cut else "asked again after an empty reply")
+        convo.append({"role": "user", "content": CUT_NOTE if cut else EMPTY_NOTE})
+        return None
     # 0.1.50: an answer that denies a capability this turn had (bench: "no file
     # write ability" with write_file offered) gets one correction.
     from server.orchestrator import capability_truth
@@ -88,8 +134,17 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
         from server.services import runtime_messages
         notice_locale = await runtime_messages.selected_locale()
         await _correct(turn_text, streamed)
-        replacement = (await _synthesize_from_findings(a, system, user_content, tool_trace, or_none=True)
-                       if tool_trace else await _salvage_plain(a, system, user_content))
+        earlier = turn_replay.plain(request.history)       # the conversation goes with every request of the turn
+        replacement = None
+        if not final_text and cut:
+            # Cut off at the limit and asked again: no ending is made up. Say so, and what to answer.
+            final_text = await _cut_off_message(user_content, tool_trace, notice_locale)
+            replacement = final_text
+        elif tool_trace:
+            replacement = await _synthesize_from_findings(a, system, user_content, tool_trace, history=earlier,
+                                                          or_none=True)
+        else:
+            replacement = await _salvage_plain(a, system, user_content, history=earlier)
         if replacement and _unverified_claim(replacement, tool_trace, state.wired_keys):
             replacement = None
         if replacement:

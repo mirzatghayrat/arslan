@@ -59,6 +59,8 @@ class TurnRecovery:
     truncated_calls: int = 0
     capability_bounced: bool = False   # 0.1.50: one capability-truth correction per turn
     unverified_bounces: int = 0        # K8a: unverified-answer corrections this turn (capped)
+    cut_bounces: int = 0               # replies that came back cut off or empty with no text, asked again (capped)
+    next_kind: str = ""                # the receipt's kind for the next request ("carried_on" after such a note)
     images_read_locally: bool = False  # Hands v2 §4.4: one retry with screenshots read as text
 
     @property
