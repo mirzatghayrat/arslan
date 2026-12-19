@@ -4,13 +4,13 @@
   "checker_revision": 2,
   "previous_checker_sha256": "1519d15c499b8b541153bd04cbc1ef4a6bf61e47066c117f5abf6d6158fa1d46",
   "checker_change": "CSV extracted representation now has logical-record locators. Reconstruct and compare every cell with unchanged input before checking the same totals and missing rows. No live acceptance or source inputs changed; old paid evidence stays immutable.",
-  "binding_revision": 5,
-  "previous_binding_sha256": "a280d0e52f7ebe14351b63b1536de1a8eaa3baef0ab42ee51dfa1f77c1004a76",
-  "binding_change": "v0.1.66 memory merge (#1051): the v1 facts layer is gone, so the extraction turn in test_deleted_task_source_cannot_recreate_derived_memory_from_old_summary saves through turn_facts.save_facts instead of orchestrator.memory.save_facts, without the `provenance=` argument that was never stored (the repository records the bound context's conversation, message, run and task on each source). Inputs, scenarios and the existing assertions are unchanged; old paid evidence stays immutable.",
+  "binding_revision": 6,
+  "previous_binding_sha256": "10976622b72eb5dc744444c45989b30e2c76b9842053e6a3aa5582e0f799f8d7",
+  "binding_change": "v0.1.67 (#1372): one assertion changed. M07-07 (a sensitive project entry reaches a cloud model only with both permissions) was about two permissions of the conversation (cloud_memory_allowed, allow_sensitive); it is now about the two switches in Settings (memory_in_conversations, sensitive_memory_in_conversations), and the conversation's old allow_sensitive, set to the opposite, must decide nothing. The test is renamed test_sensitive_project_memory_needs_both_switches. Inputs, scenarios and the other assertions are unchanged; old paid evidence stays immutable.",
   "sha256": {
     "evals/companion/stage2-inputs.json": "4b7b44a802a0f8ebf67cda81852756ca5f703d7cada3841897728736e390fff3",
     "tests/server/test_stage2_inputs.py": "9a2302ee03c64d5a80eb61ddf245a0fab7ee0eb980c5bb1182eec0ac49822f8e",
-    "tests/server/test_memory_multiturn_runtime.py": "10976622b72eb5dc744444c45989b30e2c76b9842053e6a3aa5582e0f799f8d7",
+    "tests/server/test_memory_multiturn_runtime.py": "cf3a49d51c6e44b2c245e60c9751d7d739601dacd7836832ce75f204b6d4b2bb",
     "tests/server/test_task_repository.py": "c060a594bb826a2413fbbfccde730d79d5b0f1f5a36de245c7684044c7e3bdfa",
     "web/src/__tests__/stage2-input-retention.test.tsx": "2773d7702febead228a771d83b4651f8c0d110e45a3587181d6e82a15a4ad574"
   }

@@ -18,7 +18,6 @@ def _rec() -> RunRecorder:
     return RunRecorder(
         run_id=1,
         started_at=datetime(2026, 7, 13, 0, 0, 0),
-        route_ms=5,
         spawn_name="beauty-guru",
     )
 
@@ -52,10 +51,9 @@ def test_steps_tie_break_by_event_arrival_not_close_order():
     assert all("order" not in s for s in steps)
 
 
-def test_route_step_sorts_first_by_timestamp():
-    """A routing step starts at the recorder's started_at (earliest), so it sorts
-    before later steps regardless of tie-break — a sanity guard that the arrival
-    tie-break does not disturb the primary started_at ordering."""
+def test_a_routing_event_makes_no_step():
+    """Routing was removed in v0.1.64 (ROUTE1) and nothing emits a `routing` event any more; a stray one is not
+    turned into a step."""
     r = _rec()
     t1 = datetime(2026, 7, 13, 0, 0, 1)
     t2 = datetime(2026, 7, 13, 0, 0, 2)
@@ -64,7 +62,4 @@ def test_route_step_sorts_first_by_timestamp():
         (t1, {"type": "stream_start", "source": "spawn"}),
         (t2, {"type": "spawn_meta", "spawn_name": "beauty-guru"}),
     ]
-    steps = r._derive_steps("out")
-    # route started_at = recorder started_at (00:00:00) < dispatch start (t1) -> route first.
-    assert [s["kind"] for s in steps] == ["route", "dispatch"]
-    assert [s["seq"] for s in steps] == [0, 1]
+    assert [s["kind"] for s in r._derive_steps("out")] == ["dispatch"]

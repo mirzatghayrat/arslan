@@ -3,7 +3,7 @@
  *
  * Two effects read `tabs` / `selected` from the render they closed over and then wrote them outright: dropping a
  * conversation's saved tabs when it turns temporary, and re-anchoring the selection when the selected tab is gone.
- * The privacy flag reaches the dock after an API answer (ConversationControls → onChanged), so that render's effects
+ * The privacy flag reaches the dock after an API answer, so that render's effects
  * wait for React's scheduler task; a click in between was undone when they ran (a closed tab came back, a picked tab
  * moved to the first one). Same race as AskQueue's (askqueue-late-effect.test.tsx); here the task is delayed on
  * purpose, so the order is the bad one every time.

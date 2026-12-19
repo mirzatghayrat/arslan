@@ -8,14 +8,13 @@ import { useArslanStore, initialArslanState } from "../../stores/arslanStore";
 import MemoryEditor from "./MemoryEditor";
 import MemoryList from "./MemoryList";
 import { ProjectEditor } from "./ProjectsSection";
-import ConversationControls from "./ConversationControls";
 
 vi.mock("./Materials", () => ({ default: () => <div>materials</div> }));
 
 const project: Project = { id: "p-1", name: "Local project", kind: "software", summary: "Build a local tool", workspace_ref: null,
   app_binding: null, collection_ids: [], status: "active", version: 2, updated_at: "2026-09-14T00:00:00Z" };
 const context: ConversationContext = { conversation_id: "new", version: 0, project_id: null, no_memory: false,
-  no_learning: false, temporary: false, cloud_memory_allowed: false, allow_sensitive: false };
+  no_learning: false, temporary: false, cloud_memory_allowed: false };
 
 beforeEach(() => { localStorage.clear(); vi.spyOn(companionApi, "projects").mockResolvedValue([project]); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -223,125 +222,11 @@ describe("temporary conversation", () => {
     expect(useArslanStore.getState().items.at(-1)?.runId).toBeNull();
     expect(useArslanStore.getState().activeRunId).toBeNull();
   });
-  it("saves all temporary privacy flags together and reports confirmed state only", async () => {
-    vi.spyOn(companionApi, "context").mockResolvedValue(context);
-    const next = { ...context, temporary: true, no_memory: true, no_learning: true, version: 1 };
-    const save = vi.spyOn(companionApi, "saveContext").mockResolvedValue(next);
-    const changed = vi.fn();
-    render(<ConversationControls conversationId="new" empty running={false} onChanged={changed} />);
-    await waitFor(() => expect(screen.getByText("companion.conversationSettings")).not.toBeDisabled());
-    fireEvent.click(screen.getByText("companion.conversationSettings"));
-    fireEvent.click(screen.getByLabelText("companion.temporary"));
-    fireEvent.click(screen.getByText("companion.save"));
-    await waitFor(() => expect(changed).toHaveBeenLastCalledWith(next));
-    expect(save.mock.calls[0][1]).toMatchObject({ temporary: true, no_memory: true, no_learning: true, cloud_memory_allowed: false, allow_sensitive: false });
-  });
-  it("with memory on by default, hides the cloud switch and one tick allows sensitive memory (0.1.52)", async () => {
-    const onByDefault = { ...context, memory_by_default: true };
-    vi.spyOn(companionApi, "context").mockResolvedValue(onByDefault);
-    const save = vi.spyOn(companionApi, "saveContext").mockImplementation(async (_c, changes) => ({ ...onByDefault, ...changes, version: 1 }));
-    render(<ConversationControls conversationId="new" empty running={false} onChanged={() => {}} />);
-    await waitFor(() => expect(screen.getByText("companion.conversationSettings")).not.toBeDisabled());
-    fireEvent.click(screen.getByText("companion.conversationSettings"));
-    expect(screen.queryByLabelText("companion.conversationCloud")).toBeNull();
-    expect(screen.queryByLabelText("companion.allowSensitive")).toBeNull();
-    expect(screen.getByTestId("memory-by-default-note")).toHaveTextContent("companion.memoryByDefaultNote");
-    fireEvent.click(screen.getByTestId("allow-sensitive-cloud"));
-    fireEvent.click(screen.getByText("companion.save"));
-    await waitFor(() => expect(save).toHaveBeenCalled());
-    expect(save.mock.calls[0][1]).toMatchObject({ allow_sensitive: true, cloud_memory_allowed: true });
-  });
   it("never sends the read-only default back to the server", async () => {
     const put = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ ...context, version: 1 }), { status: 200 }));
     await companionApi.saveContext({ ...context, memory_by_default: true }, { no_learning: true });
     const body = JSON.parse(String((put.mock.calls[0][1] as RequestInit).body));
     expect(body).not.toHaveProperty("memory_by_default");
     expect(body).toMatchObject({ no_learning: true, expected_version: 0 });
-  });
-  it("does not offer temporary mode for an existing transcript", async () => {
-    vi.spyOn(companionApi, "context").mockResolvedValue(context);
-    render(<ConversationControls conversationId="new" empty={false} running={false} onChanged={() => {}} />);
-    await waitFor(() => expect(screen.getByText("companion.conversationSettings")).not.toBeDisabled());
-    fireEvent.click(screen.getByText("companion.conversationSettings"));
-    expect(screen.getByLabelText("companion.temporary")).toBeDisabled();
-  });
-});
-
-// SIDE-1 review 4: opening a side chat or a sub-session gives the parent its first settings row, so the version the
-// dialog read is no longer current. The fake server below holds one row and refuses a PUT whose expected_version
-// is not its current one, as server/api/companion.py does.
-describe("conversation settings that meet a newer version", () => {
-  const other: Project = { ...project, id: "p-2", name: "Other project" };
-  function fakeServer(firstPut?: Response) {
-    let row: ConversationContext = { ...context };
-    const puts: Record<string, unknown>[] = [];
-    let gets = 0;
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-      if ((init?.method ?? "GET") === "GET") { gets++; return new Response(JSON.stringify(row), { status: 200 }); }
-      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      puts.push(body);
-      if (firstPut && puts.length === 1) return firstPut;
-      if (body.expected_version !== row.version)
-        return new Response(JSON.stringify({ detail: { code: "conversation_version_conflict" } }), { status: 409 });
-      const { expected_version: _expected, ...settings } = body;
-      void _expected;
-      row = { ...row, ...settings, version: row.version + 1 } as ConversationContext;
-      return new Response(JSON.stringify(row), { status: 200 });
-    });
-    return { fetch, puts, gets: () => gets, row: () => row, moveOn: (changes: Partial<ConversationContext>) => {
-      row = { ...row, ...changes, version: row.version + 1 };
-    } };
-  }
-  async function openSettings(changed = vi.fn()) {
-    render(<ConversationControls conversationId="new" empty running={false} onChanged={changed} />);
-    await waitFor(() => expect(screen.getByText("companion.conversationSettings")).not.toBeDisabled());
-    fireEvent.click(screen.getByText("companion.conversationSettings"));
-    return changed;
-  }
-
-  it("reads the current version on a 409, keeps the draft, and the next save goes through", async () => {
-    const server = fakeServer();
-    const changed = await openSettings();
-    server.moveOn({});                                            // side_chats.create: the default row, version 1
-    fireEvent.click(screen.getByLabelText("companion.noLearning"));
-    fireEvent.click(screen.getByText("companion.save"));
-    expect(await within(screen.getByTestId("companion-dialog")).findByRole("alert")).toHaveTextContent("companion.conflict");
-    expect(server.gets()).toBe(2);
-    expect(screen.getByLabelText("companion.noLearning")).toBeChecked();
-    fireEvent.click(screen.getByText("companion.save"));
-    await waitFor(() => expect(screen.queryByTestId("companion-dialog")).toBeNull());
-    expect(server.puts.map(body => body.expected_version)).toEqual([0, 1]);
-    expect(server.puts[1]).toMatchObject({ no_learning: true });
-    expect(changed).toHaveBeenLastCalledWith({ ...context, no_learning: true, version: 2 });
-    expect(screen.getByText("companion.noLearning")).toBeVisible();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("keeps what the user changed and takes what changed elsewhere for the rest", async () => {
-    vi.spyOn(companionApi, "projects").mockResolvedValue([project, other]);
-    const server = fakeServer();
-    await openSettings();
-    server.moveOn({ project_id: "p-2", no_learning: true });     // set from another window meanwhile
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "p-1" } });
-    fireEvent.click(screen.getByText("companion.save"));
-    expect(await within(screen.getByTestId("companion-dialog")).findByRole("alert")).toHaveTextContent("companion.conflict");
-    expect(screen.getByRole("combobox")).toHaveValue("p-1");
-    expect(screen.getByLabelText("companion.noLearning")).toBeChecked();
-    fireEvent.click(screen.getByText("companion.save"));
-    await waitFor(() => expect(screen.queryByTestId("companion-dialog")).toBeNull());
-    expect(server.puts[1]).toMatchObject({ expected_version: 1, project_id: "p-1", no_learning: true, no_memory: false });
-  });
-
-  it("on any other failure shows it and reads nothing again, as before", async () => {
-    const server = fakeServer(new Response(JSON.stringify({ detail: "boom" }), { status: 500 }));
-    await openSettings();
-    fireEvent.click(screen.getByLabelText("companion.noMemory"));
-    fireEvent.click(screen.getByText("companion.save"));
-    expect(await within(screen.getByTestId("companion-dialog")).findByRole("alert")).toHaveTextContent("companion.failure");
-    expect(server.gets()).toBe(1);
-    expect(screen.getByLabelText("companion.noMemory")).toBeChecked();
-    fireEvent.click(screen.getByText("companion.save"));
-    await waitFor(() => expect(screen.queryByTestId("companion-dialog")).toBeNull());
-    expect(server.puts.map(body => body.expected_version)).toEqual([0, 0]);
   });
 });

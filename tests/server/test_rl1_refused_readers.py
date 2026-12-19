@@ -70,7 +70,7 @@ async def test_the_phones_live_total_is_the_recorded_total(monkeypatch, executio
     for key in ("read_file", "list_dir"):
         monkeypatch.setitem(tool_loop.EXECUTORS, key, _Tool())
     frames: list[dict] = []
-    recorder = RunRecorder(run_id=1, started_at=T0, route_ms=None)
+    recorder = RunRecorder(run_id=1, started_at=T0)
     with run_trace.collecting():
         async def resolve():
             return [{"key": key, "description": key} for key in ("read_file", "list_dir")]
@@ -91,7 +91,7 @@ async def test_a_refused_edit_shows_the_phone_no_diff_live_or_recorded(monkeypat
     the recorded one doesn't. Both are now the same."""
     monkeypatch.setitem(tool_loop.EXECUTORS, "edit_file", _Tool())
     frames: list[dict] = []
-    recorder = RunRecorder(run_id=1, started_at=T0, route_ms=None)
+    recorder = RunRecorder(run_id=1, started_at=T0)
     with run_trace.collecting():
         async def resolve():
             return [{"key": "edit_file", "description": "edit_file"}]

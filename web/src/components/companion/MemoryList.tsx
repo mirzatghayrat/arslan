@@ -521,7 +521,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
             <RailRow icon={<Laptop size={14} />} title={t("memoryPage.whoLocal")} sub={t("memoryPage.whoLocalValue")} />
             <RailRow icon={<Globe size={14} />} title={t("memoryPage.whoCloud")}
               sub={t(stats?.remember_in_conversations === false ? "memoryPage.whoCloudOff" : "memoryPage.whoCloudOn")} />
-            <RailRow icon={<KeyRound size={14} />} title={t("memoryPage.whoSensitive")} sub={t("memoryPage.whoSensitiveValue")} />
+            <RailRow icon={<KeyRound size={14} />} title={t("memoryPage.whoSensitive")} sub={t(stats?.sensitive_in_conversations ? "memoryPage.whoSensitiveOn" : "memoryPage.whoSensitiveOff")} />
           </Block>
           <p className="flex flex-col gap-0.5 px-1 text-[12px] text-subtle-foreground">
             <button className="self-start hover:text-foreground" onClick={() => openSection("settings", "memory")}>{t("memoryPage.whoFoot")} ›</button>

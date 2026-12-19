@@ -31,17 +31,16 @@ async def memdb(monkeypatch):
 async def test_derive_steps_from_event_stream(memdb):
     rec = await run_recorder.RunRecorder.start(
         conversation_id="c1", spawn_name="Mermer",
-        user_message="查一下天气", route_ms=80,
+        user_message="查一下天气",
     )
     emitted = []
     tee = rec.tee(emitted.append)
 
-    tee({"type": "routing", "spawn_id": 1, "spawn_name": "Mermer"})
     tee({"type": "stream_start", "source": "spawn", "spawn_id": 1})
     tee({"type": "tool_call", "tool": "web_search", "args_summary": "{\"q\":\"weather\"}"})
     tee({"type": "tool_result", "tool": "web_search", "ok": True, "summary": "3 results"})
 
-    assert [e["type"] for e in emitted] == ["routing", "stream_start", "tool_call", "tool_result"]
+    assert [e["type"] for e in emitted] == ["stream_start", "tool_call", "tool_result"]
 
     async with memdb() as db:
         msg = ArslanMessage(conversation_id="c1", role="spawn_summary",
@@ -66,8 +65,8 @@ async def test_derive_steps_from_event_stream(memdb):
     assert run.task_tokens == 250
     assert run.total_ms is not None and run.total_ms >= 0
     kinds = [s.kind for s in steps]
-    assert kinds == ["route", "dispatch", "tool_call"]
-    tool_step = steps[2]
+    assert kinds == ["dispatch", "tool_call"]
+    tool_step = steps[1]
     assert tool_step.ref["tool"] == "web_search"
     assert tool_step.ref["ok"] is True
     assert linked.run_id == rec.run_id
@@ -78,8 +77,7 @@ async def test_finalize_schedules_no_scoring(memdb):
     no scoring hook is left to call."""
     assert not hasattr(run_recorder, "schedule_scoring")
     rec = await run_recorder.RunRecorder.start(
-        conversation_id="c1", spawn_name="M", user_message="x", route_ms=0)
-    rec.tee(lambda e: None)({"type": "routing", "spawn_id": 1, "spawn_name": "M"})
+        conversation_id="c1", spawn_name="M", user_message="x")
     with usage_sink.collecting():
         await rec.finalize(summary_message_id=None, full_output="")
     async with memdb() as db:
@@ -92,8 +90,7 @@ async def test_finalize_keeps_final_output_null_for_live_kind(memdb):
     the conversation — the run row must NOT duplicate it."""
     rec = await run_recorder.RunRecorder.start(
         conversation_id="c1", spawn_name="M",
-        user_message="x", route_ms=0)
-    rec.tee(lambda e: None)({"type": "routing", "spawn_id": 1, "spawn_name": "M"})
+        user_message="x")
     with usage_sink.collecting():
         await rec.finalize(summary_message_id=None, full_output="live output")
     async with memdb() as db:
@@ -105,9 +102,8 @@ async def test_finalize_keeps_final_output_null_for_live_kind(memdb):
 async def test_unpaired_tool_call_is_flushed(memdb):
     rec = await run_recorder.RunRecorder.start(
         conversation_id="c1", spawn_name="Mermer",
-        user_message="x", route_ms=0)
+        user_message="x")
     tee = rec.tee(lambda e: None)
-    tee({"type": "routing", "spawn_id": 1, "spawn_name": "Mermer"})
     tee({"type": "stream_start", "source": "spawn", "spawn_id": 1})
     tee({"type": "tool_call", "tool": "web_search", "args_summary": "{}"})
     # no tool_result, no spawn_meta — error path
@@ -132,7 +128,7 @@ async def test_a_run_without_a_memory_context_is_no_learning(memdb):
     token = pc._current.set(None)               # this file's autouse fixture binds a learning turn
     try:
         rec = await run_recorder.RunRecorder.start(
-            conversation_id="c1", spawn_name="M", user_message="x", route_ms=0)
+            conversation_id="c1", spawn_name="M", user_message="x")
     finally:
         pc._current.reset(token)
     async with memdb() as db:

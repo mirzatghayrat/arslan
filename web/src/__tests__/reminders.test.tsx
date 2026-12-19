@@ -151,29 +151,41 @@ describe("a stopped job's card in its conversation", () => {
     await waitFor(() => expect(api.snooze).toHaveBeenCalledWith(1, 3));
   });
 
-  it("a handled card says what became of it and leads back to the conversation (Q7: it stays on its row)", async () => {
+  it("only a card that still waits for an answer is drawn; a handled, set-aside or expired one is not", async () => {
     const lately = new Date(Date.now() - 86_400_000).toISOString().replace("Z", "");
-    const doors = await inConversation([job({ status: "accepted", job_id: "j", created_at: lately }),
-      job({ id: 2, status: "dismissed", created_at: lately })]);
-    expect(await screen.findByText("Started as a background job")).toBeTruthy();
-    expect(screen.getByText("Dismissed")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Do it" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open the conversation" }));
-    expect(doors.onOpenConversation).toHaveBeenCalledWith("thread-origin", false);
+    await inConversation([job({ id: 1, status: "accepted", job_id: "j", created_at: lately }),
+      job({ id: 2, status: "dismissed", created_at: lately }),
+      job({ id: 3, status: "snoozed", snooze_until: "2026-10-03T09:00:00" }),
+      job({ id: 4, status: "expired", created_at: lately }),
+      job({ id: 5, status: "new" }), job({ id: 6, status: "seen" })]);
+    expect(await screen.findByTestId("proactive-item-5")).toBeInTheDocument();
+    expect(screen.getByTestId("proactive-item-6")).toBeInTheDocument();
+    for (const id of [1, 2, 3, 4]) expect(screen.queryByTestId(`proactive-item-${id}`)).toBeNull();
   });
 
-  it("a card handled over a week ago, or expired, has no row any more (Q7: a job's reminder keeps its row 7 days)", async () => {
-    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().replace("Z", "");
-    await inConversation([job({ id: 1, status: "accepted", created_at: ago(8) }), job({ id: 2, status: "expired", created_at: ago(1) }),
-      job({ id: 3, status: "dismissed", created_at: ago(6) })]);
-    expect(await screen.findByTestId("proactive-item-3")).toBeInTheDocument();
+  it("nothing at all when every card was handled", async () => {
+    await inConversation([job({ status: "accepted", job_id: "j" }), job({ id: 2, status: "dismissed" })]);
+    expect(screen.queryByRole("region")).toBeNull();
     expect(screen.queryByTestId("proactive-item-1")).toBeNull();
     expect(screen.queryByTestId("proactive-item-2")).toBeNull();
   });
+});
 
-  it("a card set aside can still be acted on and says until when", async () => {
-    await inConversation([job({ status: "snoozed", snooze_until: "2026-10-03T09:00:00" })]);
-    expect(await screen.findByRole("button", { name: "Do it" })).toBeTruthy();
+describe("a handled or set-aside card (the Scheduled page's rows)", () => {
+  it("a handled card says what became of it and leads back to the conversation", () => {
+    const started = card(job({ status: "accepted", job_id: "j" }));
+    expect(screen.getByText("Started as a background job")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Do it" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open the conversation" }));
+    expect(started.onOpenConversation).toHaveBeenCalledOnce();
+    cleanup();
+    card(job({ id: 2, status: "dismissed" }));
+    expect(screen.getByText("Dismissed")).toBeTruthy();
+  });
+
+  it("a card set aside can still be acted on and says until when", () => {
+    card(job({ status: "snoozed", snooze_until: "2026-10-03T09:00:00" }));
+    expect(screen.getByRole("button", { name: "Do it" })).toBeTruthy();
     expect(screen.getByText(/^Snoozed until /)).toBeTruthy();
   });
 });

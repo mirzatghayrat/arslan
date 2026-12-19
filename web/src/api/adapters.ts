@@ -121,6 +121,7 @@ export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "th
     // Mirrors settings_service.sandbox_system_certificates: only an explicit "true" is on.
     sandboxSystemCertificates: backend.sandbox_system_certificates === "true",
     memoryInConversations: backend.memory_in_conversations ?? true,
+    sensitiveMemoryInConversations: backend.sensitive_memory_in_conversations ?? false,
     learnedPracticesTakeEffect: backend.learned_practices_take_effect ?? true,
     phoneBridgeEnabled: backend.phone_bridge_enabled ?? false,
     ocrLanguages: backend.ocr_languages ?? '',
@@ -177,6 +178,7 @@ const SETTINGS_WIRE: Record<string, { key: keyof BackendAppSettings; to?: (v: un
   terminalSandboxEnabled: { key: "terminal_sandbox_enabled", to: (v) => (v as boolean) ?? true },
   sandboxSystemCertificates: { key: "sandbox_system_certificates", to: (v) => (v ? "true" : "false") },
   memoryInConversations: { key: "memory_in_conversations", to: (v) => (v as boolean) ?? true },
+  sensitiveMemoryInConversations: { key: "sensitive_memory_in_conversations", to: (v) => (v as boolean) ?? false },
   learnedPracticesTakeEffect: { key: "learned_practices_take_effect", to: (v) => (v as boolean) ?? true },
   phoneBridgeEnabled: { key: "phone_bridge_enabled", to: (v) => (v as boolean) ?? false },
   ocrLanguages: { key: "ocr_languages", to: (v) => (v as string) ?? "" },
@@ -446,8 +448,6 @@ const TOOL_LABEL_KEYS: Record<string, string> = {
 function stepLabel(step: RunStepDto, t: TranslateFn): string {
   const spawn = (step.ref.spawn_name as string) ?? "";
   switch (step.kind) {
-    case "route":
-      return t("replay.step_route", { spawn }).trim();
     case "dispatch":
       return t("replay.step_dispatch", { spawn }).trim();
     case "tool_call": {

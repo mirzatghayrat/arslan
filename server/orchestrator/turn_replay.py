@@ -352,6 +352,23 @@ def expand(history, adapter) -> list[dict]:
     return out
 
 
+def watch(history, adapter) -> None:
+    """The memory entries in the turns `expand` sends natively, checked before each model request as this turn's own are
+    (`task_service.check_memory`): one deleted, kept to this Mac or switched off while this turn runs stops it. Before,
+    they were judged once, when the turn opened (`current`)."""
+    from types import SimpleNamespace
+
+    from server.services import personal_context, task_service
+    runtime, ctx, target = task_service.current(), personal_context.current(), _provider_target(adapter)
+    if runtime is None or ctx is None or target is None or runtime.task_id != ctx.task_id:
+        return
+    refs = [SimpleNamespace(kind="memory", id=item[0], revision=item[1]) for native, _items in _groups(history)
+            if native is not None and (native.get("protocol"), native.get("endpoint")) == target
+            for item in ((native.get("receipt") or {}).get("memory") or {}).get("items") or ()]
+    if refs:
+        runtime.register_memory(personal_context.MemoryReadScope.from_context(ctx), refs)
+
+
 def marks(history, adapter) -> tuple[bool, bool, str]:
     """(outside, off the list, the outside text) of the turns `expand` sends natively: a turn that sends one starts
     as that turn ended (it carries what that turn took in: an attachment, a page, a card)."""

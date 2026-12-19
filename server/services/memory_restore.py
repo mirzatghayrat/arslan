@@ -55,6 +55,8 @@ def mark_restored_sync(connection) -> dict:
     if "conversation_contexts" in tables:
         connection.exec_driver_sql("""UPDATE conversation_contexts
             SET cloud_memory_allowed=0,allow_sensitive=0,version=version+1""")
+    if "settings" in tables:   # v0.1.67: the one switch for sensitive entries is a fresh choice too (off when absent)
+        connection.exec_driver_sql("DELETE FROM settings WHERE key='sensitive_memory_in_conversations'")
     if "projects" in tables:
         connection.exec_driver_sql("UPDATE projects SET status='archived',version=version+1 WHERE status='active'")
     if "scheduled_tasks" in tables:

@@ -89,6 +89,7 @@ async def task_events(task_id: str, after: int = Query(0, ge=0), limit: int = Qu
     return await repo.events(task_id, after, limit)
 
 
+# DELETE-BY: v0.1.68 — cancel, accept and reconcile below: their window (Task status) went in v0.1.67, nothing calls them.
 @router.post("/tasks/{task_id}/cancel")
 async def cancel_task(task_id: str, body: Cancellation):
     try:

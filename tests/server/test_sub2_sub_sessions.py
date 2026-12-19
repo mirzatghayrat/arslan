@@ -229,8 +229,7 @@ async def _api_family(client, monkeypatch, **parent):
     ({"no_learning": True}, {"no_learning": False}),
     ({}, {"no_learning": False}),                                 # a sub-session never learns
     ({"cloud_memory_allowed": False}, {"cloud_memory_allowed": True}),
-    ({"allow_sensitive": False}, {"allow_sensitive": True}),
-], ids=["no-memory", "no-learning", "no-learning-always", "cloud", "sensitive"])
+], ids=["no-memory", "no-learning", "no-learning-always", "cloud"])
 async def test_a_child_cannot_be_set_looser_than_its_chain(client, monkeypatch, parent, looser):
     await _api_family(client, monkeypatch, **parent)
     got = await client.put(f"/api/v1/conversations/{CHILD}/context", json=_settings(1, **{"no_memory": bool(parent.get("no_memory")), **looser}))

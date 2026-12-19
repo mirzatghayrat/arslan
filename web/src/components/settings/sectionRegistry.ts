@@ -6,7 +6,6 @@
  * 0.1.55 §11: eleven sections in three groups became seven flat ones, named for
  * what a person is looking for (General, Models, What Arslan can do, Background,
  * Memory & privacy, Connections, About) rather than for how the code is split.
- * Old ids still resolve through `LEGACY_SECTION`, so deep links keep working.
  *
  * The two placeholder sections (`scheduled`, `usage`) stay gone. They rendered a
  * "coming soon" card pointing at Diagnostics; the pointer survives as a link in
@@ -46,12 +45,6 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'about',       group: 'all', labelKey: 'settings.navAbout',       icon: 'Info',              hintKey: 'settings.hintAbout' },
 ];
 
-/** Section ids from before 0.1.55, so an old deep link still lands on the right page. */
-export const LEGACY_SECTION: Record<string, SettingsSectionId> = {
-  modelroles: 'models', search: 'connections', appearance: 'general', automation: 'background',
-  proactive: 'background', desktop: 'general', phone: 'connections', access: 'connections', advanced: 'abilities',
-};
-
 /**
  * S6: a part of a section a deep link opens at (`openSection('settings', 'remembered')`): its section, and the element
  * scrolled to the top and briefly highlighted there. Not a nav entry: the nav stays seven.
@@ -65,7 +58,7 @@ export const SECTION_ANCHORS: Record<string, { section: SettingsSectionId; eleme
 export function resolveSection(id: string | undefined): SettingsSectionId | undefined {
   if (!id) return undefined;
   if (SETTINGS_SECTIONS.some((s) => s.id === id)) return id as SettingsSectionId;
-  return SECTION_ANCHORS[id]?.section ?? LEGACY_SECTION[id];
+  return SECTION_ANCHORS[id]?.section;
 }
 
 /**

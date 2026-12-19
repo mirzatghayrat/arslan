@@ -104,6 +104,22 @@ describe("the reader", () => {
     expect(frame.getAttribute("sandbox")).toBe("");
   });
 
+  it("an HTML page fills the pane's height rather than a fixed part of the window; text does not turn the pane into a column", async () => {
+    files.read.mockResolvedValueOnce(blob("<h1>Hi</h1>"));
+    const { unmount } = render(<Reader source={path("~/Arslan/p.html")} onBack={() => {}} />);
+    const frame = await screen.findByTestId("reader-html");
+    expect(frame.className).toContain("flex-1");
+    expect(frame.className).not.toContain("70vh");
+    expect(screen.getByTestId("reader-content").className).toContain("flex-col");
+    fireEvent.click(screen.getByTestId("reader-mode-source"));
+    expect(screen.getByTestId("reader-content").className).not.toContain("flex-col");
+    unmount();
+    files.html.mockResolvedValueOnce({ html: "<p>doc</p>" });
+    render(<Reader source={path("~/Arslan/x.docx")} onBack={() => {}} />);
+    expect((await screen.findByTestId("reader-doc")).className).toContain("flex-1");
+    expect(screen.getByTestId("reader-content").className).toContain("flex-col");
+  });
+
   it("shows csv as a table and text with line numbers", async () => {
     files.read.mockResolvedValueOnce(blob('name,amount\n"Spruce, Ltd",12\n'));
     const { unmount } = render(<Reader source={path("~/Arslan/t.csv")} onBack={() => {}} />);

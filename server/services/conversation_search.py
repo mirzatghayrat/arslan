@@ -30,6 +30,21 @@ OVERFETCH = 4          # candidates per result asked for, so skipping suppressed
 HIDDEN_SQL = "c.temporary = 1 OR c.no_memory = 1 OR c.kind IN ('sub', 'side')"
 
 
+#: Over `context_receipts`: the turn used an entry kept on this Mac only (an old receipt, without the field, is judged by
+#: what it has). No cloud model goes on with such a conversation (`task_context.load`), nor reads it from another one.
+LOCAL_ONLY_SQL = """(json_extract(receipt,'$.local_only_used')=1
+                  OR (json_type(receipt,'$.local_only_used') IS NULL
+                      AND json_extract(receipt,'$.cloud_use')='not_sent'
+                      AND json_array_length(receipt,'$.used')>0))"""
+
+
+def _cloud() -> bool:
+    """Whether what is read here goes to a cloud model. A model whose place isn't known counts as one."""
+    from server.services import personal_context
+    ctx = personal_context.current()
+    return ctx is None or not ctx.model_is_local
+
+
 def refusal(ctx) -> dict | None:
     """Why this turn may not use past conversations, or None: the memory block's permissions. Off in a temporary or "no
     memory" conversation, and off for a cloud model when the user turned memory off for conversations. The tools that read
@@ -42,15 +57,19 @@ def refusal(ctx) -> dict | None:
 
 
 async def hidden(db, ids) -> set[str]:
-    """Which of these conversations no other conversation may read (HIDDEN_SQL)."""
-    from sqlalchemy import select
+    """Which of these conversations no other conversation may read: HIDDEN_SQL, and with a cloud model those that used an
+    entry kept on this Mac only."""
     from sqlalchemy.orm import aliased
 
-    from server.db.companion_models import ConversationContext
+    from server.db.companion_models import ContextReceiptRecord, ConversationContext
     if not ids:
         return set()
     c = aliased(ConversationContext, name="c")
-    return set((await db.execute(select(c.id).where(c.id.in_(list(ids)), text(HIDDEN_SQL)))).scalars())
+    out = set((await db.execute(select(c.id).where(c.id.in_(list(ids)), text(HIDDEN_SQL)))).scalars())
+    if _cloud():
+        out |= set((await db.execute(select(ContextReceiptRecord.conversation_id).distinct().where(
+            ContextReceiptRecord.conversation_id.in_(list(ids)), text(LOCAL_ONLY_SQL)))).scalars())
+    return out
 
 
 def _snippet(content: str, query: str) -> str:
@@ -69,16 +88,19 @@ def _fts_query(query: str) -> str:
 
 async def search(query: str, *, since: datetime | None = None, until: datetime | None = None,
                  limit: int = 8, exclude_conversation: str | None = None, for_model: bool = True) -> list[dict]:
-    """`for_model`: the answer goes to a model (conversation_search), so a deleted memory's sources are skipped. Only
+    """`for_model`: the answer goes to a model (conversation_search), so a deleted memory's sources are skipped, and with a
+    cloud model the conversations that used an entry kept on this Mac only: a reply there may quote it. Only
     the sidebar's own search passes False: it shows the user their chats, which keep displaying those messages."""
     q = " ".join(str(query or "").split())[:200]
     if not q:
         return []
     limit = max(1, min(int(limit or 8), MAX_LIMIT))
     params: dict = {"limit": limit * OVERFETCH if for_model else limit, "like": f"%{q}%", "since": since, "until": until,
-                    "exclude": exclude_conversation or ""}
+                    "exclude": exclude_conversation or "", "cloud": int(for_model and _cloud())}
     where = ("m.role IN ('user', 'arslan') "
              f"AND NOT EXISTS (SELECT 1 FROM conversation_contexts c WHERE c.id = m.conversation_id AND ({HIDDEN_SQL})) "
+             "AND (:cloud = 0 OR NOT EXISTS (SELECT 1 FROM context_receipts r WHERE r.conversation_id = m.conversation_id "
+             f"AND {LOCAL_ONLY_SQL})) "
              "AND (:since IS NULL OR m.timestamp >= :since) AND (:until IS NULL OR m.timestamp <= :until) "
              "AND m.conversation_id != :exclude")
     async with db_session.AsyncSessionLocal() as db:

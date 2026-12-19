@@ -18,18 +18,16 @@ const base: RunDetailDto = {
     final_output: null,
   },
   steps: [
-    { seq: 0, kind: "route", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 80 },
-    { seq: 1, kind: "dispatch", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 1200 },
-    { seq: 2, kind: "tool_call", ref: { tool: "web_search", ok: true }, detail: {}, duration_ms: 300 },
+    { seq: 0, kind: "dispatch", ref: { spawn_name: "Mermer" }, detail: {}, duration_ms: 1200 },
+    { seq: 1, kind: "tool_call", ref: { tool: "web_search", ok: true }, detail: {}, duration_ms: 300 },
   ],
 };
 
 describe("toUiRun", () => {
   it("translates step kinds to human labels", () => {
     const ui = toUiRun(base, t);
-    expect(ui.steps[0].label).toContain("Mermer");      // route → replay.step_route + spawn
-    expect(ui.steps[1].label).toContain("Mermer");      // dispatch → replay.step_dispatch + spawn
-    expect(ui.steps[2].label).toBe("replay.tool_web_search"); // web_search → its label key
+    expect(ui.steps[0].label).toContain("Mermer");      // dispatch → replay.step_dispatch + spawn
+    expect(ui.steps[1].label).toBe("replay.tool_web_search"); // web_search → its label key
   });
 
   it("RL1: a call refused before it ran says so, not that the tool was used", () => {

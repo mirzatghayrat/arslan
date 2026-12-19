@@ -36,6 +36,9 @@ export interface MemoryDataSectionProps {
   /** 0.1.52 (D1): "Remember me and use it in conversations" (on by default). Optional so older hosts still render. */
   memoryInConversations?: boolean;
   onMemoryInConversationsChange?: (value: boolean) => void;
+  /** v0.1.67: sensitive entries are used too (off by default); it only works while the switch above is on. */
+  sensitiveMemoryInConversations?: boolean;
+  onSensitiveMemoryChange?: (value: boolean) => void;
   /** 0.1.52 S5: "Learned practices take effect" (on by default). */
   learnedPracticesTakeEffect?: boolean;
   onLearnedPracticesChange?: (value: boolean) => void;
@@ -54,6 +57,8 @@ export default function MemoryDataSection({
   onRetentionDaysChange,
   memoryInConversations = true,
   onMemoryInConversationsChange,
+  sensitiveMemoryInConversations = false,
+  onSensitiveMemoryChange,
   learnedPracticesTakeEffect = true,
   onLearnedPracticesChange,
   only,
@@ -71,6 +76,17 @@ export default function MemoryDataSection({
         <input id="settings-memory-in-conversations" data-testid="settings-memory-in-conversations" type="checkbox"
           checked={memoryInConversations} onChange={(e) => onMemoryInConversationsChange?.(e.target.checked)}
           className="kit-switch mt-0.5" />
+      </div>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelSensitiveMemory')}</h4>
+          <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('settings.sensitiveMemoryDesc')}</p>
+        </div>
+        <input id="settings-sensitive-memory" data-testid="settings-sensitive-memory" type="checkbox"
+          aria-label={t('settings.labelSensitiveMemory')} disabled={!memoryInConversations}
+          checked={memoryInConversations && sensitiveMemoryInConversations}
+          onChange={(e) => onSensitiveMemoryChange?.(e.target.checked)}
+          className="kit-switch mt-0.5 disabled:opacity-50" />
       </div>
     </>)],
     ['practices', (<>

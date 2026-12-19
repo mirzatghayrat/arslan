@@ -151,13 +151,11 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
 
   const maxMs = run.steps.reduce((m, s) => Math.max(m, s.durationMs ?? 0), 0) || 1;
 
-  const routeMs = run.steps.filter((s) => s.kind === "route").reduce((sum, s) => sum + (s.durationMs ?? 0), 0);
   const toolsMs = run.steps.filter((s) => s.kind === "tool_call").reduce((sum, s) => sum + (s.durationMs ?? 0), 0);
   const dispatchMs = run.steps.filter((s) => s.kind === "dispatch").reduce((sum, s) => sum + (s.durationMs ?? 0), 0);
   const composeMs = Math.max(0, dispatchMs - toolsMs);
-  const breakdownTotal = routeMs + toolsMs + composeMs || 1;
+  const breakdownTotal = toolsMs + composeMs || 1;
   const breakdownSegments = [
-    { key: "route", label: t("replay.stage_route"), ms: routeMs, color: "var(--muted-foreground)" },
     { key: "tools", label: t("replay.stage_tools"), ms: toolsMs, color: "var(--warning)" },
     { key: "compose", label: t("replay.stage_compose"), ms: composeMs, color: "var(--primary)" },
   ];
@@ -173,8 +171,7 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
     const offsetMs = waterfallCursorMs;
     waterfallCursorMs += s.durationMs ?? 0;
     let color = "var(--muted-foreground)";
-    if (s.kind === "route") color = "var(--hue-7)";
-    else if (s.kind === "dispatch") color = "var(--hue-6)";
+    if (s.kind === "dispatch") color = "var(--hue-6)";
     else if (s.kind === "tool_call") color = s.ok === false ? "var(--danger)" : "var(--hue-5)";
     else if (s.kind === "escalation") color = "var(--warning)";
     const tooltipLabel = s.kind === "tool_call" ? `${s.kind} · ${s.label}` : s.kind;

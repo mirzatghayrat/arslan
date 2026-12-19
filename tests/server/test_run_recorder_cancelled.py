@@ -56,13 +56,12 @@ async def test_finalize_is_idempotent(memdb, monkeypatch):
     """Review I1: a cancel landing during a finalize await (post-commit) re-enters
     finalize via the cancel handler. The second call must short-circuit — no duplicated
     RunStep rows, and the already-written terminal status must NOT flip."""
-    spawn_id = None    # no Spawn model since C7c-5b
-
     rec = await run_recorder.RunRecorder.start(
         conversation_id="c-idem", spawn_name="S",
         user_message="u")
     tee = rec.tee(lambda ev: None)
-    tee({"type": "routing", "spawn_id": spawn_id, "spawn_name": "S"})
+    tee({"type": "tool_call", "tool": "web_search", "args_summary": "{}"})
+    tee({"type": "tool_result", "tool": "web_search", "ok": True, "summary": "1 result"})
     with usage_sink.collecting():
         await rec.finalize(summary_message_id=None, full_output="done")
         await rec.finalize(summary_message_id=None, full_output="",
@@ -82,13 +81,12 @@ async def test_precommit_cancel_allows_refinalize(memdb, monkeypatch):
     finalize(status_override='cancelled') runs against the rolled-back state instead
     of short-circuiting (which would rot the row at 'recording' AFTER a run_cancelled
     frame already went out)."""
-    spawn_id = None    # no Spawn model since C7c-5b
-
     rec = await run_recorder.RunRecorder.start(
         conversation_id="c-precommit", spawn_name="S",
         user_message="u")
     tee = rec.tee(lambda ev: None)
-    tee({"type": "routing", "spawn_id": spawn_id, "spawn_name": "S"})
+    tee({"type": "tool_call", "tool": "web_search", "args_summary": "{}"})
+    tee({"type": "tool_result", "tool": "web_search", "ok": True, "summary": "1 result"})
 
     calls = {"n": 0}
     real_maker = db_session.AsyncSessionLocal
@@ -128,13 +126,12 @@ async def test_postcommit_cancel_does_not_refinalize(memdb, monkeypatch):
     release the latch — the commit already landed, so a re-entrant
     finalize(status_override='cancelled') would flip a real terminal status, duplicate
     RunStep rows, and let the cancel handler persist a duplicate 已中断 partial."""
-    spawn_id = None    # no Spawn model since C7c-5b
-
     rec = await run_recorder.RunRecorder.start(
         conversation_id="c-postcommit", spawn_name="S",
         user_message="u")
     tee = rec.tee(lambda ev: None)
-    tee({"type": "routing", "spawn_id": spawn_id, "spawn_name": "S"})
+    tee({"type": "tool_call", "tool": "web_search", "args_summary": "{}"})
+    tee({"type": "tool_result", "tool": "web_search", "ok": True, "summary": "1 result"})
 
     closes = {"n": 0}
     real_maker = db_session.AsyncSessionLocal

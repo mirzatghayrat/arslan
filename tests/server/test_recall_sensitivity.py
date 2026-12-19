@@ -3,6 +3,7 @@
 The v1 RecallExecutor tests of this went with memory v1 (C2a-1). On v2, recall runs through
 memory_tools_v2.recall with the caller's context.
 """
+from server.db.models import Setting
 from tests.server.memory_seed import add_manual_fact
 from server.orchestrator.tool_caller import ToolCaller, reset_caller, set_caller
 from server.registry.memory_executors import RecallExecutor
@@ -25,6 +26,9 @@ async def _recall(actor, spawn_id=None):
 async def test_the_host_sees_a_sensitive_fact_its_turn_allows(execution_db):
     await add_manual_fact("user's dog is named Rex")
     await add_manual_fact("user's dog takes heart medicine", sensitive=True)
+    async with execution_db() as session:                   # the switch in Settings, which the tool reads again
+        session.add(Setting(key="sensitive_memory_in_conversations", value="true"))
+        await session.commit()
     seen = await _recall("host")
     assert "Rex" in seen and "heart medicine" in seen
 
@@ -37,7 +41,7 @@ async def test_a_specialist_never_sees_a_sensitive_fact(execution_db):
     assert "heart medicine" not in seen
 
 
-def test_a_specialist_callers_context_is_the_worker_narrowing():
+async def test_a_specialist_callers_context_is_the_worker_narrowing():
     # ③Hands' review: one narrowing for every specialist path, so they cannot drift apart again.
     from server.services.memory_tools_v2 import _context
     host = pc.TaskMemoryContext(task_id="t", run_id="r", allow_sensitive=True, allow_global_save=True,
@@ -45,7 +49,7 @@ def test_a_specialist_callers_context_is_the_worker_narrowing():
     token = set_caller(ToolCaller(actor="spawn", spawn_id=5, conversation_id="c"))
     try:
         with pc.bind(host):
-            narrowed = _context(ToolCaller(actor="spawn", spawn_id=5, conversation_id="c"))
+            narrowed = await _context(ToolCaller(actor="spawn", spawn_id=5, conversation_id="c"))
             with worker_scope("5") as worker:
                 assert narrowed == worker == pc.worker_context(host, "5")
     finally:

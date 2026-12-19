@@ -1,9 +1,7 @@
-/** Rename a conversation from the sidebar or its header, and the header that stays tidy beside the panel (v0.1.64).
+/** Rename a conversation from the sidebar or its header (v0.1.64).
  *
  * Entry points: right-click a row → Rename, double-click its title, ⋯ → Rename, F2 on the row, and the header's title.
- * Editing: Enter saves, Esc cancels, leaving the field saves; an empty or unchanged name keeps the old one.
- * The header's chips give way by its own width (Tailwind container variants); jsdom applies no CSS, so the
- * steps are pinned by their classes and the ⋯ menu by what it lists. */
+ * Editing: Enter saves, Esc cancels, leaving the field saves; an empty or unchanged name keeps the old one. */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,9 +13,7 @@ vi.mock("react-i18next", () => ({
 vi.mock("../api/client", () => ({ api: { listConversations: vi.fn(async () => []) }, request: vi.fn() }));
 
 import Sidebar from "../components/Sidebar";
-import ConversationHeader, { HDR_LABEL, HDR_RUN, HDR_SECONDARY } from "../components/conversation/ConversationHeader";
-import ConversationControls from "../components/companion/ConversationControls";
-import { companionApi, type ConversationContext } from "../api/companion";
+import ConversationHeader from "../components/conversation/ConversationHeader";
 import { seedTitledThreadIds, shouldAutoTitle } from "../lib/autoTitle";
 import { applyGeneratedTitle, firstMessageMayRetitle, renameThread } from "../lib/threadTitles";
 import { persistThreads, restoreThreads } from "../lib/sessionPersistence";
@@ -140,7 +136,7 @@ describe("rename from the sidebar", () => {
 describe("rename from the header", () => {
   it("clicking the title edits it; Enter saves, Esc cancels", () => {
     const onRename = vi.fn();
-    render(<ConversationHeader title="Release checklist" onRename={onRename}><span /></ConversationHeader>);
+    render(<ConversationHeader title="Release checklist" onRename={onRename} />);
     const title = screen.getByTestId("header-title");
     expect(title).toHaveAttribute("title", "sidebar.renameHint:Release checklist");
     fireEvent.click(title);
@@ -154,140 +150,18 @@ describe("rename from the header", () => {
   });
 
   it("a conversation that cannot be renamed shows its title as text", () => {
-    render(<ConversationHeader title="Temporary"><span /></ConversationHeader>);
+    render(<ConversationHeader title="Temporary" />);
     expect(screen.getByTestId("header-title").tagName).toBe("SPAN");
   });
 
   it("the green status dot sits before the title, as it did before the header was reworked", () => {
     for (const onRename of [vi.fn(), undefined]) {
-      render(<ConversationHeader title="Release checklist" onRename={onRename}><span /></ConversationHeader>);
+      render(<ConversationHeader title="Release checklist" onRename={onRename} />);
       const dot = screen.getByTestId("conversation-status-dot");
       expect(dot.className).toBe("w-2 h-2 rounded-full bg-success shrink-0");
       expect(dot.nextElementSibling).toBe(screen.getByTestId("header-title"));
       cleanup();
     }
-  });
-});
-
-describe("the header by its own width", () => {
-  const chips = (onProject = vi.fn(), onRun = vi.fn()) => <>
-    <button type="button" aria-label="settings · arslan" onClick={onProject}>
-      <span data-hdr-chip="secondary" title="Project arslan" className={HDR_SECONDARY}><span className={HDR_LABEL}>Project arslan</span></span>
-    </button>
-    <button type="button" aria-label="tasks.taskStatus · tasks.failed" className={HDR_RUN} onClick={onRun}>
-      <span data-hdr-chip="secondary" title="Task status · Stopped with an error" className={HDR_SECONDARY} />
-      <span data-hdr-chip="run" title="Stopped with an error" />
-    </button>
-  </>;
-
-  it("is a named inline-size container; the title comes first, one line, at least 4em", () => {
-    render(<ConversationHeader title="T" onRename={vi.fn()}>{chips()}</ConversationHeader>);
-    const header = screen.getByTestId("conversation-header");
-    expect(header.className).toContain("@container/hdr");
-    const title = screen.getByTestId("header-title");
-    expect(title.className).toMatch(/\btruncate\b/);
-    expect(title.className).toContain("min-w-[4em]");
-    expect(header.querySelector("button")).toBe(title);
-  });
-
-  it("the steps: labels at 560, secondary chips and ⋯ at 400, the run state at 300", () => {
-    expect(HDR_LABEL).toBe("@max-[560px]/hdr:hidden");
-    expect(HDR_SECONDARY).toBe("@max-[400px]/hdr:hidden");
-    expect(HDR_RUN).toBe("@max-[300px]/hdr:hidden");
-    render(<ConversationHeader title="T" onRename={vi.fn()}>{chips()}</ConversationHeader>);
-    expect(screen.getByTestId("header-more-wrap").className).toMatch(/(^| )hidden( |$)/);
-    expect(screen.getByTestId("header-more-wrap").className).toContain("@max-[400px]/hdr:block");
-  });
-
-  it("⋯ lists what is hidden, the run state only below 300, and an item stands in for its chip", () => {
-    const onProject = vi.fn();
-    const onRun = vi.fn();
-    render(<ConversationHeader title="T" onRename={vi.fn()}>{chips(onProject, onRun)}</ConversationHeader>);
-    const more = screen.getByRole("button", { name: "sidebar.headerMore" });
-    expect(more).toHaveAttribute("aria-haspopup", "menu");
-    fireEvent.click(more);
-    expect(more).toHaveAttribute("aria-expanded", "true");
-    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
-    expect(items.map(item => item.textContent)).toEqual(["Project arslan", "Task status · Stopped with an error", "Stopped with an error"]);
-    expect(items.map(item => item.className.split(" ").slice(0, 2).join(" "))).toEqual(["flex w-full", "flex w-full", "hidden @max-[300px]/hdr:flex"]);
-    fireEvent.click(items[0]);
-    expect(onProject).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("menu")).toBeNull();
-    fireEvent.click(more);
-    fireEvent.click(within(screen.getByRole("menu")).getAllByRole("menuitem")[2]);
-    expect(onRun).toHaveBeenCalledTimes(1);
-  });
-
-  it("⋯ by keyboard: focus into the menu, arrows wrap, Home and End, Esc closes, focus back on ⋯", () => {
-    render(<ConversationHeader title="T" onRename={vi.fn()}>{chips()}</ConversationHeader>);
-    const more = screen.getByTestId("header-more");
-    fireEvent.click(more);
-    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
-    expect(document.activeElement).toBe(items[0]);
-    fireEvent.keyDown(items[0], { key: "ArrowDown" });
-    expect(document.activeElement).toBe(items[1]);
-    fireEvent.keyDown(items[1], { key: "ArrowDown" });
-    fireEvent.keyDown(items[2], { key: "ArrowDown" });
-    expect(document.activeElement).toBe(items[0]);                    // wraps forward
-    fireEvent.keyDown(items[0], { key: "ArrowUp" });
-    expect(document.activeElement).toBe(items[2]);                    // wraps back
-    fireEvent.keyDown(items[2], { key: "Home" });
-    expect(document.activeElement).toBe(items[0]);
-    fireEvent.keyDown(items[0], { key: "End" });
-    expect(document.activeElement).toBe(items[2]);
-    fireEvent.keyDown(items[2], { key: "Escape" });
-    expect(screen.queryByRole("menu")).toBeNull();
-    expect(document.activeElement).toBe(more);
-  });
-
-  it("⋯ gives focus back on every close: an item, ⋯ itself, a click outside", () => {
-    render(<ConversationHeader title="T" onRename={vi.fn()}>{chips()}</ConversationHeader>);
-    const more = screen.getByTestId("header-more");
-    const reopen = () => { fireEvent.click(more); expect(document.activeElement?.getAttribute("role")).toBe("menuitem"); };
-    reopen();
-    fireEvent.click(within(screen.getByRole("menu")).getAllByRole("menuitem")[0]);
-    expect(document.activeElement).toBe(more);
-    reopen();
-    fireEvent.click(more);
-    expect(screen.queryByRole("menu")).toBeNull();
-    expect(document.activeElement).toBe(more);
-    reopen();
-    fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole("menu")).toBeNull();
-    expect(document.activeElement).toBe(more);
-  });
-
-  it("an open ⋯ shows each chip as it is now, not as it was when it opened", async () => {
-    let setStatus: (status: string) => void = () => {};
-    function RunChip() {
-      const [status, set] = useState("Running");
-      setStatus = set;
-      return <button type="button"><span data-hdr-chip="run" title={status} /></button>;
-    }
-    render(<ConversationHeader title="T" onRename={vi.fn()}><RunChip /></ConversationHeader>);
-    fireEvent.click(screen.getByTestId("header-more"));
-    expect(within(screen.getByRole("menu")).getByRole("menuitem").textContent).toBe("Running");
-    act(() => setStatus("Stopped with an error"));                   // the chip re-renders; the header does not
-    await waitFor(() => expect(within(screen.getByRole("menu")).getByRole("menuitem").textContent).toBe("Stopped with an error"));
-  });
-
-  it("the project chip: icon + label that hides at 560, the full text as its tooltip and accessible name", async () => {
-    const context: ConversationContext = { conversation_id: "c", version: 0, project_id: "p1", no_memory: true,
-      no_learning: false, temporary: false, cloud_memory_allowed: false, allow_sensitive: false };
-    vi.spyOn(companionApi, "context").mockResolvedValue(context);
-    vi.spyOn(companionApi, "projects").mockResolvedValue([{ id: "p1", name: "arslan" } as never]);
-    render(<ConversationControls compact conversationId="c" running={false} empty onChanged={() => {}} />);
-    const button = await screen.findByRole("button", { name: "companion.conversationSettings · arslan · companion.noMemory" });
-    await waitFor(() => expect(button).toBeEnabled());
-    const [project, flag] = Array.from(button.querySelectorAll<HTMLElement>("[data-hdr-chip]"));
-    expect(project).toHaveAttribute("title", "arslan");
-    expect(project.className).toContain("whitespace-nowrap");
-    expect(project.className).toContain(HDR_SECONDARY);
-    expect(project.querySelector("svg")).not.toBeNull();
-    expect(within(project).getByText("arslan").className).toContain(HDR_LABEL);
-    expect(flag).toHaveAttribute("title", "companion.noMemory");
-    await act(async () => { fireEvent.click(project); });
-    expect(screen.getByRole("dialog")).toBeInTheDocument();          // a chip is the settings button
   });
 });
 

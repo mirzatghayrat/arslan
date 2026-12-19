@@ -116,7 +116,7 @@ describe("what moves in the conversation holds the slot's card (N5, N6, and the 
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("a card changing state", async () => {
+  it("a card leaving once it is handled", async () => {
     let status = "new";
     serve({ jobs: () => [job(5, status)], accept: async () => { status = "accepted"; return { job_id: "j2", conversation_id: "c" }; } });
     const send = vi.fn();
@@ -124,9 +124,9 @@ describe("what moves in the conversation holds the slot's card (N5, N6, and the 
       <StoppedJobCards conversationId="c" onOpenConversation={vi.fn()} /></AnswerGuardScope>);
     frame(cmd("a"));
     await settle(600);
-    fireEvent.click(doIt());                                         // started: the card turns into "Started as a background job"
+    fireEvent.click(doIt());                                         // started: the card leaves the conversation
     await settle();
-    expect(screen.getByText("proactive.item.started")).toBeTruthy();
+    expect(screen.queryByTestId("proactive-item-5")).toBeNull();
     fireEvent.click(screen.getByTestId("runcmd-run"));
     expect(send).not.toHaveBeenCalled();
     await settle(500);

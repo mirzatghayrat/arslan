@@ -38,7 +38,7 @@ _PLAIN_KEYS = (
                "router_model", "vision_model",
                "mcp_server_enabled", "keep_awake_enabled",
                "desktop_notifications_enabled", "island_enabled", "terminal_sandbox_enabled",
-               "memory_in_conversations", "learned_practices_take_effect", "phone_bridge_enabled", "ocr_languages",
+               "memory_in_conversations", "sensitive_memory_in_conversations", "learned_practices_take_effect", "phone_bridge_enabled", "ocr_languages",
                "workspace_dir", "heartbeat_enabled", "heartbeat_checklist",
                # 0.1.58 §1: raw tool input/output under a reply's steps ("true" | "false"; default off).
                "show_technical_details",
@@ -256,10 +256,23 @@ async def desktop_notifications_enabled(session: AsyncSession) -> bool:
 async def memory_in_conversations(session: AsyncSession) -> bool:
     """"Remember me and use it in conversations" (0.1.52 P4a, user decision D1).
     Default ON: what Arslan remembers reaches the chosen model, cloud models
-    included; sensitive entries still need the per-conversation allowance. Only
+    included; sensitive entries also need `sensitive_memory_in_conversations`. Only
     an explicit 'false' turns it off (back to the 0.1.51 behaviour)."""
     raw = await _get_raw(session, "memory_in_conversations")
     return raw is None or str(raw).strip().lower() != "false"
+
+
+async def sensitive_memory_in_conversations(session: AsyncSession) -> bool:
+    """"Use sensitive entries too" (v0.1.67, the user's decision, 2026-12-16): one switch for every conversation, in
+    place of the old per-conversation tick. Default OFF, and only an explicit 'true' turns it on. It covers the model
+    in use, cloud models included, and works only while `memory_in_conversations` is on (`sensitive_memory_allowed`).
+    An entry kept for this Mac only (`local_only`) still never reaches a cloud model. Restoring a backup turns it off."""
+    return str(await _get_raw(session, "sensitive_memory_in_conversations") or "").strip().lower() == "true"
+
+
+async def sensitive_memory_allowed(session: AsyncSession) -> bool:
+    """Whether sensitive entries may be used right now: their own switch and "Remember me", both on."""
+    return await memory_in_conversations(session) and await sensitive_memory_in_conversations(session)
 
 
 async def learned_practices_take_effect(session: AsyncSession) -> bool:
@@ -585,6 +598,7 @@ _BOOL_ACCESSORS = {
     "island_enabled": island_enabled,
     "terminal_sandbox_enabled": terminal_sandbox_enabled,
     "memory_in_conversations": memory_in_conversations,
+    "sensitive_memory_in_conversations": sensitive_memory_in_conversations,
     "learned_practices_take_effect": learned_practices_take_effect,
     "phone_bridge_enabled": phone_bridge_enabled,
     "mcp_server_enabled": mcp_server_enabled,

@@ -166,14 +166,13 @@ class ConversationSettings(Contract):
     no_learning: bool = False
     temporary: bool = False
     cloud_memory_allowed: bool = False
-    allow_sensitive: bool = False
 
 
 def _conversation(row, conversation_id, memory_by_default: bool = False):
     return {"conversation_id": conversation_id, "version": row.version if row else 0,
             "project_id": row.project_id if row else None,
             **{key: bool(getattr(row, key, False)) for key in (
-                "no_memory", "no_learning", "temporary", "cloud_memory_allowed", "allow_sensitive")},
+                "no_memory", "no_learning", "temporary", "cloud_memory_allowed")},
             # 0.1.52 (D1): read-only — "Remember me and use it in conversations" is on, so
             # normal memory is used here without the per-conversation cloud switch.
             "memory_by_default": memory_by_default}
@@ -192,6 +191,8 @@ async def conversation_context(conversation_id: str, repo=Depends(_repository, s
     return _conversation(row, conversation_id, await _memory_by_default(repo.db))
 
 
+# DELETE-BY: v0.1.68 — this and `receipt_memory` below: their window (what a turn's memory was) went in v0.1.67, nothing
+# calls them.
 @router.get("/conversations/{conversation_id}/context/receipts")
 async def context_receipts(conversation_id: str, limit: int = Query(20, ge=1, le=100),
                            task_id: str | None = Query(None, min_length=1, max_length=200),

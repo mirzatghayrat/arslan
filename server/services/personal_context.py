@@ -42,12 +42,13 @@ class TaskMemoryContext:
     temporary: bool = False
     # Unknown provider locality is treated as cloud, never assumed local.
     model_is_local: bool = False
-    # The conversation's OWN "allow cloud memory" switch. Sensitive entries need
-    # it together with allow_sensitive: two explicit permissions (M07-07).
+    # The conversation's OWN "allow cloud memory" switch: nothing in the app sets it since v0.1.67 (companion_models).
     cloud_memory_allowed: bool = False
+    # v0.1.67: the one switch in Settings › Memory, as read when the turn began (settings_service.
+    # sensitive_memory_allowed). It covers cloud models too, as its text says.
     allow_sensitive: bool = False
     # 0.1.52 (D1): "Remember me and use it in conversations" — a cloud model may
-    # use NORMAL entries without the per-conversation switch. Never sensitive ones.
+    # use NORMAL entries without the per-conversation switch. Sensitive ones need allow_sensitive as well.
     cloud_memory_default: bool = False
     # 0.1.52 (D1): normal noticed facts take effect at once (see MemoryActor).
     auto_activate_noticed: bool = False
@@ -156,6 +157,7 @@ class MemoryReadScope:
     expert_id: str | None
     model_is_local: bool
     allow_sensitive: bool
+    cloud_memory_effective: bool
 
     @classmethod
     def from_context(cls, ctx):
@@ -344,9 +346,9 @@ def may_show_memory(ctx: TaskMemoryContext | None) -> bool:
 
 def shown_to_model(ctx: TaskMemoryContext) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(sensitivities, use policies) a model may be shown in this context. Sensitive needs allow_sensitive AND, for
-    a cloud model, the conversation's own cloud switch (the 0.1.52 default, cloud_memory_default, covers normal
-    entries only); local_only never goes to a cloud model."""
-    sensitive_ok = ctx.allow_sensitive and (ctx.model_is_local or ctx.cloud_memory_allowed)
+    a cloud model, that cloud models may be shown memory at all; local_only never goes to a cloud model, whatever
+    the switches say."""
+    sensitive_ok = ctx.allow_sensitive and (ctx.model_is_local or ctx.cloud_memory_effective)
     return (("normal", "sensitive") if sensitive_ok else ("normal",),
             ("local_only", "cloud_allowed") if ctx.model_is_local else ("cloud_allowed",))
 
@@ -421,9 +423,14 @@ async def _eligible_statement(db, ctx, now):
 
 
 async def dependencies_current(dependencies):
-    """Revalidate exact selected versions without retrieving or persisting bodies."""
+    """Revalidate exact selected versions without retrieving or persisting bodies. The switch for sensitive entries is
+    read again too: turned off while a turn or a job runs, what it already holds of them stops its next request."""
+    from server.services import settings_service
     async with db_session.AsyncSessionLocal() as db:
+        sensitive = (any(scope.allow_sensitive for scope, _ in dependencies)
+                     and await settings_service.sensitive_memory_allowed(db))
         for scope, refs in dependencies:
+            scope = replace(scope, allow_sensitive=scope.allow_sensitive and sensitive)
             statement = await _eligible_statement(db, scope, datetime.utcnow())
             identities = tuple(identity for identity, _ in refs)
             found = set()

@@ -42,6 +42,7 @@ class SettingsIn(BaseModel):
     island_enabled: bool | None = None
     terminal_sandbox_enabled: bool | None = None
     memory_in_conversations: bool | None = None
+    sensitive_memory_in_conversations: bool | None = None
     learned_practices_take_effect: bool | None = None
     phone_bridge_enabled: bool | None = None
     orchestrator_shell_enabled: str | None = None
@@ -129,6 +130,7 @@ class SettingsOut(BaseModel):
     island_enabled: bool = True
     terminal_sandbox_enabled: bool = True
     memory_in_conversations: bool = True
+    sensitive_memory_in_conversations: bool = False
     learned_practices_take_effect: bool = True
     phone_bridge_enabled: bool = False
     orchestrator_shell_enabled: str = ""

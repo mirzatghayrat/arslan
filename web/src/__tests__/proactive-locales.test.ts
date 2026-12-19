@@ -92,7 +92,6 @@ describe("proactive catalog coverage", () => {
     for (const language of SUPPORTED_LANGUAGES) {
       const t = i18n.getFixedT(language);
       expect(t("proactive.page.checkNow")).toBe(proactiveMessages[language].page.checkNow);
-      expect(t("settings.navProactive"), language).not.toBe("settings.navProactive");
       expect(t("nav.scheduled"), language).not.toBe("nav.scheduled");      // INB5: the Inbox is gone; the Scheduled page checks now
     }
   });

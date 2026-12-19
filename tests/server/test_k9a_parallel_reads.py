@@ -299,7 +299,7 @@ async def test_the_run_record_has_one_step_per_call_with_its_own_arguments(monke
     read = _Read(log, delay=0.02)
     calls = [("read_file", {"path": "A"}), ("list_dir", {"path": "B"}), ("read_file", {"path": "C"}),
              ("fixture_write", {"tag": "W"})]
-    recorder = RunRecorder(run_id=1, started_at=datetime(2026, 10, 22), route_ms=None)
+    recorder = RunRecorder(run_id=1, started_at=datetime(2026, 10, 22))
     with run_trace.collecting():
         for key, executor in {"read_file": read, "list_dir": read, "fixture_write": _Read(log)}.items():
             monkeypatch.setitem(tool_loop.EXECUTORS, key, executor)

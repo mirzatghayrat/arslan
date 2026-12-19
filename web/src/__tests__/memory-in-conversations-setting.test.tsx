@@ -28,4 +28,19 @@ describe("Remember me and use it in conversations", () => {
     expect(screen.getByText("settings.memoryInConversationsDesc")).toBeInTheDocument();
     expect(FIELD_HOMES["memory.in_conversations"]).toBe("memory");
   });
+
+  it("sensitive entries have their own switch: off at first, and only while the one above is on", () => {
+    const onChange = vi.fn();
+    const at = (p: object) => <MemoryDataSection {...base} onSensitiveMemoryChange={onChange} {...p} />;
+    const toggle = () => screen.getByTestId("settings-sensitive-memory") as HTMLInputElement;
+    const { rerender } = render(at({}));
+    expect([toggle().checked, toggle().disabled]).toEqual([false, false]);
+    fireEvent.click(toggle());
+    expect(onChange).toHaveBeenCalledWith(true);
+    rerender(at({ sensitiveMemoryInConversations: true }));
+    expect(toggle().checked).toBe(true);
+    rerender(at({ sensitiveMemoryInConversations: true, memoryInConversations: false }));
+    expect([toggle().checked, toggle().disabled]).toEqual([false, true]);
+    expect(screen.getByText("settings.sensitiveMemoryDesc")).toBeInTheDocument();
+  });
 });
