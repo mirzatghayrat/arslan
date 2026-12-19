@@ -904,6 +904,20 @@ def heading(key: str, lang: str = "en", **params) -> str:
     return untrusted.clean_name(_say(lang, "card", key, shown), PHONE_MAX)
 
 
+def names_heading(key: str, lang: str = "en", **names) -> str:
+    """`heading` for a sentence that must stay whole whatever its names are (an MCP card's "It may delete or overwrite
+    data there" comes last, so a cut heading lost it): only the names are shortened, each shown cut ("…"), to the
+    room the sentence leaves. A short name keeps its length, and the longer ones share the rest."""
+    shown = {k: untrusted.clean_name(v, HEADING_PART_MAX) for k, v in names.items()}
+    room, left = PHONE_MAX - len(_say(lang, "card", key, {k: "" for k in shown})), len(shown)
+    for k in sorted(shown, key=lambda k: len(shown[k])):
+        share = max(room // left, 1)
+        if len(shown[k]) > share:
+            shown[k] = shown[k][:share - 1].rstrip() + "…"
+        room, left = room - len(shown[k]), left - 1
+    return untrusted.clean_name(_say(lang, "card", key, shown), PHONE_MAX)
+
+
 def _purpose(lang: str, purpose: dict) -> str:
     """A purpose in `lang`: a step run on another machine says that step inside its own sentence."""
     params = dict(purpose["params"])

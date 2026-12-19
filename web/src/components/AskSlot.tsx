@@ -10,7 +10,7 @@ import RunCommandCard from "./RunCommandCard";
 import ScheduleGrantCard from "./ScheduleGrantCard";
 import SkillSaveCard from "./capabilities/SkillSaveCard";
 import WorkspaceWriteCard from "./WorkspaceWriteCard";
-import { AnswerGuardScope, CARD_MS, Notice, scopeToSend } from "./kit";
+import { AnswerGuardScope, CARD_MS, Notice, scopeToSend, sentScope } from "./kit";
 import { cardDrafts } from "./kit/cardLook";
 import { CardHostsProvider, FoldedCardRow, PlacedCards, WaitingJump, useCardHosts, type PlacedCard } from "./cards/placement";
 import { recordCardEnd } from "../stores/arslanStore";
@@ -86,6 +86,8 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   const importTicks = useRef(new Map<string, string[]>());
   // D6: the words of the "how long" row each card has ticked, for the row a yes folds into.
   const scopeWords = useRef(new Map<string, string>());
+  // The "how long" choices each card has drawn, by call id: what a yes may carry (`sentScope`).
+  const drawnScopes = useRef(new Map<string, string[]>());
   const records = useCardRecords((s) => s.records);
   const openConversation = useCardRecords((s) => s.conversationId);
   const turns = useArslanStore((s) => turnsIn(s.items));
@@ -114,11 +116,12 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     return () => window.clearTimeout(id);
   }, [next?.callId, next?.at, expireCard]);
 
-  /** A yes: with its scope (one the card offered); a card without choices answers with none. */
+  /** A yes: with its scope (one the card offered, and drew when it lasts longer than this time); a card without choices answers with none. */
   const yes = (type: string, callId: string, card: { options?: string[]; alwaysLabel?: string }, scope: string | undefined) => {
-    const s = scope === undefined ? undefined : scopeToSend(card.options, scope, card.alwaysLabel);
+    const asked = scope === undefined ? undefined : scopeToSend(card.options, scope, card.alwaysLabel);
+    const s = asked === undefined ? undefined : sentScope(card.options, asked, drawnScopes.current.get(callId) ?? [], card.alwaysLabel);
     send(s !== undefined ? { type, call_id: callId, scope: s } : { type, call_id: callId });
-    const words = s !== undefined ? scopeWords.current.get(callId) : undefined;
+    const words = asked !== undefined && (s ?? asked) === asked ? scopeWords.current.get(callId) : undefined;
     recordCardEnd(callId, "approved", words ? { scopeText: words } : undefined);
   };
   /** A No: with the user's note when there is one, else exactly as before. A note is typed in a field on the
@@ -208,6 +211,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
       key: item.key, callId: item.callId, seq: item.seq, stepKey: record?.stepKey, keys: i === 0,
       tag: item.background ? t("kit.step.fromJob") : undefined,
       noteScope: (words: string) => { scopeWords.current.set(item.callId, words); },
+      noteDrawn: (options: string[]) => { drawnScopes.current.set(item.callId, options); },
       noteTitle: (title: string) => { useCardRecords.getState().titled(item.callId, title); },
       node: item.render(undefined),
     };

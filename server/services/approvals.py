@@ -346,6 +346,12 @@ def close_card(pending: Pending) -> dict:
     return decision
 
 
+def narrowest(options: list[str]) -> str | None:
+    """What a yes that chose nothing the card offers stands for: this time where the card offers it, else the card's
+    first choice. (Under Full access an MCP server's card lists "conversation" first, `permissions.options_for`.)"""
+    return "once" if "once" in options else options[0] if options else None
+
+
 def answer(data: dict) -> bool:
     """Route one reply frame to a pending shared card. True if it was one.
 
@@ -354,8 +360,7 @@ def answer(data: dict) -> bool:
     (the other side answering too) is swallowed.
 
     The decision carries a scope, one of the card's `options` (0.1.61 §A4): what the reply
-    chose, else the card's first, narrowest choice; the phone and the island give only the first
-    option. A "No" carries the user's note.
+    chose, else the card's narrowest choice (`narrowest`), the only one the phone and the island give. A "No" carries the user's note.
     """
     call_id = data.get("call_id") if isinstance(data, dict) else None
     kind = data.get("type") if isinstance(data, dict) else None
@@ -379,13 +384,13 @@ def answer(data: dict) -> bool:
         if by in FIRST_CHOICE_ONLY:
             # Never more than once from there: no wider scope, and no "remember" either (the
             # window's legacy "don't ask again" reads it).
-            scope, remember = (options[0] if options else None), False
+            scope, remember = narrowest(options), False
         elif scope not in options:
             # 0.1.61 PR 2b: the window and the Inbox send the scope the user chose; the island and the
             # phone send none and are clamped to the first choice above. A yes with none from anywhere
-            # else (a tab left open from before the update, a script) gets the card's first, narrowest
-            # choice too: it is asked again next time, never silently widened to the conversation.
-            scope = options[0] if options else None
+            # else (a tab left open from before the update, a script) gets the card's narrowest choice too: it is
+            # asked again next time, never silently widened to the conversation.
+            scope = narrowest(options)
         decision = {"approved": ANSWERS[kind], "remember": remember,
                     "scope": scope if ANSWERS[kind] else None,
                     "note": "" if ANSWERS[kind] else str(data.get("note") or "").strip()[:500],

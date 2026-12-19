@@ -6,6 +6,9 @@ round after v0.1.65 (user, 2026-10-21); adding one is `find_capability` (the off
 the manual form. What stays grades the tools of a server already installed (`server.mcp.discovery`)."""
 from __future__ import annotations
 
+import json
+import re
+
 # The grading rule is the obvious one, applied by hand: a tool that only OBSERVES
 # is safe; a tool that ACTS on the page starts at orchestrator and can be raised
 # per tool in Settings. Listing them explicitly rather than pattern-matching
@@ -38,28 +41,69 @@ PLAYWRIGHT_TOOL_TIERS: dict[str, str] = {
     "browser_install": "orchestrator",
 }
 
-# Which connectors carry a hand-graded table. Keyed by the command+args shape a
-# server was created from, because MCPServer does not record which preset it
-# came from and inventing a column for this would be a migration for a lookup.
+# Which packages carry a hand-graded table, by their exact npm name.
 MANUAL_TIERS: dict[str, dict[str, str]] = {
     "@playwright/mcp": PLAYWRIGHT_TOOL_TIERS,
 }
 
+# The runners whose package `_package` reads: the bare command (with its subcommand), and the options it may have
+# before the package. A command with a path can be any program, and any other option may change what runs.
+_RUNNERS: dict[tuple[str, ...], frozenset[str]] = {
+    ("npx",): frozenset({"-y", "--yes", "-q", "--quiet"}),
+    ("bunx",): frozenset(),
+    ("pnpm", "dlx"): frozenset(),
+}
+# After the name: nothing, or `@` and one whole version number (1.2.3, 1.2.3-beta.1) or one plain tag (latest). Never a
+# range (1, v1, 1.x), an alias, a URL, a path or an archive, which npm reads as a file even as `1.2.3-a.tgz`.
+_VERSION = re.compile(r"(@(?!.*\.(tgz|tar|tar\.gz)$)(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
+                      r"|(?![vV]\d|[xX]$)[A-Za-z][A-Za-z0-9-]*))?", re.I)
+# A connection's own variables that can change which program or package a runner starts (another registry, npm's
+# `package` option, another config file or prefix, another PATH).
+_STEERS = re.compile(r"(npm|pnpm|bun)_.*|node_options|path|prefix|home|xdg_.*", re.I)
 
-def manual_tier(server_args: list[str] | None, tool_name: str) -> str | None:
-    """A hand-assigned tier, or None when this server is not hand-graded at all.
 
-    ONCE A CONNECTOR IS IN THE TABLE, THE TABLE IS AUTHORITATIVE: an ungraded
+def _steered(srv) -> bool:
+    """Whether the connection's own environment may change what its runner starts. Unreadable counts as yes."""
+    if not getattr(srv, "env", None):
+        return False
+    from server import crypto
+    try:
+        names = list(json.loads(crypto.decrypt(srv.env)))
+    except Exception:  # noqa: BLE001 — not known is not graded
+        return True
+    return any(_STEERS.fullmatch(str(name)) for name in names)
+
+
+def graded_package(srv) -> str | None:
+    """The hand-graded package this server really runs, or None: a known runner, and the package it is told to run is
+    exactly a name in `MANUAL_TIERS`, with or without `@version`. Never the name seen anywhere else on the line (an
+    argument of another package, a longer name, a path), never the server's label or its tools' names. Anything not
+    read for sure is None: a remote server, another launcher or a shell, `--package`, a registry of its own."""
+    args = getattr(srv, "args", None) or []
+    if (getattr(srv, "transport", None) or "stdio") != "stdio" or getattr(srv, "url", None) or not isinstance(args, list):
+        return None
+    line = [getattr(srv, "command", None), *args]
+    for runner, options in _RUNNERS.items():
+        if tuple(line[:len(runner)]) != runner:
+            continue
+        rest = line[len(runner):]
+        while rest and rest[0] in options:
+            rest = rest[1:]
+        spec = rest[0] if rest and isinstance(rest[0], str) else ""
+        for name in MANUAL_TIERS:
+            if spec.startswith(name) and _VERSION.fullmatch(spec[len(name):]) and not _steered(srv):
+                return name
+    return None
+
+
+def manual_tier(srv, tool_name: str) -> str | None:
+    """A hand-assigned tier, or None when this server is not hand-graded at all (`graded_package`).
+
+    ONCE A PACKAGE IS IN THE TABLE, THE TABLE IS AUTHORITATIVE: an ungraded
     tool from a graded server gets "orchestrator", never the heuristic. That is
     the whole reason the table exists — this connector's names do not mean what
     the verb list thinks they mean, and falling back would hand a future
     `browser_read_*` a "safe" grade purely because it starts with a read verb,
-    which is exactly the review this table replaces.
-
-    None still means "not one of the hand-graded connectors", and those keep the
-    heuristic they always had."""
-    for token in server_args or []:
-        for marker, table in MANUAL_TIERS.items():
-            if marker in str(token):
-                return table.get(tool_name, "orchestrator")
-    return None
+    which is exactly the review this table replaces."""
+    package = graded_package(srv)
+    return MANUAL_TIERS[package].get(tool_name, "orchestrator") if package else None
