@@ -28,7 +28,7 @@ def browser(monkeypatch):
             state["url"] = arguments["url"]
         return f"- Page URL: {state['url']}\n- button \"Star\" [ref=e1]"
     monkeypatch.setattr(agent_browser, "run", run)
-    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: site())
+    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: agent_browser.Page(site(), "D1", state["url"]))
     monkeypatch.setattr(agent_browser, "available", lambda: True)
     return state
 

@@ -112,8 +112,8 @@ def in_a_job(monkeypatch):
 
 async def test_a_site_card_names_the_action_the_element_and_the_site(in_a_job, monkeypatch):
     from server.services import agent_browser
-    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: "https://shop.example")
-    await hands_tools.BrowserClickExecutor().execute({"element": "Buy now" + SLIPPED})
+    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: agent_browser.Page("https://shop.example", "D1"))
+    await hands_tools.BrowserClickExecutor().execute({"element": "Buy now" + SLIPPED, "ref": "e1"})
     [card] = in_a_job.calls
     assert card["kind"] == "site"
     assert card["title"] == ("Cliquer sur Buy now sur https://shop.example, puis continuer à agir sur ce site")

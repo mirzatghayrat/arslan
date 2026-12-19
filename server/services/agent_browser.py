@@ -16,7 +16,9 @@ public-only proxy (no localhost / LAN). Differences from the preview, on purpose
 One browser and one page serve every chat and job. So each look records which page
 that chat or job saw, and its next action is sent only while that page is still
 open (`_Worker._serve_one`, #1398). What this can't close: the page may still move
-by itself between that check and the action, a moment later.
+by itself after that check, while a click or a key press is on its way. While
+Playwright waits for an element it can't: a step names one by its number in the
+snapshot (`REF`), which finds nothing on another page.
 
 One dedicated task owns the MCP connection (the SDK's AnyIO scopes must be
 entered and left in the same task); calls are queued to it.
@@ -44,6 +46,13 @@ PLAYWRIGHT_TOOLS = {
     "click": "browser_click", "type": "browser_type", "select": "browser_select_option",
     "press": "browser_press_key",
 }
+#: All that reaches Playwright from the model's arguments, by action (`ref` as `target`). Its tools take more: 0.0.80's
+#: `slowly` types key by key into whatever page is open by then. Checked with scripts/check_browser_page.py's version.
+FIELDS = {"open": ("url",), "look": (), "back": (), "click": ("element", "ref"), "press": ("key",),
+          "type": ("element", "ref", "text", "submit"), "select": ("element", "ref", "values")}
+#: An element's number in a snapshot. It names an element of that document only, so on another page it finds nothing;
+#: Playwright reads any other `target` as a selector, and looks for it again on whatever page is open while it waits.
+REF = re.compile(r"(f[0-9]+)?e[0-9]+")
 TEXT_LIMIT = 16_000
 #: Playwright's own tool that runs code in its process (its "core" set: no capability is turned on for it). It never
 #: gets anything but PAGE_CODE, and the model has no tool that reaches it.
@@ -55,17 +64,25 @@ PAGE_TOOL = "browser_run_code_unsafe"
 #: The answer is thrown, not returned: a return makes Playwright wait for the page to settle first (measured: 0.5 to
 #: 6 s, not 2 ms), which the page could then move in. PAGE_MARK, which no error of Playwright's starts with, tells the
 #: answer from a real error. A page too busy to answer is given up on after 5 s; its session goes once it is free.
+#: The address is only for the step's line, cut to 300.
+#: What stays: for each question Playwright 0.0.80 keeps one listener (about 1.2 KB) until the tab closes or a dialog
+#: opens, because it removes it only when the code returns. Look again when Arslan moves to another Playwright (#1398).
 PAGE_MARK = "ARSLAN-PAGE "
 PAGE_CODE = """async page => {
   const session = await page.context().newCDPSession(page);
   try {
     const tree = await Promise.race([session.send("Page.getFrameTree"), page.waitForTimeout(5000)]);
-    const {url, securityOrigin, loaderId} = tree.frameTree.frame;
-    const origin = /^https?:/.test(url) ? securityOrigin : "";
-    throw "ARSLAN-PAGE " + JSON.stringify({origin, document: loaderId});
+    let said = "silent";
+    if (tree) {
+      const {url, securityOrigin, loaderId} = tree.frameTree.frame;
+      const web = /^https?:/.test(url);
+      said = JSON.stringify({origin: web ? securityOrigin : "", document: loaderId, address: web ? url.slice(0, 300) : ""});
+    }
+    throw "ARSLAN-PAGE " + said;
   } finally { session.detach().catch(() => {}); }
 }"""
 _SITE = re.compile(r"https?://[^\s/?#@\\]+")
+
 
 class BrowserUnavailable(RuntimeError):
     pass
@@ -75,9 +92,21 @@ class PageMoved(RuntimeError):
     """The page the chat or job last saw is no longer the one open, or that can't be told: the action was not sent."""
 
 
+class PageSilent(RuntimeError):
+    """The page didn't answer PAGE_CODE in time. `sent`: the step itself had been sent; only its look was not done."""
+    def __init__(self, *, sent: bool = False):
+        super().__init__("the page did not answer")
+        self.sent = sent
+
+
 class Page(NamedTuple):
     origin: str                  # as its card names it and its grant is stored: scheme, host and any port; "" for no site
     document: str
+    address: str = ""            # for a step's line only: never compared, never on a card
+
+
+#: What a look that worked records when the page couldn't be told: no document, so it matches none.
+UNREAD = Page("", "")
 
 
 def _fields(text: str, *names: str) -> tuple:
@@ -89,16 +118,20 @@ def _fields(text: str, *names: str) -> tuple:
 
 
 def read_page(reply) -> Page | None:
-    """PAGE_CODE's answer, or None for anything else (an open dialog, an error of Playwright's, any other shape)."""
+    """PAGE_CODE's answer, or None for anything else (an open dialog, an error of Playwright's, any other shape).
+    Raises PageSilent if it gave up on the page."""
     try:
         (part,) = reply.content
         failed, error = _fields(part.text, "isError", "error")
         if not reply.isError or failed is not True or part.text.count(PAGE_MARK) != 1 or not error.startswith(PAGE_MARK):
             return None
-        origin, document = _fields(error.removeprefix(PAGE_MARK), "origin", "document")
+        if error == PAGE_MARK + "silent":
+            raise PageSilent()
+        origin, document, address = _fields(error.removeprefix(PAGE_MARK), "origin", "document", "address")
         if type(origin) is not str or type(document) is not str or not document or (origin and not _SITE.fullmatch(origin)):
             return None
-        return Page(origin, document)
+        plain = address.isascii() and address.isprintable() and address.startswith(origin + "/")
+        return Page(origin, document, address if plain else origin)
     except (ValueError, TypeError, AttributeError, RecursionError):
         return None
 
@@ -174,7 +207,8 @@ class _Worker:
                                 # Never one of the model's steps.
                                 await client.call_tool("browser_navigate", {"url": "about:blank"})
                                 browser_proxy.seal(launch, first=True)
-                                self.tells_page = await self._page(client, launch) is not None
+                                with suppress(PageSilent):          # slow to start isn't unknown
+                                    self.tells_page = await self._page(client, launch) is not None
                                 proxy.serve(browser_proxy.read_root(pidfile))     # written before its exec
                                 ready.set_result(True)
                                 while True:
@@ -226,8 +260,8 @@ class _Worker:
                 future.set_exception(RuntimeError(text[:1500] or "browser action failed"))
             else:
                 future.set_result(text)                            # raises if its turn was stopped: nobody saw this look
-                if look and who is not None and page is not None:
-                    self.seen[who] = page
+                if look and who is not None:
+                    self.seen[who] = page or UNREAD
         except browser_proxy.SocketLeft as exc:
             if not future.done():
                 future.set_exception(BrowserUnavailable(f"stopped: {exc}"))
@@ -260,10 +294,9 @@ def offered(state: dict) -> bool:
     return bool(state["ready"] or state["reason"] == "setup_required")
 
 
-def last_seen(who: str | None) -> str | None:
-    """The site of the page this chat or job last saw; None if it must look first, or that page has no site."""
-    page = _worker.seen.get(who)
-    return page.origin or None if page else None
+def last_seen(who: str | None) -> Page | None:
+    """The page this chat or job last saw (UNREAD if it couldn't be told); None if it must look first."""
+    return _worker.seen.get(who)
 
 
 def tells_page() -> bool:
@@ -280,15 +313,16 @@ async def run(action: str, arguments: dict, *, who: str | None = None, on: str |
     named `target`, not `ref`. A second `browser_snapshot` call (no filename)
     returns the snapshot inline. `who` and `on`: `_Worker.call`'s."""
     tool = PLAYWRIGHT_TOOLS[action]
-    args = dict(arguments)
+    args = {name: arguments[name] for name in FIELDS[action] if name in arguments}
     if action == "open":
         validate_url(args["url"])
     if "ref" in args:
         args["target"] = args.pop("ref")
-    if action == "press":
-        args = {"key": args.get("key", "")}
     reply = "" if action == "look" else await _worker.call(tool, args, who=who, on=on)
-    snapshot = await _worker.call(PLAYWRIGHT_TOOLS["look"], {}, who=who)
+    try:
+        snapshot = await _worker.call(PLAYWRIGHT_TOOLS["look"], {}, who=who)
+    except PageSilent as exc:
+        raise PageSilent(sent=action != "look") from exc
     note = ""
     if reply and "### Error" in reply:
         note = reply[:1500] + "\n"

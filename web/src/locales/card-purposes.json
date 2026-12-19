@@ -87,6 +87,7 @@
    "mcpTool": "Use {{server}}’s {{tool}}?",
    "mcpDestructive": "Use {{server}}’s {{tool}}? It can delete or overwrite data there",
    "inputLeftOut": "Not shown here: {{count}} more characters that the Shortcut also gets",
+   "inputLeftOutOne": "Not shown here: {{count}} more character that the Shortcut also gets",
    "netConnect": "Let commands in this conversation connect to {{host}}?",
    "netAlways": "{{host}} and its subdomains, in every conversation, until you take it back in Settings"
   }
@@ -178,6 +179,7 @@
    "mcpTool": "使用 {{server}} 的 {{tool}}？",
    "mcpDestructive": "使用 {{server}} 的 {{tool}}？它可能删除或覆盖其中的数据",
    "inputLeftOut": "这里没有显示：还有 {{count}} 个字符，也会交给这个快捷指令",
+   "inputLeftOutOne": "这里没有显示：还有 {{count}} 个字符，也会交给这个快捷指令",
    "netConnect": "允许本对话中的命令连接 {{host}}？",
    "netAlways": "{{host}} 及其子域名，在所有对话里，直到你在设置中撤回"
   }
@@ -269,6 +271,7 @@
    "mcpTool": "{{server}} の {{tool}} を使いますか？",
    "mcpDestructive": "{{server}} の {{tool}} を使いますか？そこのデータを削除または上書きする可能性があります",
    "inputLeftOut": "ここに表示していない残り {{count}} 文字も、このショートカットに渡されます",
+   "inputLeftOutOne": "ここに表示していない残り {{count}} 文字も、このショートカットに渡されます",
    "netConnect": "この会話のコマンドが {{host}} に接続することを許可しますか？",
    "netAlways": "{{host}} とそのサブドメイン（すべての会話で、設定で取り消すまで）"
   }
@@ -360,6 +363,7 @@
    "mcpTool": "¿Usar {{tool}} de {{server}}?",
    "mcpDestructive": "¿Usar {{tool}} de {{server}}? Puede borrar o sobrescribir datos ahí",
    "inputLeftOut": "No se muestran aquí: {{count}} caracteres más que el atajo también recibe",
+   "inputLeftOutOne": "No se muestra aquí: {{count}} carácter más que el atajo también recibe",
    "netConnect": "¿Dejar que los comandos de esta conversación se conecten a {{host}}?",
    "netAlways": "{{host}} y sus subdominios, en todas las conversaciones, hasta que lo retires en Ajustes"
   }
@@ -451,6 +455,7 @@
    "mcpTool": "{{tool}} von {{server}} verwenden?",
    "mcpDestructive": "{{tool}} von {{server}} verwenden? Es kann dort Daten löschen oder überschreiben",
    "inputLeftOut": "Hier nicht gezeigt: {{count}} weitere Zeichen, die der Kurzbefehl auch bekommt",
+   "inputLeftOutOne": "Hier nicht gezeigt: {{count}} weiteres Zeichen, das der Kurzbefehl auch bekommt",
    "netConnect": "Befehlen in dieser Unterhaltung erlauben, sich mit {{host}} zu verbinden?",
    "netAlways": "{{host}} und seine Subdomains, in jedem Gespräch, bis du es in den Einstellungen zurücknimmst"
   }
@@ -542,6 +547,7 @@
    "mcpTool": "Utiliser {{tool}} de {{server}} ?",
    "mcpDestructive": "Utiliser {{tool}} de {{server}} ? Il peut supprimer ou écraser des données là-bas",
    "inputLeftOut": "Non affichés ici : {{count}} caractères de plus, que le raccourci reçoit aussi",
+   "inputLeftOutOne": "Non affiché ici : {{count}} caractère de plus, que le raccourci reçoit aussi",
    "netConnect": "Autoriser les commandes de cette conversation à se connecter à {{host}} ?",
    "netAlways": "{{host}} et ses sous-domaines, dans toutes les conversations, jusqu’à ce que tu le retires dans les Paramètres"
   }

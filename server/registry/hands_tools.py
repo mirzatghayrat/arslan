@@ -66,7 +66,7 @@ def _conversation_and_job() -> tuple[str | None, str | None]:
 NOT_EXECUTED = frozenset({
     # cards (`_no`) and checks in this file
     "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background", "page_changed",
-    "browser_version_unknown",
+    "browser_version_unknown", "page_silent",
     "bad_request", "no_such_file", "path_refused", "runs_code", "not_openable", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
     "too_long", "append_unreadable", "window_not_found",
     "empties_trash",                 # SMART-8: refused before any card
@@ -83,6 +83,7 @@ MAYBE_EXECUTED = frozenset({
     "unknown", "TIMEOUT", "submit_unsure", "takeover_paused", "takeover_resumed", "takeover_ended",
     "stopped_by_user", "busy", "helper_failed", "bad_output", "bad_reply", "refused", "batch_stopped",
     "menu_press_failed", "append_needs_set_value", "browser_unavailable",
+    "page_silent_after",
     # agent-desktop's error codes (hands_contract.HINTS), and its fallback
     "STALE_REF", "SNAPSHOT_NOT_FOUND", "AMBIGUOUS_TARGET", "ELEMENT_NOT_FOUND", "APP_NOT_FOUND",
     "WINDOW_NOT_FOUND", "PERM_DENIED", "POLICY_DENIED", "ACTION_NOT_SUPPORTED", "ACTION_FAILED",
@@ -320,7 +321,8 @@ class _BrowserTool:
         who = job_id or conversation_id              # whose last look an action is compared with
         if self.acts:
             if job_id is None:
-                where = agent_browser.last_seen(who) or "*"
+                seen = agent_browser.last_seen(who)
+                where = seen and seen.origin or "*"
                 if (refused := await _not_in_a_scheduled_run("site", where, f"Act on {where}?")) is not None:
                     return refused
             if self.action == "type" and _PASSWORD.search(str(args.get("element", ""))):
@@ -334,15 +336,26 @@ class _BrowserTool:
                                  "error": "Arslan doesn't recognise this version of its browser tool, so it does nothing "
                                           "on pages, to be safe. It can still read them. Looking again won't help: tell "
                                           "the user this, in their language."})
-            origin = agent_browser.last_seen(who)
-            if origin is None:
-                return _not_run({"ok": False, "external": False, "code": "no_page",
-                                 "error": "You haven't seen the page Arslan's browser is on now (a chat or background task may "
-                                          "have used it since your last look), or it isn't a website. Read it with "
-                                          "browser_look, or open one with browser_open, first."})
+            if "ref" in agent_browser.FIELDS[self.action] and not (
+                    isinstance(args.get("ref"), str) and agent_browser.REF.fullmatch(args["ref"])):
+                return _bad_request("Not done: `ref` must be the element's number from the latest page snapshot, like "
+                                    "e12, not a selector or its text. Find the element in the snapshot (browser_look "
+                                    "shows it again) and call this again with the number after ref=.")
+            seen = agent_browser.last_seen(who)
+            if seen is None or not seen.origin:
+                return _not_run({"ok": False, "external": False, "code": "no_page", "error": (
+                    "You haven't seen the page Arslan's browser is on now (a chat or background task may have used it "
+                    "since your last look). Read it with browser_look, or open one with browser_open, first."
+                    if seen is None else
+                    "When you last looked, Arslan couldn't tell which page this was, so it does nothing on it, to be "
+                    "safe. Read it again with browser_look, or open it again with browser_open."
+                    if seen == agent_browser.UNREAD else
+                    "The page you last looked at isn't a website (http or https), so Arslan does nothing on it. Open one "
+                    "with browser_open first.")})
+            origin = seen.origin
             summary = {"click": "click", "type": "type text", "select": "choose options",
                        "press": "press keys"}[self.action]
-            element = str(args.get("element") or args.get("key") or "")
+            element = str(args.get("key" if self.action == "press" else "element") or "")
             decision = await _decide(
                 "site", origin, _site_heading(await _language(), self.action, element, origin),
                 f"Arslan wants to {summary} on {origin} ({element})",
@@ -354,6 +367,14 @@ class _BrowserTool:
                 return stop
         try:
             text = await _run_setting_up_once(self.action, args, who=who, on=origin)
+        except agent_browser.PageSilent as exc:
+            if exc.sent:
+                return {"ok": False, "external": False, "code": "page_silent_after",
+                        "error": "This step was sent, but then the page didn't answer within 5 seconds, so it couldn't be "
+                                 "read. Don't repeat the step: look at the page with browser_look first."}
+            return _not_run({"ok": False, "external": False, "code": "page_silent",
+                             "error": "The page didn't answer within 5 seconds, so nothing was done, to be safe. It may "
+                                      "be busy: wait a moment, then try browser_look."})
         except agent_browser.PageMoved:
             return _not_run({"ok": False, "external": False, "code": "page_changed",
                              "error": f"Not done: the page you last saw on {origin} is no longer the one open in Arslan's "
@@ -369,8 +390,9 @@ class _BrowserTool:
             # The browser's own text (a page's URL, what it answered): framed like page content (S64-0c).
             return {"ok": False, "error": f"browser: {str(exc)[:400]}"}
         # Page content is untrusted external text: framed as such by the tool loop.
+        seen = agent_browser.last_seen(who)
         return {"ok": True, "external": True, "text": text,
-                "summary": f"{self.action} · {agent_browser.last_seen(who) or ''}"[:200]}
+                "summary": f"{self.action} · {seen.address if seen else ''}"}
 
 
 async def _run_setting_up_once(action: str, args: dict, *, who: str | None = None, on: str | None = None) -> str:
@@ -470,7 +492,8 @@ async def _input_shown(text: str) -> str:
     if len(text) <= 300:
         return text
     from server.services import card_purpose
-    left = card_purpose.heading("inputLeftOut", await _language(), count=f"{len(text) - 300}")
+    left = len(text) - 300
+    left = card_purpose.heading("inputLeftOut" if left > 1 else "inputLeftOutOne", await _language(), count=f"{left}")
     return f"{text[:300]}… ({left})"
 
 
