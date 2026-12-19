@@ -27,6 +27,7 @@ from sqlalchemy import update
 
 from server.db import session as db_session
 from server.db.models import MCPServer, Tool
+from server.mcp import pictures
 from server.mcp.session import CALL_TIMEOUT_S, NotStarted, is_dropped_error, manager
 from server.services.approvals import TIMEOUT_S as CARD_S
 
@@ -196,11 +197,14 @@ async def not_ready_for_key(tool_key: str) -> dict | None:
     return not_ready_result(srv)
 
 
+_NO_TEXT = "(no text content)"
+
+
 def _summarize_content(content, *, cap: int | None = _SUMMARY_CAP) -> str:
     """The tool's text blocks, joined; cut to `cap` (None: uncut — an error text is masked first)."""
-    parts = [t for t in (getattr(b, "text", None) for b in (content or [])) if t]
+    parts = [t for t in (getattr(b, "text", None) for b in (content or [])) if t and isinstance(t, str)]
     text = "\n".join(parts)
-    return (text if cap is None else text[:cap]) or "(no text content)"
+    return (text if cap is None else text[:cap]) or _NO_TEXT
 
 
 async def _persist_last_error(server_id: int, err: str | None) -> None:
@@ -218,8 +222,8 @@ async def _persist_last_error(server_id: int, err: str | None) -> None:
 
 class MCPProxyExecutor:
     # The tool loop's backstop. S1: a call may first wait on its card (approvals.TIMEOUT_S), as Hands'
-    # do; then 130 s, which CALL_BOUND_S ends first for a stuck call (0.1.61 §B1).
-    timeout_s = CARD_S + 130
+    # do; then 130 s, which CALL_BOUND_S ends first for a stuck call (0.1.61 §B1); then its pictures' reading.
+    timeout_s = CARD_S + 130 + pictures.MAX_PICTURES * pictures.READ_BOUND_S
 
     def __init__(self, server_id: int, external_name: str, *, key: str | None = None,
                  annotations: dict | None = None) -> None:
@@ -229,6 +233,14 @@ class MCPProxyExecutor:
         # The row's own key: names over 50 characters are hashed in it (mcp_tool_key).
         self.key = key or mcp_tool_key(server_id, external_name)
         self.annotations = annotations      # the hints the server declared (S1)
+
+    def _only_reads(self, srv: MCPServer) -> bool:
+        """Whether this tool is known to just read: the hints the gate goes by (`_approve`), or graded so by hand
+        (catalog.py). Never guessed from its name."""
+        from server.mcp.catalog import manual_tier
+        from server.mcp.discovery import destructive, read_only
+        return read_only(self.annotations) or (
+            not destructive(self.annotations) and manual_tier(srv.args, self.external_name) == "safe")
 
     async def _fail(self, err_text: str, prefix: str, server: dict) -> dict:
         from server.mcp.supervisor import mask_for
@@ -402,12 +414,17 @@ class MCPProxyExecutor:
             return await self._fail(f"MCP tool '{self.external_name}' failed: {exc}", prefix, server)
         supervisor.note_ok(self.server_id)
         content = getattr(result, "content", None)
+        seen = await pictures.read(content)       # an error's too: often a screenshot of what went wrong
         if getattr(result, "isError", False):
-            return await self._fail(_summarize_content(content, cap=None), prefix, server)
+            return {**await self._fail(_summarize_content(content, cap=None), prefix, server), **seen}
         text = _summarize_content(content)
+        if text == _NO_TEXT and seen:             # the window shows this line
+            text = f"({pictures.returned(content)}, no text)"
         if srv.last_error is not None:            # column reflects the LATEST state
             await _persist_last_error(self.server_id, None)
-        return {"ok": True, "summary": text}      # no external:False → wrap_external applies
+        if not seen and self._only_reads(srv) and pictures.says_saved(text):
+            seen = {"image_saved": True}          # recovery_hints says where that file may be
+        return {"ok": True, "summary": text, **seen}      # no external:False → wrap_external applies
 
 
 async def build_mcp_executor(tool_key: str):

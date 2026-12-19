@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from arslan.llm import param_heal, tool_names, trajectory
 from arslan.runtime_policy import bounded_history
 
-from server.orchestrator import turn_context
+from server.orchestrator import turn_context, untrusted
 from server.orchestrator.turn_state import ResolveTools
 from server.orchestrator.turn_stream import TextShown, _StepStream
 from server.orchestrator.untrusted import wrap_external
@@ -198,7 +198,11 @@ def _drop_resent(convo: list[dict]) -> int:
     return dropped
 
 
-async def _images_to_text(convo: list[dict], why: str = "this model cannot take images") -> int:
+_CANNOT = "this model cannot take images"
+_NOT_READ = "the current model doesn't read them"
+
+
+async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
     """Tier 2 (spec §4.4, server/services/ocr_fallback.py): every screenshot in this turn becomes
     the text macOS Vision reads off it, framed as untrusted like the window it came from. D4: so does every picture
     in a message's own content (pasted on this turn or an earlier one); one saved with its conversation is read once
@@ -246,8 +250,14 @@ async def _images_to_text(convo: list[dict], why: str = "this model cannot take 
             texts.append(text)
             read += 1
         body = "\n".join(t for t in texts if t) or "(no text could be read off it)"
-        message["content"] = (f"{message.get('content', '')}\n[screenshot of {label}: {why}; the text this Mac "
-                              f"read off it follows]\n{wrap_external(body)}")
+        said = f"screenshot of {label}: {why}; the text this Mac read off it follows"
+        if str(message.get("name") or "").startswith("mcp_"):
+            one = len(images) == 1
+            said = (f"the tool returned {len(images)} picture{'' if one else 's'} and "
+                    f"{_NOT_READ if why == _CANNOT else why}; the text this Mac read off {'it' if one else 'them'} "
+                    "follows")
+            untrusted.mark_external(body)     # NET-a: the sites its words name, as its text's were
+        message["content"] = f"{message.get('content', '')}\n[{said}]\n{wrap_external(body)}"
     return read
 
 
