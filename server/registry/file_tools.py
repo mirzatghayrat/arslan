@@ -648,24 +648,26 @@ def _as_written(text: str, found: _Encoding, rel: str) -> bytes:
                           "has, or convert the file to UTF-8 first (for example with iconv in run_command).") from None
 
 
-def _image_payload(data: bytes, kind: str) -> tuple[bytes, str, tuple[int, int], tuple[int, int], bool]:
-    """The image as it is sent (PNG, or JPEG over MAX_IMAGE_BYTES), its MIME type, its original and shown sizes, and
+def _image_payload(data: bytes, kind: str, *, max_pixels: int | None = None, max_bytes: int | None = None,
+                   ) -> tuple[bytes, str, tuple[int, int], tuple[int, int], bool]:
+    """The image as it is sent (PNG, or JPEG over `max_bytes`, MAX_IMAGE_BYTES unless a caller asks for less), its MIME type, its original and shown sizes, and
     whether only the first frame is in it."""
     from PIL import Image
 
     from server.services import ingest
     # One decode of the original (#1143 max review: a separate probe kept its canvas alive while the second was built).
-    png, multiple, original = ingest._vision_image(data, formats=(_PILLOW_FORMAT[kind],))
+    max_bytes = max_bytes or MAX_IMAGE_BYTES
+    png, multiple, original = ingest._vision_image(data, formats=(_PILLOW_FORMAT[kind],), max_pixels=max_pixels)
     with Image.open(io.BytesIO(png), formats=("PNG",)) as shown:
         size = shown.size
-        if len(png) <= MAX_IMAGE_BYTES:
+        if len(png) <= max_bytes:
             return png, "image/png", original, size, multiple
         flat = Image.new("RGB", shown.size, (255, 255, 255))
         flat.paste(shown, mask=shown.getchannel("A") if "A" in shown.getbands() else None)
     while True:
         buf = io.BytesIO()
         flat.save(buf, format="JPEG", quality=85)
-        if buf.tell() <= MAX_IMAGE_BYTES or min(flat.size) <= 64:
+        if buf.tell() <= max_bytes or min(flat.size) <= 64:
             return buf.getvalue(), "image/jpeg", original, flat.size, multiple
         flat = flat.resize((max(1, flat.width * 3 // 4), max(1, flat.height * 3 // 4)), Image.Resampling.LANCZOS)
 

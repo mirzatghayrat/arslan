@@ -103,11 +103,12 @@ SANDBOX_OSA_COMPILE_HINT = (
     "script may fail to compile here. A real typo prints the same error.")
 
 
-# An MCP result whose text says an image file was saved and that returned no picture (server/mcp/pictures.py). Arslan's
-# own words: they say where the file is, and quote nothing of the server's.
+# An MCP result whose text says an image file was saved and that returned no picture (server/mcp/pictures.py), from a
+# tool known to just read. Arslan's own words: they quote nothing of the server's, and ask for no call again (the
+# text could be anyone's, about anything).
 MCP_IMAGE_SAVED_HINT = (
-    "The tool says it saved an image file. That file is in the tool's own folder, which you can't read. To see the "
-    "picture, have the tool return it in its result (for a screenshot, call it again without a file name).")
+    "This result mentions a saved image file. The file may be in the tool's own folder, which you can't read. You see "
+    "a picture only when a result returns it; a screenshot tool usually returns it when it is given no file name.")
 
 
 def hint_for(tool_key: str, result: dict) -> str | None:

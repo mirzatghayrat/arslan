@@ -1190,7 +1190,9 @@ class TaskRuntime:
             self.reconciliation_required = self.reconciliation_required or effect != "read"
             raise
         succeeded = isinstance(result, dict) and bool(result.get("ok"))
-        self.trace.append({"tool": tool_key, "args": arguments, "result": result})
+        # Without a result's pictures, which would stay in memory as long as the task (the model gets them, not this).
+        kept = {k: v for k, v in result.items() if k != "images"} if isinstance(result, dict) else result
+        self.trace.append({"tool": tool_key, "args": arguments, "result": kept})
         refs = []
         if isinstance(result, dict):
             items = [result.get("artifact"), *(result.get("artifacts") or [])]

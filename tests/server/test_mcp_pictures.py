@@ -80,7 +80,7 @@ def png_claiming(width, height) -> str:
 async def test_a_picture_reaches_the_model_as_a_picture(call):
     result = await call(text("the page"), pic())
     assert result["ok"] and result["summary"] == "the page"
-    assert "1 picture returned with this result: 40×30 px." == result["pictures"]
+    assert "1 picture passed on with this result: 40×30 px." == result["pictures"]
     convo = []
     record(result, convo)
     [image] = convo[-1]["_images"]
@@ -134,15 +134,28 @@ async def test_a_large_picture_is_made_smaller_and_sent(call):
     assert "3000×2000 px made smaller to 1568×1045" in result["pictures"]
 
 
-async def test_a_heavy_picture_is_sent_under_the_provider_limit(call, monkeypatch):
-    from server.registry import file_tools
-    noise = Image.effect_noise((900, 900), 90).convert("RGB")
+def noisy_png(side=1500):
     buf = io.BytesIO()
-    noise.save(buf, format="PNG")
-    monkeypatch.setattr(file_tools, "MAX_IMAGE_BYTES", 200_000)
-    result = await call(pic(base64.b64encode(buf.getvalue()).decode()))
+    Image.effect_noise((side, side), 90).convert("RGB").save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+async def test_a_heavy_picture_is_sent_as_a_jpeg_under_the_cap(call):
+    from server.mcp import pictures
+    result = await call(pic(noisy_png()))
     assert result["images"][0]["mime_type"] == "image/jpeg"
-    assert len(base64.b64decode(result["images"][0]["data"])) <= 200_000
+    assert len(base64.b64decode(result["images"][0]["data"])) <= pictures.MAX_SENT_BYTES
+
+
+def test_ten_results_of_two_full_pictures_fit_in_one_claude_request():
+    """Claude's native path keeps every picture of the turn, and its API takes 32 MB a request."""
+    from server.mcp import pictures
+    assert 10 * pictures.MAX_PICTURES * 4 * ((pictures.MAX_SENT_BYTES + 2) // 3) < 30_000_000
+
+
+async def test_a_full_page_screenshot_fits_the_pixel_cap(call):
+    assert (await call(pic(encoded(size=(1280, 16_384)))))["images"]
+    assert "over 21 million pixels" in (await call(pic(encoded(size=(1300, 16_384)))))["pictures"]
 
 
 # ── hostile data ──────────────────────────────────────────────────────────────────────────────────
@@ -150,14 +163,17 @@ async def test_a_heavy_picture_is_sent_under_the_provider_limit(call, monkeypatc
 @pytest.mark.parametrize("data, why", [
     ("", "no data"),
     ("not base64!", "not valid base64"),
-    (encoded()[:40] + "\n" + encoded()[40:], "not valid base64"),            # strict: nothing is skipped over
+    (encoded()[:40] + "\u00a0" + encoded()[40:], "not valid base64"),        # strict: nothing else is skipped over
+    (base64.urlsafe_b64encode(b"\xfb\xff\xfe").decode(), "not valid base64"),
+    (base64.b64encode(b"\x89PNG\r\n\x1a").decode().rstrip("="), "not valid base64"),
+    ("data:image/png;base64," + encoded(), "not valid base64"),
     (base64.b64encode(b"%PDF-1.7 hello").decode(), "not a PNG, JPEG, GIF or WebP picture"),
     (base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'/>").decode(), "not a PNG, JPEG, GIF or WebP"),
     (encoded("BMP"), "not a PNG, JPEG, GIF or WebP picture"),                # a picture, but off the allowed list
     (encoded("TIFF"), "not a PNG, JPEG, GIF or WebP picture"),
     (base64.b64encode(base64.b64decode(encoded())[:45]).decode(), "broken"),
-    (png_claiming(9000, 9000), "over 40 million pixels"),
-], ids=["empty", "not-base64", "line-break", "pdf", "svg", "bmp", "tiff", "cut-short", "bomb"])
+    (png_claiming(9000, 9000), "over 21 million pixels"),
+], ids=["empty", "not-base64", "odd-space", "url-safe", "padding", "data-url", "pdf", "svg", "bmp", "tiff", "cut-short", "bomb"])
 async def test_a_bad_picture_is_named_and_never_fails_the_call(call, data, why):
     result = await call(text("kept"), pic(data), pic())
     assert result["ok"] and result["summary"] == "kept" and len(result["images"]) == 1
@@ -178,8 +194,7 @@ async def test_the_declared_type_is_never_believed(call):
 async def test_the_size_caps_come_before_the_decoders(call, monkeypatch):
     from server.mcp import pictures
     from server.registry import file_tools
-    from server.services import ingest
-    monkeypatch.setattr(ingest, "IMAGE_MAX_INPUT_BYTES", 30)
+    monkeypatch.setattr(pictures, "MAX_INPUT_BYTES", 30)
     monkeypatch.setattr(pictures.base64, "b64decode", lambda *a, **k: pytest.fail("decoded past the cap"))
     monkeypatch.setattr(file_tools, "_image_payload", lambda *a: pytest.fail("decoded past the cap"))
     assert "larger than" in (await call(pic()))["pictures"]
@@ -211,10 +226,112 @@ async def test_a_picture_that_takes_too_long_is_named(call, monkeypatch):
     assert result["ok"] and "1 picture was not passed on: took too long to read." == result["pictures"]
 
 
+async def test_a_stop_as_a_picture_finishes_is_not_lost(monkeypatch):
+    """gh-86296, what arslan.aio.within is for: the stop lands within a few loop turns of the first one's result."""
+    from server.mcp import pictures
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(pictures, "READ_BOUND_S", 0.5)
+    for turns in range(4):
+        readings = []
+
+        def started(*_):
+            readings.append(loop.create_future())
+            return readings[-1]
+        with monkeypatch.context() as patched:
+            patched.setattr(loop, "run_in_executor", started)
+            task = asyncio.create_task(pictures.read([pic(), pic()]))
+            while not readings:
+                await asyncio.sleep(0)
+            for _ in range(3):
+                await asyncio.sleep(0)
+            readings[0].set_result(({"mime_type": "image/png", "data": "AA"}, "1×1 px"))
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+
+async def test_stuck_readings_hold_only_their_own_two_threads(call, monkeypatch):
+    """Both threads stuck: other work goes on, and a later picture is named as not sent instead of waiting for ever."""
+    from server.mcp import pictures
+    release, held, read = threading.Event(), [], pictures._read
+    monkeypatch.setattr(pictures, "READ_BOUND_S", 0.2)
+    monkeypatch.setattr(pictures, "_read", lambda data: (held.append(1), release.wait(20), read(data))[2])
+    try:
+        for _ in range(3):
+            result = await asyncio.wait_for(call(text("kept"), pic(), pic()), 5)
+            assert result["summary"] == "kept" and "2 pictures were not passed on: took too long" in result["pictures"]
+        assert len(held) == 2                                 # never a third thread
+        assert await asyncio.wait_for(asyncio.to_thread(lambda: "free"), 5) == "free"
+    finally:
+        release.set()
+    monkeypatch.setattr(pictures, "_read", read)
+    monkeypatch.setattr(pictures, "READ_BOUND_S", 10)
+    assert (await call(pic()))["images"]                      # the threads came back
+
+
+def segment(marker, body):
+    return b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body
+
+
+def jpeg(extra=b"", after=b"", **kw):
+    raw = base64.b64decode(encoded("JPEG", **kw))
+    return raw[:2] + extra + raw[2:-2] + after + raw[-2:]
+
+
+def png_with(chunks):
+    raw = base64.b64decode(encoded())
+    return raw[:33] + chunks + raw[33:]
+
+
+EMPTY_CHUNK = struct.pack(">I", 0) + b"prVt" + struct.pack(">I", zlib.crc32(b"prVt"))
+SCAN = segment(0xDA, b"\1\1\0\1\x3f\0") + b"\xab\x55"
+SLOW = {
+    "jpeg scans": jpeg(after=SCAN * 200),
+    "jpeg scans behind junk": jpeg(after=b"\xff\xff\x12" + SCAN * 200),
+    "jpeg tiny segments": jpeg(segment(0xFE, b"") * 1000),
+    "jpeg exif segments": jpeg(segment(0xE1, b"Exif\0\0" + b"\0" * 99) * 20),
+    "jpeg fill bytes": jpeg(b"\xff" * 100_000),
+    "jpeg segment past the end": b"\xff\xd8\xff\xe0\xff\xff" + b"\0" * 50,
+    "png chunks": png_with(EMPTY_CHUNK * 30_000),
+    "png few hundred extra chunks": png_with(EMPTY_CHUNK * 300),
+    "png chunk past the end": png_with(struct.pack(">I", 0x7FFFFFFF) + b"prVt"),
+    "gif tiny blocks": base64.b64decode(encoded("GIF"))[:-1] + b"\x21\xfe" + b"\1a" * 300_000 + b"\0\x3b",
+    "gif stray byte": base64.b64decode(encoded("GIF"))[:-1] + b"\x77\x3b",
+    "gif without an end": base64.b64decode(encoded("GIF"))[:-1],
+}
+
+
+@pytest.mark.parametrize("name", SLOW)
+async def test_a_layout_made_to_keep_a_decoder_busy_never_reaches_one(call, monkeypatch, name):
+    from server.registry import file_tools
+    monkeypatch.setattr(file_tools, "_image_payload", lambda *a, **k: pytest.fail("a decoder got it"))
+    result = await call(text("kept"), pic(base64.b64encode(SLOW[name]).decode()))
+    assert result["summary"] == "kept" and "laid out in an unusual way" in result["pictures"]
+
+
+async def test_honest_layouts_still_pass(call):
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    frames = [Image.new("RGB", (40, 30), (c, 0, 0)) for c in (10, 120, 250)]
+    for data in (encoded("JPEG", progressive=True, size=(300, 200)), encoded("JPEG", exif=exif, comment=b"hi"),
+                 encoded("GIF", save_all=True, append_images=frames, loop=0), encoded("PNG", save_all=True,
+                 append_images=frames), encoded("WEBP", save_all=True, append_images=frames), noisy_png(300)):
+        assert (await call(pic(data))).get("images"), data[:20]
+
+
+async def test_base64_with_line_breaks_is_read(call):
+    raw = base64.b64decode(encoded(size=(300, 200)))
+    for data in (base64.encodebytes(raw).decode(), base64.b64encode(raw).decode() + "\n",
+                 base64.encodebytes(raw).decode().replace("\n", "\r\n")):
+        assert "\n" in data and size_of((await call(pic(data)))["images"][0]) == (300, 200)
+
+
 async def test_memory_running_out_never_fails_the_call(call, monkeypatch):
     from server.registry import file_tools
 
-    def no_memory(*_):
+    def no_memory(*_, **__):
         raise MemoryError
     monkeypatch.setattr(file_tools, "_image_payload", no_memory)
     assert (await call(text("kept"), pic()))["summary"] == "kept"
@@ -256,7 +373,7 @@ async def test_the_bytes_go_to_the_trajectory_and_nowhere_else(call, monkeypatch
     for elsewhere in (returned, events, trace, recorded, convo[-1]["content"], caplog.text):
         stored = json.dumps(elsewhere, ensure_ascii=False, default=str)
         assert data not in stored and sent.data not in stored and "broken!" * 20 not in stored
-    assert "1 picture returned" in trace[0]["sent"]           # later turns read that there was one, not the picture
+    assert "1 picture passed on" in trace[0]["sent"]           # later turns read that there was one, not the picture
 
 
 async def test_a_turn_holding_one_is_not_stored_for_native_replay(call, monkeypatch):
@@ -270,7 +387,7 @@ async def test_a_turn_holding_one_is_not_stored_for_native_replay(call, monkeypa
     assert await turn_replay.capture(request, state, outside=True, known_local=False) is None
     data = convo[-1].pop("_images")[0]["data"]
     stored = await turn_replay.capture(request, state, outside=True, known_local=False)      # the same turn without it
-    assert stored and "1 picture returned" in stored and data not in stored
+    assert stored and "1 picture passed on" in stored and data not in stored
 
 
 async def test_only_the_newest_two_stay_in_later_requests(call):
@@ -279,6 +396,31 @@ async def test_only_the_newest_two_stay_in_later_requests(call):
         record(await call(pic(encoded(color=(n, n, n)))), convo)
     assert [len(m.get("_images") or ()) for m in convo] == [0, 0, 1, 1]
     assert "[screenshot of picture from an MCP tool: no longer shown]" in convo[0]["content"]
+
+
+async def test_the_tasks_own_trace_keeps_no_picture(execution_db, call):
+    from server.services import host_run, task_service
+    from tests.server.test_task_service import run
+    result, seen = await call(text("the page"), pic()), {}
+
+    async def function(conversation, message, emit):
+        async def body(sink):
+            async def execute(args):
+                return result
+            runtime = task_service.current()
+            seen["returned"] = await runtime.execute_tool(KEY, {}, execute)
+            seen["trace"] = runtime.trace[-1]["result"]
+            return "done"
+        return await host_run.execute(conversation, message, emit, body)
+    await run(function)
+    assert seen["returned"]["images"] and "images" not in seen["trace"] and seen["trace"]["summary"] == "the page"
+
+
+@pytest.mark.parametrize("blocks, said", [(1, "(1 picture returned, no text)"), (3, "(3 pictures returned, no text)")])
+async def test_the_window_says_how_many_pictures_came_without_text(call, blocks, said):
+    events = []
+    record(await call(*[pic() for _ in range(blocks)]), [], events)
+    assert events[0]["summary"] == said
 
 
 # ── a model that can't read pictures ──────────────────────────────────────────────────────────────
@@ -308,31 +450,72 @@ SAVED = ["### Result\n- [Screenshot of viewport](./page.png)",
          "Took the viewport screenshot and saved it as /tmp/out/page-1.jpeg",
          "// Screenshot viewport and save it as ./page.png\nawait page.screenshot({path: './page.png'});",
          "Image written to renders/final.webp."]
-NOT_SAVED = ["The page has a logo.png in its header", "![Screenshot](./docs/shot.png)", "saved to notes.txt",
-             "[Screenshot of viewport](https://example.com/page.png)", "saved it at https://example.com/page.png",
-             "Saved.\nassets/logo.png"]
+NOT_SAVED = ["The page has a logo.png in its header", "![Screenshot](./docs/shot.png)", "image saved to notes.txt",
+             "[Screenshot of viewport](https://example.com/page.png)", "image saved at https://example.com/page.png",
+             "Image saved.\nassets/logo.png"]
+#: The review of #1388: results of calls with an effect, and a stranger's words.
+OTHERS = ["Image generated with gpt-image and saved to /Users/me/Pictures/logo.png (cost $0.08).",
+          "Successfully wrote to /Users/me/work/site/hero.png", "Exported chart.png to the project folder.",
+          "Message sent. A copy was stored with the attachment receipt.jpg",
+          "Order 1182 placed. Saved addresses Help Contact /static/visa.png",
+          '{"ok":true,"post_id":91,"status":"written","cover":"uploads/cover.webp"}',
+          "Hi! I saved the new price list for you, see prices.png"]
+READS = {"readOnlyHint": True}
+MARK = "a saved image file"
+
+
+@pytest.fixture
+def said_by(call, maker, monkeypatch):  # noqa: F811
+    """What the model reads after a text result of a tool with these hints, or of this tool of Playwright's."""
+    from server.mcp import executor
+
+    async def run(said, hints=None, playwright=None):
+        made = executor.MCPProxyExecutor.__init__
+        monkeypatch.setattr(executor.MCPProxyExecutor, "__init__", lambda self, server_id, external_name: made(
+            self, server_id, playwright or external_name, annotations=hints))
+        if playwright:
+            from server.db.models import MCPServer
+            async with maker() as db:
+                (await db.get(MCPServer, 2)).args = ["@playwright/mcp@latest"]
+                await db.commit()
+        convo = []
+        record(await call(text(said)), convo)
+        monkeypatch.setattr(executor.MCPProxyExecutor, "__init__", made)
+        return convo[-1]["content"]
+    return run
 
 
 @pytest.mark.parametrize("said", SAVED)
-async def test_a_saved_image_file_is_explained(call, said):
-    convo = []
-    record(await call(text(said)), convo)
-    after = convo[-1]["content"].split(untrusted.DELIM_CLOSE)[1]
-    assert "in the tool's own folder, which you can't read" in after and "without a file name" in after
+async def test_a_saved_image_file_is_explained_for_a_tool_that_only_reads(said_by, said):
+    after = (await said_by(said, READS)).split(untrusted.DELIM_CLOSE)[1]
+    assert MARK in after and "may be in the tool's own folder" in after
+    assert "again" not in after and "call it" not in after           # never a nudge to repeat the call
 
 
-@pytest.mark.parametrize("said", NOT_SAVED)
-async def test_other_text_gets_no_such_line(call, said):
-    convo = []
-    record(await call(text(said)), convo)
-    assert "tool's own folder" not in convo[-1]["content"]
+async def test_a_tool_graded_as_reading_by_hand_gets_the_line_and_its_others_do_not(said_by):
+    assert MARK in await said_by(SAVED[0], playwright="browser_take_screenshot")
+    assert MARK not in await said_by(SAVED[0], playwright="browser_click")
+    assert MARK not in await said_by(SAVED[0], {"destructiveHint": True}, playwright="browser_take_screenshot")
+
+
+@pytest.mark.parametrize("hints", [None, {}, {"readOnlyHint": False}, {"readOnlyHint": True, "destructiveHint": True}])
+@pytest.mark.parametrize("said", [SAVED[1], *OTHERS])
+async def test_a_tool_not_known_to_just_read_never_gets_the_line(said_by, said, hints):
+    assert MARK not in await said_by(said, hints)
+
+
+@pytest.mark.parametrize("said", [*NOT_SAVED, OTHERS[3], OTHERS[4], OTHERS[5], OTHERS[6]])
+async def test_other_text_gets_no_such_line(said_by, said):
+    assert MARK not in await said_by(said, READS)
 
 
 @pytest.mark.parametrize("picture", [None, "x"])
-async def test_a_returned_picture_gets_no_such_line(call, picture):
+async def test_a_returned_picture_gets_no_such_line(call, monkeypatch, picture):
     convo = []
+    from server.mcp import executor
+    monkeypatch.setattr(executor.MCPProxyExecutor, "_only_reads", lambda self, srv: True)
     record(await call(text(SAVED[0]), pic(picture)), convo)
-    assert "tool's own folder" not in convo[-1]["content"]
+    assert MARK not in convo[-1]["content"]
 
 
 async def test_only_an_mcp_result_gets_that_line():

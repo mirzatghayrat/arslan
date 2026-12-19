@@ -381,10 +381,12 @@ def _vision_png(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[by
     return png, multiple
 
 
-def _vision_image(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[bytes, bool, tuple[int, int]]:
+def _vision_image(data: bytes, formats: tuple[str, ...] | None = None, *,
+                  max_pixels: int | None = None) -> tuple[bytes, bool, tuple[int, int]]:
     """Decode actual bytes, not the filename/MIME claim, into bounded PNG; with whether there is more than one frame
     and the original's size (read_file says it, #1143: no second probe of the original). `formats` pins the decoders
     Pillow may try (read_file passes the one its sniff found, #1135); None tries every one, as attachments do.
+    `max_pixels`: a caller's own cap, under IMAGE_MAX_PIXELS (an MCP tool's pictures).
 
     Missing host codecs (notably HEIC) fail before adapter construction. This
     does not change the model-refusal-only OCR fallback. Byte and pixel limits
@@ -394,10 +396,11 @@ def _vision_image(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[
 
     if not data or len(data) > IMAGE_MAX_INPUT_BYTES:
         raise ValueError("image input byte limit exceeded or empty input")
+    max_pixels = min(max_pixels or IMAGE_MAX_PIXELS, IMAGE_MAX_PIXELS)
     _gif_frame0(data)
     with Image.open(io.BytesIO(data), formats=formats) as original:
         size = original.size
-        if original.width * original.height > IMAGE_MAX_PIXELS:
+        if original.width * original.height > max_pixels:
             raise ValueError("image input pixel limit exceeded")
         # Whether there is a second frame, without building it: seek(1) built a GIF's disposal canvas at the frame's
         # own extent (about +677 MB for a crafted one) before any cap, and a frame that widened the canvas kept it
@@ -405,7 +408,7 @@ def _vision_image(data: bytes, formats: tuple[str, ...] | None = None) -> tuple[
         multiple = bool(getattr(original, "is_animated", False))
         # Unreachable now that nothing seeks (is_animated doesn't change the size); kept as belt and braces, in case
         # a plugin's is_animated ever does (#1143 max review).
-        if original.width * original.height > IMAGE_MAX_PIXELS:
+        if original.width * original.height > max_pixels:
             raise ValueError("image input pixel limit exceeded")
         with ImageOps.exif_transpose(original) as oriented:
             oriented.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE), Image.Resampling.LANCZOS)
