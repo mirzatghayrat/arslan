@@ -63,6 +63,7 @@ describe("Remembered answers lists each kind in its own words", () => {
     grant("schedule"),
     grant("mcp_tool", { target: "mcp_7__create_issue", name: "create_issue", server: "GitHub" }),
     grant("mcp_tool", { target: "mcp_8__send", name: "send", server: "", server_gone: true }),
+    grant("destructive", { target: "mcp_server:7:2026-12-19T00:00:00", name: "", server: "GitHub" }),
     grant("app", { target: "com.apple.Notes", name: "备忘录" }),
     grant("site", { target: "https://example.com", name: "https://example.com" }),
     grant("shortcut", { target: "每日记录", name: "每日记录" }),
@@ -85,6 +86,7 @@ describe("Remembered answers lists each kind in its own words", () => {
       schedule: "这段对话里可以新建定时任务，不再问",
       site: "这段对话里可以在 https://example.com 上点击、输入",
       shortcut: "这段对话里可以运行快捷指令「每日记录」",
+      destructive: "这段对话里可以用「GitHub」所有可能删除或改动东西、或没说明会不会的工具，包括还没用过的，参数不限",
     };
     for (const [what, text] of Object.entries(words)) expect(sentence(rowOf(what)[0]), what).toBe(text);
     expect(rowOf("mcp_tool").map(sentence)).toEqual([

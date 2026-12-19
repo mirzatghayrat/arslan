@@ -5,9 +5,11 @@ and before standing answers, only where someone can be asked; the hard rules (`h
 mode; a sub-session never widens; "Ask only when risky" runs as "Ask every step" in three cases."""
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 import sqlalchemy as sa
 
 from server.db import session as db_session
@@ -46,6 +48,27 @@ def _fresh(execution_db, monkeypatch, tmp_path):
     yield
 
 
+#: The request the executor builds for a tool its server marks destructive: taken from `_approve`, never written here (a
+#: hand-made one without its flags once said Full access answers this card, when the app always asked).
+_DESTRUCTIVE: list[Request] = []
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _the_executors_destructive_request(_fresh):
+    from server.db.models import MCPServer
+    from server.mcp.executor import MCPProxyExecutor
+    _DESTRUCTIVE.clear()
+
+    async def seen(req, ctx):
+        _DESTRUCTIVE.append(req)
+        return permissions.Decision(False, "user")
+    srv = MCPServer(id=1, label="db", command="x", args=[], created_at=datetime(2026, 12, 19))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(permissions, "decide", seen)
+        await MCPProxyExecutor(1, "drop", annotations={"destructiveHint": True})._approve(srv, {"table": "t"})
+    assert [r.kind for r in _DESTRUCTIVE] == ["destructive"]
+
+
 async def _set(conversation_id: str, mode: str | None, *, parent: str | None = None) -> None:
     async with db_session.AsyncSessionLocal() as db:
         row = await db.get(ConversationContext, conversation_id) or ConversationContext(id=conversation_id)
@@ -75,7 +98,7 @@ def _requests(work: Path) -> dict[str, Request]:
         "app": r("app", "com.apple.Notes"),
         "mcp_tool": r("mcp_tool", "mcp_1__read"),
         "schedule": r("schedule"),
-        "destructive": r("destructive", "mcp_1__drop"),
+        "destructive": _DESTRUCTIVE[0],
         "command": r("command", "unsandboxed:*", "ls"),
         "command_rule": r("command", "rules:git-push", "git push"),
         "outside": r("outside", "*", "cp a.txt ~/Desktop/a.txt"),
@@ -98,7 +121,7 @@ def _requests(work: Path) -> dict[str, Request]:
 
 # What full access answers without a card; everything else in the table still asks there. #1266 row 4: a command's
 # layer ② card and an outside card with a layer ② rule too; a write that runs later still asks.
-_FULL_ACCESS_ANSWERS = {"workspace_write", "app", "mcp_tool", "schedule", "destructive", "command", "outside",
+_FULL_ACCESS_ANSWERS = {"workspace_write", "app", "mcp_tool", "schedule", "command", "outside",
                         "command_rule", "outside_rule"}
 _ANSWERED = {"plan": set(), "ask": set(), "ask_risky": {"workspace_write"}, "full_access": _FULL_ACCESS_ANSWERS}
 
@@ -115,10 +138,17 @@ async def test_each_mode_answers_exactly_its_kinds_and_every_other_card_still_as
         assert decision.allowed is answered and (decision.by == "mode") is answered, (mode, name)
 
 
-#: #893 review 5: exactly the user's list (2026-11-14): a schedule, an MCP tool (a destructive one too), an app, and a
-#: command with no layer ② rule (in the sandbox or leaving it), plus "Ask only when risky"'s edit in the work folder.
+def test_the_executors_destructive_request_is_held_from_every_mode_twice():
+    """By its own flag and by Full access's list, so losing either one alone still asks."""
+    from server.services import hard_rules
+    assert _DESTRUCTIVE[0].user_only is True and hard_rules.never_auto(_DESTRUCTIVE[0])
+    assert "destructive" not in permissions._FULL_ACCESS_KINDS
+
+
+#: #893 review 5: the user's list (2026-11-14): a schedule, an MCP tool (not a destructive one: since the user's decision
+#: of 2026-12-19 it asks once per server in each conversation), an app, and a command with no layer ② rule (in the sandbox or leaving it), plus "Ask only when risky"'s edit in the work folder.
 #: Written out, not derived: `folder` and `screen` are not on it.
-_FULL_ACCESS_KINDS = {"schedule", "mcp_tool", "destructive", "app", "command", "outside", "workspace_write"}
+_FULL_ACCESS_KINDS = {"schedule", "mcp_tool", "app", "command", "outside", "workspace_write"}
 
 
 @pytest.mark.parametrize("kind", sorted(permissions.KINDS))
@@ -129,6 +159,8 @@ async def test_full_access_answers_exactly_the_users_list_over_every_kind(kind, 
         req = _outside("ls")
     elif kind == "workspace_write":
         req = Request(kind=kind, target=str(work), title="t", detail="notes.txt")
+    elif kind == "destructive":
+        req = _DESTRUCTIVE[0]
     else:
         req = Request(kind=kind, target="x", title="t", detail="ls")
     asker = Asker()

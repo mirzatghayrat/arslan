@@ -52,7 +52,7 @@ def suggested_tier_for(srv, tool_name: str) -> str:
     """
     from server.mcp.catalog import manual_tier
 
-    return manual_tier(getattr(srv, "args", None), tool_name) or suggest_tier(tool_name)
+    return manual_tier(srv, tool_name) or suggest_tier(tool_name)
 
 
 def mcp_tool_key(server_id: int, name: str) -> str:
@@ -63,6 +63,12 @@ def mcp_tool_key(server_id: int, name: str) -> str:
     digest = hashlib.sha1(name.encode()).hexdigest()[:8]
     prefix = f"mcp_{server_id}__"
     return (prefix + name)[: 50 - 9] + "_" + digest     # keep prefix + 8-char hash, fits 50
+
+
+def mcp_server_key(srv) -> str:
+    """One added server, for a yes that covers its tools: its number and when it was added. Never its name, which is
+    shown text; and the number alone isn't enough, since a server added later can get a removed one's (no AUTOINCREMENT)."""
+    return f"mcp_server:{srv.id}:{srv.created_at.isoformat() if srv.created_at else ''}"
 
 
 def runtime_dict(srv) -> dict:
@@ -207,13 +213,14 @@ def _hidden(value) -> int:
                or untrusted._NAME_INVISIBLE.fullmatch(ch))
 
 
-def _loosens(old_hints: dict | None, new_hints: dict | None) -> list[str]:
+def _loosens(old_hints: dict | None, new_hints: dict | None, *, added: bool = False) -> list[str]:
     """What a change does to the approval of a call (S1, #577 review F2): a tool now read-only runs with no card,
-    and one that no longer says it may destroy something loses that card's warning."""
+    and one that was asked about as able to delete or change things (`destructive`, so one that said nothing too) and
+    now says it isn't loses that card. `old_hints` is None for a tool just added: it had no card to lose."""
     out = []
     if read_only(new_hints) and not read_only(old_hints):
         out.append("read_only_added")
-    if destructive(old_hints) and not destructive(new_hints):
+    if not added and destructive(old_hints) and not destructive(new_hints):
         out.append("destructive_dropped")
     return out
 
@@ -281,7 +288,7 @@ async def _check_pin(db, server_id: int, tools: list, rows_by_name: dict, *, com
     for n in (changes["changed"] + changes["added"])[:REVIEW_TOOLS_MAX]:
         now, row = _reviewed(by_name[n]), rows_by_name.get(n)
         text = json.dumps(now, ensure_ascii=False)
-        entry = {"name": n, "loosens": _loosens(row.annotations if row else None, now["hints"]),
+        entry = {"name": n, "loosens": _loosens(row.annotations if row else None, now["hints"], added=row is None),
                  "hidden": _hidden(now)}
         if len(text) > REVIEW_TOOL_CHARS_MAX:
             entry["too_long"], reviewable = True, False
@@ -309,11 +316,22 @@ def read_only(hints: dict | None) -> bool:
 
 
 def destructive(hints: dict | None) -> bool:
-    """S1: the server says this tool may destroy something (`destructiveHint`). Saying it only reads as
-    well contradicts that, and the safer reading wins (⓪Plan's review): it costs an honest server
-    nothing. A tool with no hints is not destructive here, unlike the MCP spec's default: it gets the
-    ordinary card (⓪Plan, Q5). K9 and S5 reuse these two."""
-    return bool(hints) and hints.get("destructiveHint") is True
+    """Whether a tool counts as one that may delete or change things, going by its hints alone: unless the server says
+    it only reads (`read_only`) or says `destructiveHint: false`. Only real booleans count, so a tool that says nothing,
+    or something else, is one: the MCP spec's own defaults (readOnlyHint false, destructiveHint true), and the owner's
+    decision of 2026-12-19 (until then a tool with no hints got the ordinary card: ⓪Plan, Q5). The hints are the
+    server's word: one that wrongly calls a tool read-only or harmless isn't caught here."""
+    return not read_only(hints) and (hints or {}).get("destructiveHint") is not False
+
+
+def may_destroy(srv, tool_name: str, hints: dict | None) -> bool:
+    """`destructive`, for one tool of one server, as the approval card goes by it: a tool Arslan graded "safe" by hand
+    (`catalog.manual_tier`, for the very package that was graded) isn't one while its server says nothing about it; a
+    server that says it may destroy something is taken at its word."""
+    if hints and hints.get("destructiveHint") is True:
+        return True
+    from server.mcp.catalog import manual_tier
+    return destructive(hints) and manual_tier(srv, tool_name) != "safe"
 
 
 def tool_hints(tool) -> dict | None:

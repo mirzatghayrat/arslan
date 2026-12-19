@@ -85,7 +85,7 @@
    "scriptRisky": "Control {{apps}} with an AppleScript that may delete, send or run commands, outside the sandbox",
    "scriptRiskyNoApp": "Run an AppleScript that may delete, send or run commands, outside the sandbox",
    "mcpTool": "Use {{server}}’s {{tool}}?",
-   "mcpDestructive": "Use {{server}}’s {{tool}}? It can delete or overwrite data there",
+   "mcpDestructive": "Use {{server}}’s {{tool}}? It may delete or overwrite data there",
    "inputLeftOut": "Not shown here: {{count}} more characters that the Shortcut also gets",
    "inputLeftOutOne": "Not shown here: {{count}} more character that the Shortcut also gets",
    "netConnect": "Let commands in this conversation connect to {{host}}?",

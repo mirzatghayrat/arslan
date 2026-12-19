@@ -476,7 +476,8 @@ def said_by(call, maker, monkeypatch):  # noqa: F811
         if playwright:
             from server.db.models import MCPServer
             async with maker() as db:
-                (await db.get(MCPServer, 2)).args = ["@playwright/mcp@latest"]
+                srv = await db.get(MCPServer, 2)
+                srv.command, srv.args = "npx", ["@playwright/mcp@latest"]
                 await db.commit()
         convo = []
         record(await call(text(said)), convo)

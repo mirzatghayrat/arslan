@@ -12,6 +12,9 @@ export interface CardLook {
   look: "float" | "step"; keys: boolean; callId?: string; tag?: string;
   /** The ticked "how long" row's words, told as they change: a yes records them for its folded row (D6). */
   noteScope?: (words: string) => void;
+  /** The "how long" choices drawn on the card now (none when it draws no rows): a yes goes out with a scope longer than
+   *  this time only if it was among them (`sentScope`). */
+  noteDrawn?: (options: string[]) => void;
   /** The card's title as drawn, told after each render, for the same row. */
   noteTitle?: (title: string) => void;
   /** Whether the card is wholly on screen now, and the way to bring it there (P1: a key never answers a card not fully seen). */
