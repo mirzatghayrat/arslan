@@ -286,7 +286,7 @@ def test_an_empty_reply_twice_is_asked_twice_then_says_so_with_no_salvage(make_c
     assert len(p.bodies) == 4 and all(b.get("tools") for b in p.bodies)        # 2 repeats, unchanged, no third request
     assert all("output_config" not in b for b in p.bodies)
     stored = [c for _i, role, c in rows(client, "cut-5b") if role == "arslan"][-1]
-    assert "empty reply" in stored and ASK[:30] not in stored and "no setting" not in stored
+    assert "came back empty" in stored and ASK[:30] not in stored and "no setting" not in stored
 
 
 def test_the_guard_flags_a_request_without_the_history_and_the_named_calls_exist():
@@ -538,7 +538,7 @@ def test_a_reply_that_filled_the_context_window_runs_no_call_and_is_not_asked_ag
     send(client, "cut-10", ASK)
     assert write.ran == [] and len(p.bodies) == 1
     stored = [c for _i, role, c in rows(client, "cut-10") if role == "arslan"][-1]
-    assert "too long for this model" in stored and "Reply “continue”" not in stored
+    assert "too long for this model" in stored and "Reply “continue”" in stored
 
 
 def test_a_refusal_is_not_repeated_and_the_user_is_told_the_model_declined(make_client, world):
@@ -596,3 +596,37 @@ def test_a_continuation_that_holds_a_call_is_dropped_and_the_answer_is_not_finis
     assert write.ran == []
     stored = [c for _i, role, c in rows(client, "cut-14") if role == "arslan"][-1]
     assert stored.startswith("第一段") and "not finished" in stored
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_an_empty_reply_that_filled_the_window_is_not_asked_again(make_client, world, streamed):
+    wire, *_ = world
+    full = {"role": "assistant", "stop_reason": "model_context_window_exceeded",
+            "usage": {"input_tokens": 190000, "output_tokens": 0}, "content": []}
+    p = wire([full, text_reply("never", out=5)], streamed)
+    client = make_client()
+    send(client, "cut-15", ASK)
+    assert len(p.bodies) == 1
+    stored = [c for _i, role, c in rows(client, "cut-15") if role == "arslan"][-1]
+    assert "too long for this model" in stored and "Reply “continue”" in stored
+
+
+def test_a_streamed_half_call_cut_by_the_window_never_runs(make_client, world):
+    wire, read, write = world
+    half = tool_reply("fixture_write", {"tag": "half", "content": "hal"}, "w2", partial='{"tag": "half", "content": "hal')
+    half["stop_reason"] = "model_context_window_exceeded"
+    p = wire([half, text_reply("never", out=5)], True)
+    client = make_client()
+    send(client, "cut-16", ASK)
+    assert write.ran == [] and len(p.bodies) == 1
+
+
+def test_the_lower_effort_is_on_the_repeat_alone(make_client, world):
+    wire, read, write = world
+    p = wire([text_reply(PLAN), cut_reply(), tool_reply("fixture_read", {"tag": "a"}, "c1"),
+              text_reply("Done.", out=10)], False)
+    client = make_client()
+    send(client, "cut-17", ASK)
+    send(client, "cut-17", "继续")
+    efforts = [b.get("output_config") for b in p.bodies]
+    assert efforts == [None, None, {"effort": "low"}, None]          # the step after the repeat is back to the default

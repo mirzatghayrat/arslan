@@ -13,7 +13,7 @@ import json
 
 from arslan.llm import trajectory
 
-from server.orchestrator import turn_replay
+from server.orchestrator import answer_salvage, turn_replay
 
 from server.orchestrator.answer_guards import _embeds_protocol, _is_deferral_stub, _stands, _unverified_claim
 from server.orchestrator.answer_salvage import (
@@ -55,6 +55,18 @@ def _why(resp, tool_calls) -> str:
     return {"context_length": "window", "content_filter": "declined"}.get(finish, "empty")
 
 
+def _note_ending(state: TurnState, runtime, trace: list[dict], why: str) -> None:
+    """The status of an unfinished ending, by main's rule for a work limit (`tool_loop._stop_for_limit`: a deliverable
+    saved this turn only notes it; the finish checks decide). An empty reply after tool work that succeeded ends as it
+    did on main (salvage, no status); a cut one never does."""
+    from server.orchestrator.tool_loop import _stop_for_limit
+    if why == "empty" and any((item.get("result") or {}).get("ok") is True for item in trace):
+        return
+    state.stop_reason = state.stop_reason or _STOPS[why]
+    if runtime is not None and not runtime.pause_reason:
+        _stop_for_limit(runtime, _STOPS[why], trace)
+
+
 async def _unfinished_message(state: TurnState, locale, why: str) -> str:
     """What is certainly true and no more: why it stopped, the plan's open step if this turn has a plan with one, the
     files the file tools saved this turn (none: nothing about files), and what to answer. The user's request is never
@@ -73,7 +85,7 @@ async def _unfinished_message(state: TurnState, locale, why: str) -> str:
         lines.append(say("cut_off_files", files=", ".join(files[:6])))
     if why == "cut":
         lines.append(say("cut_off_limit"))
-    if why in ("cut", "clamp", "empty"):
+    if why in ("cut", "clamp", "empty", "window"):
         lines.append(say("cut_off_go"))
     return "\n".join(lines)
 
@@ -160,6 +172,7 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     #     findings and NOTHING is unfinished, so the "还没做完，回复继续" research nudge would be a
     #     lie. Salvage a direct plain-text answer instead.
     replaced = (not final_text) or protocol_text or deferred or claimed
+    ending = None            # why the turn ends unfinished, if it returns that ending (set where the answer is made)
     if replaced:
         from server.services import runtime_messages
         notice_locale = await runtime_messages.selected_locale()
@@ -172,19 +185,21 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
         if honest:
             final_text = await _unfinished_message(state, notice_locale, why)
             replacement = final_text
-            state.stop_reason = state.stop_reason or _STOPS[why]
-            if acceptance_runtime is not None:
-                acceptance_runtime.pause_reason = acceptance_runtime.pause_reason or _STOPS[why]
+            ending = why
             if turn_text is not None and (turn_text.settle(lambda text: _stands(text, tool_trace, state.wired_keys))
                                           or turn_text.pending is not None):
                 # what the user already read stays, with the one note a rejected claim carries; the message follows
                 turn_text.keep_shown()
                 replacement = f"{await _kept_note(turn_text)}\n\n{replacement}"
         elif tool_trace:
+            answer_salvage.salvage_cut.set(None)
             replacement = await _synthesize_from_findings(a, system, user_content, tool_trace, history=earlier,
                                                           or_none=True)
         else:
+            answer_salvage.salvage_cut.set(None)
             replacement = await _salvage_plain(a, system, user_content, history=earlier)
+        if not honest and replacement:
+            ending = answer_salvage.salvage_cut.get()      # a salvage that was itself cut is not finished either
         if replacement and not honest and _unverified_claim(replacement, tool_trace, state.wired_keys):
             replacement = None
         if replacement:
@@ -207,9 +222,9 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
         from server.services import runtime_messages
         tail = runtime_messages.render({"cut": "cut_off_tail", "clamp": "cut_off_clamp", "window": "cut_off_window"}[why],
                                        await runtime_messages.selected_locale())
-        state.stop_reason = state.stop_reason or _STOPS[why]
-        if acceptance_runtime is not None:
-            acceptance_runtime.pause_reason = acceptance_runtime.pause_reason or _STOPS[why]
+        ending = why
+        if why == "window":
+            tail += "\n" + runtime_messages.render("cut_off_go", await runtime_messages.selected_locale())
         if streamed:
             to_show = tail
         else:
@@ -286,6 +301,8 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
                 await _not_verified(turn_text, links)
             else:
                 final_text = task_validation.failure_output(final_text, report, acceptance_runtime.spec.locale)
+    if ending:          # only now: a check that sent the turn back for a repair has not ended it
+        _note_ending(state, acceptance_runtime, tool_trace, ending)
     if not replaced and final_text == (resp.content or "").strip():
         # T1b: the model's own answer, as the next turns replay it natively (turn_replay); a host-written one isn't.
         state.final_reply = trajectory.assistant(final_text, continuation=own_continuation)

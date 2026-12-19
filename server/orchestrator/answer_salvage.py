@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextvars import ContextVar
 
 from arslan.aio import within
 from arslan.execution_budget import BudgetExceeded
@@ -287,12 +288,17 @@ async def _note_salvage(resp, history: list[dict], sent: dict, kind: str) -> Non
                                         kind=kind, output_limit=sent.get("limit"))
 
 
+#: Set by `_marked` when the salvage that just ran was itself cut ("cut" or "window"); the caller reads it.
+salvage_cut: ContextVar[str | None] = ContextVar("salvage_cut", default=None)
+
+
 async def _marked(resp, text: str) -> str:
     """A salvage that was itself cut at a limit is not an answer that looks finished."""
     if getattr(resp, "finish_reason", None) not in ("length", "context_length"):
         return text
     from server.services import runtime_messages
     key = "cut_off_window" if resp.finish_reason == "context_length" else "cut_off_tail"
+    salvage_cut.set("window" if resp.finish_reason == "context_length" else "cut")
     return f"{text}\n\n{runtime_messages.render(key, await runtime_messages.selected_locale())}"
 
 

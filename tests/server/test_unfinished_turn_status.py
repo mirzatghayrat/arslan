@@ -9,8 +9,8 @@ from server.services import personal_context as pc
 from server.services import background_jobs, task_service
 from server.services.task_repository import repository
 from tests.server.scripted_turn import (  # noqa: F401 — the fixtures
-    Reply, Turn, booted_db_fixture, run_turn, turn_db_fixture)
-from tests.server.test_turn_branches import LONG, call
+    Reply, Turn, booted_db_fixture, call, run_turn, turn_db_fixture)
+from tests.server.test_turn_branches import LONG
 
 GOAL = "Collect the invoices from the Downloads folder"
 
@@ -112,3 +112,74 @@ async def test_a_goal_whose_turn_ends_cut_is_not_done(execution_db, monkeypatch)
         after = await repo.get(row.id)
     assert after.phase != "succeeded" and after.pause_reason == "output_cut", (value.phase, after.phase, after.pause_reason)
     background_jobs._reset_for_tests()
+
+
+async def _run_as_task(monkeypatch, turn_db, replies, *, task="job-x", acceptance=None, driver=None, **kwargs):
+    """The scripted turn, inside a task row (a job, or a scheduled run on the host driver); returns the row."""
+    turn = Turn()
+
+    async def body(conversation, message, emit):
+        await run_turn(turn, monkeypatch, turn_db, replies, budget=task_service.current_budget(), **kwargs)
+        return turn.returned["final"]
+    with pc.bind(pc.TaskMemoryContext(task_id=task, run_id="initial", conversation_id=task)):
+        await task_service.run_turn(body, task, "the goal XYZ", lambda event: None, _acceptance=acceptance,
+                                    **({"_driver": driver} if driver else {}))
+    async with repository() as repo:
+        return turn, await repo.get(task)
+
+
+SAVE = call("write_file", {"path": "report.md", "content": "x"}, "w1")
+
+
+async def test_a_job_that_saved_its_file_then_gets_empty_replies_ends_as_on_main(monkeypatch, turn_db):
+    turn, row = await _run_as_task(monkeypatch, turn_db, [SAVE, Reply(""), Reply(""), Reply("")])
+    assert "came back empty" in turn.returned["final"] and turn.returned["stop_reason"] is None
+    assert row.pause_reason is None and row.phase == "succeeded"
+
+
+async def test_a_job_that_saved_its_file_and_is_then_cut_is_held_unless_a_check_passes_the_file(monkeypatch, turn_db):
+    turn, row = await _run_as_task(monkeypatch, turn_db, [SAVE, Reply("", finish="length")])
+    assert turn.returned["stop_reason"] == "output_cut" and row.pause_reason == "output_cut"
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+async def test_a_schedule_whose_runs_do_their_work_but_end_empty_is_not_paused(monkeypatch, turn_db, index):
+    """Run after run (each is its own task row on the host driver): none of them is held, so the schedule's own
+    pause after repeated held runs never comes."""
+    _turn, row = await _run_as_task(monkeypatch, turn_db, [SAVE, Reply(""), Reply(""), Reply("")],
+                                    task=f"sched-{index}", driver={"kind": "host"})
+    assert row.pause_reason is None and row.phase == "succeeded"
+
+
+async def test_a_deliverable_saved_this_turn_only_notes_the_cut_for_main_s_rule():
+    from server.orchestrator import turn_answer
+    from server.orchestrator.tool_loop import TurnState  # noqa: F401
+    from types import SimpleNamespace
+    runtime = SimpleNamespace(pause_reason=None, limit_reason=None)
+    state = SimpleNamespace(stop_reason=None)
+    turn_answer._note_ending(state, runtime, [{"tool": "write_file", "result": {"ok": True}}], "cut")
+    assert runtime.limit_reason == "output_cut" and runtime.pause_reason is None and state.stop_reason == "output_cut"
+
+
+async def test_a_cut_text_sent_back_by_a_check_and_then_repaired_ends_done(monkeypatch, turn_db):
+    """The status belongs to the ending the turn really returns, not to a cut answer a repair replaced."""
+    check = {"id": "mentions-goal", "description": "mentions XYZ", "evaluator": "deterministic",
+             "rule": {"kind": "text", "contains": ["XYZ"]}}
+    cut = Reply("a first part", finish="length")
+    turn, row = await _run_as_task(monkeypatch, turn_db, [cut, cut, cut, Reply("XYZ is done.")], acceptance=[check])
+    assert turn.returned["final"].startswith("XYZ is done.") and turn.returned["stop_reason"] is None
+    assert row.pause_reason is None and row.phase == "succeeded"
+
+
+async def test_a_job_whose_salvage_is_itself_cut_is_not_done(monkeypatch, turn_db):
+    stub = Reply("好的，我这就去搜索。")
+    turn, row = await _run_as_task(monkeypatch, turn_db, [stub, stub, stub, Reply("the first half", finish="length")])
+    assert "not finished" in turn.returned["final"] and row.pause_reason == "output_cut"
+
+
+@pytest.mark.parametrize("finish,reason", [("length", "output_cut")])
+async def test_cut_text_that_streamed_ends_with_the_tail_and_the_status(monkeypatch, turn_db, finish, reason):
+    turn = Turn()
+    await run_turn(turn, monkeypatch, turn_db, [Reply("A long streamed answer. " * 12, finish=finish)] * 3)
+    assert turn.returned["stop_reason"] == reason
+    assert turn.returned["final"].rstrip().endswith("for the rest.") and "not finished" in turn.returned["final"]
