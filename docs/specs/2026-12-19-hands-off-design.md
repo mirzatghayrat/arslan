@@ -620,9 +620,13 @@ wrong. The builder found the cause from the per-request usage in the task checkp
 leg against the fake model through the real message path.
 
 - The installed beta.2 sends an output limit of 16,384 tokens per request. In each leg one request spent exactly
-  that and came back with no usable answer. What it was producing when it was cut is not recorded; the likeliest
-  reading is the page itself, written in one tool call, since both cuts come at the point where the build would
-  start. That is a reading, not a measurement.
+  that and came back with no usable answer. What it was producing when it was cut is not recorded. The design
+  session first read it as the page itself, cut in the middle of one tool call; the builder corrected that: in
+  beta.2 a streamed tool call that arrives cut raises an error and is sent again, and does not reach the salvage
+  path. So the cut more likely fell while the model was still thinking, before any answer or tool call. Still a
+  reading, not a measurement. If so, a single request thought for about three minutes and over 16,000 tokens
+  before acting, at the provider's default effort, which nothing in Arslan sets; that moves the effort setting up
+  W3's list.
 - The harness then treated the cut answer as an empty answer and made a second, "salvage" request. In the second
   leg that request was built with no conversation history and no tools (`answer_salvage.py`), so the model saw one
   word and the memories and answered accordingly. In the first leg a different salvage request told the model it
