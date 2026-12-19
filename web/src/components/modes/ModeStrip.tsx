@@ -13,8 +13,10 @@ import type { PermissionModeControl } from "./usePermissionMode";
 export default function ModeStrip({ pm }: { pm: PermissionModeControl }) {
   const { t } = useTranslation();
   const { state, defaultMode } = pm;
-  // Only a setting the window has read as off: unknown (no settings yet, or the field missing) says nothing.
-  const sandboxOff = useSettingsStore((s) => s.settings?.terminal_sandbox_enabled === false);
+  // Only a setting the window has read as off: unknown (no settings yet, or the field missing) says nothing. Nor with
+  // the terminal itself switched off: no command runs then.
+  const sandboxOff = useSettingsStore((s) => s.settings?.terminal_sandbox_enabled === false
+    && s.settings.orchestrator_shell_enabled !== "false");
   if (!state) return null;
   // A side chat's Plan is its parent's: Start is pressed there, never here (SIDE-1).
   if (state.chosen === "plan" && !pm.inherited) {

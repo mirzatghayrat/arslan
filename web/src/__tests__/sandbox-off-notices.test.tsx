@@ -68,6 +68,16 @@ describe("the strip: Full access with the sandbox off", () => {
     expect(strip()).toBeNull();
   });
 
+  it("says nothing while the terminal itself is switched off: no command runs then", async () => {
+    api.get.mockResolvedValue(state());
+    setSandbox(false);
+    render(<Harness id="c1" />);
+    await waitFor(() => expect(strip()).toBeTruthy());
+    act(() => useSettingsStore.setState((s) => ({
+      settings: { ...s.settings, orchestrator_shell_enabled: "false" } as AppSettings })));
+    expect(strip()).toBeNull();
+  });
+
   it.each(["plan", "ask", "ask_risky"] as const)("says nothing in %s", async (mode) => {
     setSandbox(false);
     api.get.mockResolvedValue(state({ chosen: mode, mode }));
